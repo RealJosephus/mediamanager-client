@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "license": "GPL-3.0-or-later",
-  "engines": { "node": ">=24.2.0" },
+  "engines": {
+    "node": ">=24.2.0"
+  },
   "packageManager": "pnpm@10.34.9",
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -13,6 +15,7 @@
   },
   "devDependencies": {
     "@types/node": "24.12.0",
+    "playwright": "1.64.0",
     "typescript": "5.9.3",
     "wasmparser": "5.12.0"
   }

@@ -1,0 +1,59 @@
+name: Browser engine validation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/browser.yml'
+      - 'packages/libmedia-custom/**'
+      - 'tests/browser/**'
+      - 'pnpm-lock.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  player:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.16.0
+          package-manager-cache: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - run: pnpm install --frozen-lockfile
+      - id: engine
+        run: node -p "require('./packages/libmedia-custom/engine.json').revision" | sed 's/^/revision=/' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: RealJosephus/libmedia
+          ref: ${{ steps.engine.outputs.revision }}
+          path: .test-input/libmedia
+          persist-credentials: false
+      - name: Run engine regressions
+        working-directory: .test-input/libmedia
+        run: node --test test/*.test.mjs
+      - name: Build AVPlayer from source
+        working-directory: .test-input/libmedia
+        run: |
+          npm ci --ignore-scripts --legacy-peer-deps
+          pnpm --dir packages/cheap --ignore-workspace install --frozen-lockfile --ignore-scripts
+          npm run build-avplayer
+      - name: Install browsers and generate the video fixture
+        run: |
+          pnpm exec playwright install --with-deps chromium firefox webkit
+          sudo apt-get install -y ffmpeg xvfb libgl1-mesa-dri
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=128x72:rate=12 \
+            -t 2 -c:v libvpx -threads 1 -g 12 -auto-alt-ref 0 -an \
+            -flags:v +bitexact -fflags +bitexact -map_metadata -1 .test-input/sample.webm
+      - name: Check heap linking, decoded frames and teardown
+        env:
+          LIBMEDIA_DIST: .test-input/libmedia/dist
+          VP8_FIXTURE: .test-input/sample.webm
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: xvfb-run -a node --test tests/browser/engine.test.mjs
