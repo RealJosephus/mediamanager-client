@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium, firefox, webkit } from 'playwright';
+import { serveHlsFixture } from './hls-fixture.mjs';
 
 const engineDist = process.env.LIBMEDIA_DIST;
 const fixture = process.env.VP8_FIXTURE;
@@ -134,3 +135,84 @@ for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
     assert.deepEqual([...pageErrors.keys()], [], 'Playback and teardown must finish without page exceptions');
   });
 }
+
+for (const live of [false, true]) {
+  test(`Chromium decodes encrypted byte ranges in a ${live ? 'sliding live' : 'VOD'} playlist`, { timeout: 60000 }, async t => {
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const hls = await serveHlsFixture(page, process.env.HLS_FIXTURE_DIR, live);
+    page.on('console', message => {
+      if (message.type() === 'error') t.diagnostic(message.text());
+    });
+    t.after(() => t.diagnostic(JSON.stringify({ rangeRequests: hls.requests, errors })));
+    await page.addInitScript(() => {
+      window.CHEAP_HEAP_INITIAL = 256;
+      window.CHEAP_HEAP_MAXIMUM = 4096;
+      window.CHEAP_DISABLE_THREAD = true;
+      window.segmentIVs = [];
+      const decrypt = SubtleCrypto.prototype.decrypt;
+      SubtleCrypto.prototype.decrypt = function(algorithm, ...args) {
+        if (algorithm.name === 'AES-CBC') {
+          window.segmentIVs.push(Array.from(new Uint8Array(algorithm.iv), n => n.toString(16).padStart(2, '0')).join(''));
+        }
+        return decrypt.call(this, algorithm, ...args);
+      };
+    });
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.evaluate(async live => {
+      window.player = new AVPlayer({ container: document.querySelector('#player'), wasmBaseUrl: location.origin,
+        checkUseMSE: () => false, enableWebCodecs: false, enableWorker: false, enableWebGPU: false,
+        enableJitterBuffer: false, preLoadTime: 0.1 });
+      await player.load(location.origin + '/hls/sample.m3u8', { isLive: live, ioLoaderOptions: { retryCount: 0 } });
+      await player.play({ video: true, audio: false, subtitle: false });
+    }, live);
+    await page.waitForFunction(() => Number(player.getStats().videoFrameDecodeCount) === 36
+      && Number(player.getStats().videoFrameRenderCount) > 0, undefined, { timeout: 20000 });
+    const outcome = await page.evaluate(async () => {
+      const stats = player.getStats();
+      const decoded = Number(stats.videoFrameDecodeCount);
+      await player.destroy();
+      if (AVPlayer.Instances.includes(player)) throw new Error('Destroyed HLS player still registered');
+      return { decoded, ivs: window.segmentIVs };
+    });
+    const digest = hls.verify(outcome.ivs);
+    assert.deepEqual(errors, []);
+    t.diagnostic(JSON.stringify({ live, decoded: outcome.decoded, encryptedFixtureSha256: digest }));
+  });
+}
+
+test('a live segment loader reads byte zero and rejects a server that ignores the range', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const requests = [];
+  await page.route('**/byte-zero/*', route => {
+    requests.push(route.request().headers().range);
+    if (route.request().url().endsWith('/ignored')) return route.fulfill({ status: 200, body: 'abc' });
+    return route.fulfill({ status: 206, headers: { 'Content-Range': 'bytes 0-0/3' }, body: 'a' });
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const result = await page.evaluate(async () => {
+    async function read(path) {
+      const loader = new AVPlayer.IOLoader.FetchIOLoader({ isLive: true, disableSegment: true, retryCount: 0 });
+      try {
+        await loader.open({ url: location.origin + '/byte-zero/' + path }, { from: 0, to: 0 });
+        const bytes = new Uint8Array(4);
+        const count = await loader.read(bytes);
+        return Array.from(bytes.subarray(0, count));
+      } finally {
+        await loader.stop();
+      }
+    }
+    const bytes = await read('partial');
+    let error = '';
+    try { await read('ignored'); } catch (reason) { error = String(reason); }
+    return { bytes, error };
+  });
+  assert.deepEqual(result.bytes, [97]);
+  assert.match(result.error, /range/i);
+  assert.deepEqual(requests, ['bytes=0-0', 'bytes=0-0']);
+});

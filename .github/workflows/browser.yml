@@ -51,9 +51,16 @@ jobs:
           ffmpeg -loglevel error -f lavfi -i testsrc2=size=128x72:rate=12 \
             -t 2 -c:v libvpx -threads 1 -g 12 -auto-alt-ref 0 -an \
             -flags:v +bitexact -fflags +bitexact -map_metadata -1 .test-input/sample.webm
+          mkdir -p .test-input/hls
+          cd .test-input/hls
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=128x72:rate=12 \
+            -t 3 -c:v libx264 -threads 1 -g 12 -keyint_min 12 -sc_threshold 0 -bf 0 -an \
+            -flags:v +bitexact -fflags +bitexact -map_metadata -1 -f hls -hls_time 1 \
+            -hls_segment_type fmp4 -hls_segment_filename 'part%d.m4s' sample.m3u8
       - name: Check heap linking, decoded frames and teardown
         env:
           LIBMEDIA_DIST: .test-input/libmedia/dist
           VP8_FIXTURE: .test-input/sample.webm
+          HLS_FIXTURE_DIR: .test-input/hls
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: xvfb-run -a node --test tests/browser/engine.test.mjs
