@@ -51,6 +51,9 @@ jobs:
           ffmpeg -loglevel error -f lavfi -i testsrc2=size=128x72:rate=12 \
             -t 2 -c:v libvpx -threads 1 -g 12 -auto-alt-ref 0 -an \
             -flags:v +bitexact -fflags +bitexact -map_metadata -1 .test-input/sample.webm
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=128x72:rate=8 \
+            -t 2 -c:v libvpx-vp9 -threads 1 -g 8 -an -flags:v +bitexact -fflags +bitexact \
+            -movflags +empty_moov+default_base_moof+frag_keyframe+skip_trailer .test-input/remux.mp4
           mkdir -p .test-input/hls
           cd .test-input/hls
           ffmpeg -loglevel error -f lavfi -i testsrc2=size=128x72:rate=12 \
@@ -62,5 +65,6 @@ jobs:
           LIBMEDIA_DIST: .test-input/libmedia/dist
           VP8_FIXTURE: .test-input/sample.webm
           HLS_FIXTURE_DIR: .test-input/hls
+          MP4_FIXTURE: .test-input/remux.mp4
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: xvfb-run -a node --test tests/browser/engine.test.mjs

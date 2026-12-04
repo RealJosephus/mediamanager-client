@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium, firefox, webkit } from 'playwright';
 import { serveHlsFixture } from './hls-fixture.mjs';
+import { verifyHdrBoxes, withHdrBoxes } from './mp4-metadata.mjs';
 
 const engineDist = process.env.LIBMEDIA_DIST;
 const fixture = process.env.VP8_FIXTURE;
@@ -215,4 +216,40 @@ test('a live segment loader reads byte zero and rejects a server that ignores th
   assert.deepEqual(result.bytes, [97]);
   assert.match(result.error, /range/i);
   assert.deepEqual(requests, ['bytes=0-0', 'bytes=0-0']);
+});
+
+test('MediaSource remuxing preserves the mastering display and content light boxes', { timeout: 60000 }, async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => {
+    window.CHEAP_DISABLE_THREAD = true;
+    window.CHEAP_HEAP_INITIAL = 256;
+    const append = SourceBuffer.prototype.appendBuffer;
+    window.appended = [];
+    SourceBuffer.prototype.appendBuffer = function(data) {
+      const bytes = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
+      window.appended.push(Array.from(bytes));
+      return append.call(this, data);
+    };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const input = withHdrBoxes(await readFile(process.env.MP4_FIXTURE));
+  const appended = await page.evaluate(async base64 => {
+    const player = new AVPlayer({ container: document.querySelector('#player'), wasmBaseUrl: location.origin,
+      enableWorker: false, checkUseMSE: () => true });
+    try {
+      const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0));
+      await player.load(new File([bytes], 'hdr.mp4', { type: 'video/mp4' }));
+      await player.play({ video: true, audio: false, subtitle: false });
+      return window.appended;
+    } finally {
+      await player.destroy();
+    }
+  }, input.toString('base64'));
+  verifyHdrBoxes(appended);
+  assert.deepEqual(errors, []);
+  t.diagnostic(JSON.stringify({ fixtureSha256: createHash('sha256').update(input).digest('hex') }));
 });
