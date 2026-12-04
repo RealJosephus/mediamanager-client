@@ -1,0 +1,21 @@
+{
+  "repository": "RealJosephus/libmedia",
+  "revision": "b3f8418658fdb6dcc4bb6a96243e6ee2fd03cbb5",
+  "ffmpeg": {
+    "repository": "zhaohappy/FFmpeg",
+    "revision": "a216f26d6ed993bdc12d842cdab3f91bd0b31909"
+  },
+  "toolchain": "emscripten/emsdk:3.1.67@sha256:2e5a1ae55cc0ef2d0c5d5c87deb4a74bea15c6ae03b2333d8aca02516671345b",
+  "decoders": [
+    "aac", "ac3", "adpcm", "alac", "av1", "bmp", "dca", "dvaudio", "dvvideo",
+    "eac3", "flac", "gif", "h261", "h263", "h264", "hevc", "mjpeg",
+    "mp3", "mpeg1video", "mpeg2video", "mpeg4", "msmpeg4", "opus", "pcm", "png", "ra",
+    "rv", "speex", "theora", "tiff", "truehd", "vorbis", "vp8", "vp9", "vvc",
+    "webp", "wma", "wmv"
+  ],
+  "encoders": [
+    "aac", "ac3", "dca", "eac3", "flac", "mp3lame", "mpeg4", "openh264",
+    "opus", "pcm", "speex", "theora", "vorbis", "vp8", "vp9", "x264"
+  ],
+  "additionalAtomicEncoders": ["av1", "kvazaar", "x265"]
+}

@@ -1,0 +1,19 @@
+{
+  "name": "mediamanager-client",
+  "version": "0.1.0-dev.0",
+  "private": true,
+  "type": "module",
+  "license": "GPL-3.0-or-later",
+  "engines": { "node": ">=24.2.0" },
+  "packageManager": "pnpm@10.34.9",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"tests/**/*.test.ts\"",
+    "inspect:decoders": "node tools/inspect-decoders.ts"
+  },
+  "devDependencies": {
+    "@types/node": "24.12.0",
+    "typescript": "5.9.3",
+    "wasmparser": "5.12.0"
+  }
+}
