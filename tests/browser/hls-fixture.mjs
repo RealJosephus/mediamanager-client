@@ -66,11 +66,21 @@ export async function serveHlsFixture(page, directory, live) {
   });
   return {
     requests,
-    verify(actualIVs) {
+    verify(decryptions) {
       assert.equal(playlists, live ? 2 : 1);
       assert.equal(keys, 1);
       assert.deepEqual(requests, ranges);
-      assert.deepEqual(actualIVs, ivs);
+      const starts = [];
+      for (const { block, iv } of decryptions) {
+        const firstBlock = Buffer.from(block, 'hex');
+        const part = chunks.findIndex((bytes, i) => i > 0 && bytes.includes(firstBlock));
+        assert.ok(part > 0, 'Each decrypted chunk must belong to a served encrypted segment');
+        const at = chunks[part].indexOf(firstBlock);
+        assert.equal(at % 16, 0);
+        if (at === 0) starts.push(iv);
+        else assert.equal(iv, chunks[part].subarray(at - 16, at).toString('hex'), 'CBC continuation must use the preceding cipher block');
+      }
+      assert.deepEqual(starts, ivs);
       return createHash('sha256').update(resource).digest('hex');
     },
   };

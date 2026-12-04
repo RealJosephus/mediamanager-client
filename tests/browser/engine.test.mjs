@@ -153,13 +153,15 @@ for (const live of [false, true]) {
       window.CHEAP_HEAP_INITIAL = 256;
       window.CHEAP_HEAP_MAXIMUM = 4096;
       window.CHEAP_DISABLE_THREAD = true;
-      window.segmentIVs = [];
+      window.decryptions = [];
       const decrypt = SubtleCrypto.prototype.decrypt;
-      SubtleCrypto.prototype.decrypt = function(algorithm, ...args) {
+      SubtleCrypto.prototype.decrypt = function(algorithm, key, data) {
         if (algorithm.name === 'AES-CBC') {
-          window.segmentIVs.push(Array.from(new Uint8Array(algorithm.iv), n => n.toString(16).padStart(2, '0')).join(''));
+          const bytes = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
+          const hex = bytes => Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('');
+          window.decryptions.push({ iv: hex(new Uint8Array(algorithm.iv)), block: hex(bytes.subarray(0, 16)) });
         }
-        return decrypt.call(this, algorithm, ...args);
+        return decrypt.call(this, algorithm, key, data);
       };
     });
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
@@ -177,9 +179,9 @@ for (const live of [false, true]) {
       const decoded = Number(stats.videoFrameDecodeCount);
       await player.destroy();
       if (AVPlayer.Instances.includes(player)) throw new Error('Destroyed HLS player still registered');
-      return { decoded, ivs: window.segmentIVs };
+      return { decoded, decryptions: window.decryptions };
     });
-    const digest = hls.verify(outcome.ivs);
+    const digest = hls.verify(outcome.decryptions);
     assert.deepEqual(errors, []);
     t.diagnostic(JSON.stringify({ live, decoded: outcome.decoded, encryptedFixtureSha256: digest }));
   });
