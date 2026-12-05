@@ -40,11 +40,16 @@ for name, transfer in [("pq", "smpte2084"), ("hlg", "arib-std-b67")]:
     assert all(cb == cr == 512 for _, cb, cr in grays)
     colors = [yuv_codes(rgb, transfer) for rgb in [(10, 0, 0), (0, 10, 0), (0, 0, 10), (10, 10, 0)]]
     frames = bytearray()
-    for order in (grays, grays[::-1], colors, colors[::-1]):
+    for chromatic, order in [(False, grays), (False, grays[::-1]), (True, colors), (True, colors[::-1])]:
         frame = bytearray()
         for plane, width in enumerate((size, size // 2, size // 2)):
             row = b"".join(struct.pack("<H", patch[plane]) * (width // 4) for patch in order)
-            frame.extend(row * width)
+            # Measure the 10-nit neutral in the same scene as the colors under adaptive peak detection.
+            if chromatic:
+                neutral_band = struct.pack("<H", grays[1][plane]) * (width * (width // 4))
+                frame.extend(neutral_band + row * (width // 2) + neutral_band)
+            else:
+                frame.extend(row * width)
         frames.extend(frame * 8)
     path = destination / f"headset-{name}.mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-f", "rawvideo", "-pixel_format", "yuv420p10le",

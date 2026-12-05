@@ -12,6 +12,7 @@ import android.opengl.EGLConfig;
 import android.opengl.EGLContext;
 import android.opengl.EGLDisplay;
 import android.opengl.EGLSurface;
+import android.opengl.GLES30;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Log;
@@ -52,13 +53,23 @@ public final class ProjectionActivity extends Activity {
         try {
             if (!eglMakeCurrent(display, pbuffer, pbuffer, context)) throw new AssertionError("No test EGL context");
             if (getIntent().getBooleanExtra("hdr", false)) {
+                int[] extensions = new int[1];
+                GLES30.glGetIntegerv(GLES30.GL_NUM_EXTENSIONS, extensions, 0);
+                boolean norm16 = false;
+                for (int i = 0; i < extensions[0]; i++)
+                    norm16 |= "GL_EXT_texture_norm16".equals(GLES30.glGetStringi(GLES30.GL_EXTENSIONS, i));
+                Log.i("MMProjection", GLES30.glGetString(GLES30.GL_RENDERER) + ", normalized 16-bit textures: " + norm16);
+                int[] flatPq = null, flatHlg = null;
                 for (boolean circular : new boolean[]{false, true}) {
                     int[] pq = verifyHdr("pq", circular);
                     int[] hlg = verifyHdr("hlg", circular);
                     for (int i = 0; i < pq.length; i++) {
                         if (Math.abs(pq[i] - hlg[i]) > 22) throw new AssertionError("The same HDR luminance mapped differently: " +
                             Arrays.toString(pq) + ", " + Arrays.toString(hlg));
+                        if (circular && (Math.abs(pq[i] - flatPq[i]) > 5 || Math.abs(hlg[i] - flatHlg[i]) > 5))
+                            throw new AssertionError("HDR colors changed through the external texture at component " + i);
                     }
+                    if (!circular) { flatPq = pq; flatHlg = hlg; }
                 }
                 Log.i("MMProjection", "HDR movies released");
                 return;
@@ -242,20 +253,18 @@ public final class ProjectionActivity extends Activity {
             try {
                 QuestActivity.configureVideo(player, size, size, false, true);
                 PlaybackSurface.load(player, movie.getAbsolutePath(), 0.5, true);
-                int[] initial = awaitHdr(output, renderer, player, curve, false, null);
+                int[] initial = awaitHdr(output, renderer, player, curve, false, false);
                 PlaybackSurface.seekTo(player, 2.5);
-                int[] reversed = awaitHdr(output, renderer, player, curve, true, null);
+                int[] reversed = awaitHdr(output, renderer, player, curve, true, false);
                 for (int i = 0; i < initial.length; i++) {
                     if (Math.abs(initial[i] - reversed[i]) > 5) throw new AssertionError("HDR level changed after seek");
                 }
-                int black = initial[0], lit = initial[1];
-                int[] expected = {lit, black, black, black, lit, black, black, black, lit, lit, lit, black};
                 PlaybackSurface.seekTo(player, 4.5);
-                int[] colors = awaitHdr(output, renderer, player, curve, false, expected);
+                int[] colors = awaitHdr(output, renderer, player, curve, false, true);
                 PlaybackSurface.seekTo(player, 6.5);
-                int[] reordered = awaitHdr(output, renderer, player, curve, true, expected);
+                int[] reordered = awaitHdr(output, renderer, player, curve, true, true);
                 PlaybackSurface.seekTo(player, 4.5);
-                int[] backwards = awaitHdr(output, renderer, player, curve, false, expected);
+                int[] backwards = awaitHdr(output, renderer, player, curve, false, true);
                 for (int i = 0; i < colors.length; i++) {
                     if (Math.abs(colors[i] - reordered[i]) > 5 || Math.abs(colors[i] - backwards[i]) > 5)
                         throw new AssertionError("HDR color changed after seek");
@@ -268,10 +277,11 @@ public final class ProjectionActivity extends Activity {
     }
 
     private static int[] awaitHdr(ImageReader output, PanoramaRenderer renderer, long player, String curve, boolean reversed,
-                                   int[] expectedRgb) throws Exception {
+                                   boolean chromatic) throws Exception {
         long deadline = SystemClock.uptimeMillis() + 12000;
         int[] levels = new int[4];
         int[] rgb = new int[12];
+        int[] expectedRgb = null;
         do {
             if (renderer != null) renderer.present();
             try (Image image = output.acquireLatestImage()) {
@@ -289,8 +299,11 @@ public final class ProjectionActivity extends Activity {
                     // A raw 1000-nit PQ signal only reaches code 192 on an 8-bit surface.
                     boolean matches = neutral && levels[0] < 23 && levels[1] > 28 && levels[1] < 145 &&
                             levels[2] > Math.max(140, levels[1] + 30) && levels[3] > Math.max(235, levels[2] + 10);
-                    if (expectedRgb != null) {
-                        matches = true;
+                    if (chromatic) {
+                        int patch = pixel(image.getPlanes()[0], 80, 20);
+                        int lit = Color.green(patch);
+                        expectedRgb = new int[]{lit, 0, 0, 0, lit, 0, 0, 0, lit, lit, lit, 0};
+                        matches = lit > 28 && lit < 145 && Math.abs(Color.red(patch) - lit) <= 6 && Math.abs(Color.blue(patch) - lit) <= 6;
                         for (int i = 0; i < rgb.length; i++) matches &= Math.abs(expectedRgb[i] - rgb[i]) <= 18;
                     }
                     if (matches) {
@@ -298,8 +311,8 @@ public final class ProjectionActivity extends Activity {
                         if (!curve.equals(stats.optString("transfer")) || !"gpu-next".equals(stats.optString("output")))
                             throw new AssertionError(stats);
                         Log.i("MMProjection", curve + " circular=" + (renderer != null) + " reversed=" + reversed +
-                            " SDR RGB=" + Arrays.toString(rgb) + " " + stats);
-                        return expectedRgb == null ? levels : rgb;
+                            " SDR RGB=" + Arrays.toString(rgb) + " reference=" + Arrays.toString(expectedRgb) + " " + stats);
+                        return chromatic ? rgb : levels;
                     }
                 }
             }

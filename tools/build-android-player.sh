@@ -60,6 +60,7 @@ if [[ "$arch" == arm ]]; then asm=disabled; fi
 build_meson libass -Dauto_features=disabled -Drequire-system-font-provider=false -Dasm="$asm"
 build_meson dav1d -Denable_tools=false -Denable_tests=false
 build_meson rubberband -Dauto_features=disabled -Dfft=builtin -Dresampler=builtin
+git -C "$work/libplacebo" apply "$tools_dir/patches/libplacebo-android-gamut-lut.patch"
 build_meson libplacebo -Ddemos=false -Dauto_features=disabled -Dopengl=enabled -Dgl-proc-addr=enabled -Ddovi=enabled -Dlibdovi=enabled
 bash "$tools_dir/build-android-ffmpeg.sh" "$work" "$abi" --with-player-libraries
 git -C "$work/mpv" apply "$tools_dir/patches/mpv-android-resize.patch"

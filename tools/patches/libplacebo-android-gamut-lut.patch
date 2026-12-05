@@ -1,0 +1,36 @@
+--- a/src/shaders/colorspace.c
++++ b/src/shaders/colorspace.c
+@@ -1866,8 +1866,23 @@
+     void *tmp = pl_alloc(NULL, lut_size * sizeof(float) * lut_params->lut_stride);
+     pl_gamut_map_generate(tmp, lut_params);
+ 
++    const float *in = tmp;
++    if (params->fmt->type == PL_FMT_FLOAT) {
++        // GLES 3 guarantees filterable RGBA16F. Upload GL_FLOAT when normalized RGBA16 is absent.
++        float *out = data;
++        for (int i = 0; i < lut_size; i++) {
++            out[0] = PL_CLAMP(in[0], 0.0f, 1.0f);
++            out[1] = PL_CLAMP(in[1] + 32768.0f / 65535.0f, 0.0f, 1.0f);
++            out[2] = PL_CLAMP(in[2] + 32768.0f / 65535.0f, 0.0f, 1.0f);
++            out[3] = 0;
++            in += 3;
++            out += 4;
++        }
++        pl_free(tmp);
++        return;
++    }
++
+     // Convert to 16-bit unsigned integer for GPU texture
+-    const float *in = tmp;
+     uint16_t *out = data;
+     pl_assert(lut_params->lut_stride == 3);
+     pl_assert(params->comps == 4);
+@@ -2121,6 +2136,8 @@
+     }
+ 
+     pl_fmt gamut_fmt = pl_find_fmt(SH_GPU(sh), PL_FMT_UNORM, 4, 16, 16, PL_FMT_CAP_LINEAR);
++    if (!gamut_fmt)
++        gamut_fmt = pl_find_fmt(SH_GPU(sh), PL_FMT_FLOAT, 4, 16, 32, PL_FMT_CAP_LINEAR);
+     if (!gamut_fmt) {
+         gamut.function = &pl_gamut_map_saturation;
+         can_fast = true;

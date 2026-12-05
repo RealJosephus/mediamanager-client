@@ -58,15 +58,6 @@ fn check_srgb_mapping(surface: &Surface, fixtures: &std::path::Path) -> Result<(
             let [black, dim, bright, white] = read().map(|rgb| rgb[1]);
             black < 23 && dim > 28 && dim < 145 && bright > 140 && white > 235
         });
-        let gray = read();
-        let black = gray[0][1];
-        let lit = gray[1][1];
-        let expected = [
-            [lit, black, black],
-            [black, lit, black],
-            [black, black, lit],
-            [lit, lit, black],
-        ];
         for (time, reverse) in [(4.5, false), (6.5, true), (4.5, false)] {
             player.seek(time)?;
             let mut last = None;
@@ -77,14 +68,21 @@ fn check_srgb_mapping(surface: &Surface, fixtures: &std::path::Path) -> Result<(
                     if reverse {
                         rgb.reverse();
                     }
+                    let patch = surface.pixel(160, 22);
+                    let lit = patch[1];
+                    let expected = [[lit, 0, 0], [0, lit, 0], [0, 0, lit], [lit, lit, 0]];
                     if last != Some(rgb) {
                         println!("{curve} at {time}s: {rgb:?}, reference {expected:?}");
                         last = Some(rgb);
                     }
-                    rgb.iter()
-                        .flatten()
-                        .zip(expected.iter().flatten())
-                        .all(|(a, b)| a.abs_diff(*b) <= 18)
+                    (29..145).contains(&lit)
+                        && patch[0].abs_diff(lit) <= 6
+                        && patch[2].abs_diff(lit) <= 6
+                        && rgb
+                            .iter()
+                            .flatten()
+                            .zip(expected.iter().flatten())
+                            .all(|(a, b)| a.abs_diff(*b) <= 18)
                 },
             );
         }
