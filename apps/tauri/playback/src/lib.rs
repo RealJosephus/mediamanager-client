@@ -237,7 +237,13 @@ impl<S> NativePlayer<S> {
         ] {
             self.command(&["set", name, value])?;
         }
-        Ok(())
+        // Resolve colors close to the SDR gamut boundary without adding shader samples.
+        self.command(&[
+            "change-list",
+            "libplacebo-opts",
+            "append",
+            "lut3d_size_C=64",
+        ])
     }
 
     #[cfg(target_os = "android")]

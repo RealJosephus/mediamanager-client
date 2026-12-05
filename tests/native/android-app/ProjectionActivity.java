@@ -282,6 +282,7 @@ public final class ProjectionActivity extends Activity {
         int[] levels = new int[4];
         int[] rgb = new int[12];
         int[] expectedRgb = null;
+        int maxColorError = 0;
         do {
             if (renderer != null) renderer.present();
             try (Image image = output.acquireLatestImage()) {
@@ -304,14 +305,25 @@ public final class ProjectionActivity extends Activity {
                         int lit = Color.green(patch);
                         expectedRgb = new int[]{lit, 0, 0, 0, lit, 0, 0, 0, lit, lit, lit, 0};
                         matches = lit > 28 && lit < 145 && Math.abs(Color.red(patch) - lit) <= 6 && Math.abs(Color.blue(patch) - lit) <= 6;
-                        for (int i = 0; i < rgb.length; i++) matches &= Math.abs(expectedRgb[i] - rgb[i]) <= 18;
+                        maxColorError = 0;
+                        for (int i = 0; i < levels.length; i++) {
+                            int x = 20 + 40 * (reversed ? 3 - i : i);
+                            for (int dx = -2; dx <= 2; dx += 2) {
+                                int sample = pixel(image.getPlanes()[0], x + dx, 80);
+                                maxColorError = Math.max(maxColorError, Math.abs(Color.red(sample) - expectedRgb[3 * i]));
+                                maxColorError = Math.max(maxColorError, Math.abs(Color.green(sample) - expectedRgb[3 * i + 1]));
+                                maxColorError = Math.max(maxColorError, Math.abs(Color.blue(sample) - expectedRgb[3 * i + 2]));
+                            }
+                        }
+                        matches &= maxColorError <= 18;
                     }
                     if (matches) {
                         JSONObject stats = new JSONObject(PlaybackSurface.info(player));
                         if (!curve.equals(stats.optString("transfer")) || !"gpu-next".equals(stats.optString("output")))
                             throw new AssertionError(stats);
                         Log.i("MMProjection", curve + " circular=" + (renderer != null) + " reversed=" + reversed +
-                            " SDR RGB=" + Arrays.toString(rgb) + " reference=" + Arrays.toString(expectedRgb) + " " + stats);
+                            " SDR RGB=" + Arrays.toString(rgb) + " reference=" + Arrays.toString(expectedRgb) +
+                            " max color error=" + maxColorError + " " + stats);
                         return chromatic ? rgb : levels;
                     }
                 }
@@ -319,7 +331,7 @@ public final class ProjectionActivity extends Activity {
             Thread.sleep(12);
         } while (SystemClock.uptimeMillis() < deadline);
         throw new AssertionError(curve + " reversed=" + reversed + " SDR RGB=" + Arrays.toString(rgb) +
-            " expected=" + Arrays.toString(expectedRgb) + " " + PlaybackSurface.info(player));
+            " expected=" + Arrays.toString(expectedRgb) + " max color error=" + maxColorError + " " + PlaybackSurface.info(player));
     }
 
     private static boolean near(int color, int expected) {
