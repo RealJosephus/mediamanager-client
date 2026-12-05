@@ -18,6 +18,7 @@ on:
       - 'packages/plugins/zipdepth/rgb.comp'
       - 'tools/build-quest-runtime.sh'
       - 'tools/configure-quest-app.py'
+      - 'apps/tauri/.cargo/config.toml'
       - 'apps/tauri/mobile/Cargo.toml'
       - 'apps/tauri/mobile/build.rs'
       - 'apps/tauri/mobile/src/**'
@@ -121,6 +122,8 @@ jobs:
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
           bash tools/retry-gradle-download.sh bash tools/build-android-app.sh ".test-input/android/install/$ABI" "$ABI" debug
+          grep -F 'dev.mediamanager.playback.PlaybackRenderer.recover(view)' \
+            apps/tauri/mobile/gen/android/app/src/main/java/dev/mediamanager/client/generated/RustWebViewClient.kt
           apk=$(find apps/tauri/mobile/gen/android/app/build/outputs/apk -name '*-debug.apk' -print -quit)
           test -s "$apk"
           for lib in openxr_loader mediamanager_quest; do unzip -Z1 "$apk" | grep -Fx "lib/$ABI/lib$lib.so"; done
@@ -151,12 +154,15 @@ jobs:
           if [ ! -f "$ANDROID_USER_HOME/adbkey" ]; then adb keygen "$ANDROID_USER_HOME/adbkey"; fi
           adb start-server
           bash tests/mobile/enable-emulator-kvm.sh
-          emulator @codecs -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader -feature Vulkan -cores 2 \
+          emulator @codecs -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader -feature Vulkan -cores 4 \
             -skin 720x1280 -dpi-device 320 -memory 6144 > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true; wait "$emulator_pid" || true' EXIT
           timeout 160 adb wait-for-device || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
           timeout 280 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+          # The phone fixtures read local media. Keep background system downloads out of the playback run.
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
           adb shell wm size
           adb shell head -n 8 /proc/meminfo
           adb shell getprop ro.hardware.vulkan
@@ -164,11 +170,6 @@ jobs:
           status=0
           bash tests/native/android-decode.sh ".test-input/android/install/$ABI" .test-output || status=1
           bash tests/native/android-surface.sh ".test-input/android/install/$ABI" .test-output || status=1
-          # Start the packaged app on a fresh boot after the codec and graphics fixtures.
-          adb reboot
-          timeout 60 adb wait-for-disconnect
-          timeout 160 adb wait-for-device
-          timeout 280 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard
           /usr/bin/python3 tests/native/android-tauri.py "$MM_ANDROID_APK" .test-output/surface-apk/assets/colors.mkv .test-output/tauri-android || status=1

@@ -77,6 +77,8 @@
   "backThirty": "Back 30 s",
   "forwardThirty": "Forward 30 s",
   "stateUnavailable": "Cannot read playback state.",
+  "controlsClosed": "The playback controls closed again.",
+  "reopen": "Reopen player",
   "gpu": "GPU",
   "decoderSurface": "Decoder surface",
   "outputMode": "Video output · {mode}"

@@ -1,5 +1,6 @@
 import io
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -81,6 +82,51 @@ def find(name, seconds=25, reveal_controls=False, foreground_player=False):
         if time.monotonic() >= deadline:
             raise AssertionError(f"Cannot find {name}: {[label(n) for n in nodes if label(n)]}")
         time.sleep(0.25)
+
+
+def current_renderer():
+    history = adb("logcat", "-d", "-s", "ActivityManager:I", "-v", "raw").decode(errors="replace")
+    owned = re.findall(r"(?m)^Start proc (\d+):([^/\s]+:sandboxed_process[^/\s]*)/[^\n]*? for\s+\{" +
+                       re.escape(package) + r"/org\.chromium\.content\.app\.SandboxedProcessService", history)
+    if not owned:
+        return None
+    pid, name = owned[-1]
+    process = subprocess.run(["adb", "shell", "su", "0", "cat", f"/proc/{pid}/cmdline"], capture_output=True)
+    if process.returncode == 0 and process.stdout.split(b"\0", 1)[0].decode() == name:
+        return pid
+    return None
+
+
+def verify_renderer_recovery():
+    original = current_renderer()
+    player = adb("shell", "pidof", "-s", package).strip()
+    assert original and player, "The active player must own a live renderer"
+    previous_loss = b"Replacing the closed WebView renderer" in adb("logcat", "-d", "-s", "MMPlayback:W", "-v", "raw")
+    adb("shell", "su", "0", "kill", "-TERM", original)
+    deadline = time.monotonic() + 40
+    reopened = False
+    while time.monotonic() < deadline:
+        replacement = current_renderer()
+        if replacement and replacement != original:
+            break
+        if not reopened:
+            nodes = screen()
+            if any(n.get("package") == package and label(n) == "The playback controls closed again." for n in nodes):
+                assert previous_loss, "The player requested confirmation after its first renderer loss"
+                button = next(n for n in nodes if n.get("resource-id") == "android:id/button1" and label(n).casefold() == "reopen player")
+                tap(button)
+                reopened = True
+                print("Reopened the controls after Android had already reclaimed an earlier renderer", flush=True)
+        time.sleep(0.25)
+    else:
+        raise AssertionError("The player did not acquire a new WebView renderer")
+    color((255, 0, 255))
+    # Keep one accessibility connection alive while the replacement WebView publishes its virtual children.
+    result = subprocess.check_output(["adb", "shell", "am", "instrument", "-w", "-e", "document", shlex.quote(filename),
+                                      "dev.mediamanager.surfacetest/.RestoredControls"], timeout=55).decode()
+    assert "Stopped the restored document" in result and "INSTRUMENTATION_CODE: -1" in result, result
+    assert adb("shell", "pidof", "-s", package).strip() == player, "The native player process restarted"
+    print("A replacement WebView retained the paused document and the native process", flush=True)
 
 
 def choose(reclaim_process=False):
@@ -191,7 +237,7 @@ def color(expected):
 log = (output / "device.log").open("wb")
 logger = subprocess.Popen(["adb", "logcat", "-T", "1", "-b", "all", "-s", "ActivityManager:I",
                            "ActivityTaskManager:I", "AndroidRuntime:E", "lowmemorykiller:I", "am_kill:I",
-                           "am_proc_died:I", "libc:F", "DEBUG:F", "chromium:W", "Tauri:V"], stdout=log)
+                           "am_proc_died:I", "libc:F", "DEBUG:F", "chromium:W", "Tauri:V", "MMPlayback:I"], stdout=log)
 try:
     # Stage the native libraries on the guest first. A large streamed install can lose the package-service pipe.
     subprocess.run(["adb", "install", "--no-streaming", "--no-incremental", "-r", str(apk)], check=True, timeout=120)
@@ -219,7 +265,7 @@ try:
     color((0, 255, 0))
     tap(find("Seek"), 0.72)
     color((255, 0, 255))
-    tap(find("Stop playback"))
+    verify_renderer_recovery()
     color((0, 0, 0))
     find("Open file")
     assert not any(label(n) == filename for n in screen())
@@ -241,11 +287,13 @@ except Exception:
     (output / "failure.png").write_bytes(adb("exec-out", "screencap", "-p"))
     (output / "display.txt").write_bytes(adb("shell", "dumpsys", "window", "displays"))
     (output / "input.txt").write_bytes(adb("shell", "dumpsys", "input"))
+    last_anr = adb("shell", "dumpsys", "activity", "lastanr")
+    (output / "last-anr.txt").write_bytes(last_anr)
     for application in (package, "com.google.android.documentsui"):
         report = adb("shell", "dumpsys", "activity", "exit-info", application)
         (output / (application + "-exit.txt")).write_bytes(report)
         print(report.decode(errors="replace")[-3500:])
-        if application == package and b"(ANR)" in report:
+        if application == package and (b"(ANR)" in report or package.encode() in last_anr):
             traces = adb("shell", "dumpsys", "dropbox", "--print", "data_app_anr").decode(errors="replace")
             sections = re.split(r"(?m)(?=^={10,}$)", traces)
             relevant = [entry for entry in sections if re.search(r"(?m)^Process: " + re.escape(package) + r"\s*$", entry)]

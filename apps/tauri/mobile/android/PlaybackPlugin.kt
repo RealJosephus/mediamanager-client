@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -20,6 +21,7 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import app.tauri.plugin.PluginManager
 import java.util.concurrent.Executors
 import org.json.JSONObject
 
@@ -48,6 +50,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private val layoutDatabase by lazy { host.getDatabasePath("mediamanager.sqlite3").absolutePath }
     private var savedLayout: JSONObject? = null
     private var layoutPending = false
+    private val savedDocumentKey = "dev.mediamanager.playback.document"
 
     private fun readLayout(uri: Uri) {
         savedLayout = null
@@ -75,6 +78,25 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             val surface = PlaybackSurface(host, Build.HARDWARE in setOf("ranchu", "goldfish", "cuttlefish"))
             parent.addView(surface, parent.indexOfChild(webView), ViewGroup.LayoutParams(-1, -1))
             video = surface
+            val registry = (host as AppCompatActivity).savedStateRegistry
+            val restored = registry.consumeRestoredStateForKey(savedDocumentKey)
+            restored?.getString("uri")?.let { document ->
+                val uri = Uri.parse(document)
+                surface.openDocument(uri)
+                surface.seek(restored.getDouble("time"))
+                surface.setPaused(restored.getBoolean("paused"))
+                documentRevision++
+                readLayout(uri)
+            }
+            registry.registerSavedStateProvider(savedDocumentKey) {
+                Bundle().apply {
+                    surface.currentDocument()?.let { document ->
+                        putString("uri", document.toString())
+                        putDouble("time", surface.currentTime())
+                        putBoolean("paused", surface.status().getBoolean("paused"))
+                    }
+                }
+            }
             // The registry can deliver a result saved while DocumentsUI was in front of a reclaimed process.
             documentPicker = (host as AppCompatActivity).activityResultRegistry.register(
                 "dev.mediamanager.playback.openDocument", ActivityResultContracts.StartActivityForResult()
@@ -144,6 +166,14 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             }
             ViewCompat.requestApplyInsets(webView)
         }
+    }
+
+    override fun onWebViewHistoryChanged(webView: WebView) {
+        val activity = webView.context as? AppCompatActivity ?: return
+        if (activity === host || !host.isDestroyed || activity.isDestroyed) return
+        // Wry rebuilt the WebView in a new Activity. Its document picker and native Surface need the same owner.
+        val registration = handle ?: return
+        PluginManager.load(webView, registration.name, PlaybackPlugin(activity), registration.config)
     }
 
     private fun withVideo(invoke: Invoke, action: (PlaybackSurface) -> JSObject?) {
@@ -322,6 +352,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
 
     override fun onDestroy(activity: AppCompatActivity) {
         if (activity === host) {
+            activity.savedStateRegistry.unregisterSavedStateProvider(savedDocumentKey)
             documentPicker?.unregister()
             headset?.unregister()
             headset = null

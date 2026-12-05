@@ -23,4 +23,5 @@
         <activity android:name="dev.mediamanager.playback.QuestActivity" android:exported="false"
                   android:process=":immersive" android:screenOrientation="landscape" />
     </application>
+    <instrumentation android:name=".RestoredControls" android:targetPackage="dev.mediamanager.surfacetest" />
 </manifest>

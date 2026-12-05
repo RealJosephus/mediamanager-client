@@ -26,8 +26,10 @@ if [ ! -f gen/android/settings.gradle.kts ]; then
 fi
 main=gen/android/app/src/main
 java="$main/java/dev/mediamanager/playback"
+mkdir -p "$main/res/values"
+node "$root/tools/android-playback-strings.mjs" > "$main/res/values/playback-strings.xml"
 mkdir -p "$java" "$main/jniLibs/$abi" "$main/assets/licenses"
-cp android/PlaybackPlugin.kt ../android/java/dev/mediamanager/playback/*.java "$java/"
+cp android/PlaybackPlugin.kt android/PlaybackRenderer.kt ../android/java/dev/mediamanager/playback/*.java "$java/"
 quest_build="$root/.test-input/quest"
 bash "$root/tools/build-quest-runtime.sh" "$quest_build" "$abi"
 cp ../quest/*.java "$java/"
