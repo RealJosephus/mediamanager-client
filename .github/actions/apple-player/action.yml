@@ -1,0 +1,36 @@
+name: Build the Apple playback libraries
+description: Compile and cache the pinned libmpv, codecs and MoltenVK for an Apple SDK.
+inputs:
+  sdk:
+    description: Apple device or simulator SDK
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: sdk
+      shell: bash
+      env:
+        APPLE_SDK: ${{ inputs.sdk }}
+      run: echo "build=$(xcrun --sdk "$APPLE_SDK" --show-sdk-build-version)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+      id: player
+      with:
+        path: .test-input/ios-player/install/${{ inputs.sdk }}
+        key: ios-player-${{ inputs.sdk }}-${{ steps.sdk.outputs.build }}-${{ hashFiles('apps/tauri/*sources.json', 'apps/tauri/codec-dependencies.json', 'tools/build-ios-ffmpeg.sh', 'tools/build-ios-player.sh', 'tools/apple-player-target.sh', 'tools/fetch-codec-sources.sh', 'tools/patch-mpv-moltenvk.sh', 'tools/patches/*moltenvk*.patch', 'tools/patches/mpv-ios-audio-session.patch', 'tools/patches/rubberband-apple-size-type.patch', 'tools/patches/ffmpeg-ios-simulator-videotoolbox.patch') }}
+    - name: Compile libmpv and its codec and Vulkan dependencies
+      if: steps.player.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        APPLE_SDK: ${{ inputs.sdk }}
+      run: |
+        brew install meson ninja pkgconf cargo-c
+        mkdir -p .test-input/ios-player
+        python3 -m venv .test-input/ios-player/python
+        source .test-input/ios-player/python/bin/activate
+        python -m pip install 'Jinja2==3.1.6'
+        bash tools/build-ios-player.sh .test-input/ios-player "$APPLE_SDK"
+    - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+      if: steps.player.outputs.cache-hit != 'true'
+      with:
+        path: .test-input/ios-player/install/${{ inputs.sdk }}
+        key: ${{ steps.player.outputs.cache-primary-key }}

@@ -11,7 +11,7 @@
   "scripts": {
     "web:engine": "node tools/prepare-web-engine.mjs",
     "web:serve": "node apps/web/serve.mjs",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.browser.json && tsc -p apps/web/tsconfig.json",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.browser.json && tsc -p apps/web/tsconfig.json && tsc -p apps/tv/tsconfig.json",
     "test": "node --test \"tests/**/*.test.ts\"",
     "inspect:decoders": "node tools/inspect-decoders.ts"
   },

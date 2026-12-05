@@ -1,0 +1,62 @@
+name: Build the Android playback libraries
+description: Compile the pinned native codecs and attach the Rust JNI surface bridge for one ABI.
+inputs:
+  abi:
+    description: Android ABI
+    required: true
+  ndk:
+    description: Side-by-side NDK version
+    default: 28.2.13676358
+runs:
+  using: composite
+  steps:
+    - name: Install Android player build tools
+      shell: bash
+      env:
+        NDK: ${{ inputs.ndk }}
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y nasm ffmpeg python3-pil libclang-dev
+        "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK"
+        echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$NDK" >> "$GITHUB_ENV"
+    - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+      id: cache
+      with:
+        path: .test-input/android/install/${{ inputs.abi }}
+        key: android-player-${{ inputs.abi }}-${{ inputs.ndk }}-${{ hashFiles('apps/tauri/native-sources.json', 'apps/tauri/codec-dependencies.json', 'apps/tauri/android/native/*', 'tools/fetch-codec-sources.sh', 'tools/android-toolchain.sh', 'tools/build-android-ffmpeg.sh', 'tools/build-android-player.sh', 'tools/patches/ffmpeg-android*.patch', 'tools/patches/mpv-android*.patch') }}
+    - id: source
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: echo "revision=$(jq -r '.ffmpeg.commit' apps/tauri/native-sources.json)" >> "$GITHUB_OUTPUT"
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      if: steps.cache.outputs.cache-hit != 'true'
+      with:
+        repository: FFmpeg/FFmpeg
+        ref: ${{ steps.source.outputs.revision }}
+        path: .test-input/android/ffmpeg
+        persist-credentials: false
+    - name: Compile libmpv, FFmpeg and GPU rendering libraries
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        ABI: ${{ inputs.abi }}
+      run: |
+        python3 -m venv "$RUNNER_TEMP/player-build"
+        source "$RUNNER_TEMP/player-build/bin/activate"
+        pip install 'meson==1.10.1' 'Jinja2==3.1.6'
+        archive="$RUNNER_TEMP/cargo-c.tar.gz"
+        curl -fsSL --retry 3 https://github.com/lu-zero/cargo-c/releases/download/v0.10.28/cargo-c-x86_64-unknown-linux-musl.tar.gz -o "$archive"
+        echo "debde8114216946e3f48cd8ec0c92e79734ec728baacd73e99d2889b56f18b3b  $archive" | sha256sum -c -
+        tar -xf "$archive" -C "$RUNNER_TEMP/player-build/bin"
+        export PATH="$(dirname "$(find "$RUNNER_TEMP/player-build/bin" -name cargo-cinstall -type f -print -quit)"):$PATH"
+        bash tools/build-android-player.sh .test-input/android "$ABI"
+    - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+      if: steps.cache.outputs.cache-hit != 'true'
+      with:
+        path: .test-input/android/install/${{ inputs.abi }}
+        key: ${{ steps.cache.outputs.cache-primary-key }}
+    - name: Link the Rust JNI surface bridge
+      shell: bash
+      env:
+        ABI: ${{ inputs.abi }}
+      run: bash tools/build-android-bridge.sh .test-input/android "$ABI"

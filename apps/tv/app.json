@@ -1,0 +1,17 @@
+{
+  "expo": {
+    "name": "MediaManager",
+    "slug": "mediamanager-tv",
+    "version": "0.1.0",
+    "orientation": "landscape",
+    "platforms": ["android", "ios"],
+    "userInterfaceStyle": "dark",
+    "icon": "../web/public/app-icon-512.png",
+    "android": { "package": "dev.mediamanager.tv" },
+    "ios": { "bundleIdentifier": "dev.mediamanager.tv" },
+    "plugins": [
+      ["@react-native-tvos/config-tv", { "isTV": true, "tvosDeploymentTarget": "16.4" }],
+      "./plugins/licenses.cjs"
+    ]
+  }
+}

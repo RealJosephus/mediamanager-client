@@ -1,0 +1,134 @@
+import ExpoModulesCore
+import Metal
+import PlaybackBridge
+import UIKit
+
+private func playbackError(_ message: String) -> NSError {
+    NSError(domain: "TVPlayback", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+}
+
+private final class MetalPicture: UIView {
+    override class var layerClass: AnyClass { CAMetalLayer.self }
+    var metal: CAMetalLayer { layer as! CAMetalLayer }
+}
+
+final class TVPlaybackView: ExpoView {
+    private let picture = MetalPicture()
+    private var player: OpaquePointer?
+    private var source: String?
+    private var attempted = false
+    private var failure: String?
+
+    required init(appContext: AppContext? = nil) {
+        super.init(appContext: appContext)
+        picture.isUserInteractionEnabled = false
+        picture.metal.device = MTLCreateSystemDefaultDevice()
+        addSubview(picture)
+    }
+
+    deinit { if let player { mm_ios_player_destroy(player) } }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let screen = window?.screen, !bounds.isEmpty else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        picture.frame = bounds
+        picture.metal.contentsScale = screen.scale
+        let size = CGSize(width: (bounds.width * screen.scale).rounded(), height: (bounds.height * screen.scale).rounded())
+        if picture.metal.drawableSize != size { picture.metal.drawableSize = size }
+        CATransaction.commit()
+        openIfReady()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { releasePlayer() } else { setNeedsLayout() }
+    }
+
+    func setSource(_ value: String?) {
+        guard value != source else { return }
+        releasePlayer()
+        source = value
+        setNeedsLayout()
+    }
+
+    private func releasePlayer() {
+        if let player { mm_ios_player_destroy(player) }
+        player = nil
+        failure = nil
+        attempted = false
+    }
+
+    private func openIfReady() {
+        guard let source, !attempted else { return }
+        attempted = true
+        let files = FileManager.default
+        guard let url = URL(string: source), url.isFileURL,
+              let cache = files.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            failure = "Select a cached video"
+            return
+        }
+        let file = url.resolvingSymlinksInPath().standardizedFileURL
+        let directory = cache.appendingPathComponent("mediamanager-videos").resolvingSymlinksInPath().standardizedFileURL
+        guard file.deletingLastPathComponent().path == directory.path, files.isReadableFile(atPath: file.path) else {
+            failure = "The cached video is unavailable"
+            return
+        }
+        #if targetEnvironment(simulator)
+        let allowSoftware = true
+        #else
+        let allowSoftware = false
+        #endif
+        guard picture.metal.device != nil,
+              let handle = mm_ios_player_create(Unmanaged.passUnretained(picture.metal).toOpaque(), allowSoftware) else {
+            failure = "Cannot attach libmpv to the Metal layer"
+            return
+        }
+        guard mm_ios_player_open(handle, file.path, 0, false) else {
+            mm_ios_player_destroy(handle)
+            failure = "Cannot open the cached video"
+            return
+        }
+        player = handle
+    }
+
+    private func snapshot(_ player: OpaquePointer, statistics: Bool) throws -> [String: Any] {
+        guard let data = mm_ios_player_snapshot(player, statistics) else { throw playbackError("Cannot read playback state") }
+        defer { mm_ios_player_free_string(data) }
+        guard let state = try JSONSerialization.jsonObject(with: Data(bytes: data, count: strlen(data))) as? [String: Any]
+            else { throw playbackError("Invalid playback state") }
+        if let message = state["error"] as? String { failure = message; throw playbackError(message) }
+        return state
+    }
+
+    func state() throws -> String {
+        if let failure { throw playbackError(failure) }
+        var state: [String: Any] = ["time": 0.0, "duration": 0.0, "paused": true, "statistics": [String: Any]()]
+        if let player {
+            state = try snapshot(player, statistics: false)
+            state["statistics"] = try snapshot(player, statistics: true)
+        }
+        return String(decoding: try JSONSerialization.data(withJSONObject: state), as: UTF8.self)
+    }
+
+    func setPaused(_ value: Bool) throws {
+        guard let player, mm_ios_player_set_paused(player, value) else { throw playbackError("Cannot change playback state") }
+    }
+
+    func seek(_ seconds: Double) throws {
+        guard let player, mm_ios_player_seek(player, seconds) else { throw playbackError("Cannot seek the video") }
+    }
+}
+
+public final class TVPlaybackModule: Module {
+    public func definition() -> ModuleDefinition {
+        Name("TVPlayback")
+        View(TVPlaybackView.self) {
+            Prop("source") { (view: TVPlaybackView, value: String?) in view.setSource(value) }
+            AsyncFunction("playbackState") { (view: TVPlaybackView) in try view.state() }
+            AsyncFunction("setPaused") { (view: TVPlaybackView, value: Bool) in try view.setPaused(value) }
+            AsyncFunction("seek") { (view: TVPlaybackView, seconds: Double) in try view.seek(seconds) }
+        }
+    }
+}

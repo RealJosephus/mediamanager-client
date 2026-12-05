@@ -1,0 +1,32 @@
+import { message as t } from '@mediamanager/i18n';
+export type MediaKind = "photo" | "video";
+const extensions = { photo: /\.(?:jpe?g|png)$/i, video: /\.(?:mkv|mp4|m4v|mov|webm|avi|m2?ts|mpg|mpeg)$/i };
+const titleOrder = new Intl.Collator(undefined, { numeric: true });
+
+export function mediaName(uri: string, kind: MediaKind): string | undefined {
+  const segment = uri.slice(uri.lastIndexOf("/") + 1);
+  let name: string;
+  try { name = decodeURIComponent(segment); } catch { return undefined; }
+  if (!extensions[kind].test(name) || name.startsWith(".") || /[\\/\u0000-\u001f\u007f]/u.test(name)) return undefined;
+  return name;
+}
+
+export function mediaAddress(address: string, kind: MediaKind): { url: string; name: string } {
+  let url: URL;
+  try { url = new URL(address.trim()); } catch { throw new Error(t('player:invalidAddress')); }
+  if (url.protocol !== "https:" || url.username || url.password) throw new Error(t('player:requireHttps'));
+  const name = mediaName(url.pathname, kind);
+  if (!name) throw new Error(kind === "photo" ? t('player:choosePhoto') : t('player:chooseVideo'));
+  return { url: url.href, name };
+}
+
+export type CachedMedia = Readonly<{ uri: string; name: string }>;
+
+export function mediaLibrary(files: readonly { uri: string; isDirectory: boolean }[], kind: MediaKind): CachedMedia[] {
+  const items: CachedMedia[] = [];
+  for (const { uri, isDirectory } of files) {
+    const name = mediaName(uri, kind);
+    if (!isDirectory && name) items.push({ uri, name });
+  }
+  return items.sort((left, right) => titleOrder.compare(left.name, right.name) || left.uri.localeCompare(right.uri));
+}

@@ -1,0 +1,120 @@
+import io
+import json
+import re
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from PIL import Image
+from fixtures import color
+
+package = "dev.mediamanager.tv"
+out = Path(sys.argv[1])
+out.mkdir(parents=True, exist_ok=True)
+
+
+def adb(*args):
+    return subprocess.check_output(["adb", *args], timeout=45)
+
+
+def window():
+    path = "/data/local/tmp/mm-tv.xml"
+    adb("shell", "uiautomator", "dump", path)
+    xml = adb("exec-out", "cat", path)
+    (out / "window.xml").write_bytes(xml)
+    return list(ET.fromstring(xml).iter("node"))
+
+
+def focused():
+    nodes = window()
+    labels = [node.get("content-desc") or node.get("text") or "" for node in nodes if node.get("focused") == "true"]
+    return next((label for label in labels if label), "")
+
+
+def wait_focus(pattern):
+    finish = time.monotonic() + 40
+    while time.monotonic() < finish:
+        value = focused()
+        if re.fullmatch(pattern, value):
+            return value
+    raise AssertionError(f"Expected focus on {pattern}, found {value}")
+
+
+def remote(key):
+    adb("shell", "input", "keyevent", "KEYCODE_" + key)
+
+
+def wait_pixel(name, expected):
+    finish = time.monotonic() + 15
+    while time.monotonic() < finish:
+        data = adb("exec-out", "screencap", "-p")
+        (out / (name + ".png")).write_bytes(data)
+        with Image.open(io.BytesIO(data)).convert("RGB") as image:
+            pixel = image.getpixel((image.width // 2, image.height // 2))
+        if max(abs(a - b) for a, b in zip(pixel, expected)) <= 8:
+            return pixel
+        time.sleep(0.25)
+    raise AssertionError(f"{name} expected {expected}, found {pixel}")
+
+
+try:
+    memory = adb("shell", "cat", "/proc/meminfo").decode()
+    ram = int(re.search(r"^MemTotal:\s+(\d+)", memory, re.M)[1])
+    assert 1024 * 1024 <= ram <= 2 * 1024 * 1024, ram
+    adb("shell", "am", "force-stop", package)
+    launch = adb("shell", "am", "start", "-W", "-n", package + "/.MainActivity").decode()
+    assert "Status: ok" in launch, launch
+    print(launch, ram, "KiB RAM", flush=True)
+    wait_focus(r"Photo 001\.png")
+    adb("shell", "input", "keyevent", "KEYCODE_DPAD_RIGHT")
+    wait_focus(r"Photo 002\.png")
+    delivered = adb("shell", "am", "instrument", "-w", "dev.mediamanager.tv.fixtures/.ScrollRemote")
+    assert b"Delivered 36 D-pad presses" in delivered, delivered
+    name = wait_focus(r"Photo \d{3}\.png")
+    index = int(name[6:9])
+    assert index > 48 and index % 4 == 2, (index, name)
+    adb("shell", "input", "keyevent", "KEYCODE_DPAD_CENTER")
+    wait_focus("Back to photos")
+    pixel = wait_pixel("photo", color(index))
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    wait_focus(re.escape(name))
+    adb("shell", "input", "keyevent", "KEYCODE_DPAD_LEFT")
+    wait_focus(re.escape(f"Photo {index - 1:03d}.png"))
+    adb("shell", "input", "keyevent", "KEYCODE_DPAD_UP")
+    wait_focus(re.escape(f"Photo {index - 5:03d}.png"))
+    print(json.dumps({"selected": name, "pixel": pixel, "coldStartMs": int(re.search(r"TotalTime: (\d+)", launch)[1])}), flush=True)
+
+    adb("shell", "am", "force-stop", package)
+    adb("shell", "am", "start", "-W", "-n", package + "/.MainActivity")
+    wait_focus(r"Photo 001\.png")
+    remote("DPAD_UP")
+    if wait_focus("Videos|Add photo") == "Add photo":
+        remote("DPAD_LEFT")
+        wait_focus("Videos")
+    remote("DPAD_CENTER")
+    wait_focus(r"Television colors\.mkv")
+    remote("DPAD_CENTER")
+    wait_focus("Pause")
+    remote("DPAD_CENTER")
+    wait_focus("Play")
+    green = wait_pixel("video-paused", (0, 255, 0))
+    remote("DPAD_RIGHT")
+    wait_focus("Back 30 s")
+    remote("DPAD_RIGHT")
+    wait_focus("Forward 30 s")
+    remote("DPAD_CENTER")
+    magenta = wait_pixel("video-seek", (255, 0, 254))
+    remote("DPAD_RIGHT")
+    wait_focus("Statistics")
+    remote("DPAD_CENTER")
+    labels = [node.get("text", "") for node in window()]
+    stats = next((label for label in labels if re.search(r"gpu-next|mediacodec_embed", label) and "h264" in label), None)
+    assert stats, labels
+    remote("BACK")
+    wait_focus(r"Television colors\.mkv")
+    print(json.dumps({"video": "Television colors.mkv", "paused": green, "seek": magenta, "statistics": stats}), flush=True)
+finally:
+    (out / "device.log").write_bytes(adb("logcat", "-d", "-s", "ReactNativeJS:V", "ReactNative:W", "AndroidRuntime:E"))
+    adb("shell", "am", "force-stop", package)

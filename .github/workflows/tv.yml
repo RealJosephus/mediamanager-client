@@ -1,0 +1,156 @@
+name: Television gallery
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/i18n/**'
+      - '.github/workflows/tv.yml'
+      - '.github/actions/android-player/action.yml'
+      - '.github/actions/apple-player/action.yml'
+      - 'apps/tv/**'
+      - 'apps/tauri/android/**'
+      - 'apps/tauri/playback/**'
+      - 'apps/tauri/Cargo.*'
+      - 'apps/tauri/native-sources.json'
+      - 'apps/tauri/apple-sources.json'
+      - 'apps/tauri/ios/**'
+      - 'apps/tauri/mobile/ios/Bridge/**'
+      - 'apps/tauri/codec-dependencies.json'
+      - 'apps/web/public/app-icon-512.png'
+      - 'pnpm-lock.yaml'
+      - 'tools/prebuild-tv.sh'
+      - 'tools/stage-apple-tv.py'
+      - 'tools/build-apple-bridge.sh'
+      - 'tools/apple-player-target.sh'
+      - 'tools/build-ios-player.sh'
+      - 'tools/build-ios-ffmpeg.sh'
+      - 'tools/patch-mpv-moltenvk.sh'
+      - 'tools/patches/*moltenvk*.patch'
+      - 'tools/patches/*ios*.patch'
+      - 'tools/patches/rubberband-apple-size-type.patch'
+      - 'tools/android-toolchain.sh'
+      - 'tools/build-android-*.sh'
+      - 'tools/fetch-codec-sources.sh'
+      - 'tools/patches/*android*.patch'
+      - 'tests/tv/**'
+      - 'tests/mobile/ios/TestHost.swift'
+      - 'tests/mobile/enable-emulator-kvm.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  television:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android
+            os: ubuntu-24.04
+          - platform: ios
+            os: macos-26
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 80
+    env:
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.16.0
+          package-manager-cache: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - run: pnpm install --frozen-lockfile
+      - name: Export a bytecode bundle for the target television
+        run: |
+          out="$PWD/.test-output/tv-export"
+          pnpm --filter @mediamanager/tv exec expo export --platform "${{ matrix.platform }}" --output-dir "$out" --max-workers 2
+          bundle=$(find "$out" -name '*.hbc' -print -quit)
+          node tests/tv/verify-bytecode.mjs "$bundle"
+      - uses: ./.github/actions/apple-player
+        if: matrix.platform == 'ios'
+        with:
+          sdk: appletvsimulator
+      - name: Link the tvOS Rust surface and generate its release project
+        if: matrix.platform == 'ios'
+        run: |
+          bash tools/build-apple-bridge.sh .test-input/ios-player appletvsimulator
+          bash tools/prebuild-tv.sh ios
+      - uses: ./.github/actions/android-player
+        if: matrix.platform == 'android'
+        with:
+          abi: x86_64
+      - name: Generate the Android TV project and stage its playback libraries
+        if: matrix.platform == 'android'
+        run: bash tools/prebuild-tv.sh android
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: matrix.platform == 'android'
+        id: gradle
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: television-gradle-${{ runner.arch }}-${{ hashFiles('apps/tv/package.json', 'tools/prebuild-tv.sh') }}
+          restore-keys: television-gradle-${{ runner.arch }}-
+      - name: Build the release APK and inspect its embedded bytecode
+        if: matrix.platform == 'android'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+          (cd apps/tv/android && ./gradlew --no-daemon :app:assembleRelease -PreactNativeArchitectures=x86_64)
+          apk=$(find apps/tv/android/app/build/outputs/apk/release -name '*.apk' -print -quit)
+          unzip -p "$apk" assets/index.android.bundle > .test-output/tv-android.hbc
+          node tests/tv/verify-bytecode.mjs .test-output/tv-android.hbc
+          unzip -p "$apk" assets/MediaManager-Licenses.txt > .test-output/tv-licenses.txt
+          grep -q 'GNU GENERAL PUBLIC LICENSE' .test-output/tv-licenses.txt
+          grep -q 'react-native-tvos 0.88.1-0' .test-output/tv-licenses.txt
+          unzip -Z1 "$apk" | grep -Fx lib/x86_64/libmediamanager_android.so
+          unzip -Z1 "$apk" | grep -Fx assets/PlaybackLicenses/android-sources.json
+          echo "TV_APK=$apk" >> "$GITHUB_ENV"
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: matrix.platform == 'android' && steps.gradle.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: ${{ steps.gradle.outputs.cache-primary-key }}
+      - name: Navigate photos and control libmpv playback on a 1.5 GB Android TV
+        if: matrix.platform == 'android'
+        timeout-minutes: 16
+        run: |
+          sudo apt-get install -y python3-pil
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/tv-gallery-avds"
+          mkdir -p "$ANDROID_AVD_HOME" .test-output/tv
+          image='system-images;android-36;android-tv;x86_64'
+          sdkmanager 'emulator' 'platform-tools' "$image"
+          avdmanager create avd --name gallery --package "$image" --device tv_1080p --path "$ANDROID_AVD_HOME/gallery.avd" <<<no
+          bash tests/mobile/enable-emulator-kvm.sh
+          emulator @gallery -no-window -no-snapshot -no-boot-anim -no-audio -gpu software -cores 2 -memory 1536 -skin 1280x720 > .test-output/tv/emulator.log 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true; wait "$emulator_pid" || true' EXIT
+          timeout 160 adb wait-for-device || { cat .test-output/tv/emulator.log; exit 1; }
+          timeout 280 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          bash tests/tv/android/install.sh "$TV_APK" dev.mediamanager.tv
+          bash tests/tv/android/seed.sh .test-input/tv-fixtures
+          /usr/bin/python3 tests/tv/android-focus.py .test-output/tv
+      - name: Build and navigate the release app on Apple TV 4K
+        if: matrix.platform == 'ios'
+        run: |
+          command -v xcodegen || brew install xcodegen
+          bash tests/tv/ios/launch.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: tv-${{ matrix.platform }}-diagnostics
+          path: |
+            .test-output/tv/
+            .test-output/tvos/build.log
+            .test-output/tvos/focus.xcresult
+          if-no-files-found: ignore

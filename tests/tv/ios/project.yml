@@ -1,0 +1,30 @@
+name: TelevisionTests
+options:
+  bundleIdPrefix: dev.mediamanager.tests
+  deploymentTarget:
+    tvOS: '16.4'
+settings:
+  GENERATE_INFOPLIST_FILE: YES
+  SWIFT_VERSION: '5.0'
+  TARGETED_DEVICE_FAMILY: '3'
+targets:
+  TestHost:
+    type: application
+    platform: tvOS
+    sources: [../../mobile/ios/TestHost.swift]
+  FocusTests:
+    type: bundle.ui-testing
+    platform: tvOS
+    sources: [FocusTests.swift]
+    dependencies:
+      - target: TestHost
+    settings:
+      TEST_TARGET_NAME: TestHost
+schemes:
+  FocusTests:
+    build:
+      targets:
+        TestHost: all
+        FocusTests: [test]
+    test:
+      targets: [FocusTests]

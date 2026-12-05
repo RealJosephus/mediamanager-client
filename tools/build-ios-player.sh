@@ -48,7 +48,9 @@ EOF
 cmake -S "$work/shaderc" -B "$build/shaderc" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_SYSTEM_NAME="$apple_system" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT="$sdkroot" \
   -DCMAKE_OSX_DEPLOYMENT_TARGET="$deployment" -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
-  -DSHADERC_SKIP_TESTS=ON -DSHADERC_SKIP_EXECUTABLES=ON -DSHADERC_SKIP_EXAMPLES=ON -DSPIRV_SKIP_EXECUTABLES=ON
+  -DSHADERC_SKIP_TESTS=ON -DSHADERC_SKIP_EXECUTABLES=ON -DSHADERC_SKIP_EXAMPLES=ON -DSPIRV_SKIP_EXECUTABLES=ON \
+  -DENABLE_GLSLANG_BINARIES:BOOL=OFF
+grep -Fx 'ENABLE_GLSLANG_BINARIES:BOOL=OFF' "$build/shaderc/CMakeCache.txt"
 cmake --build "$build/shaderc" --target shaderc_combined --parallel "$jobs"
 cp "$build/shaderc/libshaderc/libshaderc_combined.a" "$prefix/lib/"
 cp -R "$work/shaderc/libshaderc/include/shaderc" "$prefix/include/"
@@ -111,6 +113,7 @@ build_meson fribidi -Ddocs=false -Dbin=false -Dtests=false
 build_meson harfbuzz -Dauto_features=disabled -Dfreetype=enabled -Dtests=disabled -Dutilities=disabled
 build_meson libass -Dauto_features=disabled -Dcoretext=enabled -Dasm=enabled
 build_meson dav1d -Denable_tools=false -Denable_tests=false
+git -C "$work/rubberband" apply "$tools_dir/patches/rubberband-apple-size-type.patch"
 build_meson rubberband -Dauto_features=disabled -Dfft=builtin -Dresampler=builtin
 git -C "$work/libplacebo" apply "$tools_dir/patches/libplacebo-moltenvk-image-copy.patch"
 build_meson libplacebo -Ddemos=false -Dauto_features=disabled -Dvulkan=enabled -Dvk-proc-addr=enabled \

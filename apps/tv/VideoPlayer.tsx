@@ -1,0 +1,81 @@
+import { useMessages } from '@mediamanager/i18n/react';
+import { requireNativeView, requireOptionalNativeModule } from "expo";
+import { useEffect, useRef, useState, type Ref } from "react";
+import { StyleSheet, Text, View, type ViewProps } from "react-native";
+import { Action } from "./Action";
+import type { CachedMedia } from "./media-files";
+
+interface PlaybackHandle {
+  playbackState(): Promise<string>;
+  setPaused(value: boolean): Promise<void>;
+  seek(seconds: number): Promise<void>;
+}
+interface PlaybackState {
+  error?: string;
+  time: number;
+  duration: number;
+  paused: boolean;
+  statistics: { output?: string; hardwareDecoder?: string; videoCodec?: string };
+}
+export const supportsVideo = requireOptionalNativeModule("TVPlayback") !== null;
+const Surface = supportsVideo ? requireNativeView<ViewProps & { ref?: Ref<PlaybackHandle>; source: string }>("TVPlayback") : null;
+
+function timecode(seconds: number) {
+  const whole = Math.max(0, Math.floor(seconds));
+  return Math.floor(whole / 60) + ":" + String(whole % 60).padStart(2, "0");
+}
+
+export function VideoPlayer({ item, close, insets }: {
+  item: CachedMedia; close: () => void; insets: { paddingHorizontal: number; paddingVertical: number };
+}) {
+  const t = useMessages();
+  const surface = useRef<PlaybackHandle>(null);
+  const [state, setState] = useState<PlaybackState>();
+  const [error, setError] = useState("");
+  const [statistics, setStatistics] = useState(false);
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function read() {
+      try {
+        const handle = surface.current;
+        if (handle) {
+          const value: PlaybackState = JSON.parse(await handle.playbackState());
+          if (active) { setState(value); setError(value.error ?? ""); }
+        }
+      } catch (reason) { if (active) setError(reason instanceof Error ? reason.message : t('player:stateUnavailable')); }
+      if (active) timer = setTimeout(read, 300);
+    }
+    void read();
+    return () => { active = false; clearTimeout(timer); };
+  }, [item.uri]);
+  function command(run: (handle: PlaybackHandle) => Promise<void>) {
+    if (surface.current) void run(surface.current).catch(reason => setError(String(reason)));
+  }
+  const playing = state && !state.paused;
+  const seek = (delta: number) => {
+    if (state && state.duration > 0) command(handle => handle.seek(Math.min(state.duration, Math.max(0, state.time + delta))));
+  };
+  return <View className="flex-1 bg-black">
+    {Surface ? <Surface ref={surface} source={item.uri} style={StyleSheet.absoluteFill} /> : null}
+    <View pointerEvents="box-none" className="flex-1 justify-between" style={insets}>
+      <View className="flex-row items-center justify-between">
+        <Text numberOfLines={1} className="text-osd bg-canvas text-lg px-3">{item.name}</Text>
+        <Action overlay label={t('player:backToVideos')} press={close} />
+      </View>
+      <View className="gap-2 items-start">
+        {error ? <Text accessibilityRole="alert" className="text-osd bg-canvas text-lg">{error}</Text> : null}
+        {statistics && state ? <Text className="text-osd bg-canvas text-lg">
+          {[state.statistics.output, state.statistics.hardwareDecoder, state.statistics.videoCodec].filter(Boolean).join(" · ")}
+        </Text> : null}
+        <View className="flex-row gap-3 items-center">
+          <Action overlay label={playing ? t('common:pause') : t('common:play')} preferred press={() => command(handle => handle.setPaused(Boolean(playing)))} />
+          <Action overlay label={t('player:backThirty')} press={() => seek(-30)} />
+          <Action overlay label={t('player:forwardThirty')} press={() => seek(30)} />
+          <Action overlay label={t('common:statistics')} press={() => setStatistics(value => !value)} />
+          <Text style={{ fontVariant: ["tabular-nums"] }} className="text-osd bg-canvas text-lg px-2">{timecode(state?.time ?? 0)} / {timecode(state?.duration ?? 0)}</Text>
+        </View>
+      </View>
+    </View>
+  </View>;
+}

@@ -6,6 +6,8 @@ on:
     paths:
       - 'packages/i18n/**'
       - '.github/workflows/ios-player.yml'
+      - '.github/actions/apple-player/action.yml'
+      - 'tools/build-apple-bridge.sh'
       - 'apps/tauri/native-sources.json'
       - 'apps/tauri/codec-dependencies.json'
       - 'apps/tauri/apple-sources.json'
@@ -30,6 +32,7 @@ on:
       - 'tools/patches/mpv-moltenvk-resize.patch'
       - 'tools/patches/mpv-ios-audio-session.patch'
       - 'tools/patches/ffmpeg-ios-simulator-videotoolbox.patch'
+      - 'tools/patches/rubberband-apple-size-type.patch'
       - 'tests/native/mpv-playback.c'
       - 'tests/native/ios/**'
   workflow_dispatch:
@@ -51,27 +54,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - id: sdk
-        run: echo "build=$(xcrun --sdk "$APPLE_SDK" --show-sdk-build-version)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
-        id: player
+      - uses: ./.github/actions/apple-player
         with:
-          path: .test-input/ios-player/install/${{ matrix.sdk }}
-          key: ios-player-${{ matrix.sdk }}-${{ steps.sdk.outputs.build }}-${{ hashFiles('apps/tauri/*sources.json', 'apps/tauri/codec-dependencies.json', 'tools/build-ios-ffmpeg.sh', 'tools/build-ios-player.sh', 'tools/apple-player-target.sh', 'tools/fetch-codec-sources.sh', 'tools/patch-mpv-moltenvk.sh', 'tools/patches/*moltenvk*.patch', 'tools/patches/mpv-ios-audio-session.patch', 'tools/patches/ffmpeg-ios-simulator-videotoolbox.patch') }}
-      - name: Compile libmpv and its codec and Vulkan dependencies
-        if: steps.player.outputs.cache-hit != 'true'
-        run: |
-          brew install meson ninja pkgconf cargo-c
-          mkdir -p .test-input/ios-player
-          python3 -m venv .test-input/ios-player/python
-          source .test-input/ios-player/python/bin/activate
-          python -m pip install 'Jinja2==3.1.6'
-          bash tools/build-ios-player.sh .test-input/ios-player "$APPLE_SDK"
-      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
-        if: steps.player.outputs.cache-hit != 'true'
-        with:
-          path: .test-input/ios-player/install/${{ matrix.sdk }}
-          key: ${{ steps.player.outputs.cache-primary-key }}
+          sdk: ${{ matrix.sdk }}
       - name: Link the player and inspect its SDK platform and license inventory
         id: linked
         run: |
@@ -82,6 +67,8 @@ jobs:
           xcrun --sdk "$APPLE_SDK" clang -target "$triple" -Wall -Wextra -Werror tests/native/mpv-playback.c \
             $(pkg-config --static --cflags --libs mpv) -o .test-input/ios-player/playback
           xcrun vtool -show-build .test-input/ios-player/playback | grep -E "platform[[:space:]]+$macho_platform$"
+          xcrun --sdk "$APPLE_SDK" clang -target "$triple" -Wall -Wextra -Werror tests/native/ios/stretch-audio.c \
+            $(pkg-config --static --cflags --libs rubberband) -lc++ -o .test-input/ios-player/stretch-audio
           jq -r 'keys[]' "$prefix/share/ios-sources.json" | while read -r name; do
             test -n "$(find "$prefix/share/licenses/$name" -maxdepth 1 -type f -print -quit)"
           done
@@ -103,23 +90,13 @@ jobs:
             '[.devices[$runtime][] | select(.isAvailable and (.name | startswith($family)))] | first.deviceTypeIdentifier')
           simulator=$(xcrun simctl create "MediaManager Codecs" "$type" "$runtime")
           xcrun simctl bootstatus "$simulator" -b
+          xcrun simctl spawn "$simulator" "$PWD/stretch-audio"
           xcrun simctl spawn "$simulator" "$PWD/playback" "$PWD/sample.mkv"
           xcrun simctl shutdown "$simulator"
       - name: Compile the shared Rust playback core for the Apple target
         id: core
         if: ${{ !cancelled() && steps.linked.outcome == 'success' }}
-        run: |
-          prefix="$PWD/.test-input/ios-player/install/$APPLE_SDK"
-          source tools/apple-player-target.sh "$APPLE_SDK"
-          rustup target add "$rust_target"
-          rustup component add llvm-tools-preview
-          RUSTFLAGS="-Lnative=$prefix/lib" cargo build --locked --release --manifest-path apps/tauri/Cargo.toml \
-            --target "$rust_target" --target-dir .test-input/ios-player/rust -p mediamanager-ios
-          cp ".test-input/ios-player/rust/$rust_target/release/libmediamanager_ios.a" "$prefix/lib/"
-          host=$(rustc -vV | sed -n 's/^host: //p')
-          rust_nm="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-nm"
-          "$rust_nm" --extern-only --defined-only --just-symbol-name "$prefix/lib/libmediamanager_ios.a" > .test-input/ios-player/exports.txt
-          for name in create open seek set_paused snapshot free_string destroy; do grep -Fx "_mm_ios_player_$name" .test-input/ios-player/exports.txt; done
+        run: bash tools/build-apple-bridge.sh .test-input/ios-player "$APPLE_SDK"
       - name: Launch the libmpv, VideoToolbox and WKWebView surface fixture
         id: fixture
         if: ${{ !cancelled() && steps.core.outcome == 'success' && matrix.sdk == 'iphonesimulator' }}

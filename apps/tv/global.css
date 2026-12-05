@@ -1,0 +1,10 @@
+@import "tailwindcss";
+@import "uniwind";
+
+@theme {
+  --color-canvas: #0a0a0a;
+  --color-stage: #121212;
+  --color-osd: #e5e5ea;
+  --color-ink: #f5f5f7;
+  --color-secondary: #a1a1a6;
+}

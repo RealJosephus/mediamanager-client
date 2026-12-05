@@ -1,0 +1,139 @@
+import { useMessages } from '@mediamanager/i18n/react';
+import "./global.css";
+import { FlashList, type ListRenderItemInfo } from "@shopify/flash-list";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  AppState, BackHandler, Image, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View,
+} from "react-native";
+import { Action } from "./Action";
+import { VideoPlayer, supportsVideo } from "./VideoPlayer";
+import { cacheMedia, listMedia } from "./media-cache";
+import type { CachedMedia, MediaKind } from "./media-files";
+
+type Screen = { kind: "library" } | { kind: "add" } | { kind: "detail"; item: CachedMedia };
+const keyForItem = (item: CachedMedia) => item.uri;
+const styles = StyleSheet.create({
+  tile: { margin: 6, padding: 4, borderRadius: 12, borderWidth: 2, borderColor: "transparent" },
+  focusedTile: { borderColor: "#ffffff", transform: [{ scale: 1.035 }] },
+  poster: { width: "100%", aspectRatio: 16 / 9, backgroundColor: "#121212", borderRadius: 8 },
+  lightbox: { position: "absolute", width: "100%", height: "100%" },
+});
+
+function MediaGrid({ items, kind, returnTo, open }: {
+  items: CachedMedia[]; kind: MediaKind; returnTo: string | null; open: (item: CachedMedia) => void;
+}) {
+  const index = Math.max(0, items.findIndex(item => item.uri === returnTo));
+  const preferred = items[index]?.uri;
+  const tile = useCallback(({ item, target }: ListRenderItemInfo<CachedMedia>) => {
+    const cell = target === "Cell";
+    return <Pressable accessibilityRole="imagebutton" accessibilityLabel={item.name} focusable={cell}
+      hasTVPreferredFocus={cell && item.uri === preferred} onPress={() => open(item)}
+      style={({ focused }) => [styles.tile, focused && styles.focusedTile]}>
+      {kind === "photo" ? <Image source={cell ? { uri: item.uri } : undefined} resizeMode="cover"
+        resizeMethod="resize" fadeDuration={0} style={styles.poster} />
+        : <View style={styles.poster} className="justify-end p-3">
+          <Text className="text-secondary text-lg">{item.name.split(".").at(-1)?.toUpperCase()}</Text>
+        </View>}
+      <Text numberOfLines={1} className="pt-2 text-ink text-lg font-medium">{item.name}</Text>
+    </Pressable>;
+  }, [kind, open, preferred]);
+  return <FlashList data={items} renderItem={tile} keyExtractor={keyForItem}
+    numColumns={4} initialScrollIndex={index} drawDistance={480} />;
+}
+
+export function App() {
+  const t = useMessages();
+  const { width, height } = useWindowDimensions();
+  const insets = { paddingHorizontal: width * 68 / 1920, paddingVertical: height * 48 / 1080 };
+  const [screen, setScreen] = useState<Screen>({ kind: "library" });
+  const [kind, setKind] = useState<MediaKind>("photo");
+  const [items, setItems] = useState<CachedMedia[]>([]);
+  const [address, setAddress] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const returning = useRef<Record<MediaKind, string | null>>({ photo: null, video: null });
+  const download = useRef<AbortController | null>(null);
+  const refresh = useCallback(() => {
+    try { setItems(listMedia(kind)); }
+    catch { setItems([]); setError(t('player:cacheUnavailable')); }
+  }, [kind]);
+  useEffect(() => {
+    refresh();
+    const subscription = AppState.addEventListener("change", state => { if (state === "active") refresh(); });
+    return () => { subscription.remove(); download.current?.abort(); };
+  }, [refresh]);
+
+  const back = useCallback(() => {
+    download.current?.abort();
+    download.current = null;
+    setSaving(false);
+    setError("");
+    setScreen({ kind: "library" });
+  }, []);
+  useEffect(() => {
+    if (screen.kind === "library") return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => { back(); return true; });
+    return () => subscription.remove();
+  }, [back, screen.kind]);
+  const open = useCallback((item: CachedMedia) => {
+    returning.current[kind] = item.uri;
+    setError("");
+    setScreen({ kind: "detail", item });
+  }, [kind]);
+  const save = async () => {
+    if (download.current) return;
+    const transfer = new AbortController();
+    download.current = transfer;
+    setSaving(true);
+    setError("");
+    try {
+      const uri = await cacheMedia(address, kind, transfer.signal);
+      if (download.current !== transfer || !uri) return;
+      returning.current[kind] = uri;
+      setAddress("");
+      refresh();
+      back();
+    } catch (reason) {
+      if (download.current === transfer) setError(reason instanceof Error ? reason.message : t('player:downloadFailed'));
+    } finally {
+      if (download.current === transfer) { download.current = null; setSaving(false); }
+    }
+  };
+
+  if (screen.kind === "detail" && kind === "video") return <VideoPlayer item={screen.item} close={back} insets={insets} />;
+  if (screen.kind === "detail") return <View className="flex-1 bg-black">
+    <Image source={{ uri: screen.item.uri }} accessibilityLabel={screen.item.name} resizeMode="contain"
+      style={styles.lightbox} onError={() => setError(t('player:photoUnavailable'))} />
+    <View pointerEvents="box-none" className="flex-1 items-start justify-between" style={insets}>
+      <Action label={t('player:backToPhotos')} press={back} preferred />
+      <Text className="text-ink text-xl bg-canvas px-3 py-1">{error || screen.item.name}</Text>
+    </View>
+  </View>;
+  if (screen.kind === "add") return <View className="flex-1 bg-canvas justify-center gap-5" style={insets}>
+    <Text accessibilityRole="header" className="text-ink text-4xl font-semibold">{t(kind === 'photo' ? 'player:addPhoto' : 'player:addVideo')}</Text>
+    <Text className="text-secondary text-lg">{kind === "photo" ? t('player:photoAddressHint') : t('player:videoAddressHint')}</Text>
+    <TextInput value={address} onChangeText={setAddress} accessibilityLabel={kind === "photo" ? t('player:photoAddress') : t('player:videoAddress')} placeholder="https://"
+      autoCapitalize="none" autoCorrect={false} keyboardType="url" editable={!saving} onSubmitEditing={save}
+      className="text-ink text-xl rounded-lg px-4 py-3 bg-stage" placeholderTextColor="#a1a1a6" />
+    {error ? <Text accessibilityRole="alert" className="text-ink text-lg">{error}</Text> : null}
+    <View className="flex-row gap-4">
+      {saving ? <Text className="text-secondary text-lg">{t('player:downloading')}</Text> : <Action label={t(kind === 'photo' ? 'player:savePhoto' : 'player:saveVideo')} press={save} />}
+      <Action label={t('common:cancel')} press={back} />
+    </View>
+  </View>;
+  return <View className="flex-1 bg-canvas" style={insets}>
+    <View className="flex-row justify-between items-center pb-4">
+      <Text accessibilityRole="header" className="text-ink text-4xl font-semibold">{kind === "photo" ? t('player:photos') : t('player:videos')}</Text>
+      <View className="flex-row gap-3">
+        {supportsVideo ? <Action label={kind === "photo" ? t('player:videos') : t('player:photos')} press={() => {
+          setItems([]); setAddress(""); setError(""); setKind(kind === "photo" ? "video" : "photo");
+        }} /> : null}
+        <Action label={t(kind === 'photo' ? 'player:addPhoto' : 'player:addVideo')} preferred={!items.length} press={() => { setError(""); setScreen({ kind: "add" }); }} />
+      </View>
+    </View>
+    {error ? <Text accessibilityRole="alert" className="text-ink text-lg">{error}</Text> : null}
+    {items.length
+      ? <MediaGrid key={kind} items={items} kind={kind} returnTo={returning.current[kind]} open={open} />
+      : <Text className="text-secondary text-lg">{t('player:cacheEviction')}</Text>}
+  </View>;
+}

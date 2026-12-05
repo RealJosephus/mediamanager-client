@@ -6,3 +6,8 @@ node_modules/
 /tests/mobile/ios/*.xcodeproj/
 /tests/native/ios/*.xcodeproj/
 /apps/web/dist/
+/apps/tv/.expo/
+/apps/tv/android/
+/apps/tv/ios/
+/apps/tv/uniwind-types.d.ts
+/tests/tv/ios/*.xcodeproj/

@@ -1,0 +1,27 @@
+require 'json'
+
+Pod::Spec.new do |s|
+  s.name = 'TVPlayback'
+  s.version = '0.1.0'
+  s.summary = 'MediaManager television playback surface'
+  s.homepage = 'https://github.com/RealJosephus/mediamanager-client'
+  s.source = { :git => s.homepage + '.git' }
+  s.authors = 'MediaManager contributors'
+  s.license = { :type => 'GPL-3.0-or-later' }
+  s.platforms = { :tvos => '16.4' }
+  s.static_framework = true
+  s.swift_version = '5.9'
+  s.source_files = '*.swift'
+  s.dependency 'ExpoModulesCore'
+  bridge = File.expand_path('../../../../tauri/mobile/ios/Bridge', __dir__)
+  s.pod_target_xcconfig = {
+    'DEFINES_MODULE' => 'YES',
+    'SWIFT_INCLUDE_PATHS' => %Q[$(inherited) "#{bridge}"]
+  }
+  config = File.expand_path('../../../ios/PlaybackLinkFlags.json', __dir__)
+  if File.file?(config)
+    s.user_target_xcconfig = JSON.parse(File.read(config)).to_h do |sdk, flags|
+      ["OTHER_LDFLAGS[sdk=#{sdk}*]", "$(inherited) #{flags}"]
+    end
+  end
+end

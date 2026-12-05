@@ -2,5 +2,7 @@
   "play": "Play",
   "pause": "Pause",
   "replay": "Replay",
-  "off": "Off"
+  "off": "Off",
+  "cancel": "Cancel",
+  "statistics": "Statistics"
 }
