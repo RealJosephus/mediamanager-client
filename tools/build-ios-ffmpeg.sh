@@ -3,14 +3,10 @@ set -euo pipefail
 
 work=$(cd "$1" && pwd)
 sdk=$2
-case "$sdk" in
-  iphoneos) triple=arm64-apple-ios15.0 ;;
-  iphonesimulator) triple=arm64-apple-ios15.0-simulator ;;
-  *) echo "Unsupported iOS SDK: $sdk" >&2; exit 2 ;;
-esac
+source "$(dirname "$0")/apple-player-target.sh" "$sdk"
 prefix="$work/install/$sdk"
 simulator_patch=$(cd "$(dirname "$0")/patches" && pwd)/ffmpeg-ios-simulator-videotoolbox.patch
-if [[ "$sdk" == iphonesimulator ]] && ! git -C "$work/ffmpeg" apply --reverse --check "$simulator_patch" 2>/dev/null; then
+if [[ "$sdk" == *simulator ]] && ! git -C "$work/ffmpeg" apply --reverse --check "$simulator_patch" 2>/dev/null; then
   git -C "$work/ffmpeg" apply "$simulator_patch"
 fi
 sdkroot=$(xcrun --sdk "$sdk" --show-sdk-path)

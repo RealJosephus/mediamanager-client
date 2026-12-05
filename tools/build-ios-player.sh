@@ -5,11 +5,7 @@ work=$(cd "$1" && pwd)
 sdk=$2
 tools_dir=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$tools_dir")
-case "$sdk" in
-  iphoneos) triple=arm64-apple-ios15.0; rust_target=aarch64-apple-ios; slice=ios-arm64 ;;
-  iphonesimulator) triple=arm64-apple-ios15.0-simulator; rust_target=aarch64-apple-ios-sim; slice=ios-arm64_x86_64-simulator ;;
-  *) echo "Unsupported iOS SDK: $sdk" >&2; exit 2 ;;
-esac
+source "$tools_dir/apple-player-target.sh" "$sdk"
 prefix="$work/install/$sdk"
 build="$work/build-$sdk-player"
 sdkroot=$(xcrun --sdk "$sdk" --show-sdk-path)
@@ -30,7 +26,7 @@ fi
 echo "$(jq -r '.moltenvk.sha256' "$apple")  $archive" | shasum -a 256 -c -
 library="MoltenVK/MoltenVK/static/MoltenVK.xcframework/$slice/libMoltenVK.a"
 tar -xf "$archive" -C "$build" "$library" MoltenVK/MoltenVK/include MoltenVK/LICENSE
-if [[ "$sdk" == iphonesimulator ]]; then
+if [[ "$slice" == *_* ]]; then
   xcrun lipo "$build/$library" -thin arm64 -output "$prefix/lib/libMoltenVK.a"
 else
   cp "$build/$library" "$prefix/lib/"
@@ -50,8 +46,8 @@ Libs.private: -lc++ -framework Metal -framework Foundation -framework QuartzCore
 EOF
 
 cmake -S "$work/shaderc" -B "$build/shaderc" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT="$sdkroot" \
-  -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
+  -DCMAKE_SYSTEM_NAME="$apple_system" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT="$sdkroot" \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET="$deployment" -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
   -DSHADERC_SKIP_TESTS=ON -DSHADERC_SKIP_EXECUTABLES=ON -DSHADERC_SKIP_EXAMPLES=ON -DSPIRV_SKIP_EXECUTABLES=ON
 cmake --build "$build/shaderc" --target shaderc_combined --parallel "$jobs"
 cp "$build/shaderc/libshaderc/libshaderc_combined.a" "$prefix/lib/"
@@ -94,7 +90,7 @@ objcpp_link_args = link
 prefer_static = true
 [host_machine]
 system = 'darwin'
-subsystem = 'ios'
+subsystem = '$apple_os'
 cpu_family = 'aarch64'
 cpu = 'arm64'
 endian = 'little'

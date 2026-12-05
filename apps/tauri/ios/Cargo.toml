@@ -8,6 +8,6 @@ publish = false
 [lib]
 crate-type = ["staticlib"]
 
-[target.'cfg(target_os = "ios")'.dependencies]
+[target.'cfg(any(target_os = "ios", target_os = "tvos"))'.dependencies]
 mediamanager-native-playback = { path = "../playback" }
 serde_json = "1"

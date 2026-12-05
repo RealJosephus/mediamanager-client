@@ -88,7 +88,7 @@ impl<S> NativePlayer<S> {
     ///
     /// # Safety
     /// The layer must belong to `surface` and remain valid until `surface` is dropped.
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
     pub unsafe fn attach_metal(
         surface: S,
         layer: NonNull<std::ffi::c_void>,
@@ -136,7 +136,7 @@ impl<S> NativePlayer<S> {
         for (name, value) in [
             (c"wid", id.as_str()),
             (c"vo", "gpu-next"),
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
             (c"gpu-api", "vulkan"),
             (c"gpu-context", context),
             #[cfg(windows)]
@@ -184,7 +184,7 @@ impl<S> NativePlayer<S> {
         self.command(&["loadfile", source, "replace"])
     }
 
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    #[cfg(any(target_os = "android", target_os = "ios", target_os = "tvos"))]
     pub fn open_at(&self, source: &str, seconds: f64, paused: bool) -> Result<(), String> {
         if !seconds.is_finite() || seconds < 0.0 {
             return Err("Invalid playback position".into());

@@ -1,4 +1,4 @@
-#![cfg(target_os = "ios")]
+#![cfg(any(target_os = "ios", target_os = "tvos"))]
 
 use mediamanager_native_playback::NativePlayer;
 use serde_json::json;
@@ -35,7 +35,7 @@ pub unsafe extern "C" fn mm_ios_player_create(
     match unsafe { NativePlayer::attach_metal(MetalLayer(layer), layer, allow_software) } {
         Ok(player) => Box::into_raw(Box::new(IosPlayer(player))),
         Err(error) => {
-            eprintln!("Cannot attach the iOS Metal player: {error}");
+            eprintln!("Cannot attach the Metal player: {error}");
             ptr::null_mut()
         }
     }
@@ -43,7 +43,7 @@ pub unsafe extern "C" fn mm_ios_player_create(
 
 fn report(result: Result<(), String>) -> bool {
     if let Err(error) = result {
-        eprintln!("iOS playback: {error}");
+        eprintln!("Apple playback: {error}");
         return false;
     }
     true
