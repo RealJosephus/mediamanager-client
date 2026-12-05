@@ -2,7 +2,9 @@ package dev.mediamanager.playback;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.hardware.HardwareBuffer;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.ParcelFileDescriptor;
@@ -160,10 +162,24 @@ public final class QuestActivity extends Activity {
 
     static String computeCapabilities() {
         System.loadLibrary("mediamanager_quest");
-        return probeCompute();
+        if (Build.VERSION.SDK_INT >= 26) {
+            try (HardwareBuffer rgba = HardwareBuffer.create(4, 4, HardwareBuffer.RGBA_8888, 1, HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE)) {
+                return inspectSampleBuffer(rgba);
+            } catch (IllegalArgumentException | UnsupportedOperationException unavailable) {
+                return probeCompute(null, 0, 0) + ", RGBA sampled buffer unavailable";
+            }
+        }
+        return probeCompute(null, 0, 0);
     }
 
-    private static native String probeCompute();
+    static String inspectSampleBuffer(HardwareBuffer buffer) {
+        if (buffer.getLayers() != 1 || (buffer.getUsage() & HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE) == 0
+                || (buffer.getUsage() & HardwareBuffer.USAGE_PROTECTED_CONTENT) != 0)
+            throw new IllegalArgumentException("Expected a single sampled image");
+        return probeCompute(buffer, buffer.getWidth(), buffer.getHeight());
+    }
+
+    private static native String probeCompute(Object buffer, int width, int height);
     private native String runMovie(int width, int height, int projection, int packing, boolean swapEyes,
                                    float widthMetres, float distanceMetres, float arcDegrees, float convergenceDegrees,
                                    float subtitleDistanceMetres, float projectionYaw, float projectionPitch, float projectionRoll, float lensDegrees,

@@ -2,10 +2,12 @@ package dev.mediamanager.playback;
 
 import android.app.Activity;
 import android.graphics.Color;
+import android.graphics.ImageFormat;
 import android.graphics.PixelFormat;
 import android.hardware.HardwareBuffer;
 import android.media.Image;
 import android.media.ImageReader;
+import android.media.MediaPlayer;
 import android.opengl.EGLConfig;
 import android.opengl.EGLContext;
 import android.opengl.EGLDisplay;
@@ -32,13 +34,11 @@ public final class ProjectionActivity extends Activity {
     }
 
     private void exercise() throws Exception {
-        String compute = QuestActivity.computeCapabilities();
-        if (!compute.matches(".+, FP16 arithmetic (yes|no), 16-bit storage (yes|no), compute-only queue family (none|[0-9]+), Android hardware buffer extension (yes|no)")
-                && !(compute.startsWith("Vulkan compute query unavailable (") &&
-                    !getPackageManager().hasSystemFeature("android.hardware.vulkan.version", (1 << 22) | (1 << 12)))) {
-            throw new AssertionError("Unexpected device capability report: " + compute);
+        if (getIntent().getBooleanExtra("compute", false)) {
+            verifyDecoderBuffers();
+            Log.i("MMProjection", "Released sampled decoder buffers");
+            return;
         }
-        Log.i("MMProjection", compute);
         EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
         int[] scratch = new int[1];
         if (!eglInitialize(display, scratch, 0, scratch, 0)) throw new AssertionError("EGL initialization failed");
@@ -77,6 +77,50 @@ public final class ProjectionActivity extends Activity {
         Log.i("MMProjection", "Four projected movies released");
         verifyStereo();
         Log.i("MMProjection", "Stereo HEVC movie released");
+    }
+
+    private void verifyDecoderBuffers() throws Exception {
+        String compute = QuestActivity.computeCapabilities();
+        Log.i("MMProjection", compute);
+        boolean importable = compute.contains("Android hardware buffer extension yes");
+        if (importable && !compute.contains("sampled buffer 4x4 bound (Vulkan format "))
+            throw new AssertionError(compute);
+        if (!compute.contains("FP16 arithmetic ") && !(compute.startsWith("Vulkan compute query unavailable (")
+                && !getPackageManager().hasSystemFeature("android.hardware.vulkan.version", (1 << 22) | (1 << 12))))
+            throw new AssertionError(compute);
+        File movie = movieFile("tv-colors.mkv");
+        try (ImageReader output = ImageReader.newInstance(256, 144, ImageFormat.PRIVATE, 3, HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE)) {
+            MediaPlayer decoder = new MediaPlayer();
+            try {
+                decoder.setDataSource(movie.getAbsolutePath());
+                decoder.setSurface(output.getSurface());
+                decoder.setVolume(0, 0);
+                decoder.prepare();
+                decoder.start();
+                int count = 0;
+                long previous = Long.MIN_VALUE, deadline = SystemClock.uptimeMillis() + 15000;
+                while (count < 2 && SystemClock.uptimeMillis() < deadline) {
+                    try (Image image = output.acquireLatestImage()) {
+                        if (image != null) {
+                            if (image.getTimestamp() <= previous || image.getPlanes().length != 0
+                                    || image.getCropRect().width() != 256 || image.getCropRect().height() != 144)
+                                throw new AssertionError("Unexpected opaque decoder image: " + image.getCropRect());
+                            previous = image.getTimestamp();
+                            try (HardwareBuffer buffer = image.getHardwareBuffer()) {
+                                if (buffer == null) throw new AssertionError("Decoder did not supply a hardware buffer");
+                                String bound = QuestActivity.inspectSampleBuffer(buffer);
+                                Log.i("MMProjection", "Decoded AVC timestamp " + previous + " usage " + buffer.getUsage() + ": " + bound);
+                                if (importable && !bound.contains("sampled buffer " + buffer.getWidth() + "x" + buffer.getHeight() + " bound (Vulkan format "))
+                                    throw new AssertionError(bound);
+                                count++;
+                            }
+                        }
+                    }
+                    Thread.sleep(12);
+                }
+                if (count != 2) throw new AssertionError("Received " + count + " opaque AVC frames");
+            } finally { decoder.release(); }
+        }
     }
 
     private File movieFile(String name) throws Exception {

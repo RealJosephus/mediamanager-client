@@ -102,6 +102,12 @@ for gpu in false true; do
   adb logcat -d -s MMSpatialSubs:I AndroidRuntime:E
   adb shell am force-stop dev.mediamanager.surfacetest
 done
+adb logcat -c
+adb shell am start -W -n dev.mediamanager.surfacetest/dev.mediamanager.playback.ProjectionActivity --ez compute true
+timeout 30 bash -c 'until adb logcat -d -s MMProjection:I | grep -F "Released sampled decoder buffers"; do sleep 0.5; done' || status=1
+adb logcat -d -s MMProjection:I AndroidRuntime:E
+adb shell am force-stop dev.mediamanager.surfacetest
+adb logcat -c
 adb shell am start -W -n dev.mediamanager.surfacetest/dev.mediamanager.playback.ProjectionActivity
 timeout 100 bash -c 'until adb logcat -d -s MMProjection:I | grep -F "Stereo HEVC movie released"; do sleep 1; done' || status=1
 adb logcat -d -s MMProjection:V AndroidRuntime:E

@@ -22,6 +22,50 @@ void check_stereo_screen(XrSession session, const XrGraphicsBindingVulkanKHR *gp
     fprintf(stderr, "%s returned %d\n", #call, result_); exit(1); } } while (0)
 #define LOAD(name) PFN_##name name; CHECK(xrGetInstanceProcAddr(instance, #name, (PFN_xrVoidFunction *)&name))
 
+static void check_compute(VkPhysicalDevice gpu, const VkQueueFamilyProperties *families, uint32_t count)
+{
+    struct mm_compute_device compute;
+    VkInstance independent;
+    VkPhysicalDevice selected;
+    assert(mm_open_compute_gpu(&independent, &selected) == VK_SUCCESS);
+    assert(mm_read_compute_device(independent, selected, &compute) == VK_SUCCESS);
+    vkDestroyInstance(independent, NULL);
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(gpu, &props);
+    // Both instances run on the runner's only GPU, Mesa lavapipe.
+    assert(!strcmp(compute.properties.deviceName, props.deviceName));
+    int compute_only = -1;
+    for (uint32_t i = 0; i < count; i++) {
+        if (families[i].queueCount && (families[i].queueFlags & (VK_QUEUE_COMPUTE_BIT | VK_QUEUE_GRAPHICS_BIT)) == VK_QUEUE_COMPUTE_BIT) {
+            compute_only = (int)i;
+            break;
+        }
+    }
+    uint32_t extension_count = 0;
+    assert(vkEnumerateDeviceExtensionProperties(gpu, NULL, &extension_count, NULL) == VK_SUCCESS);
+    VkExtensionProperties *gpu_extensions = calloc(extension_count, sizeof(*gpu_extensions));
+    assert(gpu_extensions && vkEnumerateDeviceExtensionProperties(gpu, NULL, &extension_count, gpu_extensions) == VK_SUCCESS);
+    bool android_buffer = false;
+    for (uint32_t i = 0; i < extension_count; i++)
+        android_buffer |= !strcmp(gpu_extensions[i].extensionName, "VK_ANDROID_external_memory_android_hardware_buffer");
+    free(gpu_extensions);
+    fprintf(stderr, "Vulkan GPU %s: queried compute family %d, AHB extension %d; runtime family %d, AHB extension %d\n",
+            props.deviceName, compute.compute_family, compute.android_buffer, compute_only, android_buffer);
+    assert(compute.compute_family == compute_only);
+    assert(compute.general_compute_family >= 0 && (uint32_t)compute.general_compute_family < count);
+    assert(families[compute.general_compute_family].queueFlags & VK_QUEUE_COMPUTE_BIT);
+    assert(compute.android_buffer == android_buffer);
+    VkPhysicalDeviceVulkan12Features v12 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    VkPhysicalDeviceVulkan11Features v11 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, .pNext = &v12};
+    VkPhysicalDeviceFeatures2 features = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &v11};
+    assert(props.apiVersion >= VK_API_VERSION_1_2);
+    vkGetPhysicalDeviceFeatures2(gpu, &features);
+    assert(compute.arithmetic16 == (v12.shaderFloat16 == VK_TRUE));
+    assert(compute.storage16 == (v11.storageBuffer16BitAccess == VK_TRUE));
+    printf("Vulkan GPU %s, FP16 arithmetic %d, 16-bit storage %d, compute-only queue family %d\n",
+           props.deviceName, compute.arithmetic16, compute.storage16, compute.compute_family);
+}
+
 static void send_input(int fd, const struct r_remote_data *packet)
 {
     size_t sent = 0;
@@ -158,29 +202,7 @@ int main(void)
     VkQueueFamilyProperties *families = calloc(count, sizeof(*families));
     assert(count > 0 && families);
     vkGetPhysicalDeviceQueueFamilyProperties(binding.physicalDevice, &count, families);
-    struct mm_compute_device compute;
-    assert(mm_probe_compute_device(&compute) == VK_SUCCESS);
-    VkPhysicalDeviceProperties props;
-    vkGetPhysicalDeviceProperties(binding.physicalDevice, &props);
-    // Both instances run on the runner's only GPU, Mesa lavapipe.
-    assert(!strcmp(compute.properties.deviceName, props.deviceName));
-    int compute_only = -1;
-    for (uint32_t i = 0; i < count; i++) {
-        if (families[i].queueCount && (families[i].queueFlags & (VK_QUEUE_COMPUTE_BIT | VK_QUEUE_GRAPHICS_BIT)) == VK_QUEUE_COMPUTE_BIT) {
-            compute_only = (int)i;
-            break;
-        }
-    }
-    assert(compute.compute_family == compute_only && !compute.android_buffer);
-    VkPhysicalDeviceVulkan12Features v12 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
-    VkPhysicalDeviceVulkan11Features v11 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, .pNext = &v12};
-    VkPhysicalDeviceFeatures2 features = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &v11};
-    assert(props.apiVersion >= VK_API_VERSION_1_2);
-    vkGetPhysicalDeviceFeatures2(binding.physicalDevice, &features);
-    assert(compute.arithmetic16 == (v12.shaderFloat16 == VK_TRUE));
-    assert(compute.storage16 == (v11.storageBuffer16BitAccess == VK_TRUE));
-    printf("Vulkan GPU %s, FP16 arithmetic %d, 16-bit storage %d, compute-only queue family %d\n",
-           props.deviceName, compute.arithmetic16, compute.storage16, compute.compute_family);
+    check_compute(binding.physicalDevice, families, count);
     while (binding.queueFamilyIndex < count && !(families[binding.queueFamilyIndex].queueFlags & VK_QUEUE_GRAPHICS_BIT))
         binding.queueFamilyIndex++;
     free(families);

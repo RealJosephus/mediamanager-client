@@ -2,6 +2,7 @@
 #define XR_USE_GRAPHICS_API_OPENGL_ES
 #include <android/log.h>
 #include <android/native_window_jni.h>
+#include <dlfcn.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
@@ -12,6 +13,7 @@
 #include <string.h>
 #include <time.h>
 #include "actions.h"
+#include "buffer-import.h"
 #include "color-space.h"
 #include "compute.h"
 #include "layers.h"
@@ -349,12 +351,17 @@ static bool play(struct movie *m)
     return true;
 }
 
-JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_probeCompute(JNIEnv *env, jclass type)
+JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_probeCompute(JNIEnv *env, jclass type,
+                                                                                   jobject buffer, jint width, jint height)
 {
     (void)type;
     struct mm_compute_device device;
-    VkResult result = mm_probe_compute_device(&device);
-    char text[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE + 160];
+    VkInstance instance;
+    VkPhysicalDevice gpu;
+    VkResult result = mm_open_compute_gpu(&instance, &gpu);
+    bool opened = result == VK_SUCCESS;
+    if (opened) result = mm_read_compute_device(instance, gpu, &device);
+    char text[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE + 240];
     if (result != VK_SUCCESS) {
         snprintf(text, sizeof(text), "Vulkan compute query unavailable (%d)", (int)result);
     } else {
@@ -363,7 +370,22 @@ JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_probeComp
         snprintf(text, sizeof(text), "%s, FP16 arithmetic %s, 16-bit storage %s, compute-only queue family %s, Android hardware buffer extension %s",
                  device.properties.deviceName, device.arithmetic16 ? "yes" : "no", device.storage16 ? "yes" : "no",
                  queue, device.android_buffer ? "yes" : "no");
+        if (buffer && device.android_buffer && device.properties.apiVersion >= VK_API_VERSION_1_1) {
+            // The OpenXR loader also runs on API 24. HardwareBuffer entered the NDK in API 26.
+            typedef struct AHardwareBuffer *(*from_java_fn)(JNIEnv *, jobject);
+            from_java_fn from_java = (from_java_fn)dlsym(RTLD_DEFAULT, "AHardwareBuffer_fromHardwareBuffer");
+            VkFormat format = VK_FORMAT_UNDEFINED;
+            int family = device.compute_family >= 0 ? device.compute_family : device.general_compute_family;
+            VkResult bound = from_java ? mm_check_buffer_import(instance, gpu, family, from_java(env, buffer),
+                (uint32_t)width, (uint32_t)height, &format) : VK_ERROR_EXTENSION_NOT_PRESENT;
+            size_t offset = strlen(text);
+            if (bound == VK_SUCCESS)
+                snprintf(text + offset, sizeof(text) - offset, ", sampled buffer %dx%d bound (Vulkan format %d)", width, height, format);
+            else
+                snprintf(text + offset, sizeof(text) - offset, ", sampled buffer %dx%d import failed (%d)", width, height, bound);
+        }
     }
+    if (opened) vkDestroyInstance(instance, NULL);
     return (*env)->NewStringUTF(env, text);
 }
 
