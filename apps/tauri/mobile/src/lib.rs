@@ -48,7 +48,7 @@ async fn stop(webview: Webview) -> Result<Value, String> {
 
 #[tauri::mobile_entry_point]
 pub fn run() {
-    let playback = tauri::plugin::Builder::new("playback")
+    let playback = tauri::plugin::Builder::<Wry>::new("playback")
         .setup(|app, api| {
             app.manage(api.register_android_plugin("dev.mediamanager.playback", "PlaybackPlugin")?);
             Ok(())

@@ -33,6 +33,7 @@ on:
       - 'tests/native/mpv-playback.c'
       - 'tests/native/android-app/**'
       - 'tests/native/android-tv-policy/**'
+      - 'tests/mobile/enable-emulator-kvm.sh'
   workflow_dispatch:
 
 permissions:
@@ -145,7 +146,6 @@ jobs:
       - name: Decode H.264 through the platform and compare lossless audio on Android with 16 KB pages
         if: matrix.abi == 'x86_64'
         run: |
-          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           export ANDROID_USER_HOME="$HOME/.android" ANDROID_AVD_HOME="$RUNNER_TEMP/codec-avds"
           mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
@@ -154,10 +154,11 @@ jobs:
           avdmanager create avd --name codecs --package "$system_image" --device pixel_6 --path "$ANDROID_AVD_HOME/codecs.avd" <<<no
           if [ ! -f "$ANDROID_USER_HOME/adbkey" ]; then adb keygen "$ANDROID_USER_HOME/adbkey"; fi
           adb start-server
+          bash tests/mobile/enable-emulator-kvm.sh
           emulator @codecs -no-window -no-snapshot -no-boot-anim -no-audio -gpu software -cores 2 \
             -skin 720x1280 -dpi-device 320 -memory 6144 > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator_pid=$!
-          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          trap 'kill "$emulator_pid" 2>/dev/null || true; wait "$emulator_pid" || true' EXIT
           timeout 160 adb wait-for-device || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
           timeout 280 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
           adb shell wm size
@@ -173,7 +174,6 @@ jobs:
         env:
           ANDROID_SERIAL: emulator-5560
         run: |
-          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           export ANDROID_USER_HOME="$HOME/.android" ANDROID_AVD_HOME="$RUNNER_TEMP/tv-avds"
           mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" .test-output
@@ -183,10 +183,11 @@ jobs:
             bash tests/native/android-surface.sh ".test-input/android/install/$ABI" .test-output --build-only
           fi
           avdmanager create avd --name television --package "$system_image" --device tv_1080p --path "$ANDROID_AVD_HOME/television.avd" <<<no
+          bash tests/mobile/enable-emulator-kvm.sh
           emulator @television -port 5560 -no-window -no-snapshot -no-boot-anim -no-audio -gpu software \
             -cores 2 -memory 1536 -skin 1280x720 > "$RUNNER_TEMP/tv-emulator.log" 2>&1 &
           emulator_pid=$!
-          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          trap 'kill "$emulator_pid" 2>/dev/null || true; wait "$emulator_pid" || true' EXIT
           timeout 160 adb wait-for-device || { cat "$RUNNER_TEMP/tv-emulator.log"; exit 1; }
           timeout 280 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
           adb shell input keyevent KEYCODE_WAKEUP

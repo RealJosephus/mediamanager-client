@@ -30,8 +30,12 @@ def label(node):
     return node.get("text") or node.get("content-desc") or ""
 
 
+def rectangle(node):
+    return tuple(map(int, re.findall(r"-?\d+", node.get("bounds"))))
+
+
 def tap(node, fraction=0.5):
-    left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
+    left, top, right, bottom = rectangle(node)
     adb("shell", "input", "tap", round(left + (right - left) * fraction), (top + bottom) // 2)
 
 
@@ -47,23 +51,81 @@ def find(name, seconds=25):
         time.sleep(0.25)
 
 
-def choose():
-    tap(find("Open file"))
-    deadline = time.monotonic() + 16
+def choose(reclaim_process=False):
+    def document(nodes):
+        labels = (filename, "Preview the file " + filename)
+        return next((node for node in nodes if node.get("package", "").endswith("documentsui")
+                     and node.get("resource-id", "").endswith(":id/item_root")
+                     and node.get("clickable") == "true"
+                     and any(label(child) in labels for child in node.iter("node"))), None)
+
+    button = find("Open file")
+    original_pid = adb("shell", "pidof", "-s", package).decode().strip()
+    assert original_pid.isdecimal()
+    bounds = list(map(int, re.findall(r"\d+", button.get("bounds"))))
+    # A portrait edge-to-edge window must leave the status bar above the entire control.
+    status = adb("shell", "dumpsys", "window", "displays").decode(errors="replace")
+    bar = re.search(r"type=statusBars\s+frame=\[0,0\]\[\d+,(\d+)\]\s+visible=true", status)
+    if bar:
+        assert bounds[1] >= int(bar.group(1)), f"Open file {bounds} overlaps the status bar {bar.group(1)}"
+    tap(button)
+    deadline = time.monotonic() + 25
+    next_tap = time.monotonic() + 4
     while True:
-        nodes = [node for node in screen() if node.get("package", "").endswith("documentsui")]
+        visible = screen()
+        nodes = [node for node in visible if node.get("package", "").endswith("documentsui")]
         if nodes:
             break
         if time.monotonic() >= deadline:
             raise AssertionError("The Android document picker did not become the foreground activity")
-    if not any(label(n) == filename for n in nodes):
+        button = next((node for node in visible if node.get("package") == package and label(node) == "Open file"), None)
+        if button is not None and time.monotonic() >= next_tap:
+            tap(button)
+            next_tap = time.monotonic() + 4
+    if reclaim_process:
+        # Terminate only our background debug process. The real system picker and its grant stay alive.
+        current = subprocess.run(["adb", "shell", "pidof", "-s", package], capture_output=True, check=False)
+        if current.stdout.decode().strip() == original_pid:
+            adb("shell", "run-as", package, "kill", "-9", original_pid)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            active = subprocess.run(["adb", "shell", "pidof", "-s", package], capture_output=True, check=False)
+            if active.stdout.decode().strip() != original_pid:
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError(f"Original player process {original_pid} is still running")
+        nodes = screen()
+        assert any(n.get("package", "").endswith("documentsui") for n in nodes)
+    item = document(nodes)
+    if item is None:
         drawer = next((n for n in nodes if label(n) in ("Show roots", "Show navigation drawer", "Open navigation drawer")), None)
         if drawer is not None:
             tap(drawer)
             tap(find("Downloads"))
-    item = find(filename)
-    assert item.get("package", "").endswith("documentsui"), item.attrib
-    tap(item)
+        deadline = time.monotonic() + 25
+        while item is None:
+            nodes = screen()
+            item = document(nodes)
+            if item is None and time.monotonic() >= deadline:
+                raise AssertionError(f"Missing selectable document {filename}: {[label(n) for n in nodes if label(n)]}")
+    # DocumentsUI draws its sticky section header above the grid. A clipped card's center can hit that header.
+    header = next((node for node in nodes if node.get("resource-id", "").endswith(":id/header_title")), None)
+    top_edge = rectangle(header)[3] if header is not None else 0
+    display = adb("shell", "dumpsys", "window", "displays").decode(errors="replace")
+    nav = re.search(r"type=navigationBars\s+frame=\[0,(\d+)\]\[\d+,\d+\]\s+visible=true", display)
+    bottom_edge = int(nav.group(1)) if nav and int(nav.group(1)) > 0 else rectangle(item)[3]
+    targets = [node for node in item.iter("node") if label(node) == filename
+               or node.get("resource-id", "").endswith((":id/icon_mime_lg", ":id/icon_mime"))]
+    for target in [*targets, item]:
+        left, top, right, bottom = rectangle(target)
+        top, bottom = max(top, top_edge), min(bottom, bottom_edge)
+        if bottom > top and right > left:
+            x, y = (left + right) // 2, (top + bottom) // 2
+            print(f"Selecting {filename} at ({x}, {y}) in visible bounds {(left, top, right, bottom)}", flush=True)
+            adb("shell", "input", "tap", x, y)
+            return original_pid
+    raise AssertionError(f"Document item {rectangle(item)} is outside the visible picker area {top_edge}..{bottom_edge}")
 
 
 def color(expected):
@@ -81,15 +143,16 @@ def color(expected):
         time.sleep(0.25)
 
 
-adb("install", "--no-incremental", "-r", apk)
-adb("push", fixture, "/sdcard/Download/" + filename)
-adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
-    "-d", "file:///sdcard/Download/MediaManager%20Colors.mkv")
 log = (output / "device.log").open("wb")
 logger = subprocess.Popen(["adb", "logcat", "-T", "1", "-b", "all", "-s", "ActivityManager:I",
                            "ActivityTaskManager:I", "AndroidRuntime:E", "lowmemorykiller:I", "am_kill:I",
                            "am_proc_died:I", "libc:F", "DEBUG:F", "chromium:W", "Tauri:V"], stdout=log)
 try:
+    # Stage the native libraries on the guest first. A large streamed install can lose the package-service pipe.
+    subprocess.run(["adb", "install", "--no-streaming", "--no-incremental", "-r", str(apk)], check=True, timeout=120)
+    adb("push", fixture, "/sdcard/Download/" + filename)
+    adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
+        "-d", "file:///sdcard/Download/MediaManager%20Colors.mkv")
     adb("shell", "wm", "user-rotation", "lock", "0")
     adb("shell", "am", "start", "-W", "-n", package + "/.MainActivity")
     choose()
@@ -104,8 +167,21 @@ try:
     find("Open file")
     assert not any(label(n) == filename for n in screen())
     print("System document picker, shared React transport, paused seek and stop passed", flush=True)
+    original_pid = choose(reclaim_process=True)
+    find(filename, seconds=45)
+    restored_pid = adb("shell", "pidof", "-s", package).decode().strip()
+    assert restored_pid.isdecimal() and restored_pid != original_pid, (original_pid, restored_pid)
+    tap(find("Pause"))
+    find("Play")
+    color((0, 255, 0))
+    tap(find("Stop playback"))
+    color((0, 0, 0))
+    print(f"Recovered the system document in a recreated player process ({original_pid} -> {restored_pid})", flush=True)
 except Exception:
+    (output / "storage.txt").write_bytes(adb("shell", "df", "-h", "/data", "/data/local/tmp"))
     (output / "failure.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    (output / "display.txt").write_bytes(adb("shell", "dumpsys", "window", "displays"))
+    (output / "input.txt").write_bytes(adb("shell", "dumpsys", "input"))
     for application in (package, "com.google.android.documentsui"):
         report = adb("shell", "dumpsys", "activity", "exit-info", application)
         (output / (application + "-exit.txt")).write_bytes(report)

@@ -67,9 +67,13 @@ try:
     wait_pixels(green)
     tap("Document")
     deadline = time.monotonic() + 16
+    retry = time.monotonic() + 4
     while b"Playing from a MediaStore descriptor" not in adb("logcat", "-d", "-s", "MMSurface:I"):
         if time.monotonic() > deadline:
             raise AssertionError("The Android document did not open")
+        if time.monotonic() >= retry and b"Activated Document" not in adb("logcat", "-d", "-s", "MMControls:I"):
+            tap("Document")
+            retry = time.monotonic() + 4
         time.sleep(0.25)
     tap("Pause")
     tap("Resize")

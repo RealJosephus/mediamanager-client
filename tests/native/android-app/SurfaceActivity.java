@@ -93,6 +93,7 @@ public final class SurfaceActivity extends Activity {
     }
 
     private void apply(String name) {
+        Log.i("MMControls", "Activated " + name);
         switch (name) {
             case "Pause": surface.setPaused(true); break;
             case "Resize":
