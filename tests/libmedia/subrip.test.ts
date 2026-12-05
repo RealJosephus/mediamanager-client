@@ -2,6 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { subRipToWebVtt } from '../../packages/libmedia-custom/src/subrip.ts';
 
+test('rejects empty or malformed subtitles when no timed cue can be displayed', async () => {
+  for (const text of ['', 'a title without timing', '1\n00:00:02,000 --> 00:00:01,000\nReversed',
+    '1\n00:00:00,000 --> 00:00:02,000\n']) {
+    await assert.rejects(subRipToWebVtt(new File([text], 'Film.srt')), /no readable cues/);
+  }
+});
+
 test('converts timed SubRip blocks across Unicode encodings without changing dialogue punctuation or line breaks', async () => {
   const text = '\ufeff1\r\n0:00:00,01 --> 00:00:04,125 X1:0 X2:320 Y1:20 Y2:60\r\n<i>Café, 1,25</i>\r\nLeft --> right' +
     '\r\n \r\n2\r\n00:70:00,000 --> 00:71:00,000\r\nInvalid minutes' +

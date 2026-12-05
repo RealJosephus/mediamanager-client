@@ -138,6 +138,7 @@ function PlayerApp() {
   async function changeTrack(change: () => Promise<void>) {
     const player = session.current;
     if (!player) return;
+    setError('');
     try { await change(); if (session.current === player) setState(player.state()); }
     catch (reason) { if (session.current === player) setError(String(reason)); }
   }

@@ -331,6 +331,7 @@ test('renders SubRip and styled captions on native, hybrid and software video', 
     await writeFile(join(folder, 'Film.en.ass'), route === 'software' ? script.replace('Liberation Sans', 'Caption Fixture').replace(',,Playback', ',,AAAAA') : script);
     await writeFile(join(folder, 'Film.fr.vtt'), 'WEBVTT\n\n00:00:00.000 --> 00:00:15.000\nOpening\n');
     await writeFile(join(folder, 'Film.it.SRT'), Buffer.from('\ufeff1\r\n00:00:00,000 --> 00:00:15,125\r\nSubRip opening', 'utf16le'));
+    if (route === 'direct') await writeFile(join(folder, 'Film.de.srt'), '1\n00:00:05,000 --> 00:00:02,000\nReversed timestamps\n');
     t.diagnostic(route + ' ' + createHash('sha256').update(await readFile(movie)).digest('hex'));
   }
   const url = 'http://127.0.0.1:' + server.address().port;
@@ -378,7 +379,7 @@ test('renders SubRip and styled captions on native, hybrid and software video', 
       const chooser = await opening;
       const accepted = (await chooser.element().getAttribute('accept')).split(',');
       for (const extension of ['.srt', '.vtt', '.ass', '.ssa']) assert.ok(accepted.includes(extension));
-      await chooser.setFiles(['Film.mp4', 'Film.it.SRT', 'Film.fr.vtt', 'Film.en.ass'].map(name => join(root, 'direct', name)));
+      await chooser.setFiles(['Film.mp4', 'Film.it.SRT', 'Film.fr.vtt', 'Film.en.ass', 'Film.de.srt'].map(name => join(root, 'direct', name)));
       const queue = page.getByRole('complementary', { name: 'Play queue' });
       await queue.getByRole('button', { name: 'Film.mp4' }).waitFor();
       assert.equal(await queue.getByRole('button').count(), 1);
@@ -389,6 +390,16 @@ test('renders SubRip and styled captions on native, hybrid and software video', 
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     const group = page.getByRole('group', { name: 'Subtitles' });
     await chooseTrack(group, 'Off');
+    if (route === 'direct') {
+      await chooseTrack(group, 'Film.de.srt');
+      const error = page.getByRole('alert').filter({ hasText: 'Could not read subtitles from Film.de.srt.' });
+      await error.waitFor();
+      await group.getByRole('button', { name: 'Subtitle track Off', exact: true }).waitFor();
+      await chooseTrack(group, 'Film.fr.vtt');
+      await page.waitForFunction(() => document.querySelector('track[label="Film.fr.vtt"]').track.activeCues?.[0]?.text === 'Opening');
+      await error.waitFor({ state: 'detached' });
+      await chooseTrack(group, 'Off');
+    }
     if (route === 'software') {
       const deferred = await page.evaluate(() => {
         const font = AVPlayer.Instances[0].getStreams().find(s => s.metadata.mime === 'font/collection');

@@ -27,5 +27,6 @@ export async function subRipToWebVtt(input: File): Promise<File> {
     if (numbered) cues.push(lines[0]!.trim() + '\n');
     cues.push(start.text + ' --> ' + end.text + '\n' + payload.replaceAll('-->', '--&gt;') + '\n\n');
   }
+  if (cues.length === 1) throw new Error('The SubRip file contains no readable cues');
   return new File(cues, input.name.replace(/\.srt$/i, '.vtt'), { type: 'text/vtt' });
 }

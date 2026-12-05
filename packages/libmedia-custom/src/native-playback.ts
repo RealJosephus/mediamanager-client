@@ -6,7 +6,7 @@ export interface NativePlaybackSource {
   contentType: string;
   hasAudio: boolean;
   metadata?: MediaMetadataInit;
-  textTracks?: readonly { url: string | Blob | (() => Promise<Blob>); language: string; label: string; default?: boolean }[];
+  textTracks?: readonly { url: string | Blob | (() => Promise<Blob>); language: string; label: string; default?: boolean; onError?(): void }[];
 }
 
 interface PlaybackOptions<T> {
@@ -56,7 +56,7 @@ function nativeAudioTracks(video: SystemVideo) {
 
 export function attachVideoTextTracks(video: HTMLVideoElement, tracks: NativePlaybackSource['textTracks']) {
   const elements: HTMLTrackElement[] = [], urls: string[] = [];
-  const deferred = new Map<HTMLTrackElement, () => Promise<Blob>>();
+  const deferred = new Map<HTMLTrackElement, { read(): Promise<Blob>; failed(): void }>();
   const events = new AbortController();
   function attachBlob(element: HTMLTrackElement, blob: Blob) {
     const url = URL.createObjectURL(blob);
@@ -64,12 +64,13 @@ export function attachVideoTextTracks(video: HTMLVideoElement, tracks: NativePla
     element.src = url;
   }
   function loadSelected() {
-    for (const [element, read] of deferred) {
+    for (const [element, source] of deferred) {
       if (element.track.mode === 'disabled') continue;
       deferred.delete(element);
-      void Promise.resolve().then(read).then(blob => { if (!events.signal.aborted) attachBlob(element, blob); }).catch(() => {
+      void Promise.resolve().then(source.read).then(blob => { if (!events.signal.aborted) attachBlob(element, blob); }).catch(() => {
         if (events.signal.aborted) return;
-        deferred.set(element, read);
+        deferred.set(element, source);
+        source.failed();
         element.dispatchEvent(new Event('error'));
       });
     }
@@ -84,9 +85,19 @@ export function attachVideoTextTracks(video: HTMLVideoElement, tracks: NativePla
     for (const track of tracks ?? []) {
       const element = video.ownerDocument.createElement('track');
       element.kind = 'subtitles'; element.label = track.label; element.srclang = track.language; element.default = track.default === true;
-      if (typeof track.url === 'string') element.src = track.url;
-      else if (typeof track.url === 'function') deferred.set(element, track.url);
-      else attachBlob(element, track.url);
+      const failed = () => {
+        if (element.track.mode === 'disabled') return;
+        element.track.mode = 'disabled';
+        track.onError?.();
+      };
+      if (typeof track.url === 'function') {
+        // Selecting a deferred track can emit a native error before conversion supplies its first URL.
+        deferred.set(element, { read: track.url, failed });
+      } else {
+        element.addEventListener('error', failed, { signal: events.signal });
+        if (typeof track.url === 'string') element.src = track.url;
+        else attachBlob(element, track.url);
+      }
       elements.push(element); video.append(element);
     }
     if (deferred.size) {
