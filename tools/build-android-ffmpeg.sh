@@ -4,10 +4,12 @@ set -euo pipefail
 work=$(cd "$1" && pwd)
 abi=$2
 source "$(dirname "$0")/android-toolchain.sh"
-drain_patch=$(cd "$(dirname "$0")/patches" && pwd)/ffmpeg-android-drain.patch
-if ! git -C "$work/ffmpeg" apply --reverse --check "$drain_patch" 2>/dev/null; then
-  git -C "$work/ffmpeg" apply "$drain_patch"
-fi
+patches=$(cd "$(dirname "$0")/patches" && pwd)
+for patch in "$patches"/ffmpeg-android-{drain,decoder-color}.patch; do
+  if ! git -C "$work/ffmpeg" apply --reverse --check "$patch" 2>/dev/null; then
+    git -C "$work/ffmpeg" apply "$patch"
+  fi
+done
 deps=()
 if [[ ${3:-} == --with-player-libraries ]]; then
   export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" PKG_CONFIG_PATH=

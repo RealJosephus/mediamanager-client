@@ -1,0 +1,21 @@
+diff --git a/libavcodec/mediacodecdec.c b/libavcodec/mediacodecdec.c
+--- a/libavcodec/mediacodecdec.c
++++ b/libavcodec/mediacodecdec.c
+@@ -434,8 +434,17 @@ static av_cold int mediacodec_decode_init(AVCodecContext *avctx)
+     ff_AMediaFormat_setString(format, "mime", codec_mime);
+ 
+     if (avctx->codec_type == AVMEDIA_TYPE_VIDEO) {
++        int range = ff_AMediaFormatColorRange_from_AVColorRange(avctx->color_range);
++        int standard = ff_AMediaFormatColorStandard_from_AVColorSpace(avctx->colorspace);
++        int transfer = ff_AMediaFormatColorTransfer_from_AVColorTransfer(avctx->color_trc);
+         ff_AMediaFormat_setInt32(format, "width", avctx->width);
+         ff_AMediaFormat_setInt32(format, "height", avctx->height);
++        if (range != COLOR_RANGE_UNSPECIFIED)
++            ff_AMediaFormat_setInt32(format, "color-range", range);
++        if (standard != COLOR_STANDARD_UNSPECIFIED)
++            ff_AMediaFormat_setInt32(format, "color-standard", standard);
++        if (transfer != COLOR_TRANSFER_UNSPECIFIED)
++            ff_AMediaFormat_setInt32(format, "color-transfer", transfer);
+     } else {
+         ff_AMediaFormat_setInt32(format, "channel-count", avctx->ch_layout.nb_channels);
+         ff_AMediaFormat_setInt32(format, "sample-rate", avctx->sample_rate);

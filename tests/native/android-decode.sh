@@ -25,6 +25,16 @@ cmp reference.pcm decoded.pcm
 cmp reference.yuv software.yuv
 decode -c:v h264_mediacodec -ndk_codec 1 -i "$remote/sample.mkv" -map 0:v:0 -pix_fmt yuv420p -f rawvideo "$remote/platform.yuv"
 adb pull "$remote/platform.yuv" platform.yuv
+# Keep the encoded samples identical and change only their declared color characteristics.
+for color in 'bt709 bt709 bt709 1 1 1' 'bt2020 bt2020nc smpte2084 9 9 16'; do
+  read -r primaries matrix transfer primary_id matrix_id transfer_id <<< "$color"
+  ffmpeg -v error -i android.mkv -map 0:v:0 -c copy \
+    -bsf:v "h264_metadata=colour_primaries=$primary_id:transfer_characteristics=$transfer_id:matrix_coefficients=$matrix_id:video_full_range_flag=0" \
+    -color_primaries "$primaries" -colorspace "$matrix" -color_trc "$transfer" -color_range tv -y tagged.mkv
+  adb push tagged.mkv "$remote/tagged.mkv"
+  decode -c:v h264_mediacodec -ndk_codec 1 -i "$remote/tagged.mkv" -frames:v 1 -vf showinfo -f null - 2>&1 | tee tagged.log
+  grep -E "color_range:tv.*color_space:$matrix.*color_primaries:$primaries.*color_trc:$transfer" tagged.log
+done
 # A single access unit forces the decoder to process its initial format notification
 # and final output while the caller is already draining.
 ffmpeg -v error -i android.mkv -map 0:v:0 -frames:v 1 -c:v copy -y single.mkv

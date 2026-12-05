@@ -27,7 +27,7 @@ on:
       - 'tools/build-android-app.sh'
       - 'tools/android-playback-strings.mjs'
       - 'tools/build-android-ffmpeg.sh'
-      - 'tools/patches/ffmpeg-android-drain.patch'
+      - 'tools/patches/ffmpeg-android*.patch'
       - 'tools/patches/mpv-android-resize.patch'
       - 'tools/patches/mpv-android-subtitle-overlay.patch'
       - 'tests/native/android-*'
@@ -73,7 +73,7 @@ jobs:
         id: cache
         with:
           path: .test-input/android/install/${{ matrix.abi }}
-          key: android-player-${{ matrix.abi }}-${{ env.NDK_VERSION }}-${{ hashFiles('apps/tauri/native-sources.json', 'apps/tauri/codec-dependencies.json', 'apps/tauri/android/native/*', 'tools/fetch-codec-sources.sh', 'tools/android-toolchain.sh', 'tools/build-android-ffmpeg.sh', 'tools/build-android-player.sh', 'tools/patches/ffmpeg-android-drain.patch', 'tools/patches/mpv-android*.patch') }}
+          key: android-player-${{ matrix.abi }}-${{ env.NDK_VERSION }}-${{ hashFiles('apps/tauri/native-sources.json', 'apps/tauri/codec-dependencies.json', 'apps/tauri/android/native/*', 'tools/fetch-codec-sources.sh', 'tools/android-toolchain.sh', 'tools/build-android-ffmpeg.sh', 'tools/build-android-player.sh', 'tools/patches/ffmpeg-android*.patch', 'tools/patches/mpv-android*.patch') }}
       - name: Build the Android libmpv, FFmpeg and GPU rendering libraries
         if: steps.cache.outputs.cache-hit != 'true'
         run: |

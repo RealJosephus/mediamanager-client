@@ -20,10 +20,20 @@ def adb(*args):
 
 
 def screen():
-    adb("shell", "uiautomator", "dump", hierarchy)
-    data = adb("exec-out", "cat", hierarchy)
-    (output / "window.xml").write_bytes(data)
-    return list(ET.fromstring(data).iter("node"))
+    for attempt in range(3):
+        try:
+            receipt = adb("shell", "uiautomator", "dump", hierarchy)
+            if hierarchy.encode() in receipt:
+                data = adb("exec-out", "cat", hierarchy)
+                (output / "window.xml").write_bytes(data)
+                return list(ET.fromstring(data).iter("node"))
+            if attempt == 2:
+                raise RuntimeError(f"No fresh UI hierarchy: {receipt!r}")
+        except subprocess.CalledProcessError as error:
+            # UIAutomation can lose its own Binder descriptor during a display rotation.
+            if error.returncode not in (137, 139) or attempt == 2:
+                raise
+        time.sleep(0.5)
 
 
 def label(node):
