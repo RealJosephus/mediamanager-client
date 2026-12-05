@@ -2,6 +2,7 @@ package dev.mediamanager.surfacetest;
 
 import android.app.Activity;
 import android.content.ContentValues;
+import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
@@ -55,6 +56,13 @@ public final class SurfaceActivity extends Activity {
         } catch (IOException e) { throw new IllegalStateException(e); }
         metadata.clear(); metadata.put(MediaStore.Video.Media.IS_PENDING, 0);
         getContentResolver().update(document, metadata, null, null);
+        if (getIntent().getBooleanExtra("headset", false)) {
+            Intent headset = new Intent(this, dev.mediamanager.playback.QuestActivity.class).setData(document)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                .putExtra("position", 40.0).putExtra("paused", true).putExtra("width", 256).putExtra("height", 144);
+            startActivityForResult(headset, 7);
+            return;
+        }
         stage = new FrameLayout(this);
         stage.setBackgroundColor(Color.BLACK);
         surface = new PlaybackSurface(this, true);
@@ -180,11 +188,24 @@ public final class SurfaceActivity extends Activity {
         }, 150);
     }
 
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != 7) return;
+        if (result != RESULT_OK || data == null || !document.equals(data.getData()) ||
+            data.getDoubleExtra("position", -1) != 40.0 || !data.getBooleanExtra("paused", false)) {
+            throw new IllegalStateException("The immersive activity did not return the paused document");
+        }
+        Log.i("MMHeadsetResult", "Paused document returned at 40 seconds: " + data.getStringExtra("error"));
+        finish();
+    }
+
     @Override protected void onDestroy() {
-        surface.close();
+        if (surface != null) surface.close();
         if (document != null) getContentResolver().delete(document, null, null);
-        stage.removeView(controls);
-        controls.destroy();
+        if (controls != null) {
+            stage.removeView(controls);
+            controls.destroy();
+        }
         super.onDestroy();
     }
 }

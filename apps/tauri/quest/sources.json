@@ -1,0 +1,7 @@
+{
+  "repository": "KhronosGroup/OpenXR-SDK-Source",
+  "commit": "a9f14c416e383d05c142f5a2539a91fe3931b52a",
+  "version": "1.1.65",
+  "archive": "https://github.com/KhronosGroup/OpenXR-SDK-Source/releases/download/release-1.1.65/openxr_loader_for_android-1.1.65.aar",
+  "sha256": "a298c326085b09181c85235fb04d37510939bd30938ed4322c093c09780e8643"
+}

@@ -1,0 +1,48 @@
+"""Verify that adding immersive playback preserves the existing Android panel and queries."""
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+android = "{http://schemas.android.com/apk/res/android}"
+meta = "{http://schemas.meta.com/metavr-sdk}"
+
+
+def names(parent, path):
+    return [child.attrib[android + "name"] for child in parent.findall(path)]
+
+
+with tempfile.TemporaryDirectory() as work:
+    manifest = Path(work) / "AndroidManifest.xml"
+    manifest.write_text("""<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+      <uses-feature android:name="android.hardware.camera" android:required="false"/>
+      <queries><intent><action android:name="android.intent.action.VIEW"/></intent></queries>
+      <application><activity android:name=".MainActivity" android:exported="true">
+        <intent-filter><action android:name="android.intent.action.MAIN"/>
+          <category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+      </activity></application></manifest>""", encoding="utf-8")
+    configure = [sys.executable, "tools/configure-quest-app.py", manifest, sys.argv[1]]
+    subprocess.run(configure, check=True)
+    first = manifest.read_bytes()
+    subprocess.run(configure, check=True)
+    assert manifest.read_bytes() == first
+    root = ET.fromstring(first)
+    assert set(names(root, "uses-feature")) == {"android.hardware.camera", "android.hardware.vr.headtracking",
+                                               "com.oculus.feature.PASSTHROUGH"}
+    assert all(feature.attrib[android + "required"] == "false" for feature in root.findall("uses-feature"))
+    assert root.find(meta + "uses-metavr-sdk") is not None
+    assert sorted(names(root, "uses-permission")) == [
+        "org.khronos.openxr.permission.OPENXR", "org.khronos.openxr.permission.OPENXR_SYSTEM"]
+    assert sorted(names(root, "queries/intent/action")) == [
+        "android.intent.action.VIEW", "org.khronos.openxr.OpenXRApiLayerService", "org.khronos.openxr.OpenXRRuntimeService"]
+    assert [p.attrib[android + "authorities"] for p in root.findall("queries/provider")] == [
+        "org.khronos.openxr.runtime_broker;org.khronos.openxr.system_runtime_broker"]
+    panel, immersive = root.findall("application/activity")
+    assert panel.attrib == {android + "name": ".MainActivity", android + "exported": "true"}
+    assert names(panel, "intent-filter/category") == ["android.intent.category.LAUNCHER", "com.oculus.intent.category.2D"]
+    assert immersive.attrib[android + "name"] == "dev.mediamanager.playback.QuestActivity"
+    assert immersive.attrib[android + "process"] == ":immersive" and immersive.attrib[android + "exported"] == "false"
+    assert names(immersive, "intent-filter/action") == ["android.intent.action.MAIN"]
+    assert names(immersive, "intent-filter/category") == [
+        "android.intent.category.DEFAULT", "com.oculus.intent.category.VR", "org.khronos.openxr.intent.category.IMMERSIVE_HMD"]

@@ -190,6 +190,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     }
 
     public double currentTime() { requireOpen(); return player == 0 ? resumeTime : position(player); }
+    public Uri currentDocument() { requireOpen(); return document; }
     /** Switches this title between the GPU and Android's decoder-owned output surface. */
     public void setDirectVideoOutput(boolean direct) {
         requireOpen();
@@ -313,14 +314,14 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         reader.shutdown();
     }
 
-    private static native long attach(Surface surface, Surface subtitles, boolean software);
-    private static native void load(long player, String source, double position, boolean paused);
-    private static native void pause(long player, boolean paused);
+    static native long attach(Surface surface, Surface subtitles, boolean software);
+    static native void load(long player, String source, double position, boolean paused);
+    static native void pause(long player, boolean paused);
     private static native void seekTo(long player, double seconds);
-    private static native double position(long player);
-    private static native String snapshot(long player);
+    static native double position(long player);
+    static native String snapshot(long player);
     private static native void resize(long player, int width, int height);
-    private static native void videoOutput(long player, boolean direct);
+    static native void videoOutput(long player, boolean direct);
     private static native String info(long player);
-    private static native void release(long player);
+    static native void release(long player);
 }

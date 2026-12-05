@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+work=$1
+mkdir -p "$work/source" "$work/config/monado"
+export XDG_RUNTIME_DIR="$work/runtime" XDG_CONFIG_HOME="$work/config"
+mkdir -m 700 -p "$XDG_RUNTIME_DIR"
+export XR_RUNTIME_JSON
+XR_RUNTIME_JSON=$(dpkg -L libopenxr1-monado | awk '/\/openxr_monado\.json$/ {print; exit}')
+test -f "$XR_RUNTIME_JSON"
+version=$(dpkg-query -W -f='${source:Upstream-Version}' monado-service)
+test "$version" = '21.0.0+git2905.e26a272c1~dfsg1'
+archive="https://archive.ubuntu.com/ubuntu/pool/universe/m/monado/monado_${version}.orig.tar.xz"
+curl -fsSL --retry 3 "$archive" -o "$work/driver.tar.xz"
+echo "404fd16332bcf4766c53a3c66fdc746e6d9840dc065d8b9e185218e84539bc26  $work/driver.tar.xz" | sha256sum -c -
+tar -xf "$work/driver.tar.xz" -C "$work/source" src/xrt/include/xrt src/xrt/auxiliary/util/u_logging.h \
+  src/xrt/drivers/remote/r_interface.h
+cc -std=c17 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -Iapps/tauri/quest \
+  -I"$work/source/src/xrt/include" -I"$work/source/src/xrt/drivers" -I"$work/source/src/xrt/auxiliary" \
+  apps/tauri/quest/actions.c apps/tauri/quest/space.c tests/native/quest-actions.c -lopenxr_loader -lvulkan -lm -o "$work/actions"
+echo '{"active":"remote","remote":{"version":0,"port":4242}}' > "$XDG_CONFIG_HOME/monado/config_v0.json"
+export XRT_COMPOSITOR_FORCE_XCB=1
+mkfifo "$work/service.in"
+exec 3<>"$work/service.in"
+monado-service <&3 > "$work/service.log" 2>&1 &
+service=$!
+trap 'kill "$service" 2>/dev/null || true; wait "$service" || true; tail -n 40 "$work/service.log"' EXIT
+for _ in {1..100}; do
+  kill -0 "$service"
+  if [[ -n $(find "$XDG_RUNTIME_DIR" -type s -print -quit) ]]; then break; fi
+  sleep 0.1
+done
+timeout 45 "$work/actions"

@@ -1,0 +1,31 @@
+#pragma once
+
+#include <stdbool.h>
+#include <openxr/openxr.h>
+
+enum mm_projection { MM_FLAT, MM_CYLINDER, MM_180, MM_360 };
+enum mm_packing { MM_MONO, MM_FULL_SBS, MM_HALF_SBS, MM_FULL_TAB, MM_HALF_TAB };
+
+struct mm_movie_layout {
+    int width, height;
+    enum mm_projection projection;
+    enum mm_packing packing;
+    bool swap_eyes;
+    float width_metres, distance_metres, arc_degrees;
+};
+
+struct mm_movie_layers {
+    union {
+        XrCompositionLayerQuad quad;
+        XrCompositionLayerCylinderKHR cylinder;
+        XrCompositionLayerEquirect2KHR sphere;
+    } eyes[2];
+    XrCompositionLayerSettingsFB quality;
+    const XrCompositionLayerBaseHeader *layers[2];
+    uint32_t count;
+};
+
+bool mm_movie_layers(struct mm_movie_layers *out, XrSpace space, XrSwapchain chain,
+                     const struct mm_movie_layout *layout, bool sharpen);
+uint32_t mm_frame_layers(const struct mm_movie_layers *movie, const XrCompositionLayerPassthroughFB *room,
+                         bool visible, const XrCompositionLayerBaseHeader *out[3]);

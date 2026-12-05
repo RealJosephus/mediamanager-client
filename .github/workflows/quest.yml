@@ -1,0 +1,62 @@
+name: OpenXR movie layers
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/quest.yml'
+      - 'apps/tauri/quest/**'
+      - 'tests/native/quest-*'
+      - 'tools/android-toolchain.sh'
+      - 'tools/build-quest-runtime.sh'
+      - 'tools/configure-quest-app.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  controllers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Operate the movie controls through the Monado runtime and virtual controllers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libopenxr1-monado libopenxr-dev libvulkan-dev mesa-vulkan-drivers xvfb xauth
+          xvfb-run -a bash tests/native/quest-actions.sh "$RUNNER_TEMP/movie-input"
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compile the headset runtime and verify native layers for both eyes
+        run: |
+          version=28.2.13676358
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$version"
+          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/$version"
+          work="$PWD/.test-input/quest"
+          for abi in arm64-v8a x86_64 armeabi-v7a; do
+            bash tools/build-quest-runtime.sh "$work" "$abi"
+            readelf --dyn-syms -W "$work/$abi/libmediamanager_quest.so" | grep -F Java_dev_mediamanager_playback_QuestActivity_runMovie
+            readelf -d "$work/$abi/libmediamanager_quest.so" | grep -F libopenxr_loader.so
+            for library in "$work/$abi/"*.so; do
+              readelf -lW "$library" | awk '$1 == "LOAD" { print $NF }' > "$work/alignments.txt"
+              test -s "$work/alignments.txt"
+              while read -r alignment; do test "$((alignment))" -ge 16384; done < "$work/alignments.txt"
+            done
+            sha256sum "$work/$abi/"*.so
+          done
+          sdk=$(jq -er .version apps/tauri/quest/sources.json)
+          cc -std=c17 -Wall -Wextra -Werror -I"$work/openxr-$sdk/prefab/modules/headers/include" -Iapps/tauri/quest \
+            apps/tauri/quest/layers.c tests/native/quest-layers.c -lm -o "$work/layer-test"
+          "$work/layer-test"
+          cc -std=c17 -Wall -Wextra -Werror -I"$work/openxr-$sdk/prefab/modules/headers/include" -Iapps/tauri/quest \
+            apps/tauri/quest/passthrough.c tests/native/quest-passthrough.c -o "$work/passthrough-test"
+          "$work/passthrough-test"
+          python3 tests/native/quest-manifest.py "$work/arm64-v8a/loader-manifest.xml"

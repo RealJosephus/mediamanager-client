@@ -23,8 +23,11 @@ ffmpeg -v error -f lavfi -i 'color=lime:s=1280x720:r=120:d=45,format=rgb24,scale
   -map_metadata -1 -y "$out/assets/tv-pressure.mp4"
 sha256sum "$out/assets/colors.mkv" "$out"/assets/tv-* "$prefix/lib/libmpv.so" "$prefix/lib/libmediamanager_android.so"
 cp -L "$prefix"/lib/*.so "$out/lib/x86_64/"
+bash tools/build-quest-runtime.sh .test-input/quest x86_64
+cp .test-input/quest/x86_64/*.so "$out/lib/x86_64/"
+cp .test-input/quest/x86_64/LICENSE "$out/assets/OpenXR-LICENSE"
 javac --release 8 -classpath "$api" -d "$out/classes" \
-  apps/tauri/android/java/dev/mediamanager/playback/*.java tests/native/android-app/*.java
+  apps/tauri/android/java/dev/mediamanager/playback/*.java apps/tauri/quest/QuestActivity.java tests/native/android-app/*.java
 jar cf "$out/classes.jar" -C "$out/classes" .
 "$sdk/d8" --min-api 23 --lib "$api" --output "$out" "$out/classes.jar"
 "$sdk/aapt2" link -I "$api" --manifest tests/native/android-app/AndroidManifest.xml -A "$out/assets" -o "$out/unsigned.apk"
@@ -41,3 +44,6 @@ adb logcat -b all -T 1 > "$out/device.log" 2>&1 &
 logs=$!
 trap 'kill "$logs" 2>/dev/null || true' EXIT
 /usr/bin/python3 "$root/tests/native/android-surface.py" "$out"
+adb logcat -c
+adb shell am start -W -n dev.mediamanager.surfacetest/.SurfaceActivity --ez headset true
+timeout 45 bash -c 'until adb logcat -d -s MMHeadsetResult:I | grep -E "Paused document returned at 40 seconds: .*OpenXR -51"; do sleep 1; done'

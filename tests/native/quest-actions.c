@@ -1,0 +1,244 @@
+#define XR_USE_GRAPHICS_API_VULKAN
+#include <vulkan/vulkan.h>
+#include <openxr/openxr_platform.h>
+#include <arpa/inet.h>
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+#include "actions.h"
+#include "space.h"
+#include "remote/r_interface.h"
+
+#define CHECK(call) do { XrResult result_ = (call); if (result_ != XR_SUCCESS) { \
+    fprintf(stderr, "%s returned %d\n", #call, result_); exit(1); } } while (0)
+#define LOAD(name) PFN_##name name; CHECK(xrGetInstanceProcAddr(instance, #name, (PFN_xrVoidFunction *)&name))
+
+static void send_input(int fd, const struct r_remote_data *packet)
+{
+    size_t sent = 0;
+    while (sent < sizeof(*packet)) {
+        ssize_t count = send(fd, (const char *)packet + sent, sizeof(*packet) - sent, 0);
+        assert(count > 0);
+        sent += (size_t)count;
+    }
+}
+
+static void set_buttons(int fd, struct r_remote_data *packet, bool toggle, bool leave)
+{
+    // Monado's virtual Index controllers expose both the Touch and simple-controller bindings.
+    packet->right.a_click = toggle;
+    packet->right.trigger_value.x = toggle ? 1.0f : 0.0f;
+    packet->right.b_click = packet->left.b_click = leave;
+    send_input(fd, packet);
+}
+
+static void expect_edge(XrSession session, struct mm_movie_actions *actions, enum mm_movie_command expected)
+{
+    for (int attempt = 0; attempt < 120; attempt++) {
+        enum mm_movie_command command;
+        CHECK(mm_read_movie_actions(session, actions, true, &command));
+        if (command == expected) return;
+        assert(command == MM_MOVIE_NONE);
+        nanosleep(&(const struct timespec){.tv_nsec = 8000000}, NULL);
+    }
+    fprintf(stderr, "Timed out waiting for controller command %d\n", expected);
+    exit(1);
+}
+
+static XrTime frame(XrSession session)
+{
+    XrFrameState state = {.type = XR_TYPE_FRAME_STATE};
+    XrFrameWaitInfo wait = {.type = XR_TYPE_FRAME_WAIT_INFO};
+    XrFrameBeginInfo begin = {.type = XR_TYPE_FRAME_BEGIN_INFO};
+    CHECK(xrWaitFrame(session, &wait, &state));
+    CHECK(xrBeginFrame(session, &begin));
+    XrFrameEndInfo end = {.type = XR_TYPE_FRAME_END_INFO, .displayTime = state.predictedDisplayTime,
+        .environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE};
+    CHECK(xrEndFrame(session, &end));
+    return state.predictedDisplayTime;
+}
+
+static XrPosef locate(XrSpace head, XrSpace reference, XrTime time)
+{
+    XrSpaceLocation relative = {.type = XR_TYPE_SPACE_LOCATION};
+    CHECK(xrLocateSpace(head, reference, time, &relative));
+    const XrSpaceLocationFlags required = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    assert((relative.locationFlags & required) == required);
+    return relative.pose;
+}
+
+static void check_screen_position(XrSession session, int fd, struct r_remote_data *packet)
+{
+    XrReferenceSpaceCreateInfo info = {.type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO,
+        .referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL, .poseInReferenceSpace.orientation.w = 1};
+    XrSpace local, head, first, second;
+    CHECK(xrCreateReferenceSpace(session, &info, &local));
+    info.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
+    CHECK(xrCreateReferenceSpace(session, &info, &head));
+    XrTime now = frame(session);
+    CHECK(mm_center_movie_space(session, head, local, now, &first));
+    assert(first);
+    // Move the headset and roll it 60 degrees, as when watching while lying on one side.
+    packet->head.center.position.x += 0.75f;
+    packet->head.center.orientation.z = 0.5f;
+    packet->head.center.orientation.w = 0.8660254f;
+    set_buttons(fd, packet, false, false);
+    XrPosef moved = {0};
+    for (int attempt = 0; attempt < 120; attempt++) {
+        now = frame(session);
+        moved = locate(head, first, now);
+        if (fabsf(moved.position.x) > 0.6f && fabsf(moved.orientation.z) > 0.45f) break;
+    }
+    assert(fabsf(moved.position.x) > 0.6f && fabsf(moved.orientation.z) > 0.45f);
+    CHECK(mm_center_movie_space(session, head, local, now, &second));
+    assert(second);
+    XrPosef aligned = locate(head, second, now);
+    assert(fabsf(aligned.orientation.w) > 0.999f && fabsf(aligned.position.x) < 0.001f);
+    assert(fabsf(aligned.position.y) < 0.001f && fabsf(aligned.position.z) < 0.001f);
+    printf("Fixed screen retained %.3f m / %.3f roll quaternion; recentered at %.3f m\n",
+           moved.position.x, moved.orientation.z, aligned.position.x);
+    CHECK(xrDestroySpace(second));
+    CHECK(xrDestroySpace(first));
+    CHECK(xrDestroySpace(head));
+    CHECK(xrDestroySpace(local));
+}
+
+int main(void)
+{
+    const char *extensions[] = {XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME};
+    XrInstanceCreateInfo create = {.type = XR_TYPE_INSTANCE_CREATE_INFO,
+        .applicationInfo = {.applicationName = "Movie input test", .apiVersion = XR_MAKE_VERSION(1, 0, 0)},
+        .enabledExtensionCount = 1, .enabledExtensionNames = extensions};
+    XrInstance instance;
+    CHECK(xrCreateInstance(&create, &instance));
+    XrInstanceProperties runtime = {.type = XR_TYPE_INSTANCE_PROPERTIES};
+    CHECK(xrGetInstanceProperties(instance, &runtime));
+    printf("Movie input runtime: %s\n", runtime.runtimeName);
+    XrSystemGetInfo request = {.type = XR_TYPE_SYSTEM_GET_INFO, .formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY};
+    XrSystemId system;
+    CHECK(xrGetSystem(instance, &request, &system));
+    LOAD(xrGetVulkanGraphicsRequirements2KHR);
+    LOAD(xrCreateVulkanInstanceKHR);
+    LOAD(xrGetVulkanGraphicsDevice2KHR);
+    LOAD(xrCreateVulkanDeviceKHR);
+    XrGraphicsRequirementsVulkan2KHR requirements = {.type = XR_TYPE_GRAPHICS_REQUIREMENTS_VULKAN2_KHR};
+    CHECK(xrGetVulkanGraphicsRequirements2KHR(instance, system, &requirements));
+    VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_1};
+    VkInstanceCreateInfo vk_create = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app};
+    XrVulkanInstanceCreateInfoKHR vk_info = {.type = XR_TYPE_VULKAN_INSTANCE_CREATE_INFO_KHR, .systemId = system,
+        .pfnGetInstanceProcAddr = vkGetInstanceProcAddr, .vulkanCreateInfo = &vk_create};
+    XrGraphicsBindingVulkan2KHR binding = {.type = XR_TYPE_GRAPHICS_BINDING_VULKAN2_KHR};
+    VkResult vk_result;
+    CHECK(xrCreateVulkanInstanceKHR(instance, &vk_info, &binding.instance, &vk_result));
+    assert(vk_result == VK_SUCCESS);
+    XrVulkanGraphicsDeviceGetInfoKHR gpu = {.type = XR_TYPE_VULKAN_GRAPHICS_DEVICE_GET_INFO_KHR,
+        .systemId = system, .vulkanInstance = binding.instance};
+    CHECK(xrGetVulkanGraphicsDevice2KHR(instance, &gpu, &binding.physicalDevice));
+    uint32_t count = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(binding.physicalDevice, &count, NULL);
+    VkQueueFamilyProperties *families = calloc(count, sizeof(*families));
+    assert(count > 0 && families);
+    vkGetPhysicalDeviceQueueFamilyProperties(binding.physicalDevice, &count, families);
+    while (binding.queueFamilyIndex < count && !(families[binding.queueFamilyIndex].queueFlags & VK_QUEUE_GRAPHICS_BIT))
+        binding.queueFamilyIndex++;
+    free(families);
+    assert(binding.queueFamilyIndex < count);
+    float priority = 1;
+    VkDeviceQueueCreateInfo queue = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+        .queueFamilyIndex = binding.queueFamilyIndex, .queueCount = 1, .pQueuePriorities = &priority};
+    VkDeviceCreateInfo device = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+        .queueCreateInfoCount = 1, .pQueueCreateInfos = &queue};
+    XrVulkanDeviceCreateInfoKHR vk_device = {.type = XR_TYPE_VULKAN_DEVICE_CREATE_INFO_KHR, .systemId = system,
+        .pfnGetInstanceProcAddr = vkGetInstanceProcAddr, .vulkanPhysicalDevice = binding.physicalDevice,
+        .vulkanCreateInfo = &device};
+    CHECK(xrCreateVulkanDeviceKHR(instance, &vk_device, &binding.device, &vk_result));
+    assert(vk_result == VK_SUCCESS);
+    XrSessionCreateInfo session_info = {.type = XR_TYPE_SESSION_CREATE_INFO, .next = &binding, .systemId = system};
+    XrSession session;
+    CHECK(xrCreateSession(instance, &session_info, &session));
+    struct mm_movie_actions actions = {0};
+    CHECK(mm_attach_movie_actions(instance, session, &actions));
+    bool running = false, focused = false;
+    while (!focused) {
+        XrEventDataBuffer event = {.type = XR_TYPE_EVENT_DATA_BUFFER};
+        XrResult result;
+        while ((result = xrPollEvent(instance, &event)) == XR_SUCCESS) {
+            if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
+                XrSessionState state = ((XrEventDataSessionStateChanged *)&event)->state;
+                if (state == XR_SESSION_STATE_READY) {
+                    XrSessionBeginInfo begin = {.type = XR_TYPE_SESSION_BEGIN_INFO,
+                        .primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO};
+                    CHECK(xrBeginSession(session, &begin));
+                    running = true;
+                }
+                focused = state == XR_SESSION_STATE_FOCUSED;
+            }
+            event = (XrEventDataBuffer){.type = XR_TYPE_EVENT_DATA_BUFFER};
+        }
+        assert(result == XR_EVENT_UNAVAILABLE);
+        if (running) frame(session);
+        else nanosleep(&(const struct timespec){.tv_nsec = 10000000}, NULL);
+    }
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons(4242),
+        .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    assert(fd >= 0 && connect(fd, (struct sockaddr *)&address, sizeof(address)) == 0);
+    struct r_remote_data packet;
+    // The test driver publishes its initial and current poses when the client connects.
+    for (int i = 0; i < 2; i++) assert(recv(fd, &packet, sizeof(packet), MSG_WAITALL) == sizeof(packet));
+    assert(packet.left.active && packet.right.active);
+    expect_edge(session, &actions, MM_MOVIE_NONE);
+    set_buttons(fd, &packet, true, false);
+    expect_edge(session, &actions, MM_MOVIE_TOGGLE);
+    for (int i = 0; i < 4; i++) expect_edge(session, &actions, MM_MOVIE_NONE);
+    set_buttons(fd, &packet, false, false);
+    nanosleep(&(const struct timespec){.tv_nsec = 50000000}, NULL);
+    expect_edge(session, &actions, MM_MOVIE_NONE);
+    enum mm_movie_command command;
+    CHECK(mm_read_movie_actions(session, &actions, false, &command));
+    assert(command == MM_MOVIE_NONE);
+    set_buttons(fd, &packet, true, false);
+    nanosleep(&(const struct timespec){.tv_nsec = 50000000}, NULL);
+    expect_edge(session, &actions, MM_MOVIE_NONE);
+    expect_edge(session, &actions, MM_MOVIE_NONE);
+    set_buttons(fd, &packet, true, true);
+    expect_edge(session, &actions, MM_MOVIE_LEAVE);
+    packet.right.thumbstick_click = true;
+    packet.left.trigger_value.x = 1;
+    set_buttons(fd, &packet, false, false);
+    expect_edge(session, &actions, MM_MOVIE_CENTER);
+    packet.right.thumbstick_click = false;
+    packet.left.trigger_value.x = 0;
+    XrBoundSourcesForActionEnumerateInfo sources = {.type = XR_TYPE_BOUND_SOURCES_FOR_ACTION_ENUMERATE_INFO,
+        .action = actions.background};
+    uint32_t source_count = 0;
+    XrPath paths[8];
+    CHECK(xrEnumerateBoundSourcesForAction(session, &sources, 8, &source_count, paths));
+    assert(source_count > 0);
+    char source[XR_MAX_PATH_LENGTH];
+    uint32_t length;
+    CHECK(xrPathToString(instance, paths[0], sizeof(source), &length, source));
+    printf("Background switch is bound to %s\n", source);
+    if (strstr(source, "/hand/left/")) packet.left.a_click = true;
+    else { assert(strstr(source, "/hand/right/")); packet.right.b_click = true; }
+    send_input(fd, &packet);
+    expect_edge(session, &actions, MM_MOVIE_BACKGROUND);
+    expect_edge(session, &actions, MM_MOVIE_NONE);
+    packet.left.a_click = false;
+    packet.right.b_click = false;
+    send_input(fd, &packet);
+    check_screen_position(session, fd, &packet);
+    close(fd);
+    CHECK(xrDestroySession(session));
+    CHECK(xrDestroyActionSet(actions.set));
+    CHECK(xrDestroyInstance(instance));
+    vkDestroyDevice(binding.device, NULL);
+    vkDestroyInstance(binding.instance, NULL);
+    puts("Play/pause, held and released input, focus recovery, background switch and return to panel passed");
+    return 0;
+}

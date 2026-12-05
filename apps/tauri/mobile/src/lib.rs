@@ -39,6 +39,29 @@ async fn set_paused(webview: Webview, paused: bool) -> Result<Value, String> {
 }
 
 #[tauri::command]
+async fn enter_immersive(
+    webview: Webview,
+    projection: String,
+    packing: String,
+    swap_eyes: bool,
+    width_metres: f64,
+    distance_metres: f64,
+    arc_degrees: f64,
+    surroundings: Option<bool>,
+) -> Result<Value, String> {
+    call(
+        webview,
+        "enterImmersive",
+        json!({
+            "projection": projection, "packing": packing, "swapEyes": swap_eyes,
+            "widthMetres": width_metres, "distanceMetres": distance_metres, "arcDegrees": arc_degrees,
+            "surroundings": surroundings.unwrap_or(false)
+        }),
+    )
+    .await
+}
+
+#[tauri::command]
 async fn seek(webview: Webview, seconds: f64) -> Result<Value, String> {
     call(webview, "seek", json!({ "seconds": seconds })).await
 }
@@ -70,6 +93,7 @@ pub fn run() {
             choose_file,
             playback_status,
             playback_statistics,
+            enter_immersive,
             set_paused,
             seek,
             fullscreen,

@@ -1,0 +1,331 @@
+#define XR_USE_PLATFORM_ANDROID
+#define XR_USE_GRAPHICS_API_OPENGL_ES
+#include <android/log.h>
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES3/gl3.h>
+#include <jni.h>
+#include <openxr/openxr_platform.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include "actions.h"
+#include "layers.h"
+#include "passthrough.h"
+#include "space.h"
+
+struct movie {
+    JNIEnv *env;
+    jobject activity, surface;
+    jmethodID start_video, stop_video, should_exit;
+    EGLDisplay display;
+    EGLContext context;
+    EGLSurface pbuffer;
+    XrInstance instance;
+    XrSession session;
+    XrSpace local, head, screen;
+    XrSwapchain chain;
+    XrEnvironmentBlendMode blend;
+    bool running, feeding, visible, focused, requested_exit;
+    struct mm_movie_actions actions;
+    struct mm_movie_layout layout;
+    bool sharpen, recenter;
+    bool room_supported, room_requested, room_interrupted;
+    struct mm_passthrough room;
+    struct mm_movie_layers layers;
+    char error[192];
+};
+
+static bool checked(struct movie *m, XrResult result, const char *operation)
+{
+    if (XR_SUCCEEDED(result)) return true;
+    snprintf(m->error, sizeof(m->error), "%s failed (OpenXR %d)", operation, (int)result);
+    return false;
+}
+
+static bool fail(struct movie *m, const char *message)
+{
+    snprintf(m->error, sizeof(m->error), "%s", message);
+    return false;
+}
+
+static uint32_t extension_version(const XrExtensionProperties *items, uint32_t count, const char *name)
+{
+    for (uint32_t i = 0; i < count; i++)
+        if (strcmp(items[i].extensionName, name) == 0) return items[i].extensionVersion;
+    return 0;
+}
+
+static bool open_instance(struct movie *m, JavaVM *vm, enum mm_projection projection, bool *sharpen)
+{
+    PFN_xrInitializeLoaderKHR initialize = NULL;
+    if (!checked(m, xrGetInstanceProcAddr(XR_NULL_HANDLE, "xrInitializeLoaderKHR",
+                 (PFN_xrVoidFunction *)&initialize), "Android loader lookup")) return false;
+    XrLoaderInitInfoAndroidKHR loader = {.type = XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR,
+        .applicationVM = vm, .applicationContext = m->activity};
+    if (!checked(m, initialize((const XrLoaderInitInfoBaseHeaderKHR *)&loader), "Android loader initialization")) return false;
+    uint32_t count = 0;
+    if (!checked(m, xrEnumerateInstanceExtensionProperties(NULL, 0, &count, NULL), "Runtime discovery")) return false;
+    if (count == 0) return fail(m, "The OpenXR runtime offers no Android extensions");
+    XrExtensionProperties *extensions = calloc(count, sizeof(*extensions));
+    if (!extensions) return fail(m, "Cannot allocate the OpenXR extension list");
+    for (uint32_t i = 0; i < count; i++) extensions[i].type = XR_TYPE_EXTENSION_PROPERTIES;
+    bool ok = checked(m, xrEnumerateInstanceExtensionProperties(NULL, count, &count, extensions), "Extension discovery");
+    const char *names[6] = {XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME, XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME,
+                            XR_KHR_ANDROID_SURFACE_SWAPCHAIN_EXTENSION_NAME};
+    uint32_t used = 3;
+    if (projection == MM_CYLINDER) names[used++] = XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME;
+    if (projection == MM_180 || projection == MM_360) names[used++] = XR_KHR_COMPOSITION_LAYER_EQUIRECT2_EXTENSION_NAME;
+    for (uint32_t i = 0; ok && i < used; i++) {
+        if (!extension_version(extensions, count, names[i])) {
+            snprintf(m->error, sizeof(m->error), "The headset does not offer %s", names[i]);
+            ok = false;
+        }
+    }
+    *sharpen = ok && extension_version(extensions, count, XR_FB_COMPOSITION_LAYER_SETTINGS_EXTENSION_NAME);
+    if (*sharpen) names[used++] = XR_FB_COMPOSITION_LAYER_SETTINGS_EXTENSION_NAME;
+    m->room_supported = ok && extension_version(extensions, count, XR_FB_PASSTHROUGH_EXTENSION_NAME) >= 3;
+    if (m->room_supported) names[used++] = XR_FB_PASSTHROUGH_EXTENSION_NAME;
+    free(extensions);
+    if (!ok) return false;
+    XrInstanceCreateInfoAndroidKHR android = {.type = XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR,
+        .applicationVM = vm, .applicationActivity = m->activity};
+    XrInstanceCreateInfo info = {.type = XR_TYPE_INSTANCE_CREATE_INFO, .next = &android,
+        .applicationInfo = {.applicationName = "MediaManager", .applicationVersion = 1, .apiVersion = XR_API_VERSION_1_1},
+        .enabledExtensionCount = used, .enabledExtensionNames = names};
+    return checked(m, xrCreateInstance(&info, &m->instance), "Instance creation");
+}
+
+static bool open_session(struct movie *m, XrSystemId system)
+{
+    PFN_xrGetOpenGLESGraphicsRequirementsKHR requirements = NULL;
+    XrGraphicsRequirementsOpenGLESKHR limits = {.type = XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR};
+    if (!checked(m, xrGetInstanceProcAddr(m->instance, "xrGetOpenGLESGraphicsRequirementsKHR",
+                 (PFN_xrVoidFunction *)&requirements), "Graphics requirements lookup") ||
+        !checked(m, requirements(m->instance, system, &limits), "Graphics requirements")) return false;
+    m->display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    const EGLint attributes[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR, EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
+        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_NONE};
+    EGLint found = 0;
+    EGLConfig config = NULL;
+    if (m->display == EGL_NO_DISPLAY || !eglInitialize(m->display, NULL, NULL) ||
+        !eglChooseConfig(m->display, attributes, &config, 1, &found) || !found)
+        return fail(m, "Cannot select an OpenGL ES display for the headset");
+    const EGLint es3[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+    const EGLint size[] = {EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE};
+    m->context = eglCreateContext(m->display, config, EGL_NO_CONTEXT, es3);
+    m->pbuffer = eglCreatePbufferSurface(m->display, config, size);
+    if (m->context == EGL_NO_CONTEXT || m->pbuffer == EGL_NO_SURFACE ||
+        !eglMakeCurrent(m->display, m->pbuffer, m->pbuffer, m->context))
+        return fail(m, "Cannot create the headset graphics context");
+    GLint major = 0, minor = 0;
+    glGetIntegerv(GL_MAJOR_VERSION, &major);
+    glGetIntegerv(GL_MINOR_VERSION, &minor);
+    XrVersion version = XR_MAKE_VERSION(major, minor, 0);
+    if (version < limits.minApiVersionSupported || version > limits.maxApiVersionSupported)
+        return fail(m, "The OpenGL ES context is outside the runtime's supported range");
+    XrGraphicsBindingOpenGLESAndroidKHR binding = {.type = XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR,
+        .display = m->display, .config = config, .context = m->context};
+    XrSessionCreateInfo session = {.type = XR_TYPE_SESSION_CREATE_INFO, .next = &binding, .systemId = system};
+    if (!checked(m, xrCreateSession(m->instance, &session, &m->session), "Session creation")) return false;
+    XrReferenceSpaceCreateInfo space = {.type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO,
+        .referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL, .poseInReferenceSpace.orientation.w = 1};
+    if (!checked(m, xrCreateReferenceSpace(m->session, &space, &m->local), "Local space creation")) return false;
+    space.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
+    return checked(m, xrCreateReferenceSpace(m->session, &space, &m->head), "Head space creation");
+}
+
+static bool open_movie(struct movie *m, JavaVM *vm)
+{
+    if (!open_instance(m, vm, m->layout.projection, &m->sharpen)) return false;
+    const int width = m->layout.width, height = m->layout.height;
+    XrSystemGetInfo request = {.type = XR_TYPE_SYSTEM_GET_INFO, .formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY};
+    XrSystemId system = XR_NULL_SYSTEM_ID;
+    XrSystemPassthroughProperties2FB room = {.type = XR_TYPE_SYSTEM_PASSTHROUGH_PROPERTIES2_FB};
+    XrSystemProperties props = {.type = XR_TYPE_SYSTEM_PROPERTIES, .next = m->room_supported ? &room : NULL};
+    if (!checked(m, xrGetSystem(m->instance, &request, &system), "Headset discovery") ||
+        !checked(m, xrGetSystemProperties(m->instance, system, &props), "Headset capabilities")) return false;
+    const XrPassthroughCapabilityFlagsFB required = XR_PASSTHROUGH_CAPABILITY_BIT_FB | XR_PASSTHROUGH_CAPABILITY_COLOR_BIT_FB;
+    m->room_supported = (room.capabilities & required) == required &&
+        props.graphicsProperties.maxLayerCount >= (m->layout.packing == MM_MONO ? 2u : 3u);
+    if (m->room_requested && !m->room_supported) return fail(m, "This headset cannot show color passthrough with this movie");
+    if (width <= 0 || height <= 0 || (uint32_t)width > props.graphicsProperties.maxSwapchainImageWidth ||
+        (uint32_t)height > props.graphicsProperties.maxSwapchainImageHeight)
+        return fail(m, "The movie dimensions exceed this headset's swapchain limits");
+    uint32_t count = 0;
+    if (!checked(m, xrEnumerateEnvironmentBlendModes(m->instance, system, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,
+        0, &count, NULL), "Environment blend modes")) return false;
+    if (count == 0) return fail(m, "The headset offers no environment blend modes");
+    XrEnvironmentBlendMode *modes = calloc(count, sizeof(*modes));
+    if (!modes) return fail(m, "Cannot allocate the headset blend modes");
+    bool ok = checked(m, xrEnumerateEnvironmentBlendModes(m->instance, system, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,
+        count, &count, modes), "Environment blend modes");
+    if (ok) {
+        for (uint32_t i = 0; i < count; i++) if (modes[i] == XR_ENVIRONMENT_BLEND_MODE_OPAQUE) m->blend = modes[i];
+    }
+    free(modes);
+    if (!ok) return false;
+    if (!m->blend) return fail(m, "The headset cannot present an opaque cinema environment");
+    if (!open_session(m, system)) return false;
+    if (!checked(m, mm_attach_movie_actions(m->instance, m->session, &m->actions), "Controller setup")) return false;
+    PFN_xrCreateSwapchainAndroidSurfaceKHR create_surface = NULL;
+    if (!checked(m, xrGetInstanceProcAddr(m->instance, "xrCreateSwapchainAndroidSurfaceKHR",
+                 (PFN_xrVoidFunction *)&create_surface), "Android surface swapchain lookup")) return false;
+    // The extension reserves the format, sample, face, array and mip counts. MediaCodec owns the buffers.
+    XrSwapchainCreateInfo chain = {.type = XR_TYPE_SWAPCHAIN_CREATE_INFO, .width = (uint32_t)width,
+                                   .height = (uint32_t)height, .usageFlags = XR_SWAPCHAIN_USAGE_SAMPLED_BIT};
+    if (!checked(m, create_surface(m->session, &chain, &m->chain, &m->surface), "Android surface swapchain")) return false;
+    if (!mm_movie_layers(&m->layers, m->local, m->chain, &m->layout, m->sharpen))
+        return fail(m, "Invalid screen geometry or stereo video dimensions");
+    __android_log_print(ANDROID_LOG_INFO, "MMOpenXR", "%s: %dx%d, %u composition layers", props.systemName, width, height, m->layers.count);
+    return true;
+}
+
+static void stop_feeding(struct movie *m)
+{
+    if (!m->feeding) return;
+    (*m->env)->CallVoidMethod(m->env, m->activity, m->stop_video);
+    m->feeding = false;
+}
+
+static bool center_screen(struct movie *m, XrTime time)
+{
+    XrSpace next = XR_NULL_HANDLE;
+    if (!checked(m, mm_center_movie_space(m->session, m->head, m->local, time, &next), "Screen positioning")) return false;
+    if (next) {
+        if (m->screen) xrDestroySpace(m->screen);
+        m->screen = next;
+        m->recenter = false;
+        mm_movie_layers(&m->layers, next, m->chain, &m->layout, m->sharpen);
+    }
+    return true;
+}
+
+static bool session_state(struct movie *m, XrSessionState state, bool *exit)
+{
+    m->visible = state == XR_SESSION_STATE_VISIBLE || state == XR_SESSION_STATE_FOCUSED;
+    m->focused = state == XR_SESSION_STATE_FOCUSED;
+    if (!m->focused) m->actions.synchronized = false;
+    if (!m->visible) {
+        stop_feeding(m);
+        mm_stop_passthrough(&m->room);
+        m->room_interrupted = false;
+    }
+    if (state == XR_SESSION_STATE_READY && !m->running) {
+        XrSessionBeginInfo begin = {.type = XR_TYPE_SESSION_BEGIN_INFO,
+                                    .primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO};
+        m->running = checked(m, xrBeginSession(m->session, &begin), "Session start");
+        return m->running;
+    }
+    if (state == XR_SESSION_STATE_STOPPING && m->running) {
+        m->running = false;
+        return checked(m, xrEndSession(m->session), "Session stop");
+    }
+    if (state == XR_SESSION_STATE_EXITING || state == XR_SESSION_STATE_LOSS_PENDING) *exit = true;
+    return true;
+}
+
+static bool play(struct movie *m)
+{
+    bool exit = false;
+    while (!exit) {
+        XrEventDataBuffer event = {.type = XR_TYPE_EVENT_DATA_BUFFER};
+        XrResult result;
+        while ((result = xrPollEvent(m->instance, &event)) == XR_SUCCESS) {
+            if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) return fail(m, "The headset runtime disconnected");
+            if (event.type == XR_TYPE_EVENT_DATA_PASSTHROUGH_STATE_CHANGED_FB && m->room.feature) {
+                XrPassthroughStateChangedFlagsFB flags = ((const XrEventDataPassthroughStateChangedFB *)&event)->flags;
+                if (flags & XR_PASSTHROUGH_STATE_CHANGED_NON_RECOVERABLE_ERROR_BIT_FB)
+                    return fail(m, "The headset stopped color passthrough");
+                if (flags & XR_PASSTHROUGH_STATE_CHANGED_RECOVERABLE_ERROR_BIT_FB) m->room_interrupted = true;
+                if (flags & XR_PASSTHROUGH_STATE_CHANGED_RESTORED_ERROR_BIT_FB) m->room_interrupted = false;
+                if (flags & XR_PASSTHROUGH_STATE_CHANGED_REINIT_REQUIRED_BIT_FB) {
+                    mm_stop_passthrough(&m->room);
+                    m->room_interrupted = false;
+                }
+            }
+            if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED &&
+                !session_state(m, ((const XrEventDataSessionStateChanged *)&event)->state, &exit)) return false;
+            event = (XrEventDataBuffer){.type = XR_TYPE_EVENT_DATA_BUFFER};
+        }
+        if (!checked(m, result, "Runtime events")) return false;
+        if (exit) break;
+        enum mm_movie_command command;
+        if (!checked(m, mm_read_movie_actions(m->session, &m->actions, m->focused && !m->requested_exit, &command),
+                     "Controller input")) return false;
+        if (command == MM_MOVIE_CENTER) m->recenter = true;
+        if (command == MM_MOVIE_BACKGROUND) {
+            if (!m->room_supported) return fail(m, "This headset cannot show color passthrough with this movie");
+            m->room_requested = !m->room_requested;
+            if (!m->room_requested) {
+                mm_stop_passthrough(&m->room);
+                m->room_interrupted = false;
+            }
+        }
+        if (command == MM_MOVIE_LEAVE ||
+            (*m->env)->CallBooleanMethod(m->env, m->activity, m->should_exit, (jboolean)(command == MM_MOVIE_TOGGLE))) {
+            stop_feeding(m);
+            if (!m->running) break;
+            if (!m->requested_exit && !checked(m, xrRequestExitSession(m->session), "Exit request")) return false;
+            m->requested_exit = true;
+        }
+        if (!m->running) { nanosleep(&(const struct timespec){.tv_nsec = 10000000}, NULL); continue; }
+        if (m->visible && m->room_requested && !m->room.feature && !m->requested_exit &&
+            !checked(m, mm_start_passthrough(m->instance, m->session, &m->room), "Color passthrough")) return false;
+        XrFrameState frame = {.type = XR_TYPE_FRAME_STATE};
+        XrFrameWaitInfo wait = {.type = XR_TYPE_FRAME_WAIT_INFO};
+        XrFrameBeginInfo begin = {.type = XR_TYPE_FRAME_BEGIN_INFO};
+        if (!checked(m, xrWaitFrame(m->session, &wait, &frame), "Frame wait") ||
+            !checked(m, xrBeginFrame(m->session, &begin), "Frame start")) return false;
+        bool position_ok = !m->visible || !frame.shouldRender || (m->screen && !m->recenter) ||
+                           center_screen(m, frame.predictedDisplayTime);
+        if (position_ok && m->screen && m->visible && frame.shouldRender && !m->feeding && !m->requested_exit)
+            m->feeding = (*m->env)->CallBooleanMethod(m->env, m->activity, m->start_video, m->surface);
+        bool show = position_ok && frame.shouldRender && m->feeding;
+        const XrCompositionLayerBaseHeader *layers[3];
+        uint32_t layer_count = mm_frame_layers(&m->layers, m->room_interrupted ? NULL : &m->room.layer, show, layers);
+        XrFrameEndInfo end = {.type = XR_TYPE_FRAME_END_INFO, .displayTime = frame.predictedDisplayTime,
+            .environmentBlendMode = m->blend, .layerCount = layer_count, .layers = layer_count ? layers : NULL};
+        if (!checked(m, xrEndFrame(m->session, &end), "Frame presentation")) return false;
+        if (!position_ok) return false;
+    }
+    return true;
+}
+
+JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_runMovie(
+    JNIEnv *env, jobject activity, jint width, jint height, jint projection, jint packing, jboolean swap,
+    jfloat width_metres, jfloat distance_metres, jfloat arc_degrees, jboolean surroundings)
+{
+    struct movie m = {.env = env, .activity = activity, .room_requested = surroundings, .layout = {.width = width, .height = height,
+        .projection = projection, .packing = packing, .swap_eyes = swap, .width_metres = width_metres,
+        .distance_metres = distance_metres, .arc_degrees = arc_degrees}};
+    jclass type = (*env)->GetObjectClass(env, activity);
+    if (!type) return NULL;
+    m.start_video = (*env)->GetMethodID(env, type, "startVideo", "(Landroid/view/Surface;)Z");
+    if (!m.start_video) return NULL;
+    m.stop_video = (*env)->GetMethodID(env, type, "stopVideo", "()V");
+    if (!m.stop_video) return NULL;
+    m.should_exit = (*env)->GetMethodID(env, type, "shouldExit", "(Z)Z");
+    if (!m.should_exit) return NULL;
+    JavaVM *vm = NULL;
+    if ((*env)->GetJavaVM(env, &vm) != JNI_OK) return (*env)->NewStringUTF(env, "The Java VM is unavailable");
+    if (open_movie(&m, vm)) play(&m);
+    stop_feeding(&m);
+    mm_stop_passthrough(&m.room);
+    if (m.chain) xrDestroySwapchain(m.chain);
+    if (m.screen) xrDestroySpace(m.screen);
+    if (m.head) xrDestroySpace(m.head);
+    if (m.local) xrDestroySpace(m.local);
+    if (m.session) xrDestroySession(m.session);
+    if (m.actions.set) xrDestroyActionSet(m.actions.set);
+    if (m.instance) xrDestroyInstance(m.instance);
+    if (m.display != EGL_NO_DISPLAY) {
+        eglMakeCurrent(m.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        if (m.pbuffer != EGL_NO_SURFACE) eglDestroySurface(m.display, m.pbuffer);
+        if (m.context != EGL_NO_CONTEXT) eglDestroyContext(m.display, m.context);
+        eglTerminate(m.display);
+    }
+    eglReleaseThread();
+    return m.error[0] ? (*env)->NewStringUTF(env, m.error) : NULL;
+}

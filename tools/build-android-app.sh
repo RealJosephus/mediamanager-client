@@ -28,6 +28,18 @@ main=gen/android/app/src/main
 java="$main/java/dev/mediamanager/playback"
 mkdir -p "$java" "$main/jniLibs/$abi" "$main/assets/licenses"
 cp android/PlaybackPlugin.kt ../android/java/dev/mediamanager/playback/*.java "$java/"
+quest_build="$root/.test-input/quest"
+bash "$root/tools/build-quest-runtime.sh" "$quest_build" "$abi"
+cp ../quest/QuestActivity.java "$java/"
+cp "$quest_build/$abi/"*.so "$main/jniLibs/$abi/"
+mkdir -p "$main/assets/licenses/openxr"
+cp "$quest_build/$abi/LICENSE" ../quest/sources.json "$main/assets/licenses/openxr/"
+python3 "$root/tools/configure-quest-app.py" "$main/AndroidManifest.xml" "$quest_build/$abi/loader-manifest.xml"
+rules=gen/android/app/proguard-rules.pro
+cp ../quest/proguard.pro gen/android/app/quest-playback.pro
+if ! grep -Fxq -- '-include quest-playback.pro' "$rules" 2>/dev/null; then
+  printf '\n-include quest-playback.pro\n' >> "$rules"
+fi
 cp -L "$prefix"/lib/*.so "$main/jniLibs/$abi/"
 cp -R "$prefix/share/licenses/." "$main/assets/licenses/"
 cp "$root/LICENSE" "$main/assets/licenses/MediaManager"

@@ -1,11 +1,16 @@
 import common from './en-US/common.json' with { type: 'json' };
 import player from './en-US/player.json' with { type: 'json' };
+import vr from './en-US/vr.json' with { type: 'json' };
 
-export const english = { common, player };
+export const english = { common, player, vr };
 type Namespace = keyof typeof english;
 export type MessageKey = { [N in Namespace]: `${N}:${keyof typeof english[N] & string}` }[Namespace];
 
 export const messageFields = {
   'player:numberedTrack': ["number"],
   'player:milliseconds': ["value"],
+  'vr:degrees': ["value"],
+  'vr:metres': ["value"],
+  'vr:shortDegrees': ["value"],
+  'vr:shortMetres': ["value"],
 } as const satisfies Partial<Record<MessageKey, readonly string[]>>;

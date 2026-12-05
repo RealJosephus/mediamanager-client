@@ -10,6 +10,9 @@ on:
       - 'apps/tauri/native-sources.json'
       - 'apps/tauri/codec-dependencies.json'
       - 'apps/tauri/android/**'
+      - 'apps/tauri/quest/**'
+      - 'tools/build-quest-runtime.sh'
+      - 'tools/configure-quest-app.py'
       - 'apps/tauri/mobile/Cargo.toml'
       - 'apps/tauri/mobile/build.rs'
       - 'apps/tauri/mobile/src/**'
@@ -98,6 +101,8 @@ jobs:
           done
           apk=$(find apps/tauri/mobile/gen/android/app/build/outputs/apk -name '*-debug.apk' -print -quit)
           test -s "$apk"
+          for lib in openxr_loader mediamanager_quest; do unzip -Z1 "$apk" | grep -Fx "lib/$ABI/lib$lib.so"; done
+          unzip -Z1 "$apk" | grep -Fx 'assets/licenses/openxr/LICENSE'
           "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
           unzip -Z1 "$apk" | grep -Fx "assets/licenses/MediaManager"
           unzip -Z1 "$apk" | grep -Fx "lib/$ABI/libmediamanager_mobile.so"

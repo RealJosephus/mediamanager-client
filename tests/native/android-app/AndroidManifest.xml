@@ -1,5 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.mediamanager.surfacetest">
     <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="35" />
+    <uses-permission android:name="org.khronos.openxr.permission.OPENXR" />
+    <uses-permission android:name="org.khronos.openxr.permission.OPENXR_SYSTEM" />
+    <queries>
+        <provider android:authorities="org.khronos.openxr.runtime_broker;org.khronos.openxr.system_runtime_broker" />
+        <intent><action android:name="org.khronos.openxr.OpenXRRuntimeService" /></intent>
+    </queries>
     <application android:label="Playback surface test" android:theme="@android:style/Theme.Material.NoActionBar"
                  android:debuggable="true" android:extractNativeLibs="false">
         <activity android:name=".SurfaceActivity" android:exported="true"
@@ -11,5 +17,7 @@
         </activity>
         <activity android:name=".TvOutputActivity" android:exported="true"
                   android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
+        <activity android:name="dev.mediamanager.playback.QuestActivity" android:exported="false"
+                  android:process=":immersive" android:screenOrientation="landscape" />
     </application>
 </manifest>

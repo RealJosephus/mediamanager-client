@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+mkdir -p "$1"
+work=$(cd "$1" && pwd)
+abi=$2
+ANDROID_API=24
+source "$root/tools/android-toolchain.sh"
+src="$root/apps/tauri/quest"
+version=$(jq -er .version "$src/sources.json")
+sdk="$work/openxr-$version"
+archive="$sdk.aar"
+if [[ ! -s "$archive" ]]; then curl -fsSL --retry 3 "$(jq -er .archive "$src/sources.json")" -o "$archive"; fi
+echo "$(jq -er .sha256 "$src/sources.json")  $archive" | sha256sum -c -
+unzip -o -q "$archive" -d "$sdk"
+include="$sdk/prefab/modules/headers/include"
+dest="$work/$abi"
+mkdir -p "$dest"
+cp "$sdk/jni/$abi/libopenxr_loader.so" "$dest/"
+"$compiler" -std=c17 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -fPIC -shared -O2 \
+  -I"$include" "$src/session.c" "$src/layers.c" "$src/actions.c" "$src/space.c" "$src/passthrough.c" \
+  -L"$dest" -lopenxr_loader -lEGL -lGLESv3 -llog \
+  "$page_flags" -Wl,--no-undefined,-soname,libmediamanager_quest.so -o "$dest/libmediamanager_quest.so"
+cp "$sdk/META-INF/LICENSE" "$dest/LICENSE"
+cp "$sdk/AndroidManifest.xml" "$dest/loader-manifest.xml"

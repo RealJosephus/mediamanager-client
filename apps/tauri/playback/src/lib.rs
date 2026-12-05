@@ -29,6 +29,7 @@ pub struct PlaybackStatistics {
     pub hardware_decoder: Option<String>,
     pub media_type: Option<String>,
     pub video_codec: Option<String>,
+    pub transfer: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub dropped: Option<u64>,
@@ -260,6 +261,7 @@ impl<S> NativePlayer<S> {
             hardware_decoder: self.property(c"hwdec-current"),
             media_type: self.property(c"file-format"),
             video_codec: self.property(c"current-tracks/video/codec"),
+            transfer: self.property(c"video-params/gamma"),
             width: self.property(c"width").and_then(|v| v.parse().ok()),
             height: self.property(c"height").and_then(|v| v.parse().ok()),
             dropped: self

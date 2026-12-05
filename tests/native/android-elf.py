@@ -58,7 +58,7 @@ if missing:
 nm = Path(ndk) / "toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
 symbols = subprocess.check_output([nm, "-D", "--defined-only", prefix / "lib/libmediamanager_android.so"], text=True)
 java = Path("apps/tauri/android/java/dev/mediamanager/playback/PlaybackSurface.java").read_text()
-methods = set(re.findall(r"private static native \w+ (\w+)\(", java))
+methods = set(re.findall(r"\bstatic native \w+ (\w+)\(", java))
 exports = set(re.findall(r"\bJava_dev_mediamanager_playback_PlaybackSurface_(\w+)\b", symbols))
 if not methods or exports != methods:
     raise ValueError(f"{abi} JNI exports differ from the Java surface: {exports ^ methods}")

@@ -1,0 +1,132 @@
+package dev.mediamanager.playback;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.CancellationSignal;
+import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
+import android.view.KeyEvent;
+import android.view.Surface;
+import android.view.WindowManager;
+import java.io.IOException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** Owns the OpenXR session, decoder and document grant in the immersive process. */
+public final class QuestActivity extends Activity {
+    private final CancellationSignal opening = new CancellationSignal();
+    private final AtomicBoolean toggle = new AtomicBoolean();
+    private volatile boolean closing;
+    private boolean started;
+    // The following fields belong to the OpenXR worker until its result reaches the UI thread.
+    private long player, lastPoll;
+    private int fileDescriptor = -1;
+    private double position;
+    private boolean paused, ended;
+    private String failure;
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        position = getIntent().getDoubleExtra("position", 0);
+        paused = getIntent().getBooleanExtra("paused", false);
+        setResult(RESULT_CANCELED, new Intent().setData(getIntent().getData())
+            .putExtra("position", position).putExtra("paused", paused));
+    }
+
+    @Override public void onResume() {
+        super.onResume();
+        if (started) return;
+        started = true;
+        new Thread(this::play, "OpenXR movie").start();
+    }
+
+    private void play() {
+        Intent request = getIntent();
+        Uri uri = request.getData();
+        try {
+            if (uri == null || !"content".equals(uri.getScheme())) throw new IOException("Select a local document");
+            try (ParcelFileDescriptor file = getContentResolver().openFileDescriptor(uri, "r", opening)) {
+                if (file == null) throw new IOException("The document provider did not return a file");
+                fileDescriptor = file.getFd();
+                System.loadLibrary("mediamanager_quest");
+                String result = runMovie(request.getIntExtra("width", 0), request.getIntExtra("height", 0),
+                    request.getIntExtra("projection", 0), request.getIntExtra("packing", 0),
+                    request.getBooleanExtra("swapEyes", false), request.getFloatExtra("widthMetres", 2.4f),
+                    request.getFloatExtra("distanceMetres", 2.0f), request.getFloatExtra("arcDegrees", 70.0f),
+                    request.getBooleanExtra("surroundings", false));
+                if (result != null && failure == null) failure = result;
+            } finally { fileDescriptor = -1; }
+        } catch (Exception | UnsatisfiedLinkError error) {
+            if (!closing) failure = error.toString();
+        }
+        Intent response = new Intent().setData(uri)
+            .putExtra("position", position).putExtra("paused", paused || ended).putExtra("error", failure);
+        runOnUiThread(() -> {
+            if (!isDestroyed()) { setResult(RESULT_OK, response); finish(); }
+        });
+    }
+
+    // JNI calls these three methods on the same thread that owns the libmpv handle.
+    private boolean startVideo(Surface surface) {
+        try {
+            player = PlaybackSurface.attach(surface, null, false);
+            PlaybackSurface.videoOutput(player, true);
+            PlaybackSurface.load(player, "fd://" + fileDescriptor, position, paused);
+            return true;
+        } catch (RuntimeException error) {
+            failure = error.toString();
+            stopVideo();
+            return false;
+        }
+    }
+
+    private void stopVideo() {
+        if (player == 0) return;
+        try {
+            double next = PlaybackSurface.position(player);
+            if (next > 0) position = next;
+        } catch (RuntimeException error) {
+            if (failure == null) failure = error.toString();
+        } finally { PlaybackSurface.release(player); player = 0; }
+    }
+
+    private boolean shouldExit(boolean controllerToggle) {
+        if (closing || failure != null || ended) return true;
+        try {
+            boolean mediaKey = toggle.getAndSet(false);
+            if (controllerToggle || mediaKey) {
+                paused = !paused;
+                if (player != 0) PlaybackSurface.pause(player, paused);
+            }
+            long now = SystemClock.uptimeMillis();
+            if (player != 0 && now - lastPoll >= 250) {
+                JSONObject state = new JSONObject(PlaybackSurface.snapshot(player));
+                ended = state.optBoolean("ended");
+                lastPoll = now;
+            }
+        } catch (RuntimeException | JSONException error) { failure = error.toString(); }
+        return ended || failure != null;
+    }
+
+    @Override public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
+            toggle.set(true);
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            closing = true;
+            return true;
+        }
+        return super.onKeyUp(keyCode, event);
+    }
+
+    @Override public void onBackPressed() { closing = true; opening.cancel(); }
+    @Override public void onStop() { closing = true; opening.cancel(); super.onStop(); }
+
+    private native String runMovie(int width, int height, int projection, int packing, boolean swapEyes,
+                                   float widthMetres, float distanceMetres, float arcDegrees, boolean surroundings);
+}

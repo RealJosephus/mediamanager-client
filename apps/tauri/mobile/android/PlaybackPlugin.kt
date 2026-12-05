@@ -24,6 +24,10 @@ import app.tauri.plugin.Plugin
 class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private var video: PlaybackSurface? = null
     private var documentPicker: ActivityResultLauncher<Intent>? = null
+    private var headset: ActivityResultLauncher<Intent>? = null
+    private var sentToHeadset: Intent? = null
+    private var headsetNotice: String? = null
+    private val headTracking by lazy { host.packageManager.hasSystemFeature("android.hardware.vr.headtracking") }
     private var pendingChoice: Invoke? = null
     private var selectionError: String? = null
 
@@ -46,12 +50,28 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                     if (result.resultCode == Activity.RESULT_OK) {
                         val uri = result.data?.data ?: throw IllegalStateException("The picker returned no document")
                         surface.openDocument(uri)
+                        headsetNotice = null
                     }
                     request?.resolve()
                 } catch (error: Exception) {
                     val message = error.message ?: error.toString()
                     selectionError = message
                     request?.reject(message)
+                }
+            }
+            if (headTracking) {
+                headset = (host as AppCompatActivity).activityResultRegistry.register("dev.mediamanager.playback.headset",
+                    ActivityResultContracts.StartActivityForResult()) { result ->
+                    val data = result.data ?: sentToHeadset
+                    sentToHeadset = null
+                    try {
+                        data?.data?.let { uri ->
+                            surface.openDocument(uri)
+                            surface.seek(data.getDoubleExtra("position", 0.0))
+                            surface.setPaused(data.getBooleanExtra("paused", true))
+                        }
+                        headsetNotice = data?.getStringExtra("error")
+                    } catch (error: Exception) { headsetNotice = error.message }
                 }
             }
             // Android 15 lays the video underneath the system bars. Keep the interactive WebView inside them.
@@ -110,12 +130,58 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
 
     @Command fun status(invoke: Invoke) = withVideo(invoke) {
         selectionError?.let { message -> throw IllegalStateException(message) }
-        JSObject(it.status().toString())
+        JSObject(it.status().toString()).apply {
+            put("immersiveAvailable", headset != null && it.currentDocument() != null)
+            headsetNotice?.let { message -> put("notice", message) }
+        }
+    }
+    @Command fun enterImmersive(invoke: Invoke) = withVideo(invoke) { surface ->
+        val launcher = headset ?: throw IllegalStateException("Headset playback is unavailable")
+        val uri = surface.currentDocument() ?: throw IllegalStateException("Choose a local document")
+        check(sentToHeadset == null) { "Headset playback is already open" }
+        val info = org.json.JSONObject(surface.statistics())
+        require(info.optInt("width") > 0 && info.optInt("height") > 0 && info.optBoolean("seekable")) {
+            "Choose a seekable video with known dimensions"
+        }
+        require(info.optString("transfer") !in setOf("pq", "hlg")) { "This video needs HDR rendering in the headset" }
+        val args = invoke.getArgs()
+        val projection = listOf("flat", "cylinder", "180", "360").indexOf(args.getString("projection"))
+        val packing = listOf("mono", "full-sbs", "half-sbs", "full-tab", "half-tab").indexOf(args.getString("packing"))
+        require(projection >= 0 && packing >= 0) { "Unknown immersive video layout" }
+        val widthMetres = args.getDouble("widthMetres")
+        val distanceMetres = args.getDouble("distanceMetres")
+        val arcDegrees = args.getDouble("arcDegrees")
+        require(widthMetres in 0.6..6.0 && distanceMetres in 0.5..6.0 && arcDegrees in 20.0..160.0) {
+            "The screen dimensions are outside the supported range"
+        }
+        val paused = surface.status().getBoolean("paused")
+        val request = Intent(host, QuestActivity::class.java).setData(uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .putExtra("position", surface.currentTime()).putExtra("paused", paused)
+            .putExtra("width", info.getInt("width")).putExtra("height", info.getInt("height"))
+            .putExtra("projection", projection).putExtra("packing", packing).putExtra("swapEyes", args.getBoolean("swapEyes"))
+            .putExtra("widthMetres", widthMetres.toFloat()).putExtra("distanceMetres", distanceMetres.toFloat())
+            .putExtra("arcDegrees", arcDegrees.toFloat())
+            .putExtra("surroundings", args.optBoolean("surroundings", false))
+        headsetNotice = null
+        surface.setPaused(true)
+        sentToHeadset = request
+        try { launcher.launch(request) } catch (error: Exception) {
+            sentToHeadset = null
+            surface.setPaused(paused)
+            throw error
+        }
+        null
     }
     @Command fun statistics(invoke: Invoke) = withVideo(invoke) { JSObject(it.statistics()) }
     @Command fun seek(invoke: Invoke) = withVideo(invoke) { it.seek(invoke.getArgs().getDouble("seconds")); null }
     @Command fun setPaused(invoke: Invoke) = withVideo(invoke) { it.setPaused(invoke.getArgs().getBoolean("paused")); null }
-    @Command fun stop(invoke: Invoke) = withVideo(invoke) { selectionError = null; it.stop(); null }
+    @Command fun stop(invoke: Invoke) = withVideo(invoke) {
+        selectionError = null
+        headsetNotice = null
+        it.stop()
+        null
+    }
 
     @Suppress("DEPRECATION")
     @Command fun fullscreen(invoke: Invoke) = withVideo(invoke) {
@@ -135,6 +201,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     override fun onDestroy(activity: AppCompatActivity) {
         if (activity === host) {
             documentPicker?.unregister()
+            headset?.unregister()
+            headset = null
             documentPicker = null
             pendingChoice = null
             video?.let { it.close(); (it.parent as? ViewGroup)?.removeView(it) }
