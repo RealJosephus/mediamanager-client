@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+prefix=$(cd "$1" && pwd)
+out=$(cd "$2" && pwd)
+remote=/data/local/tmp/mediamanager-codecs
+test "$(adb shell getconf PAGE_SIZE | tr -d '\r')" = 16384
+adb shell getprop ro.build.fingerprint
+adb shell mkdir -p "$remote"
+adb push "$prefix/bin/ffmpeg" "$prefix"/lib/*.so "$remote/"
+adb shell chmod 755 "$remote/ffmpeg"
+cd "$out"
+ffmpeg -v error -f lavfi -i 'testsrc2=size=128x72:rate=8' -f lavfi -i 'sine=frequency=480:sample_rate=48000' \
+  -t 1 -c:v libx264 -profile:v baseline -pix_fmt yuv420p -bf 0 -threads 1 -c:a flac -fflags +bitexact -y android.mkv
+adb push android.mkv "$remote/sample.mkv"
+ffmpeg -v error -i android.mkv -map 0:v:0 -pix_fmt yuv420p -f rawvideo -y reference.yuv
+ffmpeg -v error -i android.mkv -map 0:a:0 -f s16le -y reference.pcm
+decode() { adb shell env "LD_LIBRARY_PATH=$remote" "$remote/ffmpeg" -nostdin -v info -y "$@"; }
+decode -c:v h264 -i "$remote/sample.mkv" -map 0:v:0 -pix_fmt yuv420p -f rawvideo "$remote/software.yuv"
+decode -i "$remote/sample.mkv" -map 0:a:0 -f s16le "$remote/decoded.pcm"
+adb pull "$remote/software.yuv" software.yuv
+adb pull "$remote/decoded.pcm" decoded.pcm
+cmp reference.pcm decoded.pcm
+cmp reference.yuv software.yuv
+decode -c:v h264_mediacodec -ndk_codec 1 -i "$remote/sample.mkv" -map 0:v:0 -pix_fmt yuv420p -f rawvideo "$remote/platform.yuv"
+adb pull "$remote/platform.yuv" platform.yuv
+sha256sum android.mkv reference.yuv software.yuv platform.yuv reference.pcm decoded.pcm
+python3 - <<'PY'
+import math
+from pathlib import Path
+reference = Path("reference.yuv").read_bytes()
+platform = Path("platform.yuv").read_bytes()
+assert len(reference) == len(platform) == 128 * 72 * 3 // 2 * 8, (len(reference), len(platform))
+assert Path("decoded.pcm").stat().st_size == 48000 * 2
+mse = sum((x - y) ** 2 for x, y in zip(reference, platform)) / len(reference)
+psnr = 10 * math.log10(255 ** 2 / mse) if mse else math.inf
+print(f"Android NDK MediaCodec presented 8 decoded pictures, PSNR {psnr:.2f} dB")
+assert psnr > 40
+PY
