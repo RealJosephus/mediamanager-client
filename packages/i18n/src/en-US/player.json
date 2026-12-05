@@ -23,7 +23,10 @@
   "audioTracks": "Audio tracks",
   "audioDelay": "Audio delay (ms)",
   "originalAudio": "Original audio",
+  "subtitles": "Subtitles",
+  "subtitleDelay": "Subtitle delay (ms)",
   "numberedTrack": "Track {number}",
+  "invalidSubtitleDelay": "Subtitle delay must be finite",
   "decoderFailed": "The decoder could not play this file.",
   "decoderUnavailable": "The decoder package could not be loaded."
 }

@@ -20,12 +20,14 @@ function PlayerApp() {
   const selection = useRef(0);
   const [titles, setTitles] = useState<ReturnType<typeof groupLocalMedia>>([]), [index, setIndex] = useState(0);
   const [audioIndex, setAudioIndex] = useState(0), [delay, setDelay] = useState(0);
+  const [subtitleDelay, setSubtitleDelay] = useState(0);
   const [prepared, setPrepared] = useState<{ file: File; probe: Probe }>(), [state, setState] = useState(empty);
   const [phase, setPhase] = useState<'idle' | 'opening' | 'playing'>('idle'), [error, setError] = useState('');
   const [dragging, setDragging] = useState(false), [immersive, setImmersive] = useState(false);
   const [inactive, setInactive] = useState(false);
   const title = titles[index], file = title?.file, companion = title?.companions[audioIndex];
   const audio = session.current?.audio;
+  const captions = session.current?.captions;
   function stop() {
     selection.current++;
     operation.current?.abort(); operation.current = null;
@@ -37,11 +39,11 @@ function PlayerApp() {
     const selected = groupLocalMedia([...items], directory);
     if (directory && !selected.length) setError(t('player:emptyFolder'));
     if (!selected.length) return;
-    void stop(); setPrepared(undefined); setError(''); setTitles(selected); setIndex(0); setAudioIndex(0); setDelay(0);
+    void stop(); setPrepared(undefined); setError(''); setTitles(selected); setIndex(0); setAudioIndex(0); setDelay(0); setSubtitleDelay(0);
   }
   function select(next: number) {
     if (next === index) return;
-    void stop(); setPrepared(undefined); setError(''); setIndex(next); setAudioIndex(0); setDelay(0);
+    void stop(); setPrepared(undefined); setError(''); setIndex(next); setAudioIndex(0); setDelay(0); setSubtitleDelay(0);
   }
   useEffect(() => {
     if (!file) return;
@@ -80,10 +82,11 @@ function PlayerApp() {
     operation.current = controller; setError(''); setPhase('opening');
     try {
       const player = await playFile(surface.current, stage.current, file, prepared.probe, controller.signal,
-        message => { if (!controller.signal.aborted) setError(message); }, source);
+        message => { if (!controller.signal.aborted) setError(message); }, source, title?.captions);
       if (controller.signal.aborted) { await player.destroy(); return; }
       session.current = player;
       player.audio?.delay(delay);
+      await player.captions?.delay(subtitleDelay);
       if (resume) {
         if (resume.paused) await player.pause();
         if (resume.time > 0) await player.seek(resume.time);
@@ -156,6 +159,17 @@ function PlayerApp() {
           <button aria-pressed={audioIndex < 0} onClick={() => void changeSource(-1)}>{t('player:originalAudio')}</button>
           {title.companions.map((item, i) => <button key={item.pathKey} aria-pressed={audioIndex === i}
             onClick={() => void changeSource(i)}>{item.input.name}</button>)}</fieldset>}
+        {captions && <fieldset className="audio-options"><legend>{t('player:subtitles')}</legend>
+          {[{ id: -1, label: t('common:off') }, ...captions.tracks].map(track => <button key={track.id} aria-pressed={captions.selected() === track.id}
+            onClick={() => void captions.select(track.id).then(() => { if (session.current) setState(session.current.state()); })
+              .catch(reason => setError(String(reason)))}>{track.label}</button>)}
+          <label>{t('player:subtitleDelay')}<input type="number" step="1" value={subtitleDelay} onChange={e => {
+            const value = e.currentTarget.valueAsNumber;
+            if (Number.isFinite(value)) {
+              setSubtitleDelay(value);
+              void Promise.resolve(captions.delay(value)).catch(reason => setError(String(reason)));
+            }
+          }} /></label></fieldset>}
         {audio && <fieldset className="audio-options"><legend>{t('player:audioTracks')}</legend>{audio.tracks.map(track =>
           <button key={track.id} aria-pressed={audio.selected() === track.id}
             onClick={() => void audio.select(track.id).then(() => { if (session.current) setState(session.current.state()); })

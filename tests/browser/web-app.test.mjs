@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -28,6 +28,7 @@ test('opens local media online and offline and loads the pinned engine only for 
   const context = await browser.newContext(), page = await context.newPage();
   const errors = [], engineAssets = [];
   page.on('pageerror', e => errors.push(e.message));
+  page.on('console', message => { if (message.type() === 'error') t.diagnostic(message.text()); });
   page.on('request', request => { if (new URL(request.url()).pathname.startsWith('/engine/')) engineAssets.push(request.url()); });
   await page.addInitScript(() => {
     window.heapCount = 0;
@@ -95,6 +96,8 @@ test('opens local media online and offline and loads the pinned engine only for 
   const folder = join(work, 'Movie folder');
   await mkdir(folder);
   const movie = join(folder, 'Movie.mp4'), audio = join(folder, 'Movie.en.mka');
+  const cue = 'WEBVTT\n\n00:00:00.000 --> 00:00:18.000\nOpening caption\n';
+  await writeFile(join(folder, 'Movie.en.vtt'), cue);
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=24', '-t', '18',
     '-c:v', 'libx264', '-profile:v', 'baseline', '-g', '24', '-threads', '1', '-an', '-movflags', '+faststart', movie]);
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=480:sample_rate=48000',
@@ -108,6 +111,29 @@ test('opens local media online and offline and loads the pinned engine only for 
   await page.getByRole('button', { name: 'Main · eng' }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'System fullscreen' }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Picture in picture' }).count(), 0);
+  async function checkCaption() {
+    const group = page.getByRole('group', { name: 'Subtitles' });
+    await group.getByRole('button', { name: 'Movie.en.vtt' }).click();
+    await page.waitForFunction(() => document.querySelector('video').textTracks[0]?.activeCues?.[0]?.text === 'Opening caption');
+    const delay = group.getByRole('spinbutton', { name: 'Subtitle delay (ms)' });
+    await delay.fill('16000');
+    await page.waitForFunction(() => {
+      const track = document.querySelector('video').textTracks[0];
+      return track.cues[0].startTime === 16 && !track.activeCues.length;
+    });
+    await delay.fill('-800');
+    await page.waitForFunction(() => {
+      const track = document.querySelector('video').textTracks[0];
+      return track.cues[0].startTime === -0.8 && track.activeCues[0]?.text === 'Opening caption';
+    });
+    await delay.fill('0');
+    await page.waitForFunction(() => document.querySelector('video').textTracks[0].cues[0].endTime === 18);
+    const blob = await page.locator('track').getAttribute('src');
+    await group.getByRole('button', { name: 'Off' }).click();
+    assert.equal(await page.evaluate(() => document.querySelector('video').textTracks[0].mode), 'disabled');
+    return blob;
+  }
+  const captionBlob = await checkCaption();
   async function tone(frequency) {
     return page.evaluate(async wanted => {
       const output = AVPlayer.Instances.map(player => player.getAudioOutputNode()).find(Boolean);
@@ -141,6 +167,45 @@ test('opens local media online and offline and loads the pinned engine only for 
   await page.keyboard.press('Escape');
   await stop();
   await page.waitForFunction(() => !window.AVPlayer.Instances.length);
+  assert.equal(await page.evaluate(url => fetch(url).then(() => true, () => false), captionBlob), false);
+  await page.getByRole('button', { name: 'Original audio' }).click();
+  await start(); await checkCaption(); await stop();
+  const secondFolder = join(work, 'Software folder');
+  await mkdir(secondFolder);
+  await copyFile(remux, join(secondFolder, 'Closing.mkv'));
+  await writeFile(join(secondFolder, 'Closing.en.vtt'), cue.trimEnd());
+  await page.getByLabel('Media folder').setInputFiles(secondFolder);
+  await start();
+  const options = page.getByRole('group', { name: 'Subtitles' });
+  try {
+    await options.or(page.getByRole('alert')).first().waitFor({ timeout: 15000 });
+    assert.equal(await page.getByRole('alert').count(), 0, await page.locator('main').innerText());
+  } catch (error) {
+    t.diagnostic(JSON.stringify(await page.evaluate(() => ({ screen: document.querySelector('main').innerText,
+      players: window.AVPlayer?.Instances.map(p => ({ status: p.status,
+        streams: p.getStreams().map(({ mediaType, id, metadata }) => ({ mediaType, id, title: metadata.title })) })) }))));
+    throw error;
+  }
+  const visibleCaption = page.locator('.ASS-dialogue').filter({ hasText: 'Opening caption' }).first();
+  await visibleCaption.waitFor({ timeout: 5000 });
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  const off = options.getByRole('button', { name: 'Off' });
+  await off.scrollIntoViewIfNeeded();
+  assert.equal(await off.evaluate(button => {
+    const box = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }), true, 'Rendered subtitles must keep the controls clickable');
+  await off.click();
+  await visibleCaption.waitFor({ state: 'hidden', timeout: 5000 });
+  await options.getByRole('button', { name: 'Closing.en.vtt' }).click();
+  await page.waitForFunction(() => AVPlayer.Instances[0]?.getSelectedSubtitleStreamId() >= 0);
+  await visibleCaption.waitFor({ timeout: 5000 });
+  const subtitleDelay = options.getByRole('spinbutton', { name: 'Subtitle delay (ms)' });
+  await subtitleDelay.fill('16000');
+  await visibleCaption.waitFor({ state: 'hidden', timeout: 5000 });
+  await subtitleDelay.fill('-800');
+  await visibleCaption.waitFor({ timeout: 5000 });
+  await stop(); await page.waitForFunction(() => !window.AVPlayer.Instances.length);
   assert.deepEqual(errors, []);
   t.diagnostic(JSON.stringify({ browser: browser.version(), direct: createHash('sha256').update(await readFile(direct)).digest('hex'),
     matroska: createHash('sha256').update(await readFile(remux)).digest('hex'), sidecar: createHash('sha256').update(await readFile(audio)).digest('hex'),

@@ -6,7 +6,7 @@ export interface NativePlaybackSource {
   contentType: string;
   hasAudio: boolean;
   metadata?: MediaMetadataInit;
-  textTracks?: readonly { url: string; language: string; label: string; default?: boolean }[];
+  textTracks?: readonly { url: string | Blob; language: string; label: string; default?: boolean }[];
 }
 
 interface PlaybackOptions<T> {
@@ -23,6 +23,24 @@ interface SystemVideo extends HTMLVideoElement {
   webkitEnterFullscreen?: () => void;
   webkitSupportsPresentationMode?: (mode: string) => boolean;
   webkitSetPresentationMode?: (mode: string) => void;
+}
+
+export function attachVideoTextTracks(video: HTMLVideoElement, tracks: NativePlaybackSource['textTracks']) {
+  const elements: HTMLTrackElement[] = [], urls: string[] = [];
+  function release() {
+    for (const element of elements.splice(0)) element.remove();
+    for (const url of urls.splice(0)) URL.revokeObjectURL(url);
+  }
+  try {
+    for (const track of tracks ?? []) {
+      const element = video.ownerDocument.createElement('track');
+      element.kind = 'subtitles'; element.label = track.label; element.srclang = track.language; element.default = track.default === true;
+      if (typeof track.url === 'string') element.src = track.url;
+      else { const url = URL.createObjectURL(track.url); urls.push(url); element.src = url; }
+      elements.push(element); video.append(element);
+    }
+    return release;
+  } catch (error) { release(); throw error; }
 }
 
 function supportsNative(video: HTMLVideoElement, type: string) {
@@ -48,6 +66,7 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
     const video: SystemVideo = document.createElement('video');
     if (supportsNative(video, native.contentType)) {
       let closed = false;
+      let releaseText: (() => void) | undefined;
       const events = new AbortController();
       const presentation = createPlaybackPresentation(presentationContainer, {
         play: () => video.play(), pause: () => video.pause(), seek: time => { video.currentTime = time; },
@@ -59,6 +78,7 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
         signal?.removeEventListener('abort', destroy);
         events.abort();
         presentation.destroy();
+        releaseText?.();
         video.pause();
         video.replaceChildren();
         video.removeAttribute('src');
@@ -69,15 +89,7 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
         video.playsInline = true;
         video.disablePictureInPicture = !native.hasAudio;
         video.style.cssText = 'display:block;width:100%;height:100%;object-fit:contain';
-        for (const track of native.textTracks ?? []) {
-          const element = document.createElement('track');
-          element.kind = 'subtitles';
-          element.label = track.label;
-          element.srclang = track.language;
-          element.default = track.default === true;
-          element.src = track.url;
-          video.append(element);
-        }
+        releaseText = attachVideoTextTracks(video, native.textTracks);
         video.src = native.url;
         container.append(video);
         presentation.activate();

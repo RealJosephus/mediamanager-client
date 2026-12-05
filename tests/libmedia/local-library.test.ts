@@ -19,3 +19,12 @@ test('associates deduplicated sidecars only with the most specific local title i
   assert.ok(groupLocalMedia(files, false).every(t => !t.companions.length));
   assert.equal(groupLocalMedia([file('Movie.mp4'), file('Movie.mka')], true).length, 2);
 });
+
+test('associates same-folder WebVTT with the longest matching title and preserves language labels', () => {
+  const all = ['Box/Movie.mp4', 'Box/Movie.Part.mkv', 'Box/Movie.Part.zh-Hant.sdh.vtt', 'Box/Movie.vtt',
+    'Box/Movie.Part.zh-Hant.sdh.vtt', 'Box/other/Movie.Part.vtt', 'Box/Another.vtt'].map(file);
+  const titles = groupLocalMedia(all, true);
+  assert.deepEqual(titles.map(t => t.captions.map(c => [c.label, c.language])), [
+    [['Movie.vtt', 'und']], [['Movie.Part.zh-Hant.sdh.vtt', 'zh-hant']],
+  ]);
+});

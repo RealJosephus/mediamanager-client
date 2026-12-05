@@ -1,6 +1,6 @@
 {
   "repository": "RealJosephus/libmedia",
-  "revision": "9cb78d4385b6fc761fdd931cca4613ad5d683e05",
+  "revision": "7bf714665f17f90c90c1f151ae4f1abccef961bc",
   "ffmpeg": {
     "repository": "zhaohappy/FFmpeg",
     "revision": "a216f26d6ed993bdc12d842cdab3f91bd0b31909"
