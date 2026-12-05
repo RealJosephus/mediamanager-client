@@ -32,6 +32,7 @@ pub struct PlaybackStatistics {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub dropped: Option<u64>,
+    pub seekable: Option<bool>,
 }
 
 fn check(code: i32) -> Result<(), String> {
@@ -197,6 +198,22 @@ impl<S> NativePlayer<S> {
         self.command(&["set", "android-surface-size", &format!("{width}x{height}")])
     }
 
+    #[cfg(target_os = "android")]
+    pub fn set_android_video_output(&self, direct: bool) -> Result<(), String> {
+        let (output, decoder, previous_decoder) = if direct {
+            ("mediacodec_embed", "mediacodec", "auto-safe")
+        } else {
+            ("gpu-next", "auto-safe", "mediacodec")
+        };
+        // mpv rebuilds the video chain on the existing timeline and keeps the selected audio track.
+        self.command(&["set", "hwdec", decoder])?;
+        if let Err(error) = self.command(&["set", "vo", output]) {
+            self.command(&["set", "hwdec", previous_decoder])?;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     pub fn set_paused(&self, paused: bool) -> Result<(), String> {
         self.command(&["set", "pause", if paused { "yes" } else { "no" }])
     }
@@ -239,6 +256,7 @@ impl<S> NativePlayer<S> {
             dropped: self
                 .property(c"frame-drop-count")
                 .and_then(|v| v.parse().ok()),
+            seekable: self.property(c"seekable").map(|value| value == "yes"),
         }
     }
 

@@ -128,12 +128,25 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_resize(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_videoOutput(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    direct: jboolean,
+) {
+    checked(
+        &mut env,
+        with_player(id, |p| p.set_android_video_output(direct == JNI_TRUE)),
+    );
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_info(
     env: JNIEnv,
     _: JClass,
     id: jlong,
 ) -> jstring {
-    playback_json(env, id, |p| serde_json::to_string(&p.statistics()))
+    playback_json(env, id, false, |p| serde_json::to_string(&p.statistics()))
 }
 
 #[unsafe(no_mangle)]
@@ -142,7 +155,7 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_snapshot(
     _: JClass,
     id: jlong,
 ) -> jstring {
-    playback_json(env, id, |p| {
+    playback_json(env, id, true, |p| {
         let state = p.status();
         serde_json::to_string(&serde_json::json!({
             "time": state.position.unwrap_or_default(),
@@ -156,11 +169,14 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_snapshot(
 fn playback_json(
     mut env: JNIEnv,
     id: jlong,
+    read_errors: bool,
     snapshot: impl FnOnce(&Player) -> serde_json::Result<String>,
 ) -> jstring {
     let result = with_player(id, |p| {
-        if let Some(error) = p.take_error() {
-            return Err(error);
+        if read_errors {
+            if let Some(error) = p.take_error() {
+                return Err(error);
+            }
         }
         snapshot(p).map_err(|e| e.to_string())
     })

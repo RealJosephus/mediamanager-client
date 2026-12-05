@@ -9,10 +9,17 @@ api="$ANDROID_HOME/platforms/android-35/android.jar"
 mkdir -p "$out"/{assets,classes,lib/x86_64}
 ffmpeg -v error -f lavfi -i 'color=lime:s=128x72:r=8:d=30' -f lavfi -i 'color=magenta:s=128x72:r=8:d=30' \
   -filter_complex 'concat=n=2:v=1:a=0' -threads 1 -c:v ffv1 -fflags +bitexact -y "$out/assets/colors.mkv"
-sha256sum "$out/assets/colors.mkv" "$prefix/lib/libmpv.so" "$prefix/lib/libmediamanager_android.so"
+ffmpeg -v error -f lavfi -i 'color=lime:s=256x144:r=30:d=30' -f lavfi -i 'color=magenta:s=256x144:r=30:d=30' \
+  -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=60' -filter_complex 'concat=n=2:v=1:a=0[v]' \
+  -map '[v]' -map 2:a -threads 1 -c:v libx264 -preset ultrafast -profile:v baseline -bf 0 -g 30 \
+  -c:a aac -fflags +bitexact -map_metadata -1 -y "$out/assets/tv-colors.mp4"
+ffmpeg -v error -f lavfi -i 'color=lime:s=1280x720:r=120:d=45' -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=45' \
+  -threads 2 -c:v libx264 -preset ultrafast -profile:v baseline -bf 0 -g 120 -c:a aac -fflags +bitexact \
+  -map_metadata -1 -y "$out/assets/tv-pressure.mp4"
+sha256sum "$out/assets/colors.mkv" "$out"/assets/tv-*.mp4 "$prefix/lib/libmpv.so" "$prefix/lib/libmediamanager_android.so"
 cp -L "$prefix"/lib/*.so "$out/lib/x86_64/"
 javac --release 8 -classpath "$api" -d "$out/classes" \
-  apps/tauri/android/java/dev/mediamanager/playback/PlaybackSurface.java tests/native/android-app/SurfaceActivity.java
+  apps/tauri/android/java/dev/mediamanager/playback/*.java tests/native/android-app/*.java
 jar cf "$out/classes.jar" -C "$out/classes" .
 "$sdk/d8" --min-api 23 --lib "$api" --output "$out" "$out/classes.jar"
 "$sdk/aapt2" link -I "$api" --manifest tests/native/android-app/AndroidManifest.xml -A "$out/assets" -o "$out/unsigned.apk"
@@ -23,6 +30,7 @@ keytool -genkeypair -noprompt -keystore test.p12 -storepass android -alias test 
   -keyalg RSA -keysize 2048 -validity 2 -dname CN=PlaybackTest
 "$sdk/apksigner" sign --ks test.p12 --ks-pass pass:android --out surface.apk aligned.apk
 "$sdk/zipalign" -c -P 16 4 surface.apk
+if [[ ${3:-} == --build-only ]]; then exit 0; fi
 adb install --no-incremental -r surface.apk
 adb logcat -b all -T 1 > "$out/device.log" 2>&1 &
 logs=$!

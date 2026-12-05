@@ -27,7 +27,7 @@ fi
 main=gen/android/app/src/main
 java="$main/java/dev/mediamanager/playback"
 mkdir -p "$java" "$main/jniLibs/$abi" "$main/assets/licenses"
-cp android/PlaybackPlugin.kt ../android/java/dev/mediamanager/playback/PlaybackSurface.java "$java/"
+cp android/PlaybackPlugin.kt ../android/java/dev/mediamanager/playback/*.java "$java/"
 cp -L "$prefix"/lib/*.so "$main/jniLibs/$abi/"
 cp -R "$prefix/share/licenses/." "$main/assets/licenses/"
 cp "$root/LICENSE" "$main/assets/licenses/MediaManager"

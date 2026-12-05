@@ -1,12 +1,14 @@
 package dev.mediamanager.playback;
 
 import android.content.Context;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.view.Surface;
 import android.view.SurfaceHolder;
@@ -29,14 +31,18 @@ public final class PlaybackSurface extends SurfaceView implements SurfaceHolder.
     private CancellationSignal opening;
     private final ExecutorService reader = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final TvVideoOutputPolicy tvOutput;
+    private final Runnable sampleTvOutput = this::checkTvOutput;
     private String documentError;
     private String title;
     private double resumeTime;
-    private boolean paused, closed, surfaceReady;
+    private boolean paused, closed, surfaceReady, directVideo;
 
     public PlaybackSurface(Context context, boolean allowSoftwareGpu) {
         super(context);
         this.allowSoftwareGpu = allowSoftwareGpu;
+        int mode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK;
+        tvOutput = mode == Configuration.UI_MODE_TYPE_TELEVISION ? new TvVideoOutputPolicy() : null;
         getHolder().addCallback(this);
     }
 
@@ -54,7 +60,9 @@ public final class PlaybackSurface extends SurfaceView implements SurfaceHolder.
         if (path == null || path.isEmpty()) throw new IllegalArgumentException("Select a media file");
         setVisibility(VISIBLE);
         cancelOpening();
-        if (descriptor != null) releasePlayer();
+        if (descriptor != null || directVideo) releasePlayer();
+        directVideo = false;
+        if (tvOutput != null) tvOutput.startTitle();
         document = null;
         documentError = null;
         attachPlayer();
@@ -63,6 +71,7 @@ public final class PlaybackSurface extends SurfaceView implements SurfaceHolder.
         title = new File(path).getName();
         resumeTime = 0;
         paused = false;
+        scheduleTvCheck();
     }
 
     /** Opens the URI granted by Android's document picker. A provider can supply a file or a pipe. */
@@ -72,6 +81,8 @@ public final class PlaybackSurface extends SurfaceView implements SurfaceHolder.
         setVisibility(VISIBLE);
         cancelOpening();
         releasePlayer();
+        directVideo = false;
+        if (tvOutput != null) tvOutput.startTitle();
         document = uri;
         title = "Local media";
         source = null;
@@ -99,6 +110,7 @@ public final class PlaybackSurface extends SurfaceView implements SurfaceHolder.
                     try {
                         attachPlayer();
                         load(player, "fd://" + opened.getFd(), resumeTime, paused);
+                        scheduleTvCheck();
                     } catch (RuntimeException error) {
                         documentError = error.toString();
                         releasePlayer();
@@ -130,6 +142,7 @@ public final class PlaybackSurface extends SurfaceView implements SurfaceHolder.
     private void attachPlayer() {
         if (!surfaceReady || player != 0) return;
         player = attach(getHolder().getSurface(), allowSoftwareGpu);
+        if (directVideo) videoOutput(player, true);
         int width = getHolder().getSurfaceFrame().width(), height = getHolder().getSurfaceFrame().height();
         if (width > 0 && height > 0) resize(player, width, height);
     }
@@ -139,6 +152,7 @@ public final class PlaybackSurface extends SurfaceView implements SurfaceHolder.
     }
 
     private void releasePlayer() {
+        main.removeCallbacks(sampleTvOutput);
         // mpv borrows this fd. Join its demuxer before the OS can reuse the number.
         if (player != 0) { release(player); player = 0; }
         if (descriptor != null) { closeDescriptor(descriptor); descriptor = null; }
@@ -148,6 +162,8 @@ public final class PlaybackSurface extends SurfaceView implements SurfaceHolder.
         requireOpen();
         if (player != 0) pause(player, value);
         paused = value;
+        if (tvOutput != null) tvOutput.interrupt();
+        scheduleTvCheck();
     }
 
     public void seek(double seconds) {
@@ -155,13 +171,74 @@ public final class PlaybackSurface extends SurfaceView implements SurfaceHolder.
         if (Double.isNaN(seconds) || Double.isInfinite(seconds) || seconds < 0) throw new IllegalArgumentException("Invalid playback position");
         if (player != 0) seekTo(player, seconds);
         resumeTime = seconds;
+        if (tvOutput != null) tvOutput.interrupt();
     }
 
     public double currentTime() { requireOpen(); return player == 0 ? resumeTime : position(player); }
+    /** Switches this title between the GPU and Android's decoder-owned output surface. */
+    public void setDirectVideoOutput(boolean direct) {
+        requireOpen();
+        if (directVideo == direct) return;
+        if (player != 0) videoOutput(player, direct);
+        directVideo = direct;
+    }
+
+    private void scheduleTvCheck() {
+        if (tvOutput == null) return;
+        main.removeCallbacks(sampleTvOutput);
+        if (player != 0 && !paused && documentError == null && !tvOutput.finished() && (!directVideo || tvOutput.automaticDirect()))
+            main.postDelayed(sampleTvOutput, 1000);
+    }
+
+    private void checkTvOutput() {
+        if (player == 0) return;
+        double time = position(player);
+        if (time > 0) resumeTime = time;
+        try {
+            JSONObject state = new JSONObject(info(player));
+            TvVideoOutputPolicy.Change change = tvOutput.observe(SystemClock.elapsedRealtime(), time,
+                state.optLong("dropped", -1), state.optString("output"), state.optString("hardwareDecoder"),
+                state.optBoolean("seekable"));
+            if (change == TvVideoOutputPolicy.Change.DIRECT) {
+                android.util.Log.i("MMPlayback", "GPU dropped frames in two consecutive windows: " + state);
+                setDirectVideoOutput(true);
+            } else if (change == TvVideoOutputPolicy.Change.RESTORE_GPU) {
+                restoreGpu();
+            }
+        } catch (RuntimeException | JSONException error) {
+            if (tvOutput.automaticDirect()) restoreGpu();
+            else documentError = error.toString();
+        }
+        scheduleTvCheck();
+    }
+
+    private void restoreGpu() {
+        tvOutput.restored();
+        directVideo = false;
+        releasePlayer();
+        try {
+            if (document != null) readDocument();
+            else if (source != null && surfaceReady) {
+                attachPlayer();
+                load(player, source, resumeTime, paused);
+            }
+        } catch (RuntimeException error) {
+            documentError = error.toString();
+            releasePlayer();
+        }
+    }
     public JSONObject status() throws JSONException {
         requireOpen();
         if (documentError != null) throw new IllegalStateException(documentError);
-        JSONObject state = player != 0 ? new JSONObject(snapshot(player)) : new JSONObject()
+        JSONObject state = null;
+        if (player != 0) {
+            try { state = new JSONObject(snapshot(player)); }
+            catch (IllegalStateException error) {
+                if (tvOutput == null || !tvOutput.automaticDirect()) throw error;
+                restoreGpu();
+            }
+        }
+        if (state == null) state = new JSONObject()
             .put("time", resumeTime).put("duration", 0).put("paused", paused || title == null).put("ended", false);
         return state.put("title", title == null ? JSONObject.NULL : title);
     }
@@ -178,6 +255,7 @@ public final class PlaybackSurface extends SurfaceView implements SurfaceHolder.
         else if (source != null) {
             attachPlayer();
             load(player, source, resumeTime, paused);
+            scheduleTvCheck();
         }
     }
 
@@ -187,6 +265,7 @@ public final class PlaybackSurface extends SurfaceView implements SurfaceHolder.
 
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
         surfaceReady = false;
+        if (tvOutput != null) tvOutput.interrupt();
         cancelOpening();
         try { if (player != 0) resumeTime = position(player); }
         finally { releasePlayer(); }
@@ -200,6 +279,7 @@ public final class PlaybackSurface extends SurfaceView implements SurfaceHolder.
         documentError = null;
         document = null;
         source = null;
+        directVideo = false;
         resumeTime = 0;
         paused = true;
         setVisibility(INVISIBLE);
@@ -221,6 +301,7 @@ public final class PlaybackSurface extends SurfaceView implements SurfaceHolder.
     private static native double position(long player);
     private static native String snapshot(long player);
     private static native void resize(long player, int width, int height);
+    private static native void videoOutput(long player, boolean direct);
     private static native String info(long player);
     private static native void release(long player);
 }
