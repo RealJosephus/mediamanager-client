@@ -1,9 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { createServer as createSecureServer } from 'node:https';
 import { join } from 'node:path';
 
-export function createEngineServer(engineDist, wasmDist = engineDist, serveFixture) {
-  return createServer(async (req, res) => {
+export function createEngineServer(engineDist, wasmDist = engineDist, serveFixture, tls) {
+  const listener = async (req, res) => {
     const { pathname } = new URL(req.url, 'http://localhost');
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
     res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
@@ -32,5 +33,6 @@ export function createEngineServer(engineDist, wasmDist = engineDist, serveFixtu
       }
     }
     res.writeHead(404).end();
-  });
+  };
+  return tls ? createSecureServer(tls, listener) : createServer(listener);
 }

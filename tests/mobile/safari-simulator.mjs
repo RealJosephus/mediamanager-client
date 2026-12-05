@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { serveMobileFixture } from './mobile-fixture.mjs';
 
 const listing = JSON.parse(execFileSync('xcrun', ['simctl', 'list', 'devices', 'available', '-j']));
@@ -13,36 +15,61 @@ function deviceFor(family) {
   throw Error('No available ' + family + ' in ' + runtimes.join(', '));
 }
 
-const devices = ['iPhone', 'iPad'].map(deviceFor);
-const fixture = await serveMobileFixture(process.env.LIBMEDIA_DIST, 17853);
+const families = process.argv[2] ? [process.argv[2]] : ['iPhone', 'iPad'];
+assert.ok(families.every(family => family === 'iPhone' || family === 'iPad'));
+const devices = families.map(deviceFor);
+const certs = await mkdtemp(join(tmpdir(), 'mediamanager-safari-'));
+const openssl = (...args) => execFileSync('openssl', args, { cwd: certs, stdio: ['ignore', 'ignore', 'pipe'] });
+let fixture;
 try {
+  // Give Safari and its separately installed web app the same trusted HTTPS origin.
+  await writeFile(join(certs, 'ca.conf'), '[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=ca\n[dn]\nCN=MediaManager Simulator CA\n[ca]\nbasicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,cRLSign\n');
+  await writeFile(join(certs, 'server.ext'), 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1,DNS:localhost\n');
+  openssl('req', '-new', '-newkey', 'rsa:2048', '-nodes', '-x509', '-days', '2', '-sha256',
+    '-config', 'ca.conf', '-keyout', 'ca.key', '-out', 'ca.pem');
+  openssl('x509', '-in', 'ca.pem', '-outform', 'der', '-out', 'ca.cer');
+  openssl('req', '-new', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=localhost', '-keyout', 'server.key', '-out', 'server.csr');
+  openssl('x509', '-req', '-in', 'server.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial',
+    '-days', '2', '-sha256', '-extfile', 'server.ext', '-out', 'server.pem');
+  fixture = await serveMobileFixture(process.env.LIBMEDIA_DIST, 17853, {
+    key: await readFile(join(certs, 'server.key')), cert: await readFile(join(certs, 'server.pem')),
+  });
   for (const device of devices) {
     console.log('Starting ' + device.name + ' (' + device.runtime + ')');
     const simctl = (...args) => execFileSync('xcrun', ['simctl', ...args], { stdio: 'inherit', timeout: 240000 });
+    const id = execFileSync('xcrun', ['simctl', 'create', 'MM Playback ' + device.family,
+      device.deviceTypeIdentifier, device.runtime], { encoding: 'utf8' }).trim();
     try {
-      simctl('bootstatus', device.udid, '-b');
+      simctl('bootstatus', id, '-b');
+      simctl('keychain', id, 'add-root-cert', join(certs, 'ca.cer'));
       const process = spawn('xcodebuild', ['test', '-project', 'tests/mobile/ios/PlaybackTests.xcodeproj', '-scheme', 'SafariTests',
-        '-destination', 'id=' + device.udid, '-derivedDataPath', '.test-output/ios-build', '-parallel-testing-enabled', 'NO',
+        '-destination', 'id=' + id, '-derivedDataPath', '.test-output/ios-build', '-parallel-testing-enabled', 'NO',
         '-resultBundlePath', '.test-output/' + device.family + '.xcresult'], { stdio: 'inherit' });
       await new Promise((resolve, reject) => {
         process.on('error', reject); process.on('exit', code => code === 0 ? resolve() : reject(Error('XCUITest exited with ' + code)));
       });
-      const result = fixture.receipts.get(device.family);
-      console.log(JSON.stringify({ simulator: device.name, runtime: device.runtime, sha256: fixture.sha256, requests: fixture.requests(), ...result }));
-      assert.ok(result);
-      assert.deepEqual(result.errors, []);
-      assert.equal(result.done, true); assert.equal(result.completed, 20); assert.equal(result.directHeaps, 0);
-      assert.equal(result.audioSession, 'playback'); assert.equal(result.mediaState, 'playing');
-      assert.equal(result.standaloneIDL, true); assert.equal(result.orientationIDL, true); assert.equal(result.managedSource, true);
-      assert.ok(result.heap.maximum >= 8192 && result.heap.maximum <= 16384);
-      assert.ok(result.heap.initial >= 256 && result.heap.initial <= 512);
-      assert.equal(result.heap.bytes, result.heap.initial * 65536);
-      assert.equal(fixture.requests()['/scenario'], devices.indexOf(device) + 1);
+      for (const home of [false, true]) {
+        const result = fixture.receipts.get(device.family + (home ? '-home' : ''));
+        console.log(JSON.stringify({ simulator: device.name, runtime: device.runtime, sha256: fixture.sha256, requests: fixture.requests(), ...result }));
+        assert.ok(result);
+        assert.deepEqual(result.errors, []);
+        assert.equal(result.done, true); assert.equal(result.completed, 20); assert.equal(result.directHeaps, 0);
+        assert.equal(result.audioSession, 'playback'); assert.equal(result.mediaState, 'playing');
+        assert.equal(result.workerState, 'activated');
+        assert.equal(result.standaloneIDL, true); assert.equal(result.orientationIDL, true); assert.equal(result.managedSource, true);
+        assert.ok(result.heap.maximum >= 8192 && result.heap.maximum <= 16384);
+        assert.ok(result.heap.initial >= 256 && result.heap.initial <= 512);
+        assert.equal(result.heap.bytes, result.heap.initial * 65536);
+        assert.equal(result.standalone, home); assert.equal(result.displayStandalone, home);
+      }
     } catch (error) {
       console.error(JSON.stringify({ requests: fixture.requests(), receipts: Object.fromEntries(fixture.receipts) }));
       await mkdir('.test-output', { recursive: true });
-      simctl('io', device.udid, 'screenshot', '.test-output/safari-failure.png');
+      simctl('io', id, 'screenshot', '.test-output/safari-failure.png');
       throw error;
-    } finally { if (device.state !== 'Booted') simctl('shutdown', device.udid); }
+    } finally { simctl('delete', id); }
   }
-} finally { await fixture.close(); }
+} finally {
+  await fixture?.close();
+  await rm(certs, { recursive: true, force: true });
+}

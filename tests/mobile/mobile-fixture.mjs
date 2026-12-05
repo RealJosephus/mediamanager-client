@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import { createEngineServer } from '../browser/engine-server.mjs';
 
-export async function serveMobileFixture(engine, port = 0) {
+export async function serveMobileFixture(engine, port = 0, tls) {
   const media = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=12', '-t', '3', '-an',
     '-c:v', 'libx264', '-profile:v', 'baseline', '-threads', '1', '-pix_fmt', 'yuv420p',
     '-flags:v', '+bitexact', '-fflags', '+bitexact', '-movflags', '+empty_moov+default_base_moof+frag_keyframe', '-f', 'mp4', 'pipe:1']);
@@ -14,16 +14,36 @@ export async function serveMobileFixture(engine, port = 0) {
     modules.set(`/modules/${name}.ts`, stripTypeScriptTypes(code));
   }
   modules.set('/scenario.mjs', await readFile(new URL('./playback-page.mjs', import.meta.url)));
+  const manifest = JSON.parse(await readFile(new URL('../../apps/web/public/manifest.webmanifest', import.meta.url), 'utf8'));
+  const icons = new Map(await Promise.all([180, 192, 512].map(async size => {
+    const name = '/app-icon-' + size + '.png';
+    return [name, await readFile(new URL('../../apps/web/public' + name, import.meta.url))];
+  })));
+  const worker = await readFile(new URL('../../apps/web/src/offline-worker.js', import.meta.url), 'utf8');
   const server = createEngineServer(engine, engine, async (path, req, res) => {
     requests.set(path, (requests.get(path) ?? 0) + 1);
+    const device = new URL(req.url, 'http://localhost').searchParams.get('device');
+    const family = ['iPhone', 'iPad', 'android'].includes(device) ? device : 'unknown';
     if (path === '/scenario') {
       res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' }).end('<!doctype html>' +
+        '<title>MM Playback</title><meta name="apple-mobile-web-app-title" content="MM Playback">' +
+        '<meta name="apple-mobile-web-app-capable" content="yes"><link rel="apple-touch-icon" href="/app-icon-180.png">' +
+        '<link rel="manifest" href="/manifest.webmanifest?device=' + family + '">' +
         '<meta name="viewport" content="width=device-width, initial-scale=1"><body style="margin:0">' +
-        '<main style="width:100%;height:160px"></main><button disabled>Play twenty titles</button><output></output>' +
+        '<main style="width:100%;height:160px"></main><button disabled>Loading player</button><p aria-live="polite"></p>' +
         '<script>window.mobileErrors=[];addEventListener("error",e=>mobileErrors.push(e.message||"Resource: "+e.target?.src),true);' +
         'addEventListener("unhandledrejection",e=>mobileErrors.push(String(e.reason)))</script>' +
+        (family === 'android' ? '<script>addEventListener("beforeinstallprompt",event=>{event.preventDefault();' +
+          'const button=document.createElement("button");button.textContent="Install MM Playback";' +
+          'button.onclick=()=>{event.prompt();button.remove()};document.body.append(button)},{once:true})</script>' : '') +
         '<script type="module" src="/scenario.mjs"></script>');
-    } else if (modules.has(path)) res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(modules.get(path));
+    } else if (path === '/manifest.webmanifest') {
+      res.writeHead(200, { 'Content-Type': 'application/manifest+json' }).end(JSON.stringify({ ...manifest, name: 'MM Playback', short_name: 'MM Playback',
+        start_url: '/scenario?device=' + family, id: '/scenario?device=' + family, scope: '/' }));
+    } else if (icons.has(path)) res.writeHead(200, { 'Content-Type': 'image/png' }).end(icons.get(path));
+    else if (path === '/sw.js') res.writeHead(200, { 'Content-Type': 'text/javascript' })
+      .end("const files=['app-icon-192.png','app-icon-512.png'],revision='mobile',enginePath='engine/';\n" + worker);
+    else if (modules.has(path)) res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(modules.get(path));
     else if (path === '/movie.mp4') {
       const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
       const start = range ? Number(range[1]) : 0;
@@ -38,11 +58,11 @@ export async function serveMobileFixture(engine, port = 0) {
       const parts = [];
       for await (const chunk of req) parts.push(chunk);
       const receipt = JSON.parse(Buffer.concat(parts));
-      receipts.set(receipt.device, receipt);
+      receipts.set(receipt.device + (receipt.displayStandalone ? '-home' : ''), receipt);
       res.writeHead(204).end();
     } else return false;
     return true;
-  });
+  }, tls);
   await new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
   return { port: server.address().port, sha256: createHash('sha256').update(media).digest('hex'),
     requests: () => Object.fromEntries(requests), receipts,

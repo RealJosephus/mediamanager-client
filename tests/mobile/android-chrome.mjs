@@ -1,37 +1,29 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import { serveMobileFixture } from './mobile-fixture.mjs';
+import { adb, installFromChrome, playFromLauncher, screen, tap } from './android-launcher.mjs';
 
-const adb = (...args) => execFileSync('adb', args, { encoding: 'utf8', timeout: 20000 }).trim();
 const pkg = 'com.android.chrome';
 const fixture = await serveMobileFixture(process.env.LIBMEDIA_DIST);
 const target = 'http://127.0.0.1:' + fixture.port + '/scenario?device=android';
 let browser, port;
 try {
-  assert.match(adb('shell', 'pm', 'path', pkg), /package:/);
-  adb('reverse', 'tcp:' + fixture.port, 'tcp:' + fixture.port);
-  port = adb('forward', 'tcp:0', 'localabstract:chrome_devtools_remote');
-  adb('shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', target, pkg);
+  assert.match(await adb('shell', 'pm', 'path', pkg), /package:/);
+  await adb('reverse', 'tcp:' + fixture.port, 'tcp:' + fixture.port);
+  port = await adb('forward', 'tcp:0', 'localabstract:chrome_devtools_remote');
+  await adb('shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', target, pkg);
   const deadline = Date.now() + 70000;
   for (;;) {
     // Use the ordinary first-run choices on the fresh emulator image.
-    const hierarchy = adb('shell', 'uiautomator', 'dump', '/dev/tty');
-    let tapped = false;
-    for (const node of hierarchy.matchAll(/<node\b[^>]+>/g)) {
-      if (!/text="(?:Use without an account|Continue without an account|Accept &amp; continue|No thanks|Got it|Skip)"/i.test(node[0])) continue;
-      const bounds = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node[0]);
-      if (bounds) {
-        adb('shell', 'input', 'tap', String((+bounds[1] + +bounds[3]) >> 1), String((+bounds[2] + +bounds[4]) >> 1));
-        tapped = true; break;
-      }
-    }
-    if (!tapped) {
+    const hierarchy = await screen();
+    const choice = hierarchy.find(item => /^(Use without an account|Continue without an account|Accept &amp; continue|No thanks|Got it|Skip)$/i.test(item.label));
+    if (choice) await tap(choice);
+    else {
       const tabs = await fetch('http://127.0.0.1:' + port + '/json/list').then(r => r.json()).catch(() => []);
       if (tabs.some(tab => tab.type === 'page' && tab.url.startsWith(target))) break;
     }
-    if (Date.now() > deadline) throw Error('Chrome did not open the fixture: ' + hierarchy.slice(-10000));
+    if (Date.now() > deadline) throw Error('Chrome did not open the fixture: ' + JSON.stringify(hierarchy.map(item => item.label).filter(Boolean)));
     await sleep(500);
   }
   browser = await chromium.connectOverCDP('http://127.0.0.1:' + port);
@@ -39,24 +31,42 @@ try {
   assert.ok(page);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.locator('button:enabled').click();
+  await page.getByRole('button', { name: 'Play twenty titles' }).click();
   await page.waitForFunction(() => window.mobilePlayback?.done || window.mobileErrors?.length, null, { timeout: 90000 });
   const result = await page.evaluate(() => window.mobilePlayback);
-  const api = adb('shell', 'getprop', 'ro.build.version.sdk');
-  const fingerprint = adb('shell', 'getprop', 'ro.build.fingerprint');
-  console.log(JSON.stringify({ api, fingerprint, browser: browser.version(), sha256: fixture.sha256, requests: fixture.requests(), ...result }));
-  assert.deepEqual(errors, []); assert.deepEqual(result.errors, []);
-  assert.match(result.userAgent, /Android/); assert.ok(result.touchPoints > 0);
-  assert.equal(result.done, true); assert.equal(result.completed, 20); assert.equal(result.directHeaps, 0);
-  assert.equal(result.mediaState, 'playing'); assert.equal(fixture.requests()['/scenario'], 1);
-  assert.equal(result.standaloneIDL, false);
-  const max = result.deviceMemory > 0 && result.deviceMemory <= 2 ? 8192 : result.deviceMemory > 0 && result.deviceMemory <= 4 ? 16384 : 32768;
-  assert.ok(result.heap.maximum <= max && result.heap.maximum >= 8192);
-  assert.ok(result.heap.initial >= 256 && result.heap.initial <= 512);
-  assert.equal(result.heap.bytes, result.heap.initial * 65536);
+  const api = await adb('shell', 'getprop', 'ro.build.version.sdk');
+  const fingerprint = await adb('shell', 'getprop', 'ro.build.fingerprint');
+  function verify(receipt, home, installation) {
+    console.log(JSON.stringify({ api, fingerprint, browser: browser.version(), sha256: fixture.sha256, requests: fixture.requests(), installation, ...receipt }));
+    assert.ok(receipt); assert.deepEqual(receipt.errors, []);
+    assert.match(receipt.userAgent, /Android/); assert.ok(receipt.touchPoints > 0);
+    assert.equal(receipt.done, true); assert.equal(receipt.completed, 20); assert.equal(receipt.directHeaps, 0);
+    assert.equal(receipt.mediaState, 'playing'); assert.equal(receipt.workerState, 'activated');
+    assert.equal(receipt.standaloneIDL, false); assert.equal(receipt.displayStandalone, home);
+    const max = receipt.deviceMemory > 0 && receipt.deviceMemory <= 2 ? 8192 : receipt.deviceMemory > 0 && receipt.deviceMemory <= 4 ? 16384 : 32768;
+    assert.ok(receipt.heap.maximum <= max && receipt.heap.maximum >= 8192);
+    assert.ok(receipt.heap.initial >= 256 && receipt.heap.initial <= 512);
+    assert.equal(receipt.heap.bytes, receipt.heap.initial * 65536);
+  }
+  verify(result, false);
+  assert.deepEqual(errors, []); assert.equal(fixture.requests()['/scenario'], 1);
+  const session = await page.context().newCDPSession(page);
+  console.log('Chrome installation diagnostics', await session.send('Page.getInstallabilityErrors'));
+  await session.detach();
+  const installation = await installFromChrome(async () => {
+    const button = page.getByRole('button', { name: 'Install MM Playback' });
+    if (!(await button.isVisible())) return false;
+    await button.click();
+    return true;
+  });
+  console.log('Launcher entry', installation);
+  await playFromLauncher();
+  const until = Date.now() + 100000;
+  while (!fixture.receipts.has('android-home') && Date.now() < until) await sleep(300);
+  verify(fixture.receipts.get('android-home'), true, installation);
 } finally {
   await browser?.close();
-  if (port) adb('forward', '--remove', 'tcp:' + port);
-  adb('reverse', '--remove', 'tcp:' + fixture.port);
+  if (port) await adb('forward', '--remove', 'tcp:' + port);
+  await adb('reverse', '--remove', 'tcp:' + fixture.port);
   await fixture.close();
 }

@@ -1,10 +1,14 @@
 import { openWebPlayback } from '/modules/native-playback.ts';
 
-const cycle = document.querySelector('output');
+const cycle = document.querySelector('p');
 const device = new URL(location.href).searchParams.get('device');
 const result = window.mobilePlayback = { device, userAgent: navigator.userAgent, platform: navigator.platform, touchPoints: navigator.maxTouchPoints,
   deviceMemory: navigator.deviceMemory, standaloneIDL: 'standalone' in navigator, orientationIDL: 'orientation' in window,
-  standalone: navigator.standalone, completed: 0, errors: window.mobileErrors, done: false };
+  standalone: navigator.standalone, displayStandalone: matchMedia('(display-mode: standalone)').matches,
+  completed: 0, errors: window.mobileErrors, done: false };
+
+const worker = navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready);
+worker.catch(error => result.errors.push(String(error)));
 
 async function play() {
   let heaps = 0;
@@ -46,6 +50,14 @@ async function play() {
   await WebAssembly.instantiate(module, { env: { memory: Memory } });
   result.heap = { initial: Config.HEAP_INITIAL, maximum: Config.HEAP_MAXIMUM, bytes: Memory.buffer.byteLength, shared: !!Config.USE_THREADS };
   result.managedSource = typeof ManagedMediaSource === 'function';
+  let timeout;
+  try {
+    const registration = await Promise.race([worker, new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(Error('The offline worker did not activate')), 20000);
+    })]);
+    result.workerState = registration.active?.state;
+    if (result.workerState !== 'activated') throw Error('Offline worker state: ' + result.workerState);
+  } finally { clearTimeout(timeout); }
 }
 
 const button = document.querySelector('button');
@@ -58,3 +70,4 @@ button.addEventListener('click', () => {
   });
 }, { once: true });
 button.disabled = false;
+button.textContent = 'Play twenty titles';

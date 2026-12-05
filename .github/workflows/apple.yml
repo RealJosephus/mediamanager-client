@@ -1,0 +1,114 @@
+name: Apple WebKit and Safari playback
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/i18n/**'
+      - '.github/workflows/apple.yml'
+      - 'apps/web/public/app-icon-*.png'
+      - 'apps/web/public/manifest.webmanifest'
+      - 'apps/web/src/offline-worker.js'
+      - 'packages/libmedia-custom/engine.json'
+      - 'packages/libmedia-custom/src/native-playback.ts'
+      - 'packages/libmedia-custom/src/playback-presentation.ts'
+      - 'tests/browser/engine-server.mjs'
+      - 'tests/browser/managed-media.test.mjs'
+      - 'tests/browser/heap-budget.test.mjs'
+      - 'tests/browser/native-playback.test.mjs'
+      - 'tests/mobile/safari-*.mjs'
+      - 'tests/mobile/mobile-fixture.mjs'
+      - 'tests/mobile/playback-page.mjs'
+      - 'tests/mobile/ios/**'
+      - 'pnpm-lock.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apple-media:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.16.0
+          package-manager-cache: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - run: pnpm install --frozen-lockfile
+      - id: engine
+        run: node -p "require('./packages/libmedia-custom/engine.json').revision" | sed 's/^/revision=/' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: RealJosephus/libmedia
+          ref: ${{ steps.engine.outputs.revision }}
+          path: .test-input/libmedia
+          persist-credentials: false
+      - name: Build AVPlayer
+        working-directory: .test-input/libmedia
+        run: |
+          npm ci --ignore-scripts --legacy-peer-deps
+          pnpm --dir packages/cheap --ignore-workspace install --frozen-lockfile --ignore-scripts
+          npm run build-avplayer
+      - name: Play a managed source and its HLS alternative in macOS WebKit
+        env:
+          LIBMEDIA_DIST: .test-input/libmedia/dist
+          MANAGED_BROWSER: webkit
+        run: |
+          command -v ffmpeg || brew install ffmpeg
+          pnpm exec playwright install webkit
+          node --test tests/browser/managed-media.test.mjs
+          node --test tests/browser/native-playback.test.mjs
+          node --test tests/browser/heap-budget.test.mjs
+      - name: Package the simulator player and its source reference
+        run: |
+          mkdir -p .test-input/simulator-player
+          cp -R .test-input/libmedia/dist/avplayer .test-input/simulator-player/
+          cp .test-input/libmedia/COPYING.LGPLv3 LICENSE .test-input/simulator-player/
+          git -C .test-input/libmedia archive --format=tar.gz -o "$PWD/.test-input/simulator-player/avplayer-source.tar.gz" HEAD -- \
+            @types build packages scripts ':(top)*.json' ':(top)*.ts' pnpm-lock.yaml babel.config.json COPYING.LGPLv3
+          echo "https://github.com/RealJosephus/libmedia/tree/${{ steps.engine.outputs.revision }}" > .test-input/simulator-player/SOURCE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simulator-player
+          path: .test-input/simulator-player/
+          retention-days: 1
+
+  safari:
+    needs: apple-media
+    runs-on: macos-15
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [iPhone, iPad]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.16.0
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: simulator-player
+          path: .test-input/simulator-player
+      - name: Play twenty titles in Safari and its installed Home Screen web app
+        env:
+          LIBMEDIA_DIST: .test-input/simulator-player
+        run: |
+          command -v ffmpeg || brew install ffmpeg
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate --spec tests/mobile/ios/project.yml
+          node tests/mobile/safari-simulator.mjs "${{ matrix.family }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: safari-simulator-screen-${{ matrix.family }}
+          path: .test-output/safari-failure.png
+          if-no-files-found: ignore

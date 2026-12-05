@@ -4,13 +4,17 @@ on:
   push:
     branches: [main]
     paths:
+      - 'packages/i18n/**'
       - '.github/workflows/android.yml'
       - 'packages/libmedia-custom/engine.json'
       - 'packages/libmedia-custom/src/native-playback.ts'
       - 'packages/libmedia-custom/src/playback-presentation.ts'
-      - 'tests/mobile/android-chrome.mjs'
+      - 'tests/mobile/android-*.mjs'
       - 'tests/mobile/mobile-fixture.mjs'
       - 'tests/mobile/playback-page.mjs'
+      - 'apps/web/public/app-icon-*.png'
+      - 'apps/web/public/manifest.webmanifest'
+      - 'apps/web/src/offline-worker.js'
   workflow_dispatch:
 
 permissions:
@@ -44,7 +48,7 @@ jobs:
           npm ci --ignore-scripts --legacy-peer-deps
           pnpm --dir packages/cheap --ignore-workspace install --frozen-lockfile --ignore-scripts
           npm run build-avplayer
-      - name: Play twenty titles in the system Chrome browser
+      - name: Play twenty titles in Chrome and from the Android launcher
         env:
           LIBMEDIA_DIST: .test-input/libmedia/dist
         run: |
@@ -52,9 +56,15 @@ jobs:
           sudo apt-get install -y ffmpeg
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          export ANDROID_USER_HOME="$HOME/.android" ANDROID_AVD_HOME="$RUNNER_TEMP/android-avds"
+          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
           system_image='system-images;android-35;google_apis_playstore;x86_64'
           sdkmanager 'emulator' 'platform-tools' "$system_image"
-          avdmanager create avd --name playback --package "$system_image" --device pixel_6 <<<no
+          avdmanager create avd --name playback --package "$system_image" --device pixel_6 --path "$ANDROID_AVD_HOME/playback.avd" <<<no
+          avdmanager list avd
+          emulator -list-avds | grep -Fx playback
+          if [ ! -f "$ANDROID_USER_HOME/adbkey" ]; then adb keygen "$ANDROID_USER_HOME/adbkey"; fi
+          adb start-server
           emulator @playback -no-window -no-snapshot -no-boot-anim -no-audio -gpu software -cores 2 -memory 3072 > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
@@ -62,4 +72,14 @@ jobs:
           timeout 280 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
           adb shell input keyevent 82
           adb shell settings put system screen_off_timeout 600000
-          node tests/mobile/android-chrome.mjs
+          node tests/mobile/android-chrome.mjs || {
+            mkdir -p .test-output
+            adb exec-out screencap -p > .test-output/android-launcher.png
+            exit 1
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: android-launcher-screen
+          path: .test-output/android-launcher.png
+          if-no-files-found: ignore
