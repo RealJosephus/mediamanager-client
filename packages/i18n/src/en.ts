@@ -7,4 +7,5 @@ export type MessageKey = { [N in Namespace]: `${N}:${keyof typeof english[N] & s
 
 export const messageFields = {
   'player:numberedTrack': ["number"],
+  'player:milliseconds': ["value"],
 } as const satisfies Partial<Record<MessageKey, readonly string[]>>;

@@ -87,6 +87,11 @@ fn playback_status(window: WebviewWindow) -> Result<Status, String> {
 }
 
 #[tauri::command]
+fn playback_statistics() -> Result<mediamanager_native_playback::PlaybackStatistics, String> {
+    with_player(|state| Ok(state.player.statistics()))
+}
+
+#[tauri::command]
 fn choose_file(window: WebviewWindow) -> Result<(), String> {
     if let Some(path) = platform::pick(&window)? {
         open(&path)?;
@@ -153,6 +158,7 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             playback_status,
+            playback_statistics,
             choose_file,
             set_paused,
             seek,

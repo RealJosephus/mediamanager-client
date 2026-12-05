@@ -7,6 +7,7 @@ import { groupLocalMedia } from '@mediamanager/libmedia-custom/local-library';
 import type { AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
 import { playFile, type FilePlayback } from './file-player';
 import { Icon, Transport } from './transport';
+import { StatisticsPanel } from './playback-statistics';
 import './player.css';
 
 type Probe = Awaited<ReturnType<typeof inspectLocalMedia>>;
@@ -149,6 +150,7 @@ function PlayerApp() {
               setState(previous => ({ ...previous, time }));
               void session.current?.seek(time).catch(reason => setError(String(reason)));
             }} />}
+          {session.current && <StatisticsPanel read={session.current.statistics} />}
         </section>
         {(session.current?.systemFullscreen || session.current?.pictureInPicture) && <fieldset className="audio-options"><legend>{t('player:output')}</legend>
           {session.current?.systemFullscreen && <button onClick={() => void session.current?.systemFullscreen?.().catch(reason => setError(String(reason)))}>

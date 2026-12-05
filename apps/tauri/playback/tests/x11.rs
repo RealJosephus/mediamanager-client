@@ -79,6 +79,11 @@ fn embeds_gpu_next_resizes_seeks_and_joins_the_video_child() -> Result<(), Box<d
                 && status.position.is_some_and(|t| t > 0.1)
                 && green(&surface.pixel(120, 90))
         });
+        let stats = player.statistics();
+        assert_eq!(stats.output.as_deref(), Some("gpu-next"));
+        assert!(stats.context.is_some());
+        assert_eq!(stats.video_codec.as_deref(), Some("ffv1"));
+        assert_eq!((stats.width, stats.height), (Some(128), Some(72)));
         player.set_paused(true)?;
         player.seek(2.0)?;
         until("the paused seek did not settle", || {

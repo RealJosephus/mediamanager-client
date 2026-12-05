@@ -50,9 +50,26 @@ test('opens local media online and offline and loads the pinned engine only for 
   const select = (...files) => page.getByLabel('Media files').setInputFiles(files);
   const start = () => page.getByRole('button', { name: 'Start playback' }).click();
   const stop = () => page.getByRole('button', { name: 'Stop playback' }).click();
+  async function checkStats(pipeline, audioTrack) {
+    const panel = page.locator('details.playback-stats');
+    const summary = panel.locator('summary');
+    assert.equal(await panel.evaluate(element => element.open), false);
+    await summary.focus(); await page.keyboard.press('Enter');
+    await panel.getByText(pipeline, { exact: true }).waitFor();
+    await panel.getByText('128 × 72', { exact: true }).waitFor();
+    assert.equal(await panel.getByText('Local file', { exact: true }).count(), 1);
+    assert.ok(Number(await panel.locator('dt').filter({ hasText: 'Rendered frames' }).locator('..').locator('dd').innerText()) > 0);
+    if (audioTrack) {
+      await panel.getByText(audioTrack, { exact: true }).waitFor();
+      await panel.locator('dd').filter({ hasText: /^[+-]?\d+\.\d{2} ms$/ }).waitFor();
+    }
+    await summary.press('Enter');
+    await panel.locator('dl').waitFor({ state: 'detached' });
+  }
   async function checkDirect() {
     await start();
     await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0.1);
+    await checkStats('Tier 1 · Browser media element');
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('video').paused);
     await page.getByRole('slider', { name: 'Seek' }).press('End');
@@ -79,6 +96,7 @@ test('opens local media online and offline and loads the pinned engine only for 
   await context.setOffline(false);
   await page.getByRole('button', { name: 'Closing.mkv' }).click(); await start();
   await page.waitForFunction(() => window.AVPlayer?.Instances.some(p => Number(p.getStats().videoFrameRenderCount) > 0), null, { timeout: 24000 });
+  await checkStats('Tier 3 · libmedia decoder');
   await stop();
   await page.waitForFunction(() => !window.AVPlayer.Instances.length);
   assert.ok(engineAssets.some(asset => asset.endsWith('/avplayer/avplayer.js')));
@@ -181,9 +199,10 @@ test('opens local media online and offline and loads the pinned engine only for 
     await options.or(page.getByRole('alert')).first().waitFor({ timeout: 15000 });
     assert.equal(await page.getByRole('alert').count(), 0, await page.locator('main').innerText());
   } catch (error) {
-    t.diagnostic(JSON.stringify(await page.evaluate(() => ({ screen: document.querySelector('main').innerText,
+    const snapshot = await page.evaluate(() => ({ screen: document.querySelector('main').innerText,
       players: window.AVPlayer?.Instances.map(p => ({ status: p.status,
-        streams: p.getStreams().map(({ mediaType, id, metadata }) => ({ mediaType, id, title: metadata.title })) })) }))));
+        streams: p.getStreams().map(({ mediaType, id, metadata }) => ({ mediaType, id, title: metadata.title })) })) }));
+    t.diagnostic(JSON.stringify(snapshot));
     throw error;
   }
   const visibleCaption = page.locator('.ASS-dialogue').filter({ hasText: 'Opening caption' }).first();
@@ -206,8 +225,62 @@ test('opens local media online and offline and loads the pinned engine only for 
   await subtitleDelay.fill('-800');
   await visibleCaption.waitFor({ timeout: 5000 });
   await stop(); await page.waitForFunction(() => !window.AVPlayer.Instances.length);
+  const embedded = join(work, 'Embedded tracks.mkv');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-i', movie, '-i', audio, '-map', '0:v:0', '-map', '1:a',
+    '-c', 'copy', '-disposition:a:0', '0', '-disposition:a:1', 'default', '-fflags', '+bitexact', embedded]);
+  await select(embedded); await start();
+  const embeddedTracks = page.getByRole('group', { name: 'Audio tracks' });
+  try { await embeddedTracks.or(page.getByRole('alert')).first().waitFor({ timeout: 15000 }); }
+  catch (error) {
+    const stats = page.locator('details.playback-stats summary');
+    if (await stats.count()) { await stats.click(); await stats.locator('..').locator('dl').waitFor({ timeout: 1500 }).catch(() => {}); }
+    const snapshot = await page.evaluate(() => ({ screen: document.querySelector('main').innerText,
+      players: AVPlayer.Instances.map(p => ({ hybrid: p.getHybridAudioStreamId(), mse: p.isMSE(), status: p.status,
+        video: p.getSelectedVideoStreamId(), audio: p.getSelectedAudioStreamId(), streams: p.getStreams().map(s => ({
+          id: s.id, type: s.mediaType, codec: s.codecparProxy.codecId, profile: s.codecparProxy.profile, disposition: s.disposition,
+          title: s.metadata.title, language: s.metadata.language })) })) }));
+    t.diagnostic(JSON.stringify(snapshot));
+    throw error;
+  }
+  assert.equal(await page.getByRole('alert').count(), 0, await page.locator('main').innerText());
+  assert.equal(await embeddedTracks.getByRole('button', { name: 'Commentary · jpn' }).getAttribute('aria-pressed'), 'true');
+  const embeddedVideo = await page.evaluate(async () => {
+    const video = document.querySelector('video');
+    const frame = await new Promise(resolve => video.requestVideoFrameCallback((_, frame) => resolve(frame)));
+    const native = AVPlayer.Instances.find(p => p.isMSE()), software = AVPlayer.Instances.find(p => !p.isMSE());
+    return { count: AVPlayer.Instances.length, videoWidth: frame.width, videoHeight: frame.height,
+      videoAudio: native.getSelectedAudioStreamId(), audioVideo: software.getSelectedVideoStreamId(),
+      preferredIndex: native.getStreams().find(stream => stream.id === native.getHybridAudioStreamId())?.index,
+      selectedIndex: software.getStreams().find(stream => stream.id === software.getSelectedAudioStreamId())?.index,
+      separateOutput: Boolean(software.getAudioOutputNode()) };
+  });
+  assert.deepEqual([embeddedVideo.count, embeddedVideo.videoWidth, embeddedVideo.videoHeight, embeddedVideo.videoAudio,
+    embeddedVideo.audioVideo, embeddedVideo.separateOutput], [2, 128, 72, -1, -1, true]);
+  assert.equal(embeddedVideo.preferredIndex, 2);
+  assert.equal(embeddedVideo.selectedIndex, embeddedVideo.preferredIndex);
+  const embeddedCommentary = await tone(960);
+  await checkStats('Tier 2 · Media source and AudioWorklet', 'Commentary · jpn');
+  await embeddedTracks.getByRole('button', { name: 'Main · eng' }).click();
+  const embeddedMain = await tone(480);
+  await stop(); await page.waitForFunction(() => !window.AVPlayer.Instances.length);
+  await page.evaluate(() => {
+    const play = AVPlayer.prototype.play;
+    AVPlayer.prototype.play = function (options) {
+      if (options?.preferMSE && !options.audio) {
+        AVPlayer.prototype.play = play;
+        throw Error('Simulated native surface initialization failure');
+      }
+      return play.call(this, options);
+    };
+  });
+  await start();
+  await page.waitForFunction(() => AVPlayer.Instances.length === 1 && !AVPlayer.Instances[0].isMSE()
+    && Number(AVPlayer.Instances[0].getStats().videoFrameRenderCount) > 0);
+  await tone(960);
+  await stop(); await page.waitForFunction(() => !window.AVPlayer.Instances.length);
   assert.deepEqual(errors, []);
   t.diagnostic(JSON.stringify({ browser: browser.version(), direct: createHash('sha256').update(await readFile(direct)).digest('hex'),
     matroska: createHash('sha256').update(await readFile(remux)).digest('hex'), sidecar: createHash('sha256').update(await readFile(audio)).digest('hex'),
-    firstTone, secondTone, cached: receipt.cached, offlineDecoder: pinned, engineRequests: engineAssets.length }));
+    firstTone, secondTone, embedded: createHash('sha256').update(await readFile(embedded)).digest('hex'),
+    embeddedVideo, embeddedCommentary, embeddedMain, cached: receipt.cached, offlineDecoder: pinned, engineRequests: engineAssets.length }));
 });

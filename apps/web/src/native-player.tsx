@@ -2,8 +2,14 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Icon, Transport, type TransportState } from './transport';
+import { StatisticsPanel, type PlaybackStatistics } from './playback-statistics';
 
 interface Status extends TransportState { title: string | null }
+
+async function readStatistics(): Promise<PlaybackStatistics> {
+  const { output, ...details } = await invoke<Omit<PlaybackStatistics, 'pipeline'> & { output: string | null }>('playback_statistics');
+  return { ...details, pipeline: output ? 'libmpv · ' + output : 'libmpv' };
+}
 
 export function NativePlayerApp() {
   const t = useMessages();
@@ -51,6 +57,7 @@ export function NativePlayerApp() {
       {state.title && <h1>{state.title}</h1>}
       <button className="secondary" onClick={() => void command('choose_file')}><Icon name="folder" />{t('player:openFile')}</button>
     </header>
+    {state.title && <div className="native-statistics"><StatisticsPanel read={readStatistics} /></div>}
     {state.title && <Transport state={state} immersive={immersive} onToggle={() => void toggle()}
       onSeek={seconds => void command('seek', { seconds })} onFull={() => void full(!immersive)} onStop={() => void command('stop')} />}
     {error && <p className="native-error" role="alert">{error}</p>}

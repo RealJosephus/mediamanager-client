@@ -21,6 +21,19 @@ pub struct PlaybackStatus {
     pub ended: bool,
 }
 
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybackStatistics {
+    pub output: Option<String>,
+    pub context: Option<String>,
+    pub hardware_decoder: Option<String>,
+    pub media_type: Option<String>,
+    pub video_codec: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub dropped: Option<u64>,
+}
+
 fn check(code: i32) -> Result<(), String> {
     if code < 0 {
         Err(mpv::mpv_error_str(code).to_owned())
@@ -170,6 +183,21 @@ impl<S> NativePlayer<S> {
 
     pub fn version(&self) -> Option<String> {
         self.property(c"mpv-version")
+    }
+
+    pub fn statistics(&self) -> PlaybackStatistics {
+        PlaybackStatistics {
+            output: self.property(c"current-vo"),
+            context: self.property(c"current-gpu-context"),
+            hardware_decoder: self.property(c"hwdec-current"),
+            media_type: self.property(c"file-format"),
+            video_codec: self.property(c"current-tracks/video/codec"),
+            width: self.property(c"width").and_then(|v| v.parse().ok()),
+            height: self.property(c"height").and_then(|v| v.parse().ok()),
+            dropped: self
+                .property(c"frame-drop-count")
+                .and_then(|v| v.parse().ok()),
+        }
     }
 
     /// mpv accepts loadfile before it has opened the stream. Read the resulting decoder error.

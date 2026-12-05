@@ -24,6 +24,7 @@ export function companionAudioFiles<T>(directoryKey: string, associated: readonl
 
 interface EngineStream {
   id: number;
+  index: number;
   mediaType: string;
   metadata: Record<string, unknown>;
   codecparProxy: { codecId: number; sampleRate: number; chLayout: { nbChannels: number } };
@@ -44,6 +45,7 @@ export async function openCompanionAudio<T>(file: AssociatedAudioFile<T>, player
     await player.load(file.input);
     const tracks = player.getStreams().filter(stream => stream.mediaType === 'Audio').map(stream => ({
       id: stream.id,
+      index: stream.index,
       title: typeof stream.metadata.title === 'string' ? stream.metadata.title : undefined,
       language: typeof stream.metadata.language === 'string' ? stream.metadata.language : undefined,
       codecId: stream.codecparProxy.codecId,

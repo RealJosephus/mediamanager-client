@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 libmpv2-sys = "=4.0.1"
 raw-window-handle = "=0.6.2"
+serde = { version = "1", features = ["derive"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 x11rb = "=0.13.2"

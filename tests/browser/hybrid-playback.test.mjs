@@ -6,13 +6,28 @@ import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { chromium } from 'playwright';
+import { launchHybridBrowser } from './hybrid-browser.mjs';
 import { createEngineServer } from './engine-server.mjs';
 
 test('keeps native video aligned to independently decoded audio across pause, seek and signed delays', { timeout: 105000 }, async t => {
   const physical = process.env.HYBRID_HARDWARE === '1', codec = process.env.HYBRID_AUDIO_CODEC ?? 'flac';
   const dir = await mkdtemp(join(tmpdir(), 'mediamanager-hybrid-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  let browser, server;
+  const interrupt = () => { void browser?.close().catch(() => {}); };
+  t.signal.addEventListener('abort', interrupt, { once: true });
+  t.after(async () => {
+    t.signal.removeEventListener('abort', interrupt);
+    try { await browser?.close(); }
+    finally {
+      try {
+        if (server?.listening) {
+          const closed = new Promise(resolve => server.close(resolve));
+          server.closeAllConnections();
+          await closed;
+        }
+      } finally { await rm(dir, { recursive: true, force: true }); }
+    }
+  });
   const videoPath = join(dir, 'video.mp4'), audioPath = join(dir, 'audio.mka');
   const ffmpeg = args => execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', ...args], { timeout: 60000 });
   const filter = physical ? 'format=yuv420p10le,setparams=range=limited:color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc' : 'format=yuv420p';
@@ -21,15 +36,16 @@ test('keeps native video aligned to independently decoded audio across pause, se
     : ['-c:v', 'libx264', '-g', '60', '-bf', '0', '-threads', '1'];
   ffmpeg(['-f', 'lavfi', '-i', `smptehdbars=size=${physical ? '3840x2160' : '160x90'}:rate=60`, '-t', '12',
     '-an', '-vf', filter, ...videoOptions, '-preset', 'ultrafast', '-flags:v', '+bitexact', '-fflags', '+bitexact', '-movflags', '+faststart+write_colr', videoPath]);
-  ffmpeg(['-f', 'lavfi', '-i', "aevalsrc=exprs='0.1*sin(2*PI*if(lt(mod(t,2),1),480,960)*t)':s=48000:d=12",
+  ffmpeg(['-f', 'lavfi', '-i', "aevalsrc=exprs='0.1*sin(2*PI*if(lt(mod(t,2),1),480,960)*t)':s=48000:d=18",
     '-ac', '2', '-c:a', codec, '-strict', '-2', '-flags:a', '+bitexact', '-fflags', '+bitexact', audioPath]);
   const [video, audio] = await Promise.all([readFile(videoPath), readFile(audioPath)]);
-  const server = createEngineServer(process.env.LIBMEDIA_DIST, process.env.WASM_DIST ?? process.env.LIBMEDIA_DIST);
+  server = createEngineServer(process.env.LIBMEDIA_DIST, process.env.WASM_DIST ?? process.env.LIBMEDIA_DIST);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
-  const browser = await chromium.launch({ channel: physical ? 'msedge' : undefined,
-    args: ['--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling'] });
-  t.after(() => browser.close());
+  const launched = await launchHybridBrowser({ channel: physical ? 'msedge' : undefined });
+  browser = launched.browser;
+  assert.equal(launched.environment.headless, true);
+  assert.equal(launched.environment.muted, true);
+  assert.ok(launched.environment.gpu.length);
   const page = await browser.newPage(), errors = [], properties = new Map(), decoders = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') t.diagnostic(message.text()); });
@@ -61,6 +77,7 @@ test('keeps native video aligned to independently decoded audio across pause, se
         return player;
       },
       observe(sample) {
+        if (phase === 'end and replay') return;
         samples.push({ phase, ...sample });
         const fraction = sample.audioTime - Math.floor(sample.audioTime);
         if (!analyser || fraction < 0.25 || fraction > 0.75) return;
@@ -107,7 +124,21 @@ test('keeps native video aligned to independently decoded audio across pause, se
       const frame = new VideoFrame(surface);
       let color;
       try { color = frame.colorSpace.toJSON(); } finally { frame.close(); }
-      return { samples, audible, pausedClock, native: players[0].isMSE(), software: !players[1].isMSE(),
+      phase = 'end and replay';
+      session.setAudioDelay(0);
+      await session.seek(11.5);
+      const deadline = performance.now() + 5000;
+      while (performance.now() < deadline && (!surface.ended || players[1].getAudioOutputTimestamp() !== null)) await sleep(30);
+      const atEnd = { ended: surface.ended, video: surface.currentTime, duration: surface.duration,
+        buffered: Array.from({ length: surface.buffered.length }, (_, i) => [surface.buffered.start(i), surface.buffered.end(i)]),
+        clock: players[1].getAudioOutputTimestamp(), media: navigator.mediaSession.playbackState,
+        audioSeconds: Number(players[1].currentTime) / 1000, audioDuration: Number(players[1].getDuration()) / 1000 };
+      await session.play(id);
+      const limit = performance.now() + 3500;
+      while (performance.now() < limit && !(surface.currentTime > 0.12 && surface.currentTime < 2
+        && players[1].getAudioOutputTimestamp()?.mediaTime < 2)) await sleep(30);
+      const replay = { video: surface.currentTime, audio: players[1].getAudioOutputTimestamp()?.mediaTime, state: navigator.mediaSession.playbackState };
+      return { samples, audible, pausedClock, atEnd, replay, native: players[0].isMSE(), software: !players[1].isMSE(),
         width: surface.videoWidth, height: surface.videoHeight, total: quality.totalVideoFrames, dropped: quality.droppedVideoFrames, color };
     } finally {
       analyser?.disconnect();
@@ -128,6 +159,11 @@ test('keeps native video aligned to independently decoded audio across pause, se
   t.diagnostic(JSON.stringify({ ...details, phases, audible: audible.length, correct }));
   assert.ok(result.native && result.software);
   assert.equal(result.pausedClock, null);
+  assert.ok(result.atEnd.ended && result.atEnd.clock === null && result.atEnd.media === 'paused', JSON.stringify(result.atEnd));
+  assert.ok(result.atEnd.video > 11.9 && Math.abs(result.atEnd.duration - result.atEnd.video) < 0.02);
+  assert.ok(result.atEnd.audioDuration >= 17.9 && result.atEnd.audioSeconds < 13, JSON.stringify(result.atEnd));
+  assert.ok(result.replay.video > 0.1 && result.replay.video < 2 && result.replay.audio >= 0
+    && result.replay.audio < 2 && result.replay.state === 'playing', JSON.stringify(result.replay));
   assert.ok(correct >= 10 && correct >= audible.length * 0.9, JSON.stringify({ correct, samples: audible.length }));
   for (const stats of Object.values(phases)) assert.ok(stats.frames >= 5 && stats.p50 < 15, JSON.stringify(phases));
   if (physical) {

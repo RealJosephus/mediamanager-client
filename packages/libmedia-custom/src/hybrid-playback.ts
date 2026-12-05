@@ -19,6 +19,7 @@ export interface PresentationSample {
   outputPerformanceTime: number;
   playbackRate: number;
   correctionSeek: number | undefined;
+  missingClockFrames?: number;
 }
 
 type VideoSurface = Pick<HTMLVideoElement, 'requestVideoFrameCallback' | 'cancelVideoFrameCallback' |
@@ -28,8 +29,10 @@ type VideoSurface = Pick<HTMLVideoElement, 'requestVideoFrameCallback' | 'cancel
 export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => AudioOutputTimestamp | null,
   observe?: (sample: PresentationSample) => void) {
   const normalRate = video.playbackRate;
-  let delay = 0, average = 0, previousDisplay = -Infinity, previousSeek = -Infinity;
+  let syncErrorMs: number | undefined;
+  let delay = 0, average = 0, frameOffset = 0, previousDisplay = -Infinity, previousSeek = -Infinity, previousRateChange = -Infinity;
   let active = true;
+  let missingClockFrames = 0;
   let callback = video.requestVideoFrameCallback(frame);
 
   function frame(now: number, metadata: VideoFrameCallbackMetadata) {
@@ -38,20 +41,34 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
     const { expectedDisplayTime, mediaTime } = metadata;
     const audio = readAudio();
     if (!audio || video.paused || video.seeking || Math.abs(expectedDisplayTime - audio.performanceTime) > 250) {
-      previousDisplay = -Infinity;
-      if (video.playbackRate !== normalRate) video.playbackRate = normalRate;
+      syncErrorMs = undefined;
+      missingClockFrames++;
+      // One unavailable output timestamp should not undo a fine adjustment or restart the phase estimate.
+      if (video.paused || video.seeking || expectedDisplayTime - previousDisplay > 100 || Math.abs(video.playbackRate - normalRate) > 0.03) {
+        previousDisplay = -Infinity;
+        if (video.playbackRate !== normalRate) video.playbackRate = normalRate;
+      }
       return;
     }
     const audioTime = audio.mediaTime + (expectedDisplayTime - audio.performanceTime) / 1000;
     const target = audioTime + delay;
     const drift = mediaTime - target;
+    syncErrorMs = drift * 1000;
     const elapsed = Math.max(0, expectedDisplayTime - previousDisplay);
+    const previousRate = video.playbackRate;
+    const videoClock = video.currentTime + previousRate * (expectedDisplayTime - now) / 1000;
+    const offset = mediaTime - videoClock;
+    // The media clock advances continuously. A repeated or dropped frame changes its presented PTS by whole frames.
+    // Track the normal presentation offset slowly so that one late frame cannot accelerate an on-time clock.
+    const continuous = Number.isFinite(offset) && Math.abs(offset) < 0.1;
+    if (continuous && Number.isFinite(elapsed)) frameOffset += (offset - frameOffset) * (1 - Math.exp(-elapsed / 650));
+    const phaseError = continuous ? videoClock + frameOffset - target : drift;
+    const restart = !Number.isFinite(previousDisplay);
     previousDisplay = expectedDisplayTime;
-    average += (drift - average) * (1 - Math.exp(-elapsed / 60));
+    average += (phaseError - average) * (1 - Math.exp(-elapsed / 60));
 
     let correctionSeek: number | undefined;
-    const previousRate = video.playbackRate;
-    if (Math.abs(drift) > 0.18 && now - previousSeek >= 350) {
+    if (Math.abs(drift) > 0.18 && Math.abs(phaseError) > 0.12 && now - previousSeek >= 350) {
       const currentTarget = Math.max(0, target + (now - expectedDisplayTime) / 1000);
       for (let i = 0; i < video.buffered.length; i++) {
         if (currentTarget >= video.buffered.start(i) && currentTarget < video.buffered.end(i)) {
@@ -63,16 +80,22 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
         }
       }
     }
-    // The muted video can catch up aggressively after a discontinuity without changing the audio pitch.
-    const correction = Math.abs(average) < 0.003 ? 0 : Math.max(-0.35, Math.min(0.35, average * 6));
+    // Use fine corrections near lock and recover quickly from transport discontinuities.
+    const error = Math.abs(average);
+    const correction = error < 0.002 ? 0 : Math.sign(average) * Math.min(0.35, 2 * error + 5 * Math.max(0, error - 0.012));
     const rate = normalRate - correction;
-    if (Math.abs(video.playbackRate - rate) > 0.001) video.playbackRate = rate;
-    observe?.({ videoTime: mediaTime, audioTime, driftMs: drift * 1000, displayTime: expectedDisplayTime,
+    if ((restart || now - previousRateChange >= 80) && Math.abs(previousRate - rate) > 0.002) {
+      video.playbackRate = rate;
+      previousRateChange = now;
+    }
+    observe?.({ videoTime: mediaTime, audioTime, driftMs: syncErrorMs, displayTime: expectedDisplayTime,
       callbackTime: now, submittedTime: metadata.presentationTime, presentedFrames: metadata.presentedFrames,
       decodeSeconds: metadata.processingDuration, outputMediaTime: audio.mediaTime,
-      outputPerformanceTime: audio.performanceTime, playbackRate: previousRate, correctionSeek });
+      outputPerformanceTime: audio.performanceTime, playbackRate: previousRate, correctionSeek, missingClockFrames });
+    missingClockFrames = 0;
   }
   return {
+    getSyncErrorMs: () => syncErrorMs,
     setAudioDelay(milliseconds: number) {
       if (!Number.isFinite(milliseconds)) throw new RangeError('Audio delay must be finite');
       delay = milliseconds / 1000;
@@ -88,7 +111,7 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
 }
 
 interface HybridPlayer<T> extends CompanionPlayer<T> {
-  play(options?: { audio: boolean; video: boolean; subtitle: boolean; audioStreamId?: number }): Promise<unknown>;
+  play(options?: { audio: boolean; video: boolean; subtitle: boolean; audioStreamId?: number; preferMSE?: boolean }): Promise<unknown>;
   pause(): Promise<unknown>;
   seek(milliseconds: bigint): Promise<unknown>;
   isMSE(): boolean;
@@ -99,6 +122,7 @@ interface HybridOptions<T> {
   container: HTMLDivElement;
   presentationContainer?: HTMLElement;
   video: T;
+  preparedVideo?: { host: HTMLDivElement; player: HybridPlayer<T>; subtitles: boolean };
   audio: AssociatedAudioFile<T>;
   createPlayer(options: { container: HTMLDivElement; checkUseMSE: () => boolean;
     enableAudioOutputClock?: boolean; enableAudioWorklet?: boolean; enableWebCodecs?: boolean }): HybridPlayer<T>;
@@ -112,8 +136,8 @@ async function both(first: Promise<unknown>, second: Promise<unknown>) {
 }
 
 /** Owns the video-only native pipeline and a separately selectable audio-only pipeline. */
-export async function openHybridPlayback<T>({ container, presentationContainer = container, video, audio, createPlayer, observe, metadata }: HybridOptions<T>) {
-  const videoHost = container.ownerDocument.createElement('div');
+export async function openHybridPlayback<T>({ container, presentationContainer = container, video, preparedVideo, audio, createPlayer, observe, metadata }: HybridOptions<T>) {
+  const videoHost = preparedVideo?.host ?? container.ownerDocument.createElement('div');
   videoHost.style.cssText = 'width:100%;height:100%';
   const audioHost = container.ownerDocument.createElement('div');
   audioHost.hidden = true;
@@ -126,7 +150,9 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
   let delayMs = 0;
   let seeking = false, lastAudioTime: number | undefined;
   let seekBoundary: { midpoint: number; forward: boolean } | undefined;
+  const mediaEvents = new AbortController();
   const destroy = () => closing ??= pending.then(async () => {
+    mediaEvents.abort();
     presentation?.destroy();
     sync?.destroy();
     try { await both(videoPlayer?.destroy() ?? Promise.resolve(), audioSession?.destroy() ?? Promise.resolve()); }
@@ -139,10 +165,11 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
     return result;
   };
   try {
-    const native = videoPlayer = createPlayer({ container: videoHost, checkUseMSE: () => true });
+    const native = videoPlayer = preparedVideo?.player ?? createPlayer({ container: videoHost, checkUseMSE: () => true });
     const software = createPlayer({ container: audioHost, checkUseMSE: () => false,
       enableAudioWorklet: true, enableAudioOutputClock: true, enableWebCodecs: false });
-    await both(native.load(video), openCompanionAudio(audio, software).then(session => { audioSession = session; }));
+    await both(preparedVideo ? Promise.resolve() : native.load(video),
+      openCompanionAudio(audio, software).then(session => { audioSession = session; }));
     const session = audioSession!;
     const readAudio = () => {
       if (seeking) return null;
@@ -156,14 +183,28 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
       lastAudioTime = stamp.mediaTime;
       return stamp;
     };
+    async function seekTracks(seconds: number) {
+      if (!Number.isFinite(seconds) || seconds < 0) throw new RangeError('Invalid playback position');
+      const audioMs = Math.max(0, Math.round(seconds * 1000 - delayMs));
+      const target = audioMs / 1000;
+      seeking = true;
+      try {
+        await both(native.seek(BigInt(Math.round(seconds * 1000))), software.seek(BigInt(audioMs)));
+        if (lastAudioTime !== undefined && Math.abs(lastAudioTime - target) > 0.1) {
+          seekBoundary = { midpoint: (lastAudioTime + target) / 2, forward: target > lastAudioTime };
+        } else seekBoundary = undefined;
+      } finally { seeking = false; }
+    }
     const playback = {
       tracks: session.tracks,
+      getSyncErrorMs: () => sync?.getSyncErrorMs(),
       play(id: number) {
         return enqueue(async () => {
           if (!session.tracks.some(track => track.id === id)) throw new RangeError('Unknown companion audio track');
           presentation!.activate();
           try {
-            await both(native.play({ video: true, audio: false, subtitle: false }), (async () => {
+            if (videoHost.querySelector('video')?.ended) await seekTracks(0);
+            await both(native.play({ video: true, audio: false, subtitle: preparedVideo?.subtitles ?? false, preferMSE: true }), (async () => {
               const alreadyStarted = software.getSelectedAudioStreamId() !== -1;
               await session.select(id);
               if (alreadyStarted) await software.play();
@@ -181,6 +222,14 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
             }
             sync = synchronizeHybridVideo(surface, readAudio, observe);
             sync.setAudioDelay(delayMs);
+            surface.addEventListener('ended', () => {
+              if (closing) return;
+              void enqueue(async () => {
+                if (!surface.ended) return;
+                presentation!.setPlaying(false);
+                await software.pause();
+              }).catch(error => container.dispatchEvent(new CustomEvent('playbackerror', { detail: error })));
+            }, { signal: mediaEvents.signal });
           }
           selectedId = id;
           presentation!.setPlaying(true);
@@ -197,20 +246,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
           selectedId = id;
         });
       },
-      seek(seconds: number) {
-        return enqueue(async () => {
-          if (!Number.isFinite(seconds) || seconds < 0) throw new RangeError('Invalid playback position');
-          const audioMs = Math.max(0, Math.round(seconds * 1000 - delayMs));
-          const target = audioMs / 1000;
-          seeking = true;
-          try {
-            await both(native.seek(BigInt(Math.round(seconds * 1000))), software.seek(BigInt(audioMs)));
-            if (lastAudioTime !== undefined && Math.abs(lastAudioTime - target) > 0.1) {
-              seekBoundary = { midpoint: (lastAudioTime + target) / 2, forward: target > lastAudioTime };
-            } else seekBoundary = undefined;
-          } finally { seeking = false; }
-        });
-      },
+      seek: (seconds: number) => enqueue(() => seekTracks(seconds)),
       setAudioDelay(milliseconds: number) {
         if (!Number.isFinite(milliseconds)) throw new RangeError('Audio delay must be finite');
         sync?.setAudioDelay(milliseconds);

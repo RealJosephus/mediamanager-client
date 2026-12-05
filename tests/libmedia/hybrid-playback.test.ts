@@ -17,6 +17,7 @@ test('uses display and DAC timestamps, handles signed delays and releases the vi
     presentedFrames: 8, presentationTime: now - 1, processingDuration: 0.005 } as VideoFrameCallbackMetadata);
   present(1000, 2.01);
   assert.ok(Math.abs(samples[0]!.driftMs) < 0.001);
+  assert.equal(sync.getSyncErrorMs(), samples[0]!.driftMs);
   assert.equal(video.playbackRate, 1);
   const first = samples[0]!;
   assert.deepEqual([first.outputMediaTime, first.outputPerformanceTime, first.presentedFrames, first.submittedTime,
@@ -33,6 +34,7 @@ test('uses display and DAC timestamps, handles signed delays and releases the vi
   assert.ok(video.playbackRate < 1);
   output = null;
   present(2050, 2.75);
+  assert.equal(sync.getSyncErrorMs(), undefined);
   assert.equal(video.playbackRate, 1);
   output = { mediaTime: 3, performanceTime: 1000 };
   present(2100, 2.8);
@@ -57,6 +59,26 @@ test('never seeks the media element into an evicted range during drift correctio
   sync.destroy();
 });
 
+test('records skipped and late pictures without chasing them when the continuous clocks agree', () => {
+  let next: VideoFrameRequestCallback | undefined, now = 1000;
+  const video = { playbackRate: 1, paused: false, seeking: false, currentTime: 2,
+    buffered: { length: 1, start: () => 0, end: () => 10 },
+    requestVideoFrameCallback(cb: VideoFrameRequestCallback) { next = cb; return 1; }, cancelVideoFrameCallback() {} };
+  const measured: number[] = [];
+  const sync = synchronizeHybridVideo(video, () => ({ performanceTime: now, mediaTime: video.currentTime }),
+    frame => measured.push(frame.driftMs));
+  const frame = (offset: number) => {
+    next!(now, { mediaTime: video.currentTime + 1 / 60 + offset, expectedDisplayTime: now + 1000 / 60 } as VideoFrameCallbackMetadata);
+    assert.equal(video.playbackRate, 1);
+    now += 1000 / 60; video.currentTime += 1 / 60;
+  };
+  for (let i = 0; i < 10; i++) frame(0);
+  frame(-2 / 60); frame(-1 / 60); frame(1 / 60);
+  for (let i = 0; i < 15; i++) frame(0);
+  assert.ok(Math.min(...measured) < -33 && Math.max(...measured) > 16);
+  sync.destroy();
+});
+
 test('recovers a 150 ms discontinuity within 650 ms when the corrected position is outside the buffer', () => {
   let next: VideoFrameRequestCallback | undefined, audioTime = 0, timestamp = 0;
   const video = {
@@ -73,5 +95,42 @@ test('recovers a 150 ms discontinuity within 650 ms when the corrected position 
     video.currentTime += video.playbackRate / 60;
   }
   assert.ok(Math.abs(video.currentTime - audioTime) < 0.015);
+  sync.destroy();
+});
+
+test('holds fine corrections through a missing clock sample and reports the raw reacquisition error', () => {
+  let next: VideoFrameRequestCallback | undefined, now = 1000, clockAvailable = true;
+  const samples: PresentationSample[] = [];
+  const video = { playbackRate: 1, paused: false, seeking: false, currentTime: 0,
+    buffered: { length: 0, start: () => 0, end: () => 0 },
+    requestVideoFrameCallback(cb: VideoFrameRequestCallback) { next = cb; return 1; }, cancelVideoFrameCallback() {} };
+  const sync = synchronizeHybridVideo(video, () => clockAvailable ? { mediaTime: now / 1000, performanceTime: now } : null,
+    sample => samples.push(sample));
+  function frame(presentationOffset = 0) {
+    video.currentTime = now / 1000 + 0.006;
+    next!(now, { expectedDisplayTime: now, mediaTime: video.currentTime + presentationOffset } as VideoFrameCallbackMetadata);
+    now += 1000 / 60;
+  }
+  for (let i = 0; i < 10; i++) frame();
+  const fine = video.playbackRate;
+  assert.ok(fine < 1 && fine > 0.97);
+  clockAvailable = false;
+  frame();
+  assert.equal(sync.getSyncErrorMs(), undefined);
+  assert.equal(video.playbackRate, fine);
+  clockAvailable = true;
+  frame(-0.027);
+  assert.equal(samples.at(-1)?.missingClockFrames, 1);
+  assert.ok(samples.at(-1)!.driftMs < -20 && video.playbackRate < 1);
+  clockAvailable = false;
+  for (let i = 0; i < 8; i++) frame();
+  assert.equal(video.playbackRate, 1);
+  clockAvailable = true;
+  frame(-0.027);
+  assert.equal(samples.at(-1)?.missingClockFrames, 8);
+  assert.ok(video.playbackRate < 1);
+  video.paused = true;
+  frame();
+  assert.equal(video.playbackRate, 1);
   sync.destroy();
 });

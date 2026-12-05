@@ -1,0 +1,50 @@
+import { useMessages } from '@mediamanager/i18n/react';
+import { useEffect, useState } from 'react';
+
+export interface PlaybackStatistics {
+  pipeline: string;
+  fallback?: string;
+  mediaType?: string;
+  videoCodec?: string;
+  context?: string;
+  hardwareDecoder?: string;
+  width?: number;
+  height?: number;
+  frames?: number;
+  dropped?: number;
+  audioTrack?: string;
+  syncErrorMs?: number;
+}
+
+export function StatisticsPanel({ read }: { read: () => PlaybackStatistics | Promise<PlaybackStatistics> }) {
+  const t = useMessages();
+  const [open, setOpen] = useState(false);
+  const [stats, setStats] = useState<PlaybackStatistics>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    let timer: number;
+    async function update() {
+      try {
+        const next = await read();
+        if (active) { setStats(next); setError(''); }
+      } catch (reason) { if (active) setError(String(reason)); }
+      if (active) timer = window.setTimeout(update, 500);
+    }
+    void update();
+    return () => { active = false; clearTimeout(timer); };
+  }, [open, read]);
+  const rows: [string, string | number | undefined][] = stats ? [
+    [t('player:source'), t('player:localFile')], [t('player:pipeline'), stats.pipeline], [t('player:fallbackReason'), stats.fallback], [t('player:mediaType'), stats.mediaType],
+    [t('player:videoCodec'), stats.videoCodec], [t('player:gpuContext'), stats.context], [t('player:hardwareDecoder'), stats.hardwareDecoder],
+    [t('player:dimensions'), stats.width && stats.height ? `${stats.width} × ${stats.height}` : undefined],
+    [t('player:renderedFrames'), stats.frames], [t('player:droppedFrames'), stats.dropped], [t('player:audioTrack'), stats.audioTrack],
+    [t('player:syncError'), stats.syncErrorMs === undefined ? undefined : t('player:milliseconds', { value: (stats.syncErrorMs > 0 ? '+' : '') + stats.syncErrorMs.toFixed(2) })],
+  ] : [];
+  return <details className="playback-stats" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{t('player:statistics')}</summary>
+    {open && (error ? <p role="status">{error}</p> : <dl>{rows.filter(([, value]) => value != null && value !== '').map(([name, value]) =>
+      <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>)}
+  </details>;
+}

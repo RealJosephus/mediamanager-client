@@ -1835,6 +1835,7 @@ version = "0.1.0-dev.0"
 dependencies = [
  "libmpv2-sys",
  "raw-window-handle",
+ "serde",
  "windows-sys 0.61.2",
  "x11rb",
 ]

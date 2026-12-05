@@ -101,6 +101,11 @@ fn embeds_d3d11_video_resizes_and_releases_the_hwnd() -> Result<(), Box<dyn std:
                 && green(surface.pixel(160, 90))
         },
     );
+    let stats = player.statistics();
+    assert_eq!(stats.output.as_deref(), Some("gpu-next"));
+    assert_eq!(stats.context.as_deref(), Some("d3d11"));
+    assert_eq!(stats.video_codec.as_deref(), Some("ffv1"));
+    assert_eq!((stats.width, stats.height), (Some(128), Some(72)));
     player.set_paused(true)?;
     player.seek(2.0)?;
     until("The frame-accurate pause and seek did not settle", || {
