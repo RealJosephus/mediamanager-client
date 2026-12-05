@@ -61,8 +61,9 @@ test('switches stereo to 5.1 and back through one six-channel Web Audio graph', 
     }
     try {
       await player.load(new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], 'surround.mka'));
-      const tracks = player.getStreams().filter(stream => stream.mediaType === 'audio');
-      if (tracks.length !== 2) throw Error('Expected two audio tracks');
+      const tracks = player.getStreams().filter(stream => stream.mediaType === 'Audio');
+      const channels = tracks.map(stream => stream.codecparProxy.chLayout.nbChannels);
+      if (channels.join(',') !== '2,6') throw Error('Unexpected input channel counts: ' + JSON.stringify(channels));
       await player.play({ video: false, audio: true, subtitle: false, audioStreamId: tracks[0].id });
       const output = player.getAudioOutputNode();
       output.connect(splitter);
