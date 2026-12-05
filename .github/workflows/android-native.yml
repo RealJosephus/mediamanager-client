@@ -163,6 +163,13 @@ jobs:
           status=0
           bash tests/native/android-decode.sh ".test-input/android/install/$ABI" .test-output || status=1
           bash tests/native/android-surface.sh ".test-input/android/install/$ABI" .test-output || status=1
+          # Start the packaged app on a fresh boot after the codec and graphics fixtures.
+          adb reboot
+          timeout 60 adb wait-for-disconnect
+          timeout 160 adb wait-for-device
+          timeout 280 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
           /usr/bin/python3 tests/native/android-tauri.py "$MM_ANDROID_APK" .test-output/surface-apk/assets/colors.mkv .test-output/tauri-android || status=1
           exit "$status"
       - name: Switch a low-memory television between GPU and direct MediaCodec output

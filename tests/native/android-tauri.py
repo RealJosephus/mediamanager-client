@@ -195,6 +195,7 @@ logger = subprocess.Popen(["adb", "logcat", "-T", "1", "-b", "all", "-s", "Activ
 try:
     # Stage the native libraries on the guest first. A large streamed install can lose the package-service pipe.
     subprocess.run(["adb", "install", "--no-streaming", "--no-incremental", "-r", str(apk)], check=True, timeout=120)
+    (output / "memory-before-launch.txt").write_bytes(adb("shell", "cat", "/proc/meminfo"))
     adb("push", fixture, "/sdcard/Download/" + filename)
     adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
         "-d", "file:///sdcard/Download/MediaManager%20Colors.mkv")
@@ -235,6 +236,7 @@ try:
     color((0, 0, 0))
     print(f"Recovered the system document in a recreated player process ({original_pid} -> {restored_pid})", flush=True)
 except Exception:
+    (output / "memory-after-failure.txt").write_bytes(adb("shell", "cat", "/proc/meminfo"))
     (output / "storage.txt").write_bytes(adb("shell", "df", "-h", "/data", "/data/local/tmp"))
     (output / "failure.png").write_bytes(adb("exec-out", "screencap", "-p"))
     (output / "display.txt").write_bytes(adb("shell", "dumpsys", "window", "displays"))
