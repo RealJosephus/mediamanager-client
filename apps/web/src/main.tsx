@@ -14,6 +14,15 @@ import './player.css';
 type Probe = Awaited<ReturnType<typeof inspectLocalMedia>>;
 const empty = { time: 0, duration: 0, paused: true, ended: false };
 
+function resumeState(player: FilePlayback) {
+  const tracks = player.captions?.tracks ?? [];
+  const id = player.captions?.selected();
+  const track = tracks.find(item => item.id === id);
+  // A new playback route assigns its own stream IDs. Keep equally named tracks in menu order.
+  const subtitle = track && { label: track.label, occurrence: tracks.filter(item => item.label === track.label).indexOf(track) };
+  return { ...player.state(), subtitle };
+}
+
 function PlayerApp() {
   const t = useMessages();
   const picker = useRef<HTMLInputElement>(null), surface = useRef<HTMLDivElement>(null), stage = useRef<HTMLElement>(null);
@@ -39,8 +48,10 @@ function PlayerApp() {
   }
   function choose(items: FileList | File[], directory = false) {
     const selected = groupLocalMedia([...items], directory);
-    if (directory && !selected.length) setError(t('player:emptyFolder'));
-    if (!selected.length) return;
+    if (!selected.length) {
+      if (directory || items.length) setError(t(directory ? 'player:emptyFolder' : 'player:subtitlesWithoutVideo'));
+      return;
+    }
     void stop(); setPrepared(undefined); setError(''); setTitles(selected); setIndex(0); setAudioIndex(0); setDelay(0); setSubtitleDelay(0);
   }
   function select(next: number) {
@@ -77,7 +88,7 @@ function PlayerApp() {
     return () => { removeEventListener('keydown', escape); operation.current?.abort(); void session.current?.destroy(); };
   }, []);
 
-  async function start(source?: AssociatedAudioFile<File>, resume?: typeof empty) {
+  async function start(source?: AssociatedAudioFile<File>, resume?: ReturnType<typeof resumeState>) {
     if (!file || prepared?.file !== file || !surface.current || !stage.current) return;
     if (operation.current) return;
     const controller = new AbortController();
@@ -92,6 +103,14 @@ function PlayerApp() {
       if (resume) {
         if (resume.paused) await player.pause();
         if (resume.time > 0) await player.seek(resume.time);
+        const captions = player.captions, subtitle = resume.subtitle;
+        if (captions && !controller.signal.aborted) {
+          const track = subtitle && captions.tracks.filter(item => item.label === subtitle.label)[subtitle.occurrence];
+          const id = track?.id ?? -1;
+          if (captions.selected() !== id) await captions.select(id).catch(reason => {
+            if (!controller.signal.aborted) setError(String(reason));
+          });
+        }
       }
       if (!controller.signal.aborted) { setState(player.state()); setPhase('playing'); }
     } catch (reason) {
@@ -112,9 +131,10 @@ function PlayerApp() {
   async function changeSource(next: number) {
     if (audioIndex === next || !title) return;
     setAudioIndex(next);
-    const current = session.current?.state();
-    if (!current) { selection.current++; return; }
+    if (!session.current) { selection.current++; return; }
+    const current = resumeState(session.current);
     const released = stop(), requested = selection.current;
+    setPhase('opening');
     await released;
     if (requested === selection.current) await start(title.companions[next], current);
   }
@@ -128,7 +148,7 @@ function PlayerApp() {
     <header className="top"><div className="brand"><img src="./app-icon.svg" alt="" />MediaManager</div>
       {file && <div className="file-actions"><button className="secondary" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
         <button className="secondary" onClick={() => picker.current?.click()}><Icon name="folder" />{t('player:openFiles')}</button></div>}</header>
-    <input ref={picker} type="file" multiple accept="video/*,audio/*,.mkv,.mka,.avi,.flv,.m2ts,.ts,.dts,.truehd" className="hidden"
+    <input ref={picker} type="file" multiple accept="video/*,audio/*,.mkv,.mka,.avi,.flv,.m2ts,.ts,.dts,.truehd,.vtt,.srt,.ass,.ssa" className="hidden"
       aria-label={t('player:mediaFiles')} onChange={e => { if (e.target.files) choose(e.target.files); e.target.value = ''; }} />
     <input type="file" ref={folder} multiple {...{ webkitdirectory: '' }} className="hidden" aria-label={t('player:mediaFolder')}
       onChange={e => { if (e.target.files) choose(e.target.files, true); e.target.value = ''; }} />

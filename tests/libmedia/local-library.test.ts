@@ -31,3 +31,15 @@ test('associates subtitle sidecars with the longest same-folder title and preser
     [['Movie.Part.zh-Hant.sdh.vtt', 'zh-hant'], ['Movie.Part.ja.ASS', 'ja'], ['Movie.Part.pt-BR.SRT', 'pt-br']],
   ]);
 });
+
+test('matches explicitly picked subtitles to one title and keeps standalone audio in the queue', () => {
+  const movie = new File([], 'Film.mp4'), caption = new File([], 'Film.Cut.en.SRT');
+  const titles = groupLocalMedia([new File([], 'Film.Cut.mkv'), caption, movie,
+    new File([], 'Film.flac'), new File([], 'Other.vtt'), caption], false);
+  assert.deepEqual(titles.map(t => [t.file.name, t.captions.map(c => c.label), t.companions.length]), [
+    ['Film.Cut.mkv', ['Film.Cut.en.SRT'], 0], ['Film.mp4', [], 0], ['Film.flac', [], 0],
+  ]);
+  const ambiguous = groupLocalMedia([movie, new File([], 'Film.mkv'), new File([], 'Film.en.ssa')], false);
+  assert.deepEqual(ambiguous.map(t => t.captions), [[], []]);
+  assert.deepEqual(groupLocalMedia([caption], false), []);
+});

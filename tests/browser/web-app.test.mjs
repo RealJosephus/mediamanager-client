@@ -357,7 +357,22 @@ test('renders SubRip and styled captions on native, hybrid and software video', 
   }
   for (const route of ['direct', 'offline', 'hybrid', 'software']) {
     if (route === 'offline') { await context.setOffline(true); await page.reload(); }
-    await page.getByLabel('Media folder').setInputFiles(join(root, route === 'offline' ? 'direct' : route));
+    if (route === 'direct') {
+      const files = page.getByLabel('Media files');
+      await files.setInputFiles(join(root, 'direct', 'Film.it.SRT'));
+      await page.getByRole('alert').filter({ hasText: 'Choose a video together with its matching subtitle files.' }).waitFor();
+      const opening = page.waitForEvent('filechooser');
+      await page.getByRole('button', { name: 'Choose files' }).click();
+      const chooser = await opening;
+      const accepted = (await chooser.element().getAttribute('accept')).split(',');
+      for (const extension of ['.srt', '.vtt', '.ass', '.ssa']) assert.ok(accepted.includes(extension));
+      await chooser.setFiles(['Film.mp4', 'Film.it.SRT', 'Film.fr.vtt', 'Film.en.ass'].map(name => join(root, 'direct', name)));
+      const queue = page.getByRole('complementary', { name: 'Play queue' });
+      await queue.getByRole('button', { name: 'Film.mp4' }).waitFor();
+      assert.equal(await queue.getByRole('button').count(), 1);
+    } else {
+      await page.getByLabel('Media folder').setInputFiles(join(root, route === 'offline' ? 'direct' : route));
+    }
     await page.getByRole('button', { name: 'Start playback' }).click();
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     const group = page.getByRole('group', { name: 'Subtitles' });
@@ -402,6 +417,27 @@ test('renders SubRip and styled captions on native, hybrid and software video', 
       });
       subtitleUrl = await subRip.getAttribute('src');
       assert.match(subtitleUrl, /^blob:/);
+    }
+    if (route === 'hybrid') {
+      const source = page.getByRole('group', { name: 'Audio source' });
+      await delay.fill('-300');
+      const pausedAt = await page.locator('video').evaluate(video => video.currentTime);
+      await chooseTrack(source, 'Original audio');
+      await page.waitForFunction(time => {
+        const video = document.querySelector('video');
+        const cue = video?.querySelector('track[label="Film.it.SRT"]')?.track.activeCues?.[0];
+        return !AVPlayer.Instances.length && video?.paused && Math.abs(video.currentTime - time) < 0.1
+          && cue?.text === 'SubRip opening' && cue.startTime === -0.3;
+      }, pausedAt);
+      await chooseTrack(group, 'Off');
+      await group.getByRole('button', { name: 'Subtitle track Off', exact: true }).waitFor();
+      await chooseTrack(source, 'Film.en.mka');
+      await page.waitForFunction(time => {
+        const video = document.querySelector('video');
+        return AVPlayer.Instances.length === 2 && video?.paused && Math.abs(video.currentTime - time) < 0.1
+          && [...video.textTracks].every(track => track.mode === 'disabled');
+      }, pausedAt);
+      await delay.fill('0');
     }
     await chooseTrack(group, 'Film.en.ass'); await pixels(true);
     await page.getByRole('button', { name: 'Stop playback' }).click();

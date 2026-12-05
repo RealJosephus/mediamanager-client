@@ -16,6 +16,7 @@
   "seek": "Seek",
   "queue": "Play queue",
   "emptyFolder": "This folder contains no supported media files.",
+  "subtitlesWithoutVideo": "Choose a video together with its matching subtitle files.",
   "systemFullscreen": "System fullscreen",
   "pictureInPicture": "Picture in picture",
   "output": "Video output",

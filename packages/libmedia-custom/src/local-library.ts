@@ -6,19 +6,18 @@ const sidecar = /\.(?:mka|flac|dts)$/i;
 const caption = /\.(?:vtt|srt|ass|ssa)$/i;
 export interface LocalCaption { input: File; language: string; label: string }
 
-/** Match the most specific video basename in the directory actually granted by the file picker. */
+/** Match sidecars by the most specific video basename. Audio requires a known directory. */
 export function groupLocalMedia(files: readonly File[], directorySelection: boolean) {
   const media = files.filter(file => !directorySelection || video.test(file.name) || audio.test(file.name) || caption.test(file.name)
     || /^(audio|video)\//.test(file.type));
   const titles = media.map(file => ({ file, companions: [] as AssociatedAudioFile<File>[], captions: [] as LocalCaption[] }));
-  if (!directorySelection) return titles;
   const directories = new Map<string, typeof titles>();
   const attached = new Set<File>();
   for (const title of titles) {
-    const path = title.file.webkitRelativePath;
+    const path = title.file.webkitRelativePath || '';
     const split = path.lastIndexOf('/');
-    if (split < 1) continue;
-    const key = path.slice(0, split);
+    if (directorySelection && split < 1) continue;
+    const key = directorySelection ? path.slice(0, split) : '';
     const items = directories.get(key);
     if (items) items.push(title); else directories.set(key, [title]);
   }
@@ -31,18 +30,22 @@ export function groupLocalMedia(files: readonly File[], directorySelection: bool
       const versions = byName.get(key);
       if (versions) versions.push(title); else byName.set(key, [title]);
     }
-    const seen = new Set<string>();
-    for (const { file } of items.filter(item => sidecar.test(item.file.name) || caption.test(item.file.name))) {
+    const seen = new Set<string | File>();
+    for (const { file } of items) {
+      const isCaption = caption.test(file.name);
+      if (!isCaption && !(directorySelection && sidecar.test(file.name))) continue;
       const basename = stem(file);
       let key = basename;
       while (!byName.has(key) && key.includes('.')) key = key.slice(0, key.lastIndexOf('.'));
       const matches = byName.get(key);
-      if (!matches) continue;
+      // Individually picked files expose no parent path to disambiguate equally named videos.
+      if (!matches || (!directorySelection && matches.length !== 1)) continue;
       attached.add(file);
-      if (seen.has(file.webkitRelativePath)) continue;
-      seen.add(file.webkitRelativePath);
+      const identity = directorySelection ? file.webkitRelativePath : file;
+      if (seen.has(identity)) continue;
+      seen.add(identity);
       for (const title of matches) {
-        if (caption.test(file.name)) {
+        if (isCaption) {
           const suffix = basename.slice(key.length + 1).split('.');
           const tag = suffix.find(part => /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/.test(part) && !['sdh', 'cc'].includes(part));
           title.captions.push({ input: file, language: tag || 'und', label: file.name });
