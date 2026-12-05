@@ -12,6 +12,7 @@ import { chromium, firefox, webkit } from 'playwright';
 const apple = process.platform === 'darwin';
 const engines = apple ? [webkit] : [chromium, firefox];
 const type = apple ? 'video/mp4; codecs="avc1.42C00A, mp4a.40.2"' : 'video/webm; codecs="vp8, opus"';
+const audioType = apple ? 'audio/mp4; codecs="mp4a.40.2"' : 'audio/webm; codecs="opus"';
 
 for (const engine of engines) {
   test(`${engine.name()} plays direct audio, video and captions without loading a decoder heap`, { timeout: 50000 }, async t => {
@@ -38,17 +39,19 @@ for (const engine of engines) {
         case '/native.js': return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(module);
         case '/playback-presentation.ts': return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(presentation);
         case '/captions.vtt': return res.writeHead(200, { 'Content-Type': 'text/vtt' }).end('WEBVTT\n\n00:00:00.000 --> 00:00:03.000\nOpening\n');
-        case '/movie': {
+        case '/movie':
+        case '/audio': {
+          const bytes = req.url === '/audio' ? audio : media;
+          const contentType = req.url === '/audio' ? audioType : type;
           const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
           const start = range ? Number(range[1]) : 0;
-          const end = range?.[2] ? Math.min(Number(range[2]), media.length - 1) : media.length - 1;
-          if (start > end) return res.writeHead(416, { 'Content-Range': `bytes */${media.length}` }).end();
-          if (range) res.setHeader('Content-Range', `bytes ${start}-${end}/${media.length}`);
-          return res.writeHead(range ? 206 : 200, { 'Content-Type': type.split(';')[0], 'Accept-Ranges': 'bytes',
-            'Content-Length': end - start + 1 }).end(media.subarray(start, end + 1));
+          const end = range?.[2] ? Math.min(Number(range[2]), bytes.length - 1) : bytes.length - 1;
+          if (start > end) return res.writeHead(416, { 'Content-Range': `bytes */${bytes.length}` }).end();
+          if (range) res.setHeader('Content-Range', `bytes ${start}-${end}/${bytes.length}`);
+          return res.writeHead(range ? 206 : 200, { 'Content-Type': contentType.split(';')[0], 'Accept-Ranges': 'bytes',
+            'Content-Length': end - start + 1 }).end(bytes.subarray(start, end + 1));
         }
         case '/bad': return res.writeHead(200, { 'Content-Type': type.split(';')[0] }).end('invalid media');
-        case '/audio': return res.writeHead(200, { 'Content-Type': apple ? 'audio/mp4' : 'audio/webm' }).end(audio);
         case '/pending': return;
         default: return res.writeHead(404).end();
       }
@@ -125,10 +128,11 @@ for (const engine of engines) {
       reason: 'switch title', nodes: 0, calls: 2, allocations: 0 });
     const music = await page.evaluate(async contentType => {
       const session = await window.open({ url: '/audio', contentType, textTracks: [] });
+      if (session.route !== 'native') return { route: session.route, calls, failure: window.directFailure };
       try {
         return { route: session.route, width: session.video.videoWidth, playing: !session.video.paused, calls };
       } finally { session.destroy(); }
-    }, apple ? 'audio/mp4; codecs="mp4a.40.2"' : 'audio/webm; codecs="opus"');
+    }, audioType);
     assert.deepEqual(music, { route: 'native', width: 0, playing: true, calls: 2 });
     const legacy = await page.evaluate(async () => {
       const prototype = HTMLVideoElement.prototype;
