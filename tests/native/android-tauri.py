@@ -20,20 +20,22 @@ def adb(*args):
 
 
 def screen():
-    for attempt in range(3):
+    for _ in range(3):
         try:
+            adb("shell", "rm", "-f", hierarchy)
             receipt = adb("shell", "uiautomator", "dump", hierarchy)
-            if hierarchy.encode() in receipt:
+            if hierarchy.encode() in receipt or subprocess.run(
+                ["adb", "shell", "test", "-s", hierarchy], check=False
+            ).returncode == 0:
                 data = adb("exec-out", "cat", hierarchy)
                 (output / "window.xml").write_bytes(data)
                 return list(ET.fromstring(data).iter("node"))
-            if attempt == 2:
-                raise RuntimeError(f"No fresh UI hierarchy: {receipt!r}")
         except subprocess.CalledProcessError as error:
             # UIAutomation can lose its own Binder descriptor during a display rotation.
-            if error.returncode not in (137, 139) or attempt == 2:
+            if error.returncode not in (137, 139):
                 raise
         time.sleep(0.5)
+    return []
 
 
 def label(node):
@@ -49,13 +51,20 @@ def tap(node, fraction=0.5):
     adb("shell", "input", "tap", round(left + (right - left) * fraction), (top + bottom) // 2)
 
 
-def find(name, seconds=25):
+def find(name, seconds=25, reveal_controls=False):
     deadline = time.monotonic() + seconds
     while True:
         nodes = screen()
         for node in nodes:
             if label(node) == name:
                 return node
+        if reveal_controls:
+            # The restored native video can present before its new WebView is ready to receive input.
+            if any(n.get("package") == "android" and n.get("resource-id") == "android:id/aerr_close" for n in nodes):
+                raise AssertionError("Android reported an unresponsive player after restoration")
+            player = next((n for n in nodes if n.get("package") == package and n.get("class") == "android.webkit.WebView"), None)
+            if player is not None and any(n.get("package") == package and label(n) in ("Open file", filename) for n in nodes):
+                tap(player)
         if time.monotonic() >= deadline:
             raise AssertionError(f"Cannot find {name}: {[label(n) for n in nodes if label(n)]}")
         time.sleep(0.25)
@@ -165,6 +174,17 @@ try:
         "-d", "file:///sdcard/Download/MediaManager%20Colors.mkv")
     adb("shell", "wm", "user-rotation", "lock", "0")
     adb("shell", "am", "start", "-W", "-n", package + "/.MainActivity")
+    # Leaving a NOSENSOR launcher can restore the rotation saved for the previous landscape activity.
+    # Lock the foreground activity before UIAutomation saves its rotation and starts reading touch coordinates.
+    adb("shell", "wm", "user-rotation", "lock", "0")
+    deadline = time.monotonic() + 15
+    stable = 0
+    while stable < 2:
+        with Image.open(io.BytesIO(adb("exec-out", "screencap", "-p"))) as image:
+            stable = stable + 1 if image.height > image.width else 0
+        if time.monotonic() > deadline:
+            raise AssertionError("The Android phone did not settle into portrait before document selection")
+        time.sleep(0.25)
     choose()
     tap(find("Pause"))
     find("Play")
@@ -178,11 +198,12 @@ try:
     assert not any(label(n) == filename for n in screen())
     print("System document picker, shared React transport, paused seek and stop passed", flush=True)
     original_pid = choose(reclaim_process=True)
-    find(filename, seconds=45)
+    color((0, 255, 0))
     restored_pid = adb("shell", "pidof", "-s", package).decode().strip()
     assert restored_pid.isdecimal() and restored_pid != original_pid, (original_pid, restored_pid)
-    tap(find("Pause"))
+    tap(find("Pause", seconds=45, reveal_controls=True))
     find("Play")
+    find(filename)
     color((0, 255, 0))
     tap(find("Stop playback"))
     color((0, 0, 0))
@@ -196,6 +217,15 @@ except Exception:
         report = adb("shell", "dumpsys", "activity", "exit-info", application)
         (output / (application + "-exit.txt")).write_bytes(report)
         print(report.decode(errors="replace")[-3500:])
+        if application == package and b"(ANR)" in report:
+            traces = adb("shell", "dumpsys", "dropbox", "--print", "data_app_anr").decode(errors="replace")
+            sections = re.split(r"(?m)(?=^={10,}$)", traces)
+            relevant = [entry for entry in sections if re.search(r"(?m)^Process: " + re.escape(package) + r"\s*$", entry)]
+            (output / "anr-traces.txt").write_text("\n".join(relevant), encoding="utf-8")
+            for entry in relevant:
+                main = re.search(r'(?ms)^"main"[^\n]*\n.*?(?=\n\s*\n)', entry)
+                if main:
+                    print(main[0][:6000], flush=True)
     raise
 finally:
     logger.terminate()

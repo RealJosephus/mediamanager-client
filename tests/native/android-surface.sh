@@ -49,9 +49,20 @@ keytool -genkeypair -noprompt -keystore test.p12 -storepass android -alias test 
 "$sdk/zipalign" -c -P 16 4 surface.apk
 if [[ ${3:-} == --build-only ]]; then exit 0; fi
 adb install --no-incremental -r surface.apk
+original_rotation=$(adb shell settings get system user_rotation | tr -d '\r')
+original_auto=$(adb shell settings get system accelerometer_rotation | tr -d '\r')
 adb logcat -b all -T 1 > "$out/device.log" 2>&1 &
 logs=$!
-trap 'kill "$logs" 2>/dev/null || true' EXIT
+restore_device() {
+  kill "$logs" 2>/dev/null || true
+  adb shell am force-stop dev.mediamanager.surfacetest
+  for key in user_rotation accelerometer_rotation; do
+    value=$original_rotation
+    if [[ $key == accelerometer_rotation ]]; then value=$original_auto; fi
+    if [[ $value == null ]]; then adb shell settings delete system "$key"; else adb shell settings put system "$key" "$value"; fi
+  done
+}
+trap restore_device EXIT
 /usr/bin/python3 "$root/tests/native/android-surface.py" "$out"
 adb logcat -c
 adb shell am start -W -n dev.mediamanager.surfacetest/.SurfaceActivity --ez headset true
