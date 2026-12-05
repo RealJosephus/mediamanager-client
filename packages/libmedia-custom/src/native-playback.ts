@@ -189,6 +189,7 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
     const document = container.ownerDocument;
     const video: SystemVideo = document.createElement('video');
     if (supportsNative(video, native.contentType)) {
+      const systemVideo = native.hasAudio && /^video\//i.test(native.contentType);
       let closed = false;
       let releaseText: (() => void) | undefined;
       const events = new AbortController();
@@ -211,7 +212,7 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
       };
       try {
         video.playsInline = true;
-        video.disablePictureInPicture = !native.hasAudio;
+        video.disablePictureInPicture = !systemVideo;
         video.style.cssText = 'display:block;width:100%;height:100%;object-fit:contain';
         releaseText = attachVideoTextTracks(video, native.textTracks);
         video.src = native.url;
@@ -225,22 +226,22 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
         return {
           route: 'native' as const, video, audio: nativeAudioTracks(video), destroy, setImmersive: presentation.setImmersive,
           get supportsSystemFullscreen() {
-            return !closed && native.hasAudio && Boolean((document.fullscreenEnabled && video.requestFullscreen) ||
+            return !closed && systemVideo && Boolean((document.fullscreenEnabled && video.requestFullscreen) ||
               (video.webkitSupportsFullscreen && video.webkitEnterFullscreen));
           },
           get supportsPictureInPicture() {
-            return !closed && native.hasAudio && Boolean((document.pictureInPictureEnabled && video.requestPictureInPicture) ||
+            return !closed && systemVideo && Boolean((document.pictureInPictureEnabled && video.requestPictureInPicture) ||
               (video.webkitSupportsPresentationMode?.('picture-in-picture') && video.webkitSetPresentationMode));
           },
           async systemFullscreen() {
-            if (!closed && native.hasAudio) {
+            if (!closed && systemVideo) {
               if (video.requestFullscreen && document.fullscreenEnabled) { await video.requestFullscreen(); return true; }
               if (video.webkitSupportsFullscreen && video.webkitEnterFullscreen) { video.webkitEnterFullscreen(); return true; }
             }
             return false;
           },
           async pictureInPicture() {
-            if (!closed && native.hasAudio) {
+            if (!closed && systemVideo) {
               if (video.requestPictureInPicture && document.pictureInPictureEnabled) { await video.requestPictureInPicture(); return true; }
               if (video.webkitSupportsPresentationMode?.('picture-in-picture') && video.webkitSetPresentationMode) {
                 video.webkitSetPresentationMode('picture-in-picture');

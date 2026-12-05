@@ -1,4 +1,5 @@
 import { av1ContentCodec, hevcContentCodec, vp9ContentCodec } from './mp4-video-codec.ts';
+import { standaloneAudioType } from './standalone-audio.ts';
 
 interface Box { type: string; data: number; end: number }
 interface Tracks { codecs: string[]; video: boolean; audioTrackCount: number }
@@ -174,8 +175,13 @@ function webmTracks(data: Uint8Array): Tracks | undefined {
 export async function inspectLocalMedia(file: Blob) {
   const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
   const webm = head.length >= 4 && new DataView(head.buffer).getUint32(0) === 0x1a45dfa3;
+  if (!webm && ascii.decode(head.subarray(4, 8)) !== 'ftyp') {
+    const contentType = await standaloneAudioType(file, head);
+    if (contentType) return { hasAudio: true, audioTrackCount: 1, contentType };
+    return;
+  }
   const tracks = webm ? webmTracks(new Uint8Array(await file.slice(0, 65536).arrayBuffer()))
-    : ascii.decode(head.subarray(4, 8)) === 'ftyp' ? await mp4Tracks(file) : undefined;
+    : await mp4Tracks(file);
   if (tracks) return { hasAudio: tracks.audioTrackCount > 0, audioTrackCount: tracks.audioTrackCount,
     contentType: (tracks.video ? 'video/' : 'audio/') + (webm ? 'webm' : 'mp4') + '; codecs="' + [...new Set(tracks.codecs)].join(',') + '"' };
 }

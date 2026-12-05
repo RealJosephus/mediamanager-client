@@ -257,7 +257,8 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
     signal.throwIfAborted();
     return playHybrid(Engine, companion, probe ? undefined : await loadPlayer(Engine, () => true));
   }
-  const url = URL.createObjectURL(file);
+  const type = probe?.contentType.split(';', 1)[0];
+  const url = URL.createObjectURL(type && file.type !== type ? file.slice(0, file.size, type) : file);
   try {
     const selected = await openWebPlayback({ container: surface, presentationContainer: stage, signal,
       native: probe && { ...probe, url, metadata: { title: file.name }, textTracks },

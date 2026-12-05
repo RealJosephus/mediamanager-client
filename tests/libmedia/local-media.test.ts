@@ -93,3 +93,42 @@ test('reads video and audio WebM tracks and delegates unsupported or incomplete 
   assert.equal(await inspectLocalMedia(new Blob([header('webm'), segment.subarray(0, -1)])), undefined);
   assert.equal(await inspectLocalMedia(new Blob([new Uint8Array(0)])), undefined);
 });
+
+test('identifies standalone FLAC from STREAMINFO independently of the filename and MIME type', async () => {
+  const header = Buffer.from([0x66, 0x4c, 0x61, 0x43, 0x80, 0, 0, 34]);
+  const file = new File([header, Buffer.alloc(34), Buffer.from([0xff, 0xf8])], 'audio.bin', { type: 'application/octet-stream' });
+  assert.deepEqual(await inspectLocalMedia(file), { hasAudio: true, audioTrackCount: 1, contentType: 'audio/flac' });
+  assert.equal(await inspectLocalMedia(file.slice(0, 42)), undefined);
+  header[4] = 4;
+  assert.equal(await inspectLocalMedia(new Blob([header, Buffer.alloc(64)])), undefined);
+});
+
+test('checks two aligned MP3 frames past ID3 artwork without reading the tag payload', async () => {
+  // MPEG-1 Layer III at 44.1 kHz, first 128 kb/s without padding, then 160 kb/s with padding.
+  const audio = Buffer.alloc(417 + 523);
+  audio.set([0xff, 0xfb, 0x90, 0x64]);
+  audio.set([0xff, 0xfb, 0xa2, 0x64], 417);
+  const tag = Buffer.from([0x49, 0x44, 0x33, 4, 0, 0x10, 4, 0, 0, 0]);
+  const offset = 10 + 4 * 128 ** 3 + 10;
+  let bytes = 0;
+  const file = { size: offset + audio.length, slice(start: number, end: number) {
+    bytes += end - start;
+    if (start === 0 && end <= 12) return new Blob([tag, Buffer.alloc(2)]);
+    assert.ok(start >= offset);
+    return new Blob([audio.subarray(start - offset, end - offset)]);
+  } } as Blob;
+  const expected = { hasAudio: true, audioTrackCount: 1, contentType: 'audio/mpeg' };
+  assert.deepEqual(await inspectLocalMedia(file), expected);
+  assert.ok(bytes <= 24);
+  assert.deepEqual(await inspectLocalMedia(new Blob([audio])), expected);
+  for (const [header, length] of [[[0xff, 0xf3, 0x84, 0], 192], [[0xff, 0xe3, 0x88, 0], 576]] as const) {
+    const frame = Buffer.alloc(length);
+    frame.set(header);
+    assert.deepEqual(await inspectLocalMedia(new Blob([frame, frame])), expected);
+  }
+  assert.equal(await inspectLocalMedia(new Blob([audio.subarray(0, -1)])), undefined);
+  audio[418] = 0xf1; // An AAC sync word at the predicted position is not a second MP3 frame.
+  assert.equal(await inspectLocalMedia(new Blob([audio])), undefined);
+  tag[9] = 128;
+  assert.equal(await inspectLocalMedia(new Blob([tag, audio])), undefined);
+});

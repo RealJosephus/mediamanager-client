@@ -596,7 +596,7 @@ test('opens unlisted audio tracks on demand and restores direct playback when th
 
 async function outputTone(page, frequency) {
   return page.evaluate(async wanted => {
-    let output = AVPlayer.Instances.map(player => player.getAudioOutputNode()).find(Boolean);
+    let output = window.AVPlayer?.Instances.map(player => player.getAudioOutputNode()).find(Boolean);
     if (!output) {
       const video = document.querySelector('.surface video');
       if (!video.testAudioOutput) {
@@ -711,6 +711,21 @@ test('opens local media online and offline and loads the pinned engine only for 
     await stop();
     assert.equal(await page.locator('video').count(), 0);
   }
+  for (const [name, codec, tone] of [['Tagged.mp3', 'libmp3lame', 720], ['Lossless.flac', 'flac', 960]]) {
+    const sound = join(work, name);
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=' + tone + ':duration=6',
+      '-metadata', 'title=Sound fixture', '-c:a', codec, sound]);
+    await select({ name, mimeType: 'application/octet-stream', buffer: await readFile(sound) });
+    await start();
+    await page.waitForFunction(() => document.querySelector('.surface > video')?.currentTime > 0.1);
+    await outputTone(page, tone);
+    assert.equal(await page.getByRole('button', { name: 'Picture in picture' }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'System fullscreen' }).count(), 0);
+    await stop();
+    assert.equal(await page.locator('video').count(), 0);
+  }
+  assert.deepEqual(engineAssets, []);
+  assert.equal(await page.evaluate(() => window.heapCount), 0);
   await select(direct, remux); await checkDirect();
   assert.deepEqual(engineAssets, []);
   await context.setOffline(true); await page.reload(); await select(direct, remux); await checkDirect();
