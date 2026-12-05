@@ -203,7 +203,6 @@ impl<S> NativePlayer<S> {
         self.command(&["loadfile", source, "replace"])
     }
 
-    #[cfg(any(target_os = "android", target_os = "ios", target_os = "tvos"))]
     pub fn open_at(&self, source: &str, seconds: f64, paused: bool) -> Result<(), String> {
         if !seconds.is_finite() || seconds < 0.0 {
             return Err("Invalid playback position".into());
