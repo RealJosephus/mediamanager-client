@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { createEngineServer } from './engine-server.mjs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium, firefox, webkit } from 'playwright';
@@ -13,30 +13,7 @@ const engineDist = process.env.LIBMEDIA_DIST;
 const fixture = process.env.VP8_FIXTURE;
 if (!engineDist || !fixture) throw new Error('Set LIBMEDIA_DIST and VP8_FIXTURE to the built player and sample.');
 
-const server = createServer(async (req, res) => {
-  const { pathname } = new URL(req.url, 'http://localhost');
-  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
-  res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
-  if (pathname === '/') {
-    res.setHeader('Content-Type', 'text/html');
-    res.end('<!doctype html><div id="player" style="width:320px;height:180px"></div><script src="/avplayer/avplayer.js"></script>');
-    return;
-  }
-  if (/^\/(avplayer|decode|resample|stretchpitch)\/[\w.-]+\.(js|wasm)$/.test(pathname)) {
-    try {
-      const body = await readFile(join(engineDist, pathname.slice(1)));
-      res.setHeader('Content-Type', pathname.endsWith('.js') ? 'text/javascript' : 'application/wasm');
-      res.end(body);
-      return;
-    } catch (error) {
-      if (error.code !== 'ENOENT') {
-        res.writeHead(500).end();
-        return;
-      }
-    }
-  }
-  res.writeHead(404).end();
-});
+const server = createEngineServer(engineDist);
 
 before(() => new Promise(resolve => server.listen(0, '127.0.0.1', resolve)));
 after(() => new Promise(resolve => server.close(resolve)));

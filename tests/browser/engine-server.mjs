@@ -1,0 +1,30 @@
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+
+export function createEngineServer(engineDist, wasmDist = engineDist) {
+  return createServer(async (req, res) => {
+    const { pathname } = new URL(req.url, 'http://localhost');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+    if (pathname === '/') {
+      res.setHeader('Content-Type', 'text/html');
+      res.end('<!doctype html><div id="player" style="width:320px;height:180px"></div><script src="/avplayer/avplayer.js"></script>');
+      return;
+    }
+    if (/^\/(avplayer|decode|resample|stretchpitch)\/[\w.-]+\.(js|wasm)$/.test(pathname)) {
+      try {
+        const body = await readFile(join(pathname.endsWith('.wasm') ? wasmDist : engineDist, pathname.slice(1)));
+        res.setHeader('Content-Type', pathname.endsWith('.js') ? 'text/javascript' : 'application/wasm');
+        res.end(body);
+        return;
+      } catch (error) {
+        if (error.code !== 'ENOENT') {
+          res.writeHead(500).end();
+          return;
+        }
+      }
+    }
+    res.writeHead(404).end();
+  });
+}

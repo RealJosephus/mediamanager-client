@@ -7,6 +7,8 @@ on:
       - '.github/workflows/wasm.yml'
       - 'packages/libmedia-custom/engine.json'
       - 'tools/*decoder*.ts'
+      - 'tests/browser/lossless-audio.test.mjs'
+      - 'tests/browser/engine-server.mjs'
       - 'pnpm-lock.yaml'
   workflow_dispatch:
 
@@ -69,6 +71,31 @@ jobs:
             "$TOOLCHAIN" bash build/build-wasm-all.sh "$VARIANT"
       - name: Compile and inspect every resulting module
         run: node tools/inspect-decoders.ts .test-input/libmedia .test-input/output "$VARIANT" > build-manifest.json
+      - name: Build the player for clean decoder playback
+        if: matrix.variant == 'simd'
+        working-directory: .test-input/libmedia
+        run: |
+          npm ci --ignore-scripts --legacy-peer-deps
+          pnpm --dir packages/cheap --ignore-workspace install --frozen-lockfile --ignore-scripts --prod=false
+          npm run build-avplayer
+      - name: Exercise clean audio decoders through AudioWorklet
+        if: matrix.variant == 'simd'
+        env:
+          LIBMEDIA_DIST: .test-input/libmedia/dist
+          WASM_DIST: .test-input/output
+          AUDIO_FIXTURE_DIR: .test-input/audio
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          sudo apt-get install -y ffmpeg
+          mkdir .test-input/audio
+          for codec in truehd mlp dca alac; do
+            extension=mka
+            if [ "$codec" = alac ]; then extension=m4a; fi
+            ffmpeg -loglevel error -f lavfi -i 'sine=frequency=480:sample_rate=48000:duration=2' \
+              -ac 2 -c:a "$codec" -strict -2 -flags:a +bitexact -fflags +bitexact ".test-input/audio/$codec.$extension"
+          done
+          ffmpeg -loglevel error -i .test-input/audio/alac.m4a -map 0:a:0 -c:a copy -fflags +bitexact .test-input/audio/alac.mka
+          node --test tests/browser/lossless-audio.test.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wasm-build-manifest-${{ matrix.variant }}
