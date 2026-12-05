@@ -33,19 +33,23 @@ void main() {
         if (equiAngular && !front) face = vec2(-face.y, face.x);
         cell = equiAngular ? vec2(1.0, front ? 0.0 : 1.0) : vec2(front ? 1.0 : 2.0, 1.0);
     }
-    vec2 extent, origin, uv;
+    vec2 extent, origin;
+    vec2 uv = 0.5 + 0.5 * face;
     if (equiAngular) {
         // EAC has two guard pixels on both outer sides and above and below each row.
         extent = vec2((eyePixels.x - 4.0) / 3.0, eyePixels.y / 2.0 - 4.0);
         origin = vec2(2.0 + cell.x * extent.x, 2.0 + cell.y * eyePixels.y / 2.0);
         uv = 0.5 + atan(face) * 0.63661977236758;
+    } else if (verticalStrip) {
+        // c1x6 stores R, L, U, D, F, B. Each face starts on the next whole pixel row.
+        float row = cell.x + 3.0 * cell.y;
+        float top = ceil(row * eyePixels.y / 6.0);
+        origin = vec2(0.0, top);
+        extent = vec2(eyePixels.x, ceil((row + 1.0) * eyePixels.y / 6.0) - top);
     } else {
-        // SV3D rotates the polar faces. FFmpeg c1x6 stores unrotated R, L, U, D, F, B from top to bottom.
-        if (verticalStrip) cell = vec2(0.0, cell.x + 3.0 * cell.y);
-        vec2 tile = eyePixels / (verticalStrip ? vec2(1.0, 6.0) : vec2(3.0, 2.0));
+        vec2 tile = eyePixels / vec2(3.0, 2.0);
         extent = tile - 2.0 * padding;
         origin = cell * tile + padding;
-        uv = 0.5 + 0.5 * face;
     }
     // Keep bilinear taps in the selected face and eye, including on an exact cube seam.
     vec2 pixels = origin + clamp(uv * extent, vec2(0.5), extent - 0.5);

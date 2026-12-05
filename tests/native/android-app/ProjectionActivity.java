@@ -81,6 +81,7 @@ public final class ProjectionActivity extends Activity {
             verify("lens-tab.mp4", 256, 512, 3, ProjectionMesh.FISHEYE, 220, 0);
             verify("cube-sphere.mp4", 384, 256, 0, ProjectionMesh.CUBEMAP, 0, 4);
             verify("strip-sphere.mp4", 128, 768, 0, ProjectionMesh.CUBEMAP_1X6, 0, 0);
+            verify("strip-sbs-sphere.mp4", 256, 766, 1, ProjectionMesh.CUBEMAP_1X6, 0, 0);
             verify("eac-sphere.mp4", 384, 256, 0, ProjectionMesh.EAC, 0, 0);
         } finally {
             eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
@@ -188,28 +189,30 @@ public final class ProjectionActivity extends Activity {
             try {
                 PlaybackSurface.videoOutput(player, true);
                 PlaybackSurface.load(player, movie.getAbsolutePath(), 0.5, true);
-                sample(name, player, renderer, output, packing, field, false);
+                boolean cubemap = projection != ProjectionMesh.FISHEYE;
+                sample(name, player, renderer, output, packing, field, cubemap, false);
                 PlaybackSurface.seekTo(player, 2.5);
-                sample(name, player, renderer, output, packing, field, true);
+                sample(name, player, renderer, output, packing, field, cubemap, true);
                 if (projection == ProjectionMesh.CUBEMAP_1X6) {
                     PlaybackSurface.seekTo(player, 0.5);
-                    sample(name, player, renderer, output, packing, field, false);
+                    sample(name, player, renderer, output, packing, field, cubemap, false);
                 }
             } finally { PlaybackSurface.release(player); }
         }
     }
 
     private static void sample(String name, long player, PanoramaRenderer renderer, ImageReader output,
-                               int packing, int field, boolean sought) throws Exception {
+                               int packing, int field, boolean cubemap, boolean sought) throws Exception {
         int otherX = packing == 1 ? 256 : 0, otherY = packing == 3 ? 256 : 0;
         int upperX = field == 180 ? 192 : 172, upperY = field == 180 ? 64 : 55;
-        int[][] points = packing == 0
+        int[][] points = cubemap
             ? new int[][] {{192, 128, sought ? Color.MAGENTA : Color.RED}, {96, 128, Color.BLUE}, {288, 128, Color.GREEN},
                 {10, 128, Color.YELLOW}, {374, 128, Color.YELLOW}, {224, 43, Color.CYAN}, {154, 210, Color.WHITE},
                 {221, 104, Color.rgb(255, 165, 0)}}
             : new int[][] {{128, 128, sought ? Color.MAGENTA : Color.RED}, {otherX + 128, otherY + 128, sought ? Color.CYAN : Color.BLUE},
                 {upperX, upperY, Color.GREEN}, {otherX + upperX, otherY + upperY, Color.YELLOW}, {8, 128, field > 180 ? Color.BLACK : Color.WHITE}};
-        int[] actual = new int[points.length];
+        int cubeEyes = cubemap && packing == 1 ? 2 : 1;
+        int[] actual = new int[points.length * cubeEyes];
         long deadline = SystemClock.elapsedRealtime() + 10000;
         while (SystemClock.elapsedRealtime() < deadline) {
             renderer.present();
@@ -217,11 +220,17 @@ public final class ProjectionActivity extends Activity {
                 if (frame != null) {
                     Image.Plane plane = frame.getPlanes()[0];
                     boolean matches = true;
-                    for (int i = 0; i < points.length; i++) {
-                        int x = packing == 0 ? points[i][0] * frame.getWidth() / 384 : points[i][0];
-                        int y = packing == 0 ? points[i][1] * frame.getHeight() / 256 : points[i][1];
+                    for (int i = 0; i < actual.length; i++) {
+                        int[] point = points[i % points.length];
+                        int x = point[0], y = point[1], expected = point[2];
+                        if (cubemap) {
+                            int eyeWidth = frame.getWidth() / cubeEyes;
+                            boolean right = i >= points.length;
+                            if (right && x == 192) expected = sought ? Color.WHITE : Color.CYAN;
+                            x = right ? eyeWidth + (383 - x) * eyeWidth / 384 : x * eyeWidth / 384;
+                            y = y * frame.getHeight() / 256;
+                        }
                         actual[i] = pixel(plane, x, y);
-                        int expected = points[i][2];
                         if (Math.abs(Color.red(actual[i]) - Color.red(expected)) > 25 ||
                             Math.abs(Color.green(actual[i]) - Color.green(expected)) > 25 ||
                             Math.abs(Color.blue(actual[i]) - Color.blue(expected)) > 25) matches = false;

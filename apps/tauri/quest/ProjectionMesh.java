@@ -12,9 +12,10 @@ final class ProjectionMesh {
         if (width <= 0 || height <= 0 || width % columns != 0 || height % rows != 0 || packing < 0 || packing > 4)
             throw new IllegalArgumentException("Invalid packed panorama dimensions");
         if (projection != CUBEMAP_1X6) return new int[]{width, height};
-        if (height % (6 * rows) != 0) throw new IllegalArgumentException("Each eye needs six complete cubemap faces");
+        int eyeHeight = height / rows;
+        if (eyeHeight < 6) throw new IllegalArgumentException("Each cubemap face needs at least one pixel row");
         // The decoder keeps the vertical atlas. Each projected eye spans four face widths and two face heights.
-        return new int[]{Math.multiplyExact(width, 4), height / 3};
+        return new int[]{Math.multiplyExact(width, 4), rows * (int)((eyeHeight + 1L) / 3)};
     }
 
     ProjectionMesh(int projection, float degrees) {

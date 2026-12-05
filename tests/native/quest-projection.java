@@ -48,12 +48,13 @@ final class QuestProjectionTest {
         try { new ProjectionMesh(ProjectionMesh.FISHEYE, Float.NaN); throw new AssertionError("Accepted invalid lens angle"); }
         catch (IllegalArgumentException expected) { }
         for (int[] strip : new int[][]{{128, 768, 0, 512, 256}, {256, 768, 1, 1024, 256},
-                                       {128, 768, 2, 512, 256}, {128, 1536, 3, 512, 512}, {128, 768, 4, 512, 256}}) {
+                                       {128, 768, 2, 512, 256}, {128, 1536, 3, 512, 512}, {128, 768, 4, 512, 256},
+                                       {256, 766, 1, 1024, 255}, {128, 1526, 3, 512, 508}}) {
             int[] output = ProjectionMesh.outputSize(strip[0], strip[1], strip[2], ProjectionMesh.CUBEMAP_1X6);
             near(output[0], strip[3]);
             near(output[1], strip[4]);
         }
-        try { ProjectionMesh.outputSize(128, 762, 3, ProjectionMesh.CUBEMAP_1X6); throw new AssertionError("Accepted a split face"); }
+        try { ProjectionMesh.outputSize(128, 10, 3, ProjectionMesh.CUBEMAP_1X6); throw new AssertionError("Accepted an empty face"); }
         catch (IllegalArgumentException expected) { }
         System.out.println("Verified circular lens meshes, cubemap viewing directions and vertical atlas output sizes");
     }
