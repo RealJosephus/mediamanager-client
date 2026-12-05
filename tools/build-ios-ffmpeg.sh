@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+work=$(cd "$1" && pwd)
+sdk=$2
+case "$sdk" in
+  iphoneos) triple=arm64-apple-ios15.0 ;;
+  iphonesimulator) triple=arm64-apple-ios15.0-simulator ;;
+  *) echo "Unsupported iOS SDK: $sdk" >&2; exit 2 ;;
+esac
+prefix="$work/install/$sdk"
+sdkroot=$(xcrun --sdk "$sdk" --show-sdk-path)
+cc=$(xcrun --sdk "$sdk" --find clang)
+cxx=$(xcrun --sdk "$sdk" --find clang++)
+deps=()
+if [[ ${3:-} == --with-player-libraries ]]; then
+  export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" PKG_CONFIG_PATH=
+  deps=(--pkg-config=pkg-config --pkg-config-flags=--static --enable-libass --enable-libdav1d --enable-libplacebo --enable-librubberband)
+fi
+mkdir -p "$prefix/share/licenses/ffmpeg" "$work/build-$sdk"
+cd "$work/build-$sdk"
+"$work/ffmpeg/configure" --prefix="$prefix" --target-os=darwin --arch=aarch64 --enable-cross-compile --sysroot="$sdkroot" \
+  --cc="$cc" --cxx="$cxx" --as="$cc -target $triple" --ld="$cc" --ar="$(xcrun --find ar)" --ranlib="$(xcrun --find ranlib)" \
+  --extra-cflags="-target $triple" --extra-cxxflags="-target $triple" --extra-objcflags="-target $triple" \
+  --extra-ldflags="-target $triple" \
+  --enable-static --disable-shared --enable-pic --enable-gpl --enable-version3 --disable-autodetect \
+  --enable-videotoolbox --enable-audiotoolbox --enable-zlib --disable-debug --disable-doc --disable-programs \
+  ${deps[@]+"${deps[@]}"}
+make -j"$(sysctl -n hw.logicalcpu)"
+make install
+for codec in H264 HEVC TRUEHD DCA FLAC ALAC; do grep -Fx "#define CONFIG_${codec}_DECODER 1" config_components.h; done
+for codec in H264 HEVC; do grep -Fx "#define CONFIG_${codec}_VIDEOTOOLBOX_HWACCEL 1" config_components.h; done
+cp "$work"/ffmpeg/COPYING* "$work/ffmpeg/LICENSE.md" "$prefix/share/licenses/ffmpeg/"
+git -C "$work/ffmpeg" rev-parse HEAD > "$prefix/share/ffmpeg-revision"
+xcrun lipo "$prefix/lib/libavcodec.a" -verify_arch arm64
+shasum -a 256 "$prefix/lib/libavcodec.a"

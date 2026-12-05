@@ -63,6 +63,6 @@ int main(int argc, char **argv) {
     check(mpv_set_property_string(player, "pause", "no"), "play");
     wait_for(player, MPV_EVENT_END_FILE);
     mpv_terminate_destroy(player);
-    printf("Paused seek at %.3f s, resumed, reached EOF and destroyed the Android core\n", position);
+    printf("Paused seek at %.3f s, resumed, reached EOF and destroyed the player\n", position);
     return 0;
 }

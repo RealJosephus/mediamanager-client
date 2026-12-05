@@ -1,4 +1,4 @@
 [workspace]
-members = ["playback", "desktop", "android", "mobile"]
+members = ["playback", "desktop", "android", "ios", "mobile"]
 default-members = ["playback"]
 resolver = "2"

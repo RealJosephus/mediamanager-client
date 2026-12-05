@@ -1,0 +1,146 @@
+import AVFoundation
+import AVKit
+import Metal
+import SwiftUI
+import WebKit
+
+@main
+struct SurfaceHost: App {
+    var body: some Scene { WindowGroup { FixtureView().ignoresSafeArea() } }
+}
+
+private struct FixtureView: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> SurfaceFixture { SurfaceFixture() }
+    func updateUIViewController(_ controller: SurfaceFixture, context: Context) {}
+}
+
+private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AVPictureInPictureSampleBufferPlaybackDelegate {
+    private let web = WKWebView()
+    private var video: PlaybackVideoSurface?
+    private var pictureInPicture: AVPictureInPictureController?
+    private var clock: CMTimebase?
+#if MM_LIBMPV
+    private var player: OpaquePointer?
+    deinit { if let player { mm_ios_player_destroy(player) } }
+#endif
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        web.isOpaque = false
+        web.backgroundColor = .clear
+        web.scrollView.backgroundColor = .clear
+        web.frame = view.bounds
+        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(web)
+        video = PlaybackVideoSurface(below: web)
+        web.configuration.userContentController.add(self, name: "surface")
+        var buttons = "<button>Metal</button> <button>Sample</button> <button>Close</button>"
+#if MM_LIBMPV
+        buttons += " <button>Seek video</button>"
+#endif
+        web.loadHTMLString("""
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <style>body{color:white;background:transparent}section{position:fixed;left:8%;bottom:14%}button{font-size:18px}</style>
+            <section><p role="status">Ready</p>\(buttons)</section>
+            <script>for(const b of document.querySelectorAll('button'))b.onclick=()=>webkit.messageHandlers.surface.postMessage(b.textContent);
+            webkit.messageHandlers.surface.postMessage('Ready')</script>
+            """, baseURL: nil)
+    }
+
+    private func status(_ text: String) {
+        print("Video surface: " + text)
+        web.callAsyncJavaScript("document.querySelector('p').textContent = text", arguments: ["text": text],
+                                in: nil, in: .page, completionHandler: nil)
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let surface = video else { status("Missing surface"); return }
+        switch message.body as? String {
+        case "Ready":
+            let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            do { try Data("Ready".utf8).write(to: documents.appendingPathComponent("surface-ready")) }
+            catch { status(error.localizedDescription) }
+        case "Metal":
+            surface.resumeMetal()
+            view.layoutIfNeeded()
+#if MM_LIBMPV
+            if player == nil {
+                guard let url = Bundle.main.url(forResource: "movie", withExtension: "mkv"),
+                      let handle = mm_ios_player_create(Unmanaged.passUnretained(surface.metalLayer).toOpaque(), true)
+                    else { status("Cannot attach libmpv"); return }
+                player = handle
+                guard mm_ios_player_open(handle, url.path, 0, true) else { status("Cannot open the native video"); return }
+            }
+#else
+            guard let drawable = surface.metalLayer.nextDrawable(), let queue = surface.metalLayer.device?.makeCommandQueue(),
+                  let command = queue.makeCommandBuffer() else { status("Missing Metal drawable"); return }
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = drawable.texture
+            pass.colorAttachments[0].loadAction = .clear
+            pass.colorAttachments[0].storeAction = .store
+            pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 1, 0, 1)
+            guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { status("Missing Metal encoder"); return }
+            encoder.endEncoding()
+            command.present(drawable)
+            command.commit()
+#endif
+            let size = surface.metalLayer.drawableSize
+            status("Metal \(Int(size.width))x\(Int(size.height))")
+        case "Sample":
+            presentDecodedFrame(surface)
+#if MM_LIBMPV
+        case "Seek video":
+            guard let player, mm_ios_player_seek(player, 2) else { status("Cannot seek the native video"); return }
+            status("Paused seek")
+#endif
+        case "Close":
+            pictureInPicture?.contentSource = nil
+            pictureInPicture = nil
+#if MM_LIBMPV
+            if let player { mm_ios_player_destroy(player); self.player = nil }
+#endif
+            surface.detach()
+            video = nil
+            clock = nil
+            let detached = surface.superview == nil && surface.sampleLayer.superlayer == nil && surface.sampleLayer.controlTimebase == nil
+            status(detached ? "Detached" : "Retained surface")
+            userContentController.removeScriptMessageHandler(forName: "surface")
+        default: break
+        }
+    }
+
+    private func presentDecodedFrame(_ surface: PlaybackVideoSurface) {
+        guard let url = Bundle.main.url(forResource: "frame", withExtension: "mp4") else { status("Missing fixture"); return }
+        guard let sample = MMDecodeFixtureFrame(url.path), let image = CMSampleBufferGetImageBuffer(sample),
+              CVPixelBufferGetWidth(image) == 128, CVPixelBufferGetHeight(image) == 72 else { status("Missing VideoToolbox image"); return }
+        var playbackClock: CMTimebase?
+        guard CMTimebaseCreateWithSourceClock(allocator: kCFAllocatorDefault, sourceClock: CMClockGetHostTimeClock(),
+                                               timebaseOut: &playbackClock) == noErr, let playbackClock else { status("Missing clock"); return }
+        let timestamp = CMSampleBufferGetPresentationTimeStamp(sample)
+        CMTimebaseSetTime(playbackClock, time: timestamp)
+        guard surface.present(sample, on: playbackClock) else { status("Renderer rejected the decoded frame"); return }
+        clock = playbackClock
+        let source = surface.pictureInPictureSource(delegate: self)
+        guard source.sampleBufferDisplayLayer === surface.sampleLayer, source.sampleBufferPlaybackDelegate === self else {
+            status("Invalid Picture in Picture source"); return
+        }
+        let supported = AVPictureInPictureController.isPictureInPictureSupported()
+        if supported { pictureInPicture = AVPictureInPictureController(contentSource: source) }
+        status("Sample \(timestamp.seconds)s, PiP support \(supported)")
+    }
+
+    func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {
+        if let clock { CMTimebaseSetRate(clock, rate: playing ? 1 : 0) }
+    }
+    func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool {
+        guard let clock else { return true }
+        return CMTimebaseGetRate(clock) == 0
+    }
+    func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {
+        CMTimeRange(start: .zero, duration: CMTime(value: 1, timescale: 1))
+    }
+    func pictureInPictureController(_ controller: AVPictureInPictureController, didTransitionToRenderSize size: CMVideoDimensions) {}
+    func pictureInPictureController(_ controller: AVPictureInPictureController, skipByInterval interval: CMTime,
+                                    completion completionHandler: @escaping () -> Void) { completionHandler() }
+}

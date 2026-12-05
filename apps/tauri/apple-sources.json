@@ -1,0 +1,12 @@
+{
+  "moltenvk": {
+    "repository": "KhronosGroup/MoltenVK",
+    "commit": "db66022459ffb663aa2b50f6b018bc2e124f5edf",
+    "archive": "https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.2/MoltenVK-all.tar",
+    "sha256": "562a15a29bc358446a56a4091c5f7e08f604184187c1d34f712148b61ef17276"
+  },
+  "shaderc": { "repository": "google/shaderc", "commit": "c4b0af6c3664cd8b33ffddf452514e02a173b4d6" },
+  "shaderc/third_party/glslang": { "repository": "KhronosGroup/glslang", "commit": "7a47e2531cb334982b2a2dd8513dca0a3de4373d" },
+  "shaderc/third_party/spirv-headers": { "repository": "KhronosGroup/SPIRV-Headers", "commit": "b824a462d4256d720bebb40e78b9eb8f78bbb305" },
+  "shaderc/third_party/spirv-tools": { "repository": "KhronosGroup/SPIRV-Tools", "commit": "262bdab48146c937467f826699a40da0fdfc0f1a" }
+}

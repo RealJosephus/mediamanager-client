@@ -4,4 +4,5 @@ node_modules/
 /apps/tauri/target/
 /apps/tauri/mobile/gen/
 /tests/mobile/ios/*.xcodeproj/
+/tests/native/ios/*.xcodeproj/
 /apps/web/dist/

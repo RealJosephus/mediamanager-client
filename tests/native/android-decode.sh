@@ -50,7 +50,7 @@ assert psnr > 40
 PY
 
 ndk_bin="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
-"$ndk_bin/x86_64-linux-android23-clang" -Wall -Wextra -Werror "$script_dir/android-mpv.c" \
+"$ndk_bin/x86_64-linux-android23-clang" -Wall -Wextra -Werror "$script_dir/mpv-playback.c" \
   -I"$prefix/include" -L"$prefix/lib" -Wl,-rpath-link,"$prefix/lib" -lmpv -o android-mpv
 adb push android-mpv "$remote/android-mpv"
 adb shell chmod 755 "$remote/android-mpv"

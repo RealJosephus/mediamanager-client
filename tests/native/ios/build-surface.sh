@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+prefix=$(cd "$1" && pwd)
+work="$PWD/.test-input/ios-native"
+mkdir -p "$work/licenses" .test-output
+cp -R "$prefix/share/licenses/." "$work/licenses/"
+ffmpeg -loglevel error -y -f lavfi -i color=magenta:size=128x72:rate=4 -t 1 -an -c:v libx264 -threads 1 \
+  -pix_fmt yuv420p -g 1 -flags:v +bitexact -fflags +bitexact -map_metadata -1 "$work/frame.mp4"
+ffmpeg -loglevel error -y -f lavfi -i 'color=lime:s=128x72:r=8:d=1' -f lavfi -i 'color=blue:s=128x72:r=8:d=2' \
+  -filter_complex 'concat=n=2:v=1:a=0' -threads 1 -c:v ffv1 -fflags +bitexact -map_metadata -1 "$work/movie.mkv"
+shasum -a 256 "$work/frame.mp4" "$work/movie.mkv"
+export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" PKG_CONFIG_PATH=
+packages=(libavformat libavcodec libavutil)
+settings=()
+extra=
+if [[ -f "$prefix/lib/libmediamanager_ios.a" ]]; then
+  packages=(mpv "${packages[@]}")
+  extra="-L$prefix/lib -lmediamanager_ios -lobjc"
+  settings=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) MM_LIBMPV' 'GCC_PREPROCESSOR_DEFINITIONS=$(inherited) MM_LIBMPV=1')
+fi
+printf 'HEADER_SEARCH_PATHS = $(inherited) "%s/include"\nOTHER_LDFLAGS = $(inherited) %s %s\n' \
+  "$prefix" "$extra" "$(pkg-config --static --libs "${packages[@]}")" > "$work/FFmpeg.xcconfig"
+xcodegen generate --spec tests/native/ios/project.yml
+runtime=$(xcrun simctl list runtimes -j | jq -er '
+  [.runtimes[] | select(.isAvailable and (.identifier | contains(".iOS-")))] |
+  sort_by(.version | split(".") | map(tonumber)) | last.identifier')
+type=$(xcrun simctl list devices available -j | jq -er --arg runtime "$runtime" '
+  [.devices[$runtime][] | select(.isAvailable and (.name | startswith("iPhone")))] | first.deviceTypeIdentifier')
+simulator=$(xcrun simctl create "MediaManager Native" "$type" "$runtime")
+echo "$simulator" > "$work/simulator-id"
+if [[ -n ${GITHUB_ENV:-} ]]; then echo "MM_SIMULATOR=$simulator" >> "$GITHUB_ENV"; fi
+xcrun simctl bootstatus "$simulator" -b
+open -a "$(xcode-select -p)/Applications/Simulator.app" --args -CurrentDeviceUDID "$simulator"
+xcodebuild build-for-testing -project tests/native/ios/VideoSurface.xcodeproj -scheme SurfaceTests \
+  -destination "id=$simulator" -derivedDataPath "$work/xcode" ${settings[@]+"${settings[@]}"}
+xcrun simctl install "$simulator" "$work/xcode/Build/Products/Debug-iphonesimulator/SurfaceHost.app"
+xcrun simctl launch --stdout="$PWD/.test-output/ios-host.stdout" --stderr="$PWD/.test-output/ios-host.stderr" \
+  "$simulator" dev.mediamanager.tests.SurfaceHost
+container=$(xcrun simctl get_app_container "$simulator" dev.mediamanager.tests.SurfaceHost data)
+for ((attempt=0; attempt<60; attempt++)); do
+  if [[ -f "$container/Documents/surface-ready" ]]; then echo "WKWebView received the fixture controls on $runtime"; exit 0; fi
+  sleep 1
+done
+echo "The native host did not finish loading its WKWebView controls" >&2
+exit 1

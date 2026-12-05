@@ -1907,6 +1907,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mediamanager-ios"
+version = "0.1.0-dev.0"
+dependencies = [
+ "mediamanager-native-playback",
+]
+
+[[package]]
 name = "mediamanager-mobile"
 version = "0.1.0-dev.0"
 dependencies = [

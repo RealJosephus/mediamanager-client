@@ -1,0 +1,12 @@
+[package]
+name = "mediamanager-ios"
+version = "0.1.0-dev.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[target.'cfg(target_os = "ios")'.dependencies]
+mediamanager-native-playback = { path = "../playback" }

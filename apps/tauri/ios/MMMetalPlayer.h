@@ -1,0 +1,9 @@
+#pragma once
+
+#include <stdbool.h>
+
+typedef struct MMIosPlayer MMIosPlayer;
+MMIosPlayer * _Nullable mm_ios_player_create(void * _Nonnull metalLayer, bool allowSoftware);
+bool mm_ios_player_open(MMIosPlayer * _Nonnull player, const char * _Nonnull path, double seconds, bool paused);
+bool mm_ios_player_seek(MMIosPlayer * _Nonnull player, double seconds);
+void mm_ios_player_destroy(MMIosPlayer * _Nonnull player);

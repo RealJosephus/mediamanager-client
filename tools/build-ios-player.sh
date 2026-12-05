@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+work=$(cd "$1" && pwd)
+sdk=$2
+tools_dir=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$tools_dir")
+case "$sdk" in
+  iphoneos) triple=arm64-apple-ios15.0; rust_target=aarch64-apple-ios; slice=ios-arm64 ;;
+  iphonesimulator) triple=arm64-apple-ios15.0-simulator; rust_target=aarch64-apple-ios-sim; slice=ios-arm64_x86_64-simulator ;;
+  *) echo "Unsupported iOS SDK: $sdk" >&2; exit 2 ;;
+esac
+prefix="$work/install/$sdk"
+build="$work/build-$sdk-player"
+sdkroot=$(xcrun --sdk "$sdk" --show-sdk-path)
+jobs=$(sysctl -n hw.logicalcpu)
+mkdir -p "$build" "$prefix"/{include,lib/pkgconfig,share/licenses}
+export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" PKG_CONFIG_PATH=
+
+apple="$root/apps/tauri/apple-sources.json"
+manifest="$prefix/share/ios-sources.json"
+jq -s 'add' "$root/apps/tauri/native-sources.json" "$root/apps/tauri/codec-dependencies.json" "$apple" > "$manifest"
+jq 'del(.moltenvk)' "$manifest" > "$build/git-sources.json"
+bash "$tools_dir/fetch-codec-sources.sh" "$work" "$build/git-sources.json" "$prefix/share/licenses"
+
+archive="$work/MoltenVK-all.tar"
+if [[ ! -f "$archive" ]]; then
+  curl --fail --location --retry 3 "$(jq -r '.moltenvk.archive' "$apple")" -o "$archive"
+fi
+echo "$(jq -r '.moltenvk.sha256' "$apple")  $archive" | shasum -a 256 -c -
+library="MoltenVK/MoltenVK/static/MoltenVK.xcframework/$slice/libMoltenVK.a"
+tar -xf "$archive" -C "$build" "$library" MoltenVK/MoltenVK/include MoltenVK/LICENSE
+if [[ "$sdk" == iphonesimulator ]]; then
+  xcrun lipo "$build/$library" -thin arm64 -output "$prefix/lib/libMoltenVK.a"
+else
+  cp "$build/$library" "$prefix/lib/"
+fi
+cp -R "$build/MoltenVK/MoltenVK/include/." "$prefix/include/"
+mkdir -p "$prefix/share/licenses/moltenvk"
+cp "$build/MoltenVK/LICENSE" "$prefix/share/licenses/moltenvk/"
+header_version=$(awk '/^#define VK_HEADER_VERSION [0-9]+$/ { print $3 }' "$prefix/include/vulkan/vulkan_core.h")
+test -n "$header_version"
+cat > "$prefix/lib/pkgconfig/vulkan.pc" <<EOF
+Name: Vulkan
+Description: Vulkan through MoltenVK for $sdk
+Version: 1.4.$header_version
+Cflags: -I$prefix/include
+Libs: -L$prefix/lib -lMoltenVK
+Libs.private: -lc++ -framework Metal -framework Foundation -framework QuartzCore -framework CoreGraphics -framework IOSurface -framework UIKit
+EOF
+
+cmake -S "$work/shaderc" -B "$build/shaderc" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT="$sdkroot" \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
+  -DSHADERC_SKIP_TESTS=ON -DSHADERC_SKIP_EXECUTABLES=ON -DSHADERC_SKIP_EXAMPLES=ON -DSPIRV_SKIP_EXECUTABLES=ON
+cmake --build "$build/shaderc" --target shaderc_combined --parallel "$jobs"
+cp "$build/shaderc/libshaderc/libshaderc_combined.a" "$prefix/lib/"
+cp -R "$work/shaderc/libshaderc/include/shaderc" "$prefix/include/"
+cat > "$prefix/lib/pkgconfig/shaderc.pc" <<EOF
+Name: shaderc
+Description: Statically linked GLSL to SPIR-V compiler
+Version: 2025.5
+Cflags: -I$prefix/include
+Libs: -L$prefix/lib -lshaderc_combined
+Libs.private: -lc++
+EOF
+
+cross="$build/apple.ini"
+cat > "$cross" <<EOF
+[constants]
+target = ['-target', '$triple', '-isysroot', '$sdkroot']
+compile = target + ['-I$prefix/include']
+link = target + ['-L$prefix/lib']
+[binaries]
+c = '$(xcrun --find clang)'
+cpp = '$(xcrun --find clang++)'
+objc = '$(xcrun --find clang)'
+objcpp = '$(xcrun --find clang++)'
+ar = '$(xcrun --find ar)'
+strip = '$(xcrun --find strip)'
+pkg-config = 'pkg-config'
+[properties]
+needs_exe_wrapper = true
+pkg_config_libdir = '$PKG_CONFIG_LIBDIR'
+[built-in options]
+c_args = compile
+cpp_args = compile
+objc_args = compile
+objcpp_args = compile
+c_link_args = link
+cpp_link_args = link
+objc_link_args = link
+objcpp_link_args = link
+prefer_static = true
+[host_machine]
+system = 'darwin'
+subsystem = 'ios'
+cpu_family = 'aarch64'
+cpu = 'arm64'
+endian = 'little'
+EOF
+rustup target add "$rust_target"
+SDKROOT="$sdkroot" cargo cinstall --release --locked --target "$rust_target" --library-type staticlib \
+  --manifest-path "$work/libdovi/dolby_vision/Cargo.toml" --features capi --prefix "$prefix" --libdir "$prefix/lib"
+build_meson() {
+  local name=$1
+  shift
+  meson setup "$build/$name" "$work/$name" --cross-file "$cross" --prefix "$prefix" --libdir lib \
+    --buildtype release --default-library static --wrap-mode nodownload "$@"
+  meson compile -C "$build/$name" -j "$jobs"
+  meson install -C "$build/$name"
+}
+build_meson freetype -Dharfbuzz=disabled -Dauto_features=disabled -Dzlib=internal
+build_meson fribidi -Ddocs=false -Dbin=false -Dtests=false
+build_meson harfbuzz -Dauto_features=disabled -Dfreetype=enabled -Dtests=disabled -Dutilities=disabled
+build_meson libass -Dauto_features=disabled -Dcoretext=enabled -Dasm=enabled
+build_meson dav1d -Denable_tools=false -Denable_tests=false
+build_meson rubberband -Dauto_features=disabled -Dfft=builtin -Dresampler=builtin
+git -C "$work/libplacebo" apply "$tools_dir/patches/libplacebo-moltenvk-image-copy.patch"
+build_meson libplacebo -Ddemos=false -Dauto_features=disabled -Dvulkan=enabled -Dvk-proc-addr=enabled \
+  -Dshaderc=enabled -Ddovi=enabled -Dlibdovi=enabled
+bash "$tools_dir/build-ios-ffmpeg.sh" "$work" "$sdk" --with-player-libraries
+bash "$tools_dir/patch-mpv-moltenvk.sh" "$work"
+build_meson mpv -Dauto_features=disabled -Dgpl=true -Dlibmpv=true -Dcplayer=false \
+  -Dvulkan=enabled -Dmoltenvk=enabled -Dvideotoolbox-pl=enabled -Daudiounit=enabled -Drubberband=enabled
+for feature in VULKAN MOLTENVK VIDEOTOOLBOX_PL AUDIOUNIT RUBBERBAND; do
+  grep -Fx "#define HAVE_$feature 1" "$build/mpv/config.h"
+done
+pkg-config --modversion mpv libplacebo libass fribidi freetype2 harfbuzz dovi dav1d rubberband libavcodec
+xcrun lipo "$prefix/lib/libmpv.a" -verify_arch arm64
+shasum -a 256 "$prefix/lib/libmpv.a"

@@ -1,0 +1,49 @@
+name: VideoSurface
+options:
+  bundleIdPrefix: dev.mediamanager.tests
+  deploymentTarget:
+    iOS: '15.0'
+settings:
+  GENERATE_INFOPLIST_FILE: YES
+  SWIFT_VERSION: '5.0'
+  TARGETED_DEVICE_FAMILY: '1,2'
+targets:
+  SurfaceHost:
+    type: application
+    platform: iOS
+    sources:
+      - SurfaceHost.swift
+      - DecodedFrame.c
+      - ../../../apps/tauri/mobile/ios/PlaybackVideoSurface.swift
+      - ../../../apps/tauri/mobile/ios/VideoToolboxSample.c
+      - path: ../../../.test-input/ios-native/frame.mp4
+        buildPhase: resources
+      - path: ../../../.test-input/ios-native/movie.mkv
+        buildPhase: resources
+      - path: ../../../LICENSE
+        buildPhase: resources
+      - path: ../../../.test-input/ios-native/licenses
+        type: folder
+        buildPhase: resources
+    configFiles:
+      Debug: ../../../.test-input/ios-native/FFmpeg.xcconfig
+      Release: ../../../.test-input/ios-native/FFmpeg.xcconfig
+    settings:
+      SWIFT_OBJC_BRIDGING_HEADER: "$(SRCROOT)/DecodedFrame.h"
+      INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+  SurfaceTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [SurfaceTests.swift]
+    dependencies:
+      - target: SurfaceHost
+    settings:
+      TEST_TARGET_NAME: SurfaceHost
+schemes:
+  SurfaceTests:
+    build:
+      targets:
+        SurfaceHost: all
+        SurfaceTests: [test]
+    test:
+      targets: [SurfaceTests]

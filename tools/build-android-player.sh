@@ -31,25 +31,8 @@ endian = 'little'
 EOF
 
 # Fetch exact source revisions. libplacebo's GL generator and headers are pinned submodules.
-jq -s 'add' "$root/apps/tauri/native-sources.json" "$root/apps/tauri/android-sources.json" > "$prefix/share/android-sources.json"
-while read -r name repository revision; do
-  source_dir="$work/$name"
-  if [[ ! -d "$source_dir/.git" ]]; then
-    git init -q "$source_dir"
-    git -C "$source_dir" remote add origin "https://github.com/$repository.git"
-  fi
-  if [[ $(git -C "$source_dir" rev-parse --verify HEAD 2>/dev/null || true) != "$revision" ]]; then
-    git -C "$source_dir" fetch -q --depth 1 origin "$revision"
-    git -C "$source_dir" checkout -q --detach FETCH_HEAD
-  fi
-  [[ $(git -C "$source_dir" rev-parse HEAD) == "$revision" ]]
-  if [[ -f "$source_dir/.gitmodules" && ( "$name" == libplacebo || "$name" == freetype ) ]]; then
-    git -C "$source_dir" submodule update --init --recursive --depth 1
-  fi
-  mkdir -p "$prefix/share/licenses/$name"
-  find "$source_dir" -maxdepth 1 -type f \( -iname 'copying*' -o -iname 'license*' -o -iname 'copyright*' \) \
-    -exec cp {} "$prefix/share/licenses/$name/" \;
-done < <(jq -r 'to_entries[] | [.key,.value.repository,.value.commit] | @tsv' "$prefix/share/android-sources.json")
+jq -s 'add' "$root/apps/tauri/native-sources.json" "$root/apps/tauri/codec-dependencies.json" > "$prefix/share/android-sources.json"
+bash "$tools_dir/fetch-codec-sources.sh" "$work" "$prefix/share/android-sources.json" "$prefix/share/licenses"
 
 # Use Android's shared C++ runtime for all of the C++ libraries in the process.
 sys_triple=$triple
