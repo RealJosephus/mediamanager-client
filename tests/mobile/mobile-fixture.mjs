@@ -42,7 +42,7 @@ export async function serveMobileFixture(engine, port = 0, tls) {
         start_url: '/scenario?device=' + family, id: '/scenario?device=' + family, scope: '/' }));
     } else if (icons.has(path)) res.writeHead(200, { 'Content-Type': 'image/png' }).end(icons.get(path));
     else if (path === '/sw.js') res.writeHead(200, { 'Content-Type': 'text/javascript' })
-      .end("const files=['app-icon-192.png','app-icon-512.png'],revision='mobile',enginePath='engine/';\n" + worker);
+      .end("const files=['app-icon-192.png','app-icon-512.png'],lazyFiles=[],revision='mobile',enginePath='engine/';\n" + worker);
     else if (modules.has(path)) res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(modules.get(path));
     else if (path === '/movie.mp4') {
       const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');

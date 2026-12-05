@@ -2,6 +2,7 @@ const scope = self.registration.scope;
 const prefix = 'mediamanager-shell:' + scope + ':';
 const cacheName = prefix + revision;
 const urls = new Set(files.map(path => new URL(path, scope).href));
+const lazy = new Set(lazyFiles.map(path => new URL(path, scope).href));
 const home = new URL('index.html', scope).href;
 const runtime = new URL(enginePath, scope).href;
 const runtimePrefix = 'mediamanager-engine:' + scope + ':';
@@ -20,6 +21,17 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET' || event.request.headers.has('Range')) return;
   const url = new URL(event.request.url);
+  if (lazy.has(url.href)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(cacheName);
+      const saved = await cache.match(event.request);
+      if (saved) return saved;
+      const response = await fetch(event.request);
+      if (response.status === 200 && !response.redirected) event.waitUntil(cache.put(event.request, response.clone()).catch(() => {}));
+      return response;
+    })());
+    return;
+  }
   if (url.href.startsWith(runtime) && /^(avplayer\/[\w.-]+\.js|(decode|resample|scale|stretchpitch)\/[\w.-]+\.wasm)$/.test(url.href.slice(runtime.length))) {
     event.respondWith((async () => {
       const cache = await caches.open(runtimeCache);

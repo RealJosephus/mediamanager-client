@@ -6,6 +6,7 @@ import type { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-medi
 import type { AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
 import { openHybridPlayback } from '@mediamanager/libmedia-custom/hybrid-playback';
 import type { PlaybackStatistics } from './playback-statistics';
+import { withStyledCaptions } from './styled-captions';
 
 type Probe = Awaited<ReturnType<typeof inspectLocalMedia>>;
 type HybridFactory = Parameters<typeof openHybridPlayback<File>>[0]['createPlayer'];
@@ -127,6 +128,14 @@ function engineCaptions(player: EnginePlayer): FilePlayback['captions'] {
 
 export async function playFile(surface: HTMLDivElement, stage: HTMLElement, file: File, probe: Probe, signal: AbortSignal,
   onError: (message: string) => void, companion?: AssociatedAudioFile<File>, captions: readonly LocalCaption[] = []): Promise<FilePlayback> {
+  const styled = captions.filter(c => /\.(?:ass|ssa)$/i.test(c.input.name));
+  const plain = captions.filter(c => !styled.includes(c));
+  const session = await openFile(surface, stage, file, probe, signal, onError, companion, plain);
+  return withStyledCaptions(session, surface, styled, signal);
+}
+
+async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File, probe: Probe, signal: AbortSignal,
+  onError: (message: string) => void, companion: AssociatedAudioFile<File> | undefined, captions: readonly LocalCaption[]): Promise<FilePlayback> {
   const textTracks = captions.map(c => ({ url: c.input.slice(0, c.input.size, 'text/vtt'), label: c.label, language: c.language }));
   async function playHybrid(Engine: EngineConstructor, audio: AssociatedAudioFile<File>,
     prepared?: { host: HTMLDivElement; player: EnginePlayer; audioIndex: number }): Promise<FilePlayback> {

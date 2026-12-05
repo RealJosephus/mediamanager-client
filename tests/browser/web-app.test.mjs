@@ -6,7 +6,88 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { PNG } from 'pngjs';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
+
+test('renders optional ASS on native, hybrid and software video with signed delays and offline reuse', { timeout: 100000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'mediamanager-ass-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const context = await browser.newContext(), page = await context.newPage();
+  const errors = [], fetched = new Set();
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('response', r => fetched.add(new URL(r.url()).pathname));
+  const script = [
+    '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 320', 'PlayResY: 180', '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    'Style: Text,Liberation Sans,30,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1',
+    '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    'Dialogue: 0,0:00:00.00,0:00:15.00,Text,,0,0,0,,Playback', '',
+  ].join('\n');
+  for (const route of ['direct', 'hybrid', 'software']) {
+    const folder = join(root, route);
+    await mkdir(folder);
+    const movie = join(folder, route === 'software' ? 'Film.mkv' : 'Film.mp4');
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=black:s=320x180:r=12:d=20',
+      '-an', '-c:v', route === 'software' ? 'libvpx' : 'libx264', '-g', '12', '-threads', '1', '-fflags', '+bitexact', movie]);
+    if (route === 'hybrid') execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=d=20', '-c:a', 'flac', join(folder, 'Film.en.mka')]);
+    await writeFile(join(folder, 'Film.en.ass'), script);
+    await writeFile(join(folder, 'Film.fr.vtt'), 'WEBVTT\n\n00:00:00.000 --> 00:00:15.000\nOpening\n');
+    t.diagnostic(route + ' ' + createHash('sha256').update(await readFile(movie)).digest('hex'));
+  }
+  const url = 'http://127.0.0.1:' + server.address().port;
+  await page.goto(url);
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  const cached = () => page.evaluate(async () => {
+    const cache = await caches.open((await caches.keys()).find(key => key.startsWith('mediamanager-shell:')));
+    return (await cache.keys()).map(request => new URL(request.url).pathname);
+  });
+  assert.ok(!(await cached()).some(path => /jassub|\.wasm$/.test(path)));
+  async function pixels(visible) {
+    const box = await page.locator('.surface').boundingBox();
+    const clip = { x: box.x + box.width * 0.25, y: box.y + box.height * 0.4, width: box.width * 0.5, height: box.height * 0.2 };
+    const deadline = Date.now() + 7000;
+    let white = 0;
+    do {
+      const { data } = PNG.sync.read(await page.screenshot({ clip }));
+      white = 0;
+      for (let i = 0; i < data.length; i += 4) if (Math.min(data[i], data[i + 1], data[i + 2]) > 220) white++;
+      if (visible ? white > 80 : white === 0) return white;
+      await new Promise(resolve => setTimeout(resolve, 75));
+    } while (Date.now() < deadline);
+    assert.fail('Unexpected white pixel count ' + white + ' for subtitle visibility ' + visible);
+  }
+  for (const route of ['direct', 'offline', 'hybrid', 'software']) {
+    if (route === 'offline') { await context.setOffline(true); await page.reload(); }
+    await page.getByLabel('Media folder').setInputFiles(join(root, route === 'offline' ? 'direct' : route));
+    await page.getByRole('button', { name: 'Start playback' }).click();
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    const group = page.getByRole('group', { name: 'Subtitles' });
+    await group.getByRole('button', { name: 'Off', exact: true }).click();
+    await group.getByRole('button', { name: 'Film.en.ass' }).click();
+    await page.waitForFunction(() => document.querySelector('canvas.JASSUB'));
+    const white = await pixels(true);
+    const delay = group.getByRole('spinbutton', { name: 'Subtitle delay (ms)' });
+    await delay.fill('20000'); await pixels(false);
+    await delay.fill('-20000'); await pixels(false);
+    await delay.fill('0'); await pixels(true);
+    assert.equal(await page.locator('canvas.ass-surface').count(), route === 'software' ? 1 : 0);
+    await group.getByRole('button', { name: 'Film.fr.vtt' }).click();
+    await page.locator('canvas.JASSUB').waitFor({ state: 'detached' });
+    await group.getByRole('button', { name: 'Film.en.ass' }).click(); await pixels(true);
+    await page.getByRole('button', { name: 'Stop playback' }).click();
+    await page.locator('canvas.JASSUB').waitFor({ state: 'detached' });
+    if (route === 'offline') await context.setOffline(false);
+    t.diagnostic(JSON.stringify({ route, white }));
+  }
+  assert.ok((await cached()).some(path => /jassub.*\.wasm$/.test(path)));
+  assert.ok([...fetched].some(path => /\.woff2$/.test(path)));
+  assert.deepEqual(errors, []);
+});
 
 test('opens local media online and offline and loads the pinned engine only for an unsupported container', { timeout: 90000 }, async t => {
   const server = await createPlayerServer();

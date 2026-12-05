@@ -46,6 +46,7 @@ h1 { font-weight: 600; line-height: 1.08; letter-spacing: -.045em; overflow-wrap
 .stage { isolation: isolate; position: relative; aspect-ratio: 16 / 9; background: #000; color: #e5e5ea; }
 .surface, .engine-surface { position: absolute; inset: 0; width: 100%; height: 100%; }
 .surface { overflow: clip; }
+.ass-surface { position: absolute; inset: 0; margin: auto; pointer-events: none; }
 .engine-surface > svg { position: absolute; inset: 0; pointer-events: none; }
 .start, .controls button { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; }
 .start { position: absolute; inset: 0; margin: auto; width: 64px; height: 64px; background: #242426; }

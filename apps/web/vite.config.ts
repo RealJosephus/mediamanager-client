@@ -7,6 +7,8 @@ import { attachEngine, enginePath } from './engine-assets.mjs';
 const publicAssets = ['manifest.webmanifest', 'app-icon.svg', 'app-icon-180.png', 'app-icon-192.png', 'app-icon-512.png'];
 export default defineConfig({
   base: './',
+  worker: { format: 'es' },
+  build: { license: { fileName: 'THIRD-PARTY-NOTICES.md' } },
   define: { __MM_ENGINE_PATH__: JSON.stringify(enginePath) },
   server: { headers: { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' } },
   plugins: [tailwind(), { name: 'local-player-engine', configureServer: attachEngine, configurePreviewServer: attachEngine }, {
@@ -14,10 +16,21 @@ export default defineConfig({
     enforce: 'post',
     async generateBundle(_, bundle) {
       this.emitFile({ type: 'asset', fileName: 'LICENSE', source: await readFile(new URL('../../LICENSE', import.meta.url)) });
-      const shell = Object.values(bundle).filter(entry => entry.type !== 'chunk' || entry.name !== 'native-player');
-      const assets = [...new Set(['index.html', ...shell.map(entry => entry.fileName), ...publicAssets])].sort();
+      const shell = new Set(['index.html', ...publicAssets]);
+      function include(path: string) {
+        if (shell.has(path)) return;
+        shell.add(path);
+        const entry = bundle[path];
+        if (entry?.type !== 'chunk') return;
+        for (const asset of entry.viteMetadata?.importedCss ?? []) shell.add(asset);
+        for (const asset of entry.viteMetadata?.importedAssets ?? []) shell.add(asset);
+        for (const imported of entry.imports) include(imported);
+      }
+      for (const entry of Object.values(bundle)) if (entry.type === 'chunk' && entry.isEntry) include(entry.fileName);
+      const assets = [...shell].sort();
+      const lazy = Object.keys(bundle).filter(path => !shell.has(path)).sort();
       const hash = createHash('sha256');
-      for (const path of assets) {
+      for (const path of [...assets, ...lazy]) {
         const entry = bundle[path];
         hash.update(path);
         if (entry) hash.update(entry.type === 'chunk' ? entry.code : entry.source);
@@ -27,7 +40,7 @@ export default defineConfig({
       hash.update(worker).update(enginePath);
       this.emitFile({ type: 'asset', fileName: 'sw.js', source:
         'const revision=' + JSON.stringify(hash.digest('hex')) + ', files=' + JSON.stringify(assets) +
-        ', enginePath=' + JSON.stringify(enginePath) + ';\n' + worker });
+        ', lazyFiles=' + JSON.stringify(lazy) + ', enginePath=' + JSON.stringify(enginePath) + ';\n' + worker });
     },
   }],
 });
