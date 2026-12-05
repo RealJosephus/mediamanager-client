@@ -12,7 +12,19 @@ const apple = process.env.MANAGED_BROWSER === 'webkit';
 test(apple ? 'WebKit plays a managed source with an independently playable HLS alternative'
   : 'native SourceBuffer appends follow injected managed demand and preserve the HLS alternative', { timeout: 60000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'mediamanager-managed-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  let browser, server;
+  t.after(async () => {
+    try { await browser?.close(); }
+    finally {
+      try {
+        if (server?.listening) {
+          const closed = new Promise(resolve => server.close(resolve));
+          server.closeAllConnections();
+          await closed;
+        }
+      } finally { await rm(dir, { recursive: true, force: true }); }
+    }
+  });
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=24', '-t', '12',
     '-c:v', 'libx264', '-preset', 'ultrafast', '-an', '-threads', '1', '-g', '24', '-bf', '0',
     '-flags:v', '+bitexact', '-fflags', '+bitexact', '-movflags', '+faststart', 'movie.mp4'], { cwd: dir });
@@ -20,7 +32,7 @@ test(apple ? 'WebKit plays a managed source with an independently playable HLS a
     '-hls_list_size', '0', '-hls_segment_type', 'fmp4', '-hls_segment_filename', 'part%d.m4s', 'receiver.m3u8'], { cwd: dir });
   const fixture = await readFile(join(dir, 'movie.mp4'));
   const requests = [];
-  const server = createEngineServer(process.env.LIBMEDIA_DIST, undefined, async (path, req, res) => {
+  server = createEngineServer(process.env.LIBMEDIA_DIST, undefined, async (path, req, res) => {
     const name = /^\/receiver\/(receiver\.m3u8|init\.mp4|part\d+\.m4s)$/.exec(path)?.[1];
     if (!name) return false;
     requests.push(name);
@@ -39,15 +51,26 @@ test(apple ? 'WebKit plays a managed source with an independently playable HLS a
     return true;
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const browser = await (apple ? webkit : chromium).launch();
-  t.after(async () => { await browser.close(); await new Promise(resolve => server.close(resolve)); });
+  browser = apple ? await webkit.launch({ headless: false }) : await chromium.launch();
   const page = await browser.newPage(), errors = [];
+  const failedResources = new Map();
+  page.on('response', response => {
+    if (response.status() < 400) return;
+    const key = response.status() + ' ' + new URL(response.url()).pathname;
+    failedResources.set(key, (failedResources.get(key) ?? 0) + 1);
+  });
+  t.after(() => t.diagnostic(JSON.stringify({ failedResources: Object.fromEntries(failedResources), receiverRequests: requests })));
   page.on('pageerror', error => errors.push(error.message));
-  page.on('console', message => { if (message.type() === 'error') t.diagnostic(message.text()); });
+  page.on('console', message => {
+    if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) t.diagnostic(message.text());
+  });
   await page.addInitScript(native => {
     window.CHEAP_DISABLE_THREAD = true;
     window.CHEAP_HEAP_INITIAL = 512;
-    window.probe = { events: [], appends: 0, revoked: [] };
+    window.probe = { events: [], appends: 0, revoked: [], seeks: [] };
+    document.addEventListener('seeking', event => {
+      if (event.target instanceof HTMLVideoElement) probe.seeks.push(event.target.currentTime);
+    }, true);
     if (!native) {
       class ControlledSource extends MediaSource {
         streaming = false;
@@ -80,34 +103,48 @@ test(apple ? 'WebKit plays a managed source with an independently playable HLS a
     };
   }, apple);
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.bringToFront();
   const timeout = setTimeout(() => page.close(), 35000);
   t.after(() => clearTimeout(timeout));
-  const result = await page.evaluate(async ({ native, data }) => {
+  await page.evaluate(async data => {
     if (typeof ManagedMediaSource !== 'function') throw new Error('ManagedMediaSource is unavailable in this browser');
+    const player = window.managedPlayer = new AVPlayer({ container: document.querySelector('#player'), checkUseMSE: () => true,
+      enableWorker: false, wasmBaseUrl: location.origin });
+    const file = new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], 'movie.mp4');
+    await player.load(file, { nativeHlsUrl: '/receiver/receiver.m3u8' });
+    const start = document.createElement('button');
+    start.textContent = 'Play managed video';
+    start.onclick = () => { window.managedPlay = player.play({ video: true, audio: false, subtitle: false }); };
+    document.body.append(start);
+  }, fixture.toString('base64'));
+  await page.getByRole('button', { name: 'Play managed video' }).click();
+  const result = await page.evaluate(async native => {
     const wait = async (label, condition) => {
-      const end = performance.now() + 7000;
+      const end = performance.now() + 10000;
       do {
         if (condition()) return;
         await new Promise(resolve => setTimeout(resolve, 25));
       } while (performance.now() < end);
-      throw new Error(`${label}: ${JSON.stringify({ events: probe.events.slice(-10), appends: probe.appends,
-        state: probe.source?.readyState, time: document.querySelector('video')?.currentTime })}`);
+      const video = document.querySelector('#player video');
+      throw new Error(`${label}: ${JSON.stringify({ events: [...new Set(probe.events)], appends: probe.appends,
+        state: probe.source?.readyState, time: video?.currentTime, paused: video?.paused, seeks: probe.seeks,
+        width: video?.videoWidth, ready: video?.readyState, error: video?.error?.message, rate: video?.playbackRate,
+        visible: document.visibilityState, focus: document.hasFocus(), frames: video?.getVideoPlaybackQuality?.().totalVideoFrames,
+        buffered: video && Array.from({ length: video.buffered.length }, (_, i) => [video.buffered.start(i), video.buffered.end(i)]) })}`);
     };
-    const player = new AVPlayer({ container: document.querySelector('#player'), checkUseMSE: () => true,
-      enableWorker: false, wasmBaseUrl: location.origin });
+    const player = window.managedPlayer;
     let result;
     try {
-      const file = new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], 'movie.mp4');
-      await player.load(file, { nativeHlsUrl: '/receiver/receiver.m3u8' });
-      const playing = player.play({ video: true, audio: false, subtitle: false });
       await wait('source buffers', () => probe.buffer);
       const video = document.querySelector('#player video');
+      let frame;
+      video.requestVideoFrameCallback((_, metadata) => { frame = { width: metadata.width, height: metadata.height }; });
       if (!native) {
         if (probe.appends) throw new Error('Appended before managed demand');
         probe.source.setDemand(true);
       }
-      await playing;
-      await wait('managed playback', () => video.currentTime > 0.1 && probe.appends >= 2);
+      await window.managedPlay;
+      await wait('managed playback', () => frame && video.currentTime > 0.1 && probe.appends >= 2);
       if (!native) {
         probe.source.setDemand(false);
         await new Promise(resolve => setTimeout(resolve, 200));
@@ -121,7 +158,7 @@ test(apple ? 'WebKit plays a managed source with an independently playable HLS a
       result = { types: [...video.querySelectorAll('source')].map(node => node.type),
         sameBlob: video.querySelector('source')?.src === probe.url, remote: video.disableRemotePlayback,
         fallback: video.querySelectorAll('source')[1]?.getAttribute('src'), managed: player.isMSE(),
-        appends: probe.appends, events: [...new Set(probe.events)], width: video.videoWidth };
+        appends: probe.appends, events: [...new Set(probe.events)], seeks: probe.seeks, time: video.currentTime, frame, width: video.videoWidth };
     } finally { await player.destroy(); }
     result.released = probe.revoked.includes(probe.url) && !AVPlayer.Instances.includes(player);
     if (native) {
@@ -135,7 +172,7 @@ test(apple ? 'WebKit plays a managed source with an independently playable HLS a
       } finally { receiver.removeAttribute('src'); receiver.load(); receiver.remove(); }
     }
     return result;
-  }, { native: apple, data: fixture.toString('base64') });
+  }, apple);
   t.diagnostic(JSON.stringify({ apple, version: browser.version(), ...result, requests, errors,
     fixtureSha256: createHash('sha256').update(fixture).digest('hex') }));
   assert.deepEqual(result.types, ['video/mp4', 'application/x-mpegURL']);
@@ -143,6 +180,11 @@ test(apple ? 'WebKit plays a managed source with an independently playable HLS a
   assert.ok(result.sameBlob && result.managed && result.released);
   assert.equal(result.remote, false);
   assert.equal(result.width, 128);
+  assert.ok(result.time > 0.1);
+  const missingDecoderRequests = [...failedResources].filter(([key]) => /^404 \/decode\/h264.*\.wasm$/.test(key))
+    .reduce((total, [, count]) => total + count, 0);
+  assert.ok(missingDecoderRequests <= 1, 'Stream analysis repeatedly fetched the same missing optional decoder');
+  assert.deepEqual(result.frame, { width: 128, height: 72 });
   assert.ok(result.events.includes('startstreaming'));
   if (apple) assert.equal(result.hlsWidth, 128);
   else assert.deepEqual(requests, []);

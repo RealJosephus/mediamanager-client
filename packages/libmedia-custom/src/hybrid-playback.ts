@@ -10,6 +10,8 @@ export interface PresentationSample {
   videoTime: number;
   audioTime: number;
   driftMs: number;
+  clockDriftMs: number;
+  controlDriftMs: number;
   displayTime: number;
   callbackTime: number;
   submittedTime: number;
@@ -25,6 +27,11 @@ export interface PresentationSample {
 type VideoSurface = Pick<HTMLVideoElement, 'requestVideoFrameCallback' | 'cancelVideoFrameCallback' |
   'playbackRate' | 'paused' | 'seeking' | 'currentTime' | 'buffered'>;
 
+function sharedDrift(first: number, second: number) {
+  if (first * second <= 0) return 0;
+  return Math.abs(first) < Math.abs(second) ? first : second;
+}
+
 /** Positive delay means that audio is heard after the corresponding video frame. */
 export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => AudioOutputTimestamp | null,
   observe?: (sample: PresentationSample) => void) {
@@ -33,6 +40,7 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
   let delay = 0, average = 0, frameOffset = 0, previousDisplay = -Infinity, previousSeek = -Infinity, previousRateChange = -Infinity;
   let active = true;
   let missingClockFrames = 0;
+  let previousAgreement = 0;
   let callback = video.requestVideoFrameCallback(frame);
 
   function frame(now: number, metadata: VideoFrameCallbackMetadata) {
@@ -43,6 +51,7 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
     if (!audio || video.paused || video.seeking || Math.abs(expectedDisplayTime - audio.performanceTime) > 250) {
       syncErrorMs = undefined;
       missingClockFrames++;
+      previousAgreement = 0;
       // One unavailable output timestamp should not undo a fine adjustment or restart the phase estimate.
       if (video.paused || video.seeking || expectedDisplayTime - previousDisplay > 100 || Math.abs(video.playbackRate - normalRate) > 0.03) {
         previousDisplay = -Infinity;
@@ -57,6 +66,7 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
     const elapsed = Math.max(0, expectedDisplayTime - previousDisplay);
     const previousRate = video.playbackRate;
     const videoClock = video.currentTime + previousRate * (expectedDisplayTime - now) / 1000;
+    const clockDrift = videoClock - target;
     const offset = mediaTime - videoClock;
     // The media clock advances continuously. A repeated or dropped frame changes its presented PTS by whole frames.
     // Track the normal presentation offset slowly so that one late frame cannot accelerate an on-time clock.
@@ -66,6 +76,14 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
     const restart = !Number.isFinite(previousDisplay);
     previousDisplay = expectedDisplayTime;
     average += (phaseError - average) * (1 - Math.exp(-elapsed / 60));
+
+    // A display can skip a frame while the media clock stays on time. Respond early only to
+    // the part of a phase step that both clocks report on two consecutive presentations.
+    const agreement = continuous ? sharedDrift(clockDrift, drift) : 0;
+    const confirmed = elapsed > 0 && elapsed <= 50 ? sharedDrift(previousAgreement, agreement) : 0;
+    previousAgreement = agreement;
+    const useConfirmed = Math.abs(confirmed) >= 0.012 && Math.sign(confirmed) * average < Math.abs(confirmed);
+    const controlDrift = useConfirmed ? confirmed : average;
 
     let correctionSeek: number | undefined;
     if (Math.abs(drift) > 0.18 && Math.abs(phaseError) > 0.12 && now - previousSeek >= 350) {
@@ -81,14 +99,16 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
       }
     }
     // Use fine corrections near lock and recover quickly from transport discontinuities.
-    const error = Math.abs(average);
-    const correction = error < 0.002 ? 0 : Math.sign(average) * Math.min(0.35, 2 * error + 5 * Math.max(0, error - 0.012));
+    const error = Math.abs(controlDrift);
+    const correction = error < 0.002 ? 0 : Math.sign(controlDrift) * Math.min(0.35, 2 * error + 5 * Math.max(0, error - 0.012));
     const rate = normalRate - correction;
-    if ((restart || now - previousRateChange >= 80) && Math.abs(previousRate - rate) > 0.002) {
+    const interval = useConfirmed && Math.abs(previousRate - rate) >= 0.02 ? 32 : 80;
+    if ((restart || now - previousRateChange >= interval) && Math.abs(previousRate - rate) > 0.002) {
       video.playbackRate = rate;
       previousRateChange = now;
     }
-    observe?.({ videoTime: mediaTime, audioTime, driftMs: syncErrorMs, displayTime: expectedDisplayTime,
+    observe?.({ videoTime: mediaTime, audioTime, driftMs: syncErrorMs, clockDriftMs: clockDrift * 1000,
+      controlDriftMs: controlDrift * 1000, displayTime: expectedDisplayTime,
       callbackTime: now, submittedTime: metadata.presentationTime, presentedFrames: metadata.presentedFrames,
       decodeSeconds: metadata.processingDuration, outputMediaTime: audio.mediaTime,
       outputPerformanceTime: audio.performanceTime, playbackRate: previousRate, correctionSeek, missingClockFrames });

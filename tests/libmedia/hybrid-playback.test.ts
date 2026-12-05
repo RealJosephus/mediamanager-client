@@ -98,6 +98,36 @@ test('recovers a 150 ms discontinuity within 650 ms when the corrected position 
   sync.destroy();
 });
 
+test('responds to a sustained phase step in either direction when pictures and the media clock agree', () => {
+  for (const sign of [-1, 1]) {
+    let next: VideoFrameRequestCallback | undefined, now = 1000;
+    const samples: PresentationSample[] = [];
+    const video = { playbackRate: 1, paused: false, seeking: false, currentTime: 0,
+      buffered: { length: 0, start: () => 0, end: () => 0 },
+      requestVideoFrameCallback(cb: VideoFrameRequestCallback) { next = cb; return 1; }, cancelVideoFrameCallback() {} };
+    const sync = synchronizeHybridVideo(video, () => ({ performanceTime: now, mediaTime: now / 1000 }),
+      sample => samples.push(sample));
+    function present(clockMs: number, pictureMs: number) {
+      video.currentTime = (now + sign * clockMs) / 1000;
+      next!(now, { expectedDisplayTime: now, mediaTime: (now + sign * pictureMs) / 1000 } as VideoFrameCallbackMetadata);
+      now += 1000 / 60;
+      return samples.at(-1)!;
+    }
+    for (let i = 0; i < 10; i++) present(0, 0);
+    const first = present(29, 32);
+    assert.ok(Math.abs(first.controlDriftMs) < 12);
+    const second = present(30, 31);
+    assert.ok(Math.abs(second.controlDriftMs - sign * 29) < 0.001);
+    assert.ok(Math.abs(second.clockDriftMs - sign * 30) < 0.001);
+    present(30, 31);
+    assert.ok((1 - video.playbackRate) * sign > 0.12);
+    const reversedPicture = present(5, -21);
+    assert.ok(Math.abs(reversedPicture.controlDriftMs) < 15);
+    assert.ok(Math.abs(reversedPicture.driftMs + sign * 21) < 0.001);
+    sync.destroy();
+  }
+});
+
 test('holds fine corrections through a missing clock sample and reports the raw reacquisition error', () => {
   let next: VideoFrameRequestCallback | undefined, now = 1000, clockAvailable = true;
   const samples: PresentationSample[] = [];
