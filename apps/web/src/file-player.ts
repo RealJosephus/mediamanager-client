@@ -4,7 +4,7 @@ import type { LocalCaption } from '@mediamanager/libmedia-custom/local-library';
 import { subRipToWebVtt } from '@mediamanager/libmedia-custom/subrip';
 import { createPlaybackPresentation } from '@mediamanager/libmedia-custom/playback-presentation';
 import type { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
-import type { AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
+import { playerAudioTracks, type AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
 import { openHybridPlayback } from '@mediamanager/libmedia-custom/hybrid-playback';
 import type { PlaybackStatistics } from './playback-statistics';
 import { readSubtitleFonts, withStyledCaptions } from './styled-captions';
@@ -53,8 +53,14 @@ function engine() {
   });
 }
 
+interface AudioTrack { id: number; title?: string; language?: string }
+export function audioTrackLabel(track: AudioTrack) {
+  return [track.title || t('player:numberedTrack', { number: track.id + 1 }), track.language].filter(Boolean).join(' · ');
+}
+
 export interface FilePlayback {
   statistics(): PlaybackStatistics;
+  hasUnlistedAudioTracks?(): boolean;
   loadSubtitleFonts?(signal: AbortSignal): Promise<Uint8Array[]>;
   captions?: {
     tracks: { id: number; label: string; styled?: boolean }[];
@@ -66,10 +72,10 @@ export interface FilePlayback {
   systemFullscreen?(): Promise<boolean>;
   pictureInPicture?(): Promise<boolean>;
   audio?: {
-    tracks: Awaited<ReturnType<typeof openHybridPlayback<File>>>['tracks'];
+    tracks: readonly AudioTrack[];
     selected(): number;
     select(id: number): Promise<void>;
-    delay(milliseconds: number): void;
+    delay?(milliseconds: number): void;
   };
   play(): Promise<void>;
   pause(): Promise<void>;
@@ -83,6 +89,13 @@ function surfaceStatistics(video: HTMLVideoElement, pipeline: string): PlaybackS
   const quality = video.getVideoPlaybackQuality?.();
   return { pipeline, width: video.videoWidth, height: video.videoHeight,
     frames: quality && quality.totalVideoFrames - quality.droppedVideoFrames, dropped: quality?.droppedVideoFrames };
+}
+
+function selectedAudioLabel(audio: FilePlayback['audio']) {
+  if (!audio) return;
+  const id = audio.selected();
+  const track = audio.tracks.find(item => item.id === id);
+  return track && audioTrackLabel(track);
 }
 
 function videoCaptions(video: HTMLVideoElement, signal: AbortSignal): FilePlayback['captions'] {
@@ -141,10 +154,25 @@ function engineCaptions(player: EnginePlayer): FilePlayback['captions'] {
 }
 
 export async function playFile(surface: HTMLDivElement, stage: HTMLElement, file: File, probe: Probe, signal: AbortSignal,
-  onError: (message: string) => void, companion?: AssociatedAudioFile<File>, captions: readonly LocalCaption[] = []): Promise<FilePlayback> {
+  onError: (message: string) => void, companion?: AssociatedAudioFile<File>, captions: readonly LocalCaption[] = [],
+  allAudioTracks = false): Promise<FilePlayback> {
   const styled = captions.filter(c => /\.(?:ass|ssa)$/i.test(c.input.name));
   const plain = captions.filter(c => !styled.includes(c));
-  const session = await openFile(surface, stage, file, probe, signal, onError, companion, plain);
+  const open = (descriptor: Probe) => openFile(surface, stage, file, descriptor, signal, onError, companion, plain);
+  let session: FilePlayback;
+  if (allAudioTracks && probe) {
+    try {
+      session = await open(undefined);
+      if ((session.audio?.tracks.length ?? 0) < probe.audioTrackCount) {
+        await session.destroy();
+        throw Error(t('player:audioTracksUnavailable'));
+      }
+    } catch (reason) {
+      signal.throwIfAborted();
+      onError(reason instanceof Error ? reason.message : String(reason));
+      session = await open(probe);
+    }
+  } else session = await open(probe);
   const playback = await withStyledCaptions(session, surface, styled, signal, onError);
   let latest = 0, pending = Promise.resolve(), closing = false;
   return { ...playback, seek(time) {
@@ -209,12 +237,12 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
       signal.throwIfAborted();
       const video = surface.querySelector('video')!;
       if (!choices) releaseText = attachVideoTextTracks(video, textTracks);
+      const audioTracks = { tracks: hybrid.tracks, selected: () => selected,
+        async select(id: number) { await hybrid.selectAudio(id); selected = id; }, delay: hybrid.setAudioDelay };
       return { destroy, loadSubtitleFonts: signal => readSubtitleFonts(file, hybrid.getVideoStreams(), signal), statistics() {
-        const track = hybrid.tracks.find(track => track.id === selected);
         return { ...surfaceStatistics(video, t('player:companionAudio')), syncErrorMs: hybrid.getSyncErrorMs(),
-          audioTrack: [track?.title ?? t('player:numberedTrack', { number: selected + 1 }), track?.language].filter(Boolean).join(' · ') };
-      }, captions: choices ?? videoCaptions(video, signal), audio: { tracks: hybrid.tracks, selected: () => selected,
-        async select(id) { await hybrid.selectAudio(id); selected = id; }, delay: hybrid.setAudioDelay },
+          audioTrack: selectedAudioLabel(audioTracks) };
+      }, captions: choices ?? videoCaptions(video, signal), audio: audioTracks,
         play: () => hybrid.play(selected), pause: hybrid.pause, seek: hybrid.seek, setImmersive: hybrid.setImmersive,
         state: () => ({ time: video.currentTime, duration: hybrid.duration(), paused: video.paused, ended: video.ended }) };
     } catch (error) { await destroy(); throw error; }
@@ -252,13 +280,14 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
           }
         }
         let paused = true, ended = false, closing: Promise<void> | undefined;
+        let destroyPlayer = () => player.destroy();
         const presentation = createPlaybackPresentation(stage, {
           play: () => player.play(), pause: () => player.pause(), seek: t => player.seek(BigInt(Math.round(t * 1000))),
           position: () => Number(player.currentTime) / 1000, duration: () => Number(player.getDuration()) / 1000,
         }, { title: file.name });
         const destroy = () => closing ??= (async () => {
           presentation.destroy();
-          try { await player.destroy(); } finally { host.remove(); }
+          try { await destroyPlayer(); } finally { host.remove(); }
         })();
         try {
           player.on(Engine.Events.PLAYED, () => { ended = false; paused = false; presentation.setPlaying(true); });
@@ -268,20 +297,27 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
           presentation.activate();
           await player.play();
           signal.throwIfAborted();
+          const audio = playerAudioTracks(player);
+          destroyPlayer = audio.destroy;
           return { destroy, loadSubtitleFonts: signal => readSubtitleFonts(file, player.getStreams(), signal), statistics() {
+            const audioTrack = selectedAudioLabel(audio);
             const video = host.querySelector('video');
-            if (player.isMSE() && video) return surfaceStatistics(video, t('player:mediaSource'));
+            if (player.isMSE() && video) return { ...surfaceStatistics(video, t('player:mediaSource')), audioTrack };
             const stats = player.getStats();
             const fallback = failure === 'first-frame-timeout' ? t('player:firstFrameTimeout') : failure;
-            return { pipeline: t('player:softwareDecoder'), fallback, width: stats.width, height: stats.height,
+            return { pipeline: t('player:softwareDecoder'), fallback, audioTrack, width: stats.width, height: stats.height,
               videoCodec: stats.videocodec, frames: Number(stats.videoFrameRenderCount), dropped: stats.videoFrameDropCount };
-          }, captions: engineCaptions(player), play: () => player.play(), pause: () => player.pause(), setImmersive: presentation.setImmersive,
+          }, audio: audio.tracks.length > 1 && audio.selected() !== -1 ? audio : undefined,
+            captions: engineCaptions(player), play: () => player.play(), pause: () => player.pause(), setImmersive: presentation.setImmersive,
             seek: (t: number) => player.seek(BigInt(Math.round(t * 1000))),
             state: () => ({ time: Number(player.currentTime) / 1000, duration: Number(player.getDuration()) / 1000, paused, ended }) };
         } catch (error) { await destroy(); throw error; }
       } });
     const session: FilePlayback = selected.route === 'engine' ? selected.session : {
-      statistics: () => ({ ...surfaceStatistics(selected.video, t('player:browserElement')), mediaType: probe?.contentType }),
+      statistics: () => ({ ...surfaceStatistics(selected.video, t('player:browserElement')), mediaType: probe?.contentType,
+        audioTrack: selectedAudioLabel(selected.audio) }),
+      hasUnlistedAudioTracks: () => (probe?.audioTrackCount ?? 0) > Math.max(1, selected.audio?.tracks.length ?? 0),
+      audio: selected.audio,
       captions: videoCaptions(selected.video, signal),
       play: () => selected.video.play(), pause: async () => selected.video.pause(), seek: async t => { selected.video.currentTime = t; },
       state: () => ({ time: selected.video.currentTime, duration: selected.video.duration, paused: selected.video.paused, ended: selected.video.ended }),

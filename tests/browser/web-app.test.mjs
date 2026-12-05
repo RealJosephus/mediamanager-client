@@ -507,6 +507,93 @@ test('renders SubRip and styled captions on native, hybrid and software video', 
   assert.deepEqual(errors, []);
 });
 
+test('opens unlisted audio tracks on demand and restores direct playback when the decoder is unavailable', { timeout: 60000 }, async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const work = await mkdtemp(join(tmpdir(), 'mediamanager-audio-tracks-'));
+  t.after(() => rm(work, { recursive: true, force: true }));
+  const movie = join(work, 'Languages.mp4'), caption = join(work, 'Languages.en.vtt');
+  await writeFile(caption, 'WEBVTT\n\n00:00:00.000 --> 00:00:18.000\nOpening caption\n');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=24',
+    '-f', 'lavfi', '-i', 'sine=frequency=480', '-f', 'lavfi', '-i', 'sine=frequency=960',
+    '-map', '0:v', '-map', '1:a', '-map', '2:a', '-c:v', 'libx264', '-threads', '1', '-g', '24',
+    '-c:a', 'aac', '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=jpn',
+    '-disposition:a:0', 'default', '-disposition:a:1', '0', '-t', '18', '-movflags', '+faststart', movie]);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    // Exercise browsers that can play the container but do not expose its audio track list.
+    Object.defineProperty(HTMLMediaElement.prototype, 'audioTracks', { configurable: true, get: () => undefined });
+  });
+  const requests = [];
+  page.on('request', request => { if (new URL(request.url()).pathname.startsWith('/engine/')) requests.push(request.url()); });
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  await page.getByLabel('Media files').setInputFiles([movie, caption]);
+  await page.getByRole('button', { name: 'Start playback' }).click();
+  const allTracks = page.getByRole('button', { name: 'Show all audio tracks' });
+  await allTracks.waitFor();
+  const captions = page.getByRole('group', { name: 'Subtitles' });
+  await chooseTrack(captions, 'Languages.en.vtt');
+  await page.waitForFunction(() => document.querySelector('.surface > video')?.currentTime > 1);
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  const at = await page.locator('.surface > video').evaluate(video => video.currentTime);
+  assert.deepEqual(requests, []);
+  await page.route('**/avplayer/avplayer.js', route => route.abort(), { times: 1 });
+  await allTracks.click();
+  await page.getByRole('alert').filter({ hasText: 'The decoder package could not be loaded.' }).waitFor();
+  await page.waitForFunction(at => {
+    const video = document.querySelector('.surface > video');
+    return video?.paused && Math.abs(video.currentTime - at) < 0.15 && video.textTracks[0]?.mode === 'showing';
+  }, at);
+  await allTracks.click();
+  const audio = page.getByRole('group', { name: 'Audio tracks' });
+  await audio.getByRole('button', { name: /eng/ }).waitFor();
+  await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
+  await page.waitForFunction(at => Math.abs(Number(AVPlayer.Instances[0]?.currentTime) / 1000 - at) < 0.2, at);
+  await captions.getByRole('button', { name: /Languages\.en\.vtt/ }).waitFor();
+  await chooseTrack(audio, /jpn/);
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await outputTone(page, 960);
+  await page.getByRole('button', { name: 'Stop playback' }).click();
+  await page.waitForFunction(() => AVPlayer.Instances.length === 0);
+});
+
+async function outputTone(page, frequency) {
+  return page.evaluate(async wanted => {
+    let output = AVPlayer.Instances.map(player => player.getAudioOutputNode()).find(Boolean);
+    if (!output) {
+      const video = document.querySelector('.surface video');
+      if (!video.testAudioOutput) {
+        const context = new AudioContext();
+        video.testAudioOutput = context.createMediaElementSource(video);
+        video.testAudioOutput.connect(context.destination);
+        video.addEventListener('emptied', () => void context.close(), { once: true });
+      }
+      output = video.testAudioOutput;
+      await output.context.resume();
+    }
+    const analyser = output.context.createAnalyser();
+    analyser.fftSize = 4096; analyser.smoothingTimeConstant = 0;
+    const bins = new Float32Array(analyser.frequencyBinCount);
+    try {
+      output.connect(analyser);
+      const until = performance.now() + 5000;
+      let matches = 0;
+      while (performance.now() < until) {
+        analyser.getFloatFrequencyData(bins);
+        const peak = bins.indexOf(Math.max(...bins));
+        const hz = peak * output.context.sampleRate / analyser.fftSize;
+        matches = bins[peak] > -75 && Math.abs(hz - wanted) < 20 ? matches + 1 : 0;
+        if (matches >= 4) return hz;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      throw Error('The selected output did not reach ' + wanted + ' Hz');
+    } finally { output.disconnect(analyser); analyser.disconnect(); }
+  }, frequency);
+}
+
 test('opens local media online and offline and loads the pinned engine only for an unsupported container', { timeout: 90000 }, async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -560,7 +647,9 @@ test('opens local media online and offline and loads the pinned engine only for 
     assert.ok(Number(await panel.locator('dt').filter({ hasText: 'Rendered frames' }).locator('..').locator('dd').innerText()) > 0);
     if (audioTrack) {
       await panel.getByText(audioTrack, { exact: true }).waitFor();
-      await panel.locator('dd').filter({ hasText: /^[+-]?\d+\.\d{2} ms$/ }).waitFor();
+      const syncError = panel.locator('dd').filter({ hasText: /^[+-]?\d+\.\d{2} ms$/ });
+      if (pipeline === 'Tier 2 · Media source and AudioWorklet') await syncError.waitFor();
+      else assert.equal(await syncError.count(), 0);
     }
     await summary.press('Enter');
     await panel.locator('dl').waitFor({ state: 'detached' });
@@ -676,31 +765,9 @@ test('opens local media online and offline and loads the pinned engine only for 
     return blob;
   }
   const captionBlob = await checkCaption();
-  async function tone(frequency) {
-    return page.evaluate(async wanted => {
-      const output = AVPlayer.Instances.map(player => player.getAudioOutputNode()).find(Boolean);
-      const analyser = output.context.createAnalyser();
-      analyser.fftSize = 4096; analyser.smoothingTimeConstant = 0;
-      const bins = new Float32Array(analyser.frequencyBinCount);
-      try {
-        output.connect(analyser);
-        const until = performance.now() + 5000;
-        let matches = 0;
-        while (performance.now() < until) {
-          analyser.getFloatFrequencyData(bins);
-          const peak = bins.indexOf(Math.max(...bins));
-          const hz = peak * output.context.sampleRate / analyser.fftSize;
-          matches = bins[peak] > -75 && Math.abs(hz - wanted) < 20 ? matches + 1 : 0;
-          if (matches >= 4) return hz;
-          await new Promise(resolve => setTimeout(resolve, 25));
-        }
-        throw Error('The selected output did not reach ' + wanted + ' Hz');
-      } finally { output.disconnect(analyser); analyser.disconnect(); }
-    }, frequency);
-  }
-  const firstTone = await tone(480);
+  const firstTone = await outputTone(page, 480);
   await chooseTrack(tracks, 'Commentary · jpn');
-  const secondTone = await tone(960);
+  const secondTone = await outputTone(page, 960);
   await tracks.getByRole('button', { name: 'Audio track Commentary · jpn', exact: true }).waitFor();
   await page.getByRole('spinbutton', { name: 'Audio delay (ms)' }).fill('125');
   assert.equal(await page.evaluate(() => AVPlayer.Instances.length), 2);
@@ -783,10 +850,10 @@ test('opens local media online and offline and loads the pinned engine only for 
     embeddedVideo.audioVideo, embeddedVideo.separateOutput], [2, 128, 72, -1, -1, true]);
   assert.equal(embeddedVideo.preferredIndex, 2);
   assert.equal(embeddedVideo.selectedIndex, embeddedVideo.preferredIndex);
-  const embeddedCommentary = await tone(960);
+  const embeddedCommentary = await outputTone(page, 960);
   await checkStats('Tier 2 · Media source and AudioWorklet', 'Commentary · jpn');
   await chooseTrack(embeddedTracks, 'Main · eng');
-  const embeddedMain = await tone(480);
+  const embeddedMain = await outputTone(page, 480);
   await stop(); await page.waitForFunction(() => !window.AVPlayer.Instances.length);
   await page.evaluate(() => {
     const play = AVPlayer.prototype.play;
@@ -801,7 +868,16 @@ test('opens local media online and offline and loads the pinned engine only for 
   await start();
   await page.waitForFunction(() => AVPlayer.Instances.length === 1 && !AVPlayer.Instances[0].isMSE()
     && Number(AVPlayer.Instances[0].getStats().videoFrameRenderCount) > 0);
-  await tone(960);
+  await outputTone(page, 960);
+  await embeddedTracks.getByRole('button', { name: 'Audio track Commentary · jpn', exact: true }).waitFor();
+  assert.equal(await embeddedTracks.getByRole('spinbutton').count(), 0);
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await chooseTrack(embeddedTracks, 'Main · eng');
+  await embeddedTracks.getByRole('button', { name: 'Audio track Main · eng', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await outputTone(page, 480);
+  await checkStats('Tier 3 · libmedia decoder', 'Main · eng');
+  assert.equal(await page.evaluate(() => AVPlayer.Instances.length), 1);
   await stop(); await page.waitForFunction(() => !window.AVPlayer.Instances.length);
   assert.deepEqual(errors, []);
   t.diagnostic(JSON.stringify({ browser: browser.version(), direct: createHash('sha256').update(await readFile(direct)).digest('hex'),

@@ -23,6 +23,8 @@
   "audioSource": "Audio source",
   "audioTrack": "Audio track",
   "audioTracks": "Audio tracks",
+  "showAllAudioTracks": "Show all audio tracks",
+  "audioTracksUnavailable": "The decoder could not open all the audio tracks in this file.",
   "audioDelay": "Audio delay (ms)",
   "originalAudio": "Original audio",
   "subtitles": "Subtitles",

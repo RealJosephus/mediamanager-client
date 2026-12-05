@@ -40,40 +40,47 @@ export interface CompanionPlayer<T> {
   destroy(): Promise<unknown>;
 }
 
+/** Keep track changes on a loaded player ordered, including when it is closed during a switch. */
+export function playerAudioTracks<T>(player: CompanionPlayer<T>, startAudio?: (id: number) => Promise<unknown>) {
+  const tracks = player.getStreams().filter(stream => stream.mediaType === 'Audio').map(stream => ({
+    id: stream.id,
+    index: stream.index,
+    title: typeof stream.metadata.title === 'string' ? stream.metadata.title : undefined,
+    language: typeof stream.metadata.language === 'string' ? stream.metadata.language : undefined,
+    codecId: stream.codecparProxy.codecId,
+    sampleRate: stream.codecparProxy.sampleRate,
+    channels: stream.codecparProxy.chLayout.nbChannels,
+  }));
+  let pending = Promise.resolve();
+  let teardown: Promise<void> | undefined;
+  return {
+    tracks,
+    selected: () => player.getSelectedAudioStreamId(),
+    select(id: number) {
+      if (!tracks.some(track => track.id === id)) return Promise.reject(new RangeError('Unknown audio track'));
+      const change = pending.then(async () => {
+        if (teardown) throw new Error('The audio player is closed');
+        const current = player.getSelectedAudioStreamId();
+        if (current === -1 && startAudio) await startAudio(id);
+        else if (current !== id) await player.selectAudio(id);
+        if (player.getSelectedAudioStreamId() !== id) throw new Error('The player did not select the requested audio track');
+      });
+      pending = change.catch(() => {});
+      return change;
+    },
+    destroy() {
+      return teardown ??= pending.then(async () => { await player.destroy(); });
+    },
+  };
+}
+
 /** Owns one audio-only player for the lifetime of an associated file, including track changes. */
 export async function openCompanionAudio<T>(file: AssociatedAudioFile<T>, player: CompanionPlayer<T>) {
   try {
     await player.load(file.input, { formatOptions: { deferFontAttachments: true } });
-    const tracks = player.getStreams().filter(stream => stream.mediaType === 'Audio').map(stream => ({
-      id: stream.id,
-      index: stream.index,
-      title: typeof stream.metadata.title === 'string' ? stream.metadata.title : undefined,
-      language: typeof stream.metadata.language === 'string' ? stream.metadata.language : undefined,
-      codecId: stream.codecparProxy.codecId,
-      sampleRate: stream.codecparProxy.sampleRate,
-      channels: stream.codecparProxy.chLayout.nbChannels,
-    }));
-    if (!tracks.length) throw new RangeError('The companion file contains no audio tracks');
-    let pending = Promise.resolve();
-    let teardown: Promise<void> | undefined;
-    return {
-      tracks,
-      select(id: number) {
-        if (!tracks.some(track => track.id === id)) return Promise.reject(new RangeError('Unknown companion audio track'));
-        const change = pending.then(async () => {
-          if (teardown) throw new Error('The companion audio player is closed');
-          const current = player.getSelectedAudioStreamId();
-          if (current === -1) await player.play({ audio: true, video: false, subtitle: false, audioStreamId: id });
-          else if (current !== id) await player.selectAudio(id);
-          if (player.getSelectedAudioStreamId() !== id) throw new Error('The player did not select the requested audio track');
-        });
-        pending = change.catch(() => {});
-        return change;
-      },
-      destroy() {
-        return teardown ??= pending.then(async () => { await player.destroy(); });
-      },
-    };
+    const audio = playerAudioTracks(player, id => player.play({ audio: true, video: false, subtitle: false, audioStreamId: id }));
+    if (!audio.tracks.length) throw new RangeError('The companion file contains no audio tracks');
+    return audio;
   } catch (error) {
     await player.destroy();
     throw error;

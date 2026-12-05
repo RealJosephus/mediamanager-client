@@ -7,10 +7,10 @@ function box(type: string, ...parts: Buffer[]) {
   head.writeUInt32BE(body.length + 8); head.write(type, 4, 'ascii');
   return Buffer.concat([head, body]);
 }
-function track(kind: string, entry: Buffer) {
-  const count = Buffer.alloc(8); count.writeUInt32BE(1, 4);
+function track(kind: string, ...entries: Buffer[]) {
+  const count = Buffer.alloc(8); count.writeUInt32BE(entries.length, 4);
   return box('trak', box('mdia', box('hdlr', Buffer.alloc(8), Buffer.from(kind)),
-    box('minf', box('stbl', box('stsd', count, entry)))));
+    box('minf', box('stbl', box('stsd', count, ...entries)))));
 }
 const ftyp = box('ftyp', Buffer.from('isom'));
 const avc = (profile: number) => box('avc1', Buffer.alloc(78), box('avcC', Buffer.from([1, profile, 0, 40])));
@@ -29,10 +29,13 @@ test('reads actual AVC profile and AAC object type past an extended media payloa
     assert.ok(end <= beginning.length);
     return new Blob([beginning.subarray(start, end)]);
   } } as Blob;
-  assert.deepEqual(await inspectLocalMedia(sparse), { hasAudio: true, contentType: 'video/mp4; codecs="avc1.6e0028,mp4a.40.2"' });
+  assert.deepEqual(await inspectLocalMedia(sparse), { hasAudio: true, audioTrackCount: 1, contentType: 'video/mp4; codecs="avc1.6e0028,mp4a.40.2"' });
   assert.ok(total < 1000);
   assert.deepEqual(await inspectLocalMedia(new Blob([ftyp, box('moov', track('vide', avc(100)))])),
-    { hasAudio: false, contentType: 'video/mp4; codecs="avc1.640028"' });
+    { hasAudio: false, audioTrackCount: 0, contentType: 'video/mp4; codecs="avc1.640028"' });
+  const alternate = box('moov', track('soun', aac, aac), track('soun', aac));
+  assert.deepEqual(await inspectLocalMedia(new Blob([ftyp, alternate])),
+    { hasAudio: true, audioTrackCount: 2, contentType: 'audio/mp4; codecs="mp4a.40.2"' });
   assert.equal(await inspectLocalMedia(new Blob([ftyp, box('moov', track('soun', box('mp4a', Buffer.alloc(28))))])), undefined);
 });
 
@@ -40,7 +43,7 @@ test('probes the Dolby Vision profile and level signalled in the actual sample e
   for (const [entry, atom, profile, level] of [['dvh1', 'dvcC', 5, 5], ['dvhe', 'dvvC', 8, 12]] as const) {
     const config = box(atom, Buffer.from([1, 0, profile << 1, (level << 3) | 5, 0]));
     const sample = (children: Buffer[]) => new Blob([ftyp, box('moov', track('vide', box(entry, Buffer.alloc(78), ...children)))]);
-    assert.deepEqual(await inspectLocalMedia(sample([config])), { hasAudio: false,
+    assert.deepEqual(await inspectLocalMedia(sample([config])), { hasAudio: false, audioTrackCount: 0,
       contentType: `video/mp4; codecs="${entry}.${String(profile).padStart(2, '0')}.${String(level).padStart(2, '0')}"` });
     assert.equal(await inspectLocalMedia(sample([])), undefined);
   }
@@ -83,9 +86,9 @@ test('reads video and audio WebM tracks and delegates unsupported or incomplete 
   const header = (name: string) => element([0x1a,0x45,0xdf,0xa3], element([0x42,0x82], Buffer.from(name)));
   const entry = (type: number, name: string) => element([0xae], Buffer.concat([
     element([0x83], Buffer.from([type])), element([0x86], Buffer.from(name))]));
-  const tracks = element([0x16,0x54,0xae,0x6b], Buffer.concat([entry(1, 'V_VP8'), entry(2, 'A_OPUS')]));
+  const tracks = element([0x16,0x54,0xae,0x6b], Buffer.concat([entry(1, 'V_VP8'), entry(2, 'A_OPUS'), entry(2, 'A_OPUS')]));
   const segment = Buffer.concat([Buffer.from([0x18,0x53,0x80,0x67,0xff]), tracks]);
-  assert.deepEqual(await inspectLocalMedia(new Blob([header('webm'), segment])), { hasAudio: true, contentType: 'video/webm; codecs="vp8,opus"' });
+  assert.deepEqual(await inspectLocalMedia(new Blob([header('webm'), segment])), { hasAudio: true, audioTrackCount: 2, contentType: 'video/webm; codecs="vp8,opus"' });
   assert.equal(await inspectLocalMedia(new Blob([header('matroska'), segment])), undefined);
   assert.equal(await inspectLocalMedia(new Blob([header('webm'), segment.subarray(0, -1)])), undefined);
   assert.equal(await inspectLocalMedia(new Blob([new Uint8Array(0)])), undefined);

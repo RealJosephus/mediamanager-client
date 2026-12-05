@@ -18,11 +18,40 @@ interface PlaybackOptions<T> {
   signal?: AbortSignal;
 }
 
+interface NativeAudioTrack { label: string; language: string; enabled: boolean }
 interface SystemVideo extends HTMLVideoElement {
+  readonly audioTracks?: ArrayLike<NativeAudioTrack>;
   webkitSupportsFullscreen?: boolean;
   webkitEnterFullscreen?: () => void;
   webkitSupportsPresentationMode?: (mode: string) => boolean;
   webkitSetPresentationMode?: (mode: string) => void;
+}
+
+function nativeAudioTracks(video: SystemVideo) {
+  const list = video.audioTracks;
+  if (!list) return;
+  const ids = new WeakMap<NativeAudioTrack, number>();
+  let nextId = 0;
+  function idOf(track: NativeAudioTrack) {
+    let id = ids.get(track);
+    if (id === undefined) { id = nextId++; ids.set(track, id); }
+    return id;
+  }
+  return {
+    get tracks() { return Array.from(list, track => ({ id: idOf(track), title: track.label, language: track.language })); },
+    selected() {
+      const active = Array.from(list).find(track => track.enabled);
+      return active ? idOf(active) : -1;
+    },
+    async select(id: number) {
+      const current = Array.from(list);
+      const selected = current.find(track => idOf(track) === id);
+      if (!selected) throw new RangeError('Unknown audio track');
+      selected.enabled = true;
+      if (!selected.enabled) throw new Error('The browser did not enable the requested audio track');
+      for (const track of current) if (track !== selected && track.enabled) track.enabled = false;
+    },
+  };
 }
 
 export function attachVideoTextTracks(video: HTMLVideoElement, tracks: NativePlaybackSource['textTracks']) {
@@ -175,7 +204,7 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
         signal?.throwIfAborted();
         signal?.addEventListener('abort', destroy, { once: true });
         return {
-          route: 'native' as const, video, destroy, setImmersive: presentation.setImmersive,
+          route: 'native' as const, video, audio: nativeAudioTracks(video), destroy, setImmersive: presentation.setImmersive,
           get supportsSystemFullscreen() {
             return !closed && native.hasAudio && Boolean((document.fullscreenEnabled && video.requestFullscreen) ||
               (video.webkitSupportsFullscreen && video.webkitEnterFullscreen));

@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
 import { groupLocalMedia } from '@mediamanager/libmedia-custom/local-library';
 import type { AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
-import { playFile, type FilePlayback } from './file-player';
+import { audioTrackLabel, playFile, type FilePlayback } from './file-player';
 import { Icon, Transport, useIdleControls } from './transport';
 import { StatisticsPanel } from './playback-statistics';
 import { ChoiceMenu } from './selection-controls';
@@ -38,6 +38,9 @@ function PlayerApp() {
   const title = titles[index], file = title?.file, companion = title?.companions[audioIndex];
   const { stage, inactive } = useIdleControls(phase === 'playing' && !state.paused && !state.ended ? file?.name : null);
   const audio = session.current?.audio;
+  const audioTracks = audio?.tracks ?? [];
+  const showAudioMenu = audio && (audioTracks.length > 1 || Boolean(audio.delay));
+  const hasUnlistedAudio = session.current?.hasUnlistedAudioTracks?.();
   const captions = session.current?.captions;
   function stop() {
     selection.current++;
@@ -78,17 +81,17 @@ function PlayerApp() {
     return () => { removeEventListener('keydown', escape); operation.current?.abort(); void session.current?.destroy(); };
   }, []);
 
-  async function start(source?: AssociatedAudioFile<File>, resume?: ReturnType<typeof resumeState>) {
+  async function start(source?: AssociatedAudioFile<File>, resume?: ReturnType<typeof resumeState>, allAudioTracks = false) {
     if (!file || prepared?.file !== file || !surface.current || !stage.current) return;
     if (operation.current) return;
     const controller = new AbortController();
     operation.current = controller; setError(''); setPhase('opening');
     try {
       const player = await playFile(surface.current, stage.current, file, prepared.probe, controller.signal,
-        message => { if (!controller.signal.aborted) setError(message); }, source, title?.captions);
+        message => { if (!controller.signal.aborted) setError(message); }, source, title?.captions, allAudioTracks);
       if (controller.signal.aborted) { await player.destroy(); return; }
       session.current = player;
-      player.audio?.delay(delay);
+      player.audio?.delay?.(delay);
       await player.captions?.delay(subtitleDelay);
       if (resume) {
         if (resume.paused) await player.pause();
@@ -118,15 +121,25 @@ function PlayerApp() {
       if (session.current === player) setState(player.state());
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
   }
-  async function changeSource(next: number) {
-    if (audioIndex === next || !title) return;
-    setAudioIndex(next);
-    if (!session.current) { selection.current++; return; }
+  async function reopen(source?: AssociatedAudioFile<File>, allAudioTracks = false) {
+    if (!session.current) return;
     const current = resumeState(session.current);
     const released = stop(), requested = selection.current;
     setPhase('opening');
     await released;
-    if (requested === selection.current) await start(title.companions[next], current);
+    if (requested === selection.current) await start(source, current, allAudioTracks);
+  }
+  function changeSource(next: number) {
+    if (audioIndex === next || !title) return;
+    setAudioIndex(next);
+    if (!session.current) { selection.current++; return; }
+    return reopen(title.companions[next]);
+  }
+  async function changeTrack(change: () => Promise<void>) {
+    const player = session.current;
+    if (!player) return;
+    try { await change(); if (session.current === player) setState(player.state()); }
+    catch (reason) { if (session.current === player) setError(String(reason)); }
   }
   function full() {
     if (!session.current) return;
@@ -175,8 +188,7 @@ function PlayerApp() {
         {captions && <fieldset className="audio-options"><legend>{t('player:subtitles')}</legend>
           <ChoiceMenu<number> label={t('player:subtitleTrack')} hideLabel value={captions.selected()}
             choices={[{ value: -1, label: t('common:off') }, ...captions.tracks.map(track => ({ value: track.id, label: track.label }))]}
-            onChange={next => void captions.select(next).then(() => { if (session.current) setState(session.current.state()); })
-              .catch(reason => setError(String(reason)))} />
+            onChange={next => void changeTrack(() => captions.select(next))} />
           <label>{t('player:subtitleDelay')}<input type="number" step="1" value={subtitleDelay} onChange={e => {
             const value = e.currentTarget.valueAsNumber;
             if (Number.isFinite(value)) {
@@ -184,16 +196,15 @@ function PlayerApp() {
               void Promise.resolve(captions.delay(value)).catch(reason => setError(String(reason)));
             }
           }} /></label></fieldset>}
-        {audio && <fieldset className="audio-options"><legend>{t('player:audioTracks')}</legend>
-          <ChoiceMenu<number> label={t('player:audioTrack')} hideLabel value={audio.selected()}
-            choices={audio.tracks.map(track => ({ value: track.id,
-              label: [track.title || t('player:numberedTrack', { number: track.id + 1 }), track.language].filter(Boolean).join(' · ') }))}
-            onChange={next => void audio.select(next).then(() => { if (session.current) setState(session.current.state()); })
-              .catch(reason => setError(String(reason)))} />
-          <label>{t('player:audioDelay')}<input type="number" step="1" value={delay} onChange={e => {
+        {(hasUnlistedAudio || showAudioMenu) && <fieldset className="audio-options" disabled={phase === 'opening'}><legend>{t('player:audioTracks')}</legend>
+          {showAudioMenu && <ChoiceMenu<number> label={t('player:audioTrack')} hideLabel value={audio.selected()}
+            choices={audioTracks.map(track => ({ value: track.id, label: audioTrackLabel(track) }))}
+            onChange={next => void changeTrack(() => audio.select(next))} />}
+          {hasUnlistedAudio && <button onClick={() => void reopen(undefined, true)}>{t('player:showAllAudioTracks')}</button>}
+          {audio?.delay && <label>{t('player:audioDelay')}<input type="number" step="1" value={delay} onChange={e => {
             const value = e.currentTarget.valueAsNumber;
-            if (Number.isFinite(value)) { audio.delay(value); setDelay(value); }
-          }} /></label></fieldset>}
+            if (Number.isFinite(value)) { audio.delay?.(value); setDelay(value); }
+          }} /></label>}</fieldset>}
         {error && <p role="alert" className="error">{error}</p>}</section>
         <aside aria-label={t('player:queue')}><h2>{t('player:queue')}</h2><ol>{titles.map(({ file: item }, i) => <li key={i}>
           <button aria-current={i === index ? 'true' : undefined} onClick={() => select(i)}>

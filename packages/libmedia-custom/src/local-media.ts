@@ -1,7 +1,7 @@
 import { av1ContentCodec, hevcContentCodec, vp9ContentCodec } from './mp4-video-codec.ts';
 
 interface Box { type: string; data: number; end: number }
-interface Tracks { codecs: string[]; video: boolean; audio: boolean }
+interface Tracks { codecs: string[]; video: boolean; audioTrackCount: number }
 const ascii = new TextDecoder('ascii');
 const hex = (n: number) => n.toString(16).padStart(2, '0');
 
@@ -32,7 +32,7 @@ async function mp4Tracks(file: Blob): Promise<Tracks | undefined> {
   }
   const moov = await find({ type: '', data: 0, end: file.size }, 'moov');
   if (!moov) return;
-  const tracks: Tracks = { codecs: [], video: false, audio: false };
+  const tracks: Tracks = { codecs: [], video: false, audioTrackCount: 0 };
   for await (const track of boxes(moov.data, moov.end)) {
     if (track.type !== 'trak') continue;
     const mdia = await find(track, 'mdia');
@@ -86,7 +86,7 @@ async function mp4Tracks(file: Blob): Promise<Tracks | undefined> {
       tracks.codecs.push(codec);
     }
     if (!entries || entries !== new DataView((await bytes(stsd.data + 4, stsd.data + 8)).buffer).getUint32(0)) return;
-    if (video) tracks.video = true; else tracks.audio = true;
+    if (video) tracks.video = true; else tracks.audioTrackCount++;
   }
   if (remaining > 0 && tracks.codecs.length) return tracks;
 }
@@ -123,7 +123,7 @@ function aacObjectType(data: Uint8Array) {
 
 function webmTracks(data: Uint8Array): Tracks | undefined {
   const codecs: Record<string, string> = { V_VP8: 'vp8', V_VP9: 'vp9', V_AV1: 'av01', A_OPUS: 'opus', A_VORBIS: 'vorbis' };
-  const tracks: Tracks = { codecs: [], audio: false, video: false };
+  const tracks: Tracks = { codecs: [], audioTrackCount: 0, video: false };
   function* elements(start: number, end: number) {
     let at = start;
     function vint(id: boolean) {
@@ -162,7 +162,7 @@ function webmTracks(data: Uint8Array): Tracks | undefined {
           }
           if (type !== 1 && type !== 2) continue;
           if (!codec) return;
-          if (type === 1) tracks.video = true; else tracks.audio = true;
+          if (type === 1) tracks.video = true; else tracks.audioTrackCount++;
           tracks.codecs.push(codec);
         }
         if (tracks.codecs.length) return tracks;
@@ -176,6 +176,6 @@ export async function inspectLocalMedia(file: Blob) {
   const webm = head.length >= 4 && new DataView(head.buffer).getUint32(0) === 0x1a45dfa3;
   const tracks = webm ? webmTracks(new Uint8Array(await file.slice(0, 65536).arrayBuffer()))
     : ascii.decode(head.subarray(4, 8)) === 'ftyp' ? await mp4Tracks(file) : undefined;
-  if (tracks) return { hasAudio: tracks.audio,
+  if (tracks) return { hasAudio: tracks.audioTrackCount > 0, audioTrackCount: tracks.audioTrackCount,
     contentType: (tracks.video ? 'video/' : 'audio/') + (webm ? 'webm' : 'mp4') + '; codecs="' + [...new Set(tracks.codecs)].join(',') + '"' };
 }

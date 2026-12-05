@@ -21,8 +21,11 @@ for (const engine of engines) {
     const file = apple ? 'movie.mp4' : 'movie.webm';
     const encoding = apple ? ['-c:v', 'libx264', '-profile:v', 'baseline', '-c:a', 'aac', '-movflags', '+faststart'] :
       ['-c:v', 'libvpx', '-c:a', 'libopus'];
+    const alternate = apple ? ['-f', 'lavfi', '-i', 'sine=frequency=960:sample_rate=48000',
+      '-map', '0:v', '-map', '1:a', '-map', '2:a', '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=jpn',
+      '-disposition:a:0', 'default', '-disposition:a:1', '0'] : [];
     execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=12',
-      '-f', 'lavfi', '-i', 'sine=frequency=480:sample_rate=48000', '-t', '3', '-threads', '1',
+      '-f', 'lavfi', '-i', 'sine=frequency=480:sample_rate=48000', ...alternate, '-t', '3', '-threads', '1',
       ...encoding, '-flags:v', '+bitexact', '-fflags', '+bitexact', file], { cwd: dir });
     const media = await readFile(join(dir, file));
     const audioFile = apple ? 'sound.m4a' : 'sound.webm';
@@ -101,6 +104,28 @@ for (const engine of engines) {
     if (system.audio !== undefined) assert.equal(system.audio, 'playback');
     if (system.media !== undefined) {
       assert.equal(system.media, 'playing'); assert.equal(system.title, 'Direct playback');
+    }
+    if (apple) {
+      const switched = await page.evaluate(async () => {
+        const { audio, video } = direct;
+        const native = Array.from(video.audioTracks);
+        const choices = audio.tracks;
+        const previous = audio.selected();
+        const next = choices.find(track => track.id !== previous);
+        video.pause();
+        const time = video.currentTime;
+        await audio.select(next.id);
+        const index = choices.indexOf(next);
+        const result = { languages: choices.map(track => track.language), selected: audio.selected() === next.id,
+          exclusive: native.every((track, i) => track.enabled === (i === index)), held: video.paused && video.currentTime === time };
+        await audio.select(previous);
+        return { ...result, restored: audio.selected() === previous, time };
+      });
+      assert.equal(switched.languages.length, 2);
+      assert.equal(new Set(switched.languages).size, 2);
+      assert.ok(switched.selected && switched.exclusive && switched.held && switched.restored, JSON.stringify(switched));
+      await page.evaluate(() => direct.video.play());
+      await page.waitForFunction(time => direct.video.currentTime > time + 0.1, switched.time);
     }
     const initial = await page.evaluate(() => {
       const { video } = direct;
