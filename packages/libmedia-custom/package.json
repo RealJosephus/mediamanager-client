@@ -2,5 +2,12 @@
   "name": "@mediamanager/libmedia-custom",
   "private": true,
   "type": "module",
-  "license": "GPL-3.0-or-later"
+  "exports": {
+    "./ass-overlay": "./src/ass-overlay.ts",
+    "./subtitle-fonts": "./src/subtitle-fonts.ts"
+  },
+  "license": "GPL-3.0-or-later",
+  "dependencies": {
+    "jassub": "2.5.38"
+  }
 }

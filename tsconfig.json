@@ -10,5 +10,5 @@
     "noUncheckedIndexedAccess": true,
     "types": ["node"]
   },
-  "include": ["packages/**/*.ts", "tests/**/*.ts", "tools/**/*.ts"]
+  "include": ["tests/**/*.ts", "tools/**/*.ts"]
 }

@@ -1,0 +1,47 @@
+name: Subtitle rendering
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/subtitles.yml'
+      - 'packages/libmedia-custom/src/**'
+      - 'packages/libmedia-custom/package.json'
+      - 'tests/subtitles/**'
+      - 'tests/browser/subtitle*'
+      - 'tests/browser/subtitle-host/**'
+      - 'pnpm-lock.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.16.0
+          package-manager-cache: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - run: pnpm install --frozen-lockfile
+      - name: Generate the two-face font and a black video
+        run: |
+          mkdir -p .test-input
+          python -m venv .test-input/font-tools
+          .test-input/font-tools/bin/pip install fonttools==4.58.5
+          .test-input/font-tools/bin/python tests/browser/subtitle-font-fixture.py .test-input/caption.ttc
+          pnpm exec playwright install --with-deps chromium
+          sudo apt-get install -y ffmpeg
+          ffmpeg -loglevel error -f lavfi -i color=black:size=320x180:rate=12 -t 2 -c:v libvpx \
+            -threads 1 -an -fflags +bitexact -flags:v +bitexact .test-input/black.webm
+      - name: Render ASS and check attached fonts and worker cleanup
+        env:
+          TTC_FIXTURE: .test-input/caption.ttc
+          BLACK_VIDEO: .test-input/black.webm
+        run: node --test tests/browser/subtitles.test.mjs
