@@ -1,0 +1,121 @@
+interface Controls {
+  play(): void | Promise<void>;
+  pause(): void | Promise<void>;
+  seek(seconds: number): void | Promise<void>;
+  position(): number;
+  duration(): number;
+}
+
+const owners = new WeakMap<Navigator, () => void>();
+const viewportStyles = { position: 'fixed', top: '0', right: '0', bottom: '0', left: '0', width: '100dvw', height: '100dvh',
+  'max-width': 'none', 'max-height': 'none', 'z-index': '2147483647', 'background-color': 'black' };
+
+/** Keeps the complete player surface, including overlays, in the document during immersive playback. */
+export function createPlaybackPresentation(container: HTMLElement, controls: Controls, metadata?: MediaMetadataInit) {
+  const document = container.ownerDocument;
+  const view = document.defaultView!;
+  const navigator = view.navigator as Navigator & { audioSession?: { type: string } };
+  const listeners = new AbortController();
+  const styles = new Map<string, [string, string]>();
+  const handlers: MediaSessionAction[] = [];
+  let sentinel: WakeLockSentinel | undefined;
+  let requesting = false, playing = false, closed = false;
+  let previousType: string | undefined, previousMetadata: MediaMetadata | null = null;
+  let previousState: MediaSessionPlaybackState = 'none';
+
+  function wantsLock() {
+    return !closed && playing && styles.size > 0 && document.visibilityState === 'visible';
+  }
+  function updateLock() {
+    if (!wantsLock()) {
+      if (sentinel) { void sentinel.release().catch(() => {}); sentinel = undefined; }
+      return;
+    }
+    if (requesting || sentinel || !navigator.wakeLock) return;
+    requesting = true;
+    void navigator.wakeLock.request('screen').then(lock => {
+      if (!wantsLock()) { void lock.release().catch(() => {}); return; }
+      sentinel = lock;
+      lock.addEventListener('release', () => { if (sentinel === lock) sentinel = undefined; }, { once: true });
+    }, () => { /* The browser may deny a screen lock while power saving. */ }).finally(() => { requesting = false; });
+  }
+  function setImmersive(enabled: boolean) {
+    if (enabled === !!styles.size || (enabled && (closed || owners.get(navigator) !== relinquish))) return;
+    if (enabled) {
+      for (const [key, value] of Object.entries(viewportStyles)) {
+        styles.set(key, [container.style.getPropertyValue(key), container.style.getPropertyPriority(key)]);
+        container.style.setProperty(key, value);
+      }
+    } else {
+      for (const [key, [value, priority]] of styles) container.style.setProperty(key, value, priority);
+      styles.clear();
+    }
+    updateLock();
+  }
+  function relinquish() {
+    if (owners.get(navigator) !== relinquish) return;
+    owners.delete(navigator);
+    playing = false;
+    setImmersive(false);
+    if (navigator.audioSession && previousType !== undefined) navigator.audioSession.type = previousType;
+    if (navigator.mediaSession) {
+      for (const action of handlers) navigator.mediaSession.setActionHandler(action, null);
+      handlers.length = 0;
+      navigator.mediaSession.metadata = previousMetadata;
+      navigator.mediaSession.playbackState = previousState;
+    }
+  }
+  function activate() {
+    if (closed || owners.get(navigator) === relinquish) return;
+    owners.get(navigator)?.();
+    owners.set(navigator, relinquish);
+    if (navigator.audioSession) {
+      previousType = navigator.audioSession.type;
+      navigator.audioSession.type = 'playback';
+    }
+    const system = navigator.mediaSession;
+    if (!system) return;
+    previousMetadata = system.metadata;
+    previousState = system.playbackState;
+    system.metadata = metadata && view.MediaMetadata ? new view.MediaMetadata(metadata) : null;
+    const actions = {
+      play: () => controls.play(), pause: () => controls.pause(),
+      seekto: (detail: MediaSessionActionDetails) => detail.seekTime,
+      seekbackward: (detail: MediaSessionActionDetails) => controls.position() - (detail.seekOffset ?? 10),
+      seekforward: (detail: MediaSessionActionDetails) => controls.position() + (detail.seekOffset ?? 10),
+    };
+    for (const action of Object.keys(actions) as (keyof typeof actions)[]) {
+      try {
+        system.setActionHandler(action, details => {
+          if (owners.get(navigator) !== relinquish) return;
+          void Promise.resolve().then(() => {
+            if (owners.get(navigator) !== relinquish) return;
+            const result = actions[action](details);
+            if (typeof result !== 'number') return result;
+            const duration = controls.duration();
+            if (Number.isFinite(result)) return controls.seek(Math.max(0, Math.min(Number.isFinite(duration) ? duration : Infinity, result)));
+          }).catch(error => container.dispatchEvent(new CustomEvent('playbackerror', { detail: error })));
+        });
+        handlers.push(action);
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === 'NotSupportedError')) throw error;
+      }
+    }
+  }
+  document.addEventListener('visibilitychange', updateLock, { signal: listeners.signal });
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') setImmersive(false); }, { signal: listeners.signal });
+  return {
+    activate, setImmersive,
+    setPlaying(value: boolean) {
+      if (closed || owners.get(navigator) !== relinquish) return;
+      playing = value;
+      if (navigator.mediaSession) navigator.mediaSession.playbackState = value ? 'playing' : 'paused';
+      updateLock();
+    },
+    destroy() {
+      closed = true;
+      listeners.abort();
+      relinquish();
+    },
+  };
+}

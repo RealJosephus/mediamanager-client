@@ -42,7 +42,7 @@ test('keeps native video aligned to independently decoded audio across pause, se
   t.after(() => t.diagnostic(JSON.stringify({ codec, engine: browser.version(), decoder: properties.get('kVideoDecoderName'),
     platform: properties.get('kIsPlatformVideoDecoder'), decoders, errors,
     videoSha256: createHash('sha256').update(video).digest('hex'), audioSha256: createHash('sha256').update(audio).digest('hex') })));
-  for (const name of ['companion-audio', 'hybrid-playback']) {
+  for (const name of ['companion-audio', 'hybrid-playback', 'playback-presentation']) {
     const source = await readFile(new URL(`../../packages/libmedia-custom/src/${name}.ts`, import.meta.url), 'utf8');
     await page.route(`**/modules/${name}.ts`, route => route.fulfill({ contentType: 'text/javascript', body: stripTypeScriptTypes(source) }));
   }

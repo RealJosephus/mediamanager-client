@@ -94,6 +94,8 @@ jobs:
         env:
           LIBMEDIA_DIST: .test-input/libmedia/dist
         run: node --test tests/browser/managed-media.test.mjs
+      - name: Play a direct video with captions and no decoder heap
+        run: node --test tests/browser/native-playback.test.mjs
   apple-media:
     runs-on: macos-15
     timeout-minutes: 30
@@ -129,3 +131,4 @@ jobs:
           command -v ffmpeg || brew install ffmpeg
           pnpm exec playwright install webkit
           node --test tests/browser/managed-media.test.mjs
+          node --test tests/browser/native-playback.test.mjs

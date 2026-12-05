@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { stripTypeScriptTypes } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { chromium, firefox, webkit } from 'playwright';
+
+const apple = process.platform === 'darwin';
+const engines = apple ? [webkit] : [chromium, firefox];
+const type = apple ? 'video/mp4; codecs="avc1.42C00A, mp4a.40.2"' : 'video/webm; codecs="vp8, opus"';
+
+for (const engine of engines) {
+  test(`${engine.name()} plays direct audio, video and captions without loading a decoder heap`, { timeout: 50000 }, async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'mediamanager-direct-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const file = apple ? 'movie.mp4' : 'movie.webm';
+    const encoding = apple ? ['-c:v', 'libx264', '-profile:v', 'baseline', '-c:a', 'aac', '-movflags', '+faststart'] :
+      ['-c:v', 'libvpx', '-c:a', 'libopus'];
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=12',
+      '-f', 'lavfi', '-i', 'sine=frequency=480:sample_rate=48000', '-t', '3', '-threads', '1',
+      ...encoding, '-flags:v', '+bitexact', '-fflags', '+bitexact', file], { cwd: dir });
+    const media = await readFile(join(dir, file));
+    const module = stripTypeScriptTypes(await readFile(new URL('../../packages/libmedia-custom/src/native-playback.ts', import.meta.url), 'utf8'));
+    const presentation = stripTypeScriptTypes(await readFile(new URL('../../packages/libmedia-custom/src/playback-presentation.ts', import.meta.url), 'utf8'));
+    const requests = [];
+    const server = createServer((req, res) => {
+      requests.push(req.url);
+      switch (req.url) {
+        case '/':
+          return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<!doctype html><button>Play</button><main></main>');
+        case '/native.js': return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(module);
+        case '/playback-presentation.ts': return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(presentation);
+        case '/captions.vtt': return res.writeHead(200, { 'Content-Type': 'text/vtt' }).end('WEBVTT\n\n00:00:00.000 --> 00:00:03.000\nOpening\n');
+        case '/movie': {
+          const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+          const start = range ? Number(range[1]) : 0;
+          const end = range?.[2] ? Math.min(Number(range[2]), media.length - 1) : media.length - 1;
+          if (start > end) return res.writeHead(416, { 'Content-Range': `bytes */${media.length}` }).end();
+          if (range) res.setHeader('Content-Range', `bytes ${start}-${end}/${media.length}`);
+          return res.writeHead(range ? 206 : 200, { 'Content-Type': type.split(';')[0], 'Accept-Ranges': 'bytes',
+            'Content-Length': end - start + 1 }).end(media.subarray(start, end + 1));
+        }
+        case '/bad': return res.writeHead(200, { 'Content-Type': type.split(';')[0] }).end('invalid media');
+        case '/pending': return;
+        default: return res.writeHead(404).end();
+      }
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage(), errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.addInitScript(() => {
+      window.allocations = 0;
+      WebAssembly.Memory = new Proxy(WebAssembly.Memory, { construct(target, args) {
+        allocations++;
+        return Reflect.construct(target, args);
+      } });
+    });
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.evaluate(async type => {
+      const { openWebPlayback } = await import('/native.js');
+      window.calls = 0;
+      const container = document.querySelector('main');
+      window.open = (overrides = {}, signal) => openWebPlayback({ container, signal,
+        native: { url: '/movie', contentType: type, hasAudio: true,
+          metadata: { title: 'Direct playback' },
+          textTracks: [{ url: '/captions.vtt', language: 'en', label: 'English', default: true }], ...overrides },
+        openEngine: async () => ++window.calls });
+      document.querySelector('button').onclick = () => { window.opening = window.open(); };
+    }, type);
+    await page.click('button');
+    await page.evaluate(async () => { window.direct = await opening; });
+    await page.waitForFunction(() => direct.video?.currentTime > 0.1 && direct.video?.textTracks[0]?.cues?.length === 1);
+    const system = await page.evaluate(() => {
+      const container = document.querySelector('main');
+      const overlay = document.createElement('span');
+      overlay.textContent = 'Overlay'; container.append(overlay);
+      direct.setImmersive(true);
+      const bounds = container.getBoundingClientRect();
+      const result = { width: bounds.width, height: bounds.height, viewport: [innerWidth, innerHeight],
+        overlay: overlay.isConnected && direct.video.parentNode === overlay.parentNode, audio: navigator.audioSession?.type,
+        media: navigator.mediaSession?.playbackState, title: navigator.mediaSession?.metadata?.title };
+      direct.setImmersive(false); overlay.remove();
+      return { ...result, restored: container.style.position === '' };
+    });
+    assert.deepEqual([system.width, system.height], system.viewport);
+    assert.ok(system.overlay && system.restored);
+    if (system.audio !== undefined) assert.equal(system.audio, 'playback');
+    if (system.media !== undefined) {
+      assert.equal(system.media, 'playing'); assert.equal(system.title, 'Direct playback');
+    }
+    const initial = await page.evaluate(() => {
+      const { video } = direct;
+      const result = { route: direct.route, width: video.videoWidth, height: video.videoHeight,
+        language: video.textTracks[0].language, label: video.textTracks[0].cues[0].text, inline: video.playsInline,
+        ownsAudio: !video.muted && !video.disablePictureInPicture, calls, allocations };
+      direct.destroy(); direct.destroy();
+      return { ...result, released: !video.isConnected && !video.hasAttribute('src') && !video.children.length };
+    });
+    assert.deepEqual(initial, { route: 'native', width: 128, height: 72, language: 'en', label: 'Opening', inline: true,
+      ownsAudio: true, calls: 0, allocations: 0, released: true });
+    assert.ok(requests.includes('/captions.vtt'));
+    const fallback = await page.evaluate(async () => {
+      const high10 = await window.open({ url: '/forbidden', contentType: 'video/mp4; codecs="avc1.6E001F"' });
+      const broken = await window.open({ url: '/bad' });
+      const controller = new AbortController();
+      const pending = window.open({ url: '/pending' }, controller.signal);
+      controller.abort('switch title');
+      const reason = await pending.catch(value => value);
+      return { routes: [high10, broken], reason, nodes: document.querySelector('main').children.length, calls, allocations };
+    });
+    assert.deepEqual(fallback, { routes: [{ route: 'engine', session: 1 }, { route: 'engine', session: 2 }],
+      reason: 'switch title', nodes: 0, calls: 2, allocations: 0 });
+    assert.ok(!requests.some(url => url === '/forbidden' || /avplayer|\.wasm/.test(url)));
+    assert.deepEqual(errors, []);
+    t.diagnostic(JSON.stringify({ engine: engine.name(), version: browser.version(),
+      sha256: createHash('sha256').update(media).digest('hex'), ...initial, system, requests }));
+  });
+}

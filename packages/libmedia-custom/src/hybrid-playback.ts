@@ -1,4 +1,5 @@
 import { openCompanionAudio, type AssociatedAudioFile, type CompanionPlayer } from './companion-audio.ts';
+import { createPlaybackPresentation } from './playback-presentation.ts';
 
 interface AudioOutputTimestamp {
   mediaTime: number;
@@ -86,6 +87,7 @@ interface HybridOptions<T> {
   createPlayer(options: { container: HTMLDivElement; checkUseMSE: () => boolean;
     enableAudioOutputClock?: boolean; enableAudioWorklet?: boolean; enableWebCodecs?: boolean }): HybridPlayer<T>;
   observe?: (sample: PresentationSample) => void;
+  metadata?: MediaMetadataInit;
 }
 
 async function both(first: Promise<unknown>, second: Promise<unknown>) {
@@ -94,7 +96,7 @@ async function both(first: Promise<unknown>, second: Promise<unknown>) {
 }
 
 /** Owns the video-only native pipeline and a separately selectable audio-only pipeline. */
-export async function openHybridPlayback<T>({ container, video, audio, createPlayer, observe }: HybridOptions<T>) {
+export async function openHybridPlayback<T>({ container, video, audio, createPlayer, observe, metadata }: HybridOptions<T>) {
   const videoHost = container.ownerDocument.createElement('div');
   videoHost.style.cssText = 'width:100%;height:100%';
   const audioHost = container.ownerDocument.createElement('div');
@@ -103,11 +105,13 @@ export async function openHybridPlayback<T>({ container, video, audio, createPla
   let videoPlayer: HybridPlayer<T> | undefined;
   let audioSession: Awaited<ReturnType<typeof openCompanionAudio<T>>> | undefined;
   let sync: ReturnType<typeof synchronizeHybridVideo> | undefined;
+  let presentation: ReturnType<typeof createPlaybackPresentation> | undefined, selectedId: number | undefined;
   let pending = Promise.resolve(), closing: Promise<void> | undefined;
   let delayMs = 0;
   let seeking = false, lastAudioTime: number | undefined;
   let seekBoundary: { midpoint: number; forward: boolean } | undefined;
   const destroy = () => closing ??= pending.then(async () => {
+    presentation?.destroy();
     sync?.destroy();
     try { await both(videoPlayer?.destroy() ?? Promise.resolve(), audioSession?.destroy() ?? Promise.resolve()); }
     finally { videoHost.remove(); audioHost.remove(); }
@@ -136,16 +140,23 @@ export async function openHybridPlayback<T>({ container, video, audio, createPla
       lastAudioTime = stamp.mediaTime;
       return stamp;
     };
-    return {
+    const playback = {
       tracks: session.tracks,
       play(id: number) {
         return enqueue(async () => {
           if (!session.tracks.some(track => track.id === id)) throw new RangeError('Unknown companion audio track');
-          await both(native.play({ video: true, audio: false, subtitle: false }), (async () => {
-            const alreadyStarted = software.getSelectedAudioStreamId() !== -1;
-            await session.select(id);
-            if (alreadyStarted) await software.play();
-          })());
+          presentation!.activate();
+          try {
+            await both(native.play({ video: true, audio: false, subtitle: false }), (async () => {
+              const alreadyStarted = software.getSelectedAudioStreamId() !== -1;
+              await session.select(id);
+              if (alreadyStarted) await software.play();
+            })());
+          } catch (error) {
+            presentation!.setPlaying(false);
+            await both(native.pause(), software.pause());
+            throw error;
+          }
           if (!sync) {
             const surface = videoHost.querySelector('video');
             if (!surface || !native.isMSE() || !surface.requestVideoFrameCallback) {
@@ -155,9 +166,14 @@ export async function openHybridPlayback<T>({ container, video, audio, createPla
             sync = synchronizeHybridVideo(surface, readAudio, observe);
             sync.setAudioDelay(delayMs);
           }
+          selectedId = id;
+          presentation!.setPlaying(true);
         });
       },
-      pause: () => enqueue(async () => { await both(native.pause(), software.pause()); }),
+      pause: () => enqueue(async () => {
+        await both(native.pause(), software.pause());
+        presentation!.setPlaying(false);
+      }),
       seek(seconds: number) {
         return enqueue(async () => {
           if (!Number.isFinite(seconds) || seconds < 0) throw new RangeError('Invalid playback position');
@@ -177,8 +193,16 @@ export async function openHybridPlayback<T>({ container, video, audio, createPla
         sync?.setAudioDelay(milliseconds);
         delayMs = milliseconds;
       },
+      setImmersive: (value: boolean) => presentation!.setImmersive(value),
       destroy,
     };
+    presentation = createPlaybackPresentation(container, {
+      play: () => selectedId === undefined ? undefined : playback.play(selectedId),
+      pause: playback.pause, seek: playback.seek,
+      position: () => videoHost.querySelector('video')?.currentTime ?? 0,
+      duration: () => videoHost.querySelector('video')?.duration ?? NaN,
+    }, metadata);
+    return playback;
   } catch (error) {
     await destroy();
     throw error;
