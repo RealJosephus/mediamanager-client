@@ -4,13 +4,29 @@ import re
 import subprocess
 import sys
 import time
+from contextlib import closing
 from pathlib import Path
 
 from PIL import ImageGrab
+from Xlib.display import Display
 
 
 def command(*args):
     return subprocess.check_output(args, text=True).strip()
+
+
+def wait_for_desktop():
+    with closing(Display()) as display:
+        screen = display.get_default_screen()
+        selections = {name: display.intern_atom(name) for name in (f"WM_S{screen}", f"_NET_WM_CM_S{screen}")}
+        deadline = time.monotonic() + 15
+        while True:
+            missing = [name for name, atom in selections.items() if not display.get_selection_owner(atom)]
+            if not missing:
+                return
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"No X11 selection owner for {', '.join(missing)}")
+            time.sleep(0.1)
 
 
 def wait_for(description, check):
@@ -59,6 +75,7 @@ def click(x_fraction=None, right=None):
 
 
 fixture = Path(sys.argv[2]).resolve()
+wait_for_desktop()
 process = subprocess.Popen([sys.argv[1], "--software-gpu", str(fixture)])
 try:
     window = wait_for("The React controls did not receive the native file", lambda: find_window(re.escape(fixture.name) + r" \| MediaManager$"))

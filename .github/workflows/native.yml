@@ -77,7 +77,7 @@ jobs:
             librubberband-dev libx264-dev liblcms2-dev libvulkan-dev libshaderc-dev glslang-dev spirv-tools \
             libegl-dev libgl-dev libx11-dev libxext-dev libxrandr-dev libxpresent-dev libxss-dev \
             libxinerama-dev libxi-dev libxkbcommon-x11-dev libdrm-dev xvfb xauth mesa-vulkan-drivers libgl1-mesa-dri \
-            libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev xdotool x11-utils openbox xcompmgr dbus-x11 python3-pil \
+            libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev xdotool x11-utils openbox xcompmgr dbus-x11 python3-pil python3-xlib \
             libwayland-dev wayland-protocols sway grim wtype
       - id: system
         run: echo "digest=$(dpkg-query -W | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
@@ -144,9 +144,10 @@ jobs:
           "$prefix/bin/ffmpeg" -loglevel error -f lavfi -i 'color=lime:s=128x72:r=8:d=30' \
             -f lavfi -i 'color=magenta:s=128x72:r=8:d=30' -filter_complex 'concat=n=2:v=1:a=0' -threads 1 -c:v ffv1 -fflags +bitexact "$movie"
           sha256sum "$movie"
-          dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 +extension Composite' bash -ec '
-            openbox >/tmp/mediamanager-wm.log 2>&1 &
-            xcompmgr -n >/tmp/mediamanager-compositor.log 2>&1 &
+          xvfb-run -a -s '-screen 0 1280x800x24 +extension Composite' dbus-run-session -- bash -ec '
+            mkdir -p .test-output
+            openbox >.test-output/openbox.log 2>&1 &
+            xcompmgr -n >.test-output/xcompmgr.log 2>&1 &
             /usr/bin/python3 tests/native/desktop.py apps/tauri/target/debug/mediamanager-desktop "$1"
           ' -- "$movie"
       - name: Run the same desktop app on a native Wayland subsurface
@@ -176,6 +177,8 @@ jobs:
           name: native-desktop-screen
           path: |
             .test-output/native-desktop.png
+            .test-output/openbox.log
+            .test-output/xcompmgr.log
             .test-output/wayland-desktop.png
             .test-output/sway.log
           if-no-files-found: ignore
