@@ -8,7 +8,7 @@ import type { SavedHeadsetLayout } from './headset-layout';
 
 interface Status extends TransportState {
   title: string | null; immersiveAvailable?: boolean; pictureInPictureAvailable?: boolean; notice?: string; documentRevision?: number;
-  stereoMode?: string; projectionMode?: string; hasSubtitles?: boolean; savedLayout?: SavedHeadsetLayout; layoutPending?: boolean;
+  stereoMode?: string; projectionMode?: string; displayAspect?: number; hasSubtitles?: boolean; savedLayout?: SavedHeadsetLayout; layoutPending?: boolean;
 }
 
 async function readStatistics(): Promise<PlaybackStatistics> {
@@ -80,7 +80,7 @@ export function NativePlayerApp() {
       {state.pictureInPictureAvailable && <button className="secondary" onClick={() => void command('picture_in_picture')}>
         {t('player:pictureInPicture')}</button>}
       {state.immersiveAvailable && <HeadsetOptions key={state.documentRevision ?? state.title}
-        title={state.title} stereoMode={state.stereoMode} projectionMode={state.projectionMode} hasSubtitles={state.hasSubtitles}
+        title={state.title} stereoMode={state.stereoMode} projectionMode={state.projectionMode} displayAspect={state.displayAspect} hasSubtitles={state.hasSubtitles}
         saved={state.savedLayout} loading={state.layoutPending}
         save={layout => command('save_headset_layout', { documentRevision: state.documentRevision, layout })}
         enter={args => void command('enter_immersive', { ...args, documentRevision: state.documentRevision })} />}

@@ -36,6 +36,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private var documentRevision = 0L
     private var stereoMode: String? = null
     private var projectionMode: String? = null
+    private var displayAspect: Double? = null
     private var subtitleTrack = 0
     private val headsetIO = Executors.newSingleThreadExecutor()
     private val computeInfo by lazy {
@@ -87,6 +88,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                         documentRevision++
                         stereoMode = null
                         projectionMode = null
+                        displayAspect = null
                         subtitleTrack = 0
                         headsetNotice = null
                         readLayout(uri)
@@ -111,6 +113,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                                 documentRevision++
                                 stereoMode = null
                                 projectionMode = null
+                                displayAspect = null
                                 subtitleTrack = 0
                                 readLayout(uri)
                             }
@@ -184,15 +187,17 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 put("documentRevision", documentRevision)
                 put("layoutPending", layoutPending)
                 savedLayout?.let { layout -> put("savedLayout", layout) }
-                if (stereoMode == null && optDouble("duration", 0.0) > 0) {
+                if ((stereoMode == null || displayAspect == null) && optDouble("duration", 0.0) > 0) {
                     val stats = org.json.JSONObject(it.statistics())
                     if (!stats.isNull("hevcViews")) stereoMode = "mv-hevc-" + stats.getString("hevcViews")
                     else if (!stats.isNull("stereoMode")) stereoMode = stats.getString("stereoMode")
                     if (!stats.isNull("projection")) projectionMode = stats.getString("projection")
+                    displayAspect = stats.optDouble("displayAspect").takeIf { ratio -> ratio.isFinite() && ratio > 0 }
                     subtitleTrack = stats.optInt("subtitleTrack", 0)
                 }
                 stereoMode?.let { mode -> put("stereoMode", mode) }
                 projectionMode?.let { mode -> put("projectionMode", mode) }
+                displayAspect?.let { ratio -> put("displayAspect", ratio) }
                 put("hasSubtitles", subtitleTrack > 0)
             }
             headsetNotice?.let { message -> put("notice", message) }

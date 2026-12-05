@@ -11,6 +11,11 @@ export interface SavedHeadsetLayout {
 }
 
 type Axis = 'sbs' | 'tab';
+type Scale = 'half' | 'full';
+interface StereoTag { axis: Axis; scale?: Scale; reversed?: boolean }
+const cinemaAspects = [4 / 3, 1.5, 16 / 9, 1.85, 2.39];
+const eyeAspects: Record<Screen, number[]> = { flat: cinemaAspects, cylinder: cinemaAspects,
+  '180': [1], '360': [2], fisheye: [1], cubemap: [1.5], eac: [1.5] };
 const stereoModes = new Map<string, Axis>([['sbs2l', 'sbs'], ['sbs2r', 'sbs'], ['ab2l', 'tab'], ['ab2r', 'tab']]);
 const projections = new Map<string, Screen>([['rectilinear', 'flat'], ['equirectangular', '360'], ['half-equirectangular', '180'],
   ['fisheye', 'fisheye'], ['cubemap', 'cubemap']]);
@@ -22,32 +27,58 @@ export function circularLensDegrees(title: string): number | undefined {
   return degrees >= 180 && degrees <= 220 ? degrees : undefined;
 }
 
-/** Container metadata determines the axis and eye order. File tags can describe anamorphic packing. */
-export function detectHeadsetLayout(title: string, stereoMode?: string | null, projectionMode?: string | null, saved?: SavedHeadsetLayout): {
-  projection: Screen | null; packing: Packing | null; swapEyes: boolean;
-} {
-  const name = title.toLowerCase().replace(/\.[a-z0-9]+$/, '');
-  const tags = name.matchAll(/(?:^|[^a-z0-9])(?:(h(?:alf)?|f(?:ull)?)[\s_.-]*)?(sbs|side[\s_.-]*by[\s_.-]*side|tab|ou|over[\s_.-]*under|top[\s_.-]*bottom)(?=$|[^a-z0-9])/g);
-  const hints = new Map<Axis, 'full' | 'half'>();
+function stereoTags(name: string) {
+  const tags = name.matchAll(/(?:^|[^a-z0-9])(?:(h(?:alf)?|f(?:ull)?)[\s_.-]*)?(sbs|side[\s_.-]*by[\s_.-]*side|tab|ou|over[\s_.-]*under|top[\s_.-]*bottom|lr|rl|tb|bt|3dh|3dv)(f)?(?=$|[^a-z0-9])/g);
+  const hints: StereoTag[] = [];
   for (const tag of tags) {
-    const axis = tag[2]!.startsWith('s') ? 'sbs' : 'tab';
-    hints.set(axis, tag[1]?.startsWith('h') ? 'half' : 'full');
+    const token = tag[2]!;
+    const axis = token.startsWith('s') || ['lr', 'rl', '3dh'].includes(token) ? 'sbs' : 'tab';
+    const scale = tag[1]?.startsWith('h') ? 'half' : tag[1] || tag[3] ? 'full' : undefined;
+    const reversed = ['rl', 'bt'].includes(token) ? true : ['lr', 'tb'].includes(token) ? false : undefined;
+    hints.push({ axis, scale, reversed });
   }
-  const panorama = [...name.matchAll(/(?:^|[^a-z0-9])(?:vr[\s_.-]*(180|360)|(180|360)(?:vr|deg|°))(?=$|[^a-z0-9])/g)]
+  return hints;
+}
+
+function scaleFromAspect(axis: Axis, screen: Screen | null, aspect?: number): Scale | undefined {
+  if (!screen || !aspect || !Number.isFinite(aspect) || aspect <= 0) return;
+  // Only infer a squeeze when one interpretation matches the shape of an undistorted eye.
+  const matches = (ratio: number) => eyeAspects[screen].some(shape => Math.abs(ratio / shape - 1) <= 0.04);
+  const full = matches(axis === 'sbs' ? aspect / 2 : aspect * 2), half = matches(aspect);
+  return full === half ? undefined : full ? 'full' : 'half';
+}
+
+/** Container metadata determines the axis and eye order. Explicit packing overrides the decoded display aspect. */
+export function detectHeadsetLayout(title: string, stereoMode?: string | null, projectionMode?: string | null,
+  saved?: SavedHeadsetLayout, aspect?: number): { projection: Screen | null; packing: Packing | null; swapEyes: boolean } {
+  const name = title.toLowerCase().replace(/\.[a-z0-9]+$/, '');
+  const panorama = [...name.matchAll(/(?:^|[^a-z0-9])(?:vr[\s_.-]*(180|360)|(180|360)(?:vr|deg|°|[x×]180))(?=$|[^a-z0-9])/g)]
     .map(tag => tag[1] ?? tag[2]);
   const taggedProjection = panorama.length && panorama.every(value => value === panorama[0]) ? panorama[0] as '180' | '360' : 'flat';
   let projection: Screen | null = panorama.length ? taggedProjection : saved?.projection ?? 'flat';
   if (projectionMode) projection = projections.get(projectionMode) ?? null;
   else if (circularLensDegrees(name)) projection = 'fisheye';
-  else if (/(?:^|[^a-z0-9])eac(?=$|[^a-z0-9])/.test(name)) projection = 'eac';
+  else if (/(?:^|[^a-z0-9])(?:eac(?:360)?|360eac)(?=$|[^a-z0-9])/.test(name)) projection = 'eac';
   if (stereoMode === 'mv-hevc-left-right' || stereoMode === 'mv-hevc-right-left')
     return { projection, packing: 'full-sbs', swapEyes: stereoMode === 'mv-hevc-right-left' };
   const tagged = stereoModes.get(stereoMode ?? '');
-  const axis = tagged ?? (hints.size === 1 ? hints.keys().next().value : undefined);
-  let packing: Packing | null = hints.size > 1 ? 'mono' : saved?.packing ?? 'mono';
-  if (stereoMode && !tagged && stereoMode !== 'mono' && stereoMode !== 'no') packing = null;
-  else if (axis) packing = `${hints.get(axis) ?? 'full'}-${axis}`;
-  const swapEyes = tagged ? stereoMode === 'sbs2r' || stereoMode === 'ab2r'
-    : !!saved?.swapEyes && packing !== 'mono' && packing === saved.packing;
+  if (stereoMode && !tagged && stereoMode !== 'mono' && stereoMode !== 'no')
+    return { projection, packing: null, swapEyes: false };
+  const hints = stereoTags(name);
+  const axes = new Set(hints.map(hint => hint.axis));
+  const axis = tagged ?? (axes.size === 1 ? hints[0]?.axis : undefined);
+  if (!axis) {
+    const packing = axes.size > 1 ? 'mono' : saved?.packing ?? 'mono';
+    return { projection, packing, swapEyes: packing !== 'mono' && !!saved?.swapEyes };
+  }
+  const matching = hints.filter(hint => hint.axis === axis);
+  const scales = new Set(matching.flatMap(hint => hint.scale ? [hint.scale] : []));
+  const orders = new Set(matching.flatMap(hint => hint.reversed === undefined ? [] : [hint.reversed]));
+  if (scales.size > 1 || (!tagged && orders.size > 1)) return { projection, packing: null, swapEyes: false };
+  const savedScale = saved?.packing.endsWith(axis) ? saved.packing.startsWith('half') ? 'half' : 'full' : undefined;
+  const scale = scales.values().next().value ?? scaleFromAspect(axis, projection, aspect) ?? savedScale ?? 'full';
+  const packing: Packing = `${scale}-${axis}`;
+  const swapEyes = tagged ? stereoMode === 'sbs2r' || stereoMode === 'ab2r' :
+    orders.values().next().value ?? (saved?.packing === packing && saved.swapEyes);
   return { projection, packing, swapEyes };
 }

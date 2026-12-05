@@ -42,6 +42,7 @@ pub struct PlaybackStatistics {
     pub transfer: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    pub display_aspect: Option<f64>,
     pub source_fps: Option<f64>,
     pub dropped: Option<u64>,
     pub seekable: Option<bool>,
@@ -367,6 +368,10 @@ impl<S> NativePlayer<S> {
             transfer: self.property(c"video-params/gamma"),
             width: self.property(c"width").and_then(|v| v.parse().ok()),
             height: self.property(c"height").and_then(|v| v.parse().ok()),
+            display_aspect: self
+                .property(c"video-params/aspect")
+                .and_then(|value| value.parse::<f64>().ok())
+                .filter(|aspect| aspect.is_finite() && *aspect > 0.0),
             source_fps: self
                 .property(c"container-fps")
                 .and_then(|v| v.parse::<f64>().ok())

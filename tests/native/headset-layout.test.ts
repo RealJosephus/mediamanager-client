@@ -35,6 +35,24 @@ test('recognizes equi-angular packing tags while respecting the selected track',
   assert.equal(detectHeadsetLayout('Cliffs.EAC.mp4', 'mono', 'mesh').projection, null);
 });
 
+test('resolves angular extents, explicit eye order and the packed display aspect independently', () => {
+  const layout = (title: string, aspect: number) => detectHeadsetLayout(title, 'mono', null, undefined, aspect);
+  assert.deepEqual(layout('Bay_180x180_3DH.mp4', 2), { projection: '180', packing: 'full-sbs', swapEyes: false });
+  assert.equal(layout('Bay_180x180_3DH.mp4', 1).packing, 'half-sbs');
+  assert.deepEqual(layout('Bay_360×180_3DV.mp4', 1), { projection: '360', packing: 'full-tab', swapEyes: false });
+  assert.equal(layout('Bay_360x180_TB.mp4', 2).packing, 'half-tab');
+  assert.deepEqual(layout('Theatre_RL.mkv', 16 / 9), { projection: 'flat', packing: 'half-sbs', swapEyes: true });
+  assert.deepEqual(layout('Faces_360EAC_BTF.mov', 1.5), { projection: 'eac', packing: 'full-tab', swapEyes: true });
+  assert.deepEqual(layout('Theatre_LR_HSBS.mkv', 32 / 9), { projection: 'flat', packing: 'half-sbs', swapEyes: false });
+  assert.deepEqual(detectHeadsetLayout('Bay_180x180_RL.mp4', 'ab2l', 'equirectangular', undefined, 1),
+    { projection: '360', packing: 'full-tab', swapEyes: false });
+  assert.equal(layout('TBD.Movie.EAC360p.1180x180.3DVision.mp4', 2).packing, 'mono');
+  assert.equal(layout('TBD.Movie.EAC360p.1180x180.3DVision.mp4', 2).projection, 'flat');
+  assert.equal(layout('Theatre_LR_RL.mkv', 16 / 9).packing, null);
+  assert.equal(layout('Theatre_FSBS_HSBS.mkv', 16 / 9).packing, null);
+  assert.equal(layout('Theatre_LR.mkv', NaN).packing, 'full-sbs');
+});
+
 test('fills missing projection and packing from this movie while retaining explicit track and filename hints', () => {
   const saved: SavedHeadsetLayout = { projection: 'fisheye', packing: 'half-sbs', swapEyes: true, lensDegrees: 205, convergenceDegrees: 0.4 };
   assert.deepEqual(detectHeadsetLayout('Movie.mp4', 'mono', null, saved), { projection: 'fisheye', packing: 'half-sbs', swapEyes: true });

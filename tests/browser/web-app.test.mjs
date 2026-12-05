@@ -183,12 +183,14 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   assert.equal(await screen.textContent(), 'Automatic · Cubemap (3 × 2)');
   await page.getByRole('button', { name: 'Enter headset view' }).tap();
   assert.equal(await page.evaluate(() => window.headsetRequest.projection), 'cubemap');
-  await page.evaluate(() => { window.nativeMovie = { title: 'Faces.EAC.mp4', documentRevision: 5 }; });
-  await page.getByRole('heading', { name: 'Faces.EAC.mp4' }).waitFor();
+  await page.evaluate(() => { window.nativeMovie = { title: 'Faces.EAC360.BT.mp4', documentRevision: 5, displayAspect: 1.5 }; });
+  await page.getByRole('heading', { name: 'Faces.EAC360.BT.mp4' }).waitFor();
   await page.getByText('Headset playback', { exact: true }).tap();
   assert.equal(await screen.textContent(), 'Automatic · Equi-angular cubemap');
   await page.getByRole('button', { name: 'Enter headset view' }).tap();
-  assert.equal(await page.evaluate(() => window.headsetRequest.projection), 'eac');
+  assert.equal(await stereo.textContent(), 'Automatic · Half top and bottom');
+  const cube = await page.evaluate(() => window.headsetRequest);
+  assert.deepEqual([cube.projection, cube.packing, cube.swapEyes], ['eac', 'half-tab', true]);
   await page.evaluate(() => { window.nativeMovie = { title: 'Custom.mp4', documentRevision: 6, projectionMode: 'mesh' }; });
   await page.getByRole('heading', { name: 'Custom.mp4' }).waitFor();
   await page.getByText('Headset playback', { exact: true }).tap();

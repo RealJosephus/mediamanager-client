@@ -143,6 +143,11 @@ fn embeds_gpu_next_resizes_seeks_and_joins_the_video_child() -> Result<(), Box<d
         assert!(stats.hevc_views.is_none());
         assert_eq!(stats.source_fps, Some(24.0));
         assert_eq!((stats.width, stats.height), (Some(128), Some(72)));
+        assert!(
+            stats
+                .display_aspect
+                .is_some_and(|aspect| (aspect - 16.0 / 9.0).abs() < 0.001)
+        );
         player.set_paused(true)?;
         until("pause did not reach the current file", || {
             player.status().paused

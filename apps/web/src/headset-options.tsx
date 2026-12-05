@@ -3,8 +3,8 @@ import { useState } from 'react';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import { circularLensDegrees, detectHeadsetLayout, packings as packingOptions, screens as screenOptions, type Packing, type SavedHeadsetLayout, type Screen } from './headset-layout';
 
-export function HeadsetOptions({ title, stereoMode, projectionMode, hasSubtitles, saved, loading, save, enter }: {
-  title: string; stereoMode?: string; projectionMode?: string; hasSubtitles?: boolean; saved?: SavedHeadsetLayout; loading?: boolean;
+export function HeadsetOptions({ title, stereoMode, projectionMode, displayAspect, hasSubtitles, saved, loading, save, enter }: {
+  title: string; stereoMode?: string; projectionMode?: string; displayAspect?: number; hasSubtitles?: boolean; saved?: SavedHeadsetLayout; loading?: boolean;
   save(layout: SavedHeadsetLayout | null): Promise<boolean>; enter(options: Record<string, unknown>): void;
 }) {
   const t = useMessages();
@@ -13,7 +13,7 @@ export function HeadsetOptions({ title, stereoMode, projectionMode, hasSubtitles
   const [screenChoice, setScreenChoice] = useState<Screen | 'auto'>('auto');
   const [packingChoice, setPackingChoice] = useState<Packing | 'auto'>('auto');
   const [eyeChoice, setEyeChoice] = useState<boolean>();
-  const detected = detectHeadsetLayout(title, stereoMode, projectionMode, saved);
+  const detected = detectHeadsetLayout(title, stereoMode, projectionMode, saved, displayAspect);
   const views = stereoMode === 'mv-hevc-left-right' || stereoMode === 'mv-hevc-right-left';
   const packingChoices = views ? [{ value: 'mono', label: t('vr:primaryEye') }, { value: 'full-sbs', label: t('vr:bothEyes') }] as const : packings;
   const projection = screenChoice === 'auto' ? detected.projection : screenChoice;
