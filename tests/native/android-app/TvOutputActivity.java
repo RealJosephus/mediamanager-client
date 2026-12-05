@@ -80,7 +80,10 @@ public final class TvOutputActivity extends Activity {
         if (pressure) {
             document = FixtureDocuments.publish(getContentResolver(), movie, movie.getName(), "video/mp4");
             surface.openDocument(document);
-        } else surface.open(movie.getAbsolutePath());
+        } else {
+            surface.open(movie.getAbsolutePath());
+            surface.setVideoOutputMode("gpu");
+        }
         overlay.post(this::observe);
     }
 

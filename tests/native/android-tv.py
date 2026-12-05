@@ -116,10 +116,11 @@ try:
     adb("install", "--no-streaming", "--no-incremental", "-r", sys.argv[2])
     adb("logcat", "-c")
     adb("shell", "am", "start", "-W", "-n", package + "/.TvOutputActivity")
-    gpu = observe("gpu", lambda s: s["statistics"].get("output") == "gpu-next" and 0.1 < s["time"] < 29, (0, 255, 0), "yellow")
+    gpu = observe("gpu", lambda s: s.get("outputMode") == "gpu" and s["statistics"].get("output") == "gpu-next"
+                  and 0.1 < s["time"] < 29, (0, 255, 0), "yellow")
     assert gpu["statistics"]["subtitleTrack"] == 1, gpu
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_CENTER")
-    direct = observe("direct", lambda s: s["statistics"].get("output") == "mediacodec_embed"
+    direct = observe("direct", lambda s: s.get("outputMode") == "direct" and s["statistics"].get("output") == "mediacodec_embed"
                      and s["statistics"].get("hardwareDecoder") == "mediacodec" and s["time"] > gpu["time"], (0, 255, 0), "yellow")
     assert direct["title"] == gpu["title"] and abs(direct["duration"] - 60) < 0.2
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_RIGHT")
@@ -136,7 +137,7 @@ try:
     adb("logcat", "-c")
     adb("shell", "am", "start", "-W", "-n", package + "/.TvOutputActivity", "--ez", "pressure", "true")
     stress_title = "Television pressure.mp4"
-    observed = observe("high-rate-output", lambda s: s.get("title") == stress_title
+    observed = observe("high-rate-output", lambda s: s.get("title") == stress_title and s.get("outputMode") == "auto"
                        and s["time"] >= 12 and s["statistics"].get("output") in ("mediacodec_embed", "gpu-next"),
                        decoded_palette[2])
     # A busy television can leave GPU output before the first screencap returns.
