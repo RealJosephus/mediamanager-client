@@ -9,9 +9,10 @@ final class TauriPlayerTests: XCTestCase {
         let open = app.buttons["Open file"]
         XCTAssertTrue(open.waitForExistence(timeout: 20), app.debugDescription)
         open.tap()
-        selectTestDocument(in: app, folderName: "MediaManager")
+        movieCell(in: app, folderName: "MediaManager").tap()
         let pause = app.buttons["Pause"]
         XCTAssertTrue(pause.waitForExistence(timeout: 15), app.debugDescription)
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         pause.tap()
         XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 8), app.debugDescription)
         try waitForPixel("Tauri document frame") { $0[1] > 170 && max($0[0], $0[2]) < 65 }

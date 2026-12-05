@@ -99,6 +99,6 @@ aside button[aria-current] { background: #1d1d1f; }
 .native-stage:dir(rtl) { --safe-start: env(safe-area-inset-right, 0px); }
 .native-statistics { position: absolute; top: calc(var(--safe-top) + 4.2rem); inset-inline-start: calc(var(--safe-start) + 12px); max-width: calc(100% - var(--safe-left) - var(--safe-right) - 24px); background: #0a0a0ae8; padding-inline: 12px; }
 .native-stage.inactive .native-statistics:not(:focus-within):not(:has(details[open])) { opacity: 0; pointer-events: none; }
-.native-stage.inactive:not(:focus-within) .native-header, .native-stage.inactive:not(:focus-within) .controls { opacity: 0; }
+.native-stage.inactive:not(:focus-within) .native-header, .native-stage.inactive:not(:focus-within) .controls { opacity: 0; pointer-events: none; }
 .native-error { position: absolute; top: calc(var(--safe-top) + 4.5rem); left: calc(var(--safe-left) + 12px); right: calc(var(--safe-right) + 12px); color: #fca5a5; }
 @media (max-width: 760px) { .content { grid-template-columns: 1fr; } .controls { gap: 0; left: max(4px, env(safe-area-inset-left)); right: max(4px, env(safe-area-inset-right)); bottom: max(4px, env(safe-area-inset-bottom)); } .controls button { width: 40px; } }

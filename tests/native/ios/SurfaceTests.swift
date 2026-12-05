@@ -3,10 +3,9 @@ import XCTest
 
 extension XCTestCase {
     @MainActor
-    func selectTestDocument(in app: XCUIApplication, folderName: String) {
-        guard app.buttons["Cancel"].waitForExistence(timeout: 10) else { XCTFail("Files did not open. " + app.debugDescription); return }
-        let items = app.descendants(matching: .any)
-        let file = items.matching(NSPredicate(format: "label BEGINSWITH[c] 'MediaManager Colors'")).firstMatch
+    func movieCell(in app: XCUIApplication, folderName: String) -> XCUIElement {
+        let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH[c] 'MediaManager Colors'")).firstMatch
+        XCTAssertTrue(app.navigationBars.buttons["Cancel"].waitForExistence(timeout: 10), app.debugDescription)
         if !file.waitForExistence(timeout: 4) {
             // A WKWebView with the application title can carry exactly the same label as the Files folder.
             let folder = app.cells.containing(NSPredicate(format: "label ==[c] %@ OR label BEGINSWITH[c] %@",
@@ -14,11 +13,11 @@ extension XCTestCase {
             let folderCell = app.cells.matching(NSPredicate(format: "label ==[c] %@ OR label BEGINSWITH[c] %@",
                                                            folderName, folderName + ",")).firstMatch
             let target = folderCell.waitForExistence(timeout: 5) ? folderCell : folder
-            guard target.waitForExistence(timeout: 5) else { XCTFail(app.debugDescription); return }
+            XCTAssertTrue(target.waitForExistence(timeout: 5), app.debugDescription)
             target.tap()
         }
-        guard file.waitForExistence(timeout: 10) else { XCTFail(app.debugDescription); return }
-        file.tap()
+        XCTAssertTrue(file.waitForExistence(timeout: 10), app.debugDescription)
+        return file
     }
 
     @MainActor
@@ -86,13 +85,14 @@ final class SurfaceTests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let open = app.buttons["Open file"]
         open.tap()
-        let cancel = app.buttons["Cancel"]
-        XCTAssertTrue(cancel.waitForExistence(timeout: 12), app.debugDescription)
+        _ = movieCell(in: app, folderName: "SurfaceHost")
+        let cancel = app.navigationBars.buttons["Cancel"]
         cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(app.staticTexts["movie.mkv, paused true, width 128"].waitForExistence(timeout: 6), app.debugDescription)
         try waitForPixel("Cancelled picker retained the paused position", matching: blue)
         open.tap()
-        selectTestDocument(in: app, folderName: "SurfaceHost")
+        movieCell(in: app, folderName: "SurfaceHost").tap()
         let picked = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'MediaManager Colors.mkv, paused'")).firstMatch
         XCTAssertTrue(picked.waitForExistence(timeout: 10), app.debugDescription)
         app.buttons["Pause video"].tap()

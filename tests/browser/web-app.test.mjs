@@ -15,6 +15,31 @@ async function chooseTrack(group, name) {
   await group.getByRole('option', { name, exact: true }).click();
 }
 
+test('touching a hidden native transport reveals it before a second tap pauses the movie', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 402, height: 874 }, hasTouch: true });
+  await page.addInitScript(() => {
+    let paused = false;
+    window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
+      if (command === 'playback_status') return { title: 'Movie.mkv', time: 4, duration: 60, paused, ended: false };
+      if (command === 'set_paused') { paused = args.paused; return; }
+      throw Error('Unexpected native command ' + command);
+    } };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/?native`);
+  const pause = page.getByRole('button', { name: 'Pause', exact: true });
+  await page.locator('.native-stage.inactive').waitFor();
+  const box = await pause.boundingBox();
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  await page.locator('.native-stage:not(.inactive)').waitFor();
+  await pause.tap();
+  await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
+});
+
 test('operates the headset panel with keyboard and touch and sends the selected projection to the host', async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

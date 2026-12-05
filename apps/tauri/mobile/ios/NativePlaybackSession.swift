@@ -116,8 +116,8 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         selection = completion
         picker = sheet
         sheet.delegate = self
-        sheet.presentationController?.delegate = self
         host.present(sheet, animated: true)
+        sheet.presentationController?.delegate = self
     }
 
     private func finish(_ result: Result<Void, Error>) {
