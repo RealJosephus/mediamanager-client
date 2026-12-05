@@ -48,6 +48,7 @@ jobs:
           npm ci --ignore-scripts --legacy-peer-deps
           pnpm --dir packages/cheap --ignore-workspace install --frozen-lockfile --ignore-scripts
           npm run build-avplayer
+      - run: node --test tests/mobile/android-launcher.test.mjs
       - name: Play twenty titles in Chrome and from the Android launcher
         env:
           LIBMEDIA_DIST: .test-input/libmedia/dist

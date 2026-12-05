@@ -8,17 +8,39 @@ export async function adb(...args) {
   return stdout.trim();
 }
 
-export async function screen() {
+export async function screen(run = adb) {
   const file = '/data/local/tmp/mediamanager-window.xml';
-  await adb('shell', 'uiautomator', 'dump', file);
-  const xml = await adb('exec-out', 'cat', file);
-  return [...xml.matchAll(/<node\b[^>]+>/g)].flatMap(([node]) => {
+  let xml;
+  for (let attempt = 1; ; attempt++) {
+    await run('shell', 'rm', '-f', file);
+    let interrupted;
+    try { await run('shell', 'uiautomator', 'dump', file); }
+    catch (error) {
+      if (error.code !== 137 && error.code !== 139) throw error;
+      interrupted = error;
+    }
+    // UIAutomator can exit after it has already written a complete snapshot.
+    try { xml = await run('exec-out', 'cat', file); }
+    catch (error) { if (error.code !== 1) throw error; xml = ''; }
+    if (/<hierarchy\b/.test(xml) && xml.trimEnd().endsWith('</hierarchy>')) break;
+    if (attempt === 3) throw Error('Android did not write a complete UI hierarchy', { cause: interrupted });
+    await sleep(300);
+  }
+  const items = [...xml.matchAll(/<node\b[^>]+>/g)].flatMap(([node]) => {
     const attr = key => new RegExp('\\b' + key + '="([^"]*)"').exec(node)?.[1] ?? '';
     const bounds = /^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/.exec(attr('bounds'));
     if (!bounds) return [];
     return [{ label: attr('text') || attr('content-desc'), pkg: attr('package'), id: attr('resource-id'), type: attr('class'), clickable: attr('clickable') === 'true',
       x: Math.floor((+bounds[1] + +bounds[3]) / 2), y: Math.floor((+bounds[2] + +bounds[4]) / 2) }];
   });
+  // The freshly booted launcher can stall while Chrome or its installation menu is in the foreground.
+  const launcherStalled = items.some(item => /^Pixel Launcher isn.t responding$/i.test(item.label));
+  const wait = launcherStalled && items.find(item => item.pkg === 'android' && item.label === 'Wait');
+  if (wait) {
+    await run('shell', 'input', 'tap', String(wait.x), String(wait.y));
+    return [];
+  }
+  return items;
 }
 
 export const tap = item => adb('shell', 'input', 'tap', String(item.x), String(item.y));

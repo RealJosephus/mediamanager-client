@@ -19,11 +19,8 @@ try {
   for (;;) {
     // Use the ordinary first-run choices on the fresh emulator image.
     const hierarchy = await screen();
-    const launcherStalled = hierarchy.some(item => /^Pixel Launcher isn.t responding$/i.test(item.label));
-    const wait = launcherStalled && hierarchy.find(item => item.label === 'Wait' && item.pkg === 'android');
     const choice = hierarchy.find(item => /^(Use without an account|Continue without an account|Accept &amp; continue|No thanks|Got it|Skip)$/i.test(item.label));
-    if (wait) await tap(wait);
-    else if (choice) await tap(choice);
+    if (choice) await tap(choice);
     else {
       const tabs = await fetch('http://127.0.0.1:' + port + '/json/list').then(r => r.json()).catch(() => []);
       if (tabs.some(tab => tab.type === 'page' && tab.url.startsWith(target))) break;
