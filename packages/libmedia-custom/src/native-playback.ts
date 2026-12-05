@@ -88,6 +88,14 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
         signal?.addEventListener('abort', destroy, { once: true });
         return {
           route: 'native' as const, video, destroy, setImmersive: presentation.setImmersive,
+          get supportsSystemFullscreen() {
+            return !closed && native.hasAudio && Boolean((document.fullscreenEnabled && video.requestFullscreen) ||
+              (video.webkitSupportsFullscreen && video.webkitEnterFullscreen));
+          },
+          get supportsPictureInPicture() {
+            return !closed && native.hasAudio && Boolean((document.pictureInPictureEnabled && video.requestPictureInPicture) ||
+              (video.webkitSupportsPresentationMode?.('picture-in-picture') && video.webkitSetPresentationMode));
+          },
           async systemFullscreen() {
             if (!closed && native.hasAudio) {
               if (video.requestFullscreen && document.fullscreenEnabled) { await video.requestFullscreen(); return true; }

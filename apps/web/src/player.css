@@ -28,6 +28,13 @@ button svg { width: 20px; height: 20px; flex: none; }
 .primary:hover { background: #e5e5ea; }
 .secondary { background: #1d1d1f; }
 .secondary:hover, aside button:hover { background: #242426; }
+.file-actions, .audio-options { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.folder-action { margin-inline-start: .5rem; }
+.audio-options { margin-top: 16px; }
+.audio-options legend { margin-bottom: .5rem; color: var(--color-secondary-ink); font-size: 13px; }
+.audio-options button, .audio-options input { min-height: 36px; border: 1px solid var(--color-line); border-radius: 6px; padding: 4px 10px; }
+.audio-options button[aria-pressed=true] { border-color: var(--color-ink); }
+.audio-options input { width: 6rem; margin-inline-start: .5rem; }
 .empty { max-width: 720px; margin: clamp(75px, 20dvh, 240px) auto 0; text-align: center; }
 .empty-symbol { display: grid; place-items: center; margin: 0 auto 28px; width: 68px; height: 68px; background: #1a1a1c; border-radius: 16px; }
 .empty-symbol svg { width: 33px; height: 33px; }

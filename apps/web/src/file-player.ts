@@ -2,11 +2,14 @@ import { message as t } from '@mediamanager/i18n';
 import { openWebPlayback } from '@mediamanager/libmedia-custom/native-playback';
 import { createPlaybackPresentation } from '@mediamanager/libmedia-custom/playback-presentation';
 import type { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
+import type { AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
+import { openHybridPlayback } from '@mediamanager/libmedia-custom/hybrid-playback';
 
 type Probe = Awaited<ReturnType<typeof inspectLocalMedia>>;
-interface EnginePlayer {
+type HybridFactory = Parameters<typeof openHybridPlayback<File>>[0]['createPlayer'];
+interface EnginePlayer extends ReturnType<HybridFactory> {
   load(file: File): Promise<void>;
-  play(): Promise<void>;
+  play(options?: { audio: boolean; video: boolean; subtitle: boolean; audioStreamId?: number }): Promise<void>;
   pause(): Promise<void>;
   seek(time: bigint): Promise<void>;
   destroy(): Promise<void>;
@@ -15,12 +18,13 @@ interface EnginePlayer {
   on(event: string, handler: () => void): void;
 }
 interface EngineConstructor {
-  new(options: { container: HTMLElement; wasmBaseUrl: string }): EnginePlayer;
+  new(options: { container: HTMLElement; wasmBaseUrl: string } & Partial<Omit<Parameters<HybridFactory>[0], 'container'>>): EnginePlayer;
   Events: { ENDED: string; ERROR: string; PLAYED: string; PAUSED: string };
 }
 declare global { interface Window { AVPlayer?: EngineConstructor } }
 
-const engineBase = new URL('engine/', document.baseURI);
+declare const __MM_ENGINE_PATH__: string;
+const engineBase = new URL(__MM_ENGINE_PATH__, document.baseURI);
 let loading: Promise<EngineConstructor> | undefined;
 function engine() {
   if (window.AVPlayer) return Promise.resolve(window.AVPlayer);
@@ -35,6 +39,14 @@ function engine() {
 }
 
 export interface FilePlayback {
+  systemFullscreen?(): Promise<boolean>;
+  pictureInPicture?(): Promise<boolean>;
+  audio?: {
+    tracks: Awaited<ReturnType<typeof openHybridPlayback<File>>>['tracks'];
+    selected(): number;
+    select(id: number): Promise<void>;
+    delay(milliseconds: number): void;
+  };
   play(): Promise<void>;
   pause(): Promise<void>;
   seek(seconds: number): Promise<void>;
@@ -43,8 +55,28 @@ export interface FilePlayback {
   destroy(): Promise<void>;
 }
 
-export async function playFile(surface: HTMLElement, stage: HTMLElement, file: File, probe: Probe, signal: AbortSignal,
-  onError: (message: string) => void): Promise<FilePlayback> {
+export async function playFile(surface: HTMLDivElement, stage: HTMLElement, file: File, probe: Probe, signal: AbortSignal,
+  onError: (message: string) => void, companion?: AssociatedAudioFile<File>): Promise<FilePlayback> {
+  if (companion) {
+    const Engine = await engine();
+    signal.throwIfAborted();
+    const hybrid = await openHybridPlayback({ container: surface, presentationContainer: stage, video: file, audio: companion,
+      metadata: { title: file.name }, createPlayer: options => new Engine({ ...options, wasmBaseUrl: engineBase.href.replace(/\/$/, '') }) });
+    const abort = () => { void hybrid.destroy().catch(onError); };
+    signal.addEventListener('abort', abort, { once: true });
+    const destroy = async () => { signal.removeEventListener('abort', abort); await hybrid.destroy(); };
+    try {
+      signal.throwIfAborted();
+      let selected = hybrid.tracks[0]!.id;
+      await hybrid.play(selected);
+      signal.throwIfAborted();
+      const video = surface.querySelector('video')!;
+      return { destroy, audio: { tracks: hybrid.tracks, selected: () => selected,
+        async select(id) { await hybrid.selectAudio(id); selected = id; }, delay: hybrid.setAudioDelay },
+        play: () => hybrid.play(selected), pause: hybrid.pause, seek: hybrid.seek, setImmersive: hybrid.setImmersive,
+        state: () => ({ time: video.currentTime, duration: video.duration, paused: video.paused, ended: video.ended }) };
+    } catch (error) { await destroy(); throw error; }
+  }
   const url = URL.createObjectURL(file);
   try {
     const selected = await openWebPlayback({ container: surface, presentationContainer: stage, signal,
@@ -84,6 +116,8 @@ export async function playFile(surface: HTMLElement, stage: HTMLElement, file: F
       play: () => selected.video.play(), pause: async () => selected.video.pause(), seek: async t => { selected.video.currentTime = t; },
       state: () => ({ time: selected.video.currentTime, duration: selected.video.duration, paused: selected.video.paused, ended: selected.video.ended }),
       setImmersive: selected.setImmersive, destroy: async () => selected.destroy(),
+      systemFullscreen: selected.supportsSystemFullscreen ? selected.systemFullscreen : undefined,
+      pictureInPicture: selected.supportsPictureInPicture ? selected.pictureInPicture : undefined,
     };
     if (signal.aborted) { await session.destroy(); signal.throwIfAborted(); }
     return { ...session, async destroy() { try { await session.destroy(); } finally { URL.revokeObjectURL(url); } } };

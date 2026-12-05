@@ -2,11 +2,12 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import tailwind from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
-import { attachEngine } from './engine-assets.mjs';
+import { attachEngine, enginePath } from './engine-assets.mjs';
 
 const publicAssets = ['manifest.webmanifest', 'app-icon.svg', 'app-icon-180.png', 'app-icon-192.png', 'app-icon-512.png'];
 export default defineConfig({
   base: './',
+  define: { __MM_ENGINE_PATH__: JSON.stringify(enginePath) },
   server: { headers: { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' } },
   plugins: [tailwind(), { name: 'local-player-engine', configureServer: attachEngine, configurePreviewServer: attachEngine }, {
     name: 'offline-player-shell',
@@ -23,9 +24,10 @@ export default defineConfig({
         else hash.update(await readFile(new URL('./public/' + path, import.meta.url)));
       }
       const worker = await readFile(new URL('./src/offline-worker.js', import.meta.url), 'utf8');
-      hash.update(worker);
+      hash.update(worker).update(enginePath);
       this.emitFile({ type: 'asset', fileName: 'sw.js', source:
-        'const revision=' + JSON.stringify(hash.digest('hex')) + ', files=' + JSON.stringify(assets) + ';\n' + worker });
+        'const revision=' + JSON.stringify(hash.digest('hex')) + ', files=' + JSON.stringify(assets) +
+        ', enginePath=' + JSON.stringify(enginePath) + ';\n' + worker });
     },
   }],
 });

@@ -7,6 +7,7 @@
     "./companion-audio": "./src/companion-audio.ts",
     "./hybrid-playback": "./src/hybrid-playback.ts",
     "./local-media": "./src/local-media.ts",
+    "./local-library": "./src/local-library.ts",
     "./native-playback": "./src/native-playback.ts",
     "./playback-presentation": "./src/playback-presentation.ts",
     "./subtitle-fonts": "./src/subtitle-fonts.ts"

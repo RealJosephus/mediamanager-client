@@ -97,6 +97,7 @@ interface HybridPlayer<T> extends CompanionPlayer<T> {
 
 interface HybridOptions<T> {
   container: HTMLDivElement;
+  presentationContainer?: HTMLElement;
   video: T;
   audio: AssociatedAudioFile<T>;
   createPlayer(options: { container: HTMLDivElement; checkUseMSE: () => boolean;
@@ -111,7 +112,7 @@ async function both(first: Promise<unknown>, second: Promise<unknown>) {
 }
 
 /** Owns the video-only native pipeline and a separately selectable audio-only pipeline. */
-export async function openHybridPlayback<T>({ container, video, audio, createPlayer, observe, metadata }: HybridOptions<T>) {
+export async function openHybridPlayback<T>({ container, presentationContainer = container, video, audio, createPlayer, observe, metadata }: HybridOptions<T>) {
   const videoHost = container.ownerDocument.createElement('div');
   videoHost.style.cssText = 'width:100%;height:100%';
   const audioHost = container.ownerDocument.createElement('div');
@@ -189,6 +190,13 @@ export async function openHybridPlayback<T>({ container, video, audio, createPla
         await both(native.pause(), software.pause());
         presentation!.setPlaying(false);
       }),
+      selectAudio(id: number) {
+        return enqueue(async () => {
+          if (selectedId === undefined) throw new Error('Start playback before selecting a track');
+          await session.select(id);
+          selectedId = id;
+        });
+      },
       seek(seconds: number) {
         return enqueue(async () => {
           if (!Number.isFinite(seconds) || seconds < 0) throw new RangeError('Invalid playback position');
@@ -211,7 +219,7 @@ export async function openHybridPlayback<T>({ container, video, audio, createPla
       setImmersive: (value: boolean) => presentation!.setImmersive(value),
       destroy,
     };
-    presentation = createPlaybackPresentation(container, {
+    presentation = createPlaybackPresentation(presentationContainer, {
       play: () => selectedId === undefined ? undefined : playback.play(selectedId),
       pause: playback.pause, seek: playback.seek,
       position: () => videoHost.querySelector('video')?.currentTime ?? 0,

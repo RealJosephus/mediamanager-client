@@ -3,6 +3,8 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
+import { groupLocalMedia } from '@mediamanager/libmedia-custom/local-library';
+import type { AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
 import { playFile, type FilePlayback } from './file-player';
 import { Icon, Transport } from './transport';
 import './player.css';
@@ -13,27 +15,33 @@ const empty = { time: 0, duration: 0, paused: true, ended: false };
 function PlayerApp() {
   const t = useMessages();
   const picker = useRef<HTMLInputElement>(null), surface = useRef<HTMLDivElement>(null), stage = useRef<HTMLElement>(null);
+  const folder = useRef<HTMLInputElement>(null);
   const session = useRef<FilePlayback | null>(null), operation = useRef<AbortController | null>(null);
-  const [files, setFiles] = useState<File[]>([]), [index, setIndex] = useState(0);
+  const selection = useRef(0);
+  const [titles, setTitles] = useState<ReturnType<typeof groupLocalMedia>>([]), [index, setIndex] = useState(0);
+  const [audioIndex, setAudioIndex] = useState(0), [delay, setDelay] = useState(0);
   const [prepared, setPrepared] = useState<{ file: File; probe: Probe }>(), [state, setState] = useState(empty);
   const [phase, setPhase] = useState<'idle' | 'opening' | 'playing'>('idle'), [error, setError] = useState('');
   const [dragging, setDragging] = useState(false), [immersive, setImmersive] = useState(false);
   const [inactive, setInactive] = useState(false);
-  const file = files[index];
+  const title = titles[index], file = title?.file, companion = title?.companions[audioIndex];
+  const audio = session.current?.audio;
   function stop() {
+    selection.current++;
     operation.current?.abort(); operation.current = null;
     const previous = session.current; session.current = null;
-    if (previous) void previous.destroy().catch(e => setError(String(e)));
     setPhase('idle'); setImmersive(false); setState(empty);
+    return previous?.destroy().catch(e => setError(String(e)));
   }
-  function choose(items: FileList | File[]) {
-    const selected = [...items];
+  function choose(items: FileList | File[], directory = false) {
+    const selected = groupLocalMedia([...items], directory);
+    if (directory && !selected.length) setError(t('player:emptyFolder'));
     if (!selected.length) return;
-    stop(); setPrepared(undefined); setError(''); setFiles(selected); setIndex(0);
+    void stop(); setPrepared(undefined); setError(''); setTitles(selected); setIndex(0); setAudioIndex(0); setDelay(0);
   }
   function select(next: number) {
     if (next === index) return;
-    stop(); setPrepared(undefined); setError(''); setIndex(next);
+    void stop(); setPrepared(undefined); setError(''); setIndex(next); setAudioIndex(0); setDelay(0);
   }
   useEffect(() => {
     if (!file) return;
@@ -65,29 +73,45 @@ function PlayerApp() {
     return () => { removeEventListener('keydown', escape); operation.current?.abort(); void session.current?.destroy(); };
   }, []);
 
-  async function toggle() {
+  async function start(source?: AssociatedAudioFile<File>, resume?: typeof empty) {
     if (!file || prepared?.file !== file || !surface.current || !stage.current) return;
+    if (operation.current) return;
+    const controller = new AbortController();
+    operation.current = controller; setError(''); setPhase('opening');
     try {
-      if (session.current) {
-        const player = session.current, current = player.state();
-        if (current.ended) { await player.seek(0); await player.play(); }
-        else if (current.paused) await player.play(); else await player.pause();
-        if (session.current === player) setState(player.state());
-      } else {
-        if (operation.current) return;
-        const controller = new AbortController();
-        operation.current = controller; setError(''); setPhase('opening');
-        try {
-          const player = await playFile(surface.current, stage.current, file, prepared.probe, controller.signal,
-            message => { if (!controller.signal.aborted) setError(message); });
-          if (controller.signal.aborted) { await player.destroy(); return; }
-          session.current = player; setState(player.state()); setPhase('playing');
-        } catch (reason) {
-          if (controller.signal.aborted) return;
-          operation.current = null; setPhase('idle'); throw reason;
-        }
+      const player = await playFile(surface.current, stage.current, file, prepared.probe, controller.signal,
+        message => { if (!controller.signal.aborted) setError(message); }, source);
+      if (controller.signal.aborted) { await player.destroy(); return; }
+      session.current = player;
+      player.audio?.delay(delay);
+      if (resume) {
+        if (resume.paused) await player.pause();
+        if (resume.time > 0) await player.seek(resume.time);
       }
+      if (!controller.signal.aborted) { setState(player.state()); setPhase('playing'); }
+    } catch (reason) {
+      if (controller.signal.aborted) return;
+      void stop(); setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  }
+  async function toggle() {
+    const player = session.current;
+    if (!player) { await start(companion); return; }
+    try {
+      const current = player.state();
+      if (current.ended) { await player.seek(0); await player.play(); }
+      else if (current.paused) await player.play(); else await player.pause();
+      if (session.current === player) setState(player.state());
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+  }
+  async function changeSource(next: number) {
+    if (audioIndex === next || !title) return;
+    setAudioIndex(next);
+    const current = session.current?.state();
+    if (!current) { selection.current++; return; }
+    const released = stop(), requested = selection.current;
+    await released;
+    if (requested === selection.current) await start(title.companions[next], current);
   }
   function full() {
     if (!session.current) return;
@@ -97,15 +121,20 @@ function PlayerApp() {
     onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
     onDrop={e => { e.preventDefault(); setDragging(false); choose(e.dataTransfer.files); }}>
     <header className="top"><div className="brand"><img src="./app-icon.svg" alt="" />MediaManager</div>
-      {file && <button className="secondary" onClick={() => picker.current?.click()}><Icon name="folder" />{t('player:openFiles')}</button>}</header>
+      {file && <div className="file-actions"><button className="secondary" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
+        <button className="secondary" onClick={() => picker.current?.click()}><Icon name="folder" />{t('player:openFiles')}</button></div>}</header>
     <input ref={picker} type="file" multiple accept="video/*,audio/*,.mkv,.mka,.avi,.flv,.m2ts,.ts,.dts,.truehd" className="hidden"
       aria-label={t('player:mediaFiles')} onChange={e => { if (e.target.files) choose(e.target.files); e.target.value = ''; }} />
+    <input type="file" ref={folder} multiple {...{ webkitdirectory: '' }} className="hidden" aria-label={t('player:mediaFolder')}
+      onChange={e => { if (e.target.files) choose(e.target.files, true); e.target.value = ''; }} />
     <main>
       {!file && <section className="empty">
         <div className="empty-symbol"><Icon name="film" /></div>
         <h1>{t('player:localPlayback')}</h1>
         <p>{t('player:dropMedia')}</p>
         <button className="primary" onClick={() => picker.current?.click()}><Icon name="folder" />{t('player:chooseFiles')}</button>
+        <button className="secondary folder-action" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
+        {error && <p role="alert" className="error">{error}</p>}
       </section>}
       {file && <div className="content"><section className="now"><h1>{file.name}</h1>
         <section className={'stage' + (inactive ? ' inactive' : '')} ref={stage} aria-label={t('player:mediaPlayer')}>
@@ -117,8 +146,26 @@ function PlayerApp() {
               setState(previous => ({ ...previous, time }));
               void session.current?.seek(time).catch(reason => setError(String(reason)));
             }} />}
-        </section>{error && <p role="alert" className="error">{error}</p>}</section>
-        <aside aria-label={t('player:queue')}><h2>{t('player:queue')}</h2><ol>{files.map((item, i) => <li key={i}>
+        </section>
+        {(session.current?.systemFullscreen || session.current?.pictureInPicture) && <fieldset className="audio-options"><legend>{t('player:output')}</legend>
+          {session.current?.systemFullscreen && <button onClick={() => void session.current?.systemFullscreen?.().catch(reason => setError(String(reason)))}>
+            {t('player:systemFullscreen')}</button>}
+          {session.current?.pictureInPicture && <button onClick={() => void session.current?.pictureInPicture?.().catch(reason => setError(String(reason)))}>
+            {t('player:pictureInPicture')}</button>}</fieldset>}
+        {!!title.companions.length && <fieldset className="audio-options" disabled={phase === 'opening'}><legend>{t('player:audioSource')}</legend>
+          <button aria-pressed={audioIndex < 0} onClick={() => void changeSource(-1)}>{t('player:originalAudio')}</button>
+          {title.companions.map((item, i) => <button key={item.pathKey} aria-pressed={audioIndex === i}
+            onClick={() => void changeSource(i)}>{item.input.name}</button>)}</fieldset>}
+        {audio && <fieldset className="audio-options"><legend>{t('player:audioTracks')}</legend>{audio.tracks.map(track =>
+          <button key={track.id} aria-pressed={audio.selected() === track.id}
+            onClick={() => void audio.select(track.id).then(() => { if (session.current) setState(session.current.state()); })
+              .catch(reason => setError(String(reason)))}>{[track.title || t('player:numberedTrack', { number: track.id + 1 }), track.language].filter(Boolean).join(' · ')}</button>)}
+          <label>{t('player:audioDelay')}<input type="number" step="1" value={delay} onChange={e => {
+            const value = e.currentTarget.valueAsNumber;
+            if (Number.isFinite(value)) { audio.delay(value); setDelay(value); }
+          }} /></label></fieldset>}
+        {error && <p role="alert" className="error">{error}</p>}</section>
+        <aside aria-label={t('player:queue')}><h2>{t('player:queue')}</h2><ol>{titles.map(({ file: item }, i) => <li key={i}>
           <button aria-current={i === index ? 'true' : undefined} onClick={() => select(i)}>
             <Icon name={i === index ? 'play' : 'film'} /><span>{item.name}</span></button>
         </li>)}</ol></aside></div>}
