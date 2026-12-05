@@ -59,6 +59,34 @@ test('never seeks the media element into an evicted range during drift correctio
   sync.destroy();
 });
 
+test('timestamps the live element read when a submitted picture arrives on an old rendering callback', () => {
+  let next: VideoFrameRequestCallback | undefined, readTime = 1000, display = 1000, count = 0;
+  const samples: PresentationSample[] = [];
+  const video = { playbackRate: 1, paused: false, seeking: false, currentTime: 1,
+    ownerDocument: { defaultView: { performance: { now: () => readTime } } },
+    buffered: { length: 1, start: () => 0, end: () => 10 },
+    requestVideoFrameCallback(cb: VideoFrameRequestCallback) { next = cb; return 1; }, cancelVideoFrameCallback() {} };
+  const sync = synchronizeHybridVideo(video, () => ({ performanceTime: readTime, mediaTime: readTime / 1000 }), s => samples.push(s));
+  function present(pictureDrift: number, clockDrift: number, callbackAge: number) {
+    display += 1000 / 60;
+    readTime = display - 2;
+    video.currentTime = (display + clockDrift - 2 * video.playbackRate) / 1000;
+    next!(readTime - callbackAge, { expectedDisplayTime: display, presentationTime: display - 16.5,
+      mediaTime: (display + pictureDrift) / 1000, presentedFrames: ++count } as VideoFrameCallbackMetadata);
+    return samples.at(-1)!;
+  }
+  for (let i = 0; i < 20; i++) present(-14, 3, 0);
+  const late = present(-19, 3, 50.7);
+  assert.ok(Math.abs(late.driftMs + 19) < 0.001 && Math.abs(late.clockDriftMs - 3) < 0.001);
+  assert.ok(Math.abs(late.clockReadTime - late.callbackTime - 50.7) < 0.001);
+  assert.equal(late.elementTime, video.currentTime);
+  assert.ok(late.controlDriftMs < 0 && present(-20, 3, 0).controlDriftMs < 0 && video.playbackRate > 1);
+  const jump = present(270, 270, 52);
+  assert.ok(Math.abs(jump.driftMs - 270) < 0.001 && Math.abs(jump.clockDriftMs - 270) < 0.001);
+  assert.ok(Math.abs(jump.correctionSeek! - readTime / 1000) < 0.000001);
+  sync.destroy();
+});
+
 test('records skipped and late pictures without chasing them when the continuous clocks agree', () => {
   let next: VideoFrameRequestCallback | undefined, now = 1000;
   const video = { playbackRate: 1, paused: false, seeking: false, currentTime: 2,
@@ -153,6 +181,115 @@ test('follows a sustained high-rate presentation offset while tolerating an isol
   }
 });
 
+test('acts on two agreed half-frame errors before a 60 Hz picture falls a whole refresh behind', () => {
+  for (const sign of [-1, 1]) {
+    let callback: VideoFrameRequestCallback | undefined, now = 1000, pictures = 0;
+    const video = { playbackRate: 1, paused: false, seeking: false, currentTime: 1,
+      buffered: { length: 0, start: () => 0, end: () => 0 },
+      requestVideoFrameCallback(cb: VideoFrameRequestCallback) { callback = cb; return 1; }, cancelVideoFrameCallback() {} };
+    const measured: PresentationSample[] = [];
+    const sync = synchronizeHybridVideo(video, () => ({ performanceTime: now, mediaTime: now / 1000 }), s => measured.push(s));
+    function present(clock: number, picture: number) {
+      video.currentTime = (now + sign * clock) / 1000;
+      callback!(now, { expectedDisplayTime: now, mediaTime: (now + sign * picture) / 1000,
+        presentedFrames: ++pictures } as VideoFrameCallbackMetadata);
+      now += 1000 / 60;
+    }
+    for (let i = 0; i < 12; i++) present(0, 0);
+    present(10, 14);
+    assert.ok(Math.abs(measured.at(-1)!.controlDriftMs) < 8);
+    present(10.2, 14.8);
+    assert.ok(Math.abs(measured.at(-1)!.controlDriftMs - sign * 14) < 0.001);
+    present(10.3, 14.9);
+    assert.ok((1 - video.playbackRate) * sign > 0.035);
+    present(7.7, 14.6);
+    present(7.6, 14.7);
+    assert.ok(Math.abs(measured.at(-1)!.controlDriftMs - sign * 14.6) < 0.001);
+    present(-3, 14.7);
+    assert.ok(Math.abs(measured.at(-1)!.controlDriftMs) < 14);
+    sync.destroy();
+  }
+});
+
+test('bounds high-rate compositor compensation when on-time pictures hide a two-frame clock offset', () => {
+  for (const sign of [-1, 1]) {
+    let callback: VideoFrameRequestCallback | undefined, now = 1000;
+    const video = { playbackRate: 1, paused: false, seeking: false, currentTime: 1,
+      buffered: { length: 0, start: () => 0, end: () => 0 },
+      requestVideoFrameCallback(cb: VideoFrameRequestCallback) { callback = cb; return 1; }, cancelVideoFrameCallback() {} };
+    const observed: PresentationSample[] = [];
+    const sync = synchronizeHybridVideo(video, () => ({ performanceTime: now, mediaTime: now / 1000 }), s => observed.push(s));
+    for (let frame = 1; frame <= 180; frame++) {
+      video.currentTime = now / 1000 + sign * 0.032;
+      callback!(now, { expectedDisplayTime: now, mediaTime: now / 1000, presentedFrames: frame } as VideoFrameCallbackMetadata);
+      now += 1000 / 60;
+    }
+    const stable = observed.at(-1)!;
+    assert.ok(Math.abs(stable.driftMs) < 0.001);
+    assert.ok(stable.controlDriftMs * sign > 15 && stable.controlDriftMs * sign < 16);
+    assert.ok((1 - video.playbackRate) * sign > 0.04);
+    sync.destroy();
+  }
+});
+
+test('corrects accumulating display cadence error before a whole frame slips with the element clock near lock', () => {
+  for (const sign of [-1, 1]) {
+    let next: VideoFrameRequestCallback | undefined, display = 1000, media = 1, count = 0;
+    let latest: PresentationSample;
+    const video = { playbackRate: 1, paused: false, seeking: false, currentTime: 1,
+      buffered: { length: 0, start: () => 0, end: () => 0 },
+      requestVideoFrameCallback(cb: VideoFrameRequestCallback) { next = cb; return 1; }, cancelVideoFrameCallback() {} };
+    const sync = synchronizeHybridVideo(video, () => ({ performanceTime: display, mediaTime: display / 1000 }), s => { latest = s; });
+    function present(stepMs: number, clockMs = -3, pictures = 1) {
+      media += pictures / 60;
+      display += pictures * (1000 / 60 - sign * stepMs);
+      video.currentTime = (display + sign * clockMs) / 1000;
+      count += pictures;
+      next!(display, { expectedDisplayTime: display, mediaTime: media, presentedFrames: count } as VideoFrameCallbackMetadata);
+      return latest;
+    }
+    for (let i = 0; i < 12; i++) present(0);
+    for (let i = 0; i < 4; i++) present(1.2);
+    present(1.2, -3, 2);
+    const growing = present(1.2, -3, 2);
+    assert.ok(Math.abs(growing.driftMs - sign * 9.6) < 0.001);
+    assert.ok(Math.abs(growing.controlDriftMs - growing.driftMs) < 0.001);
+    present(1.2);
+    assert.ok((1 - video.playbackRate) * sign > 0.015);
+    const catchingUp = present(-1.3);
+    assert.ok(Math.abs(catchingUp.controlDriftMs) < Math.abs(catchingUp.driftMs));
+    const skipped = present(1000 / 60);
+    assert.ok(Math.abs(skipped.controlDriftMs) < 10);
+    present(1.2, -10);
+    const clockOpposes = present(1.2, -10);
+    assert.ok(Math.abs(clockOpposes.controlDriftMs) < 10);
+    sync.destroy();
+  }
+});
+
+test('releases an old speed correction when a presentation jump carries both clocks past the DAC', () => {
+  for (const sign of [-1, 1]) {
+    let next: VideoFrameRequestCallback | undefined, now = 1000, count = 0;
+    const observed: PresentationSample[] = [];
+    const video = { playbackRate: 1, paused: false, seeking: false, currentTime: 1,
+      buffered: { length: 0, start: () => 0, end: () => 0 },
+      requestVideoFrameCallback(cb: VideoFrameRequestCallback) { next = cb; return 1; }, cancelVideoFrameCallback() {} };
+    const sync = synchronizeHybridVideo(video, () => ({ performanceTime: now, mediaTime: now / 1000 }), s => observed.push(s));
+    function present(elapsed: number, drift: number, clock: number, pictures: number) {
+      now += elapsed;
+      count += pictures;
+      video.currentTime = (now + sign * clock) / 1000;
+      next!(now, { expectedDisplayTime: now, mediaTime: (now + sign * drift) / 1000, presentedFrames: count } as VideoFrameCallbackMetadata);
+    }
+    for (let i = 0; i < 80; i++) present(1000 / 60, -18, 7, 1);
+    assert.ok((video.playbackRate - 1) * sign > 0.01);
+    present(50, 11, 9, 2);
+    assert.ok(observed.at(-1)!.controlDriftMs * sign >= 8.9);
+    assert.ok((1 - video.playbackRate) * sign > 0.01);
+    sync.destroy();
+  }
+});
+
 test('holds fine corrections through a missing clock sample and reports the raw reacquisition error', () => {
   let next: VideoFrameRequestCallback | undefined, now = 1000, clockAvailable = true;
   const samples: PresentationSample[] = [];
@@ -188,4 +325,32 @@ test('holds fine corrections through a missing clock sample and reports the raw 
   frame();
   assert.equal(video.playbackRate, 1);
   sync.destroy();
+});
+
+test('releases a fine speed correction when two pictures have crossed a nearly locked element clock', () => {
+  for (const sign of [-1, 1]) {
+    let callback: VideoFrameRequestCallback | undefined, now = 1000, count = 0;
+    const samples: PresentationSample[] = [];
+    const video = { playbackRate: 1, paused: false, seeking: false, currentTime: 0,
+      buffered: { length: 0, start: () => 0, end: () => 0 },
+      requestVideoFrameCallback(cb: VideoFrameRequestCallback) { callback = cb; return 1; }, cancelVideoFrameCallback() {} };
+    const sync = synchronizeHybridVideo(video, () => ({ performanceTime: now, mediaTime: now / 1000 }), s => samples.push(s));
+    function present(clockMs: number, pictureMs: number) {
+      now += 1000 / 60;
+      video.currentTime = (now + sign * clockMs) / 1000;
+      callback!(now, { expectedDisplayTime: now, mediaTime: (now + sign * pictureMs) / 1000,
+        presentedFrames: ++count } as VideoFrameCallbackMetadata);
+    }
+    for (let i = 0; i < 36; i++) present(3.6, 4);
+    assert.ok((1 - video.playbackRate) * sign > 0.006);
+    present(3.5, -4.8);
+    assert.ok((1 - video.playbackRate) * sign > 0.005);
+    present(3.4, -4.5);
+    assert.equal(video.playbackRate, 1);
+    assert.equal(samples.at(-1)!.controlDriftMs, 0);
+    assert.ok(Math.abs(samples.at(-1)!.driftMs + sign * 4.5) < 0.001);
+    for (let i = 0; i < 3; i++) present(-10, -13);
+    assert.ok((video.playbackRate - 1) * sign > 0.01);
+    sync.destroy();
+  }
 });

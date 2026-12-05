@@ -14,6 +14,8 @@ export interface PresentationSample {
   controlDriftMs: number;
   displayTime: number;
   callbackTime: number;
+  clockReadTime: number;
+  elementTime: number;
   submittedTime: number;
   presentedFrames: number;
   decodeSeconds: number | undefined;
@@ -25,7 +27,9 @@ export interface PresentationSample {
 }
 
 type VideoSurface = Pick<HTMLVideoElement, 'requestVideoFrameCallback' | 'cancelVideoFrameCallback' |
-  'playbackRate' | 'paused' | 'seeking' | 'currentTime' | 'buffered'>;
+  'playbackRate' | 'paused' | 'seeking' | 'currentTime' | 'buffered'> & {
+    ownerDocument?: { defaultView: { performance: Pick<Performance, 'now'> } | null };
+  };
 
 function sharedDrift(first: number, second: number) {
   if (first * second <= 0) return 0;
@@ -36,12 +40,15 @@ function sharedDrift(first: number, second: number) {
 export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => AudioOutputTimestamp | null,
   observe?: (sample: PresentationSample) => void) {
   const normalRate = video.playbackRate;
+  const timeline = video.ownerDocument?.defaultView?.performance;
   let syncErrorMs: number | undefined;
   let delay = 0, average = 0, frameOffset = 0, previousDisplay = -Infinity, previousSeek = -Infinity, previousRateChange = -Infinity;
   let active = true;
   let missingClockFrames = 0;
   let previousAgreement = 0;
+  let highRateFrameDuration = 0;
   let lastPictureTime = NaN, lastPictureCount = NaN, previousResidual = 0, pairedResidual = 0;
+  let lastDrift = NaN, growingIntervals = 0;
   let callback = video.requestVideoFrameCallback(frame);
 
   function frame(now: number, metadata: VideoFrameCallbackMetadata) {
@@ -55,6 +62,8 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
       previousAgreement = 0;
       previousResidual = pairedResidual = 0;
       lastPictureTime = NaN;
+      lastDrift = NaN;
+      growingIntervals = 0;
       // One unavailable output timestamp should not undo a fine adjustment or restart the phase estimate.
       if (video.paused || video.seeking || expectedDisplayTime - previousDisplay > 100 || Math.abs(video.playbackRate - normalRate) > 0.03) {
         previousDisplay = -Infinity;
@@ -68,7 +77,10 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
     syncErrorMs = drift * 1000;
     const elapsed = Math.max(0, expectedDisplayTime - previousDisplay);
     const previousRate = video.playbackRate;
-    const videoClock = video.currentTime + previousRate * (expectedDisplayTime - now) / 1000;
+    // The rendering timestamp can precede this callback's actual media clock read by several refreshes.
+    const clockReadTime = timeline?.now() ?? now;
+    const elementTime = video.currentTime;
+    const videoClock = elementTime + previousRate * (expectedDisplayTime - clockReadTime) / 1000;
     const clockDrift = videoClock - target;
     const offset = mediaTime - videoClock;
     // The media clock advances continuously. A repeated or dropped frame changes its presented PTS by whole frames.
@@ -76,39 +88,75 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
     const continuous = Number.isFinite(offset) && Math.abs(offset) < 0.1;
     const pictures = metadata.presentedFrames - lastPictureCount;
     const pictureDuration = (mediaTime - lastPictureTime) / pictures;
+    const agreement = continuous ? sharedDrift(clockDrift, drift) : 0;
+    const phaseJump = mediaTime - lastPictureTime - elapsed / 1000;
+    // A queued compositor can jump past the DAC when it drops pictures. Both clocks must confirm the new side.
+    const crossed = highRateFrameDuration > 0 && pictures > 0 && elapsed > 0 && elapsed <= 70
+      && drift * lastDrift < 0 && drift * average < 0 && Math.abs(lastDrift) >= highRateFrameDuration / 2
+      && Math.sign(drift) * phaseJump >= highRateFrameDuration * 0.75 && Math.abs(agreement) >= highRateFrameDuration / 3;
     const residual = offset - frameOffset;
     // At high frame rates the compositor can hold a new presentation phase while the element clock stays on time.
     // Update the offset faster only after three advancing pictures independently show the same displacement.
     const consecutive = pictures > 0 && elapsed > 0 && elapsed <= 70 && pictureDuration >= 1 / 144 && pictureDuration <= 1 / 48;
+    if (consecutive) highRateFrameDuration = pictureDuration;
+    else if (pictures === 1 && pictureDuration > 1 / 32 && elapsed / 1000 > 1 / 32) highRateFrameDuration = 0;
     const currentResidual = consecutive && continuous && Math.abs(clockDrift) < 0.012 ? residual : 0;
     const pair = sharedDrift(previousResidual, currentResidual);
     const sustained = sharedDrift(pairedResidual, pair);
     previousResidual = currentResidual; pairedResidual = pair;
     lastPictureTime = mediaTime; lastPictureCount = metadata.presentedFrames;
-    if (continuous && Number.isFinite(elapsed)) {
+    if (crossed) {
+      frameOffset = agreement - clockDrift;
+      average = agreement;
+      previousRateChange = -Infinity;
+    } else if (continuous && Number.isFinite(elapsed)) {
       frameOffset += residual * (1 - Math.exp(-elapsed / (Math.abs(sustained) >= 0.009 ? 80 : 650)));
     }
-    const phaseError = continuous ? videoClock + frameOffset - target : drift;
+    // At high cadence a backed-up compositor can catch up by dropping several pictures at once.
+    // Compensating its entire queue allows the element clock to run multiple frames away from the DAC.
+    const clockOffset = highRateFrameDuration
+      ? Math.max(-highRateFrameDuration, Math.min(highRateFrameDuration, frameOffset)) : frameOffset;
+    const phaseError = continuous ? clockDrift + clockOffset : drift;
     const restart = !Number.isFinite(previousDisplay);
     previousDisplay = expectedDisplayTime;
     average += (phaseError - average) * (1 - Math.exp(-elapsed / 60));
 
     // A display can skip a frame while the media clock stays on time. Respond early only to
     // the part of a phase step that both clocks report on two consecutive presentations.
-    const agreement = continuous ? sharedDrift(clockDrift, drift) : 0;
-    const confirmed = elapsed > 0 && elapsed <= 50 ? sharedDrift(previousAgreement, agreement) : 0;
-    previousAgreement = agreement;
-    const useConfirmed = Math.abs(confirmed) >= 0.012 && Math.sign(confirmed) * average < Math.abs(confirmed);
-    const controlDrift = useConfirmed ? confirmed : average;
+    // A presented picture can stay nearly one refresh late while the element clock is already recovering.
+    // Once the clock confirms the direction, correct two such pictures by their actual display error.
+    const nearRefresh = highRateFrameDuration > 0 && Math.abs(drift) >= highRateFrameDuration * 2 / 3
+      && Math.abs(drift) <= highRateFrameDuration && Math.abs(agreement) >= highRateFrameDuration / 3;
+    const pictureAgreement = nearRefresh ? drift : agreement;
+    let confirmed = elapsed > 0 && elapsed <= 50 ? sharedDrift(previousAgreement, pictureAgreement) : 0;
+    previousAgreement = pictureAgreement;
+    // A small refresh mismatch can accumulate while the continuous clock is still on time.
+    // Require two small steps away from lock, excluding whole-picture skips and phase reversals.
+    const growth = (drift - lastDrift) * Math.sign(drift) / pictures;
+    const consecutiveDrift = consecutive ? sharedDrift(lastDrift, drift) : 0;
+    growingIntervals = consecutive && drift * lastDrift > 0 && growth >= 0.00025 && growth <= pictureDuration / 5
+      ? growingIntervals + 1 : 0;
+    lastDrift = drift;
+    if (growingIntervals >= 2 && Math.abs(clockDrift) <= pictureDuration / 3 && Math.abs(drift) >= pictureDuration / 2) {
+      confirmed = Math.sign(drift) * Math.min(Math.abs(drift), pictureDuration);
+    }
+    const confirmationThreshold = highRateFrameDuration ? Math.min(0.012, highRateFrameDuration / 2) : 0.012;
+    const useConfirmed = Math.abs(confirmed) >= confirmationThreshold && Math.sign(confirmed) * average < Math.abs(confirmed);
+    const estimate = useConfirmed ? confirmed : average;
+    // Two pictures can already be late while the element is a few milliseconds ahead.
+    // Stop a fine adjustment in the wrong direction before it costs another refresh.
+    const holdRate = consecutiveDrift * estimate < 0 && Math.abs(consecutiveDrift) >= highRateFrameDuration / 4
+      && Math.abs(clockDrift) < highRateFrameDuration / 3 && Math.abs(estimate) < highRateFrameDuration / 2;
+    const controlDrift = holdRate ? 0 : estimate;
 
     let correctionSeek: number | undefined;
-    if (Math.abs(drift) > 0.18 && Math.abs(phaseError) > 0.12 && now - previousSeek >= 350) {
-      const currentTarget = Math.max(0, target + (now - expectedDisplayTime) / 1000);
+    if (Math.abs(drift) > 0.18 && Math.abs(phaseError) > 0.12 && clockReadTime - previousSeek >= 350) {
+      const currentTarget = Math.max(0, target + (clockReadTime - expectedDisplayTime) / 1000);
       for (let i = 0; i < video.buffered.length; i++) {
         if (currentTarget >= video.buffered.start(i) && currentTarget < video.buffered.end(i)) {
           video.currentTime = currentTarget;
           correctionSeek = currentTarget;
-          previousSeek = now;
+          previousSeek = clockReadTime;
           previousDisplay = -Infinity;
           break;
         }
@@ -118,14 +166,15 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
     const error = Math.abs(controlDrift);
     const correction = error < 0.002 ? 0 : Math.sign(controlDrift) * Math.min(0.35, 2 * error + 5 * Math.max(0, error - 0.012));
     const rate = normalRate - correction;
-    const interval = useConfirmed && Math.abs(previousRate - rate) >= 0.02 ? 32 : 80;
-    if ((restart || now - previousRateChange >= interval) && Math.abs(previousRate - rate) > 0.002) {
+    const interval = useConfirmed ? 32 : 80;
+    const releaseTrim = holdRate && (previousRate - normalRate) * consecutiveDrift > 0;
+    if ((restart || releaseTrim || clockReadTime - previousRateChange >= interval) && Math.abs(previousRate - rate) > 0.002) {
       video.playbackRate = rate;
-      previousRateChange = now;
+      previousRateChange = clockReadTime;
     }
     observe?.({ videoTime: mediaTime, audioTime, driftMs: syncErrorMs, clockDriftMs: clockDrift * 1000,
       controlDriftMs: controlDrift * 1000, displayTime: expectedDisplayTime,
-      callbackTime: now, submittedTime: metadata.presentationTime, presentedFrames: metadata.presentedFrames,
+      callbackTime: now, clockReadTime, elementTime, submittedTime: metadata.presentationTime, presentedFrames: metadata.presentedFrames,
       decodeSeconds: metadata.processingDuration, outputMediaTime: audio.mediaTime,
       outputPerformanceTime: audio.performanceTime, playbackRate: previousRate, correctionSeek, missingClockFrames });
     missingClockFrames = 0;

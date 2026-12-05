@@ -103,6 +103,16 @@ test('keeps native video aligned to independently decoded audio across pause, se
     try {
       const id = session.tracks[0].id;
       await session.play(id);
+      const videoElement = container.querySelector('video');
+      const embedded = videoElement.getBoundingClientRect();
+      session.setImmersive(true);
+      const expanded = videoElement.getBoundingClientRect();
+      if (Math.abs(expanded.width - innerWidth) > 1 || Math.abs(expanded.height - innerHeight) > 1)
+        throw new Error('The playing hybrid video did not fill the immersive viewport');
+      session.setImmersive(false);
+      const restored = videoElement.getBoundingClientRect();
+      if (restored.width !== embedded.width || restored.height !== embedded.height)
+        throw new Error('The playing hybrid video did not regain its embedded dimensions');
       const output = players[1].getAudioOutputNode();
       analyser = output.context.createAnalyser();
       analyser.fftSize = 4096;
@@ -125,6 +135,25 @@ test('keeps native video aligned to independently decoded audio across pause, se
       const frame = new VideoFrame(surface);
       let color;
       try { color = frame.colorSpace.toJSON(); } finally { frame.close(); }
+      phase = 'late clock read';
+      const readOutput = players[1].getAudioOutputTimestamp;
+      let stalledAt, resumedAt;
+      players[1].getAudioOutputTimestamp = function () {
+        const stamp = readOutput.call(this);
+        if (!stamp) return stamp;
+        this.getAudioOutputTimestamp = readOutput;
+        stalledAt = performance.now();
+        while (performance.now() - stalledAt < 45) { /* Hold one rendering task before the element clock read. */ }
+        resumedAt = performance.now();
+        return readOutput.call(this) ?? stamp;
+      };
+      await measure('late clock read', 180);
+      const late = samples.find(s => s.phase === 'late clock read' && s.clockReadTime >= resumedAt && s.callbackTime <= stalledAt);
+      if (!late) throw new Error('The delayed native callback did not report both timestamps');
+      const target = late.videoTime - late.driftMs / 1000;
+      const legacyError = (late.elementTime + late.playbackRate * (late.displayTime - late.callbackTime) / 1000 - target) * 1000;
+      const delayedRead = { milliseconds: late.clockReadTime - late.callbackTime, clockDrift: late.clockDriftMs,
+        frameDrift: late.driftMs, staleProjection: legacyError };
       phase = 'end and replay';
       session.setAudioDelay(0);
       await session.seek(11.5);
@@ -139,7 +168,7 @@ test('keeps native video aligned to independently decoded audio across pause, se
       while (performance.now() < limit && !(surface.currentTime > 0.12 && surface.currentTime < 2
         && players[1].getAudioOutputTimestamp()?.mediaTime < 2)) await sleep(30);
       const replay = { video: surface.currentTime, audio: players[1].getAudioOutputTimestamp()?.mediaTime, state: navigator.mediaSession.playbackState };
-      return { samples, audible, pausedClock, atEnd, replay, packetBatches, frameBatches, native: players[0].isMSE(), software: !players[1].isMSE(),
+      return { samples, audible, pausedClock, atEnd, replay, delayedRead, packetBatches, frameBatches, native: players[0].isMSE(), software: !players[1].isMSE(),
         width: surface.videoWidth, height: surface.videoHeight, total: quality.totalVideoFrames, dropped: quality.droppedVideoFrames, color };
     } finally {
       analyser?.disconnect();
@@ -166,6 +195,8 @@ test('keeps native video aligned to independently decoded audio across pause, se
     assert.ok(result.frameBatches > 0, 'No decoded lossless frames shared a renderer reply');
   } else assert.deepEqual([result.packetBatches, result.frameBatches], [0, 0]);
   assert.equal(result.pausedClock, null);
+  assert.ok(result.delayedRead.milliseconds >= 44 && result.delayedRead.staleProjection - result.delayedRead.clockDrift > 30,
+    JSON.stringify(result.delayedRead));
   assert.ok(result.atEnd.ended && result.atEnd.clock === null && result.atEnd.media === 'paused', JSON.stringify(result.atEnd));
   assert.ok(result.atEnd.video > 11.9 && Math.abs(result.atEnd.duration - result.atEnd.video) < 0.02);
   assert.ok(result.atEnd.audioDuration >= 17.9 && result.atEnd.audioSeconds < 13, JSON.stringify(result.atEnd));
