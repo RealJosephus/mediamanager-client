@@ -41,6 +41,59 @@ fn until(description: &str, mut condition: impl FnMut() -> bool) {
     }
 }
 
+fn check_srgb_mapping(surface: &Surface, fixtures: &std::path::Path) -> Result<(), Box<dyn Error>> {
+    let player = NativePlayer::attach(surface.handle(), true)?;
+    player.tone_map_to_srgb()?;
+    // The square movie is centered in the 320 by 180 window. X11 stores BGRX.
+    let read = || {
+        [92, 137, 182, 227].map(|x| {
+            let bgr = surface.pixel(x, 90);
+            [bgr[2], bgr[1], bgr[0]]
+        })
+    };
+    for curve in ["pq", "hlg"] {
+        let movie = fixtures.join(format!("headset-{curve}.mp4"));
+        player.open_at(movie.to_str().unwrap(), 0.5, true)?;
+        until("the four HDR gray patches did not appear", || {
+            let [black, dim, bright, white] = read().map(|rgb| rgb[1]);
+            black < 23 && dim > 28 && dim < 145 && bright > 140 && white > 235
+        });
+        let gray = read();
+        let black = gray[0][1];
+        let lit = gray[1][1];
+        let expected = [
+            [lit, black, black],
+            [black, lit, black],
+            [black, black, lit],
+            [lit, lit, black],
+        ];
+        for (time, reverse) in [(4.5, false), (6.5, true), (4.5, false)] {
+            player.seek(time)?;
+            let mut last = None;
+            until(
+                "the mapped RGB colors differ from the Rec. 709 patches",
+                || {
+                    let mut rgb = read();
+                    if reverse {
+                        rgb.reverse();
+                    }
+                    if last != Some(rgb) {
+                        println!("{curve} at {time}s: {rgb:?}, reference {expected:?}");
+                        last = Some(rgb);
+                    }
+                    rgb.iter()
+                        .flatten()
+                        .zip(expected.iter().flatten())
+                        .all(|(a, b)| a.abs_diff(*b) <= 18)
+                },
+            );
+        }
+        player.stop()?;
+        until("the HDR video did not stop", || player.status().idle);
+    }
+    Ok(())
+}
+
 #[test]
 fn embeds_gpu_next_resizes_seeks_and_joins_the_video_child() -> Result<(), Box<dyn Error>> {
     let file = std::env::var("NATIVE_MEDIA_FIXTURE")?;
@@ -234,5 +287,7 @@ fn embeds_gpu_next_resizes_seeks_and_joins_the_video_child() -> Result<(), Box<d
             .children
             .is_empty()
     );
+    let hdr = std::env::var("NATIVE_HDR_FIXTURES")?;
+    check_srgb_mapping(&surface, std::path::Path::new(&hdr))?;
     Ok(())
 }

@@ -16,6 +16,7 @@ on:
       - 'tests/native/wayland-desktop.py'
       - 'tests/native/wayland-pointer.c'
       - 'tests/native/stereo-fixtures.py'
+      - 'tests/native/hdr-fixtures.py'
       - 'tests/native/multiview-fixture.py'
       - 'tests/native/build-multiview-fixture.sh'
       - 'pnpm-lock.yaml'
@@ -96,6 +97,10 @@ jobs:
         with:
           name: spatial-hevc-movie
           path: .test-input/multiview/movie
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: headset-hdr-movies
+          path: .test-input/hdr
       - name: Check native video pixels, resize, seek, reopen and disposal
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
@@ -104,6 +109,8 @@ jobs:
           export LD_LIBRARY_PATH="$prefix/lib" LIBRARY_PATH="$prefix/lib"
           export NATIVE_MEDIA_FIXTURE="$PWD/.test-input/native/green video.mkv"
           export NATIVE_STEREO_FIXTURES="$PWD/.test-input/native/stereo"
+          export NATIVE_HDR_FIXTURES="$PWD/.test-input/hdr"
+          (cd "$NATIVE_HDR_FIXTURES" && sha256sum -c SHA256SUMS)
           export NATIVE_MULTIVIEW_FIXTURE="$PWD/.test-input/multiview/movie/spatial.mov"
           export PKG_CONFIG_PATH="$prefix/lib/pkgconfig"
           cc -std=c17 -Wall -Wextra -Werror -Iapps/tauri/playback/multiview \

@@ -209,9 +209,12 @@ public final class ProjectionActivity extends Activity {
                 PlaybackSurface.seekTo(player, 4.5);
                 int[] colors = awaitHdr(output, renderer, player, curve, false, expected);
                 PlaybackSurface.seekTo(player, 6.5);
-                int[] backwards = awaitHdr(output, renderer, player, curve, true, expected);
+                int[] reordered = awaitHdr(output, renderer, player, curve, true, expected);
+                PlaybackSurface.seekTo(player, 4.5);
+                int[] backwards = awaitHdr(output, renderer, player, curve, false, expected);
                 for (int i = 0; i < colors.length; i++) {
-                    if (Math.abs(colors[i] - backwards[i]) > 5) throw new AssertionError("HDR color changed after seek");
+                    if (Math.abs(colors[i] - reordered[i]) > 5 || Math.abs(colors[i] - backwards[i]) > 5)
+                        throw new AssertionError("HDR color changed after seek");
                 }
                 int[] result = Arrays.copyOf(initial, initial.length + colors.length);
                 System.arraycopy(colors, 0, result, initial.length, colors.length);

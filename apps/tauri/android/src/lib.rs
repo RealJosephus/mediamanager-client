@@ -169,7 +169,7 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_headsetTon
     _: JClass,
     id: jlong,
 ) {
-    checked(&mut env, with_player(id, |p| p.tone_map_headset()));
+    checked(&mut env, with_player(id, |p| p.tone_map_to_srgb()));
 }
 
 #[unsafe(no_mangle)]

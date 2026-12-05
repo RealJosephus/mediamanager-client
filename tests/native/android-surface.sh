@@ -26,7 +26,8 @@ ffmpeg -v error -f lavfi -i "$left" -f lavfi -i "$right" \
   -map '[tab]' -threads 1 -c:v libx264 -preset ultrafast -g 12 -bf 0 -y "$out/assets/lens-tab.mp4"
 sha256sum "$out"/assets/lens-*.mp4
 python3 tests/native/android-cube-fixtures.py "$out/assets"
-python3 tests/native/android-hdr-fixtures.py "$out/assets"
+(cd .test-input/hdr && sha256sum -c SHA256SUMS)
+cp .test-input/hdr/headset-*.mp4 "$out/assets/"
 cp .test-input/multiview/movie/spatial.mov "$out/assets/spatial.mov"
 bars='color=lime:s=1280x720:r=120:d=45,format=rgb24'
 bars+=',drawbox=0:0:256:ih:red:t=fill,drawbox=256:0:256:ih:0x2040a0:t=fill'

@@ -7,6 +7,26 @@ permissions:
   contents: read
 
 jobs:
+  hdr:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Encode and round-trip the PQ and HLG reference colors
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version
+          mkdir -p .test-input/hdr
+          python3 tests/native/hdr-fixtures.py .test-input/hdr
+          (cd .test-input/hdr && sha256sum headset-*.mp4 > SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: headset-hdr-movies
+          path: .test-input/hdr
+          if-no-files-found: error
   encode:
     runs-on: ubuntu-26.04
     timeout-minutes: 12
