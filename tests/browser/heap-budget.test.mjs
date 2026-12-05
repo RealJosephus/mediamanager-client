@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { chromium, webkit } from 'playwright';
+import { createEngineServer } from './engine-server.mjs';
+
+const engine = process.platform === 'darwin' ? webkit : chromium;
+
+test(`${engine.name()} links modules against the negotiated memory reservation`, { timeout: 60000 }, async t => {
+  const server = createEngineServer(process.env.LIBMEDIA_DIST);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const browser = await engine.launch();
+  t.after(() => browser.close());
+  const cases = [{ name: 'actual' }];
+  if (engine === chromium) {
+    cases.push({ name: 'touch desktop', memory: 8, refuseAbove: 8192, expected: [32768, 16384, 8192] },
+      { name: 'standalone IDL', memory: 8, standalone: false, expected: [16384] },
+      { name: 'low memory', memory: 2, expected: [8192] });
+  }
+  for (const profile of cases) {
+    const page = await browser.newPage(), errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    try {
+      await page.addInitScript(profile => {
+        window.reservations = [];
+        if (profile.memory) {
+          for (const [key, value] of Object.entries({ platform: 'MacIntel', maxTouchPoints: 5, deviceMemory: profile.memory })) {
+            Object.defineProperty(navigator, key, { value, configurable: true });
+          }
+        }
+        if ('standalone' in profile) Object.defineProperty(navigator, 'standalone', { value: profile.standalone });
+        WebAssembly.Memory = new Proxy(WebAssembly.Memory, { construct(target, args) {
+          const descriptor = args[0];
+          if (Number(descriptor.initial) === 256 && Number(descriptor.maximum) >= 8192) {
+            reservations.push(Number(descriptor.maximum));
+            if (Number(descriptor.maximum) > profile.refuseAbove) throw new RangeError('Injected reservation failure');
+          }
+          return Reflect.construct(target, args);
+        } });
+      }, profile);
+      await page.goto(`http://127.0.0.1:${server.address().port}/`);
+      const result = await page.evaluate(async () => {
+        const { Config, Memory } = window.CHeap;
+        const flags = Config.USE_THREADS ? 3 : 1;
+        const source = Uint8Array.of(0,97,115,109,1,0,0,0,2,16,1,3,101,110,118,6,109,101,109,111,114,121,2,flags,1,2);
+        const { module } = await AVPlayer.Util.compile({ source }, { enableThread: Config.USE_THREADS });
+        await WebAssembly.instantiate(module, { env: { memory: Memory } });
+        let workerBytes;
+        if (Config.USE_THREADS) {
+          const url = URL.createObjectURL(new Blob(['onmessage = async ({ data: { module, memory } }) => {' +
+            'try { await WebAssembly.instantiate(module, {env: {memory}}); postMessage(memory.buffer.byteLength) }' +
+            'catch (error) { postMessage(String(error)) } }'], { type: 'text/javascript' }));
+          const worker = new Worker(url);
+          try {
+            workerBytes = await new Promise((resolve, reject) => {
+              worker.onmessage = event => resolve(event.data); worker.onerror = event => reject(Error(event.message));
+              worker.postMessage({ module, memory: Memory });
+            });
+          } finally { worker.terminate(); URL.revokeObjectURL(url); }
+        }
+        return { reservations, initial: Config.HEAP_INITIAL, maximum: Config.HEAP_MAXIMUM, bytes: Memory.buffer.byteLength,
+          shared: Config.USE_THREADS, workerBytes, standalone: 'standalone' in navigator, deviceMemory: navigator.deviceMemory };
+      });
+      const expected = profile.expected ?? [result.deviceMemory > 0 && result.deviceMemory <= 2 ? 8192 :
+        result.standalone || result.deviceMemory > 0 && result.deviceMemory <= 4 ? 16384 : 32768];
+      assert.deepEqual(result.reservations, expected);
+      assert.equal(result.maximum, expected.at(-1));
+      assert.equal(result.initial, 256);
+      assert.equal(result.bytes, 16 * 1024 * 1024);
+      if (result.shared) assert.equal(result.workerBytes, result.bytes);
+      assert.deepEqual(errors, []);
+      t.diagnostic(JSON.stringify({ browser: browser.version(), profile: profile.name, ...result }));
+    } finally { await page.close(); }
+  }
+});

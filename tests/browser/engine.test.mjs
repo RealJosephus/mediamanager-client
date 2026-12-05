@@ -18,6 +18,61 @@ const server = createEngineServer(engineDist);
 before(() => new Promise(resolve => server.listen(0, '127.0.0.1', resolve)));
 after(() => new Promise(resolve => server.close(resolve)));
 
+for (const failure of ['blocked queue', 'blocked flush', 'decoder error']) {
+  test(`replays the original VP8 stream in WASM after a hardware ${failure}`, { timeout: 35000 }, async t => {
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage(), errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.addInitScript(failure => {
+      window.CHEAP_DISABLE_THREAD = true;
+      window.probe = { submissions: 0, closed: 0, first: 0, elapsed: 0, flush: 0 };
+      window.VideoDecoder = class extends EventTarget {
+        state = 'unconfigured';
+        constructor(callbacks) { super(); this.callbacks = callbacks; }
+        static async isConfigSupported(config) { return { config, supported: config.hardwareAcceleration === 'prefer-hardware' }; }
+        configure() { this.state = 'configured'; }
+        reset() { this.state = 'unconfigured'; }
+        decode() {
+          if (!probe.submissions++) probe.first = performance.now();
+          if (failure === 'decoder error' && probe.submissions === 2) {
+            queueMicrotask(() => this.callbacks.error(new DOMException('Injected decoder error', 'EncodingError')));
+          }
+        }
+        get decodeQueueSize() { return failure === 'blocked queue' ? probe.submissions : 0; }
+        flush() { probe.flush++; return new Promise(resolve => { this.finish = resolve; }); }
+        close() { this.state = 'closed'; probe.closed++; probe.elapsed = performance.now() - probe.first; this.finish?.(); }
+      };
+    }, failure);
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    const bytes = await readFile(fixture);
+    const outcome = await page.evaluate(async data => {
+      const player = new AVPlayer({ container: document.querySelector('#player'), wasmBaseUrl: location.origin,
+        checkUseMSE: () => false, enableWebCodecs: true, enableHardware: true, enableWorker: false, enableWebGPU: false });
+      let timeout;
+      try {
+        await player.load(new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], 'movie.webm'));
+        const ended = new Promise((resolve, reject) => {
+          player.on(AVPlayer.Events.ENDED, resolve);
+          player.on(AVPlayer.Events.ERROR, () => reject(Error('Player failed after hardware startup')));
+          timeout = setTimeout(() => reject(Error('Decoder fallback stalled: ' + JSON.stringify(probe))), 15000);
+        });
+        await Promise.all([ended, player.play({ video: true, audio: false, subtitle: false })]);
+        const stats = player.getStats();
+        return { ...probe, decoded: Number(stats.videoFrameDecodeCount), rendered: Number(stats.videoFrameRenderCount) };
+      } finally { clearTimeout(timeout); await player.destroy(); }
+    }, bytes.toString('base64'));
+    assert.deepEqual(errors, []);
+    assert.equal(outcome.closed, 1);
+    assert.equal(outcome.decoded, 24);
+    assert.ok(outcome.rendered > 0);
+    if (failure === 'blocked flush') assert.equal(outcome.flush, 1);
+    if (failure !== 'decoder error') assert.ok(outcome.elapsed >= 1450 && outcome.elapsed < 2500, JSON.stringify(outcome));
+    t.diagnostic(JSON.stringify({ failure, browser: browser.version(), ...outcome,
+      fixtureSha256: createHash('sha256').update(bytes).digest('hex') }));
+  });
+}
+
 for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
   test(`${name} links the runtime heap and consumes a VP8 video`, { timeout: 90000 }, async t => {
     const browser = await engine.launch(name === 'firefox' ? {
