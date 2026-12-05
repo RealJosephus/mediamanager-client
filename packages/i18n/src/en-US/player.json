@@ -25,6 +25,7 @@
   "audioDelay": "Audio delay (ms)",
   "originalAudio": "Original audio",
   "subtitles": "Subtitles",
+  "subtitleTrack": "Subtitle track",
   "subtitleDelay": "Subtitle delay (ms)",
   "numberedTrack": "Track {number}",
   "statistics": "Playback statistics",

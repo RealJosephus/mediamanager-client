@@ -10,6 +10,57 @@ import { PNG } from 'pngjs';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { inspectLocalMedia } from '../../packages/libmedia-custom/src/local-media.ts';
 
+async function chooseTrack(group, name) {
+  await group.getByRole('button', { expanded: false }).click();
+  await group.getByRole('option', { name, exact: true }).click();
+}
+
+test('operates the headset panel with keyboard and touch and sends the selected projection to the host', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 720 }, hasTouch: true });
+  await page.addInitScript(() => {
+    window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
+      if (command === 'playback_status') return { title: 'Movie.mkv', time: 12, duration: 60, paused: true, ended: false, immersiveAvailable: true };
+      if (command === 'enter_immersive') { window.headsetRequest = args; return; }
+      throw Error('Unexpected native command ' + command);
+    } };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/?native`);
+  await page.getByText('Headset playback', { exact: true }).tap();
+  const screen = page.getByRole('button', { name: /^Screen / });
+  await screen.press('ArrowDown');
+  const list = page.getByRole('listbox', { name: 'Screen', exact: true });
+  assert.equal(await list.getByRole('option', { selected: true }).textContent(), 'Flat');
+  await page.keyboard.press('End');
+  assert.equal(await page.locator(':focus').textContent(), '360° panorama');
+  await page.keyboard.press('Escape');
+  assert.equal(await screen.getAttribute('aria-expanded'), 'false');
+  assert.equal(await screen.evaluate(e => e === document.activeElement), true);
+  await screen.press('Enter');
+  await page.keyboard.press('c');
+  await page.keyboard.press('Enter');
+  assert.equal(await screen.textContent(), 'Curved');
+  const stereo = page.getByRole('button', { name: /^Stereo layout / });
+  await stereo.tap();
+  await page.getByRole('option', { name: 'Half side by side' }).tap();
+  const swap = page.getByRole('switch', { name: 'Swap eyes' });
+  await swap.press('Space');
+  assert.equal(await swap.getAttribute('aria-checked'), 'true');
+  await page.getByRole('switch', { name: 'Show surroundings' }).tap();
+  await screen.tap();
+  await page.getByRole('heading', { name: 'Movie.mkv' }).tap();
+  assert.equal(await list.count(), 0);
+  await page.getByRole('button', { name: 'Enter headset view' }).tap();
+  const args = await page.evaluate(() => window.headsetRequest);
+  assert.equal(args.projection, 'cylinder'); assert.equal(args.packing, 'half-sbs');
+  assert.equal(args.swapEyes, true); assert.equal(args.surroundings, true);
+  assert.equal(args.widthMetres, 2.4); assert.equal(args.arcDegrees, 70);
+});
+
 test('probes real Main 10, VP9 and AV1 files and plays 10-bit HDR MP4 through the browser route', { timeout: 90000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'mediamanager-hdr-probe-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -139,7 +190,7 @@ test('renders sidecar and embedded styled captions on native, hybrid and softwar
     await page.getByRole('button', { name: 'Start playback' }).click();
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     const group = page.getByRole('group', { name: 'Subtitles' });
-    await group.getByRole('button', { name: 'Off', exact: true }).click();
+    await chooseTrack(group, 'Off');
     if (route === 'software') {
       const deferred = await page.evaluate(() => {
         const font = AVPlayer.Instances[0].getStreams().find(s => s.metadata.mime === 'font/collection');
@@ -151,7 +202,7 @@ test('renders sidecar and embedded styled captions on native, hybrid and softwar
       assert.equal(Number(deferred.range[1]), (await readFile(process.env.TTC_FIXTURE ?? '.test-input/caption.ttc')).length);
       t.diagnostic(JSON.stringify(deferred));
     }
-    await group.getByRole('button', { name: 'Film.en.ass' }).click();
+    await chooseTrack(group, 'Film.en.ass');
     await page.waitForFunction(() => document.querySelector('canvas.JASSUB'));
     const white = await pixels(true);
     if (route === 'software') {
@@ -164,10 +215,10 @@ test('renders sidecar and embedded styled captions on native, hybrid and softwar
     await delay.fill('-20000'); await pixels(false);
     await delay.fill('0'); await pixels(true);
     assert.equal(await page.locator('canvas.ass-surface').count(), route === 'software' ? 1 : 0);
-    await group.getByRole('button', { name: 'Film.fr.vtt' }).click();
+    await chooseTrack(group, 'Film.fr.vtt');
     await page.locator('canvas.JASSUB').waitFor({ state: 'detached' });
     assert.equal(await page.evaluate(() => [...document.fonts].filter(f => f.family.includes('Caption')).length), 0);
-    await group.getByRole('button', { name: 'Film.en.ass' }).click(); await pixels(true);
+    await chooseTrack(group, 'Film.en.ass'); await pixels(true);
     await page.getByRole('button', { name: 'Stop playback' }).click();
     await page.locator('canvas.JASSUB').waitFor({ state: 'detached' });
     if (route === 'offline') await context.setOffline(false);
@@ -195,8 +246,7 @@ test('renders sidecar and embedded styled captions on native, hybrid and softwar
     await page.getByRole('button', { name: 'Start playback' }).click();
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     const group = page.getByRole('group', { name: 'Subtitles' });
-    const titles = group.getByRole('button', { name: 'Opening titles' });
-    assert.equal(await titles.getAttribute('aria-pressed'), 'true');
+    await group.getByRole('button', { name: 'Subtitle track Opening titles', exact: true }).waitFor();
     await page.locator('canvas.JASSUB').waitFor();
     const white = await pixels(true);
     assert.equal(await page.locator('.ASS-dialogue').count(), 0);
@@ -207,12 +257,12 @@ test('renders sidecar and embedded styled captions on native, hybrid and softwar
     await pixels(false);
     await seek.press('End');
     await seek.press('Home'); await pixels(true);
-    await group.getByRole('button', { name: 'Off', exact: true }).click(); await pixels(false);
+    await chooseTrack(group, 'Off'); await pixels(false);
     await seek.click({ position: { x: bounds.width * 0.1, y: bounds.height / 2 } });
     await page.waitForFunction(() => Number(AVPlayer.Instances[0].currentTime) > 1000 && Number(AVPlayer.Instances[0].currentTime) < 3000);
     await pixels(false);
     assert.equal(await page.locator('.ASS-dialogue').count(), 0);
-    await titles.click(); await pixels(true);
+    await chooseTrack(group, 'Opening titles'); await pixels(true);
     await page.getByRole('button', { name: 'Stop playback' }).click();
     await page.waitForFunction(() => !AVPlayer.Instances.length && !document.querySelector('canvas.JASSUB'));
     assert.equal(await page.evaluate(() => [...document.fonts].filter(f => f.family.includes('Caption')).length), 0);
@@ -341,12 +391,13 @@ test('opens local media online and offline and loads the pinned engine only for 
   assert.equal(await page.getByRole('region', { name: 'Media player' }).count(), 1);
   assert.equal(await page.getByRole('complementary', { name: 'Play queue' }).getByRole('button').count(), 1);
   await start();
-  await page.getByRole('button', { name: 'Main · eng' }).waitFor();
+  const tracks = page.getByRole('group', { name: 'Audio tracks' });
+  await tracks.getByRole('button', { name: 'Audio track Main · eng', exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'System fullscreen' }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Picture in picture' }).count(), 0);
   async function checkCaption() {
     const group = page.getByRole('group', { name: 'Subtitles' });
-    await group.getByRole('button', { name: 'Movie.en.vtt' }).click();
+    await chooseTrack(group, 'Movie.en.vtt');
     await page.waitForFunction(() => document.querySelector('video').textTracks[0]?.activeCues?.[0]?.text === 'Opening caption');
     const delay = group.getByRole('spinbutton', { name: 'Subtitle delay (ms)' });
     await delay.fill('16000');
@@ -362,7 +413,7 @@ test('opens local media online and offline and loads the pinned engine only for 
     await delay.fill('0');
     await page.waitForFunction(() => document.querySelector('video').textTracks[0].cues[0].endTime === 18);
     const blob = await page.locator('track').getAttribute('src');
-    await group.getByRole('button', { name: 'Off' }).click();
+    await chooseTrack(group, 'Off');
     assert.equal(await page.evaluate(() => document.querySelector('video').textTracks[0].mode), 'disabled');
     return blob;
   }
@@ -390,9 +441,9 @@ test('opens local media online and offline and loads the pinned engine only for 
     }, frequency);
   }
   const firstTone = await tone(480);
-  await page.getByRole('button', { name: 'Commentary · jpn' }).click();
+  await chooseTrack(tracks, 'Commentary · jpn');
   const secondTone = await tone(960);
-  assert.equal(await page.getByRole('button', { name: 'Commentary · jpn' }).getAttribute('aria-pressed'), 'true');
+  await tracks.getByRole('button', { name: 'Audio track Commentary · jpn', exact: true }).waitFor();
   await page.getByRole('spinbutton', { name: 'Audio delay (ms)' }).fill('125');
   assert.equal(await page.evaluate(() => AVPlayer.Instances.length), 2);
   await page.getByRole('button', { name: 'Enter immersive view' }).click();
@@ -401,7 +452,7 @@ test('opens local media online and offline and loads the pinned engine only for 
   await stop();
   await page.waitForFunction(() => !window.AVPlayer.Instances.length);
   assert.equal(await page.evaluate(url => fetch(url).then(() => true, () => false), captionBlob), false);
-  await page.getByRole('button', { name: 'Original audio' }).click();
+  await chooseTrack(page.getByRole('group', { name: 'Audio source' }), 'Original audio');
   await start(); await checkCaption(); await stop();
   const secondFolder = join(work, 'Software folder');
   await mkdir(secondFolder);
@@ -423,7 +474,8 @@ test('opens local media online and offline and loads the pinned engine only for 
   const visibleCaption = page.locator('.ASS-dialogue').filter({ hasText: 'Opening caption' }).first();
   await visibleCaption.waitFor({ timeout: 5000 });
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
-  const off = options.getByRole('button', { name: 'Off' });
+  await options.getByRole('button', { expanded: false }).click();
+  const off = options.getByRole('option', { name: 'Off', exact: true });
   await off.scrollIntoViewIfNeeded();
   assert.equal(await off.evaluate(button => {
     const box = button.getBoundingClientRect();
@@ -431,7 +483,7 @@ test('opens local media online and offline and loads the pinned engine only for 
   }), true, 'Rendered subtitles must keep the controls clickable');
   await off.click();
   await visibleCaption.waitFor({ state: 'hidden', timeout: 5000 });
-  await options.getByRole('button', { name: 'Closing.en.vtt' }).click();
+  await chooseTrack(options, 'Closing.en.vtt');
   await page.waitForFunction(() => AVPlayer.Instances[0]?.getSelectedSubtitleStreamId() >= 0);
   await visibleCaption.waitFor({ timeout: 5000 });
   const subtitleDelay = options.getByRole('spinbutton', { name: 'Subtitle delay (ms)' });
@@ -458,7 +510,7 @@ test('opens local media online and offline and loads the pinned engine only for 
     throw error;
   }
   assert.equal(await page.getByRole('alert').count(), 0, await page.locator('main').innerText());
-  assert.equal(await embeddedTracks.getByRole('button', { name: 'Commentary · jpn' }).getAttribute('aria-pressed'), 'true');
+  await embeddedTracks.getByRole('button', { name: 'Audio track Commentary · jpn', exact: true }).waitFor();
   const embeddedVideo = await page.evaluate(async () => {
     const video = document.querySelector('video');
     const frame = await new Promise(resolve => video.requestVideoFrameCallback((_, frame) => resolve(frame)));
@@ -475,7 +527,7 @@ test('opens local media online and offline and loads the pinned engine only for 
   assert.equal(embeddedVideo.selectedIndex, embeddedVideo.preferredIndex);
   const embeddedCommentary = await tone(960);
   await checkStats('Tier 2 · Media source and AudioWorklet', 'Commentary · jpn');
-  await embeddedTracks.getByRole('button', { name: 'Main · eng' }).click();
+  await chooseTrack(embeddedTracks, 'Main · eng');
   const embeddedMain = await tone(480);
   await stop(); await page.waitForFunction(() => !window.AVPlayer.Instances.length);
   await page.evaluate(() => {

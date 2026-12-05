@@ -8,6 +8,7 @@ import type { AssociatedAudioFile } from '@mediamanager/libmedia-custom/companio
 import { playFile, type FilePlayback } from './file-player';
 import { Icon, Transport } from './transport';
 import { StatisticsPanel } from './playback-statistics';
+import { ChoiceMenu } from './selection-controls';
 import './player.css';
 
 type Probe = Awaited<ReturnType<typeof inspectLocalMedia>>;
@@ -158,13 +159,14 @@ function PlayerApp() {
           {session.current?.pictureInPicture && <button onClick={() => void session.current?.pictureInPicture?.().catch(reason => setError(String(reason)))}>
             {t('player:pictureInPicture')}</button>}</fieldset>}
         {!!title.companions.length && <fieldset className="audio-options" disabled={phase === 'opening'}><legend>{t('player:audioSource')}</legend>
-          <button aria-pressed={audioIndex < 0} onClick={() => void changeSource(-1)}>{t('player:originalAudio')}</button>
-          {title.companions.map((item, i) => <button key={item.pathKey} aria-pressed={audioIndex === i}
-            onClick={() => void changeSource(i)}>{item.input.name}</button>)}</fieldset>}
+          <ChoiceMenu<number> label={t('player:audioSource')} hideLabel value={audioIndex}
+            choices={[{ value: -1, label: t('player:originalAudio') }, ...title.companions.map((item, i) => ({ value: i, label: item.input.name }))]}
+            onChange={next => void changeSource(next)} /></fieldset>}
         {captions && <fieldset className="audio-options"><legend>{t('player:subtitles')}</legend>
-          {[{ id: -1, label: t('common:off') }, ...captions.tracks].map(track => <button key={track.id} aria-pressed={captions.selected() === track.id}
-            onClick={() => void captions.select(track.id).then(() => { if (session.current) setState(session.current.state()); })
-              .catch(reason => setError(String(reason)))}>{track.label}</button>)}
+          <ChoiceMenu<number> label={t('player:subtitleTrack')} hideLabel value={captions.selected()}
+            choices={[{ value: -1, label: t('common:off') }, ...captions.tracks.map(track => ({ value: track.id, label: track.label }))]}
+            onChange={next => void captions.select(next).then(() => { if (session.current) setState(session.current.state()); })
+              .catch(reason => setError(String(reason)))} />
           <label>{t('player:subtitleDelay')}<input type="number" step="1" value={subtitleDelay} onChange={e => {
             const value = e.currentTarget.valueAsNumber;
             if (Number.isFinite(value)) {
@@ -172,10 +174,12 @@ function PlayerApp() {
               void Promise.resolve(captions.delay(value)).catch(reason => setError(String(reason)));
             }
           }} /></label></fieldset>}
-        {audio && <fieldset className="audio-options"><legend>{t('player:audioTracks')}</legend>{audio.tracks.map(track =>
-          <button key={track.id} aria-pressed={audio.selected() === track.id}
-            onClick={() => void audio.select(track.id).then(() => { if (session.current) setState(session.current.state()); })
-              .catch(reason => setError(String(reason)))}>{[track.title || t('player:numberedTrack', { number: track.id + 1 }), track.language].filter(Boolean).join(' · ')}</button>)}
+        {audio && <fieldset className="audio-options"><legend>{t('player:audioTracks')}</legend>
+          <ChoiceMenu<number> label={t('player:audioTrack')} hideLabel value={audio.selected()}
+            choices={audio.tracks.map(track => ({ value: track.id,
+              label: [track.title || t('player:numberedTrack', { number: track.id + 1 }), track.language].filter(Boolean).join(' · ') }))}
+            onChange={next => void audio.select(next).then(() => { if (session.current) setState(session.current.state()); })
+              .catch(reason => setError(String(reason)))} />
           <label>{t('player:audioDelay')}<input type="number" step="1" value={delay} onChange={e => {
             const value = e.currentTarget.valueAsNumber;
             if (Number.isFinite(value)) { audio.delay(value); setDelay(value); }

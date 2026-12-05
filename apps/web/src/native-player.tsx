@@ -1,9 +1,9 @@
 import { useMessages } from '@mediamanager/i18n/react';
-import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Icon, Transport, type TransportState } from './transport';
 import { StatisticsPanel, type PlaybackStatistics } from './playback-statistics';
+import { ChoiceMenu, SettingSwitch } from './selection-controls';
 
 interface Status extends TransportState { title: string | null; immersiveAvailable?: boolean; notice?: string }
 
@@ -71,18 +71,12 @@ export function NativePlayerApp() {
       {state.immersiveAvailable && <details className="headset-options">
         <summary>{t('vr:headsetPlayback')}</summary>
         <ChoiceMenu<string> label={t('vr:screen')} value={projection} onChange={setProjection} choices={[
-            { value: 'flat', label: t('vr:flat') },
-            { value: 'cylinder', label: t('vr:curved') },
-            { value: '180', label: t('vr:panorama180') },
-            { value: '360', label: t('vr:panorama360') },
-          ]} />
+          { value: 'flat', label: t('vr:flat') }, { value: 'cylinder', label: t('vr:curved') },
+          { value: '180', label: t('vr:panorama180') }, { value: '360', label: t('vr:panorama360') }]} />
         <ChoiceMenu<string> label={t('vr:stereoLayout')} value={packing} onChange={setPacking} choices={[
-            { value: 'mono', label: t('vr:mono') },
-            { value: 'full-sbs', label: t('vr:fullSideBySide') },
-            { value: 'half-sbs', label: t('vr:halfSideBySide') },
-            { value: 'full-tab', label: t('vr:fullTopBottom') },
-            { value: 'half-tab', label: t('vr:halfTopBottom') },
-          ]} />
+          { value: 'mono', label: t('vr:mono') }, { value: 'full-sbs', label: t('vr:fullSideBySide') },
+          { value: 'half-sbs', label: t('vr:halfSideBySide') }, { value: 'full-tab', label: t('vr:fullTopBottom') },
+          { value: 'half-tab', label: t('vr:halfTopBottom') }]} />
         {packing !== 'mono' && <SettingSwitch label={t('vr:swapEyes')} checked={swapEyes} onChange={setSwapEyes} />}
         {(projection === 'flat' || projection === 'cylinder') && <>
           <label>{t('vr:screenWidth')} <input type="range" min="0.6" max="6" step="0.1" value={widthMetres}
