@@ -55,7 +55,8 @@ try {
         assert.deepEqual(result.errors, []);
         assert.equal(result.done, true); assert.equal(result.completed, 20); assert.equal(result.directHeaps, 0);
         assert.equal(result.audioSession, 'playback'); assert.equal(result.mediaState, 'playing');
-        assert.equal(result.workerState, 'activated');
+        assert.equal(result.workerState, 'activated', result.workerError);
+        assert.ok(result.offlineIconBytes > 0);
         assert.equal(result.standaloneIDL, true); assert.equal(result.orientationIDL, true); assert.equal(result.managedSource, true);
         assert.ok(result.heap.maximum >= 8192 && result.heap.maximum <= 16384);
         assert.ok(result.heap.initial >= 256 && result.heap.initial <= 512);

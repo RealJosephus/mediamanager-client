@@ -12,16 +12,30 @@ try {
   assert.match(await adb('shell', 'pm', 'path', pkg), /package:/);
   await adb('reverse', 'tcp:' + fixture.port, 'tcp:' + fixture.port);
   port = await adb('forward', 'tcp:0', 'localabstract:chrome_devtools_remote');
-  await adb('shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', target, pkg);
+  const openFixture = () => adb('shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', target, pkg);
+  await openFixture();
+  let lastOpen = Date.now();
   const deadline = Date.now() + 70000;
   for (;;) {
     // Use the ordinary first-run choices on the fresh emulator image.
     const hierarchy = await screen();
+    const launcherStalled = hierarchy.some(item => /^Pixel Launcher isn.t responding$/i.test(item.label));
+    const wait = launcherStalled && hierarchy.find(item => item.label === 'Wait' && item.pkg === 'android');
     const choice = hierarchy.find(item => /^(Use without an account|Continue without an account|Accept &amp; continue|No thanks|Got it|Skip)$/i.test(item.label));
-    if (choice) await tap(choice);
+    if (wait) await tap(wait);
+    else if (choice) await tap(choice);
     else {
       const tabs = await fetch('http://127.0.0.1:' + port + '/json/list').then(r => r.json()).catch(() => []);
       if (tabs.some(tab => tab.type === 'page' && tab.url.startsWith(target))) break;
+      const welcome = hierarchy.find(item => item.pkg === pkg && item.label === 'Welcome to Chrome');
+      const account = hierarchy.find(item => item.pkg === pkg && item.label === 'Add account to device');
+      if (welcome && account && account.y > welcome.y) {
+        await adb('shell', 'input', 'swipe', String(account.x), String(account.y - 20),
+          String(welcome.x), String(Math.max(30, welcome.y - 180)), '350');
+      } else if (Date.now() - lastOpen > 8000 && hierarchy.some(item => item.pkg === 'com.google.android.apps.nexuslauncher')) {
+        await openFixture();
+        lastOpen = Date.now();
+      }
     }
     if (Date.now() > deadline) throw Error('Chrome did not open the fixture: ' + JSON.stringify(hierarchy.map(item => item.label).filter(Boolean)));
     await sleep(500);
@@ -42,6 +56,7 @@ try {
     assert.match(receipt.userAgent, /Android/); assert.ok(receipt.touchPoints > 0);
     assert.equal(receipt.done, true); assert.equal(receipt.completed, 20); assert.equal(receipt.directHeaps, 0);
     assert.equal(receipt.mediaState, 'playing'); assert.equal(receipt.workerState, 'activated');
+    assert.ok(receipt.offlineIconBytes > 0);
     assert.equal(receipt.standaloneIDL, false); assert.equal(receipt.displayStandalone, home);
     const max = receipt.deviceMemory > 0 && receipt.deviceMemory <= 2 ? 8192 : receipt.deviceMemory > 0 && receipt.deviceMemory <= 4 ? 16384 : 32768;
     assert.ok(receipt.heap.maximum <= max && receipt.heap.maximum >= 8192);
@@ -60,7 +75,7 @@ try {
     return true;
   });
   console.log('Launcher entry', installation);
-  await playFromLauncher();
+  await playFromLauncher(installation);
   const until = Date.now() + 100000;
   while (!fixture.receipts.has('android-home') && Date.now() < until) await sleep(300);
   verify(fixture.receipts.get('android-home'), true, installation);

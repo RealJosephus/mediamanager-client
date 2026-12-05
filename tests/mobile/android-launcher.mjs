@@ -16,20 +16,29 @@ export async function screen() {
     const attr = key => new RegExp('\\b' + key + '="([^"]*)"').exec(node)?.[1] ?? '';
     const bounds = /^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/.exec(attr('bounds'));
     if (!bounds) return [];
-    return [{ label: attr('text') || attr('content-desc'), id: attr('resource-id'), type: attr('class'),
+    return [{ label: attr('text') || attr('content-desc'), pkg: attr('package'), id: attr('resource-id'), type: attr('class'), clickable: attr('clickable') === 'true',
       x: Math.floor((+bounds[1] + +bounds[3]) / 2), y: Math.floor((+bounds[2] + +bounds[4]) / 2) }];
   });
 }
 
 export const tap = item => adb('shell', 'input', 'tap', String(item.x), String(item.y));
 const labels = items => items.map(item => item.label).filter(Boolean);
-async function findAndTap(predicate, action, timeout = 20000) {
-  const until = Date.now() + timeout;
+async function findAndTap(predicate, action, scrollMenu = false) {
+  const until = Date.now() + 20000;
   let items;
   do {
     items = await screen();
     const target = items.find(predicate);
     if (target) { await tap(target); return target.label; }
+    if (scrollMenu) {
+      const rows = items.filter(item => item.pkg === 'com.android.chrome' && (item.id.endsWith('/menu_item_text')
+        || /^(New tab|New Incognito tab|History|Downloads|Bookmarks|Recent tabs|Settings)$/.test(item.label)))
+        .sort((a, b) => a.y - b.y);
+      if (rows.length >= 2 && rows.at(-1).y - rows[0].y > 80) {
+        await adb('shell', 'input', 'swipe', String(rows.at(-1).x), String(rows.at(-1).y),
+          String(rows[0].x), String(rows[0].y), '350');
+      }
+    }
     await sleep(350);
   } while (Date.now() < until);
   throw Error(action + ' was unavailable: ' + JSON.stringify(labels(items)));
@@ -46,7 +55,7 @@ export async function installFromChrome(requestInstall) {
   if (await requestInstall()) choice = 'Browser install prompt';
   else {
     await findAndTap(item => /:id\/menu_button$/.test(item.id) || item.label === 'More options', 'Chrome menu');
-    choice = await findAndTap(item => /^(Add to Home screen|Install app)$/i.test(item.label), 'Chrome installation menu');
+    choice = await findAndTap(item => /^(Add to Home screen|Install app)$/i.test(item.label), 'Chrome installation menu', true);
   }
   const confirmations = [];
   let lastScreen, lastLabels;
@@ -65,8 +74,9 @@ export async function installFromChrome(requestInstall) {
       console.log('Android installation screen', displayed);
       lastLabels = displayed;
     }
-    const confirm = lastScreen.find(item => /^(Install|Add|Add automatically|Add to Home screen)$/i.test(item.label)
-      && !item.id.endsWith('/menu_item_text'));
+    const confirm = lastScreen.find(item => /^Install$/i.test(item.label))
+      ?? lastScreen.find(item => /^(Add|Add automatically)$/i.test(item.label))
+      ?? lastScreen.find(item => /^Add to Home screen$/i.test(item.label) && item.clickable && item.type.endsWith('Button'));
     if (confirm) { await tap(confirm); confirmations.push(confirm.label); }
     await sleep(700);
   } while (Date.now() < until);
@@ -79,8 +89,11 @@ export async function installFromChrome(requestInstall) {
   for (let page = 0; page < 3; page++) {
     const items = await screen();
     console.log('Launcher page', page + 1, labels(items));
-    const icon = items.find(item => /^MM Playback\b/i.test(item.label));
-    if (icon) { await tap(icon); return { kind: 'Launcher shortcut', choice, confirmations }; }
+    const icon = items.find(item => /^MM Playback\b/i.test(item.label) && item.clickable && item.pkg !== 'com.android.chrome');
+    if (icon) {
+      await tap(icon);
+      return { kind: 'Launcher shortcut', launcher: icon.pkg, choice, confirmations };
+    }
     await adb('shell', 'input', 'swipe', String(Math.round(width * 0.85)), y, String(Math.round(width * 0.15)), y, '300');
     await sleep(450);
   }
@@ -89,6 +102,20 @@ export async function installFromChrome(requestInstall) {
   throw Error('No installed launcher entry: ' + JSON.stringify({ choice, confirmations, lastScreen: labels(lastScreen), shortcuts }));
 }
 
-export async function playFromLauncher() {
-  await findAndTap(item => item.label === 'Play twenty titles', 'Installed player', 40000);
+export async function playFromLauncher(installation) {
+  const deadline = Date.now() + 45000;
+  let items, attempts = 1, lastTap = Date.now();
+  do {
+    items = await screen();
+    const play = items.find(item => item.label === 'Play twenty titles');
+    if (play) { await tap(play); return; }
+    // The launcher may still be animating when it first exposes the pinned icon.
+    const icon = installation.launcher && items.find(item => item.pkg === installation.launcher && item.clickable && /^MM Playback\b/i.test(item.label));
+    if (icon && attempts < 3 && Date.now() - lastTap > 3000) {
+      await tap(icon); attempts++; lastTap = Date.now();
+    }
+    await sleep(350);
+  } while (Date.now() < deadline);
+  const activity = (await adb('shell', 'dumpsys', 'activity', 'activities')).split('\n').filter(line => /mResumedActivity|topResumedActivity/.test(line));
+  throw Error('Installed player did not open: ' + JSON.stringify({ attempts, activity, screen: labels(items) }));
 }

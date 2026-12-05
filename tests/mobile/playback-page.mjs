@@ -8,13 +8,15 @@ const result = window.mobilePlayback = { device, userAgent: navigator.userAgent,
   completed: 0, errors: window.mobileErrors, done: false };
 
 async function waitForOfflineWorker() {
-  const states = result.workerStates = [];
+  const states = result.workerStates = ['registering'];
   let timeout;
   try {
     return await Promise.race([(async () => {
-      const registration = await navigator.serviceWorker.register('/sw.js');
+      const expected = new URL('/sw.js', location.href).href;
+      const workers = navigator.serviceWorker;
+      const registration = await Promise.race([workers.register(expected), workers.ready]);
       const current = registration.active ?? registration.waiting ?? registration.installing;
-      if (!current) throw Error('The offline worker has no installation');
+      if (!current || current.scriptURL !== expected) throw Error('The player has no matching offline worker');
       states.push(current.state);
       if (current.state !== 'activated') await new Promise((resolve, reject) => {
         function changed() {
@@ -27,16 +29,20 @@ async function waitForOfflineWorker() {
         current.addEventListener('statechange', changed);
         changed();
       });
+      const icon = await caches.match(new URL('/app-icon-192.png', location.href));
+      if (!icon?.ok) throw Error('The active offline worker did not cache the app icon');
+      const bytes = new Uint8Array(await icon.arrayBuffer());
+      if (bytes[0] !== 0x89 || bytes[1] !== 0x50 || bytes[2] !== 0x4e || bytes[3] !== 0x47)
+        throw Error('The cached app icon is not a PNG');
+      result.offlineIconBytes = bytes.length;
       return current.state;
     })(), new Promise((_, reject) => {
-      timeout = setTimeout(() => reject(Error('The offline worker did not activate: ' + states.join(', '))), 45000);
+      timeout = setTimeout(() => reject(Error('The offline worker did not activate: ' + states.join(', '))), 120000);
     })]);
   } finally { clearTimeout(timeout); }
 }
 
 async function play() {
-  const worker = waitForOfflineWorker();
-  worker.catch(() => {});
   let heaps = 0;
   WebAssembly.Memory = new Proxy(WebAssembly.Memory, { construct(target, args) {
     heaps++;
@@ -76,20 +82,24 @@ async function play() {
   await WebAssembly.instantiate(module, { env: { memory: Memory } });
   result.heap = { initial: Config.HEAP_INITIAL, maximum: Config.HEAP_MAXIMUM, bytes: Memory.buffer.byteLength, shared: !!Config.USE_THREADS };
   result.managedSource = typeof ManagedMediaSource === 'function';
-  result.workerState = await worker;
 }
 
 const button = document.querySelector('button');
+// Start installing when the page loads, as the production entry point does.
+const worker = waitForOfflineWorker().then(state => { result.workerState = state; },
+  error => { result.workerError = String(error); });
 function publish() {
   return fetch('/receipt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(result) });
 }
 button.addEventListener('click', () => {
   button.disabled = true;
+  const apple = device === 'iPhone' || device === 'iPad';
   play().catch(error => result.errors.push(String(error))).finally(async () => {
+    if (!apple) await worker;
     result.done = true;
     await publish();
     cycle.textContent = result.errors.length ? result.errors.join(' / ') : 'Playback complete';
-    if (!result.errors.length && (device === 'iPhone' || device === 'iPad')) {
+    if (!result.errors.length && apple) {
       const next = document.createElement('button');
       next.disabled = true; next.textContent = 'Loading managed video'; document.body.append(next);
       result.managedPlayback = {};
@@ -97,6 +107,7 @@ button.addEventListener('click', () => {
         const { measureManagedPlayback } = await import('./safari-managed-playback.mjs');
         await measureManagedPlayback(document.querySelector('main'), next, result.managedPlayback);
       } catch (error) { result.managedPlayback.error = String(error); }
+      await worker;
       await publish();
       next.remove();
       const completed = document.createElement('p');

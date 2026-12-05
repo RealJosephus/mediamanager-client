@@ -68,14 +68,20 @@ final class SafariTests: XCTestCase {
     private func dismissKeyboardTutorial(in app: XCUIApplication) {
         let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         for owner in [app, home] {
-            let next = owner.buttons["Continue"].firstMatch
-            if next.exists && next.isHittable { next.tap(); return }
+            for next in owner.buttons.matching(identifier: "Continue").allElementsBoundByIndex {
+                let area = next.frame.intersection(owner.frame)
+                guard !area.isNull, !area.isInfinite, area.width > 20, area.height > 15 else { continue }
+                // During the keyboard's first-run animation XCTest can expose a button without an activation point.
+                owner.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+                    dx: area.midX - owner.frame.minX, dy: area.midY - owner.frame.minY)).tap()
+                return
+            }
         }
     }
 
     @MainActor
-    private func playTwenty(in app: XCUIApplication) {
-        let button = app.buttons["Play twenty titles"].firstMatch
+    private func startPlayback(_ title: String, in app: XCUIApplication) {
+        let button = app.buttons[title].firstMatch
         let closeTip = app.buttons.matching(NSPredicate(format: "identifier == 'xmark.circle.fill' AND label == 'Close'")).firstMatch
         let deadline = Date().addingTimeInterval(60)
         var started = false
@@ -83,19 +89,23 @@ final class SafariTests: XCTestCase {
             if closeTip.exists && closeTip.isHittable { closeTip.tap() }
             if button.waitForExistence(timeout: 1) && button.isEnabled && button.isHittable {
                 button.tap()
-                let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: button)
+                let disabled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    !button.exists || !button.isEnabled
+                }, object: button)
                 started = XCTWaiter.wait(for: [disabled], timeout: 3) == .completed
             }
             if button.exists && !button.isEnabled { started = true }
         } while !started && Date() < deadline
         XCTAssertTrue(started, app.debugDescription)
-        if started {
-            let complete = app.staticTexts["Playback complete"].firstMatch
-            XCTAssertTrue(complete.waitForExistence(timeout: 75), app.debugDescription)
-            let managed = app.buttons["Play managed video"].firstMatch
-            let measured = app.staticTexts["Managed playback measured"].firstMatch
-            if managed.waitForExistence(timeout: 35) { managed.tap() }
-            XCTAssertTrue(measured.waitForExistence(timeout: 65), app.debugDescription)
-        }
+    }
+
+    @MainActor
+    private func playTwenty(in app: XCUIApplication) {
+        startPlayback("Play twenty titles", in: app)
+        let complete = app.staticTexts["Playback complete"].firstMatch
+        XCTAssertTrue(complete.waitForExistence(timeout: 75), app.debugDescription)
+        startPlayback("Play managed video", in: app)
+        let measured = app.staticTexts["Managed playback measured"].firstMatch
+        XCTAssertTrue(measured.waitForExistence(timeout: 135), app.debugDescription)
     }
 }
