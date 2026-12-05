@@ -9,6 +9,7 @@ on:
       - 'packages/libmedia-custom/src/companion-audio.ts'
       - 'packages/libmedia-custom/src/hybrid-playback.ts'
       - 'tools/*decoder*.ts'
+      - 'tools/rebuild-decoder.sh'
       - 'tests/browser/lossless-audio.test.mjs'
       - 'tests/browser/hybrid-playback.test.mjs'
       - 'tests/browser/engine-server.mjs'
@@ -74,6 +75,18 @@ jobs:
             "$TOOLCHAIN" bash build/build-wasm-all.sh "$VARIANT"
       - name: Compile and inspect every resulting module
         run: node tools/inspect-decoders.ts .test-input/libmedia .test-input/output "$VARIANT" > build-manifest.json
+      - name: Package the TrueHD module and verify its corresponding source
+        if: matrix.variant == 'simd'
+        run: |
+          node tools/package-decoder-source.ts .test-input/libmedia .test-input/FFmpeg .test-input/output build-manifest.json decoder-bundle
+          bash decoder-bundle/rebuild.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.variant == 'simd'
+        with:
+          name: truehd-simd-source-bundle
+          path: decoder-bundle/
+          retention-days: 3
+          if-no-files-found: error
       - name: Build the player for clean decoder playback
         if: matrix.variant == 'simd'
         working-directory: .test-input/libmedia
