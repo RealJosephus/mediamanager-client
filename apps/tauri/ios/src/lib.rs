@@ -1,7 +1,8 @@
 #![cfg(target_os = "ios")]
 
 use mediamanager_native_playback::NativePlayer;
-use std::ffi::{CStr, c_char, c_void};
+use serde_json::json;
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::ptr::{self, NonNull};
 
 #[link(name = "objc")]
@@ -77,6 +78,49 @@ pub unsafe extern "C" fn mm_ios_player_seek(player: *mut IosPlayer, seconds: f64
         return false;
     };
     report(player.0.seek(seconds))
+}
+
+/// # Safety
+/// The caller must own a live handle and serialize playback commands.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mm_ios_player_set_paused(player: *mut IosPlayer, paused: bool) -> bool {
+    let Some(player) = (unsafe { player.as_ref() }) else {
+        return false;
+    };
+    report(player.0.set_paused(paused))
+}
+
+/// # Safety
+/// The caller serializes access and releases the returned JSON with mm_ios_player_free_string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mm_ios_player_snapshot(
+    player: *mut IosPlayer,
+    statistics: bool,
+) -> *mut c_char {
+    let Some(player) = (unsafe { player.as_mut() }) else {
+        return ptr::null_mut();
+    };
+    let result = if let Some(error) = player.0.take_error() {
+        json!({ "error": error })
+    } else if statistics {
+        json!(player.0.statistics())
+    } else {
+        let state = player.0.status();
+        json!({
+            "time": state.position.unwrap_or_default(), "duration": state.duration.unwrap_or_default(),
+            "paused": state.paused, "ended": state.ended,
+        })
+    };
+    CString::new(result.to_string()).map_or(ptr::null_mut(), CString::into_raw)
+}
+
+/// # Safety
+/// Release a string returned by mm_ios_player_snapshot exactly once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mm_ios_player_free_string(value: *mut c_char) {
+    if !value.is_null() {
+        drop(unsafe { CString::from_raw(value) });
+    }
 }
 
 /// # Safety

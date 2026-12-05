@@ -9,6 +9,7 @@ on:
       - 'apps/tauri/native-sources.json'
       - 'tests/native/ios/**'
       - 'tools/build-ios-ffmpeg.sh'
+      - 'tools/patches/ffmpeg-ios-simulator-videotoolbox.patch'
   workflow_dispatch:
 
 permissions:
@@ -42,7 +43,7 @@ jobs:
         id: codecs
         with:
           path: .test-input/ios-native/install/${{ matrix.sdk }}
-          key: ios-codecs-${{ matrix.sdk }}-${{ steps.source.outputs.sdk }}-${{ steps.source.outputs.revision }}-${{ hashFiles('tools/build-ios-ffmpeg.sh') }}
+          key: ios-codecs-${{ matrix.sdk }}-${{ steps.source.outputs.sdk }}-${{ steps.source.outputs.revision }}-${{ hashFiles('tools/build-ios-ffmpeg.sh', 'tools/patches/ffmpeg-ios-simulator-videotoolbox.patch') }}
       - name: Build GPL FFmpeg with VideoToolbox and AudioToolbox from source
         if: steps.codecs.outputs.cache-hit != 'true'
         run: bash tools/build-ios-ffmpeg.sh .test-input/ios-native "$APPLE_SDK"

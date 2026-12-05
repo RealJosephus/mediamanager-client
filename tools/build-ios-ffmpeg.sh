@@ -9,6 +9,10 @@ case "$sdk" in
   *) echo "Unsupported iOS SDK: $sdk" >&2; exit 2 ;;
 esac
 prefix="$work/install/$sdk"
+simulator_patch=$(cd "$(dirname "$0")/patches" && pwd)/ffmpeg-ios-simulator-videotoolbox.patch
+if [[ "$sdk" == iphonesimulator ]] && ! git -C "$work/ffmpeg" apply --reverse --check "$simulator_patch" 2>/dev/null; then
+  git -C "$work/ffmpeg" apply "$simulator_patch"
+fi
 sdkroot=$(xcrun --sdk "$sdk" --show-sdk-path)
 cc=$(xcrun --sdk "$sdk" --find clang)
 cxx=$(xcrun --sdk "$sdk" --find clang++)

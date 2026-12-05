@@ -1,0 +1,12 @@
+diff --git a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -849,7 +849,7 @@ endif
+ audiounit_opt = get_option('audiounit').require(darwin)
+ audiounit = {
+-    'deps': dependency('appleframeworks', modules: ['Foundation', 'AudioToolbox'],
++    'deps': dependency('appleframeworks', modules: ['Foundation', 'AudioToolbox', 'AVFoundation'],
+                        required: audiounit_opt),
+     'symbol': cc.has_header_symbol('AudioToolbox/AudioToolbox.h', 'kAudioUnitSubType_RemoteIO',
+                                    required: audiounit_opt),
+ }

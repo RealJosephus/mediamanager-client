@@ -1,0 +1,102 @@
+import Tauri
+import UIKit
+import WebKit
+
+private struct PauseArgs: Decodable { let paused: Bool }
+private struct SeekArgs: Decodable { let seconds: Double }
+private struct FullscreenArgs: Decodable { let enabled: Bool }
+
+final class PlaybackPlugin: Plugin {
+    @MainActor private weak var web: WKWebView?
+    @MainActor private var surface: PlaybackVideoSurface?
+    @MainActor private var session: NativePlaybackSession?
+
+    override func load(webview: WKWebView) {
+        DispatchQueue.main.async {
+            if self.web !== webview { self.releaseSurface() }
+            self.web = webview
+            webview.isOpaque = false
+            webview.backgroundColor = .clear
+            webview.scrollView.backgroundColor = .clear
+            NotificationCenter.default.removeObserver(self, name: UIScene.didDisconnectNotification, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(self.sceneDisconnected(_:)),
+                                                   name: UIScene.didDisconnectNotification, object: nil)
+        }
+    }
+
+    @MainActor @objc private func sceneDisconnected(_ notification: Notification) {
+        guard let scene = notification.object as? UIWindowScene else { return }
+        if web?.window == nil || web?.window?.windowScene === scene { releaseSurface() }
+    }
+
+    @MainActor private func releaseSurface() {
+        session?.close()
+        session = nil
+        surface?.detach()
+        surface = nil
+    }
+
+    @MainActor private func playback() throws -> NativePlaybackSession {
+        if let session { return session }
+        guard let web, let surface = PlaybackVideoSurface(below: web) else {
+            throw NativePlaybackError("The iOS video surface is unavailable")
+        }
+        web.superview?.backgroundColor = .black
+        surface.isHidden = true
+        self.surface = surface
+        let session = NativePlaybackSession(surface: surface)
+        self.session = session
+        return session
+    }
+
+    private func withPlayback(_ invoke: Invoke, _ action: @escaping @MainActor (NativePlaybackSession) throws -> [String: Any]?) {
+        DispatchQueue.main.async {
+            do {
+                if let result = try action(self.playback()) { invoke.resolve(JsonValue.dictionary(result)) }
+                else { invoke.resolve() }
+            } catch { invoke.reject(error.localizedDescription) }
+        }
+    }
+
+    @objc func chooseFile(_ invoke: Invoke) {
+        DispatchQueue.main.async {
+            guard let host = invoke.presentingViewController() else { invoke.reject("The document picker has no active window"); return }
+            do {
+                try self.playback().chooseFile(from: host) { result in
+                    switch result {
+                    case .success: invoke.resolve()
+                    case .failure(let error): invoke.reject(error.localizedDescription)
+                    }
+                }
+            } catch { invoke.reject(error.localizedDescription) }
+        }
+    }
+
+    @objc func status(_ invoke: Invoke) { withPlayback(invoke) { try $0.snapshot() } }
+    @objc func statistics(_ invoke: Invoke) { withPlayback(invoke) { try $0.snapshot(statistics: true) } }
+    @objc func setPaused(_ invoke: Invoke) {
+        withPlayback(invoke) { try $0.setPaused(invoke.parseArgs(PauseArgs.self).paused); return nil }
+    }
+    @objc func seek(_ invoke: Invoke) {
+        withPlayback(invoke) { try $0.seek(invoke.parseArgs(SeekArgs.self).seconds); return nil }
+    }
+    @objc func stop(_ invoke: Invoke) { withPlayback(invoke) { $0.stop(); return nil } }
+
+    @objc func fullscreen(_ invoke: Invoke) {
+        DispatchQueue.main.async {
+            do {
+                let enabled = try invoke.parseArgs(FullscreenArgs.self).enabled
+                guard let host = self.web?.window?.rootViewController else { throw NativePlaybackError("No active playback window") }
+                // Tao's iOS window controller implements these setters and updates UIKit's preferences.
+                let selectors = ["setPrefersStatusBarHidden:", "setPrefersHomeIndicatorAutoHidden:"].map(NSSelectorFromString)
+                guard selectors.allSatisfy({ host.responds(to: $0) }) else { throw NativePlaybackError("System fullscreen is unavailable") }
+                typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+                for selector in selectors { unsafeBitCast(host.method(for: selector), to: Setter.self)(host, selector, enabled) }
+                invoke.resolve()
+            } catch { invoke.reject(error.localizedDescription) }
+        }
+    }
+}
+
+@_cdecl("init_plugin_mediamanager_playback")
+public func initializePlaybackPlugin() -> Plugin { PlaybackPlugin() }

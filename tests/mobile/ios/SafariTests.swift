@@ -45,13 +45,12 @@ final class SafariTests: XCTestCase {
         if webApp.exists && webApp.isHittable && webApp.value as? String == "0" { webApp.tap() }
         let add = safari.buttons["Add"].firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 10) && add.isHittable && add.isEnabled, safari.debugDescription)
-        for _ in 0..<3 {
-            add.tap()
-            let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: add)
-            if XCTWaiter.wait(for: [dismissed], timeout: 4) == .completed { break }
-            dismissKeyboardTutorial(in: safari)
-        }
-        XCTAssertFalse(add.exists && add.isHittable, safari.debugDescription)
+        add.tap()
+        // SpringBoard can take several seconds to register the web app while Safari animates the sheet away.
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            safari.state != .runningForeground || !add.exists || !add.isHittable
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 45), .completed, safari.debugDescription)
         let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let icon = home.icons["MM Playback"].firstMatch
         if !icon.waitForExistence(timeout: 3) { XCUIDevice.shared.press(.home) }

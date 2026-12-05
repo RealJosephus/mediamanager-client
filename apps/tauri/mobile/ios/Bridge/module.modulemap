@@ -1,0 +1,4 @@
+module PlaybackBridge {
+    header "MMMetalPlayer.h"
+    export *
+}

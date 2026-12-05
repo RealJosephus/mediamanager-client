@@ -1,12 +1,11 @@
 import CoreImage
 import XCTest
 
-final class SurfaceTests: XCTestCase {
-    private let colors = CIContext()
-
+extension XCTestCase {
     @MainActor
-    private func waitForPixel(_ label: String, matching: ([UInt8]) -> Bool) throws {
+    func waitForPixel(_ label: String, matching: ([UInt8]) -> Bool) throws {
         let deadline = Date().addingTimeInterval(10)
+        let colors = CIContext()
         var pixel = [UInt8](repeating: 0, count: 4)
         repeat {
             let screen = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
@@ -20,7 +19,9 @@ final class SurfaceTests: XCTestCase {
         } while Date() < deadline
         XCTFail("\(label): expected frame not visible, last center pixel \(pixel)")
     }
+}
 
+final class SurfaceTests: XCTestCase {
     @MainActor
     func testSwitchSurfacesUnderTheWebView() throws {
         continueAfterFailure = false
@@ -62,6 +63,25 @@ final class SurfaceTests: XCTestCase {
         let dimensions: (String) -> [Int] = { $0.dropFirst(6).split(separator: "x").compactMap { Int($0) } }
         XCTAssertEqual(dimensions(portrait).count, 2)
         XCTAssertEqual(dimensions(geometry.label), Array(dimensions(portrait).reversed()))
+#if MM_LIBMPV
+        XCUIDevice.shared.orientation = .portrait
+        let open = app.buttons["Open file"]
+        open.tap()
+        let cancel = app.buttons["Cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 12), app.debugDescription)
+        cancel.tap()
+        XCTAssertTrue(app.staticTexts["movie.mkv, paused true, width 128"].waitForExistence(timeout: 6), app.debugDescription)
+        try waitForPixel("Cancelled picker retained the paused position", matching: blue)
+        open.tap()
+        let file = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH[c] 'MediaManager Colors'")).firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 12), app.debugDescription)
+        file.tap()
+        let picked = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'MediaManager Colors.mkv, paused'")).firstMatch
+        XCTAssertTrue(picked.waitForExistence(timeout: 10), app.debugDescription)
+        app.buttons["Pause video"].tap()
+        app.buttons["Inspect video"].tap()
+        XCTAssertTrue(app.staticTexts["MediaManager Colors.mkv, paused true, width 128"].waitForExistence(timeout: 6), app.debugDescription)
+#endif
         app.buttons["Close"].tap()
         XCTAssertTrue(app.staticTexts["Detached"].waitForExistence(timeout: 5))
         try waitForPixel("Detached surface") { $0.prefix(3).allSatisfy { $0 < 24 } }

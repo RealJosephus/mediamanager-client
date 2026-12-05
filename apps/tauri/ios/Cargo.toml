@@ -10,3 +10,4 @@ crate-type = ["staticlib"]
 
 [target.'cfg(target_os = "ios")'.dependencies]
 mediamanager-native-playback = { path = "../playback" }
+serde_json = "1"

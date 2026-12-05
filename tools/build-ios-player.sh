@@ -121,11 +121,13 @@ build_meson libplacebo -Ddemos=false -Dauto_features=disabled -Dvulkan=enabled -
   -Dshaderc=enabled -Ddovi=enabled -Dlibdovi=enabled
 bash "$tools_dir/build-ios-ffmpeg.sh" "$work" "$sdk" --with-player-libraries
 bash "$tools_dir/patch-mpv-moltenvk.sh" "$work"
-build_meson mpv -Dauto_features=disabled -Dgpl=true -Dlibmpv=true -Dcplayer=false \
+git -C "$work/mpv" apply "$tools_dir/patches/mpv-ios-audio-session.patch"
+build_meson mpv -Dauto_features=disabled -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dgl=disabled \
   -Dvulkan=enabled -Dmoltenvk=enabled -Dvideotoolbox-pl=enabled -Daudiounit=enabled -Drubberband=enabled
 for feature in VULKAN MOLTENVK VIDEOTOOLBOX_PL AUDIOUNIT RUBBERBAND; do
   grep -Fx "#define HAVE_$feature 1" "$build/mpv/config.h"
 done
+grep -Fx '#define HAVE_GL 0' "$build/mpv/config.h"
 pkg-config --modversion mpv libplacebo libass fribidi freetype2 harfbuzz dovi dav1d rubberband libavcodec
 xcrun lipo "$prefix/lib/libmpv.a" -verify_arch arm64
 shasum -a 256 "$prefix/lib/libmpv.a"

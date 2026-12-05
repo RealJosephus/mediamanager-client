@@ -3,6 +3,7 @@
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/hwcontext.h>
+#include <VideoToolbox/VideoToolbox.h>
 #include <stdio.h>
 
 static enum AVPixelFormat select_videotoolbox(AVCodecContext *context, const enum AVPixelFormat *formats) {
@@ -13,6 +14,9 @@ static enum AVPixelFormat select_videotoolbox(AVCodecContext *context, const enu
 }
 
 CMSampleBufferRef MMDecodeFixtureFrame(const char *path) {
+    av_log_set_level(AV_LOG_VERBOSE);
+    fprintf(stderr, "VideoToolbox reports an AVC hardware decoder: %s\n",
+            VTIsHardwareDecodeSupported(kCMVideoCodecType_H264) ? "yes" : "no");
     AVFormatContext *input = NULL;
     AVCodecContext *decoder = NULL;
     AVPacket *packet = av_packet_alloc();

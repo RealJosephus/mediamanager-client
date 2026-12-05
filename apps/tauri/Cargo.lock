@@ -1911,6 +1911,7 @@ name = "mediamanager-ios"
 version = "0.1.0-dev.0"
 dependencies = [
  "mediamanager-native-playback",
+ "serde_json",
 ]
 
 [[package]]
@@ -1920,6 +1921,7 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
+ "tauri-utils",
 ]
 
 [[package]]

@@ -1,7 +1,10 @@
-#![cfg(target_os = "android")]
+#![cfg(any(target_os = "android", target_os = "ios"))]
 
 use serde_json::{Value, json};
 use tauri::{Manager, Webview, Wry, plugin::PluginHandle};
+
+#[cfg(target_os = "ios")]
+tauri::ios_plugin_binding!(init_plugin_mediamanager_playback);
 
 async fn call(webview: Webview, name: &str, args: Value) -> Result<Value, String> {
     webview
@@ -50,7 +53,10 @@ async fn stop(webview: Webview) -> Result<Value, String> {
 pub fn run() {
     let playback = tauri::plugin::Builder::<Wry>::new("playback")
         .setup(|app, api| {
+            #[cfg(target_os = "android")]
             app.manage(api.register_android_plugin("dev.mediamanager.playback", "PlaybackPlugin")?);
+            #[cfg(target_os = "ios")]
+            app.manage(api.register_ios_plugin(init_plugin_mediamanager_playback)?);
             Ok(())
         })
         .build();
@@ -66,5 +72,5 @@ pub fn run() {
             stop
         ])
         .run(tauri::generate_context!())
-        .expect("Cannot start the Android player");
+        .expect("Cannot start the mobile player");
 }

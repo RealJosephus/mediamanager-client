@@ -20,8 +20,7 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
     private var pictureInPicture: AVPictureInPictureController?
     private var clock: CMTimebase?
 #if MM_LIBMPV
-    private var player: OpaquePointer?
-    deinit { if let player { mm_ios_player_destroy(player) } }
+    private var player: NativePlaybackSession?
 #endif
 
     override func viewDidLoad() {
@@ -37,7 +36,7 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
         web.configuration.userContentController.add(self, name: "surface")
         var buttons = "<button>Metal</button> <button>Sample</button> <button>Close</button>"
 #if MM_LIBMPV
-        buttons += " <button>Seek video</button>"
+        buttons += " <button>Seek video</button> <button>Open file</button> <button>Pause video</button> <button>Inspect video</button>"
 #endif
         web.loadHTMLString("""
             <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -59,18 +58,25 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
         switch message.body as? String {
         case "Ready":
             let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            do { try Data("Ready".utf8).write(to: documents.appendingPathComponent("surface-ready")) }
+            do {
+#if MM_LIBMPV
+                let movie = documents.appendingPathComponent("MediaManager Colors.mkv")
+                if !FileManager.default.fileExists(atPath: movie.path), let source = Bundle.main.url(forResource: "movie", withExtension: "mkv") {
+                    try FileManager.default.copyItem(at: source, to: movie)
+                }
+#endif
+                try Data("Ready".utf8).write(to: documents.appendingPathComponent("surface-ready"))
+            }
             catch { status(error.localizedDescription) }
         case "Metal":
             surface.resumeMetal()
             view.layoutIfNeeded()
 #if MM_LIBMPV
             if player == nil {
-                guard let url = Bundle.main.url(forResource: "movie", withExtension: "mkv"),
-                      let handle = mm_ios_player_create(Unmanaged.passUnretained(surface.metalLayer).toOpaque(), true)
-                    else { status("Cannot attach libmpv"); return }
-                player = handle
-                guard mm_ios_player_open(handle, url.path, 0, true) else { status("Cannot open the native video"); return }
+                guard let url = Bundle.main.url(forResource: "movie", withExtension: "mkv") else { status("Missing fixture"); return }
+                let session = NativePlaybackSession(surface: surface)
+                do { try session.open(url, paused: true); player = session }
+                catch { status(error.localizedDescription); return }
             }
 #else
             guard let drawable = surface.metalLayer.nextDrawable(), let queue = surface.metalLayer.device?.makeCommandQueue(),
@@ -91,14 +97,28 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
             presentDecodedFrame(surface)
 #if MM_LIBMPV
         case "Seek video":
-            guard let player, mm_ios_player_seek(player, 2) else { status("Cannot seek the native video"); return }
-            status("Paused seek")
+            guard let player else { status("Missing player"); return }
+            do { try player.seek(2); status("Paused seek") }
+            catch { status(error.localizedDescription) }
+        case "Open file":
+            player?.chooseFile(from: self) { [weak self] result in
+                switch result {
+                case .success: self?.inspectVideo()
+                case .failure(let error): self?.status(error.localizedDescription)
+                }
+            }
+        case "Inspect video":
+            inspectVideo()
+        case "Pause video":
+            do { try player?.setPaused(true); inspectVideo() }
+            catch { status(error.localizedDescription) }
 #endif
         case "Close":
             pictureInPicture?.contentSource = nil
             pictureInPicture = nil
 #if MM_LIBMPV
-            if let player { mm_ios_player_destroy(player); self.player = nil }
+            player?.stop()
+            player = nil
 #endif
             surface.detach()
             video = nil
@@ -109,6 +129,18 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
         default: break
         }
     }
+
+#if MM_LIBMPV
+    private func inspectVideo() {
+        guard let player else { status("Missing player"); return }
+        do {
+            let state = try player.snapshot(), statistics = try player.snapshot(statistics: true)
+            let title = state["title"] as? String ?? "", paused = state["paused"] as? Bool ?? false
+            let width = statistics["width"] as? Int ?? 0
+            status("\(title), paused \(paused), width \(width)")
+        } catch { status(error.localizedDescription) }
+    }
+#endif
 
     private func presentDecodedFrame(_ surface: PlaybackVideoSurface) {
         guard let url = Bundle.main.url(forResource: "frame", withExtension: "mp4") else { status("Missing fixture"); return }
