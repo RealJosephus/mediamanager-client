@@ -41,6 +41,24 @@ final class TvVideoOutputPolicy {
     boolean finished() { return phase == Phase.RESTORED || preference != Mode.AUTO; }
     void restored() { phase = Phase.RESTORED; }
 
+    static boolean supportsTransfer(String transfer, boolean hdr10, boolean hlg) {
+        return "pq".equals(transfer) ? hdr10 : !"hlg".equals(transfer) || hlg;
+    }
+
+    static boolean matchColors(int[] gpu, int[] direct) {
+        if (gpu.length == 0 || gpu.length != direct.length) return false;
+        int visible = 0, changed = 0;
+        for (int i = 0; i < gpu.length; i++) {
+            int r = (gpu[i] >> 16) & 255, g = (gpu[i] >> 8) & 255, b = gpu[i] & 255;
+            if (Math.max(r, Math.max(g, b)) >= 40) visible++;
+            if (Math.abs(r - ((direct[i] >> 16) & 255)) >= 30 ||
+                Math.abs(g - ((direct[i] >> 8) & 255)) >= 30 ||
+                Math.abs(b - (direct[i] & 255)) >= 30) changed++;
+        }
+        // Black startup buffers carry no color information. Allow isolated edge resampling differences.
+        return visible * 10 >= gpu.length && changed * 50 <= gpu.length;
+    }
+
     Change observe(long now, double position, long dropped, String output, String decoder, boolean seekable,
                    double sourceFps, double displayHz) {
         if (automaticDirect()) {

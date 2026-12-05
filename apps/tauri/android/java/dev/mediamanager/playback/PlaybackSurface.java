@@ -5,6 +5,7 @@ import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.PixelFormat;
 import android.net.Uri;
+import android.os.Build;
 import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
@@ -38,6 +39,8 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     private final Handler main = new Handler(Looper.getMainLooper());
     private final TvVideoOutputPolicy tvOutput;
     private final Runnable sampleTvOutput = this::checkTvOutput;
+    private TvSurfaceColorCheck colorCheck;
+    private String outputNotice;
     private String documentError;
     private String title;
     private double resumeTime;
@@ -75,11 +78,12 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         if (path == null || path.isEmpty()) throw new IllegalArgumentException("Select a media file");
         setVisibility(VISIBLE);
         cancelOpening();
-        if (descriptor != null || directVideo) releasePlayer();
+        if (descriptor != null || directVideo || colorCheck != null) releasePlayer();
         directVideo = false;
         if (tvOutput != null) tvOutput.startTitle();
         document = null;
         documentError = null;
+        outputNotice = null;
         attachPlayer();
         if (player != 0) load(player, path, 0, false);
         source = path;
@@ -102,6 +106,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         title = "Local media";
         source = null;
         documentError = null;
+        outputNotice = null;
         resumeTime = 0;
         paused = false;
         if (surfaceReady) readDocument();
@@ -169,6 +174,12 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
 
     private void releasePlayer() {
         main.removeCallbacks(sampleTvOutput);
+        if (colorCheck != null) {
+            colorCheck.cancel();
+            colorCheck = null;
+            directVideo = false;
+            tvOutput.restored();
+        }
         // mpv borrows this fd. Join its demuxer before the OS can reuse the number.
         if (player != 0) { release(player); player = 0; }
         if (descriptor != null) { closeDescriptor(descriptor); descriptor = null; }
@@ -176,6 +187,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
 
     public void setPaused(boolean value) {
         requireOpen();
+        if (colorCheck != null) restoreGpu();
         if (player != 0) pause(player, value);
         paused = value;
         if (tvOutput != null) tvOutput.interrupt();
@@ -185,6 +197,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     public void seek(double seconds) {
         requireOpen();
         if (Double.isNaN(seconds) || Double.isInfinite(seconds) || seconds < 0) throw new IllegalArgumentException("Invalid playback position");
+        if (colorCheck != null) restoreGpu();
         if (player != 0) seekTo(player, seconds);
         resumeTime = seconds;
         if (tvOutput != null) tvOutput.interrupt();
@@ -204,6 +217,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         if (tvOutput == null || title == null) throw new IllegalStateException("Select a television video");
         TvVideoOutputPolicy.Mode selected = TvVideoOutputPolicy.Mode.parse(mode);
         if (tvOutput.preference() == selected) return;
+        if (colorCheck != null) restoreGpu();
         setDirectVideoOutput(selected == TvVideoOutputPolicy.Mode.DIRECT);
         tvOutput.setPreference(selected);
         scheduleTvCheck();
@@ -212,7 +226,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     private void scheduleTvCheck() {
         if (tvOutput == null) return;
         main.removeCallbacks(sampleTvOutput);
-        if (player != 0 && !paused && documentError == null && !tvOutput.finished() && (!directVideo || tvOutput.automaticDirect()))
+        if (player != 0 && colorCheck == null && !paused && documentError == null && !tvOutput.finished() && (!directVideo || tvOutput.automaticDirect()))
             main.postDelayed(sampleTvOutput, 1000);
     }
 
@@ -228,7 +242,15 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
                 state.optBoolean("seekable"), state.optDouble("sourceFps"), display == null ? 0 : display.getRefreshRate());
             if (change == TvVideoOutputPolicy.Change.DIRECT) {
                 android.util.Log.i("MMPlayback", "GPU dropped frames in two consecutive windows: " + state);
-                setDirectVideoOutput(true);
+                String transfer = state.optString("transfer");
+                if (Build.VERSION.SDK_INT >= 24 && !"pq".equals(transfer) && !"hlg".equals(transfer))
+                    compareTvOutputs(time);
+                else if (supportsDirectTransfer(display, transfer))
+                    setDirectVideoOutput(true);
+                else {
+                    outputNotice = "This display needs GPU tone mapping for the movie.";
+                    tvOutput.restored();
+                }
             } else if (change == TvVideoOutputPolicy.Change.RESTORE_GPU) {
                 restoreGpu();
             }
@@ -237,6 +259,53 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
             else documentError = error.toString();
         }
         scheduleTvCheck();
+    }
+
+    private static boolean supportsDirectTransfer(Display display, String transfer) {
+        if (!"pq".equals(transfer) && !"hlg".equals(transfer)) return true;
+        if (Build.VERSION.SDK_INT < 24 || display == null) return false;
+        boolean hdr10 = false, hlg = false;
+        for (int type : display.getHdrCapabilities().getSupportedHdrTypes()) {
+            hdr10 |= type == Display.HdrCapabilities.HDR_TYPE_HDR10;
+            hlg |= type == Display.HdrCapabilities.HDR_TYPE_HLG;
+        }
+        return TvVideoOutputPolicy.supportsTransfer(transfer, hdr10, hlg);
+    }
+
+    private void compareTvOutputs(double anchor) {
+        pause(player, true);
+        seekTo(player, anchor);
+        colorCheck = new TvSurfaceColorCheck(picture, main, new TvSurfaceColorCheck.Player() {
+            @Override public boolean ready(boolean direct) {
+                try {
+                    JSONObject stats = new JSONObject(info(player));
+                    double time = position(player);
+                    return Math.abs(time - anchor) < 0.12 && (direct
+                        ? "mediacodec_embed".equals(stats.optString("output")) && "mediacodec".equals(stats.optString("hardwareDecoder"))
+                        : "gpu-next".equals(stats.optString("output")));
+                } catch (JSONException error) { throw new IllegalStateException(error); }
+            }
+            @Override public void switchToDirect() {
+                setDirectVideoOutput(true);
+                seekTo(player, anchor);
+            }
+            @Override public void finish(boolean accepted, String reason) {
+                colorCheck = null;
+                android.util.Log.i("MMPlayback", "Automatic surface comparison: " + reason);
+                resumeTime = anchor;
+                outputNotice = accepted ? null : reason + ".";
+                if (!accepted) {
+                    restoreGpu();
+                    return;
+                }
+                tvOutput.interrupt();
+                try {
+                    pause(player, paused);
+                    scheduleTvCheck();
+                } catch (RuntimeException error) { restoreGpu(); }
+            }
+        });
+        colorCheck.start();
     }
 
     private void restoreGpu() {
@@ -268,6 +337,8 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         if (state == null) state = new JSONObject()
             .put("time", resumeTime).put("duration", 0).put("paused", paused || title == null).put("ended", false);
         if (tvOutput != null) state.put("outputMode", tvOutput.preference().key);
+        if (outputNotice != null) state.put("outputNotice", outputNotice);
+        if (colorCheck != null) state.put("paused", paused);
         return state.put("title", title == null ? JSONObject.NULL : title);
     }
     public String statistics() {
@@ -309,6 +380,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         title = null;
         documentError = null;
         document = null;
+        outputNotice = null;
         source = null;
         directVideo = false;
         resumeTime = 0;

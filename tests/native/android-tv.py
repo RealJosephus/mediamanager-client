@@ -133,7 +133,7 @@ try:
     stress_title = "Television pressure.mp4"
     observed = observe("high-rate-output", lambda s: s.get("title") == stress_title
                        and s["time"] >= 12 and s["statistics"].get("output") in ("mediacodec_embed", "gpu-next"),
-                       lambda s: system_pixel if s["statistics"].get("output") == "mediacodec_embed" else (0, 255, 0))
+                       decoded_palette[2])
     # A busy television can leave GPU output before the first screencap returns.
     assert abs(observed["statistics"]["sourceFps"] - 120) < 0.01, observed
     gpu_times = [s["time"] for s in playback_history() if s.get("title") == stress_title
@@ -143,12 +143,15 @@ try:
     policy_log = adb("logcat", "-d", "-s", "MMPlayback:I", "-v", "raw").decode(errors="replace")
     changed = "GPU dropped frames in two consecutive windows" in policy_log
     print("Automatic transition requested on the 120 fps source:", changed, "observed output:", observed["statistics"], flush=True)
+    with Image.open(out / "high-rate-output.png").convert("RGB") as image:
+        automatic = compare_surface_colors("automatic-output", image)
+    for location in ("surfacePixelCopy", "systemScreenshot"):
+        assert all(max(abs(x - y) for x, y in zip(actual, expected)) < 30
+                   for actual, expected in zip(automatic[location], decoded_palette)), automatic
     if changed:
-        observe("automatic-direct", lambda s: s.get("title") == stress_title
-                and s["statistics"].get("output") == "mediacodec_embed"
-                and s["statistics"].get("hardwareDecoder") == "mediacodec", system_pixel, tolerance=4)
-        with Image.open(out / "automatic-direct.png").convert("RGB") as image:
-            compare_surface_colors("automatic-direct", image)
+        assert "Automatic surface comparison:" in policy_log, policy_log
+        if max(abs(x - y) for x, y in zip(system_pixel, decoded_palette[2])) >= 30:
+            assert observed["statistics"]["output"] == "gpu-next" and "Direct colors differ" in observed.get("outputNotice", ""), observed
     else:
         assert observed["statistics"]["output"] == "gpu-next"
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_UP")
@@ -157,15 +160,17 @@ try:
             and abs(s["time"] - 40) < 0.1 and s["statistics"].get("output") == "gpu-next", (0, 255, 0))
     with Image.open(out / "high-rate-manual-gpu.png").convert("RGB") as image:
         compare_surface_colors("manual-gpu", image)
+    adb("shell", "input", "keyevent", "KEYCODE_DPAD_CENTER")
+    observe("high-rate-manual-direct", lambda s: s.get("outputMode") == "direct" and s["paused"]
+            and abs(s["time"] - 40) < 0.1 and s["statistics"].get("output") == "mediacodec_embed", system_pixel, tolerance=4)
+    with Image.open(out / "high-rate-manual-direct.png").convert("RGB") as image:
+        direct = compare_surface_colors("manual-direct", image)
+    platform = json.loads((out / "system-pressure-palette.json").read_text())
+    assert all(max(abs(x - y) for x, y in zip(actual, expected)) < 4
+               for actual, expected in zip(direct["surfacePixelCopy"], platform["surfacePixelCopy"])), direct
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_DOWN")
     observe("high-rate-auto-restored", lambda s: s.get("outputMode") == "auto" and s["paused"]
             and abs(s["time"] - 40) < 0.1 and s["statistics"].get("output") == "gpu-next", (0, 255, 0))
-    if changed:
-        with Image.open(out / "automatic-direct.png").convert("RGB") as image:
-            direct_pixel = image.getpixel((image.width // 2, image.height // 2))
-        assert all(abs(a - b) < 30 for a, b in zip(direct_pixel, (0, 255, 0))), (
-            f"BT.709 direct output {direct_pixel} differs from the encoded green; Android VideoView {system_pixel}"
-        )
 finally:
     (out / "device.log").write_bytes(adb("logcat", "-d", "-s", "MMTv:V", "MMPlayback:V", "MediaCodec:I",
                                          "CCodec:D", "CCodecConfig:D", "SurfaceUtils:D", "AndroidRuntime:E", "DEBUG:F"))

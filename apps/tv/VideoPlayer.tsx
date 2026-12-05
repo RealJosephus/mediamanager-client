@@ -19,6 +19,7 @@ interface PlaybackState {
   duration: number;
   paused: boolean;
   outputMode?: OutputMode;
+  outputNotice?: string;
   statistics: { output?: string; hardwareDecoder?: string; videoCodec?: string };
 }
 export const supportsVideo = requireOptionalNativeModule("TVPlayback") !== null;
@@ -73,6 +74,7 @@ export function VideoPlayer({ item, close, insets }: {
         {statistics && state ? <Text className="text-osd bg-canvas text-lg">
           {[state.statistics.output, state.statistics.hardwareDecoder, state.statistics.videoCodec].filter(Boolean).join(" · ")}
         </Text> : null}
+        {statistics && state?.outputNotice ? <Text className="text-osd bg-canvas text-lg">{state.outputNotice}</Text> : null}
         <View className="flex-row gap-3 items-center">
           <Action overlay label={playing ? t('common:pause') : t('common:play')} preferred press={() => command(handle => handle.setPaused(Boolean(playing)))} />
           <Action overlay label={t('player:backThirty')} press={() => seek(-30)} />

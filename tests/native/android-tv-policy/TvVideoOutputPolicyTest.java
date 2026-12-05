@@ -12,6 +12,18 @@ public final class TvVideoOutputPolicyTest {
     }
 
     public static void main(String[] args) {
+        int[] gpu = {0xffff0000, 0xff1f409f, 0xff00ff01, 0xff808080, 0xff0100ff};
+        int[] direct = {0xffec0009, 0xff344ca6, 0xff25ff17, 0xff8d8c8d, 0xff0b00f7};
+        int[] encoded = {0xfffe0000, 0xff1f3f9f, 0xff00fe00, 0xff808080, 0xff0000fe};
+        if (TvVideoOutputPolicy.matchColors(gpu, direct) || !TvVideoOutputPolicy.matchColors(gpu, encoded)
+                || TvVideoOutputPolicy.matchColors(new int[8], new int[8]))
+            throw new AssertionError("TV color comparison accepted a changed color or an empty black frame");
+        if (TvVideoOutputPolicy.supportsTransfer("pq", false, true)
+                || TvVideoOutputPolicy.supportsTransfer("hlg", true, false)
+                || !TvVideoOutputPolicy.supportsTransfer("pq", true, false)
+                || !TvVideoOutputPolicy.supportsTransfer("hlg", false, true)
+                || !TvVideoOutputPolicy.supportsTransfer("bt.1886", false, false))
+            throw new AssertionError("TV direct output must support the source transfer");
         TvVideoOutputPolicy policy = new TvVideoOutputPolicy();
         policy.startTitle();
         expect(NONE, gpu(policy, 1, 1, 100));
