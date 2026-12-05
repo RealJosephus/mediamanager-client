@@ -1,0 +1,29 @@
+--- a/meson.build
++++ b/meson.build
+@@ -1364,7 +1364,7 @@
+ endif
+ 
+ if features['vulkan'] and features['wayland']
+-    sources += files('video/out/vulkan/context_wayland.c')
++    sources += files('video/out/vulkan/context_wayland.c', 'video/out/vulkan/context_embedded.c')
+ endif
+ 
+ if features['vulkan'] and features['win32-desktop']
+--- a/video/out/gpu/context.c
++++ b/video/out/gpu/context.c
+@@ -45,6 +45,7 @@
+ 
+ /* Vulkan */
+ extern const struct ra_ctx_fns ra_ctx_vulkan_wayland;
++extern const struct ra_ctx_fns ra_ctx_vulkan_wayland_embed;
+ extern const struct ra_ctx_fns ra_ctx_vulkan_win;
+ extern const struct ra_ctx_fns ra_ctx_vulkan_xlib;
+ extern const struct ra_ctx_fns ra_ctx_vulkan_android;
+@@ -89,6 +90,7 @@
+ #endif
+ #if HAVE_WAYLAND
+     &ra_ctx_vulkan_wayland,
++    &ra_ctx_vulkan_wayland_embed,
+ #endif
+ #if HAVE_X11
+     &ra_ctx_vulkan_xlib,

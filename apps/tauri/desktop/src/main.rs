@@ -131,9 +131,9 @@ fn setup(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let surface = platform::create(window)?;
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     let player = surface.attach(software)?;
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
     let player = NativePlayer::attach(surface, software)?;
     PLAYBACK.with_borrow_mut(|state| {
         *state = Some(Playback {

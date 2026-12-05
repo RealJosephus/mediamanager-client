@@ -11,6 +11,7 @@ on:
       - 'tests/native/**'
       - 'pnpm-lock.yaml'
       - 'tools/build-native-linux.sh'
+      - 'tools/patches/mpv-wayland-embed.patch'
   workflow_dispatch:
 
 permissions:
@@ -59,14 +60,15 @@ jobs:
             librubberband-dev libx264-dev liblcms2-dev libvulkan-dev libshaderc-dev glslang-dev spirv-tools \
             libegl-dev libgl-dev libx11-dev libxext-dev libxrandr-dev libxpresent-dev libxss-dev \
             libxinerama-dev libxi-dev libxkbcommon-x11-dev libdrm-dev xvfb xauth mesa-vulkan-drivers libgl1-mesa-dri \
-            libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev xdotool x11-utils openbox xcompmgr dbus-x11 python3-pil
+            libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev xdotool x11-utils openbox xcompmgr dbus-x11 python3-pil \
+            libwayland-dev wayland-protocols sway grim wtype
       - id: system
         run: echo "digest=$(dpkg-query -W | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         id: native-cache
         with:
           path: .test-input/native/install
-          key: linux-native-${{ runner.arch }}-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-linux.sh') }}
+          key: linux-native-${{ runner.arch }}-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-linux.sh', 'tools/patches/mpv-wayland-embed.patch', 'apps/tauri/playback/wayland/*') }}
       - name: Build GPL libmpv, FFmpeg and libplacebo from pinned source
         if: steps.native-cache.outputs.cache-hit != 'true'
         run: bash tools/build-native-linux.sh .test-input/native
@@ -112,9 +114,33 @@ jobs:
             xcompmgr -n >/tmp/mediamanager-compositor.log 2>&1 &
             /usr/bin/python3 tests/native/desktop.py apps/tauri/target/debug/mediamanager-desktop "$1"
           ' -- "$movie"
+      - name: Run the same desktop app on a native Wayland subsurface
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GDK_BACKEND: wayland
+          XDG_SESSION_TYPE: wayland
+          WLR_BACKENDS: headless
+          WLR_RENDERER: pixman
+          WLR_LIBINPUT_NO_DEVICES: '1'
+        run: |
+          export XDG_RUNTIME_DIR=$(mktemp -d)
+          export LD_LIBRARY_PATH="$PWD/.test-input/native/install/lib"
+          protocol="$XDG_RUNTIME_DIR/virtual-pointer.xml"
+          curl --fail --silent --show-error --location \
+            https://raw.githubusercontent.com/swaywm/wlr-protocols/b010a03648b88d143236de193bddbfea0c08bc84/unstable/wlr-virtual-pointer-unstable-v1.xml -o "$protocol"
+          echo "3ff6d540be0bc5228195bf072bde42117ea17945a5c2061add5d3cf97d6bb524  $protocol" | sha256sum -c
+          wayland-scanner client-header "$protocol" "$XDG_RUNTIME_DIR/virtual-pointer.h"
+          wayland-scanner private-code "$protocol" "$XDG_RUNTIME_DIR/virtual-pointer.c"
+          cc tests/native/wayland-pointer.c "$XDG_RUNTIME_DIR/virtual-pointer.c" -I"$XDG_RUNTIME_DIR" \
+            $(pkg-config --cflags --libs wayland-client) -o "$XDG_RUNTIME_DIR/pointer"
+          dbus-run-session -- /usr/bin/python3 tests/native/wayland-desktop.py \
+            apps/tauri/target/debug/mediamanager-desktop '.test-input/native/Color change.mkv' "$XDG_RUNTIME_DIR/pointer"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: native-desktop-screen
-          path: .test-output/native-desktop.png
+          path: |
+            .test-output/native-desktop.png
+            .test-output/wayland-desktop.png
+            .test-output/sway.log
           if-no-files-found: ignore

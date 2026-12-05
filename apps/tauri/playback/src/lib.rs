@@ -37,7 +37,7 @@ impl<S: HasWindowHandle> NativePlayer<S> {
             RawWindowHandle::Win32(window) => window.hwnd.get().to_string(),
             _ => return Err("Unsupported native video surface".into()),
         };
-        Self::create(surface, id, allow_software_gpu)
+        Self::create(surface, id, "auto", allow_software_gpu)
     }
 }
 
@@ -55,11 +55,35 @@ impl<S> NativePlayer<S> {
         Self::create(
             surface,
             (layer.as_ptr() as usize).to_string(),
+            "moltenvk",
             allow_software_gpu,
         )
     }
 
-    fn create(surface: S, id: String, allow_software_gpu: bool) -> Result<Self, String> {
+    /// Creates a Vulkan renderer on a caller-owned Wayland subsurface.
+    ///
+    /// # Safety
+    /// `host` must point to a live mm_wayland_host from surface.h, owned by `surface`.
+    #[cfg(target_os = "linux")]
+    pub unsafe fn attach_wayland(
+        surface: S,
+        host: NonNull<std::ffi::c_void>,
+        allow_software_gpu: bool,
+    ) -> Result<Self, String> {
+        Self::create(
+            surface,
+            (host.as_ptr() as usize).to_string(),
+            "wayland-embed",
+            allow_software_gpu,
+        )
+    }
+
+    fn create(
+        surface: S,
+        id: String,
+        context: &str,
+        allow_software_gpu: bool,
+    ) -> Result<Self, String> {
         // A newly created handle is owned immediately, including when an option or initialization fails.
         let core =
             NonNull::new(unsafe { mpv::mpv_create() }).ok_or("Cannot create the mpv core")?;
@@ -72,8 +96,7 @@ impl<S> NativePlayer<S> {
             (c"vo", "gpu-next"),
             #[cfg(target_os = "macos")]
             (c"gpu-api", "vulkan"),
-            #[cfg(target_os = "macos")]
-            (c"gpu-context", "moltenvk"),
+            (c"gpu-context", context),
             #[cfg(windows)]
             (c"gpu-api", "d3d11"),
             #[cfg(windows)]

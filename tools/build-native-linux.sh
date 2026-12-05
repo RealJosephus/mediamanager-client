@@ -2,6 +2,7 @@
 set -euo pipefail
 
 work=$(cd "$1" && pwd)
+root=$(cd "$(dirname "$0")/.." && pwd)
 prefix="$work/install"
 mkdir -p "$prefix" "$work/build-ffmpeg"
 export PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
@@ -22,8 +23,11 @@ meson install -C "$work/build-placebo"
   make -j4
   make install
 )
+git -C "$work/mpv" apply "$root/tools/patches/mpv-wayland-embed.patch"
+cp "$root/apps/tauri/playback/wayland/"{context_embedded.c,surface.h} "$work/mpv/video/out/vulkan/"
 meson setup "$work/build-mpv" "$work/mpv" --prefix "$prefix" --libdir lib --buildtype release \
-  --wrap-mode nodownload -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dx11=enabled -Degl-x11=enabled -Drubberband=enabled
+  --wrap-mode nodownload -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dx11=enabled -Degl-x11=enabled \
+  -Dwayland=enabled -Dvulkan=enabled -Drubberband=enabled
 meson compile -C "$work/build-mpv" -j 4
 meson install -C "$work/build-mpv"
 pkg-config --modversion mpv libplacebo libavcodec libass dovi dav1d rubberband

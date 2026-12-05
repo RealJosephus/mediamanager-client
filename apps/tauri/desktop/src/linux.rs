@@ -1,16 +1,49 @@
 use super::PLAYBACK;
 use gtk::prelude::*;
+use mediamanager_native_playback::NativePlayer;
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, WindowHandle, XlibWindowHandle,
 };
+use std::ffi::c_void;
 use std::path::PathBuf;
+use std::ptr::NonNull;
 use tauri::WebviewWindow;
 
-pub(super) struct Surface(gtk::Window);
+unsafe extern "C" {
+    fn mm_wayland_create(widget: *mut c_void) -> *mut c_void;
+    fn mm_wayland_destroy(host: *mut c_void);
+}
+
+pub(super) enum Surface {
+    X11(gtk::Window),
+    Wayland(NonNull<c_void>),
+}
+
+impl Surface {
+    pub(super) fn attach(self, software: bool) -> Result<NativePlayer<Self>, String> {
+        if let Surface::Wayland(host) = self {
+            // This surface owns the subsurface and its callbacks until mpv shuts down.
+            unsafe { NativePlayer::attach_wayland(self, host, software) }
+        } else {
+            NativePlayer::attach(self, software)
+        }
+    }
+}
+
+impl Drop for Surface {
+    fn drop(&mut self) {
+        if let Surface::Wayland(host) = self {
+            unsafe { mm_wayland_destroy(host.as_ptr()) };
+        }
+    }
+}
 
 impl HasWindowHandle for Surface {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-        let native = self.0.window().ok_or(HandleError::Unavailable)?;
+        let Self::X11(back) = self else {
+            return Err(HandleError::NotSupported);
+        };
+        let native = back.window().ok_or(HandleError::Unavailable)?;
         let window = native
             .downcast::<gdkx11::X11Window>()
             .map_err(|_| HandleError::NotSupported)?;
@@ -47,6 +80,17 @@ fn place_video(front: &gtk::ApplicationWindow, back: &gtk::Window) {
 
 pub(super) fn create(window: &WebviewWindow) -> Result<Surface, Box<dyn std::error::Error>> {
     let front = window.gtk_window()?;
+    if !gtk::prelude::WidgetExt::display(&front).is::<gdkx11::X11Display>() {
+        front.show();
+        let host = NonNull::new(unsafe { mm_wayland_create(front.as_ptr().cast()) })
+            .ok_or("Cannot create the Wayland video subsurface")?;
+        front.connect_destroy(|_| {
+            PLAYBACK.with_borrow_mut(|state| {
+                state.take();
+            })
+        });
+        return Ok(Surface::Wayland(host));
+    }
     let back = gtk::Window::new(gtk::WindowType::Toplevel);
     back.set_title("MediaManager video");
     back.set_decorated(false);
@@ -75,5 +119,5 @@ pub(super) fn create(window: &WebviewWindow) -> Result<Surface, Box<dyn std::err
         });
         target.close();
     });
-    Ok(Surface(back))
+    Ok(Surface::X11(back))
 }
