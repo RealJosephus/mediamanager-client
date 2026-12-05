@@ -7,10 +7,36 @@ const result = window.mobilePlayback = { device, userAgent: navigator.userAgent,
   standalone: navigator.standalone, displayStandalone: matchMedia('(display-mode: standalone)').matches,
   completed: 0, errors: window.mobileErrors, done: false };
 
-const worker = navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready);
-worker.catch(error => result.errors.push(String(error)));
+async function waitForOfflineWorker() {
+  const states = result.workerStates = [];
+  let timeout;
+  try {
+    return await Promise.race([(async () => {
+      const registration = await navigator.serviceWorker.register('/sw.js');
+      const current = registration.active ?? registration.waiting ?? registration.installing;
+      if (!current) throw Error('The offline worker has no installation');
+      states.push(current.state);
+      if (current.state !== 'activated') await new Promise((resolve, reject) => {
+        function changed() {
+          states.push(current.state);
+          if (current.state === 'activated' || current.state === 'redundant') {
+            current.removeEventListener('statechange', changed);
+            if (current.state === 'activated') resolve(); else reject(Error('The offline worker installation was discarded'));
+          }
+        }
+        current.addEventListener('statechange', changed);
+        changed();
+      });
+      return current.state;
+    })(), new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(Error('The offline worker did not activate: ' + states.join(', '))), 45000);
+    })]);
+  } finally { clearTimeout(timeout); }
+}
 
 async function play() {
+  const worker = waitForOfflineWorker();
+  worker.catch(() => {});
   let heaps = 0;
   WebAssembly.Memory = new Proxy(WebAssembly.Memory, { construct(target, args) {
     heaps++;
@@ -50,23 +76,32 @@ async function play() {
   await WebAssembly.instantiate(module, { env: { memory: Memory } });
   result.heap = { initial: Config.HEAP_INITIAL, maximum: Config.HEAP_MAXIMUM, bytes: Memory.buffer.byteLength, shared: !!Config.USE_THREADS };
   result.managedSource = typeof ManagedMediaSource === 'function';
-  let timeout;
-  try {
-    const registration = await Promise.race([worker, new Promise((_, reject) => {
-      timeout = setTimeout(() => reject(Error('The offline worker did not activate')), 20000);
-    })]);
-    result.workerState = registration.active?.state;
-    if (result.workerState !== 'activated') throw Error('Offline worker state: ' + result.workerState);
-  } finally { clearTimeout(timeout); }
+  result.workerState = await worker;
 }
 
 const button = document.querySelector('button');
+function publish() {
+  return fetch('/receipt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(result) });
+}
 button.addEventListener('click', () => {
   button.disabled = true;
   play().catch(error => result.errors.push(String(error))).finally(async () => {
     result.done = true;
-    await fetch('/receipt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(result) });
+    await publish();
     cycle.textContent = result.errors.length ? result.errors.join(' / ') : 'Playback complete';
+    if (!result.errors.length && (device === 'iPhone' || device === 'iPad')) {
+      const next = document.createElement('button');
+      next.disabled = true; next.textContent = 'Loading managed video'; document.body.append(next);
+      result.managedPlayback = {};
+      try {
+        const { measureManagedPlayback } = await import('./safari-managed-playback.mjs');
+        await measureManagedPlayback(document.querySelector('main'), next, result.managedPlayback);
+      } catch (error) { result.managedPlayback.error = String(error); }
+      await publish();
+      next.remove();
+      const completed = document.createElement('p');
+      completed.textContent = 'Managed playback measured'; document.body.append(completed);
+    }
   });
 }, { once: true });
 button.disabled = false;

@@ -61,6 +61,13 @@ try {
         assert.ok(result.heap.initial >= 256 && result.heap.initial <= 512);
         assert.equal(result.heap.bytes, result.heap.initial * 65536);
         assert.equal(result.standalone, home); assert.equal(result.displayStandalone, home);
+        const managed = result.managedPlayback;
+        assert.ok(managed); assert.equal(managed.error, undefined);
+        assert.equal(managed.managed, true); assert.equal(managed.localSource, true);
+        assert.equal(managed.remoteDisabled, true); assert.deepEqual(managed.frame, [128, 72]);
+        assert.ok(managed.time > 0.1 && managed.updates > 0);
+        for (const name of ['sourceopen', 'startstreaming', 'bufferedchange']) assert.ok(managed.events.includes(name), name);
+        assert.ok(managed.released && managed.revoked);
       }
     } catch (error) {
       console.error(JSON.stringify({ requests: fixture.requests(), receipts: Object.fromEntries(fixture.receipts) }));

@@ -14,6 +14,7 @@ export async function serveMobileFixture(engine, port = 0, tls) {
     modules.set(`/modules/${name}.ts`, stripTypeScriptTypes(code));
   }
   modules.set('/scenario.mjs', await readFile(new URL('./playback-page.mjs', import.meta.url)));
+  modules.set('/safari-managed-playback.mjs', await readFile(new URL('./safari-managed-playback.mjs', import.meta.url)));
   const manifest = JSON.parse(await readFile(new URL('../../apps/web/public/manifest.webmanifest', import.meta.url), 'utf8'));
   const icons = new Map(await Promise.all([180, 192, 512].map(async size => {
     const name = '/app-icon-' + size + '.png';
