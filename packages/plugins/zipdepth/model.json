@@ -1,0 +1,51 @@
+{
+  "id": "zipdepth-wide-512x288",
+  "release": "https://github.com/tB0nE/nightfall/releases/tag/edgepad-models-2026-10-08",
+  "assetBase": "https://github.com/tB0nE/nightfall/releases/download/edgepad-models-2026-10-08/",
+  "checkpointSha256": "2dc8fddcef9ef22f45b6a1573b9cf66de0f39b1b5172e4284dd693790bd6309e",
+  "license": "MIT",
+  "licenseSha256": "1d4389fc42eef7a0c0feec87235720c7e1c0a9efc70f68ccdcb2715d451c37c3",
+  "input": { "width": 512, "height": 288, "color": "RGB", "dtype": "float32", "range": [0, 1] },
+  "output": { "quantity": "relative-inverse-depth", "nearer": "larger", "temporalState": false },
+  "ncnn": {
+    "archiveUrl": "https://github.com/tB0nE/nightfall/releases/download/v0.9.1/Nightfall-Meteor-0.9.1-windows-x64.zip",
+    "archiveSha256": "5113f3803f0ad973b2040b49cc5a3809653915f86b510af6f637ea2413b50bfd",
+    "archiveBytes": 113250552,
+    "inputName": "in0",
+    "outputName": "out0",
+    "graph": {
+      "file": "zipdepth_wide_512x288.ncnn.param",
+      "bytes": 13171,
+      "sha256": "65d8065ae7d5cc3afa9e503ae5b570d5b21e5dc250d25584f13001a70b479bde",
+      "offset": 113201676,
+      "deflateBytes": 2171
+    },
+    "weights": {
+      "file": "zipdepth_wide_512x288.ncnn.bin",
+      "bytes": 24577376,
+      "sha256": "28f64138262af533487eedda5c904e0b478e58fbd50231e145dc1108f5e5413d",
+      "offset": 90323102,
+      "deflateBytes": 22878447
+    }
+  },
+  "artifacts": {
+    "tflite": {
+      "file": "zipdepth-wide-512x288-edgepad-gpu.tflite",
+      "bytes": 12342180,
+      "sha256": "dfa40c15155df2a7ae2eb2ccdf78da610ae4722b1cc388fa93e6888bcc78d0df",
+      "inputShape": [1, 288, 512, 3],
+      "outputShape": [1, 144, 256, 4],
+      "packing": "2x2-top-left-top-right-bottom-left-bottom-right",
+      "clampMinimum": 0
+    },
+    "onnx": {
+      "file": "zipdepth_wide_512x288.onnx",
+      "bytes": 24625797,
+      "sha256": "197d598f50ee3270b12831096dbab260c6bd5979bab13b87f01a28fad0268274",
+      "inputName": "image",
+      "inputShape": [1, 3, 288, 512],
+      "outputName": "depth",
+      "outputShape": [1, 1, 288, 512]
+    }
+  }
+}
