@@ -232,6 +232,28 @@ test('bounds high-rate compositor compensation when on-time pictures hide a two-
   }
 });
 
+test('centers a half-frame element clock offset hidden by on-time pictures', () => {
+  for (const sign of [-1, 1]) {
+    let callback: VideoFrameRequestCallback | undefined, now = 1000;
+    let latest: PresentationSample;
+    const video = { playbackRate: 1, paused: false, seeking: false, currentTime: 1,
+      buffered: { length: 0, start: () => 0, end: () => 0 },
+      requestVideoFrameCallback(cb: VideoFrameRequestCallback) { callback = cb; return 1; }, cancelVideoFrameCallback() {} };
+    const sync = synchronizeHybridVideo(video, () => ({ performanceTime: now, mediaTime: now / 1000 }), s => { latest = s; });
+    for (let frame = 1; frame <= 180; frame++) {
+      video.currentTime = (now + sign * 7.8) / 1000;
+      callback!(now, { expectedDisplayTime: now, mediaTime: (now - sign * 0.5) / 1000, presentedFrames: frame
+      } as VideoFrameCallbackMetadata);
+      now += 1000 / 60;
+    }
+    assert.ok(Math.abs(latest!.driftMs + sign * 0.5) < 0.001);
+    assert.ok(latest!.controlDriftMs * sign > 3 && latest!.controlDriftMs * sign < 5);
+    assert.ok((1 - video.playbackRate) * sign > 0.005);
+    assert.equal(latest!.correctionSeek, undefined);
+    sync.destroy();
+  }
+});
+
 test('corrects accumulating display cadence error before a whole frame slips with the element clock near lock', () => {
   for (const sign of [-1, 1]) {
     let next: VideoFrameRequestCallback | undefined, display = 1000, media = 1, count = 0;

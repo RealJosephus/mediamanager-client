@@ -209,5 +209,73 @@ test('keeps native video aligned to independently decoded audio across pause, se
     assert.equal(properties.get('kIsPlatformVideoDecoder'), 'true');
   }
   assert.ok(decoders.some(([path, status]) => path.includes(`/${codec}-`) && status === 200));
+  await t.test('holds the companion clock when a video segment stalls and respects a manual pause', async () => {
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-i', 'video.mp4', '-c', 'copy', '-f', 'hls', '-hls_time', '1',
+      '-hls_list_size', '0', '-hls_segment_type', 'fmp4', '-hls_segment_filename', 'part%d.m4s', 'movie.m3u8'], { cwd: dir });
+    const firstGap = Promise.withResolvers(), secondGap = Promise.withResolvers();
+    await page.context().route('**/underflow/**', async route => {
+      const name = new URL(route.request().url()).pathname.split('/').pop();
+      const part = /^part(\d+)\.m4s$/.exec(name);
+      if (!part && name !== 'movie.m3u8' && name !== 'init.mp4') return route.fulfill({ status: 404 });
+      if (part && Number(part[1]) >= 4) await firstGap.promise;
+      if (part && Number(part[1]) >= 8) await secondGap.promise;
+      await route.fulfill({ path: join(dir, name), contentType: name.endsWith('.m3u8') ? 'application/vnd.apple.mpegurl' : 'video/mp4' });
+    });
+    try {
+      await page.evaluate(async encoded => {
+        const { openHybridPlayback } = await import('/modules/hybrid-playback.ts');
+        const container = document.querySelector('#player'), players = [];
+        const input = new File([Uint8Array.from(atob(encoded), c => c.charCodeAt(0))], 'audio.mka');
+        const session = await openHybridPlayback({ container, video: location.origin + '/underflow/movie.m3u8',
+          audio: { directoryKey: 'fixture', pathKey: 'fixture/audio.mka', input },
+          createPlayer(options) {
+            const player = new AVPlayer({ ...options, wasmBaseUrl: location.origin });
+            players.push(player);
+            return player;
+          } });
+        window.bufferTest = { session, software: players[1], surface: () => container.querySelector('video') };
+        await session.play(session.tracks[0].id);
+      }, audio.toString('base64'));
+      const waitForSound = minimum => page.waitForFunction(time => bufferTest.surface().currentTime > time
+        && bufferTest.software.getAudioOutputTimestamp()?.mediaTime > time, minimum, { timeout: 10000 });
+      const waitForGap = minimum => page.waitForFunction(time => {
+        const surface = bufferTest.surface();
+        return surface.currentTime > time && surface.readyState < surface.HAVE_FUTURE_DATA && !surface.paused
+          && !surface.ended && bufferTest.software.getAudioOutputTimestamp() === null;
+      }, minimum, { timeout: 10000 });
+      await waitForSound(0.25);
+      await waitForGap(2.5);
+      const held = await page.evaluate(async () => {
+        const audio = bufferTest.software, before = audio.currentTime;
+        await new Promise(resolve => setTimeout(resolve, 250));
+        return { advance: Number(audio.currentTime - before), clock: audio.getAudioOutputTimestamp(), state: navigator.mediaSession.playbackState };
+      });
+      assert.deepEqual(held, { advance: 0, clock: null, state: 'playing' });
+      firstGap.resolve();
+      await waitForSound(4.5);
+      await waitForGap(6.5);
+      await page.evaluate(() => bufferTest.session.pause());
+      const delivery = page.waitForResponse(response => response.url().endsWith('/underflow/part8.m4s') && response.ok(), { timeout: 10000 });
+      secondGap.resolve();
+      await (await delivery).finished();
+      // The paused MSE pipeline can defer appending a delivered segment until play resumes.
+      assert.ok(await page.evaluate(() => bufferTest.surface().paused && bufferTest.software.getAudioOutputTimestamp() === null
+        && navigator.mediaSession.playbackState === 'paused'));
+      await page.evaluate(() => bufferTest.session.play(bufferTest.session.tracks[0].id));
+      await waitForSound(8.5);
+    } catch (error) {
+      t.diagnostic(JSON.stringify(await page.evaluate(() => {
+        const probe = window.bufferTest, surface = probe?.surface();
+        return surface && { video: surface.currentTime, ready: surface.readyState, paused: surface.paused,
+          audio: Number(probe.software.currentTime), clock: probe.software.getAudioOutputTimestamp(),
+          buffered: Array.from({ length: surface.buffered.length }, (_, i) => [surface.buffered.start(i), surface.buffered.end(i)]) };
+      })));
+      throw error;
+    } finally {
+      firstGap.resolve(); secondGap.resolve();
+      await page.evaluate(async () => { await window.bufferTest?.session.destroy(); delete window.bufferTest; });
+    }
+    assert.ok(await page.evaluate(() => !document.querySelector('#player').children.length && AVPlayer.Instances.length === 0));
+  });
   assert.deepEqual(errors, []);
 });

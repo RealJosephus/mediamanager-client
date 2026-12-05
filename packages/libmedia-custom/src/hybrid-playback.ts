@@ -114,8 +114,13 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
     }
     // At high cadence a backed-up compositor can catch up by dropping several pictures at once.
     // Compensating its entire queue allows the element clock to run multiple frames away from the DAC.
+    // At 60 Hz a picture can stay on time with the element half a frame ahead or behind.
+    // Share that sub-frame offset between the two clocks so a skipped picture has room on either side.
+    const sharedOffset = highRateFrameDuration && frameOffset * clockDrift < 0
+      ? frameOffset - Math.sign(frameOffset) * Math.min(Math.abs(frameOffset) / 2, highRateFrameDuration / 4)
+      : frameOffset;
     const clockOffset = highRateFrameDuration
-      ? Math.max(-highRateFrameDuration, Math.min(highRateFrameDuration, frameOffset)) : frameOffset;
+      ? Math.max(-highRateFrameDuration, Math.min(highRateFrameDuration, sharedOffset)) : frameOffset;
     const phaseError = continuous ? clockDrift + clockOffset : drift;
     const restart = !Number.isFinite(previousDisplay);
     previousDisplay = expectedDisplayTime;
@@ -257,6 +262,20 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
     await both(preparedVideo ? Promise.resolve() : native.load(video, { formatOptions: { deferFontAttachments: true } }),
       openCompanionAudio(audio, software).then(session => { audioSession = session; }));
     const session = audioSession!;
+    let playing = false, audioHeld = false;
+    let surface: HTMLVideoElement | undefined;
+    async function updateBuffering() {
+      if (!playing || closing || !surface || surface.ended || surface.paused) return;
+      const hold = surface.readyState < surface.HAVE_FUTURE_DATA;
+      if (hold === audioHeld) return;
+      if (hold) await software.pause();
+      else await software.play();
+      audioHeld = hold;
+    }
+    function onBuffering() {
+      if (closing) return;
+      void enqueue(updateBuffering).catch(error => container.dispatchEvent(new CustomEvent('playbackerror', { detail: error })));
+    }
     const containerDuration = Number(native.getDuration()) / 1000;
     const duration = () => {
       const elementDuration = videoHost.querySelector('video')?.duration;
@@ -287,6 +306,25 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
         } else seekBoundary = undefined;
       } finally { seeking = false; }
     }
+    function attachVideo() {
+      surface = videoHost.querySelector('video') ?? undefined;
+      if (!surface || !native.isMSE() || !surface.requestVideoFrameCallback) {
+        throw new Error('Native video presentation timing is unavailable');
+      }
+      sync = synchronizeHybridVideo(surface, readAudio, observe);
+      sync.setAudioDelay(delayMs);
+      surface.addEventListener('waiting', onBuffering, { signal: mediaEvents.signal });
+      surface.addEventListener('playing', onBuffering, { signal: mediaEvents.signal });
+      surface.addEventListener('ended', () => {
+        if (closing) return;
+        void enqueue(async () => {
+          if (!surface?.ended) return;
+          playing = audioHeld = false;
+          presentation!.setPlaying(false);
+          await software.pause();
+        }).catch(error => container.dispatchEvent(new CustomEvent('playbackerror', { detail: error })));
+      }, { signal: mediaEvents.signal });
+    }
     const playback = {
       tracks: session.tracks,
       getVideoStreams: () => native.getStreams(),
@@ -301,35 +339,23 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
             await both(native.play({ video: true, audio: false, subtitle: preparedVideo?.subtitles ?? false, preferMSE: true }), (async () => {
               const alreadyStarted = software.getSelectedAudioStreamId() !== -1;
               await session.select(id);
-              if (alreadyStarted) await software.play();
+              if (alreadyStarted && !audioHeld) await software.play();
             })());
+            if (!sync) attachVideo();
+            playing = true;
+            await updateBuffering();
+            selectedId = id;
+            presentation!.setPlaying(true);
           } catch (error) {
+            playing = audioHeld = false;
             presentation!.setPlaying(false);
             await both(native.pause(), software.pause());
             throw error;
           }
-          if (!sync) {
-            const surface = videoHost.querySelector('video');
-            if (!surface || !native.isMSE() || !surface.requestVideoFrameCallback) {
-              await both(native.pause(), software.pause());
-              throw new Error('Native video presentation timing is unavailable');
-            }
-            sync = synchronizeHybridVideo(surface, readAudio, observe);
-            sync.setAudioDelay(delayMs);
-            surface.addEventListener('ended', () => {
-              if (closing) return;
-              void enqueue(async () => {
-                if (!surface.ended) return;
-                presentation!.setPlaying(false);
-                await software.pause();
-              }).catch(error => container.dispatchEvent(new CustomEvent('playbackerror', { detail: error })));
-            }, { signal: mediaEvents.signal });
-          }
-          selectedId = id;
-          presentation!.setPlaying(true);
         });
       },
       pause: () => enqueue(async () => {
+        playing = audioHeld = false;
         await both(native.pause(), software.pause());
         presentation!.setPlaying(false);
       }),
