@@ -24,8 +24,15 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   const page = await browser.newPage({ viewport: { width: 390, height: 720 }, hasTouch: true });
   await page.addInitScript(() => {
     window.nativeMovie = { title: 'Movie.mkv', documentRevision: 1, hasSubtitles: true };
+    const saved = new Map();
     window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
-      if (command === 'playback_status') return { ...window.nativeMovie, time: 12, duration: 60, paused: true, ended: false, immersiveAvailable: true };
+      if (command === 'playback_status') return { ...window.nativeMovie, savedLayout: saved.get(window.nativeMovie.title),
+        time: 12, duration: 60, paused: true, ended: false, immersiveAvailable: true };
+      if (command === 'save_headset_layout') {
+        if (args.documentRevision !== window.nativeMovie.documentRevision) throw Error('A different movie is open');
+        if (args.layout) saved.set(window.nativeMovie.title, args.layout); else saved.delete(window.nativeMovie.title);
+        return;
+      }
       if (command === 'enter_immersive') { window.headsetRequest = args; return; }
       throw Error('Unexpected native command ' + command);
     } };
@@ -67,6 +74,8 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   await screen.tap();
   await page.getByRole('heading', { name: 'Movie.mkv' }).tap();
   assert.equal(await list.count(), 0);
+  await page.getByRole('button', { name: 'Save layout for this movie' }).tap();
+  await page.getByRole('button', { name: 'Forget saved layout' }).waitFor();
   await page.getByRole('button', { name: 'Enter headset view' }).tap();
   const args = await page.evaluate(() => window.headsetRequest);
   assert.equal(args.projection, 'cylinder'); assert.equal(args.packing, 'half-sbs');
@@ -115,6 +124,17 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   await screen.tap();
   await page.getByRole('option', { name: 'Flat', exact: true }).tap();
   assert.equal(await page.getByRole('button', { name: 'Enter headset view' }).isEnabled(), true);
+  await page.evaluate(() => { window.nativeMovie = { title: 'Movie.mkv', documentRevision: 7 }; });
+  await page.getByRole('heading', { name: 'Movie.mkv' }).waitFor();
+  await page.getByText('Headset playback', { exact: true }).tap();
+  assert.equal(await screen.textContent(), 'Automatic · Curved');
+  assert.equal(await stereo.textContent(), 'Automatic · Half side by side');
+  assert.equal(await swap.getAttribute('aria-checked'), 'true');
+  assert.equal(await alignment.getAttribute('aria-valuetext'), '-1.9 degrees');
+  await page.getByRole('button', { name: 'Forget saved layout' }).tap();
+  await page.getByRole('button', { name: 'Forget saved layout' }).waitFor({ state: 'detached' });
+  assert.equal(await screen.textContent(), 'Automatic · Flat');
+  assert.equal(await stereo.textContent(), 'Automatic · Mono');
 });
 
 test('probes real Main 10, VP9 and AV1 files and plays 10-bit HDR MP4 through the browser route', { timeout: 90000 }, async t => {

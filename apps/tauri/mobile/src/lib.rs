@@ -39,8 +39,23 @@ async fn set_paused(webview: Webview, paused: bool) -> Result<Value, String> {
 }
 
 #[tauri::command]
+async fn save_headset_layout(
+    webview: Webview,
+    document_revision: u64,
+    layout: Option<Value>,
+) -> Result<Value, String> {
+    call(
+        webview,
+        "saveHeadsetLayout",
+        json!({ "documentRevision": document_revision, "layout": layout }),
+    )
+    .await
+}
+
+#[tauri::command]
 async fn enter_immersive(
     webview: Webview,
+    document_revision: Option<u64>,
     projection: String,
     packing: String,
     swap_eyes: bool,
@@ -56,6 +71,7 @@ async fn enter_immersive(
         webview,
         "enterImmersive",
         json!({
+            "documentRevision": document_revision,
             "projection": projection, "packing": packing, "swapEyes": swap_eyes,
             "widthMetres": width_metres, "distanceMetres": distance_metres, "arcDegrees": arc_degrees,
             "convergenceDegrees": convergence_degrees.unwrap_or(0.0), "subtitleDistanceMetres": subtitle_distance_metres,
@@ -97,6 +113,7 @@ pub fn run() {
             choose_file,
             playback_status,
             playback_statistics,
+            save_headset_layout,
             enter_immersive,
             set_paused,
             seek,

@@ -11,6 +11,8 @@ on:
       - 'apps/tv/**'
       - 'apps/tauri/android/**'
       - 'apps/tauri/playback/**'
+      - 'apps/tauri/storage/**'
+      - 'packages/sqlite-engine/schema/**'
       - 'apps/tauri/Cargo.*'
       - 'apps/tauri/native-sources.json'
       - 'apps/tauri/apple-sources.json'

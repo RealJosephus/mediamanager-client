@@ -6,6 +6,9 @@ export const packings = [{ value: 'mono', label: 'vr:mono' }, { value: 'full-sbs
   { value: 'half-tab', label: 'vr:halfTopBottom' }] as const;
 export type Screen = typeof screens[number]['value'];
 export type Packing = typeof packings[number]['value'];
+export interface SavedHeadsetLayout {
+  projection: Screen; packing: Packing; swapEyes: boolean; lensDegrees?: number; convergenceDegrees: number;
+}
 
 type Axis = 'sbs' | 'tab';
 const stereoModes = new Map<string, Axis>([['sbs2l', 'sbs'], ['sbs2r', 'sbs'], ['ab2l', 'tab'], ['ab2r', 'tab']]);
@@ -20,7 +23,7 @@ export function circularLensDegrees(title: string): number | undefined {
 }
 
 /** Container metadata determines the axis and eye order. File tags can describe anamorphic packing. */
-export function detectHeadsetLayout(title: string, stereoMode?: string | null, projectionMode?: string | null): {
+export function detectHeadsetLayout(title: string, stereoMode?: string | null, projectionMode?: string | null, saved?: SavedHeadsetLayout): {
   projection: Screen | null; packing: Packing | null; swapEyes: boolean;
 } {
   const name = title.toLowerCase().replace(/\.[a-z0-9]+$/, '');
@@ -33,14 +36,16 @@ export function detectHeadsetLayout(title: string, stereoMode?: string | null, p
   const panorama = [...name.matchAll(/(?:^|[^a-z0-9])(?:vr[\s_.-]*(180|360)|(180|360)(?:vr|deg|°))(?=$|[^a-z0-9])/g)]
     .map(tag => tag[1] ?? tag[2]);
   const taggedProjection = panorama.length && panorama.every(value => value === panorama[0]) ? panorama[0] as '180' | '360' : 'flat';
-  let projection: Screen | null = taggedProjection;
+  let projection: Screen | null = panorama.length ? taggedProjection : saved?.projection ?? 'flat';
   if (projectionMode) projection = projections.get(projectionMode) ?? null;
   else if (circularLensDegrees(name)) projection = 'fisheye';
   else if (/(?:^|[^a-z0-9])eac(?=$|[^a-z0-9])/.test(name)) projection = 'eac';
   const tagged = stereoModes.get(stereoMode ?? '');
   const axis = tagged ?? (hints.size === 1 ? hints.keys().next().value : undefined);
-  let packing: Packing | null = 'mono';
+  let packing: Packing | null = hints.size > 1 ? 'mono' : saved?.packing ?? 'mono';
   if (stereoMode && !tagged && stereoMode !== 'mono' && stereoMode !== 'no') packing = null;
   else if (axis) packing = `${hints.get(axis) ?? 'full'}-${axis}`;
-  return { projection, packing, swapEyes: stereoMode === 'sbs2r' || stereoMode === 'ab2r' };
+  const swapEyes = tagged ? stereoMode === 'sbs2r' || stereoMode === 'ab2r'
+    : !!saved?.swapEyes && packing !== 'mono' && packing === saved.packing;
+  return { projection, packing, swapEyes };
 }

@@ -1,10 +1,11 @@
 import { useMessages } from '@mediamanager/i18n/react';
 import { useState } from 'react';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
-import { circularLensDegrees, detectHeadsetLayout, packings as packingOptions, screens as screenOptions, type Packing, type Screen } from './headset-layout';
+import { circularLensDegrees, detectHeadsetLayout, packings as packingOptions, screens as screenOptions, type Packing, type SavedHeadsetLayout, type Screen } from './headset-layout';
 
-export function HeadsetOptions({ title, stereoMode, projectionMode, hasSubtitles, enter }: {
-  title: string; stereoMode?: string; projectionMode?: string; hasSubtitles?: boolean; enter(options: Record<string, unknown>): void;
+export function HeadsetOptions({ title, stereoMode, projectionMode, hasSubtitles, saved, loading, save, enter }: {
+  title: string; stereoMode?: string; projectionMode?: string; hasSubtitles?: boolean; saved?: SavedHeadsetLayout; loading?: boolean;
+  save(layout: SavedHeadsetLayout | null): Promise<boolean>; enter(options: Record<string, unknown>): void;
 }) {
   const t = useMessages();
   const screens = screenOptions.map(item => ({ ...item, label: t(item.label) }));
@@ -12,14 +13,30 @@ export function HeadsetOptions({ title, stereoMode, projectionMode, hasSubtitles
   const [screenChoice, setScreenChoice] = useState<Screen | 'auto'>('auto');
   const [packingChoice, setPackingChoice] = useState<Packing | 'auto'>('auto');
   const [eyeChoice, setEyeChoice] = useState<boolean>();
-  const detected = detectHeadsetLayout(title, stereoMode, projectionMode);
+  const detected = detectHeadsetLayout(title, stereoMode, projectionMode, saved);
   const projection = screenChoice === 'auto' ? detected.projection : screenChoice;
   const packing = packingChoice === 'auto' ? detected.packing : packingChoice;
   const swapEyes = packing !== 'mono' && (eyeChoice ?? detected.swapEyes);
   const [widthMetres, setWidthMetres] = useState(2.4), [distanceMetres, setDistanceMetres] = useState(2);
   const [arcDegrees, setArcDegrees] = useState(70);
-  const [lensDegrees, setLensDegrees] = useState(() => circularLensDegrees(title) ?? 180);
-  const [convergenceDegrees, setConvergenceDegrees] = useState(0);
+  const [lensChoice, setLensDegrees] = useState<number>();
+  const lensDegrees = lensChoice ?? circularLensDegrees(title) ?? saved?.lensDegrees ?? 180;
+  const [convergenceChoice, setConvergenceDegrees] = useState<number>();
+  const convergenceDegrees = convergenceChoice ?? saved?.convergenceDegrees ?? 0;
+  const [saving, setSaving] = useState(false);
+  const layout: SavedHeadsetLayout | null = projection && packing ? {
+    projection, packing, swapEyes, lensDegrees: projection === 'fisheye' ? lensDegrees : undefined,
+    convergenceDegrees: packing === 'mono' ? 0 : convergenceDegrees,
+  } : null;
+  async function persist(value: SavedHeadsetLayout | null) {
+    setSaving(true);
+    try {
+      if (await save(value) && !value) {
+        setScreenChoice('auto'); setPackingChoice('auto'); setEyeChoice(undefined);
+        setLensDegrees(undefined); setConvergenceDegrees(undefined);
+      }
+    } finally { setSaving(false); }
+  }
   const [subtitles, setSubtitles] = useState(true);
   const [subtitleDistance, setSubtitleDistance] = useState(2);
   const [surroundings, setSurroundings] = useState(false);
@@ -56,11 +73,12 @@ export function HeadsetOptions({ title, stereoMode, projectionMode, hasSubtitles
         <output>{t('vr:shortMetres', { value: subtitleDistance.toFixed(1) })}</output></label>}
     </>}
     <SettingSwitch label={t('vr:showSurroundings')} checked={surroundings} onChange={setSurroundings} />
+    <button className="secondary" disabled={!layout || loading || saving}
+      onClick={() => { if (layout) void persist(layout); }}>{t('vr:saveLayout')}</button>
+    {saved && <button className="secondary" disabled={loading || saving} onClick={() => void persist(null)}>{t('vr:forgetLayout')}</button>}
     <p>{t('vr:backgroundControls')}</p>
-    <button className="secondary" disabled={!packing || !projection} onClick={() => enter({
-      projection, packing, swapEyes, widthMetres, distanceMetres, arcDegrees,
-      lensDegrees: projection === 'fisheye' ? lensDegrees : undefined,
-      convergenceDegrees: packing === 'mono' ? 0 : convergenceDegrees, surroundings,
+    <button className="secondary" disabled={!layout || loading || saving} onClick={() => layout && enter({
+      ...layout, widthMetres, distanceMetres, arcDegrees, surroundings,
       subtitleDistanceMetres: hasSubtitles && subtitles ? subtitleDistance : null,
     })}>{t('vr:enterView')}</button>
   </details>;

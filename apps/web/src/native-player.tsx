@@ -4,10 +4,11 @@ import { invoke } from '@tauri-apps/api/core';
 import { Icon, Transport, type TransportState } from './transport';
 import { StatisticsPanel, type PlaybackStatistics } from './playback-statistics';
 import { HeadsetOptions } from './headset-options';
+import type { SavedHeadsetLayout } from './headset-layout';
 
 interface Status extends TransportState {
   title: string | null; immersiveAvailable?: boolean; notice?: string; documentRevision?: number;
-  stereoMode?: string; projectionMode?: string; hasSubtitles?: boolean;
+  stereoMode?: string; projectionMode?: string; hasSubtitles?: boolean; savedLayout?: SavedHeadsetLayout; layoutPending?: boolean;
 }
 
 async function readStatistics(): Promise<PlaybackStatistics> {
@@ -44,8 +45,8 @@ export function NativePlayerApp() {
   }, [state.title, state.paused, state.ended]);
 
   async function command(name: string, args?: Record<string, unknown>) {
-    try { setError(''); await invoke(name, args); setState(await invoke<Status>('playback_status')); }
-    catch (reason) { setError(String(reason)); }
+    try { setError(''); await invoke(name, args); setState(await invoke<Status>('playback_status')); return true; }
+    catch (reason) { setError(String(reason)); return false; }
   }
   async function toggle() {
     if (state.ended) await command('seek', { seconds: 0 });
@@ -69,7 +70,9 @@ export function NativePlayerApp() {
     {state.title && <div className="native-statistics"><StatisticsPanel read={readStatistics} />
       {state.immersiveAvailable && <HeadsetOptions key={state.documentRevision ?? state.title}
         title={state.title} stereoMode={state.stereoMode} projectionMode={state.projectionMode} hasSubtitles={state.hasSubtitles}
-        enter={args => void command('enter_immersive', args)} />}
+        saved={state.savedLayout} loading={state.layoutPending}
+        save={layout => command('save_headset_layout', { documentRevision: state.documentRevision, layout })}
+        enter={args => void command('enter_immersive', { ...args, documentRevision: state.documentRevision })} />}
     </div>}
     {state.title && <Transport state={state} immersive={immersive} onToggle={() => void toggle()}
       onSeek={seconds => void command('seek', { seconds })} onFull={() => void full(!immersive)} onStop={() => void command('stop')} />}

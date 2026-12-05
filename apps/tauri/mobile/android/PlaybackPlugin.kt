@@ -3,6 +3,7 @@ package dev.mediamanager.playback
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.view.View
 import android.view.ViewGroup
@@ -19,6 +20,8 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import java.util.concurrent.Executors
+import org.json.JSONObject
 
 @TauriPlugin
 class PlaybackPlugin(private val host: Activity) : Plugin(host) {
@@ -34,6 +37,27 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private var stereoMode: String? = null
     private var projectionMode: String? = null
     private var subtitleTrack = 0
+    private val layoutIO = Executors.newSingleThreadExecutor()
+    private val layoutDatabase by lazy { host.getDatabasePath("mediamanager.sqlite3").absolutePath }
+    private var savedLayout: JSONObject? = null
+    private var layoutPending = false
+
+    private fun readLayout(uri: Uri) {
+        savedLayout = null
+        layoutPending = headTracking
+        if (!headTracking) return
+        val revision = documentRevision
+        layoutIO.execute {
+            val result = runCatching { HeadsetLayouts.read(layoutDatabase, uri.toString()).takeUnless { it == "null" }?.let(::JSONObject) }
+            host.runOnUiThread {
+                if (revision == documentRevision && video?.currentDocument() == uri) {
+                    layoutPending = false
+                    savedLayout = result.getOrNull()
+                    result.exceptionOrNull()?.let { headsetNotice = "Could not read the saved headset layout: " + it.message }
+                }
+            }
+        }
+    }
 
     override fun load(webView: WebView) {
         webView.setBackgroundColor(Color.TRANSPARENT)
@@ -59,6 +83,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                         projectionMode = null
                         subtitleTrack = 0
                         headsetNotice = null
+                        readLayout(uri)
                     }
                     request?.resolve()
                 } catch (error: Exception) {
@@ -74,7 +99,15 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                     sentToHeadset = null
                     try {
                         data?.data?.let { uri ->
+                            val changed = uri != surface.currentDocument()
                             surface.openDocument(uri)
+                            if (changed) {
+                                documentRevision++
+                                stereoMode = null
+                                projectionMode = null
+                                subtitleTrack = 0
+                                readLayout(uri)
+                            }
                             surface.seek(data.getDoubleExtra("position", 0.0))
                             surface.setPaused(data.getBooleanExtra("paused", true))
                         }
@@ -143,6 +176,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             put("immersiveAvailable", available)
             if (available) {
                 put("documentRevision", documentRevision)
+                put("layoutPending", layoutPending)
+                savedLayout?.let { layout -> put("savedLayout", layout) }
                 if (stereoMode == null && optDouble("duration", 0.0) > 0) {
                     val stats = org.json.JSONObject(it.statistics())
                     if (!stats.isNull("stereoMode")) stereoMode = stats.getString("stereoMode")
@@ -156,6 +191,28 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             headsetNotice?.let { message -> put("notice", message) }
         }
     }
+    @Command fun saveHeadsetLayout(invoke: Invoke) {
+        host.runOnUiThread {
+            val uri = video?.currentDocument()
+            val args = invoke.getArgs()
+            val revision = args.optLong("documentRevision", -1)
+            if (headset == null || uri == null || revision != documentRevision) {
+                invoke.reject("The selected headset movie has changed")
+                return@runOnUiThread
+            }
+            val layout = args.optJSONObject("layout")
+            layoutIO.execute {
+                val result = runCatching { HeadsetLayouts.write(layoutDatabase, uri.toString(), layout?.toString() ?: "null") }
+                host.runOnUiThread {
+                    result.fold(onSuccess = {
+                        if (revision == documentRevision && video?.currentDocument() == uri) savedLayout = layout
+                        invoke.resolve()
+                    }, onFailure = { invoke.reject("Could not save the headset layout: " + it.message) })
+                }
+            }
+        }
+    }
+
     @Command fun enterImmersive(invoke: Invoke) = withVideo(invoke) { surface ->
         val launcher = headset ?: throw IllegalStateException("Headset playback is unavailable")
         val uri = surface.currentDocument() ?: throw IllegalStateException("Choose a local document")
@@ -166,6 +223,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         }
         require(info.optString("transfer") !in setOf("pq", "hlg")) { "This video needs HDR rendering in the headset" }
         val args = invoke.getArgs()
+        require(args.optLong("documentRevision", documentRevision) == documentRevision) { "The selected headset movie has changed" }
         val projection = listOf("flat", "cylinder", "180", "360", "fisheye", "cubemap", "eac").indexOf(args.getString("projection"))
         val packing = listOf("mono", "full-sbs", "half-sbs", "full-tab", "half-tab").indexOf(args.getString("packing"))
         require(projection >= 0 && packing >= 0) { "Unknown immersive video layout" }
@@ -249,6 +307,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             headset = null
             documentPicker = null
             pendingChoice = null
+            layoutIO.shutdown()
             video?.let { it.close(); (it.parent as? ViewGroup)?.removeView(it) }
             video = null
         }

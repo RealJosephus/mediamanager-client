@@ -19,6 +19,7 @@
                   android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
         <activity android:name="dev.mediamanager.playback.SpatialSubtitleActivity" android:exported="true" />
         <activity android:name="dev.mediamanager.playback.ProjectionActivity" android:exported="true" />
+        <activity android:name="dev.mediamanager.playback.LayoutActivity" android:exported="true" />
         <activity android:name="dev.mediamanager.playback.QuestActivity" android:exported="false"
                   android:process=":immersive" android:screenOrientation="landscape" />
     </application>

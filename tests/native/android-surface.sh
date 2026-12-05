@@ -75,6 +75,15 @@ restore_device() {
 trap restore_device EXIT
 status=0
 adb logcat -c
+layout_activity=dev.mediamanager.surfacetest/dev.mediamanager.playback.LayoutActivity
+adb shell am start -W -n "$layout_activity"
+timeout 20 bash -c 'until adb logcat -d -s MMLayouts:I | grep -F "Wrote movie layouts in process"; do sleep 0.5; done'
+writer=$(adb logcat -d -s MMLayouts:I -v raw | sed -n 's/^Wrote movie layouts in process //p' | tr -d '\r' | tail -1)
+[[ $writer =~ ^[0-9]+$ ]]
+adb shell am force-stop dev.mediamanager.surfacetest
+adb shell am start -W -n "$layout_activity" --ei writer "$writer"
+timeout 20 bash -c 'until adb logcat -d -s MMLayouts:I | grep -F "Restored two separate documents"; do sleep 0.5; done' || status=1
+adb shell am force-stop dev.mediamanager.surfacetest
 adb shell am start -W -n dev.mediamanager.surfacetest/dev.mediamanager.playback.SpatialSubtitleActivity
 timeout 45 bash -c 'until adb logcat -d -s MMSpatialSubs:I | grep -F "Subtitle canvas cleared after release"; do sleep 1; done' || status=1
 adb logcat -d -s MMSpatialSubs:I

@@ -26,6 +26,8 @@ on:
       - 'apps/web/src/player.css'
       - 'apps/tauri/Cargo.*'
       - 'apps/tauri/playback/**'
+      - 'apps/tauri/storage/**'
+      - 'packages/sqlite-engine/schema/**'
       - 'tools/android-toolchain.sh'
       - 'tools/build-android-player.sh'
       - 'tools/fetch-codec-sources.sh'
@@ -106,6 +108,7 @@ jobs:
           test -s "$apk"
           for lib in openxr_loader mediamanager_quest; do unzip -Z1 "$apk" | grep -Fx "lib/$ABI/lib$lib.so"; done
           unzip -Z1 "$apk" | grep -Fx 'assets/licenses/openxr/LICENSE'
+          unzip -p "$apk" assets/licenses/sqlite/rusqlite-MIT.txt | cmp - apps/tauri/storage/licenses/rusqlite-MIT.txt
           for shader in panorama.vert fisheye.frag cubemap.frag; do unzip -Z1 "$apk" | grep -Fx "assets/quest/$shader"; done
           "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
           unzip -Z1 "$apk" | grep -Fx "assets/licenses/MediaManager"

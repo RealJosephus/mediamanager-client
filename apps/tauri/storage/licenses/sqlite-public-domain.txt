@@ -1,0 +1,4 @@
+SQLite 3.54.1
+
+The SQLite authors dedicated the SQLite library to the public domain.
+https://www.sqlite.org/copyright.html

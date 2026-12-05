@@ -1,5 +1,7 @@
 #![cfg(target_os = "android")]
 
+mod layouts;
+
 use jni::JNIEnv;
 use jni::objects::{GlobalRef, JClass, JObject, JString};
 use jni::sys::{JNI_TRUE, jboolean, jdouble, jint, jlong, jstring};

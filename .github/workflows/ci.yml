@@ -32,3 +32,4 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck
       - run: pnpm test
+      - run: cargo test --locked --manifest-path apps/tauri/Cargo.toml -p mediamanager-storage

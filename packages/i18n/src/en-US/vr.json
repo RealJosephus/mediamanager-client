@@ -26,6 +26,8 @@
   "showSubtitles": "Show subtitles",
   "subtitleDistance": "Subtitle distance",
   "showSurroundings": "Show surroundings",
+  "saveLayout": "Save layout for this movie",
+  "forgetLayout": "Forget saved layout",
   "backgroundControls": "Press X to switch the background or the right thumbstick to center the screen.",
   "enterView": "Enter headset view",
   "degrees": "{value} degrees",

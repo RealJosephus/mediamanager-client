@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { circularLensDegrees, detectHeadsetLayout } from '../../apps/web/src/headset-layout.ts';
+import type { SavedHeadsetLayout } from '../../apps/web/src/headset-layout.ts';
 
 test('uses the active video track for stereo axis and eye order and the matching file tag for packing', () => {
   assert.deepEqual(detectHeadsetLayout('Deep.VR180.HSBS.mp4', 'sbs2r'), { projection: '180', packing: 'half-sbs', swapEyes: true });
@@ -25,6 +26,14 @@ test('recognizes equi-angular packing tags while respecting the selected track',
   assert.equal(detectHeadsetLayout('Reactor.mp4').projection, 'flat');
   assert.equal(detectHeadsetLayout('Cliffs.EAC.mp4', 'mono', 'cubemap').projection, 'cubemap');
   assert.equal(detectHeadsetLayout('Cliffs.EAC.mp4', 'mono', 'mesh').projection, null);
+});
+
+test('fills missing projection and packing from this movie while retaining explicit track and filename hints', () => {
+  const saved: SavedHeadsetLayout = { projection: 'fisheye', packing: 'half-sbs', swapEyes: true, lensDegrees: 205, convergenceDegrees: 0.4 };
+  assert.deepEqual(detectHeadsetLayout('Movie.mp4', 'mono', null, saved), { projection: 'fisheye', packing: 'half-sbs', swapEyes: true });
+  assert.deepEqual(detectHeadsetLayout('Movie.EAC.FTAB.mp4', 'mono', null, saved), { projection: 'eac', packing: 'full-tab', swapEyes: false });
+  assert.deepEqual(detectHeadsetLayout('Movie.HSBS.mp4', 'sbs2l', 'rectilinear', saved), { projection: 'flat', packing: 'half-sbs', swapEyes: false });
+  assert.deepEqual(detectHeadsetLayout('Movie.HSBS.mp4', 'checkr', 'mesh', saved), { projection: null, packing: null, swapEyes: false });
 });
 
 test('uses bounded circular lens tags and preserves the container projection and stereo packing', () => {
