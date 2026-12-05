@@ -225,6 +225,20 @@ impl<S> NativePlayer<S> {
         self.command(&["set", "android-surface-size", &format!("{width}x{height}")])
     }
 
+    /// Map HDR into the SDR color space of the headset's Android composition surface.
+    #[cfg(target_os = "android")]
+    pub fn tone_map_headset(&self) -> Result<(), String> {
+        for (name, value) in [
+            ("target-prim", "bt.709"),
+            ("target-trc", "srgb"),
+            ("target-peak", "100"),
+            ("tone-mapping", "bt.2390"),
+        ] {
+            self.command(&["set", name, value])?;
+        }
+        Ok(())
+    }
+
     #[cfg(target_os = "android")]
     pub fn configure_spatial_subtitles(
         &self,

@@ -222,7 +222,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         require(info.optInt("width") > 0 && info.optInt("height") > 0 && info.optBoolean("seekable")) {
             "Choose a seekable video with known dimensions"
         }
-        require(info.optString("transfer") !in setOf("pq", "hlg")) { "This video needs HDR rendering in the headset" }
+        val toneMap = info.optString("transfer") in setOf("pq", "hlg")
         val args = invoke.getArgs()
         require(args.optLong("documentRevision", documentRevision) == documentRevision) { "The selected headset movie has changed" }
         val projection = listOf("flat", "cylinder", "180", "360", "fisheye", "cubemap", "eac").indexOf(args.getString("projection"))
@@ -258,6 +258,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             .putExtra("position", surface.currentTime()).putExtra("paused", paused)
             .putExtra("width", width).putExtra("height", info.getInt("height")).putExtra("hevcStereo", multiview)
+            .putExtra("toneMap", toneMap)
             .putExtra("projection", projection).putExtra("packing", packing).putExtra("swapEyes", args.getBoolean("swapEyes"))
             .putExtra("poseYaw", pose?.optDouble(0, 0.0)?.toFloat() ?: 0f)
             .putExtra("posePitch", pose?.optDouble(1, 0.0)?.toFloat() ?: 0f)

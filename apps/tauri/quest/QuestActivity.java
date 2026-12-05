@@ -85,12 +85,8 @@ public final class QuestActivity extends Activity {
             }
             player = PlaybackSurface.attach(panorama == null ? surface : panorama.input(), subtitles, false);
             if (subtitles != null) PlaybackSurface.spatialSubtitles(player, getIntent().getIntExtra("subtitleTrack", 0), subtitleWidth, subtitleHeight);
-            if (request.getBooleanExtra("hevcStereo", false)) {
-                PlaybackSurface.resize(player, request.getIntExtra("width", 0), request.getIntExtra("height", 0));
-                PlaybackSurface.hevcStereo(player);
-            } else {
-                PlaybackSurface.videoOutput(player, true);
-            }
+            configureVideo(player, request.getIntExtra("width", 0), request.getIntExtra("height", 0),
+                request.getBooleanExtra("hevcStereo", false), request.getBooleanExtra("toneMap", false));
             PlaybackSurface.load(player, "fd://" + fileDescriptor, position, paused);
             return true;
         } catch (RuntimeException error) {
@@ -98,6 +94,16 @@ public final class QuestActivity extends Activity {
             stopVideo();
             return false;
         }
+    }
+
+    static void configureVideo(long player, int width, int height, boolean stereo, boolean toneMap) {
+        if (!stereo && !toneMap) {
+            PlaybackSurface.videoOutput(player, true);
+            return;
+        }
+        PlaybackSurface.resize(player, width, height);
+        if (stereo) PlaybackSurface.hevcStereo(player);
+        if (toneMap) PlaybackSurface.headsetToneMap(player);
     }
 
     private boolean presentPanorama() {

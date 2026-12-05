@@ -44,6 +44,18 @@ public final class ProjectionActivity extends Activity {
         EGLSurface pbuffer = eglCreatePbufferSurface(display, configs[0], new int[]{EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE}, 0);
         try {
             if (!eglMakeCurrent(display, pbuffer, pbuffer, context)) throw new AssertionError("No test EGL context");
+            if (getIntent().getBooleanExtra("hdr", false)) {
+                for (boolean circular : new boolean[]{false, true}) {
+                    int[] pq = verifyHdr("pq", circular);
+                    int[] hlg = verifyHdr("hlg", circular);
+                    for (int i = 0; i < pq.length; i++) {
+                        if (Math.abs(pq[i] - hlg[i]) > 22) throw new AssertionError("The same HDR luminance mapped differently: " +
+                            Arrays.toString(pq) + ", " + Arrays.toString(hlg));
+                    }
+                }
+                Log.i("MMProjection", "HDR movies released");
+                return;
+            }
             verify("lens-sbs.mp4", 1, ProjectionMesh.FISHEYE, 180, 0);
             verify("lens-tab.mp4", 3, ProjectionMesh.FISHEYE, 220, 0);
             verify("cube-sphere.mp4", 0, ProjectionMesh.CUBEMAP, 0, 4);
@@ -132,8 +144,7 @@ public final class ProjectionActivity extends Activity {
                  HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN)) {
             long player = PlaybackSurface.attach(output.getSurface(), null, true);
             try {
-                PlaybackSurface.resize(player, 256, 72);
-                PlaybackSurface.hevcStereo(player);
+                QuestActivity.configureVideo(player, 256, 72, true, false);
                 PlaybackSurface.load(player, movie.getAbsolutePath(), 0.5, true);
                 for (double position : new double[]{0.5, 2.5, 0.75}) {
                     if (position != 0.5) PlaybackSurface.seekTo(player, position);
@@ -166,6 +177,60 @@ public final class ProjectionActivity extends Activity {
         }
         throw new AssertionError("HEVC views at " + time + ": " + Integer.toHexString(left) + ", " +
             Integer.toHexString(right) + ", " + PlaybackSurface.snapshot(player));
+    }
+
+    private int[] verifyHdr(String curve, boolean circular) throws Exception {
+        int size = 160;
+        File movie = movieFile("headset-" + curve + ".mp4");
+        int format = circular ? PixelFormat.RGBA_8888 : PixelFormat.RGBX_8888;
+        try (ImageReader output = ImageReader.newInstance(size, size, format, 3,
+                 HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN);
+             PanoramaRenderer renderer = circular ? new PanoramaRenderer(getAssets(), output.getSurface(), size, size,
+                 0, ProjectionMesh.FISHEYE, 180, 0) : null) {
+            long player = PlaybackSurface.attach(circular ? renderer.input() : output.getSurface(), null, true);
+            try {
+                QuestActivity.configureVideo(player, size, size, false, true);
+                PlaybackSurface.load(player, movie.getAbsolutePath(), 0.5, true);
+                int[] initial = awaitHdr(output, renderer, player, curve, false);
+                PlaybackSurface.seekTo(player, 2.5);
+                int[] reversed = awaitHdr(output, renderer, player, curve, true);
+                for (int i = 0; i < initial.length; i++) {
+                    if (Math.abs(initial[i] - reversed[i]) > 5) throw new AssertionError("HDR level changed after seek");
+                }
+                return initial;
+            } finally { PlaybackSurface.release(player); }
+        }
+    }
+
+    private static int[] awaitHdr(ImageReader output, PanoramaRenderer renderer, long player, String curve, boolean reversed) throws Exception {
+        long deadline = SystemClock.uptimeMillis() + 12000;
+        int[] levels = new int[4];
+        do {
+            if (renderer != null) renderer.present();
+            try (Image image = output.acquireLatestImage()) {
+                if (image != null) {
+                    boolean neutral = true;
+                    for (int i = 0; i < levels.length; i++) {
+                        int color = pixel(image.getPlanes()[0], 20 + 40 * (reversed ? 3 - i : i), 80);
+                        int gray = Color.green(color);
+                        neutral &= Math.max(Math.abs(Color.red(color) - gray), Math.abs(Color.blue(color) - gray)) <= 6;
+                        levels[i] = gray;
+                    }
+                    // A raw 1000-nit PQ signal only reaches code 192 on an 8-bit surface.
+                    if (neutral && levels[0] < 23 && levels[1] > 28 && levels[1] < 145 &&
+                            levels[2] > Math.max(140, levels[1] + 30) && levels[3] > Math.max(235, levels[2] + 10)) {
+                        JSONObject stats = new JSONObject(PlaybackSurface.info(player));
+                        if (!curve.equals(stats.optString("transfer")) || !"gpu-next".equals(stats.optString("output")))
+                            throw new AssertionError(stats);
+                        Log.i("MMProjection", curve + " circular=" + (renderer != null) + " reversed=" + reversed +
+                            " SDR levels=" + Arrays.toString(levels) + " " + stats);
+                        return levels;
+                    }
+                }
+            }
+            Thread.sleep(12);
+        } while (SystemClock.uptimeMillis() < deadline);
+        throw new AssertionError(curve + " reversed=" + reversed + " SDR levels=" + Arrays.toString(levels) + " " + PlaybackSurface.info(player));
     }
 
     private static boolean near(int color, int expected) {

@@ -26,6 +26,7 @@ ffmpeg -v error -f lavfi -i "$left" -f lavfi -i "$right" \
   -map '[tab]' -threads 1 -c:v libx264 -preset ultrafast -g 12 -bf 0 -y "$out/assets/lens-tab.mp4"
 sha256sum "$out"/assets/lens-*.mp4
 python3 tests/native/android-cube-fixtures.py "$out/assets"
+python3 tests/native/android-hdr-fixtures.py "$out/assets"
 cp .test-input/multiview/movie/spatial.mov "$out/assets/spatial.mov"
 bars='color=lime:s=1280x720:r=120:d=45,format=rgb24'
 bars+=',drawbox=0:0:256:ih:red:t=fill,drawbox=256:0:256:ih:0x2040a0:t=fill'
@@ -102,6 +103,11 @@ for gpu in false true; do
 done
 adb shell am start -W -n dev.mediamanager.surfacetest/dev.mediamanager.playback.ProjectionActivity
 timeout 100 bash -c 'until adb logcat -d -s MMProjection:I | grep -F "Stereo HEVC movie released"; do sleep 1; done' || status=1
+adb logcat -d -s MMProjection:V AndroidRuntime:E
+adb shell am force-stop dev.mediamanager.surfacetest
+adb logcat -c
+adb shell am start -W -n dev.mediamanager.surfacetest/dev.mediamanager.playback.ProjectionActivity --ez hdr true
+timeout 90 bash -c 'until adb logcat -d -s MMProjection:I | grep -F "HDR movies released"; do sleep 1; done' || status=1
 adb logcat -d -s MMProjection:V AndroidRuntime:E
 adb shell am force-stop dev.mediamanager.surfacetest
 /usr/bin/python3 "$root/tests/native/android-surface.py" "$out" || status=1

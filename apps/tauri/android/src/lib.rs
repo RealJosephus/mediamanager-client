@@ -164,6 +164,15 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_spatialSub
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_headsetToneMap(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+) {
+    checked(&mut env, with_player(id, |p| p.tone_map_headset()));
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_hevcStereo(
     mut env: JNIEnv,
     _: JClass,
