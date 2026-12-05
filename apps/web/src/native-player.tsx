@@ -38,10 +38,19 @@ export function NativePlayerApp() {
     const node = stage.current;
     let timer: number;
     const show = () => { clearTimeout(timer); setInactive(false); timer = window.setTimeout(() => setInactive(true), 3000); };
-    const events = ['pointermove', 'pointerdown', 'keydown', 'focusin'];
+    // On touch, keep the hit target stable until the browser has dispatched the tap's click.
+    const pointer = (event: PointerEvent) => { if (event.pointerType !== 'touch') show(); };
+    const events = ['click', 'keydown', 'focusin'];
+    node.addEventListener('pointermove', pointer);
+    node.addEventListener('pointerdown', pointer);
     events.forEach(event => node.addEventListener(event, show));
     show();
-    return () => { clearTimeout(timer); events.forEach(event => node.removeEventListener(event, show)); };
+    return () => {
+      clearTimeout(timer);
+      node.removeEventListener('pointermove', pointer);
+      node.removeEventListener('pointerdown', pointer);
+      events.forEach(event => node.removeEventListener(event, show));
+    };
   }, [state.title, state.paused, state.ended]);
 
   async function command(name: string, args?: Record<string, unknown>) {

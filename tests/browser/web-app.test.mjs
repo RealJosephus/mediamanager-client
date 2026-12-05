@@ -36,6 +36,7 @@ test('touching a hidden native transport reveals it before a second tap pauses t
   const box = await pause.boundingBox();
   await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
   await page.locator('.native-stage:not(.inactive)').waitFor();
+  assert.equal(await pause.count(), 1, 'The wake-up tap paused the movie');
   await pause.tap();
   await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
 });
