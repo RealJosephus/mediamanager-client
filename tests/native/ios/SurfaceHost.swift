@@ -48,7 +48,7 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
     }
 
     private func status(_ text: String) {
-        print("Video surface: " + text)
+        NSLog("Video surface: %@", text)
         web.callAsyncJavaScript("document.querySelector('p').textContent = text", arguments: ["text": text],
                                 in: nil, in: .page, completionHandler: nil)
     }
@@ -69,6 +69,7 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
             }
             catch { status(error.localizedDescription) }
         case "Metal":
+            NSLog("Attaching the Metal movie surface")
             surface.resumeMetal()
             view.layoutIfNeeded()
 #if MM_LIBMPV

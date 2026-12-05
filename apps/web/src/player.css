@@ -54,7 +54,7 @@ h1 { font-weight: 600; line-height: 1.08; letter-spacing: -.045em; overflow-wrap
 .start, .controls button { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; }
 .start { position: absolute; inset: 0; margin: auto; width: 64px; height: 64px; background: #242426; }
 .start svg { width: 26px; height: 26px; }
-.controls { position: absolute; z-index: 1; bottom: max(12px, env(safe-area-inset-bottom)); inset-inline: max(12px, env(safe-area-inset-left)); display: flex; align-items: center; gap: .5rem; border-radius: 16px; padding: 3px 6px; background: #0a0a0ad9; }
+.controls { position: absolute; z-index: 1; bottom: max(12px, env(safe-area-inset-bottom)); left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); display: flex; align-items: center; gap: .5rem; border-radius: 16px; padding: 3px 6px; background: #0a0a0ad9; }
 .controls button:hover { background: #333336; }
 .stage.inactive { cursor: none; }
 .stage.inactive .controls:not(:focus-within) { opacity: 0; pointer-events: none; }
@@ -75,8 +75,8 @@ aside button { display: flex; align-items: center; gap: 12px; min-height: 46px; 
 aside button[aria-current] { background: #1d1d1f; }
 .error { color: #fca5a5; margin-top: 10px; }
 :root:has(.native-stage) { background: transparent; }
-.native-stage { --safe-start: env(safe-area-inset-left, 0px); position: fixed; inset: 0; color: #e5e5ea; }
-.native-header { position: absolute; top: 12px; inset-inline: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.native-stage { --safe-start: env(safe-area-inset-left, 0px); position: fixed; inset: 0; color: #e5e5ea; --safe-top: env(safe-area-inset-top, 0px); --safe-left: env(safe-area-inset-left, 0px); --safe-right: env(safe-area-inset-right, 0px); }
+.native-header { position: absolute; top: calc(var(--safe-top) + 12px); left: calc(var(--safe-left) + 12px); right: calc(var(--safe-right) + 12px); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .native-header h1, .native-error { padding: .5rem .85rem; background: #0a0a0ad9; font-size: 15px; }
 .native-header button { margin-inline-start: auto; }
 .headset-options { padding-block: 0.5rem; }
@@ -97,8 +97,8 @@ aside button[aria-current] { background: #1d1d1f; }
 .setting-switch[aria-checked=true] .switch-track { background: white; }
 .setting-switch[aria-checked=true] .switch-track::before { inset-inline-start: 20px; background: #151515; }
 .native-stage:dir(rtl) { --safe-start: env(safe-area-inset-right, 0px); }
-.native-statistics { position: absolute; top: 4.2rem; inset-inline-start: 12px; max-width: calc(100% - 24px); background: #0a0a0ae8; padding-inline: 12px; }
+.native-statistics { position: absolute; top: calc(var(--safe-top) + 4.2rem); inset-inline-start: calc(var(--safe-start) + 12px); max-width: calc(100% - var(--safe-left) - var(--safe-right) - 24px); background: #0a0a0ae8; padding-inline: 12px; }
 .native-stage.inactive .native-statistics:not(:focus-within):not(:has(details[open])) { opacity: 0; pointer-events: none; }
 .native-stage.inactive:not(:focus-within) .native-header, .native-stage.inactive:not(:focus-within) .controls { opacity: 0; }
-.native-error { position: absolute; top: 4.5rem; inset-inline: 12px; color: #fca5a5; }
-@media (max-width: 760px) { .content { grid-template-columns: 1fr; } .controls { gap: 0; inset-inline: 4px; bottom: max(4px, env(safe-area-inset-bottom)); } .controls button { width: 40px; } }
+.native-error { position: absolute; top: calc(var(--safe-top) + 4.5rem); left: calc(var(--safe-left) + 12px); right: calc(var(--safe-right) + 12px); color: #fca5a5; }
+@media (max-width: 760px) { .content { grid-template-columns: 1fr; } .controls { gap: 0; left: max(4px, env(safe-area-inset-left)); right: max(4px, env(safe-area-inset-right)); bottom: max(4px, env(safe-area-inset-bottom)); } .controls button { width: 40px; } }

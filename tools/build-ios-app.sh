@@ -29,8 +29,12 @@ cp -R "$prefix/share/licenses/." "$licenses/"
 cp "$root/LICENSE" "$licenses/MediaManager"
 cp "$prefix/share/ios-sources.json" "$root/apps/web/dist/THIRD-PARTY-NOTICES.md" "$licenses/"
 export MM_PLAYER_LDFLAGS="$(pkg-config --static --libs mpv) -framework AVKit -framework UniformTypeIdentifiers"
-MM_IOS_PLAYER_LINK_ARGS=$(ruby -rshellwords -e 'puts Shellwords.split(ENV.fetch("MM_PLAYER_LDFLAGS"))')
-export MM_IOS_PLAYER_LINK_ARGS
+# Xcode starts Tauri's Cargo build in a separate environment. Persist the
+# resolved arguments per Rust target alongside the generated Xcode project.
+link_dir=gen/apple/playback-link
+mkdir -p "$link_dir"
+test -s "$prefix/lib/libmpv.a"
+ruby -rshellwords -e 'puts Shellwords.split(ENV.fetch("MM_PLAYER_LDFLAGS"))' > "$link_dir/$rust_target.args"
 ruby -ryaml -rshellwords - gen/apple/project.yml <<'RUBY'
 path = ARGV.fetch(0)
 project = YAML.load_file(path)
@@ -52,8 +56,16 @@ app=$(find gen/apple -type d -path '*.xcarchive/Products/Applications/*.app' -pr
 test -n "$app"
 app=$(cd "$app" && pwd)
 test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = dev.mediamanager.client
+for key in UIFileSharingEnabled LSSupportsOpeningDocumentsInPlace; do
+  test "$(plutil -extract "$key" raw -expect bool "$app/Info.plist")" = true
+done
 binary=$(plutil -extract CFBundleExecutable raw "$app/Info.plist")
 xcrun vtool -show-build "$app/$binary" | grep -E "platform[[:space:]]+$platform$"
+xcrun nm -uj "$app/$binary" > "$link_dir/$rust_target.imports"
+if grep -E '^_(mm_ios_player_|mpv_)' "$link_dir/$rust_target.imports"; then
+  echo "The application has unresolved playback imports" >&2
+  exit 1
+fi
 for name in MediaManager ios-sources.json THIRD-PARTY-NOTICES.md; do test -s "$app/PlaybackLicenses/$name"; done
 shasum -a 256 "$app/$binary"
 if [[ -n ${GITHUB_ENV:-} ]]; then echo "MM_IOS_APP=$app" >> "$GITHUB_ENV"; fi

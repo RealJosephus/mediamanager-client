@@ -22,6 +22,8 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 720 }, hasTouch: true });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 54, left: 8, right: 12, bottom: 30 } });
   await page.addInitScript(() => {
     window.nativeMovie = { title: 'Movie.mkv', documentRevision: 1, hasSubtitles: true };
     const saved = new Map();
@@ -38,6 +40,13 @@ test('operates the headset panel with keyboard and touch and sends the selected 
     } };
   });
   await page.goto(`http://127.0.0.1:${server.address().port}/?native`);
+  const openButton = page.getByRole('button', { name: 'Open file' });
+  const openBounds = await openButton.boundingBox();
+  assert.ok(openBounds.y >= 54 && openBounds.x + openBounds.width <= 390 - 12, JSON.stringify(openBounds));
+  assert.equal(await openButton.evaluate(button => {
+    const r = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  }), true);
   await page.getByText('Headset playback', { exact: true }).tap();
   const screen = page.getByRole('button', { name: /^Screen / });
   await screen.press('ArrowDown');

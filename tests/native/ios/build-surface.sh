@@ -34,12 +34,21 @@ xcrun simctl bootstatus "$simulator" -b
 open -a "$(xcode-select -p)/Applications/Simulator.app" --args -CurrentDeviceUDID "$simulator"
 xcodebuild build-for-testing -project tests/native/ios/VideoSurface.xcodeproj -scheme SurfaceTests \
   -destination "id=$simulator" -derivedDataPath "$work/xcode" ${settings[@]+"${settings[@]}"}
-xcrun simctl install "$simulator" "$work/xcode/Build/Products/Debug-iphonesimulator/SurfaceHost.app"
-xcrun simctl launch --stdout="$PWD/.test-output/ios-host.stdout" --stderr="$PWD/.test-output/ios-host.stderr" \
-  "$simulator" dev.mediamanager.tests.SurfaceHost
+host_app="$work/xcode/Build/Products/Debug-iphonesimulator/SurfaceHost.app"
+for key in UIFileSharingEnabled LSSupportsOpeningDocumentsInPlace; do
+  test "$(plutil -extract "$key" raw -expect bool "$host_app/Info.plist")" = true
+done
+xcrun simctl install "$simulator" "$host_app"
 container=$(xcrun simctl get_app_container "$simulator" dev.mediamanager.tests.SurfaceHost data)
+SIMCTL_CHILD_MEDIAMANAGER_MPV_LOG="$container/Library/Caches/movie.log" \
+  xcrun simctl launch --stdout="$PWD/.test-output/ios-host.stdout" --stderr="$PWD/.test-output/ios-host.stderr" \
+  "$simulator" dev.mediamanager.tests.SurfaceHost
 for ((attempt=0; attempt<60; attempt++)); do
-  if [[ -f "$container/Documents/surface-ready" ]]; then echo "WKWebView received the fixture controls on $runtime"; exit 0; fi
+  if [[ -f "$container/Documents/surface-ready" ]]; then
+    if [[ -f "$prefix/lib/libmediamanager_ios.a" ]]; then test -s "$container/Documents/MediaManager Colors.mkv"; fi
+    echo "WKWebView received the fixture controls on $runtime"
+    exit 0
+  fi
   sleep 1
 done
 echo "The native host did not finish loading its WKWebView controls" >&2

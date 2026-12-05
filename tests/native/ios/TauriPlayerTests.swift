@@ -9,9 +9,7 @@ final class TauriPlayerTests: XCTestCase {
         let open = app.buttons["Open file"]
         XCTAssertTrue(open.waitForExistence(timeout: 20), app.debugDescription)
         open.tap()
-        let file = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH[c] 'MediaManager Colors'")).firstMatch
-        XCTAssertTrue(file.waitForExistence(timeout: 15), app.debugDescription)
-        file.tap()
+        selectTestDocument(in: app, folderName: "MediaManager")
         let pause = app.buttons["Pause"]
         XCTAssertTrue(pause.waitForExistence(timeout: 15), app.debugDescription)
         pause.tap()

@@ -43,6 +43,11 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         }
         stop()
         surface.resumeMetal()
+        surface.isHidden = false
+        surface.superview?.layoutIfNeeded()
+        // MoltenVK can request its first drawable while mpv is still opening the file.
+        CATransaction.flush()
+        defer { if player == nil { surface.isHidden = true } }
 #if targetEnvironment(simulator)
         let allowSoftware = true
 #else
@@ -56,7 +61,6 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         }
         player = handle
         file = next
-        surface.isHidden = false
     }
 
     func seek(_ seconds: Double) throws {

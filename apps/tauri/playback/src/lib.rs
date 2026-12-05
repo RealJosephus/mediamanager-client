@@ -175,6 +175,13 @@ impl<S> NativePlayer<S> {
             }
             check(code).map_err(|error| format!("{}: {error}", name.to_string_lossy()))?;
         }
+        #[cfg(any(target_os = "ios", target_os = "tvos"))]
+        if let Ok(path) = std::env::var("MEDIAMANAGER_MPV_LOG") {
+            let path = CString::new(path).map_err(|e| e.to_string())?;
+            check(unsafe {
+                mpv::mpv_set_option_string(core.as_ptr(), c"log-file".as_ptr(), path.as_ptr())
+            })?;
+        }
         check(unsafe { mpv::mpv_initialize(core.as_ptr()) })?;
         Ok(player)
     }
