@@ -17,6 +17,7 @@ curl --fail --location --retry 3 "https://raw.githubusercontent.com/mpvkit/MPVKi
 echo "6f3625c0179f9b5665ab8b8b0d3c01a01e6ea0e67ad3e0e32b24a924c6804c07  $patch" | shasum -a 256 -c -
 git -C "$work/mpv" apply --ignore-space-change "$patch"
 git -C "$work/mpv" apply "$patches/mpv-moltenvk-resize.patch"
+git -C "$work/libplacebo" apply "$patches/libplacebo-moltenvk-image-copy.patch"
 
 cargo cinstall --release --locked --manifest-path "$work/libdovi/dolby_vision/Cargo.toml" \
   --features capi --prefix "$prefix" --libdir "$prefix/lib"
@@ -34,7 +35,7 @@ meson install -C "$work/build-placebo"
   make install
 )
 meson setup "$work/build-mpv" "$work/mpv" --prefix "$prefix" --libdir lib --buildtype release --wrap-mode nodownload \
-  -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dcocoa=enabled -Dswift-build=disabled -Dmoltenvk=enabled -Dvulkan=enabled -Drubberband=enabled
+  -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dcocoa=enabled -Dswift-build=enabled -Dmoltenvk=enabled -Dvulkan=enabled -Drubberband=enabled
 meson compile -C "$work/build-mpv" -j "$jobs"
 meson install -C "$work/build-mpv"
 pkg-config --modversion mpv libplacebo libavcodec libass dovi dav1d rubberband

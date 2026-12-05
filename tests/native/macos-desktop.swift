@@ -27,8 +27,9 @@ func current() -> Window? {
         guard window[kCGWindowLayer as String] as? Int == 0,
               let id = window[kCGWindowNumber as String] as? CGWindowID,
               let bounds = window[kCGWindowBounds as String] as? NSDictionary,
-              let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { continue }
-        return Window(id: id, frame: rect, title: window[kCGWindowName as String] as? String ?? "")
+              let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary),
+              let title = window[kCGWindowName as String] as? String, title.contains("MediaManager") else { continue }
+        return Window(id: id, frame: rect, title: title)
     }
     return nil
 }
@@ -40,7 +41,8 @@ func wait<T>(_ description: String, _ read: () throws -> T?) throws -> T {
             throw TestFailure("Desktop exited during \(description) with \(player.terminationReason), status \(player.terminationStatus)")
         }
         if let result = try read() { return result }
-        Thread.sleep(forTimeInterval: 0.15)
+        // NSRunningApplication refreshes foreground state between main run loop turns.
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
     } while Date() < deadline
     throw TestFailure("Timed out during " + description + ". Window: " + String(describing: current()))
 }
@@ -81,10 +83,18 @@ let opened: Window = try wait("React title") {
     guard let w = current(), w.title == movie.lastPathComponent + " | MediaManager" else { return nil }
     return w
 }
-guard let application = NSRunningApplication(processIdentifier: player.processIdentifier),
-      application.activate(options: []) else { throw TestFailure("The playback window could not be activated") }
-let _: Bool = try wait("frontmost playback window") { application.isActive ? true : nil }
 let green = try waitColor(opened.id)
+print("Opened the WKWebView window over a decoded frame \(green)")
+guard let application = NSRunningApplication(processIdentifier: player.processIdentifier) else {
+    throw TestFailure("The playback process could not be located")
+}
+_ = application.activate(options: [])
+if !application.isActive {
+    let titleBar = CGPoint(x: opened.frame.midX, y: opened.frame.minY + 12)
+    send(.leftMouseDown, titleBar)
+    send(.leftMouseUp, titleBar)
+}
+let _: Bool = try wait("frontmost playback window") { application.isActive ? true : nil }
 click(opened.frame, x: opened.frame.width * 0.045)
 let _: Window = try wait("pause") {
     guard let w = current(), w.title.contains("(Paused)") else { return nil }
@@ -109,11 +119,16 @@ let full: Window = try wait("fullscreen") {
     return w
 }
 _ = try waitColor(full.id, magenta: true)
-CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true)?.post(tap: .cghidEventTap)
-CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: false)?.post(tap: .cghidEventTap)
+var lastEscape = Date.distantPast
 let restored: Window = try wait("exit fullscreen") {
-    guard let w = current(), w.frame.size == resized.frame.size else { return nil }
-    return w
+    guard let w = current() else { return nil }
+    if w.frame.size == resized.frame.size { return w }
+    if w.frame.size == full.frame.size && Date().timeIntervalSince(lastEscape) > 1 {
+        CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true)?.post(tap: .cghidEventTap)
+        CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: false)?.post(tap: .cghidEventTap)
+        lastEscape = Date()
+    }
+    return nil
 }
 click(restored.frame, x: restored.frame.width - 40)
 let _: Window = try wait("stop") { guard let w = current(), w.title == "MediaManager" else { return nil }; return w }

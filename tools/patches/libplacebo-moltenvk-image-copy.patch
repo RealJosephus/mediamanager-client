@@ -1,0 +1,17 @@
+--- a/src/vulkan/gpu.c
++++ b/src/vulkan/gpu.c
+@@ -594,7 +594,13 @@
+     if (vk->CmdPushDescriptorSetKHR)
+         p->max_push_descriptors = pushd_props.maxPushDescriptors;
+ 
+-    if (copy_props.copyDstLayoutCount || copy_props.copySrcLayoutCount) {
++    // The paravirtual Metal driver faults in replaceRegion when MoltenVK
++    // binds a host-transfer image. Transfer buffers keep decoded planes on
++    // the regular GPU upload path without changing physical Metal devices.
++    bool stage_copies = strstr(props.properties.deviceName, "Apple Paravirtual") != NULL;
++    if (stage_copies)
++        PL_INFO(vk, "Using staging buffers for paravirtual Metal image transfers");
++    if (!stage_copies && (copy_props.copyDstLayoutCount || copy_props.copySrcLayoutCount)) {
+         PL_ARRAY_REALLOC(gpu, p->host_ul_layouts, copy_props.copyDstLayoutCount);
+         PL_ARRAY_REALLOC(gpu, p->host_dl_layouts, copy_props.copySrcLayoutCount);
+         p->host_ul_layouts.num = copy_props.copyDstLayoutCount;

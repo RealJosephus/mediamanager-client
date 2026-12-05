@@ -12,10 +12,12 @@ on:
       - 'apps/tauri/playback/**'
       - 'apps/web/**'
       - 'tests/native/metal-surface.m'
+      - 'tests/native/macos-plane-upload.c'
       - 'tests/native/macos-desktop.swift'
       - 'pnpm-lock.yaml'
       - 'tools/build-native-macos.sh'
       - 'tools/patches/mpv-moltenvk-resize.patch'
+      - 'tools/patches/libplacebo-moltenvk-image-copy.patch'
   workflow_dispatch:
     inputs:
       require_metal:
@@ -80,7 +82,7 @@ jobs:
         id: native-cache
         with:
           path: .test-input/native/install
-          key: macos-native-${{ runner.arch }}-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-macos.sh', 'tools/patches/mpv-moltenvk-resize.patch') }}
+          key: macos-native-${{ runner.arch }}-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-macos.sh', 'tools/patches/mpv-moltenvk-resize.patch', 'tools/patches/libplacebo-moltenvk-image-copy.patch') }}
       - name: Build patched GPL libmpv, FFmpeg and libplacebo with libdovi
         if: steps.native-cache.outputs.cache-hit != 'true'
         run: |
@@ -119,6 +121,11 @@ jobs:
           RUST_BACKTRACE: '1'
         run: |
           if [[ "$METAL" == true ]]; then
+            export PKG_CONFIG_PATH="$PWD/.test-input/native/install/lib/pkgconfig"
+            clang -std=c11 -Wall -Wextra -Werror tests/native/macos-plane-upload.c \
+              $(pkg-config --cflags --libs libplacebo) -Wl,-rpath,"$PWD/.test-input/native/install/lib" \
+              -o .test-output/macos-plane-upload
+            .test-output/macos-plane-upload
             .test-output/macos-desktop-test apps/tauri/target/debug/mediamanager-desktop '.test-input/native/Color change.mkv'
           else
             echo 'AppKit surface exercised and desktop linked. MTLCreateSystemDefaultDevice returned nil; native display pixels and EDR playback remain unverified.' | tee -a "$GITHUB_STEP_SUMMARY"
@@ -128,6 +135,17 @@ jobs:
         if: failure()
         run: |
           mkdir -p .test-output/macos-reports
+          if [[ -x apps/tauri/target/debug/mediamanager-desktop && -f '.test-input/native/Color change.mkv' ]]; then
+            python3 - <<'PY'
+          import subprocess
+          try:
+              subprocess.run(['lldb', '--batch', '--no-lldbinit', '-o', 'run', '-k', 'thread backtrace all',
+                              '--', 'apps/tauri/target/debug/mediamanager-desktop', '.test-input/native/Color change.mkv'],
+                             timeout=45, check=False)
+          except subprocess.TimeoutExpired:
+              print('The desktop did not crash on relaunch under LLDB.')
+          PY
+          fi
           for reports in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
             if [[ -d "$reports" ]]; then
               find "$reports" -type f -name 'mediamanager-desktop*.ips' -exec cp {} .test-output/macos-reports/ \;
