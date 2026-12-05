@@ -9,7 +9,7 @@ import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 
-test('renders optional ASS on native, hybrid and software video with signed delays and offline reuse', { timeout: 100000 }, async t => {
+test('renders sidecar and embedded styled captions on native, hybrid and software video', { timeout: 150000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'mediamanager-ass-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const server = await createPlayerServer();
@@ -20,6 +20,7 @@ test('renders optional ASS on native, hybrid and software video with signed dela
   const context = await browser.newContext(), page = await context.newPage();
   const errors = [], fetched = new Set();
   page.on('pageerror', e => errors.push(e.message));
+  page.on('console', message => { if (['error', 'warning'].includes(message.type())) t.diagnostic(message.text()); });
   page.on('response', r => fetched.add(new URL(r.url()).pathname));
   const script = [
     '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 320', 'PlayResY: 180', '[V4+ Styles]',
@@ -32,10 +33,12 @@ test('renders optional ASS on native, hybrid and software video with signed dela
     const folder = join(root, route);
     await mkdir(folder);
     const movie = join(folder, route === 'software' ? 'Film.mkv' : 'Film.mp4');
+    const attachment = route === 'software' ? ['-attach', process.env.TTC_FIXTURE ?? '.test-input/caption.ttc',
+      '-metadata:s:t:0', 'mimetype=font/collection'] : [];
     execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=black:s=320x180:r=12:d=20',
-      '-an', '-c:v', route === 'software' ? 'libvpx' : 'libx264', '-g', '12', '-threads', '1', '-fflags', '+bitexact', movie]);
+      '-an', '-c:v', route === 'software' ? 'libvpx' : 'libx264', '-g', '12', '-threads', '1', '-fflags', '+bitexact', ...attachment, movie]);
     if (route === 'hybrid') execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=d=20', '-c:a', 'flac', join(folder, 'Film.en.mka')]);
-    await writeFile(join(folder, 'Film.en.ass'), script);
+    await writeFile(join(folder, 'Film.en.ass'), route === 'software' ? script.replace('Liberation Sans', 'Caption Fixture').replace(',,Playback', ',,AAAAA') : script);
     await writeFile(join(folder, 'Film.fr.vtt'), 'WEBVTT\n\n00:00:00.000 --> 00:00:15.000\nOpening\n');
     t.diagnostic(route + ' ' + createHash('sha256').update(await readFile(movie)).digest('hex'));
   }
@@ -59,6 +62,12 @@ test('renders optional ASS on native, hybrid and software video with signed dela
       if (visible ? white > 80 : white === 0) return white;
       await new Promise(resolve => setTimeout(resolve, 75));
     } while (Date.now() < deadline);
+    t.diagnostic(JSON.stringify(await page.evaluate(() => ({
+      video: document.querySelector('video')?.currentTime,
+      canvases: [...document.querySelectorAll('canvas')].map(c => [c.className, c.getBoundingClientRect().toJSON()]),
+      alert: document.querySelector('[role=alert]')?.textContent,
+    }))));
+    t.diagnostic(JSON.stringify([...fetched]));
     assert.fail('Unexpected white pixel count ' + white + ' for subtitle visibility ' + visible);
   }
   for (const route of ['direct', 'offline', 'hybrid', 'software']) {
@@ -68,9 +77,25 @@ test('renders optional ASS on native, hybrid and software video with signed dela
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     const group = page.getByRole('group', { name: 'Subtitles' });
     await group.getByRole('button', { name: 'Off', exact: true }).click();
+    if (route === 'software') {
+      const deferred = await page.evaluate(() => {
+        const font = AVPlayer.Instances[0].getStreams().find(s => s.metadata.mime === 'font/collection');
+        return { bytes: font.codecparProxy.extradataSize, range: [font.metadata.attachmentOffset, font.metadata.attachmentLength],
+          loaded: [...document.fonts].filter(f => f.family.includes('Caption')).length };
+      });
+      assert.equal(deferred.bytes, 0); assert.equal(deferred.loaded, 0);
+      assert.ok(Number(deferred.range[0]) > 0);
+      assert.equal(Number(deferred.range[1]), (await readFile(process.env.TTC_FIXTURE ?? '.test-input/caption.ttc')).length);
+      t.diagnostic(JSON.stringify(deferred));
+    }
     await group.getByRole('button', { name: 'Film.en.ass' }).click();
     await page.waitForFunction(() => document.querySelector('canvas.JASSUB'));
     const white = await pixels(true);
+    if (route === 'software') {
+      const faces = await page.evaluate(() => [...document.fonts].map(f => [f.weight, f.style, f.status]));
+      assert.ok(faces.some(([w, s, status]) => w === '700' && s === 'italic' && status === 'loaded'));
+      assert.ok(faces.some(([w, s, status]) => w === '400' && s === 'normal' && status === 'loaded'));
+    }
     const delay = group.getByRole('spinbutton', { name: 'Subtitle delay (ms)' });
     await delay.fill('20000'); await pixels(false);
     await delay.fill('-20000'); await pixels(false);
@@ -78,11 +103,51 @@ test('renders optional ASS on native, hybrid and software video with signed dela
     assert.equal(await page.locator('canvas.ass-surface').count(), route === 'software' ? 1 : 0);
     await group.getByRole('button', { name: 'Film.fr.vtt' }).click();
     await page.locator('canvas.JASSUB').waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => [...document.fonts].filter(f => f.family.includes('Caption')).length), 0);
     await group.getByRole('button', { name: 'Film.en.ass' }).click(); await pixels(true);
     await page.getByRole('button', { name: 'Stop playback' }).click();
     await page.locator('canvas.JASSUB').waitFor({ state: 'detached' });
     if (route === 'offline') await context.setOffline(false);
     t.diagnostic(JSON.stringify({ route, white }));
+  }
+  const ass = join(root, 'embedded.ass'), ssa = join(root, 'embedded.ssa');
+  await writeFile(ass, script.replace('Liberation Sans', 'Caption Fixture').replace('15.00', '06.00').replace(',,Playback', ',,AAAAA'));
+  await writeFile(ssa, ['[Script Info]', 'ScriptType: v4.00', 'PlayResX: 320', 'PlayResY: 180', '[V4 Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, TertiaryColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, AlphaLevel, Encoding',
+    'Style: Text,Caption Fixture,30,16777215,16777215,0,0,-1,-1,1,0,0,10,0,0,0,0,1',
+    '[Events]', 'Format: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    'Dialogue: Marked=0,0:00:00.00,0:00:06.00,Text,,0,0,0,,AAAAA', ''].join('\n'));
+  for (const route of ['embedded-software', 'embedded-audio', 'companion-audio']) {
+    const folder = join(root, route); await mkdir(folder);
+    const software = route === 'embedded-software', movie = join(folder, 'Film.mkv');
+    const source = software ? join(root, 'software', 'Film.mkv') : join(root, 'direct', 'Film.mp4');
+    const audio = join(root, 'hybrid', 'Film.en.mka');
+    const inputs = route === 'embedded-audio' ? ['-i', audio] : [];
+    execFileSync('ffmpeg', ['-v', 'error', '-i', source, '-i', route === 'companion-audio' ? ssa : ass, ...inputs,
+      '-map', '0:v:0', '-map', '1:s:0', ...(inputs.length ? ['-map', '2:a:0'] : []), '-c', 'copy',
+      '-metadata:s:s:0', 'title=Opening titles', '-disposition:s:0', 'default', '-attach', process.env.TTC_FIXTURE ?? '.test-input/caption.ttc',
+      '-metadata:s:t:0', 'mimetype=font/collection', '-fflags', '+bitexact', movie]);
+    if (route === 'companion-audio') await copyFile(audio, join(folder, 'Film.en.mka'));
+    await page.getByLabel('Media folder').setInputFiles(folder);
+    await page.getByRole('button', { name: 'Start playback' }).click();
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    const group = page.getByRole('group', { name: 'Subtitles' });
+    const titles = group.getByRole('button', { name: 'Opening titles' });
+    assert.equal(await titles.getAttribute('aria-pressed'), 'true');
+    await page.locator('canvas.JASSUB').waitFor();
+    const white = await pixels(true);
+    assert.equal(await page.locator('.ASS-dialogue').count(), 0);
+    assert.equal(await page.evaluate(() => AVPlayer.Instances.length), software ? 1 : 2);
+    const seek = page.getByRole('slider', { name: 'Seek' }), bounds = await seek.boundingBox();
+    await seek.click({ position: { x: bounds.width * 0.6, y: bounds.height / 2 } });
+    await pixels(false);
+    await seek.press('Home'); await pixels(true);
+    await group.getByRole('button', { name: 'Off', exact: true }).click(); await pixels(false);
+    await titles.click(); await pixels(true);
+    await page.getByRole('button', { name: 'Stop playback' }).click();
+    await page.waitForFunction(() => !AVPlayer.Instances.length && !document.querySelector('canvas.JASSUB'));
+    assert.equal(await page.evaluate(() => [...document.fonts].filter(f => f.family.includes('Caption')).length), 0);
+    t.diagnostic(JSON.stringify({ route, white, fixtureSha256: createHash('sha256').update(await readFile(movie)).digest('hex') }));
   }
   assert.ok((await cached()).some(path => /jassub.*\.wasm$/.test(path)));
   assert.ok([...fetched].some(path => /\.woff2$/.test(path)));

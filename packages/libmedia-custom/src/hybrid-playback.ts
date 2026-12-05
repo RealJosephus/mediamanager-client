@@ -168,7 +168,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
     const native = videoPlayer = preparedVideo?.player ?? createPlayer({ container: videoHost, checkUseMSE: () => true });
     const software = createPlayer({ container: audioHost, checkUseMSE: () => false,
       enableAudioWorklet: true, enableAudioOutputClock: true, enableWebCodecs: false });
-    await both(preparedVideo ? Promise.resolve() : native.load(video),
+    await both(preparedVideo ? Promise.resolve() : native.load(video, { formatOptions: { deferFontAttachments: true } }),
       openCompanionAudio(audio, software).then(session => { audioSession = session; }));
     const session = audioSession!;
     const readAudio = () => {
@@ -197,6 +197,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
     }
     const playback = {
       tracks: session.tracks,
+      getVideoStreams: () => native.getStreams(),
       getSyncErrorMs: () => sync?.getSyncErrorMs(),
       play(id: number) {
         return enqueue(async () => {

@@ -6,12 +6,14 @@ import type { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-medi
 import type { AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
 import { openHybridPlayback } from '@mediamanager/libmedia-custom/hybrid-playback';
 import type { PlaybackStatistics } from './playback-statistics';
-import { withStyledCaptions } from './styled-captions';
+import { readSubtitleFonts, withStyledCaptions } from './styled-captions';
+import type { AssDialogueUpdate } from '@mediamanager/libmedia-custom/ass-overlay';
 
 type Probe = Awaited<ReturnType<typeof inspectLocalMedia>>;
 type HybridFactory = Parameters<typeof openHybridPlayback<File>>[0]['createPlayer'];
 interface EnginePlayer extends ReturnType<HybridFactory> {
-  load(file: File, options?: { externalSubtitles: { source: File; title: string; lang: string }[] }): Promise<void>;
+  load(file: File, options?: { externalSubtitles?: { source: File; title: string; lang: string }[];
+    formatOptions?: { deferFontAttachments: boolean } }): Promise<void>;
   play(options?: { audio: boolean; video: boolean; subtitle: boolean; audioStreamId?: number; preferMSE?: boolean }): Promise<void>;
   pause(): Promise<void>;
   seek(time: bigint): Promise<void>;
@@ -26,6 +28,8 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
   setSubtitleEnable(enabled: boolean): Promise<void>;
   setSubtitleDelay(milliseconds: number): void;
   getSubtitleDelay(): number;
+  readAssDialogues(generation: number, count: number): AssDialogueUpdate | null;
+  delegateAss(enabled: boolean): void;
 }
 interface EngineConstructor {
   new(options: { container: HTMLElement; wasmBaseUrl: string } & Partial<Omit<Parameters<HybridFactory>[0], 'container'>>): EnginePlayer;
@@ -50,7 +54,14 @@ function engine() {
 
 export interface FilePlayback {
   statistics(): PlaybackStatistics;
-  captions?: { tracks: { id: number; label: string }[]; selected(): number; select(id: number): Promise<void>; delay(milliseconds: number): void | Promise<void> };
+  loadSubtitleFonts?(signal: AbortSignal): Promise<Uint8Array[]>;
+  captions?: {
+    tracks: { id: number; label: string; styled?: boolean }[];
+    selected(): number;
+    select(id: number): Promise<void>;
+    delay(milliseconds: number): void | Promise<void>;
+    ass?: { read(generation: number, count: number): AssDialogueUpdate | null; delegate(enabled: boolean): void };
+  };
   systemFullscreen?(): Promise<boolean>;
   pictureInPicture?(): Promise<boolean>;
   audio?: {
@@ -109,7 +120,8 @@ function engineCaptions(player: EnginePlayer): FilePlayback['captions'] {
   if (!subtitles.length) return;
   let enabled = true;
   return {
-    tracks: subtitles.map(s => ({ id: s.id, label: String(s.metadata.title ?? s.metadata.language ?? (t('player:numberedTrack', { number: s.id + 1 }))) })),
+    tracks: subtitles.map(s => ({ id: s.id, styled: s.styledSubtitle, label: String(s.metadata.title ?? s.metadata.language ?? (t('player:numberedTrack', { number: s.id + 1 }))) })),
+    ass: { read: (generation, count) => player.readAssDialogues(generation, count), delegate: enabled => player.delegateAss(enabled) },
     selected: () => enabled ? player.getSelectedSubtitleStreamId() : -1,
     async delay(milliseconds) {
       if (!Number.isFinite(milliseconds)) throw new RangeError(t('player:invalidSubtitleDelay'));
@@ -119,6 +131,7 @@ function engineCaptions(player: EnginePlayer): FilePlayback['captions'] {
       if (enabled) await player.setSubtitleEnable(true);
     },
     async select(id) {
+      if (enabled && id !== -1 && player.getSelectedSubtitleStreamId() === id) return;
       if (id !== -1 && player.getSelectedSubtitleStreamId() !== id) await player.selectSubtitle(id);
       enabled = id !== -1;
       await player.setSubtitleEnable(enabled);
@@ -131,14 +144,29 @@ export async function playFile(surface: HTMLDivElement, stage: HTMLElement, file
   const styled = captions.filter(c => /\.(?:ass|ssa)$/i.test(c.input.name));
   const plain = captions.filter(c => !styled.includes(c));
   const session = await openFile(surface, stage, file, probe, signal, onError, companion, plain);
-  return withStyledCaptions(session, surface, styled, signal);
+  return withStyledCaptions(session, surface, styled, signal, onError);
 }
 
 async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File, probe: Probe, signal: AbortSignal,
   onError: (message: string) => void, companion: AssociatedAudioFile<File> | undefined, captions: readonly LocalCaption[]): Promise<FilePlayback> {
   const textTracks = captions.map(c => ({ url: c.input.slice(0, c.input.size, 'text/vtt'), label: c.label, language: c.language }));
+  async function loadPlayer(Engine: EngineConstructor, checkUseMSE?: () => boolean) {
+    const host = surface.ownerDocument.createElement('div');
+    host.className = 'engine-surface';
+    surface.append(host);
+    const player = new Engine({ container: host, wasmBaseUrl: engineBase.href.replace(/\/$/, ''), checkUseMSE });
+    try {
+      await player.load(file, { formatOptions: { deferFontAttachments: true },
+        externalSubtitles: captions.map(c => ({ source: c.input, title: c.label, lang: c.language })) });
+      signal.throwIfAborted();
+      return { host, player };
+    } catch (error) {
+      try { await player.destroy(); } finally { host.remove(); }
+      throw error;
+    }
+  }
   async function playHybrid(Engine: EngineConstructor, audio: AssociatedAudioFile<File>,
-    prepared?: { host: HTMLDivElement; player: EnginePlayer; audioIndex: number }): Promise<FilePlayback> {
+    prepared?: { host: HTMLDivElement; player: EnginePlayer; audioIndex?: number }): Promise<FilePlayback> {
     const choices = prepared && engineCaptions(prepared.player);
     const hybrid = await openHybridPlayback({ container: surface, presentationContainer: stage, video: file, audio,
       preparedVideo: prepared && { ...prepared, subtitles: Boolean(choices) },
@@ -150,14 +178,14 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
     try {
       signal.throwIfAborted();
       // Separate demuxers assign their own stream IDs to the same container track.
-      const initial = prepared ? hybrid.tracks.find(track => track.index === prepared.audioIndex) : hybrid.tracks[0];
+      const initial = prepared?.audioIndex !== undefined ? hybrid.tracks.find(track => track.index === prepared.audioIndex) : hybrid.tracks[0];
       if (!initial) throw Error(t('player:audioUnavailable'));
       let selected = initial.id;
       await hybrid.play(selected);
       signal.throwIfAborted();
       const video = surface.querySelector('video')!;
       if (!choices) releaseText = attachVideoTextTracks(video, textTracks);
-      return { destroy, statistics() {
+      return { destroy, loadSubtitleFonts: signal => readSubtitleFonts(file, hybrid.getVideoStreams(), signal), statistics() {
         const track = hybrid.tracks.find(track => track.id === selected);
         return { ...surfaceStatistics(video, t('player:companionAudio')), syncErrorMs: hybrid.getSyncErrorMs(),
           audioTrack: [track?.title ?? t('player:numberedTrack', { number: selected + 1 }), track?.language].filter(Boolean).join(' · ') };
@@ -170,7 +198,7 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
   if (companion) {
     const Engine = await engine();
     signal.throwIfAborted();
-    return playHybrid(Engine, companion);
+    return playHybrid(Engine, companion, probe ? undefined : await loadPlayer(Engine, () => true));
   }
   const url = URL.createObjectURL(file);
   try {
@@ -179,15 +207,9 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
       openEngine: async function openEngine(hybridFailure?: string): Promise<FilePlayback> {
         const Engine = await engine();
         signal.throwIfAborted();
-        const host = document.createElement('div');
-        host.className = 'engine-surface';
-        surface.append(host);
-        const player = new Engine({ container: host, wasmBaseUrl: engineBase.href.replace(/\/$/, ''),
-          checkUseMSE: hybridFailure === undefined ? undefined : () => false });
+        const { host, player } = await loadPlayer(Engine, hybridFailure === undefined ? undefined : () => false);
         let embeddedIndex: number | undefined;
         try {
-          await player.load(file, { externalSubtitles: captions.map(c => ({ source: c.input, title: c.label, lang: c.language })) });
-          signal.throwIfAborted();
           if (hybridFailure === undefined && typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function') {
             const id = player.getHybridAudioStreamId();
             if (id !== -1) embeddedIndex = player.getStreams().find(stream => stream.id === id)?.index;
@@ -222,7 +244,7 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
           presentation.activate();
           await player.play();
           signal.throwIfAborted();
-          return { destroy, statistics() {
+          return { destroy, loadSubtitleFonts: signal => readSubtitleFonts(file, player.getStreams(), signal), statistics() {
             const video = host.querySelector('video');
             if (player.isMSE() && video) return surfaceStatistics(video, t('player:mediaSource'));
             const stats = player.getStats();

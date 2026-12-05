@@ -1,5 +1,12 @@
 import { readSubtitleFontFaces } from './subtitle-fonts.ts';
 
+export interface AssDialogueUpdate {
+  generation: number;
+  count: number;
+  header?: string;
+  dialogues: string;
+}
+
 export type AssOverlayOptions = ({
   video: HTMLVideoElement; surface?: never;
 } | {
@@ -7,6 +14,7 @@ export type AssOverlayOptions = ({
   surface: { container: HTMLElement; frame(): { time: number; width: number; height: number } };
 }) & {
   subtitles: string;
+  readDialogues?: (generation: number, count: number) => AssDialogueUpdate | null;
   loadFontAttachments?: (signal: AbortSignal) => Promise<readonly Uint8Array[]>;
   signal?: AbortSignal;
 };
@@ -44,14 +52,30 @@ export async function createAssOverlay(options: AssOverlayOptions) {
     canvas.className = 'JASSUB ass-surface';
     surface.container.append(canvas);
   }
-  const params = { subContent: options.subtitles, fonts, queryFonts: false as const };
+  // Load the bundled face before the first draw. A paused video may never
+  // supply a second frame after libass discovers a missing fallback font.
+  const fallback = new URL('jassub/dist/default.woff2', import.meta.url).href;
+  const params = { subContent: options.subtitles, fonts: [...fonts, fallback],
+    defaultFont: 'liberation sans', queryFonts: false as const };
   let renderer: InstanceType<typeof JASSUB>;
   try { renderer = new JASSUB(video ? { ...params, video } : { ...params, canvas: canvas! }); }
   catch (error) { canvas?.remove(); throw error; }
   let animation = 0, lastTime = NaN, lastWidth = 0, lastHeight = 0;
+  let generation = -1, count = 0, writing = Promise.resolve();
   async function render(force = false) {
     const frame = video ? { time: video.currentTime, width: video.videoWidth, height: video.videoHeight } : surface!.frame();
     if (!frame.width || !frame.height || signal.aborted || closed) return;
+    const update = options.readDialogues?.(generation, count);
+    if (update) {
+      generation = update.generation; count = update.count;
+      writing = writing.then(() => update.header !== undefined
+        ? renderer.renderer.setTrack(update.header + '\n' + update.dialogues)
+        : renderer.renderer.processData(update.dialogues));
+      force = true;
+    }
+    if (video && !force) return;
+    await writing;
+    if (signal.aborted || closed) return;
     if (canvas && surface) {
       const scale = Math.min(surface.container.clientWidth / frame.width, surface.container.clientHeight / frame.height);
       const width = Math.round(frame.width * scale), height = Math.round(frame.height * scale);
@@ -66,8 +90,9 @@ export async function createAssOverlay(options: AssOverlayOptions) {
     }
   }
   function tick() {
-    void render().catch(() => {});
-    animation = requestAnimationFrame(tick);
+    void render().catch(() => {}).finally(() => {
+      if (!closed && !signal.aborted) animation = requestAnimationFrame(tick);
+    });
   }
   let closed: Promise<void> | undefined;
   function destroy() {
@@ -84,7 +109,7 @@ export async function createAssOverlay(options: AssOverlayOptions) {
     signal.throwIfAborted();
     await render(true);
     signal.throwIfAborted();
-    if (surface) animation = requestAnimationFrame(tick);
+    if (surface || options.readDialogues) animation = requestAnimationFrame(tick);
     return { destroy, rejectedFonts, async delay(milliseconds: number) {
       if (!Number.isFinite(milliseconds)) throw new RangeError('Subtitle delay must be finite');
       renderer.timeOffset = -milliseconds / 1000;

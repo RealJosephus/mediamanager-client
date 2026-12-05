@@ -102,7 +102,11 @@ jobs:
       - name: Build and play the installable app online and offline
         env:
           LIBMEDIA_DIST: .test-input/libmedia/dist
+          TTC_FIXTURE: .test-input/caption.ttc
         run: |
+          python -m venv .test-input/font-tools
+          .test-input/font-tools/bin/pip install fonttools==4.58.5
+          .test-input/font-tools/bin/python tests/browser/subtitle-font-fixture.py "$TTC_FIXTURE"
           pnpm --filter @mediamanager/web build
           cmp LICENSE apps/web/dist/LICENSE
           node --test tests/browser/web-app.test.mjs

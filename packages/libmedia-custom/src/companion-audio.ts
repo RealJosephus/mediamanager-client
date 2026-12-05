@@ -26,12 +26,13 @@ interface EngineStream {
   id: number;
   index: number;
   mediaType: string;
+  styledSubtitle?: boolean;
   metadata: Record<string, unknown>;
   codecparProxy: { codecId: number; sampleRate: number; chLayout: { nbChannels: number } };
 }
 
 export interface CompanionPlayer<T> {
-  load(input: T): Promise<unknown>;
+  load(input: T, options?: { formatOptions?: { deferFontAttachments: boolean } }): Promise<unknown>;
   getStreams(): readonly EngineStream[];
   getSelectedAudioStreamId(): number;
   play(options: { audio: true; video: false; subtitle: false; audioStreamId: number }): Promise<unknown>;
@@ -42,7 +43,7 @@ export interface CompanionPlayer<T> {
 /** Owns one audio-only player for the lifetime of an associated file, including track changes. */
 export async function openCompanionAudio<T>(file: AssociatedAudioFile<T>, player: CompanionPlayer<T>) {
   try {
-    await player.load(file.input);
+    await player.load(file.input, { formatOptions: { deferFontAttachments: true } });
     const tracks = player.getStreams().filter(stream => stream.mediaType === 'Audio').map(stream => ({
       id: stream.id,
       index: stream.index,
