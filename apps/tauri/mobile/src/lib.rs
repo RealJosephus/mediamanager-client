@@ -1,0 +1,70 @@
+#![cfg(target_os = "android")]
+
+use serde_json::{Value, json};
+use tauri::{Manager, Webview, Wry, plugin::PluginHandle};
+
+async fn call(webview: Webview, name: &str, args: Value) -> Result<Value, String> {
+    webview
+        .state::<PluginHandle<Wry>>()
+        .run_mobile_plugin_with_webview_async(&webview, name, args)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn choose_file(webview: Webview) -> Result<Value, String> {
+    call(webview, "chooseFile", json!({})).await
+}
+
+#[tauri::command]
+async fn playback_status(webview: Webview) -> Result<Value, String> {
+    call(webview, "status", json!({})).await
+}
+
+#[tauri::command]
+async fn playback_statistics(webview: Webview) -> Result<Value, String> {
+    call(webview, "statistics", json!({})).await
+}
+
+#[tauri::command]
+async fn set_paused(webview: Webview, paused: bool) -> Result<Value, String> {
+    call(webview, "setPaused", json!({ "paused": paused })).await
+}
+
+#[tauri::command]
+async fn seek(webview: Webview, seconds: f64) -> Result<Value, String> {
+    call(webview, "seek", json!({ "seconds": seconds })).await
+}
+
+#[tauri::command]
+async fn fullscreen(webview: Webview, enabled: bool) -> Result<Value, String> {
+    call(webview, "fullscreen", json!({ "enabled": enabled })).await
+}
+
+#[tauri::command]
+async fn stop(webview: Webview) -> Result<Value, String> {
+    call(webview, "stop", json!({})).await
+}
+
+#[tauri::mobile_entry_point]
+pub fn run() {
+    let playback = tauri::plugin::Builder::new("playback")
+        .setup(|app, api| {
+            app.manage(api.register_android_plugin("dev.mediamanager.playback", "PlaybackPlugin")?);
+            Ok(())
+        })
+        .build();
+    tauri::Builder::default()
+        .plugin(playback)
+        .invoke_handler(tauri::generate_handler![
+            choose_file,
+            playback_status,
+            playback_statistics,
+            set_paused,
+            seek,
+            fullscreen,
+            stop
+        ])
+        .run(tauri::generate_context!())
+        .expect("Cannot start the Android player");
+}

@@ -2,5 +2,6 @@ node_modules/
 /.test-input/
 /.test-output/
 /apps/tauri/target/
+/apps/tauri/mobile/gen/
 /tests/mobile/ios/*.xcodeproj/
 /apps/web/dist/

@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+prefix=$(cd "$1" && pwd)
+abi=$2
+mode=${3:-release}
+case "$abi" in
+  arm64-v8a) target=aarch64 ;;
+  armeabi-v7a) target=armv7 ;;
+  x86_64) target=x86_64 ;;
+  *) echo "Unsupported Android ABI: $abi" >&2; exit 2 ;;
+esac
+case "$mode" in
+  debug) flags=(--debug) ;;
+  release) flags=() ;;
+  *) echo "Choose debug or release" >&2; exit 2 ;;
+esac
+export NDK_HOME="${ANDROID_NDK_ROOT:?Set ANDROID_NDK_ROOT to the native player toolchain}"
+cd "$root"
+pnpm --filter @mediamanager/web build
+cd "$root/apps/tauri/mobile"
+cli=(pnpm dlx @tauri-apps/cli@2.13.0)
+if [ ! -f gen/android/settings.gradle.kts ]; then
+  "${cli[@]}" android init --ci --skip-targets-install
+fi
+main=gen/android/app/src/main
+java="$main/java/dev/mediamanager/playback"
+mkdir -p "$java" "$main/jniLibs/$abi" "$main/assets/licenses"
+cp android/PlaybackPlugin.kt ../android/java/dev/mediamanager/playback/PlaybackSurface.java "$java/"
+cp -L "$prefix"/lib/*.so "$main/jniLibs/$abi/"
+cp -R "$prefix/share/licenses/." "$main/assets/licenses/"
+cp "$root/LICENSE" "$main/assets/licenses/MediaManager"
+cp "$root/apps/web/dist/THIRD-PARTY-NOTICES.md" "$main/assets/licenses/"
+cp "$prefix/share/android-sources.json" "$main/assets/licenses/"
+"${cli[@]}" icon "$root/apps/web/public/app-icon-512.png" --output gen/icons
+cp -R gen/icons/android/. "$main/res/"
+"${cli[@]}" android build --ci --apk --target "$target" "${flags[@]}"

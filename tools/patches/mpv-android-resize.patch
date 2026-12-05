@@ -1,0 +1,32 @@
+--- a/video/out/opengl/context_android.c
++++ b/video/out/opengl/context_android.c
+@@ -32,12 +32,19 @@
+     EGLDisplay egl_display;
+     EGLContext egl_context;
+     EGLSurface egl_surface;
++    bool redraw_after_resize;
+ };
+ 
+ static void android_swap_buffers(struct ra_ctx *ctx)
+ {
+     struct priv *p = ctx->priv;
+     eglSwapBuffers(p->egl_display, p->egl_surface);
++    // A window resize can take effect only when EGL acquires its next back
++    // buffer. Present the paused frame again using the new drawable size.
++    if (p->redraw_after_resize) {
++        p->redraw_after_resize = false;
++        ctx->vo->want_redraw = true;
++    }
+ }
+ 
+ static void android_uninit(struct ra_ctx *ctx)
+@@ -111,6 +118,9 @@
+ 
+     // Update window geometry to prevent screen tearing
+     ANativeWindow *native_window = vo_android_native_window(ctx->vo);
++    struct priv *p = ctx->priv;
++    if (ctx->vo->dwidth != w || ctx->vo->dheight != h)
++        p->redraw_after_resize = true;
+     if (native_window) {
+         int32_t current_format = ANativeWindow_getFormat(native_window);
+         ANativeWindow_setBuffersGeometry(native_window, w, h, current_format);

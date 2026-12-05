@@ -1,0 +1,226 @@
+package dev.mediamanager.playback;
+
+import android.content.Context;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.CancellationSignal;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.ParcelFileDescriptor;
+import android.provider.OpenableColumns;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import java.io.File;
+import java.io.IOException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** Place this view below the transparent WebView. Surface destruction joins the native renderer. */
+public final class PlaybackSurface extends SurfaceView implements SurfaceHolder.Callback, AutoCloseable {
+    static { System.loadLibrary("mediamanager_android"); }
+    private final boolean allowSoftwareGpu;
+    private long player;
+    private String source;
+    private Uri document;
+    private ParcelFileDescriptor descriptor;
+    private CancellationSignal opening;
+    private final ExecutorService reader = Executors.newSingleThreadExecutor();
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private String documentError;
+    private String title;
+    private double resumeTime;
+    private boolean paused, closed, surfaceReady;
+
+    public PlaybackSurface(Context context, boolean allowSoftwareGpu) {
+        super(context);
+        this.allowSoftwareGpu = allowSoftwareGpu;
+        getHolder().addCallback(this);
+    }
+
+    private static void mainThread() {
+        if (Looper.myLooper() != Looper.getMainLooper()) throw new IllegalStateException("Use the Android UI thread");
+    }
+
+    private void requireOpen() {
+        mainThread();
+        if (closed) throw new IllegalStateException("The video surface is closed");
+    }
+
+    public void open(String path) {
+        requireOpen();
+        if (path == null || path.isEmpty()) throw new IllegalArgumentException("Select a media file");
+        setVisibility(VISIBLE);
+        cancelOpening();
+        if (descriptor != null) releasePlayer();
+        document = null;
+        documentError = null;
+        attachPlayer();
+        if (player != 0) load(player, path, 0, false);
+        source = path;
+        title = new File(path).getName();
+        resumeTime = 0;
+        paused = false;
+    }
+
+    /** Opens the URI granted by Android's document picker. A provider can supply a file or a pipe. */
+    public void openDocument(Uri uri) {
+        requireOpen();
+        if (uri == null || !"content".equals(uri.getScheme())) throw new IllegalArgumentException("Select an Android document");
+        setVisibility(VISIBLE);
+        cancelOpening();
+        releasePlayer();
+        document = uri;
+        title = "Local media";
+        source = null;
+        documentError = null;
+        resumeTime = 0;
+        paused = false;
+        if (surfaceReady) readDocument();
+    }
+
+    private void readDocument() {
+        final Uri uri = document;
+        documentError = null;
+        final CancellationSignal request = new CancellationSignal();
+        opening = request;
+        reader.execute(() -> {
+            try {
+                String name = displayName(uri, request);
+                ParcelFileDescriptor opened = getContext().getContentResolver().openFileDescriptor(uri, "r", request);
+                if (opened == null) throw new IOException("The document provider returned no file");
+                main.post(() -> {
+                    if (opening != request) { closeDescriptor(opened); return; }
+                    opening = null;
+                    descriptor = opened;
+                    title = name;
+                    try {
+                        attachPlayer();
+                        load(player, "fd://" + opened.getFd(), resumeTime, paused);
+                    } catch (RuntimeException error) {
+                        documentError = error.toString();
+                        releasePlayer();
+                    }
+                });
+            } catch (RuntimeException | IOException error) {
+                main.post(() -> {
+                    if (opening == request) { opening = null; documentError = error.toString(); }
+                });
+            }
+        });
+    }
+
+    private String displayName(Uri uri, CancellationSignal request) {
+        try (Cursor cursor = getContext().getContentResolver().query(uri,
+                new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null, request)) {
+            if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) {
+                String name = cursor.getString(0);
+                if (!name.isEmpty()) return name;
+            }
+        } catch (RuntimeException error) { request.throwIfCanceled(); }
+        return "Local media";
+    }
+
+    private void cancelOpening() {
+        if (opening != null) { opening.cancel(); opening = null; }
+    }
+
+    private void attachPlayer() {
+        if (!surfaceReady || player != 0) return;
+        player = attach(getHolder().getSurface(), allowSoftwareGpu);
+        int width = getHolder().getSurfaceFrame().width(), height = getHolder().getSurfaceFrame().height();
+        if (width > 0 && height > 0) resize(player, width, height);
+    }
+
+    private static void closeDescriptor(ParcelFileDescriptor file) {
+        try { file.close(); } catch (IOException error) { android.util.Log.w("MMPlayback", "Closing document", error); }
+    }
+
+    private void releasePlayer() {
+        // mpv borrows this fd. Join its demuxer before the OS can reuse the number.
+        if (player != 0) { release(player); player = 0; }
+        if (descriptor != null) { closeDescriptor(descriptor); descriptor = null; }
+    }
+
+    public void setPaused(boolean value) {
+        requireOpen();
+        if (player != 0) pause(player, value);
+        paused = value;
+    }
+
+    public void seek(double seconds) {
+        requireOpen();
+        if (Double.isNaN(seconds) || Double.isInfinite(seconds) || seconds < 0) throw new IllegalArgumentException("Invalid playback position");
+        if (player != 0) seekTo(player, seconds);
+        resumeTime = seconds;
+    }
+
+    public double currentTime() { requireOpen(); return player == 0 ? resumeTime : position(player); }
+    public JSONObject status() throws JSONException {
+        requireOpen();
+        if (documentError != null) throw new IllegalStateException(documentError);
+        JSONObject state = player != 0 ? new JSONObject(snapshot(player)) : new JSONObject()
+            .put("time", resumeTime).put("duration", 0).put("paused", paused || title == null).put("ended", false);
+        return state.put("title", title == null ? JSONObject.NULL : title);
+    }
+    public String statistics() {
+        requireOpen();
+        if (documentError != null) throw new IllegalStateException(documentError);
+        return player == 0 ? "{}" : info(player);
+    }
+
+    @Override public void surfaceCreated(SurfaceHolder holder) {
+        if (closed || surfaceReady) return;
+        surfaceReady = true;
+        if (document != null) readDocument();
+        else if (source != null) {
+            attachPlayer();
+            load(player, source, resumeTime, paused);
+        }
+    }
+
+    @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        if (player != 0 && width > 0 && height > 0) resize(player, width, height);
+    }
+
+    @Override public void surfaceDestroyed(SurfaceHolder holder) {
+        surfaceReady = false;
+        cancelOpening();
+        try { if (player != 0) resumeTime = position(player); }
+        finally { releasePlayer(); }
+    }
+
+    public void stop() {
+        requireOpen();
+        cancelOpening();
+        releasePlayer();
+        title = null;
+        documentError = null;
+        document = null;
+        source = null;
+        resumeTime = 0;
+        paused = true;
+        setVisibility(INVISIBLE);
+    }
+
+    @Override public void close() {
+        mainThread();
+        if (closed) return;
+        stop();
+        closed = true;
+        getHolder().removeCallback(this);
+        reader.shutdown();
+    }
+
+    private static native long attach(Surface surface, boolean software);
+    private static native void load(long player, String source, double position, boolean paused);
+    private static native void pause(long player, boolean paused);
+    private static native void seekTo(long player, double seconds);
+    private static native double position(long player);
+    private static native String snapshot(long player);
+    private static native void resize(long player, int width, int height);
+    private static native String info(long player);
+    private static native void release(long player);
+}

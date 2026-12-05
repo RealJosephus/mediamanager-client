@@ -1,0 +1,51 @@
+--- a/libavcodec/mediacodecdec_common.c
++++ b/libavcodec/mediacodecdec_common.c
+@@ -995,6 +995,8 @@
+     int status;
+     int64_t output_dequeue_timeout_us = OUTPUT_DEQUEUE_TIMEOUT_US;
+ 
++    const int64_t drain_deadline = s->draining ? av_gettime_relative() + 5 * OUTPUT_DEQUEUE_BLOCK_TIMEOUT_US : 0;
++
+     if (s->draining && s->eos) {
+         return AVERROR_EOF;
+     }
+@@ -1010,6 +1012,7 @@
+         output_dequeue_timeout_us = 0;
+     }
+ 
++dequeue:
+     index = ff_AMediaCodec_dequeueOutputBuffer(codec, &info, output_dequeue_timeout_us);
+     if (index >= 0) {
+         av_log(avctx, AV_LOG_TRACE, "Got output buffer %zd"
+@@ -1079,19 +1082,22 @@
+     } else if (ff_AMediaCodec_infoOutputBuffersChanged(codec, index)) {
+         ff_AMediaCodec_cleanOutputBuffers(codec);
+     } else if (ff_AMediaCodec_infoTryAgainLater(codec, index)) {
+-        if (s->draining) {
+-            av_log(avctx, AV_LOG_ERROR, "Failed to dequeue output buffer within %" PRIi64 "ms "
+-                                        "while draining remaining frames, output will probably lack frames\n",
+-                                        output_dequeue_timeout_us / 1000);
+-        } else {
+-            av_log(avctx, AV_LOG_TRACE, "No output buffer available, try again later\n");
+-        }
++        av_log(avctx, AV_LOG_TRACE, "No output buffer available, try again later\n");
+     } else {
+         av_log(avctx, AV_LOG_ERROR, "Failed to dequeue output buffer (status=%zd)\n", index);
+         return AVERROR_EXTERNAL;
+     }
+ 
+-    if (s->draining && s->eos)
+-        return AVERROR_EOF;
++    if (s->draining) {
++        if (s->eos)
++            return AVERROR_EOF;
++        /* Format changes and empty buffers can arrive between queuing EOS and
++         * receiving the last picture. Once draining, the caller cannot send
++         * another packet in response to EAGAIN. */
++        if (av_gettime_relative() < drain_deadline)
++            goto dequeue;
++        av_log(avctx, AV_LOG_ERROR, "MediaCodec timed out waiting for end of stream\n");
++        return AVERROR(ETIMEDOUT);
++    }
+     return AVERROR(EAGAIN);
+ }

@@ -55,6 +55,25 @@ impl<S: HasWindowHandle> NativePlayer<S> {
 }
 
 impl<S> NativePlayer<S> {
+    /// Attaches Android/EGL to a Java Surface held by the caller.
+    ///
+    /// # Safety
+    /// The reference must be a live JNI global reference owned by `surface`. The process
+    /// must have registered its Java VM with FFmpeg before calling this method.
+    #[cfg(target_os = "android")]
+    pub unsafe fn attach_android(
+        surface: S,
+        reference: NonNull<std::ffi::c_void>,
+        allow_software_gpu: bool,
+    ) -> Result<Self, String> {
+        Self::create(
+            surface,
+            (reference.as_ptr() as usize).to_string(),
+            "android",
+            allow_software_gpu,
+        )
+    }
+
     /// Creates a gpu-next renderer for a caller-owned CAMetalLayer.
     ///
     /// # Safety
@@ -153,6 +172,29 @@ impl<S> NativePlayer<S> {
 
     pub fn open(&self, source: &str) -> Result<(), String> {
         self.command(&["loadfile", source, "replace"])
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn open_at(&self, source: &str, seconds: f64, paused: bool) -> Result<(), String> {
+        if !seconds.is_finite() || seconds < 0.0 {
+            return Err("Invalid playback position".into());
+        }
+        self.set_paused(paused)?;
+        self.command(&[
+            "loadfile",
+            source,
+            "replace",
+            "-1",
+            &format!("start={seconds:.6}"),
+        ])
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn resize_android(&self, width: i32, height: i32) -> Result<(), String> {
+        if width <= 0 || height <= 0 {
+            return Err("Invalid surface size".into());
+        }
+        self.command(&["set", "android-surface-size", &format!("{width}x{height}")])
     }
 
     pub fn set_paused(&self, paused: bool) -> Result<(), String> {

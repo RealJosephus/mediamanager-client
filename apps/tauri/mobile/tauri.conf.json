@@ -1,0 +1,11 @@
+{
+  "productName": "MediaManager",
+  "version": "0.1.0-dev.0",
+  "identifier": "dev.mediamanager.client",
+  "build": { "frontendDist": "../../web/dist" },
+  "app": {
+    "windows": [{ "label": "player", "title": "MediaManager", "url": "index.html?native", "transparent": true }],
+    "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'" }
+  },
+  "bundle": { "icon": ["../../web/public/app-icon-192.png"], "android": { "minSdkVersion": 24 } }
+}

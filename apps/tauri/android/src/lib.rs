@@ -1,0 +1,182 @@
+#![cfg(target_os = "android")]
+
+use jni::JNIEnv;
+use jni::objects::{GlobalRef, JClass, JObject, JString};
+use jni::sys::{JNI_TRUE, jboolean, jdouble, jint, jlong, jstring};
+use mediamanager_native_playback::NativePlayer;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::ptr::{self, NonNull};
+use std::sync::atomic::{AtomicI64, Ordering};
+
+#[link(name = "avcodec")]
+unsafe extern "C" {
+    fn av_jni_set_java_vm(vm: *mut c_void, log_context: *mut c_void) -> jint;
+}
+
+type Player = NativePlayer<GlobalRef>;
+thread_local! { static PLAYERS: RefCell<HashMap<jlong, Player>> = RefCell::new(HashMap::new()); }
+static NEXT_ID: AtomicI64 = AtomicI64::new(1);
+
+fn with_player<T>(
+    id: jlong,
+    op: impl FnOnce(&mut Player) -> Result<T, String>,
+) -> Result<T, String> {
+    PLAYERS
+        .with_borrow_mut(|players| op(players.get_mut(&id).ok_or("The video surface is closed")?))
+}
+
+fn checked<T: Default>(env: &mut JNIEnv, result: Result<T, String>) -> T {
+    match result {
+        Ok(value) => value,
+        Err(message) => {
+            let _ = env.throw_new("java/lang/IllegalStateException", message);
+            T::default()
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_attach(
+    mut env: JNIEnv,
+    _: JClass,
+    surface: JObject,
+    software: jboolean,
+) -> jlong {
+    let result = (|| {
+        let vm = env.get_java_vm().map_err(|e| e.to_string())?;
+        if unsafe { av_jni_set_java_vm(vm.get_java_vm_pointer().cast(), ptr::null_mut()) } < 0 {
+            return Err("Cannot register the Java VM with FFmpeg".into());
+        }
+        let owner = env.new_global_ref(surface).map_err(|e| e.to_string())?;
+        let reference =
+            NonNull::new(owner.as_obj().as_raw().cast()).ok_or("Missing video Surface")?;
+        // The global reference belongs to NativePlayer until all rendering and decoding threads have joined.
+        let player = unsafe { Player::attach_android(owner, reference, software == JNI_TRUE)? };
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        PLAYERS.with_borrow_mut(|players| players.insert(id, player));
+        Ok(id)
+    })();
+    checked(&mut env, result)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_load(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    path: JString,
+    position: jdouble,
+    paused: jboolean,
+) {
+    let result = env
+        .get_string(&path)
+        .map(String::from)
+        .map_err(|e| e.to_string())
+        .and_then(|path| with_player(id, |p| p.open_at(&path, position, paused == JNI_TRUE)));
+    checked(&mut env, result);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_pause(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    paused: jboolean,
+) {
+    checked(
+        &mut env,
+        with_player(id, |p| p.set_paused(paused == JNI_TRUE)),
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_seekTo(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    seconds: jdouble,
+) {
+    checked(&mut env, with_player(id, |p| p.seek(seconds)));
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_position(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+) -> jdouble {
+    checked(
+        &mut env,
+        with_player(id, |p| Ok(p.status().position.unwrap_or(0.0))),
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_resize(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    width: jint,
+    height: jint,
+) {
+    checked(
+        &mut env,
+        with_player(id, |p| p.resize_android(width, height)),
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_info(
+    env: JNIEnv,
+    _: JClass,
+    id: jlong,
+) -> jstring {
+    playback_json(env, id, |p| serde_json::to_string(&p.statistics()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_snapshot(
+    env: JNIEnv,
+    _: JClass,
+    id: jlong,
+) -> jstring {
+    playback_json(env, id, |p| {
+        let state = p.status();
+        serde_json::to_string(&serde_json::json!({
+            "time": state.position.unwrap_or_default(),
+            "duration": state.duration.unwrap_or_default(),
+            "paused": state.paused,
+            "ended": state.ended,
+        }))
+    })
+}
+
+fn playback_json(
+    mut env: JNIEnv,
+    id: jlong,
+    snapshot: impl FnOnce(&Player) -> serde_json::Result<String>,
+) -> jstring {
+    let result = with_player(id, |p| {
+        if let Some(error) = p.take_error() {
+            return Err(error);
+        }
+        snapshot(p).map_err(|e| e.to_string())
+    })
+    .and_then(|json| {
+        env.new_string(json)
+            .map(|s| s.into_raw())
+            .map_err(|e| e.to_string())
+    });
+    checked(&mut env, result)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_release(
+    _: JNIEnv,
+    _: JClass,
+    id: jlong,
+) {
+    PLAYERS.with_borrow_mut(|players| players.remove(&id));
+}

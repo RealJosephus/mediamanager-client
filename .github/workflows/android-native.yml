@@ -7,8 +7,29 @@ on:
       - 'packages/i18n/**'
       - '.github/workflows/android-native.yml'
       - 'apps/tauri/native-sources.json'
+      - 'apps/tauri/android-sources.json'
+      - 'apps/tauri/android/**'
+      - 'apps/tauri/mobile/Cargo.toml'
+      - 'apps/tauri/mobile/build.rs'
+      - 'apps/tauri/mobile/src/**'
+      - 'apps/tauri/mobile/android/**'
+      - 'apps/tauri/mobile/tauri*.json'
+      - 'apps/web/src/native-player.tsx'
+      - 'apps/web/src/transport.tsx'
+      - 'apps/web/src/playback-statistics.tsx'
+      - 'apps/web/src/player.css'
+      - 'apps/tauri/Cargo.*'
+      - 'apps/tauri/playback/**'
+      - 'tools/android-toolchain.sh'
+      - 'tools/build-android-player.sh'
+      - 'tools/build-android-bridge.sh'
+      - 'tools/build-android-app.sh'
+      - 'tools/android-playback-strings.mjs'
       - 'tools/build-android-ffmpeg.sh'
+      - 'tools/patches/ffmpeg-android-drain.patch'
+      - 'tools/patches/mpv-android-resize.patch'
       - 'tests/native/android-*'
+      - 'tests/native/android-app/**'
   workflow_dispatch:
 
 permissions:
@@ -40,24 +61,76 @@ jobs:
       - name: Install Android build tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y nasm ffmpeg
+          sudo apt-get install -y nasm ffmpeg python3-pil libclang-dev
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION"
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         id: cache
         with:
           path: .test-input/android/install/${{ matrix.abi }}
-          key: android-codec-${{ matrix.abi }}-${{ env.NDK_VERSION }}-${{ steps.source.outputs.revision }}-${{ hashFiles('tools/build-android-ffmpeg.sh') }}
-      - name: Build GPL FFmpeg with Android MediaCodec
+          key: android-player-${{ matrix.abi }}-${{ env.NDK_VERSION }}-${{ hashFiles('apps/tauri/*sources.json', 'tools/android-toolchain.sh', 'tools/build-android-ffmpeg.sh', 'tools/build-android-player.sh', 'tools/patches/ffmpeg-android-drain.patch', 'tools/patches/mpv-android-resize.patch') }}
+      - name: Build the Android libmpv, FFmpeg and GPU rendering libraries
         if: steps.cache.outputs.cache-hit != 'true'
-        run: bash tools/build-android-ffmpeg.sh .test-input/android "$ABI"
-      - name: Check every Android ELF segment and record the libraries
-        run: python3 tests/native/android-elf.py .test-input/android "$ABI" "$ANDROID_NDK_ROOT" ".test-output/android-$ABI.json"
+        run: |
+          python3 -m venv "$RUNNER_TEMP/player-build"
+          source "$RUNNER_TEMP/player-build/bin/activate"
+          pip install 'meson==1.10.1' 'Jinja2==3.1.6'
+          archive="$RUNNER_TEMP/cargo-c.tar.gz"
+          curl -fsSL --retry 3 https://github.com/lu-zero/cargo-c/releases/download/v0.10.28/cargo-c-x86_64-unknown-linux-musl.tar.gz -o "$archive"
+          echo "debde8114216946e3f48cd8ec0c92e79734ec728baacd73e99d2889b56f18b3b  $archive" | sha256sum -c -
+          tar -xf "$archive" -C "$RUNNER_TEMP/player-build/bin"
+          export PATH="$(dirname "$(find "$RUNNER_TEMP/player-build/bin" -name cargo-cinstall -type f -print -quit)"):$PATH"
+          bash tools/build-android-player.sh .test-input/android "$ABI"
       - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         if: steps.cache.outputs.cache-hit != 'true'
         with:
           path: .test-input/android/install/${{ matrix.abi }}
           key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: Link the Rust JNI surface bridge
+        run: bash tools/build-android-bridge.sh .test-input/android "$ABI"
+      - name: Check every Android ELF segment and record the libraries
+        run: python3 tests/native/android-elf.py .test-input/android "$ABI" "$ANDROID_NDK_ROOT" ".test-output/android-$ABI.json"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: matrix.abi == 'x86_64'
+        with:
+          node-version: 24.16.0
+          package-manager-cache: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        if: matrix.abi == 'x86_64'
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        id: gradle
+        if: matrix.abi == 'x86_64'
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: android-gradle-${{ runner.arch }}-${{ hashFiles('apps/tauri/mobile/Cargo.toml', 'tools/build-android-app.sh') }}
+      - name: Build and verify the Tauri Android APK
+        if: matrix.abi == 'x86_64'
+        run: |
+          set -o pipefail
+          pnpm install --frozen-lockfile
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+          for attempt in 1 2 3; do
+            if bash tools/build-android-app.sh ".test-input/android/install/$ABI" "$ABI" debug 2>&1 | tee "$RUNNER_TEMP/android-gradle.log"; then break; fi
+            if [ "$attempt" = 3 ] || ! grep -Eq 'Received status code (429|502|503|504)' "$RUNNER_TEMP/android-gradle.log"; then exit 1; fi
+            sleep "$((45 * attempt))"
+          done
+          apk=$(find apps/tauri/mobile/gen/android/app/build/outputs/apk -name '*-debug.apk' -print -quit)
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
+          unzip -Z1 "$apk" | grep -Fx "assets/licenses/MediaManager"
+          unzip -Z1 "$apk" | grep -Fx "lib/$ABI/libmediamanager_mobile.so"
+          sha256sum "$apk"
+          echo "MM_ANDROID_APK=$apk" >> "$GITHUB_ENV"
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: matrix.abi == 'x86_64' && steps.gradle.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: ${{ steps.gradle.outputs.cache-primary-key }}
       - name: Decode H.264 through the platform and compare lossless audio on Android with 16 KB pages
         if: matrix.abi == 'x86_64'
         run: |
@@ -66,16 +139,34 @@ jobs:
           export ANDROID_USER_HOME="$HOME/.android" ANDROID_AVD_HOME="$RUNNER_TEMP/codec-avds"
           mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
           system_image='system-images;android-35;google_apis_ps16k;x86_64'
-          sdkmanager 'emulator' 'platform-tools' "$system_image"
+          sdkmanager 'emulator' 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0' "$system_image"
           avdmanager create avd --name codecs --package "$system_image" --device pixel_6 --path "$ANDROID_AVD_HOME/codecs.avd" <<<no
           if [ ! -f "$ANDROID_USER_HOME/adbkey" ]; then adb keygen "$ANDROID_USER_HOME/adbkey"; fi
           adb start-server
-          emulator @codecs -no-window -no-snapshot -no-boot-anim -no-audio -gpu software -cores 2 -memory 3072 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator @codecs -no-window -no-snapshot -no-boot-anim -no-audio -gpu software -cores 2 \
+            -skin 720x1280 -dpi-device 320 -memory 6144 > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
           timeout 160 adb wait-for-device || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
           timeout 280 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
-          bash tests/native/android-decode.sh ".test-input/android/install/$ABI" .test-output
+          adb shell wm size
+          adb shell head -n 8 /proc/meminfo
+          status=0
+          bash tests/native/android-decode.sh ".test-input/android/install/$ABI" .test-output || status=1
+          bash tests/native/android-surface.sh ".test-input/android/install/$ABI" .test-output || status=1
+          /usr/bin/python3 tests/native/android-tauri.py "$MM_ANDROID_APK" .test-output/surface-apk/assets/colors.mkv .test-output/tauri-android || status=1
+          exit "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() && matrix.abi == 'x86_64'
+        with:
+          name: android-native-surface-screen
+          path: |
+            .test-output/surface-apk/screen.png
+            .test-output/surface-apk/activity-exit.txt
+            .test-output/surface-apk/memory.txt
+            .test-output/surface-apk/device.log
+            .test-output/tauri-android/
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-codec-manifest-${{ matrix.abi }}

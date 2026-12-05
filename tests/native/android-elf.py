@@ -49,14 +49,27 @@ def inspect(path):
 libraries = sorted((prefix / "lib").glob("*.so"))
 expected = {"libavcodec.so", "libavdevice.so", "libavfilter.so", "libavformat.so",
             "libavutil.so", "libswresample.so", "libswscale.so"}
-if not expected.issubset({path.name for path in libraries}):
-    raise ValueError("The Android install lacks one or more FFmpeg shared libraries")
+sources = json.loads((prefix / "share/android-sources.json").read_text())
+expected.update({"libmpv.so", "libmediamanager_android.so", "libass.so", "libplacebo.so", "libdav1d.so", "librubberband.so",
+                 "libharfbuzz.so", "libfreetype.so", "libfribidi.so", "libc++_shared.so"})
+missing = expected.difference(path.name for path in libraries)
+if missing:
+    raise ValueError(f"Missing Android playback libraries: {sorted(missing)}")
+nm = Path(ndk) / "toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+symbols = subprocess.check_output([nm, "-D", "--defined-only", prefix / "lib/libmediamanager_android.so"], text=True)
+java = Path("apps/tauri/android/java/dev/mediamanager/playback/PlaybackSurface.java").read_text()
+methods = set(re.findall(r"private static native \w+ (\w+)\(", java))
+exports = set(re.findall(r"\bJava_dev_mediamanager_playback_PlaybackSurface_(\w+)\b", symbols))
+if not methods or exports != methods:
+    raise ValueError(f"{abi} JNI exports differ from the Java surface: {exports ^ methods}")
 revision = subprocess.check_output(["git", "-C", str(work / "ffmpeg"), "rev-parse", "HEAD"], text=True).strip()
 source = json.loads(Path("apps/tauri/native-sources.json").read_text())["ffmpeg"]
 if revision != source["commit"]:
     raise ValueError("The Android build used a different FFmpeg revision")
 config = (prefix / "share/ffmpeg/build-config.h").read_text()
 manifest = {"abi": abi, "source": "https://github.com/" + source["repository"], "commit": revision,
+            "sources": sources,
+            "jniMethods": sorted(exports),
             "ndk": re.search(r"Pkg.Revision\s*=\s*(\S+)", (Path(ndk) / "source.properties").read_text())[1],
             "configuration": re.search(r'^#define FFMPEG_CONFIGURATION "(.*)"$', config, re.M)[1],
             "files": [inspect(path) for path in [prefix / "bin/ffmpeg", *libraries]]}
