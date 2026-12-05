@@ -15,7 +15,7 @@ async function chooseTrack(group, name) {
   await group.getByRole('option', { name, exact: true }).click();
 }
 
-test('touching a hidden native transport reveals it before a second tap pauses the movie', async t => {
+test('touching hidden web and native controls reveals them before a second tap pauses the movie', async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
@@ -30,15 +30,27 @@ test('touching a hidden native transport reveals it before a second tap pauses t
       throw Error('Unexpected native command ' + command);
     } };
   });
-  await page.goto(`http://127.0.0.1:${server.address().port}/?native`);
-  const pause = page.getByRole('button', { name: 'Pause', exact: true });
-  await page.locator('.native-stage.inactive').waitFor();
-  const box = await pause.boundingBox();
-  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
-  await page.locator('.native-stage:not(.inactive)').waitFor();
-  assert.equal(await pause.count(), 1, 'The wake-up tap paused the movie');
-  await pause.tap();
-  await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
+  for (const mode of ['native', 'web']) {
+    const native = mode === 'native';
+    await page.goto(`http://127.0.0.1:${server.address().port}/${native ? '?native' : ''}`);
+    const video = page.locator('.surface > video');
+    if (!native) {
+      await page.getByLabel('Media files').setInputFiles(process.env.VP8_FIXTURE ?? '.test-input/sample.webm');
+      await page.getByRole('button', { name: 'Start playback' }).tap();
+      await video.evaluate(element => { element.loop = true; });
+    }
+    const stage = native ? '.native-stage' : '.stage';
+    const pause = page.getByRole('button', { name: 'Pause', exact: true });
+    await page.locator(stage + '.inactive').waitFor();
+    const box = await pause.boundingBox();
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await page.locator(stage + ':not(.inactive)').waitFor();
+    assert.equal(await pause.count(), 1, mode + ' wake-up tap paused the movie');
+    if (!native) assert.equal(await video.evaluate(element => element.paused), false);
+    await pause.tap();
+    await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
+    if (!native) assert.equal(await video.evaluate(element => element.paused), true);
+  }
 });
 
 test('offers system Picture in Picture only when the current native movie supports it', async t => {

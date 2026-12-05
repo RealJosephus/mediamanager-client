@@ -6,7 +6,7 @@ import { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
 import { groupLocalMedia } from '@mediamanager/libmedia-custom/local-library';
 import type { AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
 import { playFile, type FilePlayback } from './file-player';
-import { Icon, Transport } from './transport';
+import { Icon, Transport, useIdleControls } from './transport';
 import { StatisticsPanel } from './playback-statistics';
 import { ChoiceMenu } from './selection-controls';
 import './player.css';
@@ -25,7 +25,7 @@ function resumeState(player: FilePlayback) {
 
 function PlayerApp() {
   const t = useMessages();
-  const picker = useRef<HTMLInputElement>(null), surface = useRef<HTMLDivElement>(null), stage = useRef<HTMLElement>(null);
+  const picker = useRef<HTMLInputElement>(null), surface = useRef<HTMLDivElement>(null);
   const folder = useRef<HTMLInputElement>(null);
   const session = useRef<FilePlayback | null>(null), operation = useRef<AbortController | null>(null);
   const selection = useRef(0);
@@ -35,8 +35,8 @@ function PlayerApp() {
   const [prepared, setPrepared] = useState<{ file: File; probe: Probe }>(), [state, setState] = useState(empty);
   const [phase, setPhase] = useState<'idle' | 'opening' | 'playing'>('idle'), [error, setError] = useState('');
   const [dragging, setDragging] = useState(false), [immersive, setImmersive] = useState(false);
-  const [inactive, setInactive] = useState(false);
   const title = titles[index], file = title?.file, companion = title?.companions[audioIndex];
+  const { stage, inactive } = useIdleControls(phase === 'playing' && !state.paused && !state.ended ? file?.name : null);
   const audio = session.current?.audio;
   const captions = session.current?.captions;
   function stop() {
@@ -72,16 +72,6 @@ function PlayerApp() {
     const timer = window.setInterval(update, 200);
     return () => clearInterval(timer);
   }, [phase]);
-  useEffect(() => {
-    const node = stage.current;
-    if (!node || phase !== 'playing' || state.paused) { setInactive(false); return; }
-    let timer: number;
-    const reveal = () => { setInactive(false); clearTimeout(timer); timer = window.setTimeout(() => setInactive(true), 3000); };
-    const events = ['pointermove', 'pointerdown', 'keydown', 'focusin'];
-    for (const event of events) node.addEventListener(event, reveal);
-    reveal();
-    return () => { clearTimeout(timer); for (const event of events) node.removeEventListener(event, reveal); };
-  }, [phase, state.paused]);
   useEffect(() => {
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setImmersive(false); };
     addEventListener('keydown', escape);

@@ -1,7 +1,7 @@
 import { useMessages } from '@mediamanager/i18n/react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { Icon, Transport, type TransportState } from './transport';
+import { Icon, Transport, useIdleControls, type TransportState } from './transport';
 import { StatisticsPanel, type PlaybackStatistics } from './playback-statistics';
 import { HeadsetOptions } from './headset-options';
 import type { SavedHeadsetLayout } from './headset-layout';
@@ -19,8 +19,8 @@ async function readStatistics(): Promise<PlaybackStatistics> {
 export function NativePlayerApp() {
   const t = useMessages();
   const [state, setState] = useState<Status>({ title: null, time: 0, duration: 0, paused: true, ended: false });
-  const [error, setError] = useState(''), [immersive, setImmersive] = useState(false), [inactive, setInactive] = useState(false);
-  const stage = useRef<HTMLElement>(null);
+  const [error, setError] = useState(''), [immersive, setImmersive] = useState(false);
+  const { stage, inactive } = useIdleControls(!state.paused && !state.ended ? state.title : null);
   useEffect(() => {
     let active = true;
     let timer: number;
@@ -32,26 +32,6 @@ export function NativePlayerApp() {
     void poll();
     return () => { active = false; clearTimeout(timer); };
   }, []);
-
-  useEffect(() => {
-    if (!stage.current || !state.title || state.paused || state.ended) { setInactive(false); return; }
-    const node = stage.current;
-    let timer: number;
-    const show = () => { clearTimeout(timer); setInactive(false); timer = window.setTimeout(() => setInactive(true), 3000); };
-    // On touch, keep the hit target stable until the browser has dispatched the tap's click.
-    const pointer = (event: PointerEvent) => { if (event.pointerType !== 'touch') show(); };
-    const events = ['click', 'keydown', 'focusin'];
-    node.addEventListener('pointermove', pointer);
-    node.addEventListener('pointerdown', pointer);
-    events.forEach(event => node.addEventListener(event, show));
-    show();
-    return () => {
-      clearTimeout(timer);
-      node.removeEventListener('pointermove', pointer);
-      node.removeEventListener('pointerdown', pointer);
-      events.forEach(event => node.removeEventListener(event, show));
-    };
-  }, [state.title, state.paused, state.ended]);
 
   async function command(name: string, args?: Record<string, unknown>) {
     try { setError(''); await invoke(name, args); setState(await invoke<Status>('playback_status')); return true; }
