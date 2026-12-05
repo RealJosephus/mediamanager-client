@@ -19,10 +19,6 @@ cd "$root"
 export IPHONEOS_DEPLOYMENT_TARGET=15.0
 export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" PKG_CONFIG_PATH=
 rustup target add "$rust_target"
-rust_build="$root/.test-input/ios-player/rust"
-RUSTFLAGS="-Lnative=$prefix/lib" cargo build --locked --release --manifest-path apps/tauri/Cargo.toml \
-  --target "$rust_target" --target-dir "$rust_build" -p mediamanager-ios
-cp "$rust_build/$rust_target/release/libmediamanager_ios.a" "$prefix/lib/"
 pnpm --filter @mediamanager/web build
 cd "$root/apps/tauri/mobile"
 cli=(pnpm dlx @tauri-apps/cli@2.13.0)
@@ -32,7 +28,9 @@ mkdir -p "$licenses"
 cp -R "$prefix/share/licenses/." "$licenses/"
 cp "$root/LICENSE" "$licenses/MediaManager"
 cp "$prefix/share/ios-sources.json" "$root/apps/web/dist/THIRD-PARTY-NOTICES.md" "$licenses/"
-export MM_PLAYER_LDFLAGS="-L$prefix/lib -lmediamanager_ios $(pkg-config --static --libs mpv) -framework AVKit -framework UniformTypeIdentifiers"
+export MM_PLAYER_LDFLAGS="$(pkg-config --static --libs mpv) -framework AVKit -framework UniformTypeIdentifiers"
+MM_IOS_PLAYER_LINK_ARGS=$(ruby -rshellwords -e 'puts Shellwords.split(ENV.fetch("MM_PLAYER_LDFLAGS"))')
+export MM_IOS_PLAYER_LINK_ARGS
 ruby -ryaml -rshellwords - gen/apple/project.yml <<'RUBY'
 path = ARGV.fetch(0)
 project = YAML.load_file(path)

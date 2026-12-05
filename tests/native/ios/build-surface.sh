@@ -19,8 +19,8 @@ if [[ -f "$prefix/lib/libmediamanager_ios.a" ]]; then
   extra="-L$prefix/lib -lmediamanager_ios -lobjc"
   settings=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) MM_LIBMPV' 'GCC_PREPROCESSOR_DEFINITIONS=$(inherited) MM_LIBMPV=1')
 fi
-printf 'HEADER_SEARCH_PATHS = $(inherited) "%s/include"\nOTHER_LDFLAGS = $(inherited) %s %s\n' \
-  "$prefix" "$extra" "$(pkg-config --static --libs "${packages[@]}")" > "$work/FFmpeg.xcconfig"
+printf 'HEADER_SEARCH_PATHS = $(inherited) "%s/include" "%s/apps/tauri/mobile/ios/Bridge"\nOTHER_LDFLAGS = $(inherited) %s %s\n' \
+  "$prefix" "$PWD" "$extra" "$(pkg-config --static --libs "${packages[@]}")" > "$work/FFmpeg.xcconfig"
 xcodegen generate --spec tests/native/ios/project.yml
 runtime=$(xcrun simctl list runtimes -j | jq -er '
   [.runtimes[] | select(.isAvailable and (.identifier | contains(".iOS-")))] |

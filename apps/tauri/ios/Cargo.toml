@@ -6,7 +6,7 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [lib]
-crate-type = ["staticlib"]
+crate-type = ["rlib", "staticlib"]
 
 [target.'cfg(any(target_os = "ios", target_os = "tvos"))'.dependencies]
 mediamanager-native-playback = { path = "../playback" }

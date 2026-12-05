@@ -15,5 +15,8 @@ tauri-build = "=2.8.0"
 serde_json = "1"
 tauri = { version = "=2.13.0", features = ["custom-protocol"] }
 
+[target.'cfg(target_os = "ios")'.dependencies]
+mediamanager-ios = { path = "../ios" }
+
 [target.'cfg(target_os = "macos")'.build-dependencies]
 tauri-utils = { version = "=2.11.0", features = ["build-2"] }

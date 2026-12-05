@@ -3,6 +3,10 @@
 use serde_json::{Value, json};
 use tauri::{Manager, Webview, Wry, plugin::PluginHandle};
 
+// The linked Swift plugin calls this crate's exported playback functions.
+#[cfg(target_os = "ios")]
+extern crate mediamanager_ios as _;
+
 #[cfg(target_os = "ios")]
 tauri::ios_plugin_binding!(init_plugin_mediamanager_playback);
 
