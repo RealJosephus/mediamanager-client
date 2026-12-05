@@ -15,6 +15,76 @@ before(async () => {
 });
 after(async () => { await browser?.close(); await new Promise(resolve => server.close(resolve)); });
 
+test('switches stereo to 5.1 and back through one six-channel Web Audio graph', { timeout: 45000 }, async t => {
+  const page = await browser.newPage(), errors = [];
+  t.after(() => page.close());
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => { window.CHEAP_DISABLE_THREAD = true; });
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const bytes = await readFile(join(process.env.AUDIO_FIXTURE_DIR, 'surround.mka'));
+  const result = await page.evaluate(async data => {
+    const context = new AudioContext({ sampleRate: 48000 });
+    const actualDevice = context.destination;
+    // The runner has a stereo device. Six real graph channels are observable before it downmixes.
+    const sink = context.createGain();
+    sink.channelCount = 2; sink.channelCountMode = 'explicit'; sink.channelInterpretation = 'discrete';
+    Object.defineProperty(sink, 'maxChannelCount', { value: 6 });
+    sink.connect(actualDevice);
+    Object.defineProperty(context, 'destination', { value: sink });
+    AVPlayer.audioContext = context;
+    const player = new AVPlayer({ container: document.querySelector('#player'), wasmBaseUrl: location.origin,
+      enableWebCodecs: false, enableAudioWorklet: true, enableWorker: false, checkUseMSE: () => false });
+    const splitter = context.createChannelSplitter(6);
+    const analysers = Array.from({ length: 6 }, (_, index) => {
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 4096; analyser.smoothingTimeConstant = 0;
+      splitter.connect(analyser, index);
+      return analyser;
+    });
+    const spectrum = new Float32Array(2048), stereo = [117, 176, 0, 0, 0, 0], surround = [234, 352, 469, 94, 703, 820];
+    async function hear(expected) {
+      const started = performance.now();
+      let measured, consecutive = 0;
+      while (performance.now() - started < 3500) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+        measured = analysers.map(analyser => {
+          analyser.getFloatFrequencyData(spectrum);
+          let bin = 1;
+          for (let i = 2; i < spectrum.length; i++) if (spectrum[i] > spectrum[bin]) bin = i;
+          return spectrum[bin] < -57 ? 0 : bin * context.sampleRate / analyser.fftSize;
+        });
+        if (measured.every((value, i) => Math.abs(value - expected[i]) < 12)) consecutive++;
+        else consecutive = 0;
+        if (consecutive >= 4) return { measured, elapsedMs: performance.now() - started };
+      }
+      throw new Error(`Expected ${expected}, last measured ${measured}, sink width ${sink.channelCount}`);
+    }
+    try {
+      await player.load(new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], 'surround.mka'));
+      const tracks = player.getStreams().filter(stream => stream.mediaType === 'audio');
+      if (tracks.length !== 2) throw Error('Expected two audio tracks');
+      await player.play({ video: false, audio: true, subtitle: false, audioStreamId: tracks[0].id });
+      const output = player.getAudioOutputNode();
+      output.connect(splitter);
+      const first = await hear(stereo);
+      await player.selectAudio(tracks[1].id);
+      const second = await hear(surround);
+      await player.selectAudio(tracks[0].id);
+      const third = await hear(stereo);
+      return { sink: sink.channelCount, sameOutput: output === player.getAudioOutputNode(), first, second, third };
+    } finally {
+      splitter.disconnect(); for (const analyser of analysers) analyser.disconnect();
+      await player.destroy(); sink.disconnect();
+      if (context.state !== 'closed') await context.close();
+      if (AVPlayer.Instances.includes(player)) throw Error('Surround playback remained registered');
+    }
+  }, bytes.toString('base64'));
+  assert.equal(result.sink, 6);
+  assert.equal(result.sameOutput, true);
+  assert.deepEqual(errors, []);
+  t.diagnostic(JSON.stringify({ browser: browser.version(), ...result, sha256: createHash('sha256').update(bytes).digest('hex') }));
+});
+
 for (const [codec, family, extension] of [
   ['truehd', 'truehd', 'mka'], ['mlp', 'truehd', 'mka'], ['dca', 'dca', 'mka'], ['alac', 'alac', 'm4a'],
   ['alac', 'alac', 'mka'],

@@ -115,6 +115,9 @@ jobs:
             -f lavfi -i 'sine=frequency=960:sample_rate=48000:duration=8' \
             -map 0:a:0 -map 1:a:0 -ac:a 2 -c:a alac -metadata:s:a:0 language=eng -metadata:s:a:0 title=Main \
             -metadata:s:a:1 language=jpn -metadata:s:a:1 title=Commentary -flags:a +bitexact -fflags +bitexact .test-input/audio/companion.mka
+          ffmpeg -loglevel error -f lavfi -i 'aevalsrc=0.1*sin(2*PI*117*t)|0.1*sin(2*PI*176*t):s=48000:d=12:c=stereo' \
+            -f lavfi -i 'aevalsrc=0.1*sin(2*PI*234*t)|0.1*sin(2*PI*352*t)|0.1*sin(2*PI*469*t)|0.1*sin(2*PI*94*t)|0.1*sin(2*PI*703*t)|0.1*sin(2*PI*820*t):s=48000:d=12:c=5.1' \
+            -map 0:a -map 1:a -c:a:0 flac -c:a:1 alac -flags:a +bitexact -fflags +bitexact .test-input/audio/surround.mka
           node --test tests/browser/lossless-audio.test.mjs
       - name: Measure native video against the TrueHD output clock
         if: matrix.variant == 'simd'
