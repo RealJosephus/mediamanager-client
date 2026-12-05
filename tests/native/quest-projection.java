@@ -35,7 +35,7 @@ final class QuestProjectionTest {
             near(Math.hypot(vertices[diagonal + 2], vertices[diagonal + 3]), radius);
             if (field > 180 && vertices[(45 * stride) * 5 + 4] <= 1) throw new AssertionError("Unmasked rear hemisphere");
         }
-        for (int kind : new int[]{ProjectionMesh.CUBEMAP, ProjectionMesh.EAC}) {
+        for (int kind : new int[]{ProjectionMesh.CUBEMAP, ProjectionMesh.EAC, ProjectionMesh.CUBEMAP_1X6}) {
             ProjectionMesh cube = new ProjectionMesh(kind, 180);
             int center = (45 * 181 + 90) * 5;
             near(cube.vertices[center + 4], 1);
@@ -47,6 +47,14 @@ final class QuestProjectionTest {
         }
         try { new ProjectionMesh(ProjectionMesh.FISHEYE, Float.NaN); throw new AssertionError("Accepted invalid lens angle"); }
         catch (IllegalArgumentException expected) { }
-        System.out.println("Verified circular lens meshes from 180 to 220 degrees and unit rays for both cubemap layouts");
+        for (int[] strip : new int[][]{{128, 768, 0, 512, 256}, {256, 768, 1, 1024, 256},
+                                       {128, 768, 2, 512, 256}, {128, 1536, 3, 512, 512}, {128, 768, 4, 512, 256}}) {
+            int[] output = ProjectionMesh.outputSize(strip[0], strip[1], strip[2], ProjectionMesh.CUBEMAP_1X6);
+            near(output[0], strip[3]);
+            near(output[1], strip[4]);
+        }
+        try { ProjectionMesh.outputSize(128, 762, 3, ProjectionMesh.CUBEMAP_1X6); throw new AssertionError("Accepted a split face"); }
+        catch (IllegalArgumentException expected) { }
+        System.out.println("Verified circular lens meshes, cubemap viewing directions and vertical atlas output sizes");
     }
 }

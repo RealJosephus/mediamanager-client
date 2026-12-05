@@ -2,13 +2,25 @@ package dev.mediamanager.playback;
 
 /** Positions cover one equirectangular eye. Attributes carry either circular lens coordinates or viewing directions. */
 final class ProjectionMesh {
-    static final int FISHEYE = 4, CUBEMAP = 5, EAC = 6;
+    static final int FISHEYE = 4, CUBEMAP = 5, EAC = 6, CUBEMAP_1X6 = 7;
     final float[] vertices;
     final short[] indices;
 
+    static int[] outputSize(int width, int height, int packing, int projection) {
+        int columns = packing == 1 || packing == 2 ? 2 : 1;
+        int rows = packing == 3 || packing == 4 ? 2 : 1;
+        if (width <= 0 || height <= 0 || width % columns != 0 || height % rows != 0 || packing < 0 || packing > 4)
+            throw new IllegalArgumentException("Invalid packed panorama dimensions");
+        if (projection != CUBEMAP_1X6) return new int[]{width, height};
+        if (height % (6 * rows) != 0) throw new IllegalArgumentException("Each eye needs six complete cubemap faces");
+        // The decoder keeps the vertical atlas. Each projected eye spans four face widths and two face heights.
+        return new int[]{Math.multiplyExact(width, 4), height / 3};
+    }
+
     ProjectionMesh(int projection, float degrees) {
         boolean circular = projection == FISHEYE;
-        if (!circular && projection != CUBEMAP && projection != EAC) throw new IllegalArgumentException("Unknown projection mesh");
+        if (!circular && projection != CUBEMAP && projection != EAC && projection != CUBEMAP_1X6)
+            throw new IllegalArgumentException("Unknown projection mesh");
         if (circular && !(degrees >= 180 && degrees <= 220)) throw new IllegalArgumentException("Invalid circular lens field of view");
         boolean hemisphere = circular && degrees == 180;
         double span = hemisphere ? Math.PI : 2 * Math.PI;

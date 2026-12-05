@@ -266,7 +266,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         val toneMap = info.optString("transfer") in setOf("pq", "hlg")
         val args = invoke.getArgs()
         require(args.optLong("documentRevision", documentRevision) == documentRevision) { "The selected headset movie has changed" }
-        val projection = listOf("flat", "cylinder", "180", "360", "fisheye", "cubemap", "eac").indexOf(args.getString("projection"))
+        val projection = listOf("flat", "cylinder", "180", "360", "fisheye", "cubemap", "eac", "cubemap-1x6").indexOf(args.getString("projection"))
         val packing = listOf("mono", "full-sbs", "half-sbs", "full-tab", "half-tab").indexOf(args.getString("packing"))
         require(projection >= 0 && packing >= 0) { "Unknown immersive video layout" }
         val multiview = !info.isNull("hevcViews") && packing != 0

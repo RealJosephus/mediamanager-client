@@ -77,10 +77,11 @@ public final class ProjectionActivity extends Activity {
                 Log.i("MMProjection", "HDR movies released");
                 return;
             }
-            verify("lens-sbs.mp4", 1, ProjectionMesh.FISHEYE, 180, 0);
-            verify("lens-tab.mp4", 3, ProjectionMesh.FISHEYE, 220, 0);
-            verify("cube-sphere.mp4", 0, ProjectionMesh.CUBEMAP, 0, 4);
-            verify("eac-sphere.mp4", 0, ProjectionMesh.EAC, 0, 0);
+            verify("lens-sbs.mp4", 512, 256, 1, ProjectionMesh.FISHEYE, 180, 0);
+            verify("lens-tab.mp4", 256, 512, 3, ProjectionMesh.FISHEYE, 220, 0);
+            verify("cube-sphere.mp4", 384, 256, 0, ProjectionMesh.CUBEMAP, 0, 4);
+            verify("strip-sphere.mp4", 128, 768, 0, ProjectionMesh.CUBEMAP_1X6, 0, 0);
+            verify("eac-sphere.mp4", 384, 256, 0, ProjectionMesh.EAC, 0, 0);
         } finally {
             eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
             eglDestroySurface(display, pbuffer);
@@ -88,7 +89,7 @@ public final class ProjectionActivity extends Activity {
             eglTerminate(display);
             eglReleaseThread();
         }
-        Log.i("MMProjection", "Four projected movies released");
+        Log.i("MMProjection", "Projected movies released");
         verifyStereo();
         Log.i("MMProjection", "Stereo HEVC movie released");
     }
@@ -177,10 +178,10 @@ public final class ProjectionActivity extends Activity {
         return movie;
     }
 
-    private void verify(String name, int packing, int projection, int field, int padding) throws Exception {
+    private void verify(String name, int width, int height, int packing, int projection, int field, int padding) throws Exception {
         File movie = movieFile(name);
-        int width = packing == 0 ? 384 : packing == 1 ? 512 : 256, height = packing == 3 ? 512 : 256;
-        try (ImageReader output = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3,
+        int[] size = ProjectionMesh.outputSize(width, height, packing, projection);
+        try (ImageReader output = ImageReader.newInstance(size[0], size[1], PixelFormat.RGBA_8888, 3,
                  HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN);
              PanoramaRenderer renderer = new PanoramaRenderer(getAssets(), output.getSurface(), width, height, packing, projection, field, padding)) {
             long player = PlaybackSurface.attach(renderer.input(), null, true);
@@ -190,6 +191,10 @@ public final class ProjectionActivity extends Activity {
                 sample(name, player, renderer, output, packing, field, false);
                 PlaybackSurface.seekTo(player, 2.5);
                 sample(name, player, renderer, output, packing, field, true);
+                if (projection == ProjectionMesh.CUBEMAP_1X6) {
+                    PlaybackSurface.seekTo(player, 0.5);
+                    sample(name, player, renderer, output, packing, field, false);
+                }
             } finally { PlaybackSurface.release(player); }
         }
     }
@@ -213,7 +218,9 @@ public final class ProjectionActivity extends Activity {
                     Image.Plane plane = frame.getPlanes()[0];
                     boolean matches = true;
                     for (int i = 0; i < points.length; i++) {
-                        actual[i] = pixel(plane, points[i][0], points[i][1]);
+                        int x = packing == 0 ? points[i][0] * frame.getWidth() / 384 : points[i][0];
+                        int y = packing == 0 ? points[i][1] * frame.getHeight() / 256 : points[i][1];
+                        actual[i] = pixel(plane, x, y);
                         int expected = points[i][2];
                         if (Math.abs(Color.red(actual[i]) - Color.red(expected)) > 25 ||
                             Math.abs(Color.green(actual[i]) - Color.green(expected)) > 25 ||

@@ -56,8 +56,9 @@ public final class QuestActivity extends Activity {
                 if (file == null) throw new IOException("The document provider did not return a file");
                 fileDescriptor = file.getFd();
                 System.loadLibrary("mediamanager_quest");
-                String result = runMovie(request.getIntExtra("width", 0), request.getIntExtra("height", 0),
-                    request.getIntExtra("projection", 0), request.getIntExtra("packing", 0),
+                int projection = request.getIntExtra("projection", 0), packing = request.getIntExtra("packing", 0);
+                int[] output = ProjectionMesh.outputSize(request.getIntExtra("width", 0), request.getIntExtra("height", 0), packing, projection);
+                String result = runMovie(output[0], output[1], projection, packing,
                     request.getBooleanExtra("swapEyes", false), request.getFloatExtra("widthMetres", 2.4f),
                     request.getFloatExtra("distanceMetres", 2.0f), request.getFloatExtra("arcDegrees", 70.0f),
                     request.getFloatExtra("convergenceDegrees", 0.0f), request.getFloatExtra("subtitleDistanceMetres", 0.0f),

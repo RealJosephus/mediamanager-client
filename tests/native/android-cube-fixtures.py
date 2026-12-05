@@ -1,4 +1,4 @@
-"""Encode two independent v360 atlas layouts and verify the source directions after decoding."""
+"""Encode cubemap atlases with v360 and verify the source directions after decoding."""
 
 import hashlib
 import subprocess
@@ -23,13 +23,14 @@ for x, y, color, _ in patches:
     picture.append(f"drawbox={x - 6}:{y - 6}:12:12:{color}:t=fill")
 picture.append("drawbox=186:122:12:12:magenta:t=fill:enable='gte(t,2)'")
 
-for name, encode, decode in [
-    ("cube", "c3x2:out_forder=rludfb:out_frot=002200:fout_pad=8", "c3x2:in_forder=rludfb:in_frot=002200:fin_pad=8"),
-    ("eac", "eac", "eac"),
+for name, encode, decode, atlas_width, atlas_height in [
+    ("cube", "c3x2:out_forder=rludfb:out_frot=002200:fout_pad=8", "c3x2:in_forder=rludfb:in_frot=002200:fin_pad=8", width, height),
+    ("strip", "c1x6", "c1x6", 128, 768),
+    ("eac", "eac", "eac", width, height),
 ]:
     path = out / f"{name}-sphere.mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", ",".join(picture),
-                    "-vf", f"v360=input=equirect:output={encode}:w={width}:h={height}", "-threads", "1",
+                    "-vf", f"v360=input=equirect:output={encode}:w={atlas_width}:h={atlas_height}", "-threads", "1",
                     "-c:v", "libx264", "-preset", "ultrafast", "-g", "12", "-bf", "0", "-y", str(path)], check=True)
     for when in (0.5, 2.5):
         frame = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", str(when), "-i", str(path),

@@ -125,7 +125,7 @@ int main(void)
     assert(fabsf(view.eyes[0].sphere.centralHorizontalAngle - 6.28318531f) < 0.00001f);
     layout.lens_degrees = NAN;
     assert(!mm_movie_layers(&view, space, chain, &layout, false));
-    for (enum mm_projection cube = MM_CUBEMAP; cube <= MM_EAC; cube++) {
+    for (enum mm_projection cube = MM_CUBEMAP; cube <= MM_CUBEMAP_1X6; cube++) {
         layout.projection = cube;
         layout.packing = MM_HALF_SBS;
         assert(mm_movie_layers(&view, space, chain, &layout, false));

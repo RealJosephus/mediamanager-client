@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <openxr/openxr.h>
 
-enum mm_projection { MM_FLAT, MM_CYLINDER, MM_180, MM_360, MM_FISHEYE, MM_CUBEMAP, MM_EAC };
+enum mm_projection { MM_FLAT, MM_CYLINDER, MM_180, MM_360, MM_FISHEYE, MM_CUBEMAP, MM_EAC, MM_CUBEMAP_1X6 };
 enum mm_packing { MM_MONO, MM_FULL_SBS, MM_HALF_SBS, MM_FULL_TAB, MM_HALF_TAB };
 
 struct mm_movie_layout {

@@ -8,6 +8,7 @@
   "panorama360": "360° panorama",
   "fisheye": "Circular fisheye",
   "cubemap": "Cubemap (3 × 2)",
+  "verticalCubemap": "Cubemap (1 × 6)",
   "equiAngularCubemap": "Equi-angular cubemap",
   "mono": "Mono",
   "fullSideBySide": "Full side by side",

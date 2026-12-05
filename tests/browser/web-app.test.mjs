@@ -183,6 +183,12 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   assert.equal(await screen.textContent(), 'Automatic · Cubemap (3 × 2)');
   await page.getByRole('button', { name: 'Enter headset view' }).tap();
   assert.equal(await page.evaluate(() => window.headsetRequest.projection), 'cubemap');
+  await screen.tap();
+  await page.getByRole('option', { name: 'Cubemap (1 × 6)', exact: true }).tap();
+  await page.getByRole('button', { name: 'Save layout for this movie' }).tap();
+  await page.getByRole('button', { name: 'Forget saved layout' }).waitFor();
+  await page.getByRole('button', { name: 'Enter headset view' }).tap();
+  assert.equal(await page.evaluate(() => window.headsetRequest.projection), 'cubemap-1x6');
   await page.evaluate(() => { window.nativeMovie = { title: 'Faces.EAC360.BT.mp4', documentRevision: 5, displayAspect: 1.5 }; });
   await page.getByRole('heading', { name: 'Faces.EAC360.BT.mp4' }).waitFor();
   await page.getByText('Headset playback', { exact: true }).tap();

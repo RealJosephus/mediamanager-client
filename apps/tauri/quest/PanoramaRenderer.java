@@ -39,10 +39,9 @@ final class PanoramaRenderer implements AutoCloseable {
     PanoramaRenderer(AssetManager assets, Surface target, int width, int height, int packing, int projection, float degrees, int padding) {
         columns = packing == 1 || packing == 2 ? 2 : 1;
         rows = packing == 3 || packing == 4 ? 2 : 1;
-        if (width <= 0 || height <= 0 || width % columns != 0 || height % rows != 0 || packing < 0 || packing > 4)
-            throw new IllegalArgumentException("Invalid packed panorama dimensions");
-        this.width = width;
-        this.height = height;
+        int[] output = ProjectionMesh.outputSize(width, height, packing, projection);
+        this.width = output[0];
+        this.height = output[1];
         float eyeWidth = (float)width / columns * (packing == 2 ? 2 : 1);
         float eyeHeight = (float)height / rows * (packing == 4 ? 2 : 1);
         float diameter = Math.min(eyeWidth, eyeHeight);
@@ -61,8 +60,8 @@ final class PanoramaRenderer implements AutoCloseable {
                 throw new IllegalStateException("Cannot find the current headset EGL configuration");
             window = eglCreateWindowSurface(display, config[0], target, new int[]{EGL_NONE}, 0);
             if (window == EGL_NO_SURFACE) throw new IllegalStateException("Cannot open the panorama output surface");
-            if (!eglQuerySurface(display, window, EGL_WIDTH, id, 0) || id[0] != width ||
-                !eglQuerySurface(display, window, EGL_HEIGHT, id, 0) || id[0] != height)
+            if (!eglQuerySurface(display, window, EGL_WIDTH, id, 0) || id[0] != this.width ||
+                !eglQuerySurface(display, window, EGL_HEIGHT, id, 0) || id[0] != this.height)
                 throw new IllegalStateException("The compositor surface dimensions differ from the packed panorama");
             ProjectionMesh mesh = new ProjectionMesh(projection, degrees);
             program = glCreateProgram();
@@ -80,6 +79,7 @@ final class PanoramaRenderer implements AutoCloseable {
             glUniform2f(glGetUniformLocation(program, "eyePixels"), eyePixelsX, eyePixelsY);
             glUniform1f(glGetUniformLocation(program, "padding"), padding);
             glUniform1i(glGetUniformLocation(program, "equiAngular"), projection == ProjectionMesh.EAC ? 1 : 0);
+            glUniform1i(glGetUniformLocation(program, "verticalStrip"), projection == ProjectionMesh.CUBEMAP_1X6 ? 1 : 0);
             glGenBuffers(2, buffers, 0);
             glBindBuffer(GL_ARRAY_BUFFER, buffers[0]);
             glBufferData(GL_ARRAY_BUFFER, mesh.vertices.length * 4, nativeBuffer(mesh.vertices.length * 4)

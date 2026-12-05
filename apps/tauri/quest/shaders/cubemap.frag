@@ -6,6 +6,7 @@ uniform vec4 eyeRect;
 uniform vec2 eyePixels;
 uniform float padding;
 uniform bool equiAngular;
+uniform bool verticalStrip;
 varying highp vec3 coordinate;
 
 void main() {
@@ -23,6 +24,7 @@ void main() {
             cell = vec2(up ? 2.0 : 0.0, 1.0);
         } else {
             face = vec2(-ray.x, up ? -ray.z : ray.z) / magnitude.y;
+            if (verticalStrip) face = -face;
             cell = up ? vec2(2.0, 0.0) : vec2(0.0, 1.0);
         }
     } else {
@@ -38,7 +40,9 @@ void main() {
         origin = vec2(2.0 + cell.x * extent.x, 2.0 + cell.y * eyePixels.y / 2.0);
         uv = 0.5 + atan(face) * 0.63661977236758;
     } else {
-        vec2 tile = eyePixels / vec2(3.0, 2.0);
+        // SV3D rotates the polar faces. FFmpeg c1x6 stores unrotated R, L, U, D, F, B from top to bottom.
+        if (verticalStrip) cell = vec2(0.0, cell.x + 3.0 * cell.y);
+        vec2 tile = eyePixels / (verticalStrip ? vec2(1.0, 6.0) : vec2(3.0, 2.0));
         extent = tile - 2.0 * padding;
         origin = cell * tile + padding;
         uv = 0.5 + 0.5 * face;

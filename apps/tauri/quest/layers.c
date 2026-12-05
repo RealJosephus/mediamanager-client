@@ -35,7 +35,7 @@ bool mm_movie_layers(struct mm_movie_layers *out, XrSpace space, XrSwapchain cha
     int width = layout->width, height = layout->height;
     enum mm_projection projection = layout->projection;
     enum mm_packing packing = layout->packing;
-    if (width <= 0 || height <= 0 || projection < MM_FLAT || projection > MM_EAC ||
+    if (width <= 0 || height <= 0 || projection < MM_FLAT || projection > MM_CUBEMAP_1X6 ||
         packing < MM_MONO || packing > MM_HALF_TAB)
         return false;
     if (projection == MM_FISHEYE && !(layout->lens_degrees >= 180 && layout->lens_degrees <= 220)) return false;

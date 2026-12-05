@@ -35,6 +35,14 @@ test('recognizes equi-angular packing tags while respecting the selected track',
   assert.equal(detectHeadsetLayout('Cliffs.EAC.mp4', 'mono', 'mesh').projection, null);
 });
 
+test('recognizes vertical cubemap strips and infers stereo packing from one face per row', () => {
+  const layout = (title: string, aspect: number) => detectHeadsetLayout(title, null, null, undefined, aspect);
+  assert.deepEqual(layout('Poles.C1x6.LR.mp4', 1 / 3), { projection: 'cubemap-1x6', packing: 'full-sbs', swapEyes: false });
+  assert.deepEqual(layout('Poles.Cubemap-1×6.BT.mp4', 1 / 6), { projection: 'cubemap-1x6', packing: 'half-tab', swapEyes: true });
+  assert.equal(detectHeadsetLayout('Poles.C1x6.mp4', 'mono', 'cubemap').projection, 'cubemap');
+  assert.equal(layout('Poles.C1x60.mp4', 1 / 6).projection, 'flat');
+});
+
 test('resolves angular extents, explicit eye order and the packed display aspect independently', () => {
   const layout = (title: string, aspect: number) => detectHeadsetLayout(title, 'mono', null, undefined, aspect);
   assert.deepEqual(layout('Bay_180x180_3DH.mp4', 2), { projection: '180', packing: 'full-sbs', swapEyes: false });

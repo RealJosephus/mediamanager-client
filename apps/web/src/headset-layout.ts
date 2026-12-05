@@ -1,6 +1,7 @@
 export const screens = [{ value: 'flat', label: 'vr:flat' }, { value: 'cylinder', label: 'vr:curved' },
   { value: '180', label: 'vr:panorama180' }, { value: '360', label: 'vr:panorama360' }, { value: 'fisheye', label: 'vr:fisheye' },
-  { value: 'cubemap', label: 'vr:cubemap' }, { value: 'eac', label: 'vr:equiAngularCubemap' }] as const;
+  { value: 'cubemap', label: 'vr:cubemap' }, { value: 'cubemap-1x6', label: 'vr:verticalCubemap' },
+  { value: 'eac', label: 'vr:equiAngularCubemap' }] as const;
 export const packings = [{ value: 'mono', label: 'vr:mono' }, { value: 'full-sbs', label: 'vr:fullSideBySide' },
   { value: 'half-sbs', label: 'vr:halfSideBySide' }, { value: 'full-tab', label: 'vr:fullTopBottom' },
   { value: 'half-tab', label: 'vr:halfTopBottom' }] as const;
@@ -15,7 +16,7 @@ type Scale = 'half' | 'full';
 interface StereoTag { axis: Axis; scale?: Scale; reversed?: boolean }
 const cinemaAspects = [4 / 3, 1.5, 16 / 9, 1.85, 2.39];
 const eyeAspects: Record<Screen, number[]> = { flat: cinemaAspects, cylinder: cinemaAspects,
-  '180': [1], '360': [2], fisheye: [1], cubemap: [1.5], eac: [1.5] };
+  '180': [1], '360': [2], fisheye: [1], cubemap: [1.5], 'cubemap-1x6': [1 / 6], eac: [1.5] };
 const stereoModes = new Map<string, Axis>([['sbs2l', 'sbs'], ['sbs2r', 'sbs'], ['ab2l', 'tab'], ['ab2r', 'tab']]);
 const projections = new Map<string, Screen>([['rectilinear', 'flat'], ['equirectangular', '360'], ['half-equirectangular', '180'],
   ['fisheye', 'fisheye'], ['cubemap', 'cubemap']]);
@@ -58,6 +59,7 @@ export function detectHeadsetLayout(title: string, stereoMode?: string | null, p
   let projection: Screen | null = panorama.length ? taggedProjection : saved?.projection ?? 'flat';
   if (projectionMode) projection = projections.get(projectionMode) ?? null;
   else if (circularLensDegrees(name)) projection = 'fisheye';
+  else if (/(?:^|[^a-z0-9])(?:c|cubemap[\s_.-]*)1[x×]6(?=$|[^a-z0-9])/.test(name)) projection = 'cubemap-1x6';
   else if (/(?:^|[^a-z0-9])(?:eac(?:360)?|360eac)(?=$|[^a-z0-9])/.test(name)) projection = 'eac';
   if (stereoMode === 'mv-hevc-left-right' || stereoMode === 'mv-hevc-right-left')
     return { projection, packing: 'full-sbs', swapEyes: stereoMode === 'mv-hevc-right-left' };
