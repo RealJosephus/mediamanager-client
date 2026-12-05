@@ -6,7 +6,10 @@ on:
     paths:
       - 'packages/i18n/**'
       - '.github/workflows/macos-native.yml'
-      - 'apps/tauri/**'
+      - 'apps/tauri/Cargo.*'
+      - 'apps/tauri/native-sources.json'
+      - 'apps/tauri/desktop/**'
+      - 'apps/tauri/playback/**'
       - 'apps/web/**'
       - 'tests/native/metal-surface.m'
       - 'tests/native/macos-desktop.swift'
