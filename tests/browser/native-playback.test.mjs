@@ -159,24 +159,36 @@ for (const engine of engines) {
       } finally { session.destroy(); }
     }, audioType);
     assert.deepEqual(music, { route: 'native', width: 0, playing: true, calls: 2 });
-    const legacy = await page.evaluate(async () => {
-      const prototype = HTMLVideoElement.prototype;
-      Object.defineProperty(prototype, 'requestVideoFrameCallback', { value: undefined });
-      const playing = await window.open({ textTracks: [] });
-      const quality = playing.video.getVideoPlaybackQuality();
-      playing.destroy();
-      Object.defineProperty(prototype, 'getVideoPlaybackQuality', {
-        configurable: true, value: () => ({ totalVideoFrames: 8, droppedVideoFrames: 8 }),
-      });
-      const stalled = await window.open({ textTracks: [] });
-      const fallback = window.directFailure, remaining = document.querySelectorAll('video').length;
-      Object.defineProperty(prototype, 'getVideoPlaybackQuality', { value: undefined });
-      const unmeasured = await window.open({ textTracks: [] });
-      unmeasured.destroy();
-      return { displayed: quality.totalVideoFrames > quality.droppedVideoFrames, stalled: stalled.route,
-        fallback, remaining, unmeasured: unmeasured.route };
+    await page.evaluate(() => {
+      Object.defineProperty(HTMLVideoElement.prototype, 'requestVideoFrameCallback', { value: undefined });
+      document.querySelector('button').onclick = () => { window.opening = window.open({ textTracks: [] }); };
     });
-    assert.deepEqual(legacy, { displayed: true, stalled: 'engine', fallback: 'first-frame-timeout', remaining: 0, unmeasured: 'native' });
+    for (const counters of ['actual', 'zero', 'dropped', 'missing']) {
+      if (counters !== 'actual') await page.evaluate(mode => {
+        const frames = mode === 'dropped' ? 8 : 0;
+        Object.defineProperty(HTMLVideoElement.prototype, 'getVideoPlaybackQuality', { configurable: true,
+          value: mode === 'missing' ? undefined : () => ({ totalVideoFrames: frames, droppedVideoFrames: frames }) });
+      }, counters);
+      // Each audible title must have its own user gesture, including after a first-frame timeout.
+      await page.click('button');
+      const observed = await page.evaluate(async mode => {
+        const session = await opening;
+        if (session.route !== 'native') return { route: session.route, failure: window.directFailure,
+          remaining: document.querySelectorAll('video').length };
+        try {
+          if (mode === 'missing') return { route: session.route };
+          const video = session.video, canvas = document.createElement('canvas');
+          canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+          const context = canvas.getContext('2d');
+          context.drawImage(video, 0, 0);
+          const data = context.getImageData(0, 0, canvas.width, canvas.height).data;
+          return { route: session.route, displayed: data.some((value, i) => i % 4 !== 3 && value > 128) };
+        } finally { session.destroy(); }
+      }, counters);
+      const expected = counters === 'dropped' ? { route: 'engine', failure: 'first-frame-timeout', remaining: 0 }
+        : counters === 'missing' ? { route: 'native' } : { route: 'native', displayed: true };
+      assert.deepEqual(observed, expected, counters + ' frame counters: ' + JSON.stringify(observed));
+    }
     assert.ok(!requests.some(url => url === '/forbidden' || /avplayer|\.wasm/.test(url)));
     assert.deepEqual(errors, []);
     t.diagnostic(JSON.stringify({ engine: engine.name(), version: browser.version(),

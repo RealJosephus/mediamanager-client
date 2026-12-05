@@ -123,9 +123,17 @@ function waitForFirstFrame(video: HTMLVideoElement, signal: AbortSignal) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let callback: number | undefined;
     let finished = false;
-    function hasDisplayedFrames() {
+    function hasVideoFrame(atDeadline = false) {
       const quality = video.getVideoPlaybackQuality?.();
-      return quality && quality.totalVideoFrames > quality.droppedVideoFrames;
+      if (quality && quality.totalVideoFrames > quality.droppedVideoFrames) return true;
+      // Some direct players expose the counters but never populate them. Probe the current image once.
+      if (!atDeadline || frameCallback || quality?.totalVideoFrames !== 0 || !video.currentTime ||
+          video.readyState < video.HAVE_CURRENT_DATA || typeof VideoFrame !== 'function') return false;
+      try {
+        const frame = new VideoFrame(video);
+        frame.close();
+        return true;
+      } catch { return false; }
     }
     function presented() {
       if (finished) return;
@@ -136,13 +144,13 @@ function waitForFirstFrame(video: HTMLVideoElement, signal: AbortSignal) {
     }
     function watch() {
       if (finished) return;
-      if (!frameCallback && hasDisplayedFrames()) { presented(); return; }
+      if (!frameCallback && hasVideoFrame()) { presented(); return; }
       if (timer !== undefined) return;
       // Start on local metadata or playable network data. Waiting for the first bytes is not a decoder stall.
       const local = video.src.startsWith('blob:') && video.readyState >= video.HAVE_METADATA;
       if (!local && video.readyState < video.HAVE_FUTURE_DATA) return;
       timer = setTimeout(() => {
-        if (document.hidden || hasDisplayedFrames()) presented();
+        if (document.hidden || hasVideoFrame(true)) presented();
         else if (local || video.readyState >= video.HAVE_FUTURE_DATA) reject(new FirstFrameTimeout());
         else timer = undefined;
       }, 1500);
