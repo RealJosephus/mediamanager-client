@@ -1,0 +1,119 @@
+import AppKit
+import CoreGraphics
+
+struct TestFailure: Error, CustomStringConvertible {
+    let description: String
+    init(_ text: String) { description = text }
+}
+
+let player = Process()
+let movie = URL(fileURLWithPath: CommandLine.arguments[2]).standardizedFileURL
+player.executableURL = URL(fileURLWithPath: CommandLine.arguments[1]).standardizedFileURL
+player.arguments = [movie.path]
+try player.run()
+defer { if player.isRunning { player.terminate(); player.waitUntilExit() } }
+
+struct Window {
+    let id: CGWindowID
+    let frame: CGRect
+    let title: String
+}
+
+func current() -> Window? {
+    let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    for window in windows where window[kCGWindowOwnerPID as String] as? Int32 == player.processIdentifier {
+        guard window[kCGWindowLayer as String] as? Int == 0,
+              let id = window[kCGWindowNumber as String] as? CGWindowID,
+              let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+              let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { continue }
+        return Window(id: id, frame: rect, title: window[kCGWindowName as String] as? String ?? "")
+    }
+    return nil
+}
+
+func wait<T>(_ description: String, _ read: () throws -> T?) throws -> T {
+    let deadline = Date().addingTimeInterval(30)
+    repeat {
+        if !player.isRunning { throw TestFailure("Desktop exited during " + description) }
+        if let result = try read() { return result }
+        Thread.sleep(forTimeInterval: 0.15)
+    } while Date() < deadline
+    throw TestFailure("Timed out during " + description + ". Window: " + String(describing: current()))
+}
+
+let screenshot = URL(fileURLWithPath: ".test-output/macos-desktop.png").standardizedFileURL
+try FileManager.default.createDirectory(at: screenshot.deletingLastPathComponent(), withIntermediateDirectories: true)
+func sample(_ id: CGWindowID) throws -> [Int] {
+    let capture = Process()
+    capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+    capture.arguments = ["-x", "-o", "-l", String(id), screenshot.path]
+    try capture.run()
+    capture.waitUntilExit()
+    guard capture.terminationStatus == 0,
+          let bitmap = NSBitmapImageRep(data: try Data(contentsOf: screenshot)),
+          let rgb = bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB)
+    else { throw TestFailure("Cannot read the native window pixels") }
+    return [rgb.redComponent, rgb.greenComponent, rgb.blueComponent].map { Int(($0 * 255).rounded()) }
+}
+
+func send(_ type: CGEventType, _ point: CGPoint) {
+    CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+}
+func click(_ frame: CGRect, x: CGFloat) {
+    let at = CGPoint(x: frame.minX + x, y: frame.maxY - 36)
+    send(.mouseMoved, at)
+    send(.leftMouseDown, at)
+    send(.leftMouseUp, at)
+}
+func waitColor(_ id: CGWindowID, magenta: Bool = false) throws -> [Int] {
+    try wait(magenta ? "magenta frame" : "green frame") {
+        let rgb = try sample(id)
+        let matches = magenta ? min(rgb[0], rgb[2]) > 160 && rgb[1] < 65 : rgb[1] > 170 && max(rgb[0], rgb[2]) < 65
+        return matches ? rgb : nil
+    }
+}
+
+let opened: Window = try wait("React title") {
+    guard let w = current(), w.title == movie.lastPathComponent + " | MediaManager" else { return nil }
+    return w
+}
+let green = try waitColor(opened.id)
+click(opened.frame, x: opened.frame.width * 0.045)
+let _: Window = try wait("pause") {
+    guard let w = current(), w.title.contains("(Paused)") else { return nil }
+    return w
+}
+let start = CGPoint(x: opened.frame.maxX - 2, y: opened.frame.maxY - 2)
+let end = CGPoint(x: start.x - 150, y: start.y - 80)
+send(.mouseMoved, start)
+send(.leftMouseDown, start)
+send(.leftMouseDragged, end)
+send(.leftMouseUp, end)
+let resized: Window = try wait("resize") {
+    guard let w = current(), w.frame.width < opened.frame.width - 80 else { return nil }
+    return w
+}
+_ = try waitColor(resized.id)
+click(resized.frame, x: resized.frame.width * 0.68)
+let magenta = try waitColor(resized.id, magenta: true)
+click(resized.frame, x: resized.frame.width - 85)
+let full: Window = try wait("fullscreen") {
+    guard let w = current(), w.frame.size == CGDisplayBounds(CGMainDisplayID()).size else { return nil }
+    return w
+}
+_ = try waitColor(full.id, magenta: true)
+CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true)?.post(tap: .cghidEventTap)
+CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: false)?.post(tap: .cghidEventTap)
+let restored: Window = try wait("exit fullscreen") {
+    guard let w = current(), w.frame.size == resized.frame.size else { return nil }
+    return w
+}
+click(restored.frame, x: restored.frame.width - 40)
+let _: Window = try wait("stop") { guard let w = current(), w.title == "MediaManager" else { return nil }; return w }
+let closeButton = CGPoint(x: restored.frame.minX + 14, y: restored.frame.minY + 14)
+send(.leftMouseDown, closeButton)
+send(.leftMouseUp, closeButton)
+let closeDeadline = Date().addingTimeInterval(5)
+while player.isRunning && Date() < closeDeadline { Thread.sleep(forTimeInterval: 0.1) }
+guard !player.isRunning, player.terminationStatus == 0 else { throw TestFailure("Closing the window did not dispose the player") }
+print("Metal desktop green \(green), paused seek \(magenta), resized \(resized.frame.size), fullscreen, stop and close passed")

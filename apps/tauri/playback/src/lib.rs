@@ -37,6 +37,29 @@ impl<S: HasWindowHandle> NativePlayer<S> {
             RawWindowHandle::Win32(window) => window.hwnd.get().to_string(),
             _ => return Err("Unsupported native video surface".into()),
         };
+        Self::create(surface, id, allow_software_gpu)
+    }
+}
+
+impl<S> NativePlayer<S> {
+    /// Creates a gpu-next renderer for a caller-owned CAMetalLayer.
+    ///
+    /// # Safety
+    /// The layer must belong to `surface` and remain valid until `surface` is dropped.
+    #[cfg(target_os = "macos")]
+    pub unsafe fn attach_metal(
+        surface: S,
+        layer: NonNull<std::ffi::c_void>,
+        allow_software_gpu: bool,
+    ) -> Result<Self, String> {
+        Self::create(
+            surface,
+            (layer.as_ptr() as usize).to_string(),
+            allow_software_gpu,
+        )
+    }
+
+    fn create(surface: S, id: String, allow_software_gpu: bool) -> Result<Self, String> {
         // A newly created handle is owned immediately, including when an option or initialization fails.
         let core =
             NonNull::new(unsafe { mpv::mpv_create() }).ok_or("Cannot create the mpv core")?;
@@ -47,6 +70,10 @@ impl<S: HasWindowHandle> NativePlayer<S> {
         for (name, value) in [
             (c"wid", id.as_str()),
             (c"vo", "gpu-next"),
+            #[cfg(target_os = "macos")]
+            (c"gpu-api", "vulkan"),
+            #[cfg(target_os = "macos")]
+            (c"gpu-context", "moltenvk"),
             #[cfg(windows)]
             (c"gpu-api", "d3d11"),
             #[cfg(windows)]

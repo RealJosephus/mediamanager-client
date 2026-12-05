@@ -1817,6 +1817,7 @@ dependencies = [
 name = "mediamanager-desktop"
 version = "0.1.0-dev.0"
 dependencies = [
+ "cc",
  "gdkx11",
  "gtk",
  "mediamanager-native-playback",

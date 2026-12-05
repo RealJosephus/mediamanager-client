@@ -3,6 +3,9 @@
 #[cfg(target_os = "linux")]
 #[path = "linux.rs"]
 mod platform;
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod platform;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod platform;
@@ -127,7 +130,11 @@ fn setup(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
             return Err("Pass one local media file at a time".into());
         }
     }
-    let player = NativePlayer::attach(platform::create(window)?, software)?;
+    let surface = platform::create(window)?;
+    #[cfg(target_os = "macos")]
+    let player = surface.attach(software)?;
+    #[cfg(not(target_os = "macos"))]
+    let player = NativePlayer::attach(surface, software)?;
     PLAYBACK.with_borrow_mut(|state| {
         *state = Some(Playback {
             player,
