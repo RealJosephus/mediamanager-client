@@ -18,7 +18,7 @@ try {
   const deadline = Date.now() + 70000;
   for (;;) {
     // Use the ordinary first-run choices on the fresh emulator image.
-    const hierarchy = await screen();
+    const hierarchy = await screen(adb, deadline);
     const choice = hierarchy.find(item => /^(Use without an account|Continue without an account|Accept &amp; continue|No thanks|Got it|Skip)$/i.test(item.label));
     if (choice) await tap(choice);
     else {

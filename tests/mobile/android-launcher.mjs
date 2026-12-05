@@ -8,13 +8,13 @@ export async function adb(...args) {
   return stdout.trim();
 }
 
-export async function screen(run = adb) {
+export async function screen(run = adb, deadline) {
   const file = '/data/local/tmp/mediamanager-window.xml';
   let xml;
   for (let attempt = 1; ; attempt++) {
     await run('shell', 'rm', '-f', file);
-    let interrupted;
-    try { await run('shell', 'uiautomator', 'dump', file); }
+    let interrupted, report = '';
+    try { report = await run('shell', 'uiautomator', 'dump', file, '2>&1'); }
     catch (error) {
       if (error.code !== 137 && error.code !== 139) throw error;
       interrupted = error;
@@ -23,7 +23,9 @@ export async function screen(run = adb) {
     try { xml = await run('exec-out', 'cat', file); }
     catch (error) { if (error.code !== 1) throw error; xml = ''; }
     if (/<hierarchy\b/.test(xml) && xml.trimEnd().endsWith('</hierarchy>')) break;
-    if (attempt === 3) throw Error('Android did not write a complete UI hierarchy', { cause: interrupted });
+    if (deadline === undefined ? attempt >= 3 : Date.now() >= deadline) {
+      throw Error('Android did not write a complete UI hierarchy' + (report ? ': ' + report.trim() : ''), { cause: interrupted });
+    }
     await sleep(300);
   }
   const items = [...xml.matchAll(/<node\b[^>]+>/g)].flatMap(([node]) => {

@@ -33,6 +33,19 @@ test('discards stale and incomplete snapshots and retries with a new dump', asyn
   assert.deepEqual(nodes.map(node => node.label), ['Installed']);
 });
 
+test('allows the cold Chrome welcome screen to become accessible within its first-run deadline', async () => {
+  let dumps = 0;
+  const nodes = await screen(async (_mode, command) => {
+    if (command === 'uiautomator') { dumps++; return dumps <= 3 ? 'ERROR: could not get idle state.' : ''; }
+    if (command === 'cat') return dumps <= 3 ? '' : xml;
+    return '';
+  }, Date.now() + 5000);
+  assert.equal(dumps, 4);
+  assert.equal(nodes[0].label, 'Play');
+  await assert.rejects(screen(async (_mode, command) => command === 'uiautomator' ? 'ERROR: null root node' : '', Date.now()),
+    /complete UI hierarchy: ERROR: null root node/);
+});
+
 test('reports persistent incomplete dumps and propagates other adb failures', async () => {
   await assert.rejects(screen(async () => '<hierarchy>'), /complete UI hierarchy/);
   const denied = stopped(126);
