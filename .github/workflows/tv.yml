@@ -111,7 +111,7 @@ jobs:
         if: matrix.platform == 'android'
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
-          (cd apps/tv/android && bash ../../../tools/retry-gradle-download.sh ./gradlew --no-daemon :app:assembleRelease -PreactNativeArchitectures=x86_64)
+          (cd apps/tv/android && bash ../../../tools/retry-gradle-download.sh ./gradlew --no-daemon --info :app:assembleRelease -PreactNativeArchitectures=x86_64)
           apk=$(find apps/tv/android/app/build/outputs/apk/release -name '*.apk' -print -quit)
           unzip -p "$apk" assets/index.android.bundle > .test-output/tv-android.hbc
           node tests/tv/verify-bytecode.mjs .test-output/tv-android.hbc
