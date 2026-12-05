@@ -122,9 +122,21 @@ def verify_renderer_recovery():
         raise AssertionError("The player did not acquire a new WebView renderer")
     color((255, 0, 255))
     # Keep one accessibility connection alive while the replacement WebView publishes its virtual children.
-    result = subprocess.check_output(["adb", "shell", "am", "instrument", "-w", "-e", "document", shlex.quote(filename),
+    result = subprocess.check_output(["adb", "shell", "am", "instrument", "-w", "-r", "-e", "document", shlex.quote(filename),
                                       "dev.mediamanager.surfacetest/.RestoredControls"], timeout=55).decode()
-    assert "Stopped the restored document" in result and "INSTRUMENTATION_CODE: -1" in result, result
+    if "Stopped the restored document" not in result or "INSTRUMENTATION_CODE: -1" not in result:
+        (output / "restored-accessibility.txt").write_text(result, encoding="utf-8")
+        (output / "restored-before-touch.png").write_bytes(adb("exec-out", "screencap", "-p"))
+        point = re.search(r"(?m)^INSTRUMENTATION_RESULT: stopPoint=(\d+),(\d+)\b", result)
+        if point:
+            print("Testing the same restored Stop button through touchscreen input at", point.groups(), flush=True)
+            adb("shell", "input", "tap", *point.groups())
+            try:
+                color((0, 0, 0))
+            except AssertionError as error:
+                raise AssertionError(f"{result.rstrip()}\nTouchscreen Stop also failed: {error}") from error
+            raise AssertionError(f"{result.rstrip()}\nTouchscreen Stop cleared the video after the accessibility action failed")
+        raise AssertionError(f"{result.rstrip()}\nThe active window did not expose the restored Stop button for a touch comparison")
     assert adb("shell", "pidof", "-s", package).strip() == player, "The native player process restarted"
     print("A replacement WebView retained the paused document and the native process", flush=True)
 
@@ -237,7 +249,8 @@ def color(expected):
 log = (output / "device.log").open("wb")
 logger = subprocess.Popen(["adb", "logcat", "-T", "1", "-b", "all", "-s", "ActivityManager:I",
                            "ActivityTaskManager:I", "AndroidRuntime:E", "lowmemorykiller:I", "am_kill:I",
-                           "am_proc_died:I", "libc:F", "DEBUG:F", "chromium:W", "Tauri:V", "MMPlayback:I"], stdout=log)
+                           "am_proc_died:I", "libc:F", "DEBUG:F", "chromium:W", "Tauri:V", "Tauri/Plugin:V",
+                           "MMPlayback:I"], stdout=log)
 try:
     # Stage the native libraries on the guest first. A large streamed install can lose the package-service pipe.
     subprocess.run(["adb", "install", "--no-streaming", "--no-incremental", "-r", str(apk)], check=True, timeout=120)
