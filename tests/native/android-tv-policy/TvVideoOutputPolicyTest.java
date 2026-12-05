@@ -8,7 +8,7 @@ public final class TvVideoOutputPolicyTest {
     }
 
     private static TvVideoOutputPolicy.Change gpu(TvVideoOutputPolicy policy, long second, double position, long drops) {
-        return policy.observe(second * 1000, position, drops, "gpu-next", "mediacodec-copy", true);
+        return policy.observe(second * 1000, position, drops, "gpu-next", "mediacodec-copy", true, 30, 60);
     }
 
     public static void main(String[] args) {
@@ -24,22 +24,22 @@ public final class TvVideoOutputPolicyTest {
         expect(NONE, gpu(policy, 8, 41, 145));
         expect(NONE, gpu(policy, 9, 42, 149));
         expect(DIRECT, gpu(policy, 10, 43, 153));
-        expect(NONE, policy.observe(11000, 44, 0, "mediacodec_embed", "mediacodec", true));
-        expect(NONE, policy.observe(18000, 51, 0, "mediacodec_embed", "mediacodec", true));
-        expect(NONE, policy.observe(19000, 51, -1, "", "", true));
-        expect(RESTORE_GPU, policy.observe(24000, 51, -1, "", "", true));
+        expect(NONE, policy.observe(11000, 44, 0, "mediacodec_embed", "mediacodec", true, 30, 60));
+        expect(NONE, policy.observe(18000, 51, 0, "mediacodec_embed", "mediacodec", true, 30, 60));
+        expect(NONE, policy.observe(19000, 51, -1, "", "", true, 30, 60));
+        expect(RESTORE_GPU, policy.observe(24000, 51, -1, "", "", true, 30, 60));
         for (int i = 25; i < 32; i++) expect(NONE, gpu(policy, i, i, i * 10));
 
         policy.startTitle();
         for (int i = 1; i < 5; i++) {
-            expect(NONE, policy.observe(i * 1000, i, i * 10, "gpu-next", "no", true));
-            expect(NONE, policy.observe(i * 1000, i, i * 10, "gpu-next", "mediacodec", false));
+            expect(NONE, policy.observe(i * 1000, i, i * 10, "gpu-next", "no", true, 30, 60));
+            expect(NONE, policy.observe(i * 1000, i, i * 10, "gpu-next", "mediacodec", false, 30, 60));
         }
         expect(NONE, gpu(policy, 6, 6, 0));
         expect(NONE, gpu(policy, 7, 7, 6));
         expect(DIRECT, gpu(policy, 8, 8, 13));
-        expect(NONE, policy.observe(9000, 8, 0, "mediacodec_embed", "mediacodec", true));
-        expect(RESTORE_GPU, policy.observe(13000, 8, 0, "mediacodec_embed", "mediacodec", true));
+        expect(NONE, policy.observe(9000, 8, 0, "mediacodec_embed", "mediacodec", true, 30, 60));
+        expect(RESTORE_GPU, policy.observe(13000, 8, 0, "mediacodec_embed", "mediacodec", true, 30, 60));
         for (String value : new String[]{"gpu", "direct"}) {
             policy.setPreference(TvVideoOutputPolicy.Mode.parse(value));
             if (!value.equals(policy.preference().key)) throw new AssertionError("Lost manual selection");
@@ -55,6 +55,13 @@ public final class TvVideoOutputPolicyTest {
         expect(NONE, gpu(policy, 1, 1, 0));
         expect(NONE, gpu(policy, 2, 2, 8));
         expect(DIRECT, gpu(policy, 3, 3, 16));
-        System.out.println("TV output verified for stable playback, drops, seeks, pause, recovery and a new title");
+        policy.startTitle();
+        for (int i = 1; i <= 8; i++) {
+            long now = i * 1100L;
+            expect(NONE, policy.observe(now, now / 1000.0, i * 67, "gpu-next", "mediacodec-copy", true, 120, 59.94));
+        }
+        expect(NONE, policy.observe(9800, 9.8, 8 * 67 + 70, "gpu-next", "mediacodec-copy", true, 120, 59.94));
+        expect(DIRECT, policy.observe(10800, 10.8, 8 * 67 + 140, "gpu-next", "mediacodec-copy", true, 120, 59.94));
+        System.out.println("TV output verified for display cadence, excess drops, seeks, pause, recovery and a new title");
     }
 }

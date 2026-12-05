@@ -26,19 +26,27 @@ ffmpeg -v error -f lavfi -i "$left" -f lavfi -i "$right" \
   -map '[tab]' -threads 1 -c:v libx264 -preset ultrafast -g 12 -bf 0 -y "$out/assets/lens-tab.mp4"
 sha256sum "$out"/assets/lens-*.mp4
 python3 tests/native/android-cube-fixtures.py "$out/assets"
-ffmpeg -v error -f lavfi -i 'color=lime:s=1280x720:r=120:d=45,format=rgb24,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p' \
+bars='color=lime:s=1280x720:r=120:d=45,format=rgb24'
+bars+=',drawbox=0:0:256:ih:red:t=fill,drawbox=256:0:256:ih:0x2040a0:t=fill'
+bars+=',drawbox=768:0:256:ih:0x808080:t=fill,drawbox=1024:0:256:ih:blue:t=fill'
+ffmpeg -v error -f lavfi -i "$bars,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p" \
   -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=45' \
   -threads 2 -c:v libx264 -preset ultrafast -profile:v baseline -bf 0 -g 120 -c:a aac -fflags +bitexact \
   -colorspace bt709 -color_trc bt709 -color_primaries bt709 -color_range tv \
   -map_metadata -1 -y "$out/assets/tv-pressure.mp4"
 ffmpeg -v error -i "$out/assets/tv-pressure.mp4" -frames:v 1 \
-  -vf 'crop=2:2,scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=rgb24' -f rawvideo -y "$out/pressure.rgb"
-python3 - "$out/pressure.rgb" <<'PY'
+  -vf 'scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=rgb24,crop=1280:1:0:360' -f rawvideo -y "$out/pressure.rgb"
+python3 - "$out/pressure.rgb" "$out/pressure-palette.json" <<'PY'
+import json
 import sys
 from pathlib import Path
 frame = Path(sys.argv[1]).read_bytes()
-assert len(frame) == 12 and max(abs(value - (0, 255, 0)[i % 3]) for i, value in enumerate(frame)) <= 2, frame
-print("Decoded BT.709 pressure source:", tuple(frame[:3]), flush=True)
+expected = [(255, 0, 0), (32, 64, 160), (0, 255, 0), (128, 128, 128), (0, 0, 255)]
+assert len(frame) == 1280 * 3, len(frame)
+samples = [list(frame[x * 3:x * 3 + 3]) for x in range(128, 1280, 256)]
+assert all(max(abs(a - b) for a, b in zip(pixel, rgb)) <= 3 for pixel, rgb in zip(samples, expected)), samples
+Path(sys.argv[2]).write_text(json.dumps(samples) + "\n")
+print("Decoded BT.709 pressure source:", samples, flush=True)
 PY
 sha256sum "$out/assets/colors.mkv" "$out"/assets/tv-* "$prefix/lib/libmpv.so" "$prefix/lib/libmediamanager_android.so"
 cp -L "$prefix"/lib/*.so "$out/lib/x86_64/"

@@ -11,6 +11,7 @@ from PIL import Image
 out = Path(sys.argv[1])
 out.mkdir(parents=True, exist_ok=True)
 package = "dev.mediamanager.surfacetest"
+decoded_palette = json.loads((Path(sys.argv[2]).parent / "pressure-palette.json").read_text())
 
 
 def adb(*args):
@@ -20,6 +21,27 @@ def adb(*args):
 def playback_history():
     lines = adb("logcat", "-d", "-s", "MMTv:I", "-v", "raw").decode(errors="replace").splitlines()
     return [json.loads(line) for line in lines if line.startswith("{")]
+
+
+def compare_surface_colors(name, image):
+    def copies():
+        return [line for line in adb("logcat", "-d", "-s", "MMTvPixels:I", "-v", "raw").splitlines() if line.startswith(b"[")]
+
+    before = len(copies())
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        adb("shell", "input", "keyevent", "KEYCODE_INFO")
+        time.sleep(0.25)
+        frames = copies()
+        if len(frames) > before:
+            samples = json.loads(frames[-1])
+            assert len(samples) == 5 and all(len(pixel) == 3 for pixel in samples), samples
+            screen = [image.getpixel((image.width * x // 10, image.height // 2)) for x in (1, 3, 5, 7, 9)]
+            report = {"decodedBt709": decoded_palette, "surfacePixelCopy": samples, "systemScreenshot": screen}
+            (out / (name + "-palette.json")).write_text(json.dumps(report, indent=2) + "\n")
+            print(name, report, flush=True)
+            return report
+    raise AssertionError(f"No SurfaceView pixels for {name}")
 
 
 def system_color_reference():
@@ -35,6 +57,7 @@ def system_color_reference():
                 pixel = image.getpixel((image.width // 2, image.height // 2))
                 if pixel[1] > 170:
                     (out / "system-pressure.png").write_bytes(data)
+                    compare_surface_colors("system-pressure", image)
                     (out / "system-pressure-layers.txt").write_bytes(adb("shell", "dumpsys", "SurfaceFlinger"))
                     print("Android VideoView reference on the same BT.709 input:", pixel, flush=True)
                     return pixel
@@ -112,6 +135,7 @@ try:
                        and s["time"] >= 12 and s["statistics"].get("output") in ("mediacodec_embed", "gpu-next"),
                        lambda s: system_pixel if s["statistics"].get("output") == "mediacodec_embed" else (0, 255, 0))
     # A busy television can leave GPU output before the first screencap returns.
+    assert abs(observed["statistics"]["sourceFps"] - 120) < 0.01, observed
     gpu_times = [s["time"] for s in playback_history() if s.get("title") == stress_title
                  and s["statistics"].get("output") == "gpu-next"
                  and s["statistics"].get("hardwareDecoder") == "mediacodec-copy" and s["time"] > 0]
@@ -123,12 +147,16 @@ try:
         observe("automatic-direct", lambda s: s.get("title") == stress_title
                 and s["statistics"].get("output") == "mediacodec_embed"
                 and s["statistics"].get("hardwareDecoder") == "mediacodec", system_pixel, tolerance=4)
+        with Image.open(out / "automatic-direct.png").convert("RGB") as image:
+            compare_surface_colors("automatic-direct", image)
     else:
         assert observed["statistics"]["output"] == "gpu-next"
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_UP")
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_RIGHT")
     observe("high-rate-manual-gpu", lambda s: s.get("outputMode") == "gpu" and s["paused"]
             and abs(s["time"] - 40) < 0.1 and s["statistics"].get("output") == "gpu-next", (0, 255, 0))
+    with Image.open(out / "high-rate-manual-gpu.png").convert("RGB") as image:
+        compare_surface_colors("manual-gpu", image)
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_DOWN")
     observe("high-rate-auto-restored", lambda s: s.get("outputMode") == "auto" and s["paused"]
             and abs(s["time"] - 40) < 0.1 and s["statistics"].get("output") == "gpu-next", (0, 255, 0))

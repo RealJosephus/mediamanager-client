@@ -41,7 +41,8 @@ final class TvVideoOutputPolicy {
     boolean finished() { return phase == Phase.RESTORED || preference != Mode.AUTO; }
     void restored() { phase = Phase.RESTORED; }
 
-    Change observe(long now, double position, long dropped, String output, String decoder, boolean seekable) {
+    Change observe(long now, double position, long dropped, String output, String decoder, boolean seekable,
+                   double sourceFps, double displayHz) {
         if (automaticDirect()) {
             if (Double.isNaN(switchPosition)) switchPosition = position;
             boolean advancing = phase == Phase.DIRECT || position > switchPosition + 0.08;
@@ -65,7 +66,10 @@ final class TvVideoOutputPolicy {
         double advance = position - lastPosition;
         boolean playing = lastTime >= 0 && elapsed >= 700 && elapsed <= 1600
                 && advance >= elapsed * 0.00045 && advance <= elapsed * 0.00155;
-        slowWindows = playing && dropped - lastDrops >= 4 ? slowWindows + 1 : 0;
+        // A 60 Hz screen can only present half the pictures of a 120 fps movie even on an idle GPU.
+        double unavoidable = playing && sourceFps > 0 && sourceFps < Double.POSITIVE_INFINITY && displayHz > 0
+                ? Math.ceil(Math.max(0, sourceFps * advance - displayHz * elapsed / 1000.0)) : 0;
+        slowWindows = playing && dropped - lastDrops - unavoidable >= 4 ? slowWindows + 1 : 0;
         lastTime = now;
         lastDrops = dropped;
         lastPosition = position;

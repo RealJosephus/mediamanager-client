@@ -11,6 +11,7 @@ import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.provider.OpenableColumns;
+import android.view.Display;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -221,9 +222,10 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         if (time > 0) resumeTime = time;
         try {
             JSONObject state = new JSONObject(info(player));
+            Display display = picture.getDisplay();
             TvVideoOutputPolicy.Change change = tvOutput.observe(SystemClock.elapsedRealtime(), time,
                 state.optLong("dropped", -1), state.optString("output"), state.optString("hardwareDecoder"),
-                state.optBoolean("seekable"));
+                state.optBoolean("seekable"), state.optDouble("sourceFps"), display == null ? 0 : display.getRefreshRate());
             if (change == TvVideoOutputPolicy.Change.DIRECT) {
                 android.util.Log.i("MMPlayback", "GPU dropped frames in two consecutive windows: " + state);
                 setDirectVideoOutput(true);

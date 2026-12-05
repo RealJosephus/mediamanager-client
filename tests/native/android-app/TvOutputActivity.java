@@ -3,12 +3,17 @@ package dev.mediamanager.surfacetest;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.media.MediaPlayer;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.PixelCopy;
+import android.view.SurfaceView;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.widget.VideoView;
@@ -17,6 +22,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -75,6 +81,29 @@ public final class TvOutputActivity extends Activity {
             Log.i("MMTv", state.toString());
         } catch (JSONException error) { throw new IllegalStateException(error); }
         overlay.postDelayed(this::observe, 500);
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() != KeyEvent.KEYCODE_INFO) return super.dispatchKeyEvent(event);
+        if (event.getAction() == KeyEvent.ACTION_UP) {
+            SurfaceView source = reference == null ? (SurfaceView)surface.getChildAt(0) : reference;
+            Bitmap bitmap = Bitmap.createBitmap(100, 40, Bitmap.Config.ARGB_8888);
+            PixelCopy.request(source, bitmap, code -> {
+                try {
+                    if (code != PixelCopy.SUCCESS) {
+                        Log.w("MMTvPixels", "Surface copy returned " + code);
+                        return;
+                    }
+                    JSONArray samples = new JSONArray();
+                    for (int x = 10; x < 100; x += 20) {
+                        int color = bitmap.getPixel(x, 20);
+                        samples.put(new JSONArray().put(Color.red(color)).put(Color.green(color)).put(Color.blue(color)));
+                    }
+                    Log.i("MMTvPixels", samples.toString());
+                } finally { bitmap.recycle(); }
+            }, new Handler(Looper.getMainLooper()));
+        }
+        return true;
     }
 
     @Override public boolean onKeyUp(int key, KeyEvent event) {

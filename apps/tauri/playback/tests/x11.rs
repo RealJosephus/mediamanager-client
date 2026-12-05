@@ -89,6 +89,7 @@ fn embeds_gpu_next_resizes_seeks_and_joins_the_video_child() -> Result<(), Box<d
         assert_eq!(stats.output.as_deref(), Some("gpu-next"));
         assert!(stats.context.is_some());
         assert_eq!(stats.video_codec.as_deref(), Some("ffv1"));
+        assert_eq!(stats.source_fps, Some(24.0));
         assert_eq!((stats.width, stats.height), (Some(128), Some(72)));
         player.set_paused(true)?;
         until("pause did not reach the current file", || {
