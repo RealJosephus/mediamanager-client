@@ -3,7 +3,7 @@ import "./global.css";
 import { FlashList, type ListRenderItemInfo } from "@shopify/flash-list";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  AppState, BackHandler, Image, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View,
+  AppState, BackHandler, Image, Platform, Pressable, StyleSheet, Text, TextInput, TVEventControl, useWindowDimensions, View,
 } from "react-native";
 import { Action } from "./Action";
 import { VideoPlayer, supportsVideo } from "./VideoPlayer";
@@ -73,7 +73,11 @@ export function App() {
   useEffect(() => {
     if (screen.kind === "library") return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => { back(); return true; });
-    return () => subscription.remove();
+    if (Platform.OS === "ios" && Platform.isTV) TVEventControl.enableTVMenuKey();
+    return () => {
+      subscription.remove();
+      if (Platform.OS === "ios" && Platform.isTV) TVEventControl.disableTVMenuKey();
+    };
   }, [back, screen.kind]);
   const open = useCallback((item: CachedMedia) => {
     returning.current[kind] = item.uri;

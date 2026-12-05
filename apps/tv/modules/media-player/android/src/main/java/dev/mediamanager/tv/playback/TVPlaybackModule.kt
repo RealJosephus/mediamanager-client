@@ -56,6 +56,7 @@ class TVPlaybackModule : Module() {
             AsyncFunction("playbackState") { view: TVPlaybackView -> view.state() }
             AsyncFunction("setPaused") { view: TVPlaybackView, paused: Boolean -> view.playback.setPaused(paused) }
             AsyncFunction("seek") { view: TVPlaybackView, seconds: Double -> view.playback.seek(seconds) }
+            AsyncFunction("setVideoOutputMode") { view: TVPlaybackView, mode: String -> view.playback.setVideoOutputMode(mode) }
             OnViewDestroys { view: TVPlaybackView -> view.playback.close() }
         }
     }

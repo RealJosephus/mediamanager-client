@@ -5,16 +5,20 @@ import { StyleSheet, Text, View, type ViewProps } from "react-native";
 import { Action } from "./Action";
 import type { CachedMedia } from "./media-files";
 
+const outputs = { auto: "common:automatic", gpu: "player:gpu", direct: "player:decoderSurface" } as const;
+type OutputMode = keyof typeof outputs;
 interface PlaybackHandle {
   playbackState(): Promise<string>;
   setPaused(value: boolean): Promise<void>;
   seek(seconds: number): Promise<void>;
+  setVideoOutputMode(mode: OutputMode): Promise<void>;
 }
 interface PlaybackState {
   error?: string;
   time: number;
   duration: number;
   paused: boolean;
+  outputMode?: OutputMode;
   statistics: { output?: string; hardwareDecoder?: string; videoCodec?: string };
 }
 export const supportsVideo = requireOptionalNativeModule("TVPlayback") !== null;
@@ -56,6 +60,7 @@ export function VideoPlayer({ item, close, insets }: {
   const seek = (delta: number) => {
     if (state && state.duration > 0) command(handle => handle.seek(Math.min(state.duration, Math.max(0, state.time + delta))));
   };
+  const output = state?.outputMode;
   return <View className="flex-1 bg-black">
     {Surface ? <Surface ref={surface} source={item.uri} style={StyleSheet.absoluteFill} /> : null}
     <View pointerEvents="box-none" className="flex-1 justify-between" style={insets}>
@@ -75,6 +80,8 @@ export function VideoPlayer({ item, close, insets }: {
           <Action overlay label={t('common:statistics')} press={() => setStatistics(value => !value)} />
           <Text style={{ fontVariant: ["tabular-nums"] }} className="text-osd bg-canvas text-lg px-2">{timecode(state?.time ?? 0)} / {timecode(state?.duration ?? 0)}</Text>
         </View>
+        {statistics && output ? <Action overlay label={t('player:outputMode', { mode: t(outputs[output]) })} press={() =>
+          command(handle => handle.setVideoOutputMode(output === "auto" ? "gpu" : output === "gpu" ? "direct" : "auto"))} /> : null}
       </View>
     </View>
   </View>;

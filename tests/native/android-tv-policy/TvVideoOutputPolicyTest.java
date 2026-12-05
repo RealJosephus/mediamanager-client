@@ -40,6 +40,21 @@ public final class TvVideoOutputPolicyTest {
         expect(DIRECT, gpu(policy, 8, 8, 13));
         expect(NONE, policy.observe(9000, 8, 0, "mediacodec_embed", "mediacodec", true));
         expect(RESTORE_GPU, policy.observe(13000, 8, 0, "mediacodec_embed", "mediacodec", true));
+        for (String value : new String[]{"gpu", "direct"}) {
+            policy.setPreference(TvVideoOutputPolicy.Mode.parse(value));
+            if (!value.equals(policy.preference().key)) throw new AssertionError("Lost manual selection");
+            for (int i = 1; i < 7; i++) expect(NONE, gpu(policy, i, i, i * 10));
+        }
+        try {
+            TvVideoOutputPolicy.Mode.parse("unknown");
+            throw new AssertionError("Accepted unknown output");
+        } catch (IllegalArgumentException expected) { }
+        if (!"direct".equals(policy.preference().key)) throw new AssertionError("Invalid selection changed output");
+        policy.startTitle();
+        if (!"auto".equals(policy.preference().key)) throw new AssertionError("A new title must start in automatic mode");
+        expect(NONE, gpu(policy, 1, 1, 0));
+        expect(NONE, gpu(policy, 2, 2, 8));
+        expect(DIRECT, gpu(policy, 3, 3, 16));
         System.out.println("TV output verified for stable playback, drops, seeks, pause, recovery and a new title");
     }
 }

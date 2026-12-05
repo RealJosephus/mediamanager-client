@@ -21,6 +21,15 @@ ffmpeg -v error -f lavfi -i 'color=lime:s=1280x720:r=120:d=45,format=rgb24,scale
   -threads 2 -c:v libx264 -preset ultrafast -profile:v baseline -bf 0 -g 120 -c:a aac -fflags +bitexact \
   -colorspace bt709 -color_trc bt709 -color_primaries bt709 -color_range tv \
   -map_metadata -1 -y "$out/assets/tv-pressure.mp4"
+ffmpeg -v error -i "$out/assets/tv-pressure.mp4" -frames:v 1 \
+  -vf 'crop=2:2,scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=rgb24' -f rawvideo -y "$out/pressure.rgb"
+python3 - "$out/pressure.rgb" <<'PY'
+import sys
+from pathlib import Path
+frame = Path(sys.argv[1]).read_bytes()
+assert len(frame) == 12 and max(abs(value - (0, 255, 0)[i % 3]) for i, value in enumerate(frame)) <= 2, frame
+print("Decoded BT.709 pressure source:", tuple(frame[:3]), flush=True)
+PY
 sha256sum "$out/assets/colors.mkv" "$out"/assets/tv-* "$prefix/lib/libmpv.so" "$prefix/lib/libmediamanager_android.so"
 cp -L "$prefix"/lib/*.so "$out/lib/x86_64/"
 bash tools/build-quest-runtime.sh .test-input/quest x86_64

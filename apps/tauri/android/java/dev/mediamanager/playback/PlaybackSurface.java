@@ -191,12 +191,21 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
 
     public double currentTime() { requireOpen(); return player == 0 ? resumeTime : position(player); }
     public Uri currentDocument() { requireOpen(); return document; }
-    /** Switches this title between the GPU and Android's decoder-owned output surface. */
-    public void setDirectVideoOutput(boolean direct) {
-        requireOpen();
+    private void setDirectVideoOutput(boolean direct) {
         if (directVideo == direct) return;
         if (player != 0) videoOutput(player, direct);
         directVideo = direct;
+    }
+
+    /** A manual selection stays active for this title, including across seeks and surface recreation. */
+    public void setVideoOutputMode(String mode) {
+        requireOpen();
+        if (tvOutput == null || title == null) throw new IllegalStateException("Select a television video");
+        TvVideoOutputPolicy.Mode selected = TvVideoOutputPolicy.Mode.parse(mode);
+        if (tvOutput.preference() == selected) return;
+        setDirectVideoOutput(selected == TvVideoOutputPolicy.Mode.DIRECT);
+        tvOutput.setPreference(selected);
+        scheduleTvCheck();
     }
 
     private void scheduleTvCheck() {
@@ -256,6 +265,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         }
         if (state == null) state = new JSONObject()
             .put("time", resumeTime).put("duration", 0).put("paused", paused || title == null).put("ended", false);
+        if (tvOutput != null) state.put("outputMode", tvOutput.preference().key);
         return state.put("title", title == null ? JSONObject.NULL : title);
     }
     public String statistics() {

@@ -83,7 +83,14 @@ try:
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_LEFT")
     wait_focus(re.escape(f"Photo {index - 1:03d}.png"))
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_UP")
-    wait_focus(re.escape(f"Photo {index - 5:03d}.png"))
+    adjacent = f"Photo {index - 5:03d}.png"
+    wait_focus(re.escape(adjacent))
+    remote("DPAD_CENTER")
+    wait_focus("Back to photos")
+    adjacent_pixel = wait_pixel("adjacent-photo", color(index - 5))
+    assert adjacent_pixel != pixel
+    remote("BACK")
+    wait_focus(re.escape(adjacent))
     print(json.dumps({"selected": name, "pixel": pixel, "coldStartMs": int(re.search(r"TotalTime: (\d+)", launch)[1])}), flush=True)
 
     adb("shell", "am", "force-stop", package)
@@ -112,6 +119,18 @@ try:
     labels = [node.get("text", "") for node in window()]
     stats = next((label for label in labels if re.search(r"gpu-next|mediacodec_embed", label) and "h264" in label), None)
     assert stats, labels
+    remote("DPAD_DOWN")
+    wait_focus("Video output · Automatic")
+    for mode, output in [("GPU", "gpu-next"), ("Decoder surface", "mediacodec_embed"), ("Automatic", "gpu-next")]:
+        remote("DPAD_CENTER")
+        wait_focus("Video output · " + mode)
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if any(output in node.get("text", "") and "h264" in node.get("text", "") for node in window()):
+                break
+        else:
+            raise AssertionError(f"{mode} did not select {output}")
+        wait_pixel("video-" + output, (255, 0, 254))
     remote("BACK")
     wait_focus(r"Television colors\.mkv")
     print(json.dumps({"video": "Television colors.mkv", "paused": green, "seek": magenta, "statistics": stats}), flush=True)

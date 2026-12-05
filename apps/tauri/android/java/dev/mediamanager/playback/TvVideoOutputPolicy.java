@@ -3,17 +3,33 @@ package dev.mediamanager.playback;
 /** Counts dropped pictures only across uninterrupted, advancing GPU playback. */
 final class TvVideoOutputPolicy {
     enum Change { NONE, DIRECT, RESTORE_GPU }
+    enum Mode {
+        AUTO("auto"), GPU("gpu"), DIRECT("direct");
+        final String key;
+        Mode(String key) { this.key = key; }
+        static Mode parse(String value) {
+            for (Mode mode : values()) if (mode.key.equals(value)) return mode;
+            throw new IllegalArgumentException("Invalid television video output");
+        }
+    }
     private enum Phase { GPU, CHECKING, DIRECT, RESTORED }
     private Phase phase = Phase.GPU;
+    private Mode preference = Mode.AUTO;
     private long lastTime, lastDrops, unconfirmedSince;
     private double lastPosition, switchPosition;
     private int slowWindows;
 
     void startTitle() {
+        setPreference(Mode.AUTO);
+    }
+
+    void setPreference(Mode value) {
+        preference = value;
         phase = Phase.GPU;
         interrupt();
     }
 
+    Mode preference() { return preference; }
     void interrupt() {
         lastTime = -1;
         slowWindows = 0;
@@ -22,7 +38,7 @@ final class TvVideoOutputPolicy {
     }
 
     boolean automaticDirect() { return phase == Phase.CHECKING || phase == Phase.DIRECT; }
-    boolean finished() { return phase == Phase.RESTORED; }
+    boolean finished() { return phase == Phase.RESTORED || preference != Mode.AUTO; }
     void restored() { phase = Phase.RESTORED; }
 
     Change observe(long now, double position, long dropped, String output, String decoder, boolean seekable) {

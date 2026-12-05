@@ -48,12 +48,16 @@ final class FocusTests: XCTestCase {
         let expected = [17, 29, 47].map { 35 + (index * $0) % 181 }
         let pixel = try centerPixel(expected, name: name)
         remote.press(.menu)
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
         XCTAssertTrue(focused(name).waitForExistence(timeout: 10), app.debugDescription)
         remote.press(.left)
         XCTAssertTrue(focused(String(format: "Photo %03d.png", index - 1)).waitForExistence(timeout: 5))
         remote.press(.up)
         XCTAssertTrue(focused(String(format: "Photo %03d.png", index - 5)).waitForExistence(timeout: 5))
         print("Restored \(name) after reading the center pixel \(pixel)")
+        remote.press(.menu)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5)
+                      || app.wait(for: .runningBackgroundSuspended, timeout: 5))
     }
 
     @MainActor
@@ -86,6 +90,7 @@ final class FocusTests: XCTestCase {
         XCTAssertTrue(stats.waitForExistence(timeout: 5), app.debugDescription)
         print("Metal playback: \(green), paused seek: \(magenta), \(stats.label)")
         remote.press(.menu)
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
         XCTAssertTrue(focused(title).waitForExistence(timeout: 10), app.debugDescription)
     }
 }

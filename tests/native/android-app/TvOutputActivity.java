@@ -4,12 +4,14 @@ import android.app.Activity;
 import android.app.ActivityManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.media.MediaPlayer;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.widget.FrameLayout;
 import android.widget.TextView;
+import android.widget.VideoView;
 import dev.mediamanager.playback.PlaybackSurface;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -20,6 +22,7 @@ import org.json.JSONObject;
 
 public final class TvOutputActivity extends Activity {
     private PlaybackSurface surface;
+    private VideoView reference;
     private TextView overlay;
     private boolean direct;
 
@@ -32,12 +35,6 @@ public final class TvOutputActivity extends Activity {
         Log.i("MMTv", "Television RAM bytes " + memory.totalMem);
         FrameLayout stage = new FrameLayout(this);
         stage.setBackgroundColor(Color.BLACK);
-        surface = new PlaybackSurface(this, true);
-        stage.addView(surface, new FrameLayout.LayoutParams(-1, -1));
-        overlay = new TextView(this);
-        overlay.setTextColor(Color.WHITE);
-        overlay.setText("MediaManager TV");
-        stage.addView(overlay, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         setContentView(stage);
         boolean pressure = getIntent().getBooleanExtra("pressure", false);
         File movie = new File(getFilesDir(), pressure ? "Television pressure.mp4" : "Television colors.mkv");
@@ -47,6 +44,25 @@ public final class TvOutputActivity extends Activity {
             int count;
             while ((count = input.read(buffer)) != -1) out.write(buffer, 0, count);
         } catch (IOException error) { throw new IllegalStateException(error); }
+        if (getIntent().getBooleanExtra("systemReference", false)) {
+            reference = new VideoView(this);
+            stage.addView(reference, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+            reference.setOnInfoListener((player, what, extra) -> {
+                if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                    Log.i("MMTvReference", "System player presented " + player.getVideoWidth() + "x" + player.getVideoHeight());
+                }
+                return false;
+            });
+            reference.setVideoPath(movie.getAbsolutePath());
+            reference.start();
+            return;
+        }
+        surface = new PlaybackSurface(this, true);
+        stage.addView(surface, new FrameLayout.LayoutParams(-1, -1));
+        overlay = new TextView(this);
+        overlay.setTextColor(Color.WHITE);
+        overlay.setText("MediaManager TV");
+        stage.addView(overlay, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         surface.open(movie.getAbsolutePath());
         overlay.post(this::observe);
     }
@@ -62,10 +78,17 @@ public final class TvOutputActivity extends Activity {
     }
 
     @Override public boolean onKeyUp(int key, KeyEvent event) {
+        if (surface == null) return super.onKeyUp(key, event);
         switch (key) {
             case KeyEvent.KEYCODE_DPAD_CENTER:
                 direct = !direct;
-                surface.setDirectVideoOutput(direct);
+                surface.setVideoOutputMode(direct ? "direct" : "gpu");
+                return true;
+            case KeyEvent.KEYCODE_DPAD_UP:
+                surface.setVideoOutputMode("gpu");
+                return true;
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                surface.setVideoOutputMode("auto");
                 return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
                 surface.setPaused(true);
@@ -80,7 +103,8 @@ public final class TvOutputActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        surface.close();
+        if (surface != null) surface.close();
+        if (reference != null) reference.stopPlayback();
         super.onDestroy();
     }
 }

@@ -22,11 +22,35 @@ def playback_history():
     return [json.loads(line) for line in lines if line.startswith("{")]
 
 
-def observe(name, predicate, expected, caption=None):
+def system_color_reference():
+    adb("logcat", "-c")
+    adb("shell", "am", "start", "-W", "-n", package + "/.TvOutputActivity",
+        "--ez", "pressure", "true", "--ez", "systemReference", "true")
+    deadline = time.monotonic() + 30
+    try:
+        while time.monotonic() < deadline:
+            if b"System player presented 1280x720" in adb("logcat", "-d", "-s", "MMTvReference:I", "-v", "raw"):
+                data = adb("exec-out", "screencap", "-p")
+                image = Image.open(io.BytesIO(data)).convert("RGB")
+                pixel = image.getpixel((image.width // 2, image.height // 2))
+                if pixel[1] > 170:
+                    (out / "system-pressure.png").write_bytes(data)
+                    (out / "system-pressure-layers.txt").write_bytes(adb("shell", "dumpsys", "SurfaceFlinger"))
+                    print("Android VideoView reference on the same BT.709 input:", pixel, flush=True)
+                    return pixel
+            time.sleep(0.25)
+        raise AssertionError("Android VideoView did not present the reference movie")
+    finally:
+        (out / "system-pressure.log").write_bytes(adb("logcat", "-d", "-s", "MMTvReference:I", "MediaCodec:I", "CCodec:D"))
+        adb("shell", "am", "force-stop", package)
+
+
+def observe(name, predicate, expected, caption=None, tolerance=30):
     deadline = time.monotonic() + 35
     last = None
     pixel = None
     counts = None
+    data = None
     while time.monotonic() < deadline:
         states = playback_history()
         if states:
@@ -41,11 +65,16 @@ def observe(name, predicate, expected, caption=None):
                       "cyan": sum(r < 80 and g > 160 and b > 160 for r, g, b in colors)}
             subtitles_match = caption is None or (max(counts.values()) == 0 if caption == "clear"
                                                   else counts[caption] >= 40 and min(counts.values()) == 0)
-            if subtitles_match and all(abs(a - b) < 30 for a, b in zip(pixel, expected)):
+            target = expected(last) if callable(expected) else expected
+            if subtitles_match and all(abs(a - b) < tolerance for a, b in zip(pixel, target)):
                 (out / (name + ".png")).write_bytes(data)
                 print(name, image.size, pixel, counts, last, flush=True)
                 return last
         time.sleep(0.35)
+    if data:
+        (out / (name + "-mismatch.png")).write_bytes(data)
+    (out / (name + "-layers.txt")).write_bytes(adb("shell", "dumpsys", "SurfaceFlinger"))
+    (out / (name + "-codecs.txt")).write_bytes(adb("shell", "dumpsys", "media.codec"))
     raise AssertionError(f"{name}: last state {last}, center pixel {pixel}, subtitle pixels {counts}")
 
 
@@ -74,12 +103,13 @@ try:
     observe("stopped", lambda s: s["title"] is None and s["time"] == 0, (0, 0, 0), "clear")
     adb("shell", "am", "force-stop", package)
     (out / "transport.log").write_bytes(adb("logcat", "-d", "-s", "MMTv:V", "MMPlayback:V", "MediaCodec:I"))
+    system_pixel = system_color_reference()
     adb("logcat", "-c")
     adb("shell", "am", "start", "-W", "-n", package + "/.TvOutputActivity", "--ez", "pressure", "true")
     stress_title = "Television pressure.mp4"
     observed = observe("high-rate-output", lambda s: s.get("title") == stress_title
                        and s["time"] >= 12 and s["statistics"].get("output") in ("mediacodec_embed", "gpu-next"),
-                       (0, 255, 0))
+                       lambda s: system_pixel if s["statistics"].get("output") == "mediacodec_embed" else (0, 255, 0))
     # A busy television can leave GPU output before the first screencap returns.
     gpu_times = [s["time"] for s in playback_history() if s.get("title") == stress_title
                  and s["statistics"].get("output") == "gpu-next"
@@ -91,9 +121,23 @@ try:
     if changed:
         observe("automatic-direct", lambda s: s.get("title") == stress_title
                 and s["statistics"].get("output") == "mediacodec_embed"
-                and s["statistics"].get("hardwareDecoder") == "mediacodec", (0, 255, 0))
+                and s["statistics"].get("hardwareDecoder") == "mediacodec", system_pixel, tolerance=4)
     else:
         assert observed["statistics"]["output"] == "gpu-next"
+    adb("shell", "input", "keyevent", "KEYCODE_DPAD_UP")
+    adb("shell", "input", "keyevent", "KEYCODE_DPAD_RIGHT")
+    observe("high-rate-manual-gpu", lambda s: s.get("outputMode") == "gpu" and s["paused"]
+            and abs(s["time"] - 40) < 0.1 and s["statistics"].get("output") == "gpu-next", (0, 255, 0))
+    adb("shell", "input", "keyevent", "KEYCODE_DPAD_DOWN")
+    observe("high-rate-auto-restored", lambda s: s.get("outputMode") == "auto" and s["paused"]
+            and abs(s["time"] - 40) < 0.1 and s["statistics"].get("output") == "gpu-next", (0, 255, 0))
+    if changed:
+        with Image.open(out / "automatic-direct.png").convert("RGB") as image:
+            direct_pixel = image.getpixel((image.width // 2, image.height // 2))
+        assert all(abs(a - b) < 30 for a, b in zip(direct_pixel, (0, 255, 0))), (
+            f"BT.709 direct output {direct_pixel} differs from the encoded green; Android VideoView {system_pixel}"
+        )
 finally:
-    (out / "device.log").write_bytes(adb("logcat", "-d", "-s", "MMTv:V", "MMPlayback:V", "MediaCodec:I", "AndroidRuntime:E", "DEBUG:F"))
+    (out / "device.log").write_bytes(adb("logcat", "-d", "-s", "MMTv:V", "MMPlayback:V", "MediaCodec:I",
+                                         "CCodec:D", "CCodecConfig:D", "SurfaceUtils:D", "AndroidRuntime:E", "DEBUG:F"))
     adb("shell", "am", "force-stop", package)
