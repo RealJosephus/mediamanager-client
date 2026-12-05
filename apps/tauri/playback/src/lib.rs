@@ -237,13 +237,12 @@ impl<S> NativePlayer<S> {
         ] {
             self.command(&["set", name, value])?;
         }
-        // Resolve colors close to the SDR gamut boundary without adding shader samples.
-        self.command(&[
-            "change-list",
-            "libplacebo-opts",
-            "append",
-            "lut3d_size_C=64",
-        ])
+        // Keep the source chromaticity through the tone curve. The relative gamut map
+        // then handles colors outside the display primaries.
+        for option in ["film_strength=0", "lut3d_size_C=64"] {
+            self.command(&["change-list", "libplacebo-opts", "append", option])?;
+        }
+        Ok(())
     }
 
     #[cfg(target_os = "android")]

@@ -45,9 +45,9 @@ fn check_srgb_mapping(surface: &Surface, fixtures: &std::path::Path) -> Result<(
     let player = NativePlayer::attach(surface.handle(), true)?;
     player.tone_map_to_srgb()?;
     // The square movie is centered in the 320 by 180 window. X11 stores BGRX.
-    let read = || {
+    let read = |offset: i16| {
         [92, 137, 182, 227].map(|x| {
-            let bgr = surface.pixel(x, 90);
+            let bgr = surface.pixel(x + offset, 90);
             [bgr[2], bgr[1], bgr[0]]
         })
     };
@@ -55,7 +55,7 @@ fn check_srgb_mapping(surface: &Surface, fixtures: &std::path::Path) -> Result<(
         let movie = fixtures.join(format!("headset-{curve}.mp4"));
         player.open_at(movie.to_str().unwrap(), 0.5, true)?;
         until("the four HDR gray patches did not appear", || {
-            let [black, dim, bright, white] = read().map(|rgb| rgb[1]);
+            let [black, dim, bright, white] = read(0).map(|rgb| rgb[1]);
             black < 23 && dim > 28 && dim < 145 && bright > 140 && white > 235
         });
         for (time, reverse) in [(4.5, false), (6.5, true), (4.5, false)] {
@@ -64,25 +64,29 @@ fn check_srgb_mapping(surface: &Surface, fixtures: &std::path::Path) -> Result<(
             until(
                 "the mapped RGB colors differ from the Rec. 709 patches",
                 || {
-                    let mut rgb = read();
-                    if reverse {
-                        rgb.reverse();
-                    }
+                    let samples = [-2, 0, 2].map(|offset| {
+                        let mut rgb = read(offset);
+                        if reverse {
+                            rgb.reverse();
+                        }
+                        rgb
+                    });
                     let patch = surface.pixel(160, 22);
                     let lit = patch[1];
                     let expected = [[lit, 0, 0], [0, lit, 0], [0, 0, lit], [lit, lit, 0]];
-                    if last != Some(rgb) {
-                        println!("{curve} at {time}s: {rgb:?}, reference {expected:?}");
-                        last = Some(rgb);
+                    if last != Some(samples) {
+                        println!("{curve} at {time}s: {samples:?}, reference {expected:?}");
+                        last = Some(samples);
                     }
                     (29..145).contains(&lit)
                         && patch[0].abs_diff(lit) <= 6
                         && patch[2].abs_diff(lit) <= 6
-                        && rgb
-                            .iter()
-                            .flatten()
-                            .zip(expected.iter().flatten())
-                            .all(|(a, b)| a.abs_diff(*b) <= 18)
+                        && samples.iter().all(|rgb| {
+                            rgb.iter()
+                                .flatten()
+                                .zip(expected.iter().flatten())
+                                .all(|(a, b)| a.abs_diff(*b) <= 18)
+                        })
                 },
             );
         }

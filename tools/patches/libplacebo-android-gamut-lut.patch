@@ -1,6 +1,33 @@
 --- a/src/shaders/colorspace.c
 +++ b/src/shaders/colorspace.c
-@@ -1866,8 +1866,23 @@
+@@ -1707,7 +1707,7 @@
+ }
+ 
+ static void visualize_gamut_map(pl_shader sh, pl_rect2df rc,
+-                                ident_t lut, float hue, float theta,
++                                ident_t lut, ident_t chroma_offset, float hue, float theta,
+                                 const struct pl_gamut_map_params *params)
+ {
+     ident_t ipt2lms = SH_MAT3(pl_ipt_ipt2lms);
+@@ -1757,7 +1757,7 @@
+          "idx.y = 2.0 * length(ipt.yz);                         \n"
+          "idx.z = %f * atan(ipt.z, ipt.y) + 0.5;                \n"
+          "vec3 mapped = "$"(idx).xyz;                           \n"
+-         "mapped.yz -= vec2(32768.0/65535.0);                   \n"
++         "mapped.yz -= vec2("$");                               \n"
+          "float mappedhue = atan(mapped.z, mapped.y);           \n"
+          "float mappedchroma = length(mapped.yz);               \n"
+          "ipt = mapped;                                         \n"
+@@ -1801,7 +1801,7 @@
+          lms2rgb_src,
+          lms2rgb_dst,
+          0.5f / M_PI,
+-         lut);
++         lut, chroma_offset);
+ }
+ 
+ static void ipt_convert(pl_shader sh, ident_t rgb2lms, ident_t lms2ipt,
+@@ -1866,8 +1866,24 @@
      void *tmp = pl_alloc(NULL, lut_size * sizeof(float) * lut_params->lut_stride);
      pl_gamut_map_generate(tmp, lut_params);
  
@@ -10,8 +37,9 @@
 +        float *out = data;
 +        for (int i = 0; i < lut_size; i++) {
 +            out[0] = PL_CLAMP(in[0], 0.0f, 1.0f);
-+            out[1] = PL_CLAMP(in[1] + 32768.0f / 65535.0f, 0.0f, 1.0f);
-+            out[2] = PL_CLAMP(in[2] + 32768.0f / 65535.0f, 0.0f, 1.0f);
++            // Half floats retain more precision for low chroma when stored around zero.
++            out[1] = in[1];
++            out[2] = in[2];
 +            out[3] = 0;
 +            in += 3;
 +            out += 4;
@@ -25,7 +53,7 @@
      uint16_t *out = data;
      pl_assert(lut_params->lut_stride == 3);
      pl_assert(params->comps == 4);
-@@ -2121,6 +2136,8 @@
+@@ -2121,6 +2137,8 @@
      }
  
      pl_fmt gamut_fmt = pl_find_fmt(SH_GPU(sh), PL_FMT_UNORM, 4, 16, 16, PL_FMT_CAP_LINEAR);
@@ -34,3 +62,51 @@
      if (!gamut_fmt) {
          gamut.function = &pl_gamut_map_saturation;
          can_fast = true;
+@@ -2371,6 +2389,10 @@
+     if (need_gamut_map) {
+         const struct pl_gamut_map_function *fun = gamut.function;
+         sh_describef(sh, "gamut map (%s)", fun->name);
++        const bool signed_chroma = gamut_fmt->type == PL_FMT_FLOAT;
++        uint64_t signature = gamut_map_signature(&gamut);
++        if (signed_chroma)
++            pl_hash_merge(&signature, pl_str0_hash("signed chroma"));
+ 
+         pl_assert(obj);
+         ident_t lut = sh_lut(sh, sh_lut_params(
+@@ -2383,7 +2405,7 @@
+             .height     = gamut.lut_size_C,
+             .depth      = gamut.lut_size_h,
+             .comps      = 4,
+-            .signature  = gamut_map_signature(&gamut),
++            .signature  = signature,
+             .cache      = SH_CACHE(sh),
+             .fill       = fill_gamut_lut,
+             .priv       = &gamut,
+@@ -2395,15 +2417,16 @@
+ 
+         // 3D LUT lookup (in ICh space)
+         const float lut_range = gamut.max_luma - gamut.min_luma;
++        ident_t chroma_offset = SH_FLOAT(signed_chroma ? 0.0f : 32768.0f / 65535.0f);
+         GLSL("vec3 idx;                             \n"
+              "idx.x = "$" * ipt.x + "$";            \n"
+              "idx.y = 2.0 * length(ipt.yz);         \n"
+              "idx.z = %f * atan(ipt.z, ipt.y) + 0.5;\n"
+              "ipt = "$"(idx).xyz;                   \n"
+-             "ipt.yz -= vec2(32768.0/65535.0);      \n",
++             "ipt.yz -= vec2("$");                  \n",
+              SH_FLOAT(1.0f / lut_range),
+              SH_FLOAT(-gamut.min_luma / lut_range),
+-             0.5f / M_PI, lut);
++             0.5f / M_PI, lut, chroma_offset);
+ 
+         if (params->show_clipping) {
+             GLSL("clip_lo = clip_lo || any(lessThan(idx, vec3(0.0)));    \n"
+@@ -2411,7 +2434,7 @@
+         }
+ 
+         if (params->visualize_lut) {
+-            visualize_gamut_map(sh, params->visualize_rect, lut,
++            visualize_gamut_map(sh, params->visualize_rect, lut, chroma_offset,
+                                 params->visualize_hue, params->visualize_theta,
+                                 &gamut);
+         }

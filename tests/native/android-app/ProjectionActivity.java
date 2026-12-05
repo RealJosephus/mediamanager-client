@@ -290,6 +290,7 @@ public final class ProjectionActivity extends Activity {
         int[] rgb = new int[12];
         int[] expectedRgb = null;
         int maxColorError = 0;
+        int worstX = 0, worstPixel = 0;
         do {
             if (renderer != null) renderer.present();
             try (Image image = output.acquireLatestImage()) {
@@ -312,14 +313,24 @@ public final class ProjectionActivity extends Activity {
                         int lit = Color.green(patch);
                         expectedRgb = new int[]{lit, 0, 0, 0, lit, 0, 0, 0, lit, lit, lit, 0};
                         matches = lit > 28 && lit < 145 && Math.abs(Color.red(patch) - lit) <= 6 && Math.abs(Color.blue(patch) - lit) <= 6;
+                        for (int x : new int[]{76, 84}) {
+                            int gray = pixel(image.getPlanes()[0], x, 20);
+                            matches &= Math.abs(Color.red(gray) - lit) <= 6 && Math.abs(Color.green(gray) - lit) <= 6
+                                    && Math.abs(Color.blue(gray) - lit) <= 6;
+                        }
                         maxColorError = 0;
                         for (int i = 0; i < levels.length; i++) {
                             int x = 20 + 40 * (reversed ? 3 - i : i);
                             for (int dx = -2; dx <= 2; dx += 2) {
                                 int sample = pixel(image.getPlanes()[0], x + dx, 80);
-                                maxColorError = Math.max(maxColorError, Math.abs(Color.red(sample) - expectedRgb[3 * i]));
-                                maxColorError = Math.max(maxColorError, Math.abs(Color.green(sample) - expectedRgb[3 * i + 1]));
-                                maxColorError = Math.max(maxColorError, Math.abs(Color.blue(sample) - expectedRgb[3 * i + 2]));
+                                int error = Math.max(Math.abs(Color.red(sample) - expectedRgb[3 * i]),
+                                        Math.max(Math.abs(Color.green(sample) - expectedRgb[3 * i + 1]),
+                                                 Math.abs(Color.blue(sample) - expectedRgb[3 * i + 2])));
+                                if (error > maxColorError) {
+                                    maxColorError = error;
+                                    worstX = x + dx;
+                                    worstPixel = sample;
+                                }
                             }
                         }
                         matches &= maxColorError <= 18;
@@ -338,7 +349,8 @@ public final class ProjectionActivity extends Activity {
             Thread.sleep(12);
         } while (SystemClock.uptimeMillis() < deadline);
         throw new AssertionError(curve + " reversed=" + reversed + " SDR RGB=" + Arrays.toString(rgb) +
-            " expected=" + Arrays.toString(expectedRgb) + " max color error=" + maxColorError + " " + PlaybackSurface.info(player));
+            " expected=" + Arrays.toString(expectedRgb) + " max color error=" + maxColorError + " at x=" + worstX +
+            " pixel=" + Integer.toHexString(worstPixel) + " " + PlaybackSurface.info(player));
     }
 
     private static boolean near(int color, int expected) {
