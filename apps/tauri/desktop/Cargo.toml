@@ -17,3 +17,6 @@ tauri = { version = "=2.13.0", features = ["custom-protocol"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "=0.19.0"
 gdkx11 = "=0.19.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_Controls_Dialogs", "Win32_UI_WindowsAndMessaging"] }

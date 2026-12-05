@@ -1,27 +1,18 @@
-use gtk::prelude::*;
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod platform;
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod platform;
+
 use mediamanager_native_playback::NativePlayer;
-use raw_window_handle::{
-    HandleError, HasWindowHandle, RawWindowHandle, WindowHandle, XlibWindowHandle,
-};
+use platform::Surface;
 use serde::Serialize;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use tauri::{Manager, WebviewWindow};
-
-struct Surface(gtk::Window);
-
-impl HasWindowHandle for Surface {
-    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-        let native = self.0.window().ok_or(HandleError::Unavailable)?;
-        let window = native
-            .downcast::<gdkx11::X11Window>()
-            .map_err(|_| HandleError::NotSupported)?;
-        // The player owns the GTK window and destroys its mpv child before dropping this surface.
-        Ok(unsafe {
-            WindowHandle::borrow_raw(RawWindowHandle::Xlib(XlibWindowHandle::new(window.xid())))
-        })
-    }
-}
 
 struct Playback {
     player: NativePlayer<Surface>,
@@ -94,16 +85,8 @@ fn playback_status(window: WebviewWindow) -> Result<Status, String> {
 
 #[tauri::command]
 fn choose_file(window: WebviewWindow) -> Result<(), String> {
-    let parent = window.gtk_window().map_err(|e| e.to_string())?;
-    let chooser = gtk::FileChooserNative::new(
-        Some("Open media"),
-        Some(&parent),
-        gtk::FileChooserAction::Open,
-        Some("Open"),
-        Some("Cancel"),
-    );
-    if chooser.run() == gtk::ResponseType::Accept {
-        open(&chooser.filename().ok_or("Select a local media file")?)?;
+    if let Some(path) = platform::pick(&window)? {
+        open(&path)?;
     }
     Ok(())
 }
@@ -132,44 +115,7 @@ fn fullscreen(window: WebviewWindow, enabled: bool) -> Result<(), String> {
     window.set_fullscreen(enabled).map_err(|e| e.to_string())
 }
 
-fn place_video(front: &gtk::ApplicationWindow, back: &gtk::Window) {
-    if let Some(window) = front.window() {
-        let (_, x, y) = window.origin();
-        back.move_(x, y);
-        back.resize(window.width().max(1), window.height().max(1));
-    }
-}
-
 fn setup(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
-    let front = window.gtk_window()?;
-    let back = gtk::Window::new(gtk::WindowType::Toplevel);
-    back.set_title("MediaManager video");
-    back.set_decorated(false);
-    back.set_accept_focus(false);
-    back.set_skip_taskbar_hint(true);
-    back.set_skip_pager_hint(true);
-    back.set_default_size(960, 540);
-    back.show();
-    front.set_transient_for(Some(&back));
-    let target = back.clone();
-    front.connect_configure_event(move |front, _| {
-        place_video(front, &target);
-        false
-    });
-    let target = back.clone();
-    front.connect_map(move |front| {
-        target.show();
-        place_video(front, &target);
-    });
-    let target = back.clone();
-    front.connect_unmap(move |_| target.hide());
-    let target = back.clone();
-    front.connect_destroy(move |_| {
-        PLAYBACK.with_borrow_mut(|state| {
-            state.take();
-        });
-        target.close();
-    });
     let mut software = false;
     let mut file = None;
     for arg in std::env::args_os().skip(1) {
@@ -181,7 +127,7 @@ fn setup(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
             return Err("Pass one local media file at a time".into());
         }
     }
-    let player = NativePlayer::attach(Surface(back), software)?;
+    let player = NativePlayer::attach(platform::create(window)?, software)?;
     PLAYBACK.with_borrow_mut(|state| {
         *state = Some(Playback {
             player,

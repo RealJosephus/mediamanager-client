@@ -11,5 +11,5 @@
     }],
     "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'" }
   },
-  "bundle": { "active": false, "icon": ["../../web/public/app-icon-192.png"] }
+  "bundle": { "active": false, "icon": ["../../web/public/app-icon-192.png", "icons/app.ico"] }
 }

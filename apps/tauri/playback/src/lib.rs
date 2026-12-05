@@ -47,6 +47,13 @@ impl<S: HasWindowHandle> NativePlayer<S> {
         for (name, value) in [
             (c"wid", id.as_str()),
             (c"vo", "gpu-next"),
+            #[cfg(windows)]
+            (c"gpu-api", "d3d11"),
+            #[cfg(windows)]
+            (
+                c"d3d11-warp",
+                if allow_software_gpu { "auto" } else { "no" },
+            ),
             (c"hwdec", "auto-safe"),
             (c"gpu-sw", if allow_software_gpu { "yes" } else { "no" }),
             (c"config", "no"),
