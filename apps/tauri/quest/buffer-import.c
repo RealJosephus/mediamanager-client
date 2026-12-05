@@ -34,7 +34,8 @@ static VkResult bind_image(VkInstance instance, VkPhysicalDevice gpu, VkDevice d
         return VK_ERROR_FORMAT_NOT_SUPPORTED;
     }
     report->operation = "select external memory";
-    if (!properties.memoryTypeBits || !properties.allocationSize) return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+    // An AHardwareBuffer import must use the exact allocation size reported by the driver, including zero.
+    if (!properties.memoryTypeBits) return VK_ERROR_INVALID_EXTERNAL_HANDLE;
     VkExternalFormatANDROID opaque = {.sType = VK_STRUCTURE_TYPE_EXTERNAL_FORMAT_ANDROID, .externalFormat = android_format.externalFormat};
     VkExternalMemoryImageCreateInfo external = {.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
         .pNext = report->format == VK_FORMAT_UNDEFINED ? &opaque : NULL, .handleTypes = handle_type};

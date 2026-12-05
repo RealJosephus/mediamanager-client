@@ -97,6 +97,13 @@ public final class ProjectionActivity extends Activity {
         if (!compute.contains("FP16 arithmetic ") || !compute.contains("Android hardware buffer extension yes")
                 || !compute.contains("sampled buffer 4x4 bound (Vulkan format "))
             failures.append("RGBA: ").append(compute).append('\n');
+        try (HardwareBuffer rgba = HardwareBuffer.create(32, 16, HardwareBuffer.RGBA_8888, 1,
+                HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE | HardwareBuffer.USAGE_GPU_COLOR_OUTPUT)) {
+            String bound = QuestActivity.inspectSampleBuffer(rgba);
+            Log.i("MMProjection", "Allocated RGBA: " + bound);
+            if (!bound.contains("sampled buffer 32x16 bound (Vulkan format 37,"))
+                failures.append("RGBA 32x16: ").append(bound).append('\n');
+        }
         File movie = movieFile("tv-colors.mkv");
         try (ImageReader output = ImageReader.newInstance(256, 144, ImageFormat.PRIVATE, 3, HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE)) {
             MediaPlayer decoder = new MediaPlayer();
