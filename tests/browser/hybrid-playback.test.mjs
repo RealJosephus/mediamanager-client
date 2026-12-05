@@ -6,7 +6,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { launchHybridBrowser } from './hybrid-browser.mjs';
+import { launchHybridBrowser, observeHybridRuntime } from './hybrid-browser.mjs';
 import { createEngineServer } from './engine-server.mjs';
 
 test('keeps native video aligned to independently decoded audio across pause, seek and signed delays', { timeout: 105000 }, async t => {
@@ -47,6 +47,7 @@ test('keeps native video aligned to independently decoded audio across pause, se
   assert.equal(launched.environment.muted, true);
   assert.ok(launched.environment.gpu.length);
   const page = await browser.newPage(), errors = [], properties = new Map(), decoders = [];
+  const runtime = observeHybridRuntime(page);
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') t.diagnostic(message.text()); });
   page.on('response', response => {
@@ -62,7 +63,6 @@ test('keeps native video aligned to independently decoded audio across pause, se
     const source = await readFile(new URL(`../../packages/libmedia-custom/src/${name}.ts`, import.meta.url), 'utf8');
     await page.route(`**/modules/${name}.ts`, route => route.fulfill({ contentType: 'text/javascript', body: stripTypeScriptTypes(source) }));
   }
-  await page.addInitScript(() => { window.CHEAP_DISABLE_THREAD = true; window.CHEAP_HEAP_INITIAL = 512; });
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   const result = await page.evaluate(async ({ video, audio }) => {
     const { openHybridPlayback } = await import('/modules/hybrid-playback.ts');
@@ -72,7 +72,7 @@ test('keeps native video aligned to independently decoded audio across pause, se
     const session = await openHybridPlayback({ container, video: file(video, 'video.mp4'),
       audio: { directoryKey: 'fixture', pathKey: 'fixture/audio.mka', input: file(audio, 'audio.mka') },
       createPlayer(options) {
-        const player = new AVPlayer({ ...options, wasmBaseUrl: location.origin, enableWorker: false });
+        const player = new AVPlayer({ ...options, wasmBaseUrl: location.origin });
         players.push(player);
         return player;
       },
@@ -121,6 +121,7 @@ test('keeps native video aligned to independently decoded audio across pause, se
       await measure('advanced', 1500);
       const surface = container.querySelector('video');
       const quality = surface.getVideoPlaybackQuality();
+      const { audioPacketBatches: packetBatches, audioFrameBatches: frameBatches } = players[1].getStats();
       const frame = new VideoFrame(surface);
       let color;
       try { color = frame.colorSpace.toJSON(); } finally { frame.close(); }
@@ -138,7 +139,7 @@ test('keeps native video aligned to independently decoded audio across pause, se
       while (performance.now() < limit && !(surface.currentTime > 0.12 && surface.currentTime < 2
         && players[1].getAudioOutputTimestamp()?.mediaTime < 2)) await sleep(30);
       const replay = { video: surface.currentTime, audio: players[1].getAudioOutputTimestamp()?.mediaTime, state: navigator.mediaSession.playbackState };
-      return { samples, audible, pausedClock, atEnd, replay, native: players[0].isMSE(), software: !players[1].isMSE(),
+      return { samples, audible, pausedClock, atEnd, replay, packetBatches, frameBatches, native: players[0].isMSE(), software: !players[1].isMSE(),
         width: surface.videoWidth, height: surface.videoHeight, total: quality.totalVideoFrames, dropped: quality.droppedVideoFrames, color };
     } finally {
       analyser?.disconnect();
@@ -156,8 +157,14 @@ test('keeps native video aligned to independently decoded audio across pause, se
       p95: drift[Math.floor(drift.length * 0.95)], max: drift.at(-1), firstDrift: seen[0].driftMs, lastDrift: seen.at(-1).driftMs };
   }
   const correct = audible.filter(({ measured, expected }) => Math.abs(measured - expected) < 15).length;
-  t.diagnostic(JSON.stringify({ ...details, phases, audible: audible.length, correct }));
+  const execution = await runtime();
+  t.diagnostic(JSON.stringify({ ...details, execution, phases, audible: audible.length, correct }));
+  assert.ok(execution.isolated && execution.sharedHeap && execution.workers.length > 0, JSON.stringify(execution));
   assert.ok(result.native && result.software);
+  if (codec === 'truehd' || codec === 'mlp') {
+    assert.ok(result.packetBatches > 0, 'No buffered lossless packets shared a worker reply');
+    assert.ok(result.frameBatches > 0, 'No decoded lossless frames shared a renderer reply');
+  } else assert.deepEqual([result.packetBatches, result.frameBatches], [0, 0]);
   assert.equal(result.pausedClock, null);
   assert.ok(result.atEnd.ended && result.atEnd.clock === null && result.atEnd.media === 'paused', JSON.stringify(result.atEnd));
   assert.ok(result.atEnd.video > 11.9 && Math.abs(result.atEnd.duration - result.atEnd.video) < 0.02);

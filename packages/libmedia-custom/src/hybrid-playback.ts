@@ -41,6 +41,7 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
   let active = true;
   let missingClockFrames = 0;
   let previousAgreement = 0;
+  let lastPictureTime = NaN, lastPictureCount = NaN, previousResidual = 0, pairedResidual = 0;
   let callback = video.requestVideoFrameCallback(frame);
 
   function frame(now: number, metadata: VideoFrameCallbackMetadata) {
@@ -52,6 +53,8 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
       syncErrorMs = undefined;
       missingClockFrames++;
       previousAgreement = 0;
+      previousResidual = pairedResidual = 0;
+      lastPictureTime = NaN;
       // One unavailable output timestamp should not undo a fine adjustment or restart the phase estimate.
       if (video.paused || video.seeking || expectedDisplayTime - previousDisplay > 100 || Math.abs(video.playbackRate - normalRate) > 0.03) {
         previousDisplay = -Infinity;
@@ -71,7 +74,20 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
     // The media clock advances continuously. A repeated or dropped frame changes its presented PTS by whole frames.
     // Track the normal presentation offset slowly so that one late frame cannot accelerate an on-time clock.
     const continuous = Number.isFinite(offset) && Math.abs(offset) < 0.1;
-    if (continuous && Number.isFinite(elapsed)) frameOffset += (offset - frameOffset) * (1 - Math.exp(-elapsed / 650));
+    const pictures = metadata.presentedFrames - lastPictureCount;
+    const pictureDuration = (mediaTime - lastPictureTime) / pictures;
+    const residual = offset - frameOffset;
+    // At high frame rates the compositor can hold a new presentation phase while the element clock stays on time.
+    // Update the offset faster only after three advancing pictures independently show the same displacement.
+    const consecutive = pictures > 0 && elapsed > 0 && elapsed <= 70 && pictureDuration >= 1 / 144 && pictureDuration <= 1 / 48;
+    const currentResidual = consecutive && continuous && Math.abs(clockDrift) < 0.012 ? residual : 0;
+    const pair = sharedDrift(previousResidual, currentResidual);
+    const sustained = sharedDrift(pairedResidual, pair);
+    previousResidual = currentResidual; pairedResidual = pair;
+    lastPictureTime = mediaTime; lastPictureCount = metadata.presentedFrames;
+    if (continuous && Number.isFinite(elapsed)) {
+      frameOffset += residual * (1 - Math.exp(-elapsed / (Math.abs(sustained) >= 0.009 ? 80 : 650)));
+    }
     const phaseError = continuous ? videoClock + frameOffset - target : drift;
     const restart = !Number.isFinite(previousDisplay);
     previousDisplay = expectedDisplayTime;

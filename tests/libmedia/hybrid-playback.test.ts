@@ -128,6 +128,31 @@ test('responds to a sustained phase step in either direction when pictures and t
   }
 });
 
+test('follows a sustained high-rate presentation offset while tolerating an isolated late picture', () => {
+  for (const sign of [-1, 1]) {
+    let callback: VideoFrameRequestCallback | undefined, now = 1000, pictures = 0;
+    const samples: PresentationSample[] = [];
+    const video = { playbackRate: 1, paused: false, seeking: false, currentTime: 1,
+      buffered: { length: 0, start: () => 0, end: () => 0 },
+      requestVideoFrameCallback(cb: VideoFrameRequestCallback) { callback = cb; return 1; }, cancelVideoFrameCallback() {} };
+    const sync = synchronizeHybridVideo(video, () => ({ performanceTime: now, mediaTime: now / 1000 }), s => samples.push(s));
+    function present(offsetMs: number) {
+      video.currentTime = (now + sign * 3) / 1000;
+      callback!(now, { expectedDisplayTime: now, mediaTime: (now + sign * offsetMs) / 1000,
+        presentedFrames: ++pictures } as VideoFrameCallbackMetadata);
+      now += 1000 / 60;
+    }
+    for (let i = 0; i < 12; i++) present(0);
+    present(31);
+    assert.ok(Math.abs(samples.at(-1)!.controlDriftMs) < 6);
+    for (let i = 0; i < 8; i++) present(31);
+    assert.ok(samples.at(-1)!.controlDriftMs * sign > 12);
+    assert.ok((1 - video.playbackRate) * sign > 0.025);
+    assert.ok(Math.abs(samples.at(-1)!.driftMs - sign * 31) < 0.001);
+    sync.destroy();
+  }
+});
+
 test('holds fine corrections through a missing clock sample and reports the raw reacquisition error', () => {
   let next: VideoFrameRequestCallback | undefined, now = 1000, clockAvailable = true;
   const samples: PresentationSample[] = [];

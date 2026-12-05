@@ -63,6 +63,8 @@ export async function measureManagedPlayback(container, button, report) {
     finally {
       URL.createObjectURL = create; URL.revokeObjectURL = revoke;
       report.released = !AVPlayer.Instances.includes(player) && !container.querySelector('video');
+      // Let WebKit deliver any unhandled rejection from an in-flight packet read during disposal.
+      await new Promise(resolve => setTimeout(resolve, 100));
     }
   }
 }

@@ -159,8 +159,14 @@ test(apple ? 'WebKit plays a managed source with an independently playable HLS a
         sameBlob: video.querySelector('source')?.src === probe.url, remote: video.disableRemotePlayback,
         fallback: video.querySelectorAll('source')[1]?.getAttribute('src'), managed: player.isMSE(),
         appends: probe.appends, events: [...new Set(probe.events)], seeks: probe.seeks, time: video.currentTime, frame, width: video.videoWidth };
-    } finally { await player.destroy(); }
-    result.released = probe.revoked.includes(probe.url) && !AVPlayer.Instances.includes(player);
+    } finally {
+      if (!native) probe.source.setDemand(false);
+      await player.destroy();
+    }
+    const appendsAtClose = probe.appends;
+    await new Promise(resolve => setTimeout(resolve, 120));
+    result.appendsAfterClose = probe.appends - appendsAtClose;
+    result.released = probe.revoked.includes(probe.url) && !AVPlayer.Instances.includes(player) && !document.querySelector('#player video');
     if (native) {
       const receiver = document.createElement('video');
       receiver.muted = true; receiver.playsInline = true; receiver.src = '/receiver/receiver.m3u8';
@@ -178,6 +184,7 @@ test(apple ? 'WebKit plays a managed source with an independently playable HLS a
   assert.deepEqual(result.types, ['video/mp4', 'application/x-mpegURL']);
   assert.equal(result.fallback, '/receiver/receiver.m3u8');
   assert.ok(result.sameBlob && result.managed && result.released);
+  assert.equal(result.appendsAfterClose, 0);
   assert.equal(result.remote, false);
   assert.equal(result.width, 128);
   assert.ok(result.time > 0.1);

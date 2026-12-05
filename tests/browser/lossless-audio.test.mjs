@@ -15,6 +15,60 @@ before(async () => {
 });
 after(async () => { await browser?.close(); await new Promise(resolve => server.close(resolve)); });
 
+for (const shared of [true, false]) {
+  test(`keeps independent PCM buffers in two concurrent ${shared ? 'shared-memory' : 'transfer'} worklets`, { timeout: 45000 }, async t => {
+    const page = await browser.newPage(), errors = [];
+    t.after(() => page.close());
+    page.on('pageerror', error => errors.push(error.message));
+    await page.addInitScript(shared => {
+      if (!shared) window.CHEAP_DISABLE_THREAD = true;
+      window.pcmBlocks = [];
+      window.AudioWorkletNode = new Proxy(AudioWorkletNode, { construct(target, args) {
+        const node = Reflect.construct(target, args);
+        if (args[1] === 'audio-source-processor') {
+          const samples = [];
+          pcmBlocks.push(samples);
+          node.port.addEventListener('message', ({ data }) => {
+            if (data.type === 'notify' && data.data.method === 'outputClock' && data.data.params.duration > 0) {
+              samples.push(Math.round(data.data.params.duration * node.context.sampleRate));
+            }
+          });
+        }
+        return node;
+      } });
+    }, shared);
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    const input = await readFile(join(process.env.AUDIO_FIXTURE_DIR, 'surround.mka'));
+    const result = await page.evaluate(async data => {
+      const file = new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], 'surround.mka');
+      const players = [];
+      try {
+        for (const audioWorkletBufferLength of [undefined, 8]) {
+          const player = new AVPlayer({ container: document.querySelector('#player'), wasmBaseUrl: location.origin,
+            checkUseMSE: () => false, enableWebCodecs: false, enableAudioWorklet: true, enableAudioOutputClock: true,
+            audioWorkletBufferLength });
+          players.push(player);
+          await player.load(file);
+          await player.play({ video: false, audio: true, subtitle: false });
+        }
+        const offsets = pcmBlocks.map(samples => samples.length), deadline = performance.now() + 5000;
+        if (offsets.length !== 2) throw Error('Expected two audio output nodes');
+        while (pcmBlocks.some((samples, i) => samples.length < offsets[i] + 4) && performance.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 40));
+        }
+        return { shared: Boolean(CHeap.Config.USE_THREADS), blocks: pcmBlocks.map((samples, i) => samples.slice(offsets[i], offsets[i] + 4)) };
+      } finally {
+        for (const player of players.reverse()) await player.destroy();
+        if (AVPlayer.Instances.length) throw Error('Concurrent audio players remained registered');
+      }
+    }, input.toString('base64'));
+    t.diagnostic(JSON.stringify(result));
+    assert.equal(result.shared, shared);
+    assert.deepEqual(result.blocks, [Array(4).fill(48 * 128), Array(4).fill(8 * 128)]);
+    assert.deepEqual(errors, []);
+  });
+}
+
 test('switches stereo to 5.1 and back through one six-channel Web Audio graph', { timeout: 45000 }, async t => {
   const page = await browser.newPage(), errors = [];
   t.after(() => page.close());
