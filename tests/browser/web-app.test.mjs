@@ -550,10 +550,12 @@ test('opens unlisted audio tracks on demand and restores direct playback when th
   await page.waitForFunction(() => document.querySelector('.surface > video')?.currentTime > 1);
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   const at = await page.locator('.surface > video').evaluate(video => video.currentTime);
+  const originalVideo = await page.locator('.surface > video').elementHandle();
   assert.deepEqual(requests, []);
   await page.route('**/avplayer/avplayer.js', route => route.abort(), { times: 1 });
   await allTracks.click();
   await page.getByRole('alert').filter({ hasText: 'The decoder package could not be loaded.' }).waitFor();
+  assert.equal(await originalVideo.evaluate(video => video === document.querySelector('.surface > video')), true);
   await page.waitForFunction(at => {
     const video = document.querySelector('.surface > video');
     return video?.paused && Math.abs(video.currentTime - at) < 0.15 && video.textTracks[0]?.mode === 'showing';
@@ -569,6 +571,25 @@ test('opens unlisted audio tracks on demand and restores direct playback when th
   await outputTone(page, 960);
   await page.getByRole('button', { name: 'Stop playback' }).click();
   await page.waitForFunction(() => AVPlayer.Instances.length === 0);
+
+  await page.evaluate(() => {
+    const load = AVPlayer.prototype.load;
+    AVPlayer.prototype.load = async function () {
+      AVPlayer.prototype.load = load;
+      throw Error('Simulated decoder failure opening the file');
+    };
+  });
+  await page.getByRole('button', { name: 'Start playback' }).click();
+  await page.waitForFunction(() => document.querySelector('.surface > video')?.currentTime > 0.3);
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  const retryAt = await page.locator('.surface > video').evaluate(video => video.currentTime);
+  await allTracks.click();
+  await page.getByRole('alert').filter({ hasText: 'Simulated decoder failure opening the file' }).waitFor();
+  await page.waitForFunction(at => {
+    const video = document.querySelector('.surface > video');
+    return video?.paused && Math.abs(video.currentTime - at) < 0.15 && AVPlayer.Instances.length === 0;
+  }, retryAt);
+  await page.getByRole('button', { name: 'Stop playback' }).click();
 });
 
 async function outputTone(page, frequency) {

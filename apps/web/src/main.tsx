@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
 import { groupLocalMedia } from '@mediamanager/libmedia-custom/local-library';
 import type { AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
-import { audioTrackLabel, playFile, type FilePlayback } from './file-player';
+import { audioTrackLabel, loadPlaybackDecoder, playFile, type FilePlayback } from './file-player';
 import { Icon, Transport, useIdleControls } from './transport';
 import { StatisticsPanel } from './playback-statistics';
 import { ChoiceMenu } from './selection-controls';
@@ -31,6 +31,7 @@ function PlayerApp() {
   const selection = useRef(0);
   const [titles, setTitles] = useState<ReturnType<typeof groupLocalMedia>>([]), [index, setIndex] = useState(0);
   const [audioIndex, setAudioIndex] = useState(0), [delay, setDelay] = useState(0);
+  const [loadingAudioTracks, setLoadingAudioTracks] = useState(false);
   const [subtitleDelay, setSubtitleDelay] = useState(0);
   const [prepared, setPrepared] = useState<{ file: File; probe: Probe }>(), [state, setState] = useState(empty);
   const [phase, setPhase] = useState<'idle' | 'opening' | 'playing'>('idle'), [error, setError] = useState('');
@@ -46,7 +47,7 @@ function PlayerApp() {
     selection.current++;
     operation.current?.abort(); operation.current = null;
     const previous = session.current; session.current = null;
-    setPhase('idle'); setImmersive(false); setState(empty);
+    setPhase('idle'); setImmersive(false); setLoadingAudioTracks(false); setState(empty);
     return previous?.destroy().catch(e => setError(String(e)));
   }
   function choose(items: FileList | File[], directory = false) {
@@ -122,8 +123,20 @@ function PlayerApp() {
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
   }
   async function reopen(source?: AssociatedAudioFile<File>, allAudioTracks = false) {
-    if (!session.current) return;
-    const current = resumeState(session.current);
+    const player = session.current;
+    if (!player) return;
+    if (allAudioTracks) {
+      setLoadingAudioTracks(true); setError('');
+      try { await loadPlaybackDecoder(); }
+      catch (reason) {
+        if (session.current === player) setError(reason instanceof Error ? reason.message : String(reason));
+        return;
+      } finally {
+        if (session.current === player) setLoadingAudioTracks(false);
+      }
+      if (session.current !== player || operation.current?.signal.aborted) return;
+    }
+    const current = resumeState(player);
     const released = stop(), requested = selection.current;
     setPhase('opening');
     await released;
@@ -201,7 +214,8 @@ function PlayerApp() {
           {showAudioMenu && <ChoiceMenu<number> label={t('player:audioTrack')} hideLabel value={audio.selected()}
             choices={audioTracks.map(track => ({ value: track.id, label: audioTrackLabel(track) }))}
             onChange={next => void changeTrack(() => audio.select(next))} />}
-          {hasUnlistedAudio && <button onClick={() => void reopen(undefined, true)}>{t('player:showAllAudioTracks')}</button>}
+          {hasUnlistedAudio && <button disabled={loadingAudioTracks} aria-busy={loadingAudioTracks}
+            onClick={() => void reopen(undefined, true)}>{t('player:showAllAudioTracks')}</button>}
           {audio?.delay && <label>{t('player:audioDelay')}<input type="number" step="1" value={delay} onChange={e => {
             const value = e.currentTarget.valueAsNumber;
             if (Number.isFinite(value)) { audio.delay?.(value); setDelay(value); }

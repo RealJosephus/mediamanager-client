@@ -41,7 +41,7 @@ declare global { interface Window { AVPlayer?: EngineConstructor } }
 declare const __MM_ENGINE_PATH__: string;
 const engineBase = new URL(__MM_ENGINE_PATH__, document.baseURI);
 let loading: Promise<EngineConstructor> | undefined;
-function engine() {
+export function loadPlaybackDecoder() {
   if (window.AVPlayer) return Promise.resolve(window.AVPlayer);
   return loading ??= new Promise<EngineConstructor>((resolve, reject) => {
     const script = document.createElement('script');
@@ -247,7 +247,7 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
     } catch (error) { await destroy(); throw error; }
   }
   if (companion) {
-    const Engine = await engine();
+    const Engine = await loadPlaybackDecoder();
     signal.throwIfAborted();
     return playHybrid(Engine, companion, probe ? undefined : await loadPlayer(Engine, () => true));
   }
@@ -256,7 +256,7 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
     const selected = await openWebPlayback({ container: surface, presentationContainer: stage, signal,
       native: probe && { ...probe, url, metadata: { title: file.name }, textTracks },
       openEngine: async function openEngine(failure?: string): Promise<FilePlayback> {
-        const Engine = await engine();
+        const Engine = await loadPlaybackDecoder();
         signal.throwIfAborted();
         const { host, player } = await loadPlayer(Engine, failure === undefined ? undefined : () => false);
         let embeddedIndex: number | undefined;
