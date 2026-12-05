@@ -7,6 +7,9 @@ on:
       - 'packages/i18n/**'
       - '.github/workflows/native.yml'
       - 'apps/tauri/**'
+      - 'apps/web/**'
+      - 'tests/native/**'
+      - 'pnpm-lock.yaml'
       - 'tools/build-native-linux.sh'
   workflow_dispatch:
 
@@ -43,15 +46,35 @@ jobs:
           path: .test-input/native/libplacebo
           submodules: true
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: quietvoid/dovi_tool
+          ref: ${{ steps.sources.outputs.libdovi }}
+          path: .test-input/native/libdovi
+          persist-credentials: false
       - name: Install native build and X11 test dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y meson ninja-build pkg-config nasm python3-jinja2 libdovi-dev libass-dev libdav1d-dev \
+          sudo apt-get install -y meson ninja-build pkg-config nasm cargo-c python3-jinja2 libass-dev libdav1d-dev \
             librubberband-dev libx264-dev liblcms2-dev libvulkan-dev libshaderc-dev glslang-dev spirv-tools \
             libegl-dev libgl-dev libx11-dev libxext-dev libxrandr-dev libxpresent-dev libxss-dev \
-            libxinerama-dev libxi-dev libxkbcommon-x11-dev libdrm-dev xvfb xauth mesa-vulkan-drivers libgl1-mesa-dri
+            libxinerama-dev libxi-dev libxkbcommon-x11-dev libdrm-dev xvfb xauth mesa-vulkan-drivers libgl1-mesa-dri \
+            libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev xdotool x11-utils openbox xcompmgr dbus-x11 python3-pil
+      - id: system
+        run: echo "digest=$(dpkg-query -W | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        id: native-cache
+        with:
+          path: .test-input/native/install
+          key: linux-native-${{ runner.arch }}-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-linux.sh') }}
       - name: Build GPL libmpv, FFmpeg and libplacebo from pinned source
+        if: steps.native-cache.outputs.cache-hit != 'true'
         run: bash tools/build-native-linux.sh .test-input/native
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        with:
+          path: .test-input/native/install
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
       - name: Check native video pixels, resize, seek, reopen and disposal
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
@@ -64,3 +87,34 @@ jobs:
           sha256sum "$NATIVE_MEDIA_FIXTURE" "$prefix/lib/"libmpv.so.*.*.*
           cargo fmt --manifest-path apps/tauri/Cargo.toml --all --check
           xvfb-run -a -s '-screen 0 640x480x24' cargo test --locked --manifest-path apps/tauri/Cargo.toml -- --nocapture
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.16.0
+          package-manager-cache: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - name: Run the React controls above the native video in a composited X11 desktop
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GDK_BACKEND: x11
+        run: |
+          prefix="$PWD/.test-input/native/install"
+          export LD_LIBRARY_PATH="$prefix/lib" LIBRARY_PATH="$prefix/lib"
+          pnpm install --frozen-lockfile
+          pnpm --filter @mediamanager/web build
+          cargo build --locked --manifest-path apps/tauri/Cargo.toml -p mediamanager-desktop
+          movie="$PWD/.test-input/native/Color change.mkv"
+          "$prefix/bin/ffmpeg" -loglevel error -f lavfi -i 'color=lime:s=128x72:r=8:d=30' \
+            -f lavfi -i 'color=magenta:s=128x72:r=8:d=30' -filter_complex 'concat=n=2:v=1:a=0' -threads 1 -c:v ffv1 -fflags +bitexact "$movie"
+          sha256sum "$movie"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 +extension Composite' bash -ec '
+            openbox >/tmp/mediamanager-wm.log 2>&1 &
+            xcompmgr -n >/tmp/mediamanager-compositor.log 2>&1 &
+            /usr/bin/python3 tests/native/desktop.py apps/tauri/target/debug/mediamanager-desktop "$1"
+          ' -- "$movie"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: native-desktop-screen
+          path: .test-output/native-desktop.png
+          if-no-files-found: ignore

@@ -4,20 +4,9 @@ import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
 import { playFile, type FilePlayback } from './file-player';
+import { Icon, Transport } from './transport';
 import './player.css';
 
-type IconName = 'folder' | 'play' | 'pause' | 'expand' | 'close' | 'film';
-function Icon({ name }: { name: IconName }) {
-  const paths = { folder: 'M3 7V5h6l2 2h10v12H3z', play: 'm8 5 11 7-11 7z', pause: 'M8 5v14M16 5v14',
-    expand: 'M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5', close: 'm6 6 12 12M18 6 6 18',
-    film: 'M3 5h18v14H3zM7 5v14M17 5v14M3 9h4m-4 6h4m10-6h4m-4 6h4' };
-  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;
-}
-function clock(seconds: number) {
-  if (!Number.isFinite(seconds)) return '–:––';
-  const value = Math.max(0, Math.floor(seconds)), hours = Math.floor(value / 3600);
-  return (hours ? hours + ':' : '') + String(Math.floor(value / 60) % 60).padStart(hours ? 2 : 1, '0') + ':' + String(value % 60).padStart(2, '0');
-}
 type Probe = Awaited<ReturnType<typeof inspectLocalMedia>>;
 const empty = { time: 0, duration: 0, paused: true, ended: false };
 
@@ -104,7 +93,6 @@ function PlayerApp() {
     if (!session.current) return;
     session.current.setImmersive(!immersive); setImmersive(!immersive);
   }
-  const playLabel = state.ended ? t('common:replay') : state.paused ? t('common:play') : t('common:pause');
   return <div className={'app' + (dragging ? ' dragging' : '')} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
     onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
     onDrop={e => { e.preventDefault(); setDragging(false); choose(e.dataTransfer.files); }}>
@@ -124,16 +112,11 @@ function PlayerApp() {
           <div className="surface" ref={surface} />
           {phase !== 'playing' && <button className="start" disabled={phase === 'opening' || prepared?.file !== file}
             aria-label={phase === 'opening' ? t('player:opening') : t('player:start')} onClick={() => void toggle()}><Icon name="play" /></button>}
-          {phase === 'playing' && <div className="controls">
-            <button aria-label={playLabel} onClick={() => void toggle()}><Icon name={state.paused ? 'play' : 'pause'} /></button>
-            <span className="time">{clock(state.time)}</span>
-            <input aria-label={t('player:seek')} type="range" min="0" max={Number.isFinite(state.duration) ? state.duration : 0} step="0.05"
-              value={state.time} onChange={e => { const time = e.currentTarget.valueAsNumber; setState(previous => ({ ...previous, time }));
-                void session.current?.seek(time).catch(reason => setError(String(reason))); }} />
-            <span className="time">{clock(state.duration)}</span>
-            <button aria-label={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} onClick={full}><Icon name="expand" /></button>
-            <button aria-label={t('player:stop')} onClick={stop}><Icon name="close" /></button>
-          </div>}
+          {phase === 'playing' && <Transport state={state} immersive={immersive} onToggle={() => void toggle()} onFull={full} onStop={stop}
+            onSeek={time => {
+              setState(previous => ({ ...previous, time }));
+              void session.current?.seek(time).catch(reason => setError(String(reason)));
+            }} />}
         </section>{error && <p role="alert" className="error">{error}</p>}</section>
         <aside aria-label={t('player:queue')}><h2>{t('player:queue')}</h2><ol>{files.map((item, i) => <li key={i}>
           <button aria-current={i === index ? 'true' : undefined} onClick={() => select(i)}>
@@ -151,7 +134,13 @@ function updateDocumentLanguage() {
 updateDocumentLanguage();
 i18n.on('languageChanged', updateDocumentLanguage);
 
-createRoot(document.getElementById('root')!).render(<PlayerApp />);
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+const root = createRoot(document.getElementById('root')!);
+const native = '__TAURI_INTERNALS__' in window && new URLSearchParams(location.search).has('native');
+if (native) {
+  void import('./native-player').then(({ NativePlayerApp }) => root.render(<NativePlayerApp />));
+} else {
+  root.render(<PlayerApp />);
+}
+if (!native && import.meta.env.PROD && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(error => console.error('Offline player registration failed', error));
 }

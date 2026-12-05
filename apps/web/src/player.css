@@ -53,4 +53,11 @@ aside li + li { border-top: 1px solid var(--color-line); }
 aside button { display: flex; align-items: center; gap: 12px; min-height: 46px; text-align: start; width: 100%; padding: 9px 12px; border-radius: 8px; overflow-wrap: anywhere; }
 aside button[aria-current] { background: #1d1d1f; }
 .error { color: #fca5a5; margin-top: 10px; }
+:root:has(.native-stage) { background: transparent; }
+.native-stage { position: fixed; inset: 0; color: #e5e5ea; }
+.native-header { position: absolute; top: 12px; inset-inline: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.native-header h1, .native-error { padding: .5rem .85rem; background: #0a0a0ad9; font-size: 15px; }
+.native-header button { margin-inline-start: auto; }
+.native-stage.inactive:not(:focus-within) .native-header, .native-stage.inactive:not(:focus-within) .controls { opacity: 0; }
+.native-error { position: absolute; top: 4.5rem; inset-inline: 12px; color: #fca5a5; }
 @media (max-width: 760px) { .content { grid-template-columns: 1fr; } .controls { gap: 0; inset-inline: 4px; bottom: max(4px, env(safe-area-inset-bottom)); } .controls button { width: 40px; } }

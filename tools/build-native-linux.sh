@@ -7,6 +7,9 @@ mkdir -p "$prefix" "$work/build-ffmpeg"
 export PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 export LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
+cargo cinstall --release --locked --manifest-path "$work/libdovi/dolby_vision/Cargo.toml" \
+  --features capi --prefix "$prefix" --libdir "$prefix/lib"
+grep -q 'dovi_parse_unspec62_nalu' "$prefix/include/libdovi/rpu_parser.h"
 meson setup "$work/build-placebo" "$work/libplacebo" --prefix "$prefix" --libdir lib --buildtype release \
   --wrap-mode nodownload -Ddemos=false -Dopengl=enabled -Dvulkan=enabled -Dlibdovi=enabled
 meson compile -C "$work/build-placebo" -j 4

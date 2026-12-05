@@ -1,5 +1,6 @@
 {
   "mpv": { "repository": "mpv-player/mpv", "tag": "v0.42.0", "commit": "b0841e8c4d156b8403dc1876c4cbd9011eb583f3" },
   "ffmpeg": { "repository": "FFmpeg/FFmpeg", "tag": "n8.1.4", "commit": "b591b1fc0f69af869a2462963b96ef8aeeb456b6" },
-  "libplacebo": { "repository": "haasn/libplacebo", "tag": "v7.387.0", "commit": "275f7dea27924cdd34ab2e6c20e448b6bc4fab65" }
+  "libplacebo": { "repository": "haasn/libplacebo", "tag": "v7.387.0", "commit": "275f7dea27924cdd34ab2e6c20e448b6bc4fab65" },
+  "libdovi": { "repository": "quietvoid/dovi_tool", "tag": "libdovi-3.4.0", "commit": "d1abe0e27ff2c7ab3339614d06db9f8a058af6b2" }
 }

@@ -40,6 +40,7 @@ test('opens local media online and offline and loads the pinned engine only for 
   assert.equal(receipt.scope, url + '/'); assert.equal(receipt.manifest.display, 'standalone');
   for (const size of [192, 512]) assert.ok(receipt.cached.includes('/app-icon-' + size + '.png'));
   assert.ok(receipt.cached.includes('/index.html') && receipt.cached.some(path => path.endsWith('.js')));
+  assert.ok(receipt.cached.every(path => !path.includes('native-player')));
   const select = (...files) => page.getByLabel('Media files').setInputFiles(files);
   const start = () => page.getByRole('button', { name: 'Start playback' }).click();
   const stop = () => page.getByRole('button', { name: 'Stop playback' }).click();

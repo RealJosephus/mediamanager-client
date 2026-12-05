@@ -1,22 +1,24 @@
 use libmpv2_sys as mpv;
-use raw_window_handle::{RawWindowHandle, WindowHandle};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::ffi::{CStr, CString};
 use std::ptr::{self, NonNull};
 
 /// Owns the mpv core and its video child for the lifetime of the host surface.
-pub struct NativePlayer<'a> {
+pub struct NativePlayer<S> {
     core: NonNull<mpv::mpv_handle>,
-    _surface: WindowHandle<'a>,
+    _surface: S,
 }
 
 #[derive(Debug)]
 pub struct PlaybackStatus {
     pub video_output: Option<String>,
     pub position: Option<f64>,
+    pub duration: Option<f64>,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub paused: bool,
     pub idle: bool,
+    pub ended: bool,
 }
 
 fn check(code: i32) -> Result<(), String> {
@@ -27,9 +29,9 @@ fn check(code: i32) -> Result<(), String> {
     }
 }
 
-impl<'a> NativePlayer<'a> {
-    pub fn attach(surface: WindowHandle<'a>, allow_software_gpu: bool) -> Result<Self, String> {
-        let id = match surface.as_raw() {
+impl<S: HasWindowHandle> NativePlayer<S> {
+    pub fn attach(surface: S, allow_software_gpu: bool) -> Result<Self, String> {
+        let id = match surface.window_handle().map_err(|e| e.to_string())?.as_raw() {
             RawWindowHandle::Xlib(window) => window.window.to_string(),
             RawWindowHandle::Xcb(window) => window.window.get().to_string(),
             RawWindowHandle::Win32(window) => window.hwnd.get().to_string(),
@@ -48,14 +50,21 @@ impl<'a> NativePlayer<'a> {
             (c"hwdec", "auto-safe"),
             (c"gpu-sw", if allow_software_gpu { "yes" } else { "no" }),
             (c"config", "no"),
+            (c"keep-open", "yes"),
+            (c"sub-color", "#E5E5EA"),
             (c"load-scripts", "no"),
             (c"osc", "no"),
             (c"input-default-bindings", "no"),
         ] {
             let value = CString::new(value).map_err(|e| e.to_string())?;
-            check(unsafe {
-                mpv::mpv_set_option_string(core.as_ptr(), name.as_ptr(), value.as_ptr())
-            })?;
+            let code =
+                unsafe { mpv::mpv_set_option_string(core.as_ptr(), name.as_ptr(), value.as_ptr()) };
+            if code == mpv::mpv_error_MPV_ERROR_OPTION_NOT_FOUND
+                && (name == c"osc" || name == c"load-scripts")
+            {
+                continue;
+            }
+            check(code).map_err(|error| format!("{}: {error}", name.to_string_lossy()))?;
         }
         check(unsafe { mpv::mpv_initialize(core.as_ptr()) })?;
         Ok(player)
@@ -106,19 +115,41 @@ impl<'a> NativePlayer<'a> {
         self.property(c"mpv-version")
     }
 
+    /// mpv accepts loadfile before it has opened the stream. Read the resulting decoder error.
+    pub fn take_error(&mut self) -> Option<String> {
+        let mut last = None;
+        loop {
+            let event = unsafe { &*mpv::mpv_wait_event(self.core.as_ptr(), 0.0) };
+            if event.event_id == mpv::mpv_event_id_MPV_EVENT_NONE {
+                return last;
+            }
+            if event.event_id == mpv::mpv_event_id_MPV_EVENT_START_FILE {
+                last = None;
+            }
+            if event.event_id == mpv::mpv_event_id_MPV_EVENT_END_FILE {
+                let end = unsafe { &*event.data.cast::<mpv::mpv_event_end_file>() };
+                if end.reason == mpv::mpv_end_file_reason_MPV_END_FILE_REASON_ERROR {
+                    last = Some(mpv::mpv_error_str(end.error).to_owned());
+                }
+            }
+        }
+    }
+
     pub fn status(&self) -> PlaybackStatus {
         PlaybackStatus {
             video_output: self.property(c"current-vo"),
             position: self.property(c"time-pos").and_then(|v| v.parse().ok()),
+            duration: self.property(c"duration").and_then(|v| v.parse().ok()),
             width: self.property(c"width").and_then(|v| v.parse().ok()),
             height: self.property(c"height").and_then(|v| v.parse().ok()),
             paused: self.property(c"pause").as_deref() == Some("yes"),
             idle: self.property(c"idle-active").as_deref() == Some("yes"),
+            ended: self.property(c"eof-reached").as_deref() == Some("yes"),
         }
     }
 }
 
-impl Drop for NativePlayer<'_> {
+impl<S> Drop for NativePlayer<S> {
     fn drop(&mut self) {
         // Join the core and its VO threads before the caller can release the native window.
         unsafe { mpv::mpv_terminate_destroy(self.core.as_ptr()) };

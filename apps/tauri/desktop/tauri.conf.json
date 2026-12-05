@@ -1,0 +1,15 @@
+{
+  "productName": "MediaManager",
+  "version": "0.1.0-dev.0",
+  "identifier": "dev.mediamanager.client",
+  "build": { "frontendDist": "../../web/dist" },
+  "app": {
+    "windows": [{
+      "label": "player", "title": "MediaManager", "url": "index.html?native",
+      "width": 960, "height": 540, "minWidth": 320, "minHeight": 180,
+      "transparent": true, "visible": false
+    }],
+    "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'" }
+  },
+  "bundle": { "active": false, "icon": ["../../web/public/app-icon-192.png"] }
+}

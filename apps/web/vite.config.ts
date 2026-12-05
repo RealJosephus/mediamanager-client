@@ -13,7 +13,8 @@ export default defineConfig({
     enforce: 'post',
     async generateBundle(_, bundle) {
       this.emitFile({ type: 'asset', fileName: 'LICENSE', source: await readFile(new URL('../../LICENSE', import.meta.url)) });
-      const assets = [...new Set(['index.html', ...Object.keys(bundle), ...publicAssets])].sort();
+      const shell = Object.values(bundle).filter(entry => entry.type !== 'chunk' || entry.name !== 'native-player');
+      const assets = [...new Set(['index.html', ...shell.map(entry => entry.fileName), ...publicAssets])].sort();
       const hash = createHash('sha256');
       for (const path of assets) {
         const entry = bundle[path];

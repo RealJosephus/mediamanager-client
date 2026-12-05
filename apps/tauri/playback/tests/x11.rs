@@ -65,7 +65,7 @@ fn embeds_gpu_next_resizes_seeks_and_joins_the_video_child() -> Result<(), Box<d
     connection.map_window(id)?.check()?;
     connection.flush()?;
     let surface = Surface { connection, id };
-    let player = NativePlayer::attach(surface.handle(), true)?;
+    let mut player = NativePlayer::attach(surface.handle(), true)?;
     let green = |p: &[u8]| p.len() >= 3 && p[1] > 160 && p[0] < 60 && p[2] < 60;
     let black = |p: &[u8]| p.len() >= 3 && p[..3].iter().all(|v| *v < 20);
     for _ in 0..2 {
@@ -75,6 +75,7 @@ fn embeds_gpu_next_resizes_seeks_and_joins_the_video_child() -> Result<(), Box<d
             status.video_output.as_deref() == Some("gpu-next")
                 && status.width == Some(128)
                 && status.height == Some(72)
+                && status.duration.is_some_and(|t| (t - 8.0).abs() < 0.1)
                 && status.position.is_some_and(|t| t > 0.1)
                 && green(&surface.pixel(120, 90))
         });
@@ -107,6 +108,10 @@ fn embeds_gpu_next_resizes_seeks_and_joins_the_video_child() -> Result<(), Box<d
             .check()?;
     }
     assert!(player.seek(f64::NAN).is_err());
+    player.open(&format!("{file}.missing"))?;
+    until("missing media did not report an asynchronous error", || {
+        player.take_error().is_some()
+    });
     let start = Instant::now();
     drop(player);
     assert!(start.elapsed() < Duration::from_secs(2));
