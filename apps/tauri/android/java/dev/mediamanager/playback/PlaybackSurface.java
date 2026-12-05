@@ -260,7 +260,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
                 android.util.Log.i("MMPlayback", "GPU dropped frames in two consecutive windows: " + state);
                 String transfer = state.optString("transfer");
                 if (Build.VERSION.SDK_INT >= 24 && !"pq".equals(transfer) && !"hlg".equals(transfer))
-                    compareTvOutputs(time);
+                    compareTvOutputs();
                 else if (supportsDirectTransfer(display, transfer))
                     reopenOnOutput(true);
                 else {
@@ -288,9 +288,11 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         return TvVideoOutputPolicy.supportsTransfer(transfer, hdr10, hlg);
     }
 
-    private void compareTvOutputs(double anchor) {
+    private void compareTvOutputs() {
         pause(player, true);
-        seekTo(player, anchor);
+        // Keep the frame already presented by the running GPU decoder as the color reference.
+        // Seeking here would flush it and compare two decoder startup frames.
+        double anchor = position(player);
         colorCheck = new TvSurfaceColorCheck(main, new TvSurfaceColorCheck.Player() {
             @Override public SurfaceView picture() { return picture; }
 

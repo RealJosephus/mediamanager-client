@@ -18,6 +18,15 @@ public final class TvVideoOutputPolicyTest {
         if (TvVideoOutputPolicy.matchColors(gpu, direct) || !TvVideoOutputPolicy.matchColors(gpu, encoded)
                 || TvVideoOutputPolicy.matchColors(new int[8], new int[8]))
             throw new AssertionError("TV color comparison accepted a changed color or an empty black frame");
+        int[] letterboxed = new int[100], sampled = new int[100];
+        java.util.Arrays.fill(letterboxed, 40, 60, 0xff808080);
+        java.util.Arrays.fill(sampled, 40, 60, 0xff8d8c8d);
+        if (TvVideoOutputPolicy.matchColors(letterboxed, sampled))
+            throw new AssertionError("Black bars hid a systematic midtone shift below the single-pixel threshold");
+        java.util.Arrays.fill(sampled, 40, 60, 0xff82807f);
+        sampled[40] = 0xffeeeeee;
+        if (!TvVideoOutputPolicy.matchColors(letterboxed, sampled))
+            throw new AssertionError("Normal quantization and an isolated resampling edge should match");
         if (TvVideoOutputPolicy.supportsTransfer("pq", false, true)
                 || TvVideoOutputPolicy.supportsTransfer("hlg", true, false)
                 || !TvVideoOutputPolicy.supportsTransfer("pq", true, false)
