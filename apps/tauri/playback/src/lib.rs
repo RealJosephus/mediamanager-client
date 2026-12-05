@@ -31,6 +31,8 @@ pub struct PlaybackStatistics {
     pub video_codec: Option<String>,
     pub stereo_mode: Option<String>,
     #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub hevc_views: Option<String>,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     pub projection: Option<String>,
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pub projection_pose: Option<[f64; 3]>,
@@ -258,6 +260,13 @@ impl<S> NativePlayer<S> {
         self.command(&["set", "pause", if paused { "yes" } else { "no" }])
     }
 
+    /// Configure an idle player to pack two HEVC views into a full-width stereo frame.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub fn enable_hevc_stereo(&self) -> Result<(), String> {
+        self.command(&["set", "hwdec", "no"])?;
+        self.command(&["set", "vd-lavc-stereo-views", "yes"])
+    }
+
     pub fn seek(&self, seconds: f64) -> Result<(), String> {
         if !seconds.is_finite() || seconds < 0.0 {
             return Err("Invalid playback position".into());
@@ -308,6 +317,8 @@ impl<S> NativePlayer<S> {
             media_type: self.property(c"file-format"),
             video_codec: self.property(c"current-tracks/video/codec"),
             stereo_mode: self.property(c"video-params/stereo-in"),
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            hevc_views: self.property(c"current-tracks/video/demux-hevc-views"),
             #[cfg(any(target_os = "linux", target_os = "android"))]
             projection,
             #[cfg(any(target_os = "linux", target_os = "android"))]

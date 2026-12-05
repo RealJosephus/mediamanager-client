@@ -36,6 +36,7 @@ on:
       - 'tools/fetch-codec-sources.sh'
       - 'tools/patches/*android*.patch'
       - 'tools/patches/mpv-spherical-projection.patch'
+      - 'tools/patches/mpv-multiview.patch'
       - 'tests/tv/**'
       - 'tests/mobile/ios/TestHost.swift'
       - 'tests/mobile/enable-emulator-kvm.sh'

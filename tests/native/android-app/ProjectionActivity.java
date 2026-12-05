@@ -18,6 +18,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import org.json.JSONObject;
 import static android.opengl.EGL14.*;
 
 /** Compares decoded circular and cubemap movies against independently authored spherical directions. */
@@ -55,15 +56,22 @@ public final class ProjectionActivity extends Activity {
             eglReleaseThread();
         }
         Log.i("MMProjection", "Four projected movies released");
+        verifyStereo();
+        Log.i("MMProjection", "Stereo HEVC movie released");
     }
 
-    private void verify(String name, int packing, int projection, int field, int padding) throws Exception {
+    private File movieFile(String name) throws Exception {
         File movie = new File(getCacheDir(), name);
         try (InputStream input = getAssets().open(name); FileOutputStream file = new FileOutputStream(movie)) {
             byte[] data = new byte[16384];
             int count;
             while ((count = input.read(data)) != -1) file.write(data, 0, count);
         }
+        return movie;
+    }
+
+    private void verify(String name, int packing, int projection, int field, int padding) throws Exception {
+        File movie = movieFile(name);
         int width = packing == 0 ? 384 : packing == 1 ? 512 : 256, height = packing == 3 ? 512 : 256;
         try (ImageReader output = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3,
                  HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN);
@@ -115,6 +123,53 @@ public final class ProjectionActivity extends Activity {
             Thread.sleep(8);
         }
         throw new AssertionError(name + " sought=" + sought + " pixels=" + Arrays.toString(actual) + " " + PlaybackSurface.info(player));
+    }
+
+    private void verifyStereo() throws Exception {
+        File movie = movieFile("spatial.mov");
+        try (ImageReader output = ImageReader.newInstance(256, 72, PixelFormat.RGBA_8888, 3,
+                 HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN)) {
+            long player = PlaybackSurface.attach(output.getSurface(), null, true);
+            try {
+                PlaybackSurface.resize(player, 256, 72);
+                PlaybackSurface.hevcStereo(player);
+                PlaybackSurface.load(player, movie.getAbsolutePath(), 0.5, true);
+                for (double position : new double[]{0.5, 2.5, 0.75}) {
+                    if (position != 0.5) PlaybackSurface.seekTo(player, position);
+                    awaitStereo(output, player, position);
+                }
+            } finally { PlaybackSurface.release(player); }
+        }
+    }
+
+    private static void awaitStereo(ImageReader output, long player, double time) throws Exception {
+        long deadline = SystemClock.uptimeMillis() + 12000;
+        int left = 0, right = 0;
+        while (SystemClock.uptimeMillis() < deadline) {
+            try (Image image = output.acquireLatestImage()) {
+                if (image != null) {
+                    Image.Plane plane = image.getPlanes()[0];
+                    left = pixel(plane, 64, 36);
+                    right = pixel(plane, 192, 36);
+                    if (near(left, time < 2 ? Color.RED : Color.MAGENTA) && near(right, time < 2 ? Color.BLUE : Color.CYAN)) {
+                        JSONObject stats = new JSONObject(PlaybackSurface.info(player));
+                        if (!"gpu-next".equals(stats.optString("output")) || !"sbs2l".equals(stats.optString("stereoMode"))
+                                || !"left-right".equals(stats.optString("hevcViews")) || !"no".equals(stats.optString("hardwareDecoder"))
+                                || stats.optInt("width") != 256 || stats.optInt("height") != 72) throw new AssertionError(stats);
+                        Log.i("MMProjection", "Stereo HEVC at " + time + " s: " + Integer.toHexString(left) + ", " + Integer.toHexString(right) + " " + stats);
+                        return;
+                    }
+                }
+            }
+            Thread.sleep(12);
+        }
+        throw new AssertionError("HEVC views at " + time + ": " + Integer.toHexString(left) + ", " +
+            Integer.toHexString(right) + ", " + PlaybackSurface.snapshot(player));
+    }
+
+    private static boolean near(int color, int expected) {
+        return Math.abs(Color.red(color) - Color.red(expected)) < 32 && Math.abs(Color.green(color) - Color.green(expected)) < 32
+            && Math.abs(Color.blue(color) - Color.blue(expected)) < 32;
     }
 
     private static int pixel(Image.Plane plane, int x, int y) {

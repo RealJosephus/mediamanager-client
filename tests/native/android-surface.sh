@@ -26,6 +26,7 @@ ffmpeg -v error -f lavfi -i "$left" -f lavfi -i "$right" \
   -map '[tab]' -threads 1 -c:v libx264 -preset ultrafast -g 12 -bf 0 -y "$out/assets/lens-tab.mp4"
 sha256sum "$out"/assets/lens-*.mp4
 python3 tests/native/android-cube-fixtures.py "$out/assets"
+cp .test-input/multiview/movie/spatial.mov "$out/assets/spatial.mov"
 bars='color=lime:s=1280x720:r=120:d=45,format=rgb24'
 bars+=',drawbox=0:0:256:ih:red:t=fill,drawbox=256:0:256:ih:0x2040a0:t=fill'
 bars+=',drawbox=768:0:256:ih:0x808080:t=fill,drawbox=1024:0:256:ih:blue:t=fill'
@@ -92,12 +93,15 @@ adb shell am force-stop dev.mediamanager.surfacetest
 adb shell am start -W -n "$layout_activity" --ei writer "$writer"
 timeout 20 bash -c 'until adb logcat -d -s MMLayouts:I | grep -F "Restored two separate documents"; do sleep 0.5; done' || status=1
 adb shell am force-stop dev.mediamanager.surfacetest
-adb shell am start -W -n dev.mediamanager.surfacetest/dev.mediamanager.playback.SpatialSubtitleActivity
-timeout 45 bash -c 'until adb logcat -d -s MMSpatialSubs:I | grep -F "Subtitle canvas cleared after release"; do sleep 1; done' || status=1
-adb logcat -d -s MMSpatialSubs:I
-adb shell am force-stop dev.mediamanager.surfacetest
+for gpu in false true; do
+  adb logcat -c
+  adb shell am start -W -n dev.mediamanager.surfacetest/dev.mediamanager.playback.SpatialSubtitleActivity --ez gpu "$gpu"
+  timeout 45 bash -c 'until adb logcat -d -s MMSpatialSubs:I | grep -F "Subtitle canvas cleared after release"; do sleep 1; done' || status=1
+  adb logcat -d -s MMSpatialSubs:I AndroidRuntime:E
+  adb shell am force-stop dev.mediamanager.surfacetest
+done
 adb shell am start -W -n dev.mediamanager.surfacetest/dev.mediamanager.playback.ProjectionActivity
-timeout 90 bash -c 'until adb logcat -d -s MMProjection:I | grep -F "Four projected movies released"; do sleep 1; done' || status=1
+timeout 100 bash -c 'until adb logcat -d -s MMProjection:I | grep -F "Stereo HEVC movie released"; do sleep 1; done' || status=1
 adb logcat -d -s MMProjection:V AndroidRuntime:E
 adb shell am force-stop dev.mediamanager.surfacetest
 /usr/bin/python3 "$root/tests/native/android-surface.py" "$out" || status=1

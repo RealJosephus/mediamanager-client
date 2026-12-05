@@ -1,13 +1,17 @@
 package dev.mediamanager.playback;
 
 import android.app.Activity;
+import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.media.Image;
 import android.media.ImageReader;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
+import android.view.PixelCopy;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import java.io.File;
@@ -16,11 +20,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 
-/** Reads the actual libass surface separately from the MediaCodec output. */
+/** Reads the libass surface and checks the corresponding uncaptioned video surface. */
 public final class SpatialSubtitleActivity extends Activity implements SurfaceHolder.Callback {
     private static final int WIDTH = 512, HEIGHT = 288;
     private ImageReader subtitles;
     private File movie;
+    private SurfaceHolder output;
     private long player;
     private int stage;
 
@@ -38,11 +43,12 @@ public final class SpatialSubtitleActivity extends Activity implements SurfaceHo
     }
 
     @Override public void surfaceCreated(SurfaceHolder holder) {
+        output = holder;
         subtitles = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 3);
         subtitles.setOnImageAvailableListener(this::readCaption, new Handler(Looper.getMainLooper()));
         player = PlaybackSurface.attach(holder.getSurface(), subtitles.getSurface(), true);
         PlaybackSurface.spatialSubtitles(player, 1, WIDTH, HEIGHT);
-        PlaybackSurface.videoOutput(player, true);
+        if (!getIntent().getBooleanExtra("gpu", false)) PlaybackSurface.videoOutput(player, true);
         PlaybackSurface.load(player, movie.getAbsolutePath(), 2, false);
     }
 
@@ -75,13 +81,39 @@ public final class SpatialSubtitleActivity extends Activity implements SurfaceHo
         } else if (stage == 1 && cyan > 500 && yellow == 0) {
             Log.i("MMSpatialSubs", "Paused cyan subtitle samples: " + cyan + ", transparent: " + transparent);
             stage++;
-            PlaybackSurface.release(player);
-            player = 0;
-        } else if (stage == 2 && transparent == WIDTH * HEIGHT / 4) {
+            checkVideo(SystemClock.uptimeMillis() + 5000);
+        } else if (stage == 3 && transparent == WIDTH * HEIGHT / 4) {
             stage++;
             Log.i("MMSpatialSubs", "Subtitle canvas cleared after release: " + transparent);
             finish();
         }
+    }
+
+    private void checkVideo(long deadline) {
+        Handler main = new Handler(Looper.getMainLooper());
+        Bitmap bitmap = Bitmap.createBitmap(128, 72, Bitmap.Config.ARGB_8888);
+        PixelCopy.request(output.getSurface(), bitmap, result -> {
+            try {
+                int center = bitmap.getPixel(64, 36);
+                if (result != PixelCopy.SUCCESS || Color.red(center) < 200 || Color.green(center) > 40 || Color.blue(center) < 200) {
+                    if (SystemClock.uptimeMillis() >= deadline)
+                        throw new AssertionError("Missing paused magenta frame: " + result + ", " + Integer.toHexString(center));
+                    main.postDelayed(() -> checkVideo(deadline), 80);
+                    return;
+                }
+                for (int y = 0; y < bitmap.getHeight(); y++) {
+                    for (int x = 0; x < bitmap.getWidth(); x++) {
+                        int color = bitmap.getPixel(x, y);
+                        if (Color.green(color) > 210 && Color.red(color) < 45 && Color.blue(color) > 210)
+                            throw new AssertionError("The spatial subtitle was also drawn into the movie");
+                    }
+                }
+                Log.i("MMSpatialSubs", "Uncaptioned paused video: " + Integer.toHexString(center));
+                stage = 3;
+                PlaybackSurface.release(player);
+                player = 0;
+            } finally { bitmap.recycle(); }
+        }, main);
     }
 
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}

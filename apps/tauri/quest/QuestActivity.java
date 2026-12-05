@@ -85,7 +85,12 @@ public final class QuestActivity extends Activity {
             }
             player = PlaybackSurface.attach(panorama == null ? surface : panorama.input(), subtitles, false);
             if (subtitles != null) PlaybackSurface.spatialSubtitles(player, getIntent().getIntExtra("subtitleTrack", 0), subtitleWidth, subtitleHeight);
-            PlaybackSurface.videoOutput(player, true);
+            if (request.getBooleanExtra("hevcStereo", false)) {
+                PlaybackSurface.resize(player, request.getIntExtra("width", 0), request.getIntExtra("height", 0));
+                PlaybackSurface.hevcStereo(player);
+            } else {
+                PlaybackSurface.videoOutput(player, true);
+            }
             PlaybackSurface.load(player, "fd://" + fileDescriptor, position, paused);
             return true;
         } catch (RuntimeException error) {

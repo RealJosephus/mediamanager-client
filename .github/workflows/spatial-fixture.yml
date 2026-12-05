@@ -1,0 +1,36 @@
+name: Spatial movie fixture
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  encode:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg ninja-build
+          /usr/bin/ffmpeg -version
+      - name: Encode and independently decode both views of a spatial HEVC movie
+        run: bash tests/native/build-multiview-fixture.sh .test-input/multiview /usr/bin
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spatial-hevc-movie
+          path: .test-input/multiview/movie/spatial.mov
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: spatial-encoder-output
+          path: |
+            .test-input/multiview/movie/spatial.hevc
+            .test-input/multiview/movie/plain.mov
+            .test-input/multiview/movie/spatial.mov
+          if-no-files-found: ignore

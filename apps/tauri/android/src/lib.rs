@@ -164,6 +164,15 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_spatialSub
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_hevcStereo(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+) {
+    checked(&mut env, with_player(id, |p| p.enable_hevc_stereo()));
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_videoOutput(
     mut env: JNIEnv,
     _: JClass,

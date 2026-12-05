@@ -40,6 +40,8 @@ export function detectHeadsetLayout(title: string, stereoMode?: string | null, p
   if (projectionMode) projection = projections.get(projectionMode) ?? null;
   else if (circularLensDegrees(name)) projection = 'fisheye';
   else if (/(?:^|[^a-z0-9])eac(?=$|[^a-z0-9])/.test(name)) projection = 'eac';
+  if (stereoMode === 'mv-hevc-left-right' || stereoMode === 'mv-hevc-right-left')
+    return { projection, packing: 'full-sbs', swapEyes: stereoMode === 'mv-hevc-right-left' };
   const tagged = stereoModes.get(stereoMode ?? '');
   const axis = tagged ?? (hints.size === 1 ? hints.keys().next().value : undefined);
   let packing: Packing | null = hints.size > 1 ? 'mono' : saved?.packing ?? 'mono';

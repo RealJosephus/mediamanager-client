@@ -25,6 +25,8 @@ meson install -C "$work/build-placebo"
 )
 git -C "$work/mpv" apply "$root/tools/patches/mpv-wayland-embed.patch"
 git -C "$work/mpv" apply "$root/tools/patches/mpv-spherical-projection.patch"
+git -C "$work/mpv" apply "$root/tools/patches/mpv-multiview.patch"
+cp "$root/apps/tauri/playback/multiview/"stereo_pair.{c,h} "$work/mpv/video/decode/"
 cp "$root/apps/tauri/playback/wayland/"{context_embedded.c,surface.h} "$work/mpv/video/out/vulkan/"
 meson setup "$work/build-mpv" "$work/mpv" --prefix "$prefix" --libdir lib --buildtype release \
   --wrap-mode nodownload -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dx11=enabled -Degl-x11=enabled \

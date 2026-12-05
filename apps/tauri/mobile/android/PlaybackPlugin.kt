@@ -180,7 +180,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 savedLayout?.let { layout -> put("savedLayout", layout) }
                 if (stereoMode == null && optDouble("duration", 0.0) > 0) {
                     val stats = org.json.JSONObject(it.statistics())
-                    if (!stats.isNull("stereoMode")) stereoMode = stats.getString("stereoMode")
+                    if (!stats.isNull("hevcViews")) stereoMode = "mv-hevc-" + stats.getString("hevcViews")
+                    else if (!stats.isNull("stereoMode")) stereoMode = stats.getString("stereoMode")
                     if (!stats.isNull("projection")) projectionMode = stats.getString("projection")
                     subtitleTrack = stats.optInt("subtitleTrack", 0)
                 }
@@ -227,13 +228,16 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         val projection = listOf("flat", "cylinder", "180", "360", "fisheye", "cubemap", "eac").indexOf(args.getString("projection"))
         val packing = listOf("mono", "full-sbs", "half-sbs", "full-tab", "half-tab").indexOf(args.getString("packing"))
         require(projection >= 0 && packing >= 0) { "Unknown immersive video layout" }
+        val multiview = !info.isNull("hevcViews") && packing != 0
+        require(!multiview || packing == 1) { "Select both decoded HEVC views or the primary eye" }
+        val width = Math.multiplyExact(info.getInt("width"), if (multiview) 2 else 1)
         val widthMetres = args.getDouble("widthMetres")
         val distanceMetres = args.getDouble("distanceMetres")
         val arcDegrees = args.getDouble("arcDegrees")
         val lensDegrees = args.optDouble("lensDegrees", 180.0)
         require(projection != 4 || lensDegrees in 180.0..220.0) { "Choose a circular lens field of view from 180 to 220 degrees" }
         val padding = if (projection == 5 && info.optString("projection") == "cubemap") info.optLong("cubePadding", 0) else 0
-        val eyeWidth = info.getInt("width") / (if (packing == 1 || packing == 2) 2 else 1)
+        val eyeWidth = width / (if (packing == 1 || packing == 2) 2 else 1)
         val eyeHeight = info.getInt("height") / (if (packing == 3 || packing == 4) 2 else 1)
         require(projection != 5 || (padding >= 0 && 2 * padding < minOf(eyeWidth / 3, eyeHeight / 2))) {
             "The cubemap padding leaves no face pixels"
@@ -253,7 +257,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         val request = Intent(host, QuestActivity::class.java).setData(uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             .putExtra("position", surface.currentTime()).putExtra("paused", paused)
-            .putExtra("width", info.getInt("width")).putExtra("height", info.getInt("height"))
+            .putExtra("width", width).putExtra("height", info.getInt("height")).putExtra("hevcStereo", multiview)
             .putExtra("projection", projection).putExtra("packing", packing).putExtra("swapEyes", args.getBoolean("swapEyes"))
             .putExtra("poseYaw", pose?.optDouble(0, 0.0)?.toFloat() ?: 0f)
             .putExtra("posePitch", pose?.optDouble(1, 0.0)?.toFloat() ?: 0f)

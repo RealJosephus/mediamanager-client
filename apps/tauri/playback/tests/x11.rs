@@ -89,6 +89,7 @@ fn embeds_gpu_next_resizes_seeks_and_joins_the_video_child() -> Result<(), Box<d
         assert_eq!(stats.output.as_deref(), Some("gpu-next"));
         assert!(stats.context.is_some());
         assert_eq!(stats.video_codec.as_deref(), Some("ffv1"));
+        assert!(stats.hevc_views.is_none());
         assert_eq!(stats.source_fps, Some(24.0));
         assert_eq!((stats.width, stats.height), (Some(128), Some(72)));
         player.set_paused(true)?;
@@ -171,6 +172,53 @@ fn embeds_gpu_next_resizes_seeks_and_joins_the_video_child() -> Result<(), Box<d
         player.stop()?;
         until("panoramic playback did not stop", || player.status().idle);
     }
+    let spatial = std::env::var("NATIVE_MULTIVIEW_FIXTURE")?;
+    player.open_at(&spatial, 0.5, true)?;
+    until("the base eye did not play independently", || {
+        player.statistics().hevc_views.as_deref() == Some("left-right")
+            && player.status().width == Some(128)
+            && surface.pixel(240, 90)[2] > 200
+    });
+    player.stop()?;
+    until("the spatial preview did not stop", || player.status().idle);
+    player.enable_hevc_stereo()?;
+    player.open_at(&spatial, 0.5, true)?;
+    until("the two-view decoder did not start", || {
+        player.status().position.is_some() && player.status().width == Some(256)
+    });
+    for (time, left, right) in [
+        (0.5, [0, 0, 255], [255, 0, 0]),
+        (2.5, [255, 0, 255], [255, 255, 0]),
+        (0.75, [0, 0, 255], [255, 0, 0]),
+    ] {
+        player.seek(time)?;
+        until(
+            "both synchronized HEVC views did not reach the display",
+            || {
+                let matches = |x, expected: &[u8; 3]| {
+                    surface
+                        .pixel(x, 90)
+                        .iter()
+                        .zip(expected)
+                        .all(|(a, b)| a.abs_diff(*b) < 32)
+                };
+                let status = player.status();
+                status.paused
+                    && status.position.is_some_and(|t| (time - t).abs() < 0.1)
+                    && (status.width, status.height) == (Some(256), Some(72))
+                    && player.statistics().stereo_mode.as_deref() == Some("sbs2l")
+                    && matches(80, &left)
+                    && matches(240, &right)
+            },
+        );
+        println!(
+            "MV-HEVC at {time}s, left/right BGR {:?} {:?}",
+            surface.pixel(80, 90),
+            surface.pixel(240, 90)
+        );
+    }
+    player.stop()?;
+    until("the spatial player did not stop", || player.status().idle);
     player.open(&format!("{file}.missing"))?;
     until("missing media did not report an asynchronous error", || {
         player.take_error().is_some()

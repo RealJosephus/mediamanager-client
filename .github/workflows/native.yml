@@ -6,6 +6,7 @@ on:
     paths:
       - 'packages/i18n/**'
       - '.github/workflows/native.yml'
+      - '.github/workflows/spatial-fixture.yml'
       - 'apps/tauri/Cargo.*'
       - 'apps/tauri/native-sources.json'
       - 'apps/tauri/desktop/**'
@@ -15,17 +16,24 @@ on:
       - 'tests/native/wayland-desktop.py'
       - 'tests/native/wayland-pointer.c'
       - 'tests/native/stereo-fixtures.py'
+      - 'tests/native/multiview-fixture.py'
+      - 'tests/native/build-multiview-fixture.sh'
       - 'pnpm-lock.yaml'
       - 'tools/build-native-linux.sh'
       - 'tools/patches/mpv-wayland-embed.patch'
       - 'tools/patches/mpv-spherical-projection.patch'
+      - 'tools/patches/mpv-multiview.patch'
+      - 'tests/native/stereo-pair.c'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  fixture:
+    uses: ./.github/workflows/spatial-fixture.yml
   linux:
+    needs: fixture
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
@@ -75,7 +83,7 @@ jobs:
         id: native-cache
         with:
           path: .test-input/native/install
-          key: linux-native-${{ runner.arch }}-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-linux.sh', 'tools/patches/mpv-wayland-embed.patch', 'tools/patches/mpv-spherical-projection.patch', 'apps/tauri/playback/wayland/*') }}
+          key: linux-native-${{ runner.arch }}-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-linux.sh', 'tools/patches/mpv-wayland-embed.patch', 'tools/patches/mpv-spherical-projection.patch', 'tools/patches/mpv-multiview.patch', 'apps/tauri/playback/multiview/*', 'apps/tauri/playback/wayland/*') }}
       - name: Build GPL libmpv, FFmpeg and libplacebo from pinned source
         if: steps.native-cache.outputs.cache-hit != 'true'
         run: bash tools/build-native-linux.sh .test-input/native
@@ -84,6 +92,10 @@ jobs:
         with:
           path: .test-input/native/install
           key: ${{ steps.native-cache.outputs.cache-primary-key }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: spatial-hevc-movie
+          path: .test-input/multiview/movie
       - name: Check native video pixels, resize, seek, reopen and disposal
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
@@ -92,6 +104,12 @@ jobs:
           export LD_LIBRARY_PATH="$prefix/lib" LIBRARY_PATH="$prefix/lib"
           export NATIVE_MEDIA_FIXTURE="$PWD/.test-input/native/green video.mkv"
           export NATIVE_STEREO_FIXTURES="$PWD/.test-input/native/stereo"
+          export NATIVE_MULTIVIEW_FIXTURE="$PWD/.test-input/multiview/movie/spatial.mov"
+          export PKG_CONFIG_PATH="$prefix/lib/pkgconfig"
+          cc -std=c17 -Wall -Wextra -Werror -Iapps/tauri/playback/multiview \
+            tests/native/stereo-pair.c apps/tauri/playback/multiview/stereo_pair.c \
+            $(pkg-config --cflags --libs libavcodec libavutil) -o "$RUNNER_TEMP/stereo-pair"
+          "$RUNNER_TEMP/stereo-pair"
           python3 tests/native/stereo-fixtures.py "$prefix/bin" "$NATIVE_STEREO_FIXTURES"
           "$prefix/bin/ffmpeg" -loglevel error -f lavfi -i 'color=c=lime:s=128x72:r=24:d=8' -an \
             -c:v ffv1 -threads 1 -flags:v +bitexact -fflags +bitexact "$NATIVE_MEDIA_FIXTURE"

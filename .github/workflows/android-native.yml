@@ -6,6 +6,9 @@ on:
     paths:
       - 'packages/i18n/**'
       - '.github/workflows/android-native.yml'
+      - '.github/workflows/spatial-fixture.yml'
+      - 'tests/native/build-multiview-fixture.sh'
+      - 'tests/native/multiview-fixture.py'
       - '.github/actions/android-player/action.yml'
       - 'apps/tauri/native-sources.json'
       - 'apps/tauri/codec-dependencies.json'
@@ -39,6 +42,7 @@ on:
       - 'tools/patches/mpv-android-resize.patch'
       - 'tools/patches/mpv-android-subtitle-overlay.patch'
       - 'tools/patches/mpv-spherical-projection.patch'
+      - 'tools/patches/mpv-multiview.patch'
       - 'tests/native/android-*'
       - 'tests/native/mpv-playback.c'
       - 'tests/native/android-app/**'
@@ -50,7 +54,10 @@ permissions:
   contents: read
 
 jobs:
+  fixture:
+    uses: ./.github/workflows/spatial-fixture.yml
   codecs:
+    needs: fixture
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     strategy:
@@ -67,6 +74,11 @@ jobs:
         uses: ./.github/actions/android-player
         with:
           abi: ${{ matrix.abi }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: matrix.abi == 'x86_64'
+        with:
+          name: spatial-hevc-movie
+          path: .test-input/multiview/movie
       - name: Check that the TV renderer responds only to sustained frame drops
         if: matrix.abi == 'x86_64'
         run: |

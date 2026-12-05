@@ -3,6 +3,13 @@ import test from 'node:test';
 import { circularLensDegrees, detectHeadsetLayout } from '../../apps/web/src/headset-layout.ts';
 import type { SavedHeadsetLayout } from '../../apps/web/src/headset-layout.ts';
 
+test('uses the full decoded width and the declared eye order for multiview HEVC', () => {
+  assert.deepEqual(detectHeadsetLayout('Spatial.HSBS.mov', 'mv-hevc-left-right'),
+    { projection: 'flat', packing: 'full-sbs', swapEyes: false });
+  assert.deepEqual(detectHeadsetLayout('Spatial.FTAB.mov', 'mv-hevc-right-left', 'half-equirectangular'),
+    { projection: '180', packing: 'full-sbs', swapEyes: true });
+});
+
 test('uses the active video track for stereo axis and eye order and the matching file tag for packing', () => {
   assert.deepEqual(detectHeadsetLayout('Deep.VR180.HSBS.mp4', 'sbs2r'), { projection: '180', packing: 'half-sbs', swapEyes: true });
   assert.deepEqual(detectHeadsetLayout('Deep.VR180.HSBS.mp4', 'ab2l'), { projection: '180', packing: 'full-tab', swapEyes: false });

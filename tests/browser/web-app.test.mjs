@@ -144,6 +144,19 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   await page.getByRole('button', { name: 'Forget saved layout' }).waitFor({ state: 'detached' });
   assert.equal(await screen.textContent(), 'Automatic · Flat');
   assert.equal(await stereo.textContent(), 'Automatic · Mono');
+  await page.evaluate(() => { window.nativeMovie = { title: 'Spatial holiday.mov', documentRevision: 8, stereoMode: 'mv-hevc-right-left' }; });
+  await page.getByRole('heading', { name: 'Spatial holiday.mov' }).waitFor();
+  await page.getByText('Headset playback', { exact: true }).tap();
+  assert.equal(await stereo.textContent(), 'Automatic · MV-HEVC');
+  assert.equal(await swap.getAttribute('aria-checked'), 'true');
+  await page.getByRole('button', { name: 'Enter headset view' }).tap();
+  assert.equal((await page.evaluate(() => window.headsetRequest)).packing, 'full-sbs');
+  await stereo.tap();
+  const views = page.getByRole('listbox', { name: 'Stereo layout', exact: true });
+  assert.deepEqual(await views.getByRole('option').allTextContents(), ['Automatic · MV-HEVC', 'Primary eye', 'Both eyes']);
+  await views.getByRole('option', { name: 'Primary eye' }).tap();
+  await page.getByRole('button', { name: 'Enter headset view' }).tap();
+  assert.equal((await page.evaluate(() => window.headsetRequest)).packing, 'mono');
 });
 
 test('probes real Main 10, VP9 and AV1 files and plays 10-bit HDR MP4 through the browser route', { timeout: 90000 }, async t => {

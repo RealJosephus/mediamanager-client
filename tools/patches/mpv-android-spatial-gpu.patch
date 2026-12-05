@@ -1,0 +1,74 @@
+diff --git a/video/out/vo_gpu_next.c b/video/out/vo_gpu_next.c
+index b6d6930..db30558 100644
+--- a/video/out/vo_gpu_next.c
++++ b/video/out/vo_gpu_next.c
+@@ -49,6 +49,7 @@
+ #include "gpu/video.h"
+ #include "gpu/video_shaders.h"
+ #include "sub/osd.h"
++#include "subtitle_overlay.h"
+ #include "gpu_next/context.h"
+ 
+ #if HAVE_GL && defined(PL_HAVE_OPENGL)
+@@ -118,6 +119,8 @@ struct hwdec_slot {
+ 
+ struct priv {
+     struct mp_log *log;
++    struct mm_subtitle_overlay *spatial_subtitles;
++    double spatial_subtitle_pts;
+     struct mpv_global *global;
+     struct stats_ctx *stats;
+     struct ra_ctx *ra_ctx;
+@@ -1362,6 +1365,11 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+     pl_options pars = p->pars;
+     pl_gpu gpu = p->gpu;
+     update_options(vo);
++    if (p->spatial_subtitles) {
++        if (frame->current)
++            p->spatial_subtitle_pts = frame->current->pts;
++        mm_subtitle_overlay_draw(p->spatial_subtitles, vo, p->spatial_subtitle_pts);
++    }
+ 
+     struct pl_render_params params = pars->params;
+     const struct gl_video_opts *opts = p->opts_cache->opts;
+@@ -1665,7 +1673,7 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+     }
+     stats_time_start(p->stats, "osd-update");
+     update_overlays(vo, p->osd_res,
+-                    (frame->current && opts->blend_subs) ? OSD_DRAW_OSD_ONLY : 0,
++                    (p->spatial_subtitles || (frame->current && opts->blend_subs)) ? OSD_DRAW_OSD_ONLY : 0,
+                     PL_OVERLAY_COORDS_DST_FRAME, &p->osd_state, &target, frame->current,
+                     frame->current ? frame->current->params.stereo3d : 0, get_ref_luma(p));
+     stats_time_end(p->stats, "osd-update");
+@@ -1721,7 +1729,7 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+             struct mp_image *mpi = image->user_data;
+             struct frame_priv *fp = mpi->priv;
+             apply_crop(image, p->src, vo->params->w, vo->params->h);
+-            if (opts->blend_subs) {
++            if (opts->blend_subs && !p->spatial_subtitles) {
+                 if (frame->redraw)
+                     p->osd_sync++;
+                 if (fp->osd_sync < p->osd_sync) {
+@@ -2479,6 +2487,8 @@ done:
+ static void uninit(struct vo *vo)
+ {
+     struct priv *p = vo->priv;
++    mm_subtitle_overlay_destroy(p->spatial_subtitles);
++    p->spatial_subtitles = NULL;
+ 
+     // Drain any in-flight uploads.
+     if (p->gpu)
+@@ -2582,6 +2592,13 @@ static int preinit(struct vo *vo)
+ 
+     p->pars = pl_options_alloc(p->pllog);
+     update_render_options(vo);
++    if (vo->opts->android_subtitle_wid && vo->opts->android_subtitle_size.w > 0 &&
++        vo->opts->android_subtitle_size.h > 0) {
++        p->spatial_subtitle_pts = MP_NOPTS_VALUE;
++        p->spatial_subtitles = mm_subtitle_overlay_create(vo, vo->opts->android_subtitle_wid);
++        if (!p->spatial_subtitles)
++            goto err_out;
++    }
+     return 0;
+ 
+ err_out:
