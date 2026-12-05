@@ -1,5 +1,5 @@
 import { useMessages } from '@mediamanager/i18n/react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Icon, Transport, type TransportState } from './transport';
 import { StatisticsPanel, type PlaybackStatistics } from './playback-statistics';
@@ -47,12 +47,17 @@ export function NativePlayerApp() {
     if (state.ended) await command('seek', { seconds: 0 });
     await command('set_paused', { paused: !state.paused && !state.ended });
   }
-  async function full(enabled: boolean) {
+  const full = useCallback(async (enabled: boolean) => {
     try { await invoke('fullscreen', { enabled }); setImmersive(enabled); }
     catch (reason) { setError(String(reason)); }
-  }
-  return <main className={'native-stage' + (inactive ? ' inactive' : '')} ref={stage} aria-label={t('player:mediaPlayer')}
-    onKeyDown={e => { if (e.key === 'Escape' && immersive) void full(false); }}>
+  }, []);
+  useEffect(() => {
+    if (!immersive) return;
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') void full(false); };
+    window.addEventListener('keydown', escape, true);
+    return () => window.removeEventListener('keydown', escape, true);
+  }, [immersive, full]);
+  return <main className={'native-stage' + (inactive ? ' inactive' : '')} ref={stage} aria-label={t('player:mediaPlayer')}>
     <header className="native-header">
       {state.title && <h1>{state.title}</h1>}
       <button className="secondary" onClick={() => void command('choose_file')}><Icon name="folder" />{t('player:openFile')}</button>

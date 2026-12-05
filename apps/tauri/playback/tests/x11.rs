@@ -70,13 +70,19 @@ fn embeds_gpu_next_resizes_seeks_and_joins_the_video_child() -> Result<(), Box<d
     let black = |p: &[u8]| p.len() >= 3 && p[..3].iter().all(|v| *v < 20);
     for _ in 0..2 {
         player.open(&file)?;
+        let mut previous_position = None;
         until("gpu-next did not present decoded pixels", || {
             let status = player.status();
+            let advancing = previous_position
+                .zip(status.position)
+                .is_some_and(|(previous, current)| current > previous);
+            previous_position = status.position;
             status.video_output.as_deref() == Some("gpu-next")
                 && status.width == Some(128)
                 && status.height == Some(72)
                 && status.duration.is_some_and(|t| (t - 8.0).abs() < 0.1)
-                && status.position.is_some_and(|t| t > 0.1)
+                && !status.paused
+                && advancing
                 && green(&surface.pixel(120, 90))
         });
         let stats = player.statistics();
@@ -85,6 +91,9 @@ fn embeds_gpu_next_resizes_seeks_and_joins_the_video_child() -> Result<(), Box<d
         assert_eq!(stats.video_codec.as_deref(), Some("ffv1"));
         assert_eq!((stats.width, stats.height), (Some(128), Some(72)));
         player.set_paused(true)?;
+        until("pause did not reach the current file", || {
+            player.status().paused
+        });
         player.seek(2.0)?;
         until("the paused seek did not settle", || {
             let status = player.status();

@@ -89,7 +89,8 @@ with (output / "sway.log").open("w") as log:
         magenta = wait("new paused frame", lambda: color(True))
         click(frame, frame["width"] - 85)
         wait("fullscreen surface", lambda: window().get("fullscreen_mode") and color(True))
-        subprocess.run(["wtype", "-k", "Escape"], check=True)
+        # Give GTK time to bind the newly connected seat keyboard before sending its first key.
+        subprocess.run(["wtype", "-s", "650", "-k", "Escape", "-s", "100"], check=True)
         wait("restored size", lambda: window().get("rect") == frame)
         click(frame, frame["width"] - 40)
         wait("stop", lambda: window().get("name") == "MediaManager")
