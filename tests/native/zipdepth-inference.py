@@ -4,6 +4,7 @@ import json
 import subprocess
 import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import onnxruntime as ort
@@ -12,7 +13,10 @@ import onnxruntime as ort
 parser = argparse.ArgumentParser()
 parser.add_argument("models", type=Path)
 parser.add_argument("clip", type=Path)
-parser.add_argument("--vulkan", action="store_true")
+backend = parser.add_mutually_exclusive_group()
+backend.add_argument("--vulkan", action="store_true")
+backend.add_argument("--buffer-runner", type=Path)
+backend.add_argument("--android-buffers", action="store_true")
 args = parser.parse_args()
 manifest = json.loads(Path("packages/plugins/zipdepth/model.json").read_text())
 models = args.models / manifest["id"]
@@ -37,26 +41,35 @@ references = [desktop.run([dst.name], {src.name: np.ascontiguousarray(frame.tran
               for frame in frames]
 
 
-def compare(name, infer, mean_limit, max_limit):
+sequence = (0, 1, 2, 0)
+
+
+def compare(name, samples, mean_limit, max_limit, reference_maps=references):
     outputs = []
-    for index in (0, 1, 2, 0):
-        start = time.perf_counter()
-        depth = infer(frames[index])
-        elapsed = (time.perf_counter() - start) * 1000
-        reference = references[index]
+    for index, (depth, elapsed) in zip(sequence, samples, strict=True):
+        reference = reference_maps[index]
         assert depth.shape == reference.shape == (288, 512)
         assert np.isfinite(depth).all() and np.isfinite(reference).all() and min(depth.min(), reference.min()) >= 0
         span = float(np.ptp(reference))
         assert span > 0.001
         errors = abs(depth - reference) / span
         correlation = float(np.corrcoef(depth.ravel(), reference.ravel())[0, 1])
-        receipt = {"backend": name, "frame": [45, 46, 300][index], "ms": elapsed, "range": span,
+        receipt = {"backend": name, "frame": [45, 46, 300][index], "range": span,
                    "correlation": correlation, "normalizedMeanError": float(errors.mean()), "normalizedMaxError": float(errors.max())}
+        if elapsed is not None:
+            receipt["ms"] = elapsed
         print(json.dumps(receipt), flush=True)
         assert correlation > 0.999 and errors.mean() < mean_limit and errors.max() < max_limit, receipt
         outputs.append(depth)
     assert np.array_equal(outputs[0], outputs[3]), "The repeated frame retained state from the other scene"
     assert all(not np.array_equal(outputs[0], value) for value in outputs[1:3])
+
+
+def timed_frames(infer):
+    for index in sequence:
+        start = time.perf_counter()
+        depth = infer(frames[index])
+        yield depth, (time.perf_counter() - start) * 1000
 
 
 def test_tflite():
@@ -77,7 +90,7 @@ def test_tflite():
         height, width, _ = tiles.shape
         return tiles.reshape(height, width, 2, 2).transpose(0, 2, 1, 3).reshape(2 * height, 2 * width).clip(min=0)
 
-    compare("LiteRT CPU", infer, 0.005, 0.05)
+    compare("LiteRT CPU", timed_frames(infer), 0.005, 0.05)
 
 
 def test_vulkan(ncnn, device):
@@ -101,17 +114,80 @@ def test_vulkan(ncnn, device):
                 assert result == 0 and output.c == 1
                 return np.asarray(output).copy()[0]
 
-        compare(name, infer, 0.01, 0.03)
+        compare(name, timed_frames(infer), 0.01, 0.03)
 
 
-if args.vulkan:
+def test_buffers(name, run):
+    asset = manifest["ncnn"]
+    with TemporaryDirectory() as work:
+        rgb, depth = (Path(work) / filename for filename in ("rgb.f32", "depth.f32"))
+        np.ascontiguousarray(frames[list(sequence)].transpose(0, 3, 1, 2), dtype="<f4").tofile(rgb)
+        run(models / asset["graph"]["file"], models / asset["weights"]["file"], asset["inputName"], asset["outputName"], rgb, depth)
+        maps = np.fromfile(depth, dtype="<f4").reshape(len(sequence), 288, 512)
+        compare(name, ((value, None) for value in maps), 0.01, 0.03)
+
+
+def android_buffers(graph, weights, src_name, dst_name, rgb, depth):
+    work = "/data/local/tmp/zipdepth"
+    subprocess.run(["adb", "push", graph, weights, rgb, work + "/"], check=True)
+    subprocess.run(["adb", "shell", f"LD_LIBRARY_PATH={work}", f"{work}/zipdepth-buffers", "0",
+                    f"{work}/{graph.name}", f"{work}/{weights.name}", src_name, dst_name,
+                    f"{work}/{rgb.name}", f"{work}/{depth.name}"], check=True)
+    subprocess.run(["adb", "pull", f"{work}/{depth.name}", depth], check=True)
+
+
+def test_android_decoder():
+    asset = manifest["ncnn"]
+    remote = "/data/local/tmp/zipdepth"
+    with TemporaryDirectory() as work:
+        movie = Path(work) / "sequence.mp4"
+        # All-intra AVC at fixed QP makes the repeated scene an independently decoded, identical image.
+        source = np.rint(frames[list(sequence)] * 255).astype(np.uint8)
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", "512x288",
+                        "-framerate", "2", "-i", "pipe:0", "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+                        "-c:v", "libx264", "-threads", "1", "-profile:v", "baseline", "-qp", "12", "-g", "1", "-bf", "0",
+                        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
+                        "-map_metadata", "-1", str(movie)], input=source.tobytes(), check=True)
+        decoded = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(movie), "-vf",
+                                          "scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=rgb24",
+                                          "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"])
+        decoded = np.frombuffer(decoded, dtype=np.uint8).reshape(4, 288, 512, 3).transpose(0, 3, 1, 2) / 255
+        assert np.array_equal(decoded[0], decoded[3])
+        subprocess.run(["adb", "push", movie, remote + "/"], check=True)
+        subprocess.run(["adb", "shell", f"LD_LIBRARY_PATH={remote}", f"{remote}/zipdepth-buffers", "0",
+                        f"{remote}/{asset['graph']['file']}", f"{remote}/{asset['weights']['file']}",
+                        asset["inputName"], asset["outputName"], f"{remote}/{movie.name}",
+                        f"{remote}/movie-depth.f32", f"{remote}/movie-rgb.f32"], check=True, timeout=360)
+        for name in ("movie-depth.f32", "movie-rgb.f32"):
+            subprocess.run(["adb", "pull", f"{remote}/{name}", str(Path(work) / name)], check=True)
+        sampled = np.fromfile(Path(work) / "movie-rgb.f32", dtype="<f4").reshape(4, 3, 288, 512)
+        depths = np.fromfile(Path(work) / "movie-depth.f32", dtype="<f4").reshape(4, 288, 512)
+        assert np.isfinite(sampled).all() and sampled.min() >= 0 and sampled.max() <= 1
+        assert np.array_equal(sampled[0], sampled[3]), "The decoded RGB changed after a scene cut"
+        for rgb, expected in zip(sampled, decoded, strict=True):
+            errors = np.abs(rgb - expected)
+            print(json.dumps({"decoderRgbMeanError": float(errors.mean()), "decoderRgbP95": float(np.quantile(errors, 0.95))}))
+            assert errors.mean() < 0.014 and np.quantile(errors, 0.95) < 0.045
+        expected = [desktop.run([dst.name], {src.name: rgb[None]})[0][0, 0] for rgb in sampled[:3]]
+        compare("Android decoder to Vulkan depth", ((value, None) for value in depths), 0.01, 0.03, expected)
+
+
+if args.android_buffers:
+    test_buffers("Android Vulkan buffers", android_buffers)
+    test_android_decoder()
+elif args.vulkan or args.buffer_runner:
     import ncnn
 
     try:
         count = ncnn.get_gpu_count()
         assert count > 0, "A Vulkan compute device is required"
         for device in range(count):
-            test_vulkan(ncnn, device)
+            if args.buffer_runner:
+                def run(*paths):
+                    subprocess.run([args.buffer_runner.resolve(), str(device), *paths], check=True)
+                test_buffers(ncnn.get_gpu_info(device).device_name() + " Vulkan buffers", run)
+            else:
+                test_vulkan(ncnn, device)
     finally:
         ncnn.destroy_gpu_instance()
 else:

@@ -6,7 +6,15 @@ on:
     paths:
       - '.github/workflows/depth.yml'
       - 'packages/plugins/zipdepth/**'
+      - 'apps/tauri/depth/**'
       - 'tools/fetch-depth-model.mjs'
+      - 'tools/build-zipdepth-android.sh'
+      - 'tools/patches/ncnn-vulkan-secondary.patch'
+      - 'apps/tauri/quest/compute.*'
+      - 'apps/tauri/quest/buffer-import.*'
+      - 'apps/tauri/quest/rgb-input.*'
+      - 'tools/android-toolchain.sh'
+      - 'tests/mobile/enable-emulator-kvm.sh'
       - 'tests/native/zipdepth-*'
   workflow_dispatch:
 
@@ -52,3 +60,119 @@ jobs:
           test -f "${icds[0]}"
           export VK_DRIVER_FILES="${icds[0]}"
           "$RUNNER_TEMP/depth-env/bin/python" tests/native/zipdepth-inference.py .test-input/models .test-input/depth-clip.mp4 --vulkan
+      - name: Run the graph with Vulkan input and output buffers
+        if: runner.os == 'Linux'
+        run: |
+          sdk=ncnn-20261020-ubuntu-2404-shared
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/Tencent/ncnn/releases/download/20261020/$sdk.zip" -o "$RUNNER_TEMP/ncnn.zip"
+          echo "996e07a787550b782dd5891a2a60d7fa5d8f84452bb2f244ce0f3f9c01417842  $RUNNER_TEMP/ncnn.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/ncnn.zip" -d "$RUNNER_TEMP"
+          c++ -std=c++17 -Wall -Wextra -Werror -isystem "$RUNNER_TEMP/$sdk/include/ncnn" -Iapps/tauri/depth \
+            tests/native/zipdepth-buffers.cpp apps/tauri/depth/{depth-history,vulkan-model}.cpp -L"$RUNNER_TEMP/$sdk/lib" -Wl,-rpath,"$RUNNER_TEMP/$sdk/lib" \
+            -lncnn -o "$RUNNER_TEMP/zipdepth-buffers"
+          icds=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          export VK_DRIVER_FILES="${icds[0]}"
+          "$RUNNER_TEMP/depth-env/bin/python" tests/native/zipdepth-inference.py .test-input/models .test-input/depth-clip.mp4 \
+            --buffer-runner "$RUNNER_TEMP/zipdepth-buffers"
+
+  android:
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, x86_64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      NDK_VERSION: 28.2.13676358
+      ABI: ${{ matrix.abi }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .test-input/depth-android/install
+          key: depth-android-${{ matrix.abi }}-${{ env.NDK_VERSION }}-${{ hashFiles('tools/build-zipdepth-android.sh', 'tools/android-toolchain.sh', 'tools/patches/ncnn-vulkan-secondary.patch') }}
+        id: sdk
+      - name: Install the pinned NDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - name: Build ncnn with Android hardware buffer and Vulkan support
+        if: steps.sdk.outputs.cache-hit != 'true'
+        run: bash tools/build-zipdepth-android.sh .test-input/depth-android "$ABI"
+      - name: Verify the Android importer and the load segment alignment
+        run: |
+          sdk=".test-input/depth-android/install/$ABI"
+          library="$sdk/lib/libncnn.so"
+          llvm="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          if [[ "$ABI" == x86_64 ]]; then
+            grep -Fx '#define NCNN_AVX 0' "$sdk/include/ncnn/platform.h"
+            grep -Fx '#define NCNN_AVX512 0' "$sdk/include/ncnn/platform.h"
+          else
+            grep -Fx '#define NCNN_ARM82 0' "$sdk/include/ncnn/platform.h"
+            grep -Fx '#define NCNN_ARM86SVE 0' "$sdk/include/ncnn/platform.h"
+          fi
+          test -s "$sdk/share/licenses/ncnn/LICENSE.txt" && test -s "$sdk/share/licenses/glslang/LICENSE.txt"
+          "$llvm/llvm-nm" --dynamic --demangle "$library" > "$RUNNER_TEMP/ncnn-symbols.txt"
+          grep -F 'ncnn::VkCompute::record_import_android_hardware_buffer' "$RUNNER_TEMP/ncnn-symbols.txt"
+          grep -F 'ncnn::VkCompute::record_secondary_compute' "$RUNNER_TEMP/ncnn-symbols.txt"
+          "$llvm/llvm-readelf" -lW "$library" | awk '$1 == "LOAD" { print $NF }' > "$RUNNER_TEMP/alignments.txt"
+          test -s "$RUNNER_TEMP/alignments.txt"
+          while read -r alignment; do test "$((alignment))" -ge 16384; done < "$RUNNER_TEMP/alignments.txt"
+      - name: Compile the decoder and depth model for Android
+        run: |
+          work="$PWD/.test-input/depth-android" abi="$ABI" ANDROID_API=26
+          source tools/android-toolchain.sh
+          "$ndk/shader-tools/linux-x86_64/glslc" --target-env=vulkan1.1 -mfmt=num \
+            packages/plugins/zipdepth/rgb.comp -o "$RUNNER_TEMP/zipdepth-rgb.inc"
+          for unit in compute buffer-import rgb-input; do
+            "$compiler" -std=c17 -Wall -Wextra -Werror -I"$RUNNER_TEMP" \
+              -c "apps/tauri/quest/$unit.c" -o "$RUNNER_TEMP/$unit.o"
+          done
+          "$compiler++" -std=c++17 -Wall -Wextra -Werror -isystem "$prefix/include/ncnn" \
+            -Iapps/tauri/quest -Iapps/tauri/depth tests/native/zipdepth-buffers.cpp tests/native/zipdepth-decoder.cpp \
+            apps/tauri/depth/{android-input,depth-history,vulkan-model}.cpp "$RUNNER_TEMP"/{compute,buffer-import,rgb-input}.o \
+            -L"$prefix/lib" -lncnn -lvulkan -lmediandk -landroid -ldl "$page_flags" -o "$RUNNER_TEMP/zipdepth-buffers"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: matrix.abi == 'x86_64'
+        with:
+          node-version: 24.16.0
+          package-manager-cache: false
+      - name: Compare GPU tensors from an Android 16 device with the ONNX reference
+        if: matrix.abi == 'x86_64'
+        run: |
+          sdk="$PWD/.test-input/depth-android/install/$ABI"
+          toolchain="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64"
+          node tools/fetch-depth-model.mjs ncnn
+          node tools/fetch-depth-model.mjs onnx
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg python3-venv
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/fabiotosi92/ZipDepth/91f3fd21e131641f51e8d35736d1958350180e3a/assets/examples/clip.mp4 -o .test-input/depth-clip.mp4
+          python3 -m venv "$RUNNER_TEMP/depth-env"
+          "$RUNNER_TEMP/depth-env/bin/pip" install --only-binary=:all: onnxruntime==1.28.0 numpy==2.4.4
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          export ANDROID_USER_HOME="$HOME/.android" ANDROID_AVD_HOME="$RUNNER_TEMP/depth-avds"
+          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+          system_image='system-images;android-36;google_apis_ps16k;x86_64'
+          sdkmanager emulator platform-tools "$system_image"
+          avdmanager create avd --name depth --package "$system_image" --device pixel_6 --path "$ANDROID_AVD_HOME/depth.avd" <<<no
+          emulator -list-avds | grep -Fx depth
+          if [[ ! -f "$ANDROID_USER_HOME/adbkey" ]]; then adb keygen "$ANDROID_USER_HOME/adbkey"; fi
+          adb start-server
+          bash tests/mobile/enable-emulator-kvm.sh
+          emulator @depth -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader -feature Vulkan -cores 2 \
+            -skin 720x1280 -dpi-device 320 -memory 4096 > "$RUNNER_TEMP/depth-emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true; wait "$emulator_pid" || true' EXIT
+          timeout 160 adb wait-for-device || { cat "$RUNNER_TEMP/depth-emulator.log"; exit 1; }
+          timeout 280 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done' || {
+            tail -100 "$RUNNER_TEMP/depth-emulator.log"; adb devices -l; exit 1;
+          }
+          test "$(adb shell getconf PAGE_SIZE | tr -d '\r')" = 16384
+          adb shell mkdir -p /data/local/tmp/zipdepth
+          adb push "$RUNNER_TEMP/zipdepth-buffers" "$sdk/lib/libncnn.so" \
+            "$toolchain/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so" /data/local/tmp/zipdepth/
+          adb shell chmod 755 /data/local/tmp/zipdepth/zipdepth-buffers
+          "$RUNNER_TEMP/depth-env/bin/python" tests/native/zipdepth-inference.py .test-input/models .test-input/depth-clip.mp4 --android-buffers

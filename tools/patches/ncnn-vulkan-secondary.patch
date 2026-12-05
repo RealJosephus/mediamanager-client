@@ -1,0 +1,65 @@
+--- a/src/command.h
++++ b/src/command.h
+@@ -26,6 +26,9 @@
+     virtual ~VkCompute();
+ 
+ public:
++    // The caller retains the executable secondary compute command and its resources until completion.
++    void record_secondary_compute(VkCommandBuffer secondary);
++
+     void record_upload(const Mat& src, VkMat& dst, const Option& opt);
+ 
+     void record_download(const VkMat& src, Mat& dst, const Option& opt);
+--- a/src/command.cpp
++++ b/src/command.cpp
+@@ -43,6 +43,7 @@
+     {
+         enum
+         {
++            TYPE_secondary_compute,
+             TYPE_copy_buffer,
+             TYPE_copy_image,
+             TYPE_copy_buffer_to_image,
+@@ -69,6 +70,7 @@
+ 
+         union
+         {
++            VkCommandBuffer secondary;
+             struct
+             {
+                 VkBuffer src;
+@@ -359,6 +361,22 @@
+ VkCompute::~VkCompute()
+ {
+     delete d;
++}
++
++void VkCompute::record_secondary_compute(VkCommandBuffer secondary)
++{
++    if (vkdev->info.support_VK_KHR_push_descriptor())
++    {
++        vkCmdExecuteCommands(d->compute_command_buffer, 1, &secondary);
++    }
++    else
++    {
++        VkComputePrivate::record r;
++        r.type = VkComputePrivate::record::TYPE_secondary_compute;
++        r.command_buffer = d->compute_command_buffer;
++        r.secondary = secondary;
++        d->delayed_records.push_back(r);
++    }
+ }
+ 
+ void VkCompute::record_upload(const Mat& src, VkMat& dst, const Option& opt)
+@@ -1893,6 +1911,11 @@
+ 
+             switch (r.type)
+             {
++            case VkComputePrivate::record::TYPE_secondary_compute:
++            {
++                vkCmdExecuteCommands(r.command_buffer, 1, &r.secondary);
++                break;
++            }
+             case VkComputePrivate::record::TYPE_copy_buffer:
+             {
+                 vkCmdCopyBuffer(r.command_buffer, r.copy_buffer.src, r.copy_buffer.dst, r.copy_buffer.region_count, r.copy_buffer.regions);

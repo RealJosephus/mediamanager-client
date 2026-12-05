@@ -1,0 +1,138 @@
+#include "zipdepth-decoder.h"
+#include "android-input.h"
+#include "depth-history.h"
+#include <media/NdkImageReader.h>
+#include <media/NdkMediaCodec.h>
+#include <media/NdkMediaExtractor.h>
+#include <chrono>
+#include <cstdio>
+#include <dlfcn.h>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <sys/stat.h>
+#include <thread>
+#include <unistd.h>
+
+namespace {
+using Clock = std::chrono::steady_clock;
+constexpr int width = 512, height = 288;
+
+void check(bool valid, const char* message) {
+    if (!valid) throw std::runtime_error(message);
+}
+
+void write_floats(std::ostream& out, const ncnn::Mat& result, int channels) {
+    check(!result.empty() && result.elembits() == 32 && result.elempack == 1 && result.w == width &&
+          result.h == height && result.c == channels && result.total() == static_cast<size_t>(width * height * channels),
+          "Unexpected observed tensor shape");
+    out.write(static_cast<const char*>(result.data), result.total() * sizeof(float));
+    check(out.good(), "Writing the observation failed");
+}
+
+void observe(AImageReader* reader, int64_t pts, const ncnn::VulkanDevice& gpu, const zipdepth::VulkanModel& model,
+             zipdepth::DepthHistory& history, std::ostream& depths, std::ostream& tensors) {
+    AImage* raw = nullptr;
+    const auto deadline = Clock::now() + std::chrono::seconds(10);
+    media_status_t status;
+    // The synchronous acquire waits for the producer fence before handing the image to Vulkan.
+    while ((status = AImageReader_acquireNextImage(reader, &raw)) == AMEDIA_IMGREADER_NO_BUFFER_AVAILABLE && Clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    std::unique_ptr<AImage, decltype(&AImage_delete)> image(raw, AImage_delete);
+    check(status == AMEDIA_OK && image, "The decoder did not deliver an image");
+    int32_t planes = -1;
+    int64_t stamp = -1;
+    AHardwareBuffer* buffer = nullptr;
+    check(AImage_getNumberOfPlanes(image.get(), &planes) == AMEDIA_OK && planes == 0, "The decoder exposed CPU image planes");
+    check(AImage_getTimestamp(image.get(), &stamp) == AMEDIA_OK && stamp == pts * 1000, "Unexpected decoder image timestamp");
+    check(AImage_getHardwareBuffer(image.get(), &buffer) == AMEDIA_OK && buffer, "Missing decoder hardware buffer");
+
+    zipdepth::AndroidInput frame(gpu);
+    const auto request = history.request(pts);
+    ncnn::VkCompute inference(&gpu);
+    using GetDataSpace = media_status_t (*)(const AImage*, int32_t*);
+    auto get_dataspace = reinterpret_cast<GetDataSpace>(dlsym(RTLD_DEFAULT, "AImage_getDataSpace"));
+    int32_t dataspace = 0;
+    check(get_dataspace && get_dataspace(image.get(), &dataspace) == AMEDIA_OK, "Cannot read the decoded image dataspace");
+    const auto& options = model.options();
+    VkResult converted = frame.record(buffer, dataspace, *options.blob_vkallocator, inference);
+    if (converted != VK_SUCCESS) throw std::runtime_error("Recording the decoder input failed: " + std::to_string(converted));
+    ncnn::VkMat depth;
+    check(model.record(frame.tensor(), inference, depth), "The graph did not produce a Vulkan depth buffer");
+    check(inference.submit_and_wait() == 0, "Submitting decoder input and inference failed");
+    check(history.complete(request, depth), "Could not retain the decoded depth map");
+    const auto presented = history.at(pts, 0);
+    check(!presented.map.empty() && presented.ptsUs == pts, "No depth map for the decoded timestamp");
+
+    // Only the test reads back the two tensors, after the model has consumed the decoder image.
+    ncnn::VkCompute download(&gpu);
+    ncnn::Mat observed_rgb, observed_depth;
+    download.record_download(frame.tensor(), observed_rgb, options);
+    download.record_download(presented.map, observed_depth, options);
+    check(download.submit_and_wait() == 0, "Could not read the test observations");
+    write_floats(tensors, observed_rgb, 3);
+    write_floats(depths, observed_depth, 1);
+    std::cout << "Decoded opaque image at " << pts << " us into a Vulkan depth map" << std::endl;
+}
+}
+
+void run_decoded_frames(const ncnn::VulkanDevice& gpu, const zipdepth::VulkanModel& model,
+                        const char* movie, const char* depth_path, const char* tensor_path) {
+    std::unique_ptr<FILE, decltype(&fclose)> file(fopen(movie, "rb"), fclose);
+    struct stat details{};
+    check(file && fstat(fileno(file.get()), &details) == 0, "Cannot open the encoded movie");
+    std::ofstream depths(depth_path, std::ios::binary), tensors(tensor_path, std::ios::binary);
+    check(depths && tensors, "Cannot create the GPU observations");
+    std::unique_ptr<AMediaExtractor, decltype(&AMediaExtractor_delete)> stream(AMediaExtractor_new(), AMediaExtractor_delete);
+    check(stream && AMediaExtractor_setDataSourceFd(stream.get(), fileno(file.get()), 0, details.st_size) == AMEDIA_OK &&
+          AMediaExtractor_getTrackCount(stream.get()) == 1 && AMediaExtractor_selectTrack(stream.get(), 0) == AMEDIA_OK,
+          "Cannot select the video track");
+    std::unique_ptr<AMediaFormat, decltype(&AMediaFormat_delete)> format(AMediaExtractor_getTrackFormat(stream.get(), 0), AMediaFormat_delete);
+    const char* mime = nullptr;
+    check(format && AMediaFormat_getString(format.get(), AMEDIAFORMAT_KEY_MIME, &mime), "Missing video format");
+    AImageReader* raw = nullptr;
+    check(AImageReader_newWithUsage(width, height, AIMAGE_FORMAT_PRIVATE, AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE, 3, &raw) == AMEDIA_OK,
+          "Cannot create a sampled image reader");
+    std::unique_ptr<AImageReader, decltype(&AImageReader_delete)> reader(raw, AImageReader_delete);
+    ANativeWindow* window = nullptr;
+    check(AImageReader_getWindow(reader.get(), &window) == AMEDIA_OK && window, "Cannot get the decoder output surface");
+    std::unique_ptr<AMediaCodec, decltype(&AMediaCodec_delete)> codec(AMediaCodec_createDecoderByType(mime), AMediaCodec_delete);
+    check(codec && AMediaCodec_configure(codec.get(), format.get(), window, nullptr, 0) == AMEDIA_OK &&
+          AMediaCodec_start(codec.get()) == AMEDIA_OK, "Cannot start MediaCodec");
+
+    zipdepth::DepthHistory history;
+    bool end_input = false, end_output = false;
+    int count = 0;
+    int64_t last_pts = -1;
+    auto deadline = Clock::now() + std::chrono::seconds(20);
+    while (!end_output && Clock::now() < deadline) {
+        ssize_t index = end_input ? -1 : AMediaCodec_dequeueInputBuffer(codec.get(), 2000);
+        if (index >= 0) {
+            size_t capacity = 0;
+            auto* data = AMediaCodec_getInputBuffer(codec.get(), index, &capacity);
+            check(data != nullptr && capacity > 0, "Missing codec input buffer");
+            ssize_t bytes = AMediaExtractor_readSampleData(stream.get(), data, capacity);
+            end_input = bytes < 0;
+            check(end_input || static_cast<size_t>(bytes) <= capacity, "The encoded frame exceeds the codec input");
+            const int64_t pts = end_input ? 0 : AMediaExtractor_getSampleTime(stream.get());
+            check(AMediaCodec_queueInputBuffer(codec.get(), index, 0, end_input ? 0 : bytes, pts,
+                  end_input ? AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM : 0) == AMEDIA_OK, "Cannot queue the encoded frame");
+            if (!end_input) AMediaExtractor_advance(stream.get());
+        }
+        AMediaCodecBufferInfo info{};
+        index = AMediaCodec_dequeueOutputBuffer(codec.get(), &info, 2000);
+        if (index < 0) continue;
+        end_output = (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) != 0;
+        if (info.size > 0 && !(info.flags & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG)) {
+            check(info.presentationTimeUs > last_pts, "Decoder timestamps did not advance");
+            last_pts = info.presentationTimeUs;
+            check(AMediaCodec_releaseOutputBufferAtTime(codec.get(), index, last_pts * 1000) == AMEDIA_OK, "Cannot render decoder output");
+            if (count >= 2) history.reset(); // The fixture changes shot on its third and fourth frames.
+            observe(reader.get(), last_pts, gpu, model, history, depths, tensors);
+            count++;
+            deadline = Clock::now() + std::chrono::seconds(20);
+        } else check(AMediaCodec_releaseOutputBuffer(codec.get(), index, false) == AMEDIA_OK, "Cannot release decoder output");
+    }
+    check(AMediaCodec_stop(codec.get()) == AMEDIA_OK && end_output && count == 4, "Incomplete decoded frame sequence");
+}

@@ -380,8 +380,9 @@ JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_probeComp
                 (uint32_t)width, (uint32_t)height, &report) : VK_ERROR_EXTENSION_NOT_PRESENT;
             size_t offset = strlen(text);
             if (bound == VK_SUCCESS)
-                snprintf(text + offset, sizeof(text) - offset, ", sampled buffer %dx%d bound (Vulkan format %d, external 0x%llx, %llu bytes)",
-                    width, height, report.format, (unsigned long long)report.external_format, (unsigned long long)report.allocation_size);
+                snprintf(text + offset, sizeof(text) - offset, ", sampled buffer %dx%d bound (Vulkan format %d, external 0x%llx, %llu bytes), %s compute sampler",
+                    width, height, report.format, (unsigned long long)report.external_format, (unsigned long long)report.allocation_size,
+                    report.ycbcr ? "YCbCr" : "RGB");
             else
                 snprintf(text + offset, sizeof(text) - offset, ", sampled buffer %dx%d import failed at %s (%d, format %d, %llu bytes, memory types 0x%x)",
                     width, height, report.operation, bound, report.format, (unsigned long long)report.allocation_size, report.memory_types);

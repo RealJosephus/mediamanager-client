@@ -4,7 +4,9 @@ import android.app.Activity;
 import android.graphics.Color;
 import android.graphics.ImageFormat;
 import android.graphics.PixelFormat;
+import android.hardware.DataSpace;
 import android.hardware.HardwareBuffer;
+import android.hardware.SyncFence;
 import android.media.Image;
 import android.media.ImageReader;
 import android.media.MediaPlayer;
@@ -20,6 +22,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.time.Duration;
 import java.util.Arrays;
 import org.json.JSONObject;
 import static android.opengl.EGL14.*;
@@ -91,21 +94,22 @@ public final class ProjectionActivity extends Activity {
     }
 
     private void verifyDecoderBuffers() throws Exception {
+        System.loadLibrary("zipdepth_fixture");
         String compute = QuestActivity.computeCapabilities();
         Log.i("MMProjection", compute);
         StringBuilder failures = new StringBuilder();
         if (!compute.contains("FP16 arithmetic ") || !compute.contains("Android hardware buffer extension yes")
-                || !compute.contains("sampled buffer 4x4 bound (Vulkan format "))
+                || !compute.contains("sampled buffer 4x4 bound (Vulkan format ") || !compute.endsWith("RGB compute sampler"))
             failures.append("RGBA: ").append(compute).append('\n');
         try (HardwareBuffer rgba = HardwareBuffer.create(32, 16, HardwareBuffer.RGBA_8888, 1,
                 HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE | HardwareBuffer.USAGE_GPU_COLOR_OUTPUT)) {
             String bound = QuestActivity.inspectSampleBuffer(rgba);
             Log.i("MMProjection", "Allocated RGBA: " + bound);
-            if (!bound.contains("sampled buffer 32x16 bound (Vulkan format 37,"))
+            if (!bound.contains("sampled buffer 32x16 bound (Vulkan format 37,") || !bound.endsWith("RGB compute sampler"))
                 failures.append("RGBA 32x16: ").append(bound).append('\n');
         }
-        File movie = movieFile("tv-colors.mkv");
-        try (ImageReader output = ImageReader.newInstance(256, 144, ImageFormat.PRIVATE, 3, HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE)) {
+        File movie = movieFile("tv-pressure.mp4");
+        try (ImageReader output = ImageReader.newInstance(1280, 720, ImageFormat.PRIVATE, 3, HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE)) {
             MediaPlayer decoder = new MediaPlayer();
             try {
                 decoder.setDataSource(movie.getAbsolutePath());
@@ -119,7 +123,7 @@ public final class ProjectionActivity extends Activity {
                     try (Image image = output.acquireLatestImage()) {
                         if (image != null) {
                             if (image.getTimestamp() <= previous || image.getPlanes().length != 0
-                                    || image.getCropRect().width() != 256 || image.getCropRect().height() != 144)
+                                    || image.getCropRect().width() != 1280 || image.getCropRect().height() != 720)
                                 throw new AssertionError("Unexpected opaque decoder image: " + image.getCropRect());
                             previous = image.getTimestamp();
                             try (HardwareBuffer buffer = image.getHardwareBuffer()) {
@@ -127,8 +131,17 @@ public final class ProjectionActivity extends Activity {
                                 String bound = QuestActivity.inspectSampleBuffer(buffer);
                                 Log.i("MMProjection", "Decoded AVC timestamp " + previous + ", Android format " + buffer.getFormat() +
                                       ", usage " + buffer.getUsage() + ": " + bound);
-                                if (!bound.contains("sampled buffer " + buffer.getWidth() + "x" + buffer.getHeight() + " bound (Vulkan format "))
+                                boolean expectsConversion = buffer.getFormat() == ImageFormat.YUV_420_888 || bound.contains("Vulkan format 0,");
+                                if (!bound.contains("sampled buffer " + buffer.getWidth() + "x" + buffer.getHeight() + " bound (Vulkan format ")
+                                        || !bound.endsWith(expectsConversion ? "YCbCr compute sampler" : "compute sampler"))
                                     failures.append("AVC: ").append(bound).append('\n');
+                                try (SyncFence producer = image.getFence()) {
+                                    boolean pending = producer.isValid();
+                                    Log.i("MMProjection", "Decoder dataspace " + image.getDataSpace() + ", acquire fence present: " + pending);
+                                    if (pending && !producer.await(Duration.ofSeconds(2))) throw new AssertionError("AVC producer fence timed out");
+                                }
+                                verifyTensor(sampleTensor(buffer, image.getDataSpace()));
+                                if (count == 0) verifyTensor(sampleTensor(buffer, DataSpace.DATASPACE_BT709));
                                 count++;
                             }
                         }
@@ -139,6 +152,19 @@ public final class ProjectionActivity extends Activity {
             } finally { decoder.release(); }
         }
         if (failures.length() != 0) throw new AssertionError(failures.toString());
+    }
+
+    private static native float[] sampleTensor(HardwareBuffer buffer, int dataspace);
+
+    private static void verifyTensor(float[] rgb) {
+        int[] reference = {254, 0, 0, 31, 63, 159, 0, 254, 0, 128, 128, 128, 0, 0, 254};
+        if (rgb == null || rgb.length != 3 * reference.length) throw new AssertionError("Missing Vulkan RGB tensor");
+        Log.i("MMProjection", "512x288 planar RGB samples: " + Arrays.toString(rgb));
+        for (int i = 0; i < rgb.length; i++) {
+            float value = rgb[i];
+            if (!(value >= 0 && value <= 1 && Math.abs(255 * value - reference[i % reference.length]) <= 6))
+                throw new AssertionError("Wrong video color in planar RGB component " + i + ": " + value);
+        }
     }
 
     private File movieFile(String name) throws Exception {

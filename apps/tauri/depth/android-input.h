@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <command.h>
+#include <gpu.h>
+#include <android/hardware_buffer.h>
+extern "C" {
+#include "rgb-input.h"
+}
+
+namespace zipdepth {
+
+// Keep the acquired decoder image and this object until the inference command completes.
+class AndroidInput {
+public:
+    explicit AndroidInput(const ncnn::VulkanDevice& gpu) : gpu(gpu) {}
+    ~AndroidInput();
+    AndroidInput(const AndroidInput&) = delete;
+    AndroidInput& operator=(const AndroidInput&) = delete;
+
+    // The producer fence must already be signaled. Records the conversion before the graph on the same queue.
+    VkResult record(AHardwareBuffer* buffer, int32_t dataspace, ncnn::VkAllocator& allocator, ncnn::VkCompute& inference);
+    const ncnn::VkMat& tensor() const { return rgb; }
+
+private:
+    const ncnn::VulkanDevice& gpu;
+    ncnn::VkMat rgb;
+    mm_sampled_buffer source{};
+    mm_rgb_input conversion{};
+    VkCommandPool pool = VK_NULL_HANDLE;
+};
+
+}

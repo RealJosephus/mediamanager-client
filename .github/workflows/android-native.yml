@@ -15,6 +15,7 @@ on:
       - 'apps/tauri/codec-dependencies.json'
       - 'apps/tauri/android/**'
       - 'apps/tauri/quest/**'
+      - 'packages/plugins/zipdepth/rgb.comp'
       - 'tools/build-quest-runtime.sh'
       - 'tools/configure-quest-app.py'
       - 'apps/tauri/mobile/Cargo.toml'

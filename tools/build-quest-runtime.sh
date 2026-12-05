@@ -17,9 +17,10 @@ include="$sdk/prefab/modules/headers/include"
 dest="$work/$abi"
 mkdir -p "$dest"
 cp "$sdk/jni/$abi/libopenxr_loader.so" "$dest/"
+"$ndk/shader-tools/linux-x86_64/glslc" --target-env=vulkan1.1 -mfmt=num "$root/packages/plugins/zipdepth/rgb.comp" -o "$dest/zipdepth-rgb.inc"
 "$compiler" -std=c17 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -fPIC -shared -O2 \
-  -I"$include" "$src/session.c" "$src/layers.c" "$src/actions.c" "$src/space.c" "$src/passthrough.c" "$src/color-space.c" \
-  "$src/compute.c" "$src/buffer-import.c" -L"$dest" -lopenxr_loader -lvulkan -lEGL -lGLESv3 -landroid -ldl -llog -lm \
+  -I"$include" -I"$dest" "$src/session.c" "$src/layers.c" "$src/actions.c" "$src/space.c" "$src/passthrough.c" "$src/color-space.c" \
+  "$src/compute.c" "$src/buffer-import.c" "$src/rgb-input.c" -L"$dest" -lopenxr_loader -lvulkan -lEGL -lGLESv3 -landroid -ldl -llog -lm \
   "$page_flags" -Wl,--no-undefined,-soname,libmediamanager_quest.so -o "$dest/libmediamanager_quest.so"
 cp "$sdk/META-INF/LICENSE" "$dest/LICENSE"
 cp "$sdk/AndroidManifest.xml" "$dest/loader-manifest.xml"

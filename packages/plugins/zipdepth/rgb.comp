@@ -1,0 +1,19 @@
+#version 450
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D frame;
+layout(std430, set = 0, binding = 1) writeonly buffer Tensor { float rgb[]; };
+layout(push_constant) uniform Size { uvec2 size; };
+
+void main() {
+    uvec2 at = gl_GlobalInvocationID.xy;
+    if (any(greaterThanEqual(at, size))) return;
+    vec2 uv = (vec2(at) + 0.5) / vec2(size);
+    vec3 color = clamp(textureLod(frame, uv, 0.0).rgb, 0.0, 1.0);
+    uint offset = at.y * size.x + at.x;
+    uint plane = size.x * size.y;
+    rgb[offset] = color.r;
+    rgb[plane + offset] = color.g;
+    rgb[2 * plane + offset] = color.b;
+}

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+mkdir -p "$1"
+work=$(cd "$1" && pwd)
+abi=$2
+ANDROID_API=26
+source "$root/tools/android-toolchain.sh"
+archive="$work/ncnn-20261020-full-source.zip"
+url=https://github.com/Tencent/ncnn/releases/download/20261020/ncnn-20261020-full-source.zip
+if [[ ! -s "$archive" ]]; then curl -fsSL --retry 3 "$url" -o "$archive"; fi
+echo "699d9acc67489eee0993a551ca1ebc247bbf0f4e33babe1dec810e6a9a52b988  $archive" | sha256sum --check
+src="$work/ncnn-20261020"
+unzip -o -q "$archive" -d "$src"
+patch -s -d "$src" -p1 < "$root/tools/patches/ncnn-vulkan-secondary.patch"
+cpu_flags=()
+case "$abi" in
+  x86_64) cpu_flags=(-DNCNN_AVX=OFF) ;;
+  arm64-v8a) cpu_flags=(-DNCNN_ARM82=OFF) ;;
+esac
+cmake --fresh -S "$src" -B "$work/build/$abi" -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX="$prefix" -DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-$ANDROID_API" \
+  -DANDROID_STL=c++_shared -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON \
+  -DNCNN_VULKAN=ON -DNCNN_SIMPLEVK=OFF -DNCNN_PLATFORM_API=ON -DNCNN_SHARED_LIB=ON -DNCNN_OPENMP=OFF -DNCNN_RUNTIME_CPU=OFF "${cpu_flags[@]}" \
+  -DNCNN_BUILD_TOOLS=OFF -DNCNN_BUILD_EXAMPLES=OFF -DNCNN_BUILD_BENCHMARK=OFF
+cmake --build "$work/build/$abi" --parallel "${BUILD_JOBS:-3}"
+cmake --install "$work/build/$abi"
+mkdir -p "$prefix/share/licenses/ncnn" "$prefix/share/licenses/glslang"
+cp "$src/LICENSE.txt" "$prefix/share/licenses/ncnn/"
+cp "$src/glslang/LICENSE.txt" "$prefix/share/licenses/glslang/"
