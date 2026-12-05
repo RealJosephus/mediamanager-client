@@ -1,0 +1,30 @@
+name: PlaybackTests
+options:
+  bundleIdPrefix: dev.mediamanager.tests
+  deploymentTarget:
+    iOS: '18.0'
+settings:
+  GENERATE_INFOPLIST_FILE: YES
+  SWIFT_VERSION: '5.0'
+  TARGETED_DEVICE_FAMILY: '1,2'
+targets:
+  TestHost:
+    type: application
+    platform: iOS
+    sources: [TestHost.swift]
+  SafariTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [SafariTests.swift]
+    dependencies:
+      - target: TestHost
+    settings:
+      TEST_TARGET_NAME: TestHost
+schemes:
+  SafariTests:
+    build:
+      targets:
+        TestHost: all
+        SafariTests: [test]
+    test:
+      targets: [SafariTests]

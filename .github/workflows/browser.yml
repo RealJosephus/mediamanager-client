@@ -10,6 +10,7 @@ on:
       - 'tests/mobile/safari-*.mjs'
       - 'tests/mobile/mobile-fixture.mjs'
       - 'tests/mobile/playback-page.mjs'
+      - 'tests/mobile/ios/**'
       - 'pnpm-lock.yaml'
   workflow_dispatch:
 
@@ -144,7 +145,8 @@ jobs:
         env:
           LIBMEDIA_DIST: .test-input/libmedia/dist
         run: |
-          sudo /usr/bin/safaridriver --enable
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate --spec tests/mobile/ios/project.yml
           node tests/mobile/safari-simulator.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()

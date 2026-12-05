@@ -51,6 +51,10 @@ async function play() {
 const button = document.querySelector('button');
 button.addEventListener('click', () => {
   button.disabled = true;
-  play().catch(error => result.errors.push(String(error))).finally(() => { result.done = true; cycle.textContent = JSON.stringify(result); });
+  play().catch(error => result.errors.push(String(error))).finally(async () => {
+    result.done = true;
+    await fetch('/receipt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(result) });
+    cycle.textContent = result.errors.length ? result.errors.join(' / ') : 'Playback complete';
+  });
 }, { once: true });
 button.disabled = false;
