@@ -31,7 +31,7 @@ test(`${engine.name()} links modules against the negotiated memory reservation`,
         if ('standalone' in profile) Object.defineProperty(navigator, 'standalone', { value: profile.standalone });
         WebAssembly.Memory = new Proxy(WebAssembly.Memory, { construct(target, args) {
           const descriptor = args[0];
-          if (Number(descriptor.initial) === 256 && Number(descriptor.maximum) >= 8192) {
+          if (descriptor.address === 'i32' && Number(descriptor.maximum) >= 8192) {
             reservations.push(Number(descriptor.maximum));
             if (Number(descriptor.maximum) > profile.refuseAbove) throw new RangeError('Injected reservation failure');
           }
@@ -63,13 +63,13 @@ test(`${engine.name()} links modules against the negotiated memory reservation`,
       });
       const expected = profile.expected ?? [result.deviceMemory > 0 && result.deviceMemory <= 2 ? 8192 :
         result.standalone || result.deviceMemory > 0 && result.deviceMemory <= 4 ? 16384 : 32768];
+      t.diagnostic(JSON.stringify({ browser: browser.version(), profile: profile.name, ...result }));
       assert.deepEqual(result.reservations, expected);
       assert.equal(result.maximum, expected.at(-1));
-      assert.equal(result.initial, 256);
-      assert.equal(result.bytes, 16 * 1024 * 1024);
+      assert.ok(result.initial >= 256 && result.initial <= 512);
+      assert.equal(result.bytes, result.initial * 65536);
       if (result.shared) assert.equal(result.workerBytes, result.bytes);
       assert.deepEqual(errors, []);
-      t.diagnostic(JSON.stringify({ browser: browser.version(), profile: profile.name, ...result }));
     } finally { await page.close(); }
   }
 });

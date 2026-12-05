@@ -18,6 +18,58 @@ const server = createEngineServer(engineDist);
 before(() => new Promise(resolve => server.listen(0, '127.0.0.1', resolve)));
 after(() => new Promise(resolve => server.close(resolve)));
 
+test('a constrained WebCodecs player releases every native frame and keeps at most three live', { timeout: 35000 }, async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage(), errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => {
+    window.CHEAP_DISABLE_THREAD = true;
+    Object.defineProperty(navigator, 'deviceMemory', { value: 4 });
+    const Native = VideoDecoder, close = VideoFrame.prototype.close, live = new Set();
+    window.frameCounts = { decoded: 0, closed: 0, peak: 0 };
+    // The hosted machine has a software VP8 decoder. Keep actual VideoFrames and their transfer/close lifecycle.
+    const hosted = config => ({ ...config, hardwareAcceleration: 'prefer-software' });
+    window.VideoDecoder = class extends Native {
+      static isConfigSupported(config) { return Native.isConfigSupported(hosted(config)); }
+      constructor(callbacks) {
+        super({ ...callbacks, output(frame) {
+          live.add(frame.timestamp); frameCounts.decoded++; frameCounts.peak = Math.max(frameCounts.peak, live.size);
+          callbacks.output(frame);
+        } });
+      }
+      configure(config) { super.configure(hosted(config)); }
+    };
+    VideoFrame.prototype.close = function() {
+      if (live.delete(this.timestamp)) frameCounts.closed++;
+      return close.call(this);
+    };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const bytes = await readFile(fixture);
+  const result = await page.evaluate(async data => {
+    const player = new AVPlayer({ container: document.querySelector('#player'), wasmBaseUrl: location.origin, enableWebGPU: false,
+      enableWorker: false, enableWebCodecs: true, enableHardware: true, checkUseMSE: () => false });
+    let timeout, rendered;
+    try {
+      await player.load(new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], 'movie.webm'));
+      const ended = new Promise((resolve, reject) => {
+        player.on(AVPlayer.Events.ENDED, resolve);
+        player.on(AVPlayer.Events.ERROR, () => reject(Error('Frame-limited playback failed')));
+        timeout = setTimeout(() => reject(Error('No progress with frame limit: ' + JSON.stringify(window.frameCounts))), 15000);
+      });
+      await Promise.all([ended, player.play({ audio: false, video: true, subtitle: false })]);
+      rendered = Number(player.getStats().videoFrameRenderCount);
+    } finally { clearTimeout(timeout); await player.destroy(); }
+    return { ...window.frameCounts, rendered };
+  }, bytes.toString('base64'));
+  t.diagnostic(JSON.stringify({ browser: browser.version(), ...result, sha256: createHash('sha256').update(bytes).digest('hex') }));
+  assert.deepEqual(errors, []);
+  assert.equal(result.decoded, 24); assert.equal(result.closed, 24);
+  assert.ok(result.peak > 0 && result.peak <= 3);
+  assert.ok(result.rendered >= 23);
+});
+
 for (const failure of ['blocked queue', 'blocked flush', 'decoder error']) {
   test(`replays the original VP8 stream in WASM after a hardware ${failure}`, { timeout: 35000 }, async t => {
     const browser = await chromium.launch();
