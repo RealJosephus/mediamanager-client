@@ -129,16 +129,13 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
                     title = name;
                     try {
                         attachPlayer();
-                        load(player, "fd://" + opened.getFd(), resumeTime, paused);
+                        load(player, "fd://" + opened.getFd(), resumeTime, paused || colorCheck != null);
                         scheduleTvCheck();
-                    } catch (RuntimeException error) {
-                        documentError = error.toString();
-                        releasePlayer();
-                    }
+                    } catch (RuntimeException error) { openFailed(error); }
                 });
             } catch (RuntimeException | IOException error) {
                 main.post(() -> {
-                    if (opening == request) { opening = null; documentError = error.toString(); }
+                    if (opening == request) { opening = null; openFailed(error); }
                 });
             }
         });
@@ -173,13 +170,21 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     }
 
     private void releasePlayer() {
-        main.removeCallbacks(sampleTvOutput);
+        cancelColorCheck();
+        releaseDecoder();
+    }
+
+    private void cancelColorCheck() {
         if (colorCheck != null) {
             colorCheck.cancel();
             colorCheck = null;
             directVideo = false;
             tvOutput.restored();
         }
+    }
+
+    private void releaseDecoder() {
+        main.removeCallbacks(sampleTvOutput);
         // mpv borrows this fd. Join its demuxer before the OS can reuse the number.
         if (player != 0) { release(player); player = 0; }
         if (descriptor != null) { closeDescriptor(descriptor); descriptor = null; }
@@ -218,8 +223,19 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         TvVideoOutputPolicy.Mode selected = TvVideoOutputPolicy.Mode.parse(mode);
         if (tvOutput.preference() == selected) return;
         if (colorCheck != null) restoreGpu();
-        setDirectVideoOutput(selected == TvVideoOutputPolicy.Mode.DIRECT);
+        boolean direct = selected == TvVideoOutputPolicy.Mode.DIRECT;
+        boolean reopen = false;
+        if (directVideo != direct && player != 0) {
+            try { reopen = new JSONObject(info(player)).optBoolean("seekable"); }
+            catch (JSONException error) { throw new IllegalStateException(error); }
+        }
+        if (reopen) {
+            // MediaCodec and EGL must relinquish the native window before the other output acquires it.
+            resumeTime = position(player);
+            reopenOnOutput(direct);
+        } else { setDirectVideoOutput(direct); }
         tvOutput.setPreference(selected);
+        if (selected == TvVideoOutputPolicy.Mode.AUTO && outputNotice != null) tvOutput.restored();
         scheduleTvCheck();
     }
 
@@ -246,7 +262,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
                 if (Build.VERSION.SDK_INT >= 24 && !"pq".equals(transfer) && !"hlg".equals(transfer))
                     compareTvOutputs(time);
                 else if (supportsDirectTransfer(display, transfer))
-                    setDirectVideoOutput(true);
+                    reopenOnOutput(true);
                 else {
                     outputNotice = "This display needs GPU tone mapping for the movie.";
                     tvOutput.restored();
@@ -277,6 +293,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         seekTo(player, anchor);
         colorCheck = new TvSurfaceColorCheck(picture, main, new TvSurfaceColorCheck.Player() {
             @Override public boolean ready(boolean direct) {
+                if (player == 0) return false;
                 try {
                     JSONObject stats = new JSONObject(info(player));
                     double time = position(player);
@@ -286,8 +303,8 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
                 } catch (JSONException error) { throw new IllegalStateException(error); }
             }
             @Override public void switchToDirect() {
-                setDirectVideoOutput(true);
-                seekTo(player, anchor);
+                resumeTime = anchor;
+                reopenOnOutput(true);
             }
             @Override public void finish(boolean accepted, String reason) {
                 colorCheck = null;
@@ -309,16 +326,31 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     }
 
     private void restoreGpu() {
+        cancelColorCheck();
         tvOutput.restored();
-        directVideo = false;
-        releasePlayer();
+        reopenOnOutput(false);
+    }
+
+    private void reopenOnOutput(boolean direct) {
+        cancelOpening();
+        releaseDecoder();
+        directVideo = direct;
+        if (!surfaceReady) return;
         try {
             if (document != null) readDocument();
-            else if (source != null && surfaceReady) {
+            else if (source != null) {
                 attachPlayer();
-                load(player, source, resumeTime, paused);
+                load(player, source, resumeTime, paused || colorCheck != null);
+                scheduleTvCheck();
             }
-        } catch (RuntimeException error) {
+        } catch (RuntimeException error) { openFailed(error); }
+    }
+
+    private void openFailed(Exception error) {
+        if (directVideo && tvOutput != null && tvOutput.automaticDirect()) {
+            outputNotice = "Direct playback failed: " + error;
+            restoreGpu();
+        } else {
             documentError = error.toString();
             releasePlayer();
         }
@@ -337,7 +369,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         if (state == null) state = new JSONObject()
             .put("time", resumeTime).put("duration", 0).put("paused", paused || title == null).put("ended", false);
         if (tvOutput != null) state.put("outputMode", tvOutput.preference().key);
-        if (outputNotice != null) state.put("outputNotice", outputNotice);
+        if (outputNotice != null && tvOutput.preference() == TvVideoOutputPolicy.Mode.AUTO) state.put("outputNotice", outputNotice);
         if (colorCheck != null) state.put("paused", paused);
         return state.put("title", title == null ? JSONObject.NULL : title);
     }

@@ -67,6 +67,11 @@ def system_color_reference():
         (out / "system-pressure.log").write_bytes(adb("logcat", "-d", "-s", "MMTvReference:I", "MediaCodec:I", "CCodec:D"))
         adb("shell", "am", "force-stop", package)
 
+def assert_source_colors(palette):
+    for location in ("surfacePixelCopy", "systemScreenshot"):
+        assert all(max(abs(x - y) for x, y in zip(actual, expected)) < 30
+                   for actual, expected in zip(palette[location], decoded_palette)), palette
+
 
 def observe(name, predicate, expected, caption=None, tolerance=30):
     deadline = time.monotonic() + 35
@@ -145,9 +150,7 @@ try:
     print("Automatic transition requested on the 120 fps source:", changed, "observed output:", observed["statistics"], flush=True)
     with Image.open(out / "high-rate-output.png").convert("RGB") as image:
         automatic = compare_surface_colors("automatic-output", image)
-    for location in ("surfacePixelCopy", "systemScreenshot"):
-        assert all(max(abs(x - y) for x, y in zip(actual, expected)) < 30
-                   for actual, expected in zip(automatic[location], decoded_palette)), automatic
+    assert_source_colors(automatic)
     if changed:
         assert "Automatic surface comparison:" in policy_log, policy_log
         if max(abs(x - y) for x, y in zip(system_pixel, decoded_palette[2])) >= 30:
@@ -156,21 +159,30 @@ try:
         assert observed["statistics"]["output"] == "gpu-next"
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_UP")
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_RIGHT")
-    observe("high-rate-manual-gpu", lambda s: s.get("outputMode") == "gpu" and s["paused"]
+    gpu = observe("high-rate-manual-gpu", lambda s: s.get("outputMode") == "gpu" and s["paused"]
             and abs(s["time"] - 40) < 0.1 and s["statistics"].get("output") == "gpu-next", (0, 255, 0))
+    assert gpu["title"] == stress_title and "outputNotice" not in gpu, gpu
     with Image.open(out / "high-rate-manual-gpu.png").convert("RGB") as image:
-        compare_surface_colors("manual-gpu", image)
+        assert_source_colors(compare_surface_colors("manual-gpu", image))
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_CENTER")
-    observe("high-rate-manual-direct", lambda s: s.get("outputMode") == "direct" and s["paused"]
+    manual = observe("high-rate-manual-direct", lambda s: s.get("outputMode") == "direct" and s["paused"]
             and abs(s["time"] - 40) < 0.1 and s["statistics"].get("output") == "mediacodec_embed", system_pixel, tolerance=4)
+    assert manual["title"] == stress_title and manual["duration"] == gpu["duration"] and "outputNotice" not in manual, manual
     with Image.open(out / "high-rate-manual-direct.png").convert("RGB") as image:
         direct = compare_surface_colors("manual-direct", image)
     platform = json.loads((out / "system-pressure-palette.json").read_text())
     assert all(max(abs(x - y) for x, y in zip(actual, expected)) < 4
                for actual, expected in zip(direct["surfacePixelCopy"], platform["surfacePixelCopy"])), direct
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_DOWN")
-    observe("high-rate-auto-restored", lambda s: s.get("outputMode") == "auto" and s["paused"]
+    restored = observe("high-rate-auto-restored", lambda s: s.get("outputMode") == "auto" and s["paused"]
             and abs(s["time"] - 40) < 0.1 and s["statistics"].get("output") == "gpu-next", (0, 255, 0))
+    assert restored["title"] == stress_title and restored["duration"] == gpu["duration"], restored
+    assert restored.get("outputNotice") == observed.get("outputNotice"), restored
+    with Image.open(out / "high-rate-auto-restored.png").convert("RGB") as image:
+        assert_source_colors(compare_surface_colors("restored-output", image))
+    adb("shell", "input", "keyevent", "KEYCODE_MEDIA_STOP")
+    observe("high-rate-document-closed", lambda s: s["title"] is None and s["time"] == 0, (0, 0, 0), "clear")
+    assert b"Released the television document after switching outputs" in adb("logcat", "-d", "-s", "MMTv:I")
 finally:
     (out / "device.log").write_bytes(adb("logcat", "-d", "-s", "MMTv:V", "MMPlayback:V", "MediaCodec:I",
                                          "CCodec:D", "CCodecConfig:D", "SurfaceUtils:D", "AndroidRuntime:E", "DEBUG:F"))

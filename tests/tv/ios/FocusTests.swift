@@ -67,7 +67,9 @@ final class FocusTests: XCTestCase {
         let remote = XCUIRemote.shared
         XCTAssertTrue(focused("Photo 001.png").waitForExistence(timeout: 45), app.debugDescription)
         remote.press(.up)
-        if focused("Add photo").exists { remote.press(.left) }
+        let header = app.buttons.matching(NSPredicate(format: "hasFocus == YES AND label IN %@", ["Videos", "Add photo"])).firstMatch
+        XCTAssertTrue(header.waitForExistence(timeout: 5), app.debugDescription)
+        if header.label == "Add photo" { remote.press(.left) }
         XCTAssertTrue(focused("Videos").waitForExistence(timeout: 5), app.debugDescription)
         remote.press(.select)
         let title = "Television colors.mkv"

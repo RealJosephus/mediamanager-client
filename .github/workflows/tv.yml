@@ -132,11 +132,13 @@ jobs:
         run: |
           sudo apt-get install -y python3-pil
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-          export ANDROID_AVD_HOME="$RUNNER_TEMP/tv-gallery-avds"
-          mkdir -p "$ANDROID_AVD_HOME" .test-output/tv
+          export ANDROID_USER_HOME="$HOME/.android" ANDROID_AVD_HOME="$RUNNER_TEMP/tv-gallery-avds"
+          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" .test-output/tv
           image='system-images;android-36;android-tv;x86_64'
           sdkmanager 'emulator' 'platform-tools' "$image"
           avdmanager create avd --name gallery --package "$image" --device tv_1080p --path "$ANDROID_AVD_HOME/gallery.avd" <<<no
+          if [ ! -f "$ANDROID_USER_HOME/adbkey" ]; then adb keygen "$ANDROID_USER_HOME/adbkey"; fi
+          adb start-server
           bash tests/mobile/enable-emulator-kvm.sh
           emulator @gallery -no-window -no-snapshot -no-boot-anim -no-audio -gpu software -cores 2 -memory 1536 -skin 1280x720 > .test-output/tv/emulator.log 2>&1 &
           emulator_pid=$!

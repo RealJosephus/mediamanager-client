@@ -58,10 +58,18 @@ def wait_pixel(name, expected):
         time.sleep(0.25)
     raise AssertionError(f"{name} expected {expected}, found {pixel}")
 
-def check_thumbnail(index):
+def check_thumbnail(index, centered=False):
     label = f"Photo {index:03d}.png"
-    node = next(n for n in window() if n.get("content-desc") == label and n.get("focused") == "true")
+    nodes = window()
+    node = next(n for n in nodes if n.get("content-desc") == label and n.get("focused") == "true")
     left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
+    adjacent_index = index + 1 if (index - 1) % 4 == 0 else index - 1
+    neighbor = next(n for n in nodes if n.get("content-desc") == f"Photo {adjacent_index:03d}.png")
+    other_left, _, other_right, _ = map(int, re.findall(r"\d+", neighbor.get("bounds")))
+    if centered:
+        viewport = next(n for n in nodes if n.get("class") == "android.widget.ScrollView" and node in n.iter())
+        _, start, _, end = map(int, re.findall(r"\d+", viewport.get("bounds")))
+        assert abs((top + bottom) / 2 - (start + end) / 2) <= 6, (label, node.get("bounds"), viewport.get("bounds"))
     expected = color(index)
     x, y = (left + right) // 2, top + (bottom - top) // 3
     deadline = time.monotonic() + 10
@@ -71,6 +79,10 @@ def check_thumbnail(index):
         def matches(px, py):
             return max(abs(a - b) for a, b in zip(image.getpixel((px, py)), expected)) <= 8
         if matches(x, y):
+            def focus_edge(edge):
+                return any(min(image.getpixel((px, y))) >= 245 for px in range(max(0, edge - 5), min(image.width, edge + 6)))
+            assert focus_edge(left) and focus_edge(right), f"{label} lost its focus ring"
+            assert not (focus_edge(other_left) or focus_edge(other_right)), f"{label} left a focus ring on its neighbor"
             edge_x = next(px for px in range(left, x + 1) if matches(px, y))
             edge_y = next(py for py in range(top, y + 1) if matches(x, py))
             assert not matches(edge_x + 1, edge_y + 1), f"{label} lost its rounded cover corners"
@@ -97,13 +109,14 @@ try:
     assert b"Delivered 36 D-pad presses" in delivered, delivered
     name = wait_focus(r"Photo \d{3}\.png")
     index = int(name[6:9])
-    assert index > 48 and index % 4 == 2, (index, name)
-    check_thumbnail(index)
+    assert index == 2 + 36 * 4, (index, name)
+    check_thumbnail(index, centered=True)
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_CENTER")
     wait_focus("Back to photos")
     pixel = wait_pixel("photo", color(index))
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     wait_focus(re.escape(name))
+    check_thumbnail(index)
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_LEFT")
     wait_focus(re.escape(f"Photo {index - 1:03d}.png"))
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_UP")
@@ -115,6 +128,7 @@ try:
     assert adjacent_pixel != pixel
     remote("BACK")
     wait_focus(re.escape(adjacent))
+    check_thumbnail(index - 5)
     print(json.dumps({"selected": name, "pixel": pixel, "coldStartMs": int(re.search(r"TotalTime: (\d+)", launch)[1])}), flush=True)
 
     adb("shell", "am", "force-stop", package)

@@ -14,14 +14,12 @@ Pod::Spec.new do |s|
   s.source_files = '*.swift'
   s.dependency 'ExpoModulesCore'
   bridge = File.expand_path('../../../../tauri/mobile/ios/Bridge', __dir__)
+  swift_includes = %Q[$(inherited) "#{bridge}"]
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
-    'SWIFT_INCLUDE_PATHS' => %Q[$(inherited) "#{bridge}"]
+    'SWIFT_INCLUDE_PATHS' => swift_includes
   }
   config = File.expand_path('../../../ios/PlaybackLinkFlags.json', __dir__)
-  if File.file?(config)
-    s.user_target_xcconfig = JSON.parse(File.read(config)).to_h do |sdk, flags|
-      ["OTHER_LDFLAGS[sdk=#{sdk}*]", "$(inherited) #{flags}"]
-    end
-  end
+  app_settings = File.file?(config) ? JSON.parse(File.read(config)) : {}
+  s.user_target_xcconfig = app_settings.merge('SWIFT_INCLUDE_PATHS' => swift_includes)
 end

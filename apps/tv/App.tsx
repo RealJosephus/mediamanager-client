@@ -4,7 +4,7 @@ import { FlashList, type ListRenderItemInfo } from "@shopify/flash-list";
 import { requireNativeView } from "expo";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  AppState, BackHandler, Image, Platform, Pressable, StyleSheet, Text, TextInput, TVEventControl, useWindowDimensions, View, type ViewProps,
+  AppState, BackHandler, Image, Platform, Pressable, StyleSheet, Text, TextInput, TVEventControl, TVFocusGuideView, useWindowDimensions, View, type ViewProps,
 } from "react-native";
 import { Action } from "./Action";
 import { VideoPlayer, supportsVideo } from "./VideoPlayer";
@@ -15,8 +15,9 @@ type Screen = { kind: "library" } | { kind: "add" } | { kind: "detail"; item: Ca
 const keyForItem = (item: CachedMedia) => item.uri;
 const AndroidThumbnail = Platform.OS === "android" ? requireNativeView<ViewProps & { source?: string }>("TVThumbnail") : null;
 const styles = StyleSheet.create({
-  tile: { margin: 6, padding: 4, borderRadius: 12, borderWidth: 2, borderColor: "transparent" },
-  focusedTile: { borderColor: "#ffffff", transform: [{ scale: 1.035 }] },
+  libraryHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingBottom: 16 },
+  tile: { margin: 6, padding: 6 },
+  focusedTile: { padding: 4, borderRadius: 12, borderWidth: 2, borderColor: "#ffffff", transform: [{ scale: 1.035 }] },
   posterSize: { width: "100%", aspectRatio: 16 / 9 },
   posterSurface: { backgroundColor: "#121212", borderRadius: 12 },
   lightbox: { position: "absolute", width: "100%", height: "100%" },
@@ -35,6 +36,7 @@ function MediaGrid({ items, kind, returnTo, open }: {
   const tile = useCallback(({ item, target }: ListRenderItemInfo<CachedMedia>) => {
     const cell = target === "Cell";
     return <Pressable accessibilityRole="imagebutton" accessibilityLabel={item.name} focusable={cell}
+      scrollSnapAlign={Platform.OS === "android" && cell ? "center" : undefined}
       hasTVPreferredFocus={cell && item.uri === preferred} onPress={() => open(item)}
       style={({ focused }) => [styles.tile, focused && styles.focusedTile]}>
       {kind === "photo" ? <Thumbnail uri={cell ? item.uri : undefined} />
@@ -45,6 +47,9 @@ function MediaGrid({ items, kind, returnTo, open }: {
     </Pressable>;
   }, [kind, open, preferred]);
   return <FlashList data={items} renderItem={tile} keyExtractor={keyForItem}
+    snapToAlignment={Platform.OS === "android" ? "item" : undefined}
+    scrollAnimationDuration={Platform.OS === "android" ? 180 : undefined}
+    scrollAnimationEasing={Platform.OS === "android" ? "ease-out" : undefined}
     numColumns={4} initialScrollIndex={index} drawDistance={480} />;
 }
 
@@ -133,7 +138,7 @@ export function App() {
     </View>
   </View>;
   return <View className="flex-1 bg-canvas" style={insets}>
-    <View className="flex-row justify-between items-center pb-4">
+    <TVFocusGuideView autoFocus style={styles.libraryHeader}>
       <Text accessibilityRole="header" className="text-ink text-4xl font-semibold">{kind === "photo" ? t('player:photos') : t('player:videos')}</Text>
       <View className="flex-row gap-3">
         {supportsVideo ? <Action label={kind === "photo" ? t('player:videos') : t('player:photos')} press={() => {
@@ -141,7 +146,7 @@ export function App() {
         }} /> : null}
         <Action label={t(kind === 'photo' ? 'player:addPhoto' : 'player:addVideo')} preferred={!items.length} press={() => { setError(""); setScreen({ kind: "add" }); }} />
       </View>
-    </View>
+    </TVFocusGuideView>
     {error ? <Text accessibilityRole="alert" className="text-ink text-lg">{error}</Text> : null}
     {items.length
       ? <MediaGrid key={kind} items={items} kind={kind} returnTo={returning.current[kind]} open={open} />

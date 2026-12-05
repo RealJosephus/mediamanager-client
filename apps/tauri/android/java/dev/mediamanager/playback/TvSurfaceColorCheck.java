@@ -73,7 +73,7 @@ final class TvSurfaceColorCheck implements Runnable {
                         if (reference == null) {
                             reference = pixels;
                             player.switchToDirect();
-                            start();
+                            if (!closed) start();
                         } else {
                             boolean matches = TvVideoOutputPolicy.matchColors(reference, pixels);
                             complete(matches, matches ? "Matched the GPU frame" : "Direct colors differ from the GPU frame");

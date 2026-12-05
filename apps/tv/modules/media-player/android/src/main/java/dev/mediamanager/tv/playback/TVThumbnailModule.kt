@@ -4,12 +4,12 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
-import android.widget.FrameLayout
 import com.facebook.drawee.backends.pipeline.Fresco
 import com.facebook.drawee.drawable.ScalingUtils
+import com.facebook.drawee.generic.GenericDraweeHierarchy
 import com.facebook.drawee.generic.GenericDraweeHierarchyBuilder
 import com.facebook.drawee.generic.RoundingParams
-import com.facebook.drawee.view.SimpleDraweeView
+import com.facebook.drawee.view.DraweeHolder
 import com.facebook.imagepipeline.common.ResizeOptions
 import com.facebook.imagepipeline.request.ImageRequestBuilder
 import expo.modules.kotlin.AppContext
@@ -19,18 +19,24 @@ import expo.modules.kotlin.views.ExpoView
 import java.io.File
 
 class TVThumbnailView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
-    private val picture = SimpleDraweeView(context)
+    private val picture: DraweeHolder<GenericDraweeHierarchy>
     private var source: Uri? = null
 
     init {
         val rounding = RoundingParams.fromCornersRadius(12 * resources.displayMetrics.density)
             .setRoundingMethod(RoundingParams.RoundingMethod.BITMAP_ONLY)
-        picture.hierarchy = GenericDraweeHierarchyBuilder(resources)
+        val hierarchy = GenericDraweeHierarchyBuilder(resources)
             .setActualImageScaleType(ScalingUtils.ScaleType.CENTER_CROP)
             .setPlaceholderImage(ColorDrawable(Color.rgb(18, 18, 18)))
             .setFadeDuration(0).setRoundingParams(rounding).build()
-        addView(picture, FrameLayout.LayoutParams(-1, -1))
+        picture = DraweeHolder.create(hierarchy, context)
+        foreground = hierarchy.topLevelDrawable
     }
+
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); picture.onAttach() }
+    override fun onDetachedFromWindow() { picture.onDetach(); super.onDetachedFromWindow() }
+    override fun onStartTemporaryDetach() { picture.onDetach(); super.onStartTemporaryDetach() }
+    override fun onFinishTemporaryDetach() { super.onFinishTemporaryDetach(); picture.onAttach() }
 
     fun setSource(value: String?) {
         val next = value?.let(Uri::parse)

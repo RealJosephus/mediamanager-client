@@ -6,6 +6,7 @@ import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.media.MediaPlayer;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -31,6 +32,7 @@ public final class TvOutputActivity extends Activity {
     private VideoView reference;
     private TextView overlay;
     private boolean direct;
+    private Uri document;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -69,7 +71,10 @@ public final class TvOutputActivity extends Activity {
         overlay.setTextColor(Color.WHITE);
         overlay.setText("MediaManager TV");
         stage.addView(overlay, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
-        surface.open(movie.getAbsolutePath());
+        if (pressure) {
+            document = FixtureDocuments.publish(getContentResolver(), movie, movie.getName(), "video/mp4");
+            surface.openDocument(document);
+        } else surface.open(movie.getAbsolutePath());
         overlay.post(this::observe);
     }
 
@@ -125,6 +130,13 @@ public final class TvOutputActivity extends Activity {
                 return true;
             case KeyEvent.KEYCODE_MEDIA_STOP:
                 surface.stop();
+                if (document != null) {
+                    int handles = FixtureDocuments.openHandles(getContentResolver(), document);
+                    if (handles != 0) throw new IllegalStateException("Retained " + handles + " television document descriptors");
+                    Log.i("MMTv", "Released the television document after switching outputs");
+                    getContentResolver().delete(document, null, null);
+                    document = null;
+                }
                 return true;
             default:
                 return super.onKeyUp(key, event);
@@ -133,6 +145,7 @@ public final class TvOutputActivity extends Activity {
 
     @Override protected void onDestroy() {
         if (surface != null) surface.close();
+        if (document != null) getContentResolver().delete(document, null, null);
         if (reference != null) reference.stopPlayback();
         super.onDestroy();
     }

@@ -14,7 +14,13 @@ for sdk in ("appletvos", "appletvsimulator"):
         continue
     environment = {**os.environ, "PKG_CONFIG_PATH": "", "PKG_CONFIG_LIBDIR": str(prefix / "lib/pkgconfig")}
     mpv = subprocess.check_output(["pkg-config", "--static", "--libs", "mpv"], env=environment, text=True)
-    flags[sdk] = shlex.join(["-L" + str(prefix / "lib"), "-lmediamanager_ios", *shlex.split(mpv)])
+    flags[f"OTHER_LDFLAGS[sdk={sdk}*]"] = "$(inherited) " + shlex.join(["-L" + str(prefix / "lib"), "-lmediamanager_ios", *shlex.split(mpv)])
+    common = set.intersection(*(set(subprocess.check_output(
+        ["xcrun", "lipo", "-archs", prefix / "lib" / archive], text=True).split())
+        for archive in ("libmediamanager_ios.a", "libmpv.a", "libavcodec.a")))
+    if not common:
+        raise SystemExit(f"The Rust and media libraries have no common architecture for {sdk}")
+    flags[f"ARCHS[sdk={sdk}*]"] = " ".join(sorted(common))
     license_dir = prefix / "share/licenses"
     manifest = prefix / "share/ios-sources.json"
     for package in json.loads(manifest.read_text()):

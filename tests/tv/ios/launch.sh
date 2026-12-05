@@ -11,6 +11,21 @@ trap 'xcrun simctl shutdown "$device" || true' EXIT
 test -s apps/tv/ios/MediaManager-Licenses.txt
 (cd apps/tv/ios && pod install)
 xcodebuild -workspace apps/tv/ios/MediaManager.xcworkspace -scheme MediaManager -configuration Release \
+  -destination "id=$device" -showBuildSettings -json > "$out/settings.json"
+python3 - "$out/settings.json" <<'PY'
+import json
+import shlex
+import sys
+from pathlib import Path
+app = next(item["buildSettings"] for item in json.loads(Path(sys.argv[1]).read_text()) if item["target"] == "MediaManager")
+bridge = Path("apps/tauri/mobile/ios/Bridge").resolve()
+assert str(bridge) in shlex.split(app["SWIFT_INCLUDE_PATHS"]) and (bridge / "module.modulemap").is_file(), app["SWIFT_INCLUDE_PATHS"]
+flags = json.loads(Path("apps/tv/ios/PlaybackLinkFlags.json").read_text())
+assert set(app["ARCHS"].split()) == set(flags["ARCHS[sdk=appletvsimulator*]"].split()), app["ARCHS"]
+assert "-lmediamanager_ios" in shlex.split(app["OTHER_LDFLAGS"]), app["OTHER_LDFLAGS"]
+print("Release app sees the playback module and native architectures", app["ARCHS"])
+PY
+xcodebuild -workspace apps/tv/ios/MediaManager.xcworkspace -scheme MediaManager -configuration Release \
   -destination "id=$device" -derivedDataPath "$out/build" CODE_SIGNING_ALLOWED=NO build > "$out/build.log" || { tail -n 100 "$out/build.log"; exit 1; }
 app="$out/build/Build/Products/Release-appletvsimulator/MediaManager.app"
 node tests/tv/verify-bytecode.mjs "$app/main.jsbundle"
