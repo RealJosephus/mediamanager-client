@@ -93,12 +93,10 @@ public final class ProjectionActivity extends Activity {
     private void verifyDecoderBuffers() throws Exception {
         String compute = QuestActivity.computeCapabilities();
         Log.i("MMProjection", compute);
-        boolean importable = compute.contains("Android hardware buffer extension yes");
-        if (importable && !compute.contains("sampled buffer 4x4 bound (Vulkan format "))
-            throw new AssertionError(compute);
-        if (!compute.contains("FP16 arithmetic ") && !(compute.startsWith("Vulkan compute query unavailable (")
-                && !getPackageManager().hasSystemFeature("android.hardware.vulkan.version", (1 << 22) | (1 << 12))))
-            throw new AssertionError(compute);
+        StringBuilder failures = new StringBuilder();
+        if (!compute.contains("FP16 arithmetic ") || !compute.contains("Android hardware buffer extension yes")
+                || !compute.contains("sampled buffer 4x4 bound (Vulkan format "))
+            failures.append("RGBA: ").append(compute).append('\n');
         File movie = movieFile("tv-colors.mkv");
         try (ImageReader output = ImageReader.newInstance(256, 144, ImageFormat.PRIVATE, 3, HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE)) {
             MediaPlayer decoder = new MediaPlayer();
@@ -120,9 +118,10 @@ public final class ProjectionActivity extends Activity {
                             try (HardwareBuffer buffer = image.getHardwareBuffer()) {
                                 if (buffer == null) throw new AssertionError("Decoder did not supply a hardware buffer");
                                 String bound = QuestActivity.inspectSampleBuffer(buffer);
-                                Log.i("MMProjection", "Decoded AVC timestamp " + previous + " usage " + buffer.getUsage() + ": " + bound);
-                                if (importable && !bound.contains("sampled buffer " + buffer.getWidth() + "x" + buffer.getHeight() + " bound (Vulkan format "))
-                                    throw new AssertionError(bound);
+                                Log.i("MMProjection", "Decoded AVC timestamp " + previous + ", Android format " + buffer.getFormat() +
+                                      ", usage " + buffer.getUsage() + ": " + bound);
+                                if (!bound.contains("sampled buffer " + buffer.getWidth() + "x" + buffer.getHeight() + " bound (Vulkan format "))
+                                    failures.append("AVC: ").append(bound).append('\n');
                                 count++;
                             }
                         }
@@ -132,6 +131,7 @@ public final class ProjectionActivity extends Activity {
                 if (count != 2) throw new AssertionError("Received " + count + " opaque AVC frames");
             } finally { decoder.release(); }
         }
+        if (failures.length() != 0) throw new AssertionError(failures.toString());
     }
 
     private File movieFile(String name) throws Exception {

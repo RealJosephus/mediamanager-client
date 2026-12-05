@@ -361,7 +361,7 @@ JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_probeComp
     VkResult result = mm_open_compute_gpu(&instance, &gpu);
     bool opened = result == VK_SUCCESS;
     if (opened) result = mm_read_compute_device(instance, gpu, &device);
-    char text[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE + 240];
+    char text[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE + 384];
     if (result != VK_SUCCESS) {
         snprintf(text, sizeof(text), "Vulkan compute query unavailable (%d)", (int)result);
     } else {
@@ -374,15 +374,17 @@ JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_probeComp
             // The OpenXR loader also runs on API 24. HardwareBuffer entered the NDK in API 26.
             typedef struct AHardwareBuffer *(*from_java_fn)(JNIEnv *, jobject);
             from_java_fn from_java = (from_java_fn)dlsym(RTLD_DEFAULT, "AHardwareBuffer_fromHardwareBuffer");
-            VkFormat format = VK_FORMAT_UNDEFINED;
+            struct mm_buffer_import report = {.operation = "read Java hardware buffer"};
             int family = device.compute_family >= 0 ? device.compute_family : device.general_compute_family;
             VkResult bound = from_java ? mm_check_buffer_import(instance, gpu, family, from_java(env, buffer),
-                (uint32_t)width, (uint32_t)height, &format) : VK_ERROR_EXTENSION_NOT_PRESENT;
+                (uint32_t)width, (uint32_t)height, &report) : VK_ERROR_EXTENSION_NOT_PRESENT;
             size_t offset = strlen(text);
             if (bound == VK_SUCCESS)
-                snprintf(text + offset, sizeof(text) - offset, ", sampled buffer %dx%d bound (Vulkan format %d)", width, height, format);
+                snprintf(text + offset, sizeof(text) - offset, ", sampled buffer %dx%d bound (Vulkan format %d, external 0x%llx, %llu bytes)",
+                    width, height, report.format, (unsigned long long)report.external_format, (unsigned long long)report.allocation_size);
             else
-                snprintf(text + offset, sizeof(text) - offset, ", sampled buffer %dx%d import failed (%d)", width, height, bound);
+                snprintf(text + offset, sizeof(text) - offset, ", sampled buffer %dx%d import failed at %s (%d, format %d, %llu bytes, memory types 0x%x)",
+                    width, height, report.operation, bound, report.format, (unsigned long long)report.allocation_size, report.memory_types);
         }
     }
     if (opened) vkDestroyInstance(instance, NULL);

@@ -152,7 +152,7 @@ jobs:
           if [ ! -f "$ANDROID_USER_HOME/adbkey" ]; then adb keygen "$ANDROID_USER_HOME/adbkey"; fi
           adb start-server
           bash tests/mobile/enable-emulator-kvm.sh
-          emulator @codecs -no-window -no-snapshot -no-boot-anim -no-audio -gpu software -cores 2 \
+          emulator @codecs -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader -feature Vulkan -cores 2 \
             -skin 720x1280 -dpi-device 320 -memory 6144 > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true; wait "$emulator_pid" || true' EXIT
@@ -160,6 +160,8 @@ jobs:
           timeout 280 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
           adb shell wm size
           adb shell head -n 8 /proc/meminfo
+          adb shell getprop ro.hardware.vulkan
+          adb shell cmd gpu vkjson > .test-output/android-vulkan.json
           status=0
           bash tests/native/android-decode.sh ".test-input/android/install/$ABI" .test-output || status=1
           bash tests/native/android-surface.sh ".test-input/android/install/$ABI" .test-output || status=1
@@ -199,6 +201,7 @@ jobs:
             .test-output/surface-apk/activity-exit.txt
             .test-output/surface-apk/memory.txt
             .test-output/surface-apk/device.log
+            .test-output/android-vulkan.json
             .test-output/tauri-android/
             .test-output/android-tv/
           if-no-files-found: ignore
