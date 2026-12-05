@@ -47,6 +47,9 @@ async fn enter_immersive(
     width_metres: f64,
     distance_metres: f64,
     arc_degrees: f64,
+    lens_degrees: Option<f64>,
+    convergence_degrees: Option<f64>,
+    subtitle_distance_metres: Option<f64>,
     surroundings: Option<bool>,
 ) -> Result<Value, String> {
     call(
@@ -55,7 +58,8 @@ async fn enter_immersive(
         json!({
             "projection": projection, "packing": packing, "swapEyes": swap_eyes,
             "widthMetres": width_metres, "distanceMetres": distance_metres, "arcDegrees": arc_degrees,
-            "surroundings": surroundings.unwrap_or(false)
+            "convergenceDegrees": convergence_degrees.unwrap_or(0.0), "subtitleDistanceMetres": subtitle_distance_metres,
+            "lensDegrees": lens_degrees.unwrap_or(180.0), "surroundings": surroundings.unwrap_or(false)
         }),
     )
     .await

@@ -27,6 +27,7 @@ public final class QuestActivity extends Activity {
     private double position;
     private boolean paused, ended;
     private String failure;
+    private PanoramaRenderer panorama;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -57,6 +58,9 @@ public final class QuestActivity extends Activity {
                     request.getIntExtra("projection", 0), request.getIntExtra("packing", 0),
                     request.getBooleanExtra("swapEyes", false), request.getFloatExtra("widthMetres", 2.4f),
                     request.getFloatExtra("distanceMetres", 2.0f), request.getFloatExtra("arcDegrees", 70.0f),
+                    request.getFloatExtra("convergenceDegrees", 0.0f), request.getFloatExtra("subtitleDistanceMetres", 0.0f),
+                    request.getFloatExtra("poseYaw", 0.0f), request.getFloatExtra("posePitch", 0.0f), request.getFloatExtra("poseRoll", 0.0f),
+                    request.getFloatExtra("lensDegrees", 180.0f),
                     request.getBooleanExtra("surroundings", false));
                 if (result != null && failure == null) failure = result;
             } finally { fileDescriptor = -1; }
@@ -70,10 +74,17 @@ public final class QuestActivity extends Activity {
         });
     }
 
-    // JNI calls these three methods on the same thread that owns the libmpv handle.
-    private boolean startVideo(Surface surface) {
+    // JNI calls these methods on the thread that owns the EGL context and the libmpv handle.
+    private boolean startVideo(Surface surface, Surface subtitles, int subtitleWidth, int subtitleHeight) {
         try {
-            player = PlaybackSurface.attach(surface, null, false);
+            Intent request = getIntent();
+            int projection = request.getIntExtra("projection", 0);
+            if (projection >= ProjectionMesh.FISHEYE) {
+                panorama = new PanoramaRenderer(getAssets(), surface, request.getIntExtra("width", 0), request.getIntExtra("height", 0),
+                    request.getIntExtra("packing", 0), projection, request.getFloatExtra("lensDegrees", 180), request.getIntExtra("cubePadding", 0));
+            }
+            player = PlaybackSurface.attach(panorama == null ? surface : panorama.input(), subtitles, false);
+            if (subtitles != null) PlaybackSurface.spatialSubtitles(player, getIntent().getIntExtra("subtitleTrack", 0), subtitleWidth, subtitleHeight);
             PlaybackSurface.videoOutput(player, true);
             PlaybackSurface.load(player, "fd://" + fileDescriptor, position, paused);
             return true;
@@ -84,14 +95,23 @@ public final class QuestActivity extends Activity {
         }
     }
 
+    private boolean presentPanorama() {
+        try { return panorama != null && panorama.present(); }
+        catch (RuntimeException error) { failure = error.toString(); return false; }
+    }
+
     private void stopVideo() {
-        if (player == 0) return;
         try {
-            double next = PlaybackSurface.position(player);
-            if (next > 0) position = next;
+            if (player != 0) {
+                double next = PlaybackSurface.position(player);
+                if (next > 0) position = next;
+            }
         } catch (RuntimeException error) {
             if (failure == null) failure = error.toString();
-        } finally { PlaybackSurface.release(player); player = 0; }
+        } finally {
+            try { if (player != 0) { PlaybackSurface.release(player); player = 0; } }
+            finally { if (panorama != null) { panorama.close(); panorama = null; } }
+        }
     }
 
     private boolean shouldExit(boolean controllerToggle) {
@@ -128,5 +148,7 @@ public final class QuestActivity extends Activity {
     @Override public void onStop() { closing = true; opening.cancel(); super.onStop(); }
 
     private native String runMovie(int width, int height, int projection, int packing, boolean swapEyes,
-                                   float widthMetres, float distanceMetres, float arcDegrees, boolean surroundings);
+                                   float widthMetres, float distanceMetres, float arcDegrees, float convergenceDegrees,
+                                   float subtitleDistanceMetres, float projectionYaw, float projectionPitch, float projectionRoll, float lensDegrees,
+                                   boolean surroundings);
 }

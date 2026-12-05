@@ -30,6 +30,10 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private val headTracking by lazy { host.packageManager.hasSystemFeature("android.hardware.vr.headtracking") }
     private var pendingChoice: Invoke? = null
     private var selectionError: String? = null
+    private var documentRevision = 0L
+    private var stereoMode: String? = null
+    private var projectionMode: String? = null
+    private var subtitleTrack = 0
 
     override fun load(webView: WebView) {
         webView.setBackgroundColor(Color.TRANSPARENT)
@@ -50,6 +54,10 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                     if (result.resultCode == Activity.RESULT_OK) {
                         val uri = result.data?.data ?: throw IllegalStateException("The picker returned no document")
                         surface.openDocument(uri)
+                        documentRevision++
+                        stereoMode = null
+                        projectionMode = null
+                        subtitleTrack = 0
                         headsetNotice = null
                     }
                     request?.resolve()
@@ -131,7 +139,20 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     @Command fun status(invoke: Invoke) = withVideo(invoke) {
         selectionError?.let { message -> throw IllegalStateException(message) }
         JSObject(it.status().toString()).apply {
-            put("immersiveAvailable", headset != null && it.currentDocument() != null)
+            val available = headset != null && it.currentDocument() != null
+            put("immersiveAvailable", available)
+            if (available) {
+                put("documentRevision", documentRevision)
+                if (stereoMode == null && optDouble("duration", 0.0) > 0) {
+                    val stats = org.json.JSONObject(it.statistics())
+                    if (!stats.isNull("stereoMode")) stereoMode = stats.getString("stereoMode")
+                    if (!stats.isNull("projection")) projectionMode = stats.getString("projection")
+                    subtitleTrack = stats.optInt("subtitleTrack", 0)
+                }
+                stereoMode?.let { mode -> put("stereoMode", mode) }
+                projectionMode?.let { mode -> put("projectionMode", mode) }
+                put("hasSubtitles", subtitleTrack > 0)
+            }
             headsetNotice?.let { message -> put("notice", message) }
         }
     }
@@ -145,23 +166,46 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         }
         require(info.optString("transfer") !in setOf("pq", "hlg")) { "This video needs HDR rendering in the headset" }
         val args = invoke.getArgs()
-        val projection = listOf("flat", "cylinder", "180", "360").indexOf(args.getString("projection"))
+        val projection = listOf("flat", "cylinder", "180", "360", "fisheye", "cubemap", "eac").indexOf(args.getString("projection"))
         val packing = listOf("mono", "full-sbs", "half-sbs", "full-tab", "half-tab").indexOf(args.getString("packing"))
         require(projection >= 0 && packing >= 0) { "Unknown immersive video layout" }
         val widthMetres = args.getDouble("widthMetres")
         val distanceMetres = args.getDouble("distanceMetres")
         val arcDegrees = args.getDouble("arcDegrees")
-        require(widthMetres in 0.6..6.0 && distanceMetres in 0.5..6.0 && arcDegrees in 20.0..160.0) {
+        val lensDegrees = args.optDouble("lensDegrees", 180.0)
+        require(projection != 4 || lensDegrees in 180.0..220.0) { "Choose a circular lens field of view from 180 to 220 degrees" }
+        val padding = if (projection == 5 && info.optString("projection") == "cubemap") info.optLong("cubePadding", 0) else 0
+        val eyeWidth = info.getInt("width") / (if (packing == 1 || packing == 2) 2 else 1)
+        val eyeHeight = info.getInt("height") / (if (packing == 3 || packing == 4) 2 else 1)
+        require(projection != 5 || (padding >= 0 && 2 * padding < minOf(eyeWidth / 3, eyeHeight / 2))) {
+            "The cubemap padding leaves no face pixels"
+        }
+        val convergenceDegrees = args.optDouble("convergenceDegrees", 0.0)
+        val subtitleDistance = if (args.isNull("subtitleDistanceMetres")) 0.0 else args.getDouble("subtitleDistanceMetres")
+        val selectedSubtitle = if (subtitleDistance == 0.0) 0 else info.optInt("subtitleTrack", 0)
+        require(subtitleDistance == 0.0 || (subtitleDistance in 0.5..6.0 && selectedSubtitle > 0)) {
+            "Choose a subtitle track and a distance between 0.5 and 6 metres"
+        }
+        require(widthMetres in 0.6..6.0 && distanceMetres in 0.5..6.0 && arcDegrees in 20.0..160.0
+                && convergenceDegrees in -2.0..2.0) {
             "The screen dimensions are outside the supported range"
         }
         val paused = surface.status().getBoolean("paused")
+        val pose = info.optJSONArray("projectionPose")
         val request = Intent(host, QuestActivity::class.java).setData(uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             .putExtra("position", surface.currentTime()).putExtra("paused", paused)
             .putExtra("width", info.getInt("width")).putExtra("height", info.getInt("height"))
             .putExtra("projection", projection).putExtra("packing", packing).putExtra("swapEyes", args.getBoolean("swapEyes"))
+            .putExtra("poseYaw", pose?.optDouble(0, 0.0)?.toFloat() ?: 0f)
+            .putExtra("posePitch", pose?.optDouble(1, 0.0)?.toFloat() ?: 0f)
+            .putExtra("poseRoll", pose?.optDouble(2, 0.0)?.toFloat() ?: 0f)
             .putExtra("widthMetres", widthMetres.toFloat()).putExtra("distanceMetres", distanceMetres.toFloat())
             .putExtra("arcDegrees", arcDegrees.toFloat())
+            .putExtra("lensDegrees", lensDegrees.toFloat())
+            .putExtra("cubePadding", padding.toInt())
+            .putExtra("convergenceDegrees", convergenceDegrees.toFloat())
+            .putExtra("subtitleTrack", selectedSubtitle).putExtra("subtitleDistanceMetres", subtitleDistance.toFloat())
             .putExtra("surroundings", args.optBoolean("surroundings", false))
         headsetNotice = null
         surface.setPaused(true)

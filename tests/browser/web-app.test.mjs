@@ -23,8 +23,9 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 720 }, hasTouch: true });
   await page.addInitScript(() => {
+    window.nativeMovie = { title: 'Movie.mkv', documentRevision: 1, hasSubtitles: true };
     window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
-      if (command === 'playback_status') return { title: 'Movie.mkv', time: 12, duration: 60, paused: true, ended: false, immersiveAvailable: true };
+      if (command === 'playback_status') return { ...window.nativeMovie, time: 12, duration: 60, paused: true, ended: false, immersiveAvailable: true };
       if (command === 'enter_immersive') { window.headsetRequest = args; return; }
       throw Error('Unexpected native command ' + command);
     } };
@@ -34,9 +35,9 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   const screen = page.getByRole('button', { name: /^Screen / });
   await screen.press('ArrowDown');
   const list = page.getByRole('listbox', { name: 'Screen', exact: true });
-  assert.equal(await list.getByRole('option', { selected: true }).textContent(), 'Flat');
+  assert.equal(await list.getByRole('option', { selected: true }).textContent(), 'Automatic · Flat');
   await page.keyboard.press('End');
-  assert.equal(await page.locator(':focus').textContent(), '360° panorama');
+  assert.equal(await page.locator(':focus').textContent(), 'Equi-angular cubemap');
   await page.keyboard.press('Escape');
   assert.equal(await screen.getAttribute('aria-expanded'), 'false');
   assert.equal(await screen.evaluate(e => e === document.activeElement), true);
@@ -50,6 +51,18 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   const swap = page.getByRole('switch', { name: 'Swap eyes' });
   await swap.press('Space');
   assert.equal(await swap.getAttribute('aria-checked'), 'true');
+  const alignment = page.getByRole('slider', { name: /Stereo convergence/ });
+  await alignment.press('Home');
+  await alignment.press('ArrowRight');
+  assert.equal(await alignment.getAttribute('aria-valuetext'), '-1.9 degrees');
+  const captions = page.getByRole('switch', { name: 'Show subtitles' });
+  const depth = page.getByRole('slider', { name: /Subtitle distance/ });
+  await captions.tap();
+  assert.equal(await depth.count(), 0);
+  await captions.tap();
+  await depth.press('End');
+  await depth.press('ArrowLeft');
+  assert.equal(await depth.getAttribute('aria-valuetext'), '5.9 metres');
   await page.getByRole('switch', { name: 'Show surroundings' }).tap();
   await screen.tap();
   await page.getByRole('heading', { name: 'Movie.mkv' }).tap();
@@ -58,7 +71,50 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   const args = await page.evaluate(() => window.headsetRequest);
   assert.equal(args.projection, 'cylinder'); assert.equal(args.packing, 'half-sbs');
   assert.equal(args.swapEyes, true); assert.equal(args.surroundings, true);
+  assert.equal(args.convergenceDegrees, -1.9);
+  assert.equal(args.subtitleDistanceMetres, 5.9);
   assert.equal(args.widthMetres, 2.4); assert.equal(args.arcDegrees, 70);
+  await page.evaluate(() => { window.nativeMovie = { title: 'Ocean.VR180.HSBS.mkv', documentRevision: 2, stereoMode: 'ab2r', projectionMode: 'equirectangular' }; });
+  await page.getByRole('heading', { name: 'Ocean.VR180.HSBS.mkv' }).waitFor();
+  await page.getByText('Headset playback', { exact: true }).tap();
+  assert.equal(await screen.textContent(), 'Automatic · 360° panorama');
+  assert.equal(await stereo.textContent(), 'Automatic · Full top and bottom');
+  assert.equal(await swap.getAttribute('aria-checked'), 'true');
+  await page.getByRole('button', { name: 'Enter headset view' }).tap();
+  const automatic = await page.evaluate(() => window.headsetRequest);
+  assert.equal(automatic.projection, '360'); assert.equal(automatic.packing, 'full-tab');
+  assert.equal(automatic.convergenceDegrees, 0); assert.equal(automatic.swapEyes, true);
+  assert.equal(automatic.subtitleDistanceMetres, null); assert.equal(await captions.count(), 0);
+  await page.evaluate(() => { window.nativeMovie = { title: 'Lens.VR180.mp4', documentRevision: 3, projectionMode: 'fisheye' }; });
+  await page.getByRole('heading', { name: 'Lens.VR180.mp4' }).waitFor();
+  await page.getByText('Headset playback', { exact: true }).tap();
+  assert.equal(await screen.textContent(), 'Automatic · Circular fisheye');
+  const field = page.getByRole('slider', { name: /Lens field of view/ });
+  assert.equal(await field.getAttribute('aria-valuetext'), '180 degrees');
+  await field.press('End');
+  await page.getByRole('button', { name: 'Enter headset view' }).tap();
+  const lens = await page.evaluate(() => window.headsetRequest);
+  assert.equal(lens.projection, 'fisheye'); assert.equal(lens.lensDegrees, 220);
+  await page.evaluate(() => { window.nativeMovie = { title: 'Faces.mp4', documentRevision: 4, projectionMode: 'cubemap' }; });
+  await page.getByRole('heading', { name: 'Faces.mp4' }).waitFor();
+  await page.getByText('Headset playback', { exact: true }).tap();
+  assert.equal(await screen.textContent(), 'Automatic · Cubemap (3 × 2)');
+  await page.getByRole('button', { name: 'Enter headset view' }).tap();
+  assert.equal(await page.evaluate(() => window.headsetRequest.projection), 'cubemap');
+  await page.evaluate(() => { window.nativeMovie = { title: 'Faces.EAC.mp4', documentRevision: 5 }; });
+  await page.getByRole('heading', { name: 'Faces.EAC.mp4' }).waitFor();
+  await page.getByText('Headset playback', { exact: true }).tap();
+  assert.equal(await screen.textContent(), 'Automatic · Equi-angular cubemap');
+  await page.getByRole('button', { name: 'Enter headset view' }).tap();
+  assert.equal(await page.evaluate(() => window.headsetRequest.projection), 'eac');
+  await page.evaluate(() => { window.nativeMovie = { title: 'Custom.mp4', documentRevision: 6, projectionMode: 'mesh' }; });
+  await page.getByRole('heading', { name: 'Custom.mp4' }).waitFor();
+  await page.getByText('Headset playback', { exact: true }).tap();
+  assert.equal(await screen.textContent(), 'Automatic · Unsupported mesh');
+  assert.equal(await page.getByRole('button', { name: 'Enter headset view' }).isDisabled(), true);
+  await screen.tap();
+  await page.getByRole('option', { name: 'Flat', exact: true }).tap();
+  assert.equal(await page.getByRole('button', { name: 'Enter headset view' }).isEnabled(), true);
 });
 
 test('probes real Main 10, VP9 and AV1 files and plays 10-bit HDR MP4 through the browser route', { timeout: 90000 }, async t => {

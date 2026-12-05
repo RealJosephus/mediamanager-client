@@ -7,6 +7,8 @@ root=$(pwd)
 sdk="$ANDROID_HOME/build-tools/35.0.0"
 api="$ANDROID_HOME/platforms/android-35/android.jar"
 mkdir -p "$out"/{assets,classes,lib/x86_64}
+mkdir -p "$out/assets/quest"
+cp apps/tauri/quest/shaders/* "$out/assets/quest/"
 ffmpeg -v error -f lavfi -i 'color=lime:s=128x72:r=8:d=30' -f lavfi -i 'color=magenta:s=128x72:r=8:d=30' \
   -filter_complex 'concat=n=2:v=1:a=0' -threads 1 -c:v ffv1 -fflags +bitexact -y "$out/assets/colors.mkv"
 ffmpeg -v error -f lavfi -i 'color=lime:s=256x144:r=30:d=30' -f lavfi -i 'color=magenta:s=256x144:r=30:d=30' \
@@ -16,6 +18,14 @@ ffmpeg -v error -f lavfi -i 'color=lime:s=256x144:r=30:d=30' -f lavfi -i 'color=
   -attach /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf -metadata:s:t:0 mimetype=application/x-truetype-font \
   -y "$out/assets/tv-colors.mkv"
 cp /usr/share/doc/fonts-dejavu-core/copyright "$out/assets/DejaVuSans-LICENSE"
+left="color=white:s=256x256:r=12:d=4,drawbox=112:112:32:32:red:t=fill,drawbox=169:50:16:16:lime:t=fill,drawbox=112:112:32:32:magenta:t=fill:enable='gte(t,2)'"
+right="color=white:s=256x256:r=12:d=4,drawbox=112:112:32:32:blue:t=fill,drawbox=169:50:16:16:yellow:t=fill,drawbox=112:112:32:32:cyan:t=fill:enable='gte(t,2)'"
+ffmpeg -v error -f lavfi -i "$left" -f lavfi -i "$right" \
+  -filter_complex '[0:v]split[l1][l2];[1:v]split[r1][r2];[l1][r1]hstack[sbs];[l2][r2]vstack[tab]' \
+  -map '[sbs]' -threads 1 -c:v libx264 -preset ultrafast -g 12 -bf 0 -y "$out/assets/lens-sbs.mp4" \
+  -map '[tab]' -threads 1 -c:v libx264 -preset ultrafast -g 12 -bf 0 -y "$out/assets/lens-tab.mp4"
+sha256sum "$out"/assets/lens-*.mp4
+python3 tests/native/android-cube-fixtures.py "$out/assets"
 ffmpeg -v error -f lavfi -i 'color=lime:s=1280x720:r=120:d=45,format=rgb24,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p' \
   -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=45' \
   -threads 2 -c:v libx264 -preset ultrafast -profile:v baseline -bf 0 -g 120 -c:a aac -fflags +bitexact \
@@ -36,7 +46,7 @@ bash tools/build-quest-runtime.sh .test-input/quest x86_64
 cp .test-input/quest/x86_64/*.so "$out/lib/x86_64/"
 cp .test-input/quest/x86_64/LICENSE "$out/assets/OpenXR-LICENSE"
 javac --release 8 -classpath "$api" -d "$out/classes" \
-  apps/tauri/android/java/dev/mediamanager/playback/*.java apps/tauri/quest/QuestActivity.java tests/native/android-app/*.java
+  apps/tauri/android/java/dev/mediamanager/playback/*.java apps/tauri/quest/*.java tests/native/android-app/*.java
 jar cf "$out/classes.jar" -C "$out/classes" .
 "$sdk/d8" --min-api 23 --lib "$api" --output "$out" "$out/classes.jar"
 "$sdk/aapt2" link -I "$api" --manifest tests/native/android-app/AndroidManifest.xml -A "$out/assets" -o "$out/unsigned.apk"
@@ -63,7 +73,18 @@ restore_device() {
   done
 }
 trap restore_device EXIT
-/usr/bin/python3 "$root/tests/native/android-surface.py" "$out"
+status=0
+adb logcat -c
+adb shell am start -W -n dev.mediamanager.surfacetest/dev.mediamanager.playback.SpatialSubtitleActivity
+timeout 45 bash -c 'until adb logcat -d -s MMSpatialSubs:I | grep -F "Subtitle canvas cleared after release"; do sleep 1; done' || status=1
+adb logcat -d -s MMSpatialSubs:I
+adb shell am force-stop dev.mediamanager.surfacetest
+adb shell am start -W -n dev.mediamanager.surfacetest/dev.mediamanager.playback.ProjectionActivity
+timeout 90 bash -c 'until adb logcat -d -s MMProjection:I | grep -F "Four projected movies released"; do sleep 1; done' || status=1
+adb logcat -d -s MMProjection:V AndroidRuntime:E
+adb shell am force-stop dev.mediamanager.surfacetest
+/usr/bin/python3 "$root/tests/native/android-surface.py" "$out" || status=1
 adb logcat -c
 adb shell am start -W -n dev.mediamanager.surfacetest/.SurfaceActivity --ez headset true
-timeout 45 bash -c 'until adb logcat -d -s MMHeadsetResult:I | grep -E "Paused document returned at 40 seconds: .*OpenXR -51"; do sleep 1; done'
+timeout 45 bash -c 'until adb logcat -d -s MMHeadsetResult:I | grep -E "Paused document returned at 40 seconds: .*OpenXR -51"; do sleep 1; done' || status=1
+exit "$status"

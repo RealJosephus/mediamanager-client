@@ -24,13 +24,30 @@ int main(void)
     assert(view.count == 2 && view.layers[1]->next == &view.quality);
     XrCompositionLayerPassthroughFB room = {.type = XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB,
         .layerHandle = (XrPassthroughLayerFB)(uintptr_t)3};
-    const XrCompositionLayerBaseHeader *frame[3];
-    assert(mm_frame_layers(&view, &room, false, frame) == 0);
-    assert(mm_frame_layers(&view, &room, true, frame) == 3);
+    XrCompositionLayerQuad captions;
+    XrSwapchain caption_chain = (XrSwapchain)(uintptr_t)4;
+    assert(!mm_subtitle_layer(&captions, space, caption_chain, 1280, 720, NAN));
+    assert(!mm_subtitle_layer(&captions, space, caption_chain, 0, 720, 1));
+    assert(!mm_subtitle_layer(&captions, space, XR_NULL_HANDLE, 1280, 720, 1));
+    for (int i = 1; i <= 12; i++) {
+        float distance = i * 0.5f;
+        assert(mm_subtitle_layer(&captions, space, caption_chain, 1280, 720, distance));
+        assert(captions.pose.position.z == -distance && captions.space == space);
+        assert(captions.eyeVisibility == XR_EYE_VISIBILITY_BOTH && captions.subImage.swapchain != chain);
+        assert(captions.subImage.imageRect.extent.width == 1280 && captions.subImage.imageRect.extent.height == 720);
+        assert(captions.layerFlags == XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT);
+        assert(fabsf(captions.size.width / distance - 1.2f) < 0.00001f);
+        assert(fabsf(captions.size.height / distance - 0.675f) < 0.00001f);
+    }
+    const XrCompositionLayerBaseHeader *frame[4];
+    assert(mm_frame_layers(&view, &room, &captions, false, frame) == 0);
+    assert(mm_frame_layers(&view, &room, &captions, true, frame) == 4);
+    assert(frame[3] == (const XrCompositionLayerBaseHeader *)&captions);
+    assert(mm_frame_layers(&view, &room, NULL, true, frame) == 3);
     assert(frame[0]->type == XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB);
     assert(frame[1] == view.layers[0] && frame[2] == view.layers[1]);
     room.layerHandle = XR_NULL_HANDLE;
-    assert(mm_frame_layers(&view, &room, true, frame) == 2);
+    assert(mm_frame_layers(&view, &room, NULL, true, frame) == 2);
     assert(frame[0] == view.layers[0] && frame[1] == view.layers[1]);
     assert(view.eyes[0].cylinder.eyeVisibility == XR_EYE_VISIBILITY_LEFT);
     assert(view.eyes[0].cylinder.subImage.imageRect.offset.x == 1920);
@@ -51,12 +68,81 @@ int main(void)
     assert(mm_movie_layers(&view, space, chain, &layout, false));
     assert(view.eyes[0].quad.size.width == 4 && view.eyes[1].quad.size.height == 2.25f);
     assert(view.eyes[0].quad.pose.position.z == -1.5f);
+    layout.convergence_degrees = 1.5f;
+    assert(mm_movie_layers(&view, space, chain, &layout, false));
+    XrPosef left = view.eyes[0].quad.pose, right = view.eyes[1].quad.pose;
+    assert(fabsf(left.position.x + right.position.x) < 0.00001f && left.position.x > 0.019f);
+    assert(fabsf(hypotf(left.position.x, left.position.z) - layout.distance_metres) < 0.00001f);
+    assert(fabsf((atan2f(left.position.x, -left.position.z) - atan2f(right.position.x, -right.position.z))
+                 * 180.0f / 3.14159265f - layout.convergence_degrees) < 0.00001f);
+    layout.swap_eyes = true;
+    assert(mm_movie_layers(&view, space, chain, &layout, false));
+    assert(view.eyes[0].quad.pose.position.x == left.position.x && view.eyes[0].quad.subImage.imageRect.offset.x == 1920);
+    layout.packing = MM_MONO;
+    assert(mm_movie_layers(&view, space, chain, &layout, false));
+    assert(view.count == 1 && view.eyes[0].quad.pose.position.x == 0 && view.eyes[0].quad.pose.orientation.w == 1);
+    layout.packing = MM_FULL_SBS;
+    layout.convergence_degrees = 0;
     layout.projection = MM_CYLINDER;
     assert(mm_movie_layers(&view, space, chain, &layout, false));
     const XrCompositionLayerCylinderKHR *cylinder = &view.eyes[1].cylinder;
     assert(fabsf(cylinder->centralAngle - 1.57079633f) < 0.00001f);
     assert(fabsf(cylinder->radius * cylinder->centralAngle - 4.0f) < 0.00001f);
     assert(fabsf(cylinder->pose.position.z - cylinder->radius + 1.5f) < 0.00001f);
+    layout.convergence_degrees = -2.0f;
+    assert(mm_movie_layers(&view, space, chain, &layout, false));
+    for (int i = 0; i < 2; i++) {
+        const XrCompositionLayerCylinderKHR *eye = &view.eyes[i].cylinder;
+        const float yaw = 2 * atan2f(eye->pose.orientation.y, eye->pose.orientation.w);
+        assert(i == 0 ? yaw > 0 : yaw < 0);
+        float cx = eye->pose.position.x - sinf(yaw) * eye->radius, cz = eye->pose.position.z - cosf(yaw) * eye->radius;
+        assert(fabsf(hypotf(cx, cz) - layout.distance_metres) < 0.00001f);
+    }
+    layout.projection = MM_360;
+    assert(mm_movie_layers(&view, space, chain, &layout, false));
+    assert(view.eyes[0].sphere.radius == 0 && view.eyes[1].sphere.pose.position.x == 0);
+    assert(view.eyes[0].sphere.pose.orientation.y == -view.eyes[1].sphere.pose.orientation.y);
+    assert(view.eyes[0].sphere.pose.orientation.y > 0);
+    layout.packing = MM_MONO;
+    layout.projection_yaw = 90;
+    layout.projection_pitch = 90;
+    layout.projection_roll = -90;
+    assert(mm_movie_layers(&view, space, chain, &layout, false));
+    XrQuaternionf sphere = view.eyes[0].sphere.pose.orientation;
+    // Y(-90) X(90) Z(90) sends the original up direction to -Z and forward to +Y.
+    assert(fabsf(2 * (sphere.x*sphere.y - sphere.w*sphere.z)) < 0.00001f);
+    assert(fabsf(2 * (sphere.y*sphere.z + sphere.w*sphere.x) + 1) < 0.00001f);
+    assert(fabsf(-2 * (sphere.y*sphere.z - sphere.w*sphere.x) - 1) < 0.00001f);
+    layout.projection_pitch = 91;
+    assert(!mm_movie_layers(&view, space, chain, &layout, false));
+    layout.projection_yaw = layout.projection_pitch = layout.projection_roll = 0;
+    layout.projection = MM_FISHEYE;
+    layout.lens_degrees = 180;
+    assert(mm_movie_layers(&view, space, chain, &layout, false));
+    assert(fabsf(view.eyes[0].sphere.centralHorizontalAngle - 3.14159265f) < 0.00001f);
+    layout.lens_degrees = 220;
+    assert(mm_movie_layers(&view, space, chain, &layout, false));
+    assert(fabsf(view.eyes[0].sphere.centralHorizontalAngle - 6.28318531f) < 0.00001f);
+    layout.lens_degrees = NAN;
+    assert(!mm_movie_layers(&view, space, chain, &layout, false));
+    for (enum mm_projection cube = MM_CUBEMAP; cube <= MM_EAC; cube++) {
+        layout.projection = cube;
+        layout.packing = MM_HALF_SBS;
+        assert(mm_movie_layers(&view, space, chain, &layout, false));
+        assert(view.count == 2 && view.eyes[0].sphere.eyeVisibility == XR_EYE_VISIBILITY_LEFT);
+        assert(view.eyes[1].sphere.eyeVisibility == XR_EYE_VISIBILITY_RIGHT);
+        assert(view.eyes[0].sphere.subImage.imageRect.extent.width == layout.width / 2);
+        assert(view.eyes[0].sphere.subImage.imageRect.offset.x == layout.width / 2);
+        assert(fabsf(view.eyes[0].sphere.centralHorizontalAngle - 6.28318531f) < 0.00001f);
+        assert(mm_frame_layers(&view, NULL, &captions, true, frame) == 3);
+        assert(frame[2] == (const XrCompositionLayerBaseHeader *)&captions);
+    }
+    layout.projection = MM_360;
+    layout.convergence_degrees = NAN;
+    assert(!mm_movie_layers(&view, space, chain, &layout, false));
+    layout.convergence_degrees = 2.1f;
+    assert(!mm_movie_layers(&view, space, chain, &layout, false));
+    layout.convergence_degrees = 0;
     layout.arc_degrees = NAN;
     assert(!mm_movie_layers(&view, space, chain, &layout, false));
     layout.arc_degrees = 160;

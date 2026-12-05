@@ -10,6 +10,8 @@ export const messageFields = {
   'player:numberedTrack': ["number"],
   'player:milliseconds': ["value"],
   'player:outputMode': ["mode"],
+  'vr:automaticLayout': ["layout"],
+  'vr:unsupportedProjection': ["projection"],
   'vr:degrees': ["value"],
   'vr:metres': ["value"],
   'vr:shortDegrees': ["value"],

@@ -325,13 +325,14 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     }
 
     static native long attach(Surface surface, Surface subtitles, boolean software);
+    static native void spatialSubtitles(long player, int track, int width, int height);
     static native void load(long player, String source, double position, boolean paused);
     static native void pause(long player, boolean paused);
-    private static native void seekTo(long player, double seconds);
+    static native void seekTo(long player, double seconds);
     static native double position(long player);
     static native String snapshot(long player);
     private static native void resize(long player, int width, int height);
     static native void videoOutput(long player, boolean direct);
-    private static native String info(long player);
+    static native String info(long player);
     static native void release(long player);
 }

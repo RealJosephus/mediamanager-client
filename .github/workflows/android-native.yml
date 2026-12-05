@@ -19,6 +19,8 @@ on:
       - 'apps/tauri/mobile/android/**'
       - 'apps/tauri/mobile/tauri*.json'
       - 'apps/web/src/native-player.tsx'
+      - 'apps/web/src/headset-*'
+      - 'apps/web/src/selection-controls.tsx'
       - 'apps/web/src/transport.tsx'
       - 'apps/web/src/playback-statistics.tsx'
       - 'apps/web/src/player.css'
@@ -34,6 +36,7 @@ on:
       - 'tools/patches/ffmpeg-android*.patch'
       - 'tools/patches/mpv-android-resize.patch'
       - 'tools/patches/mpv-android-subtitle-overlay.patch'
+      - 'tools/patches/mpv-spherical-projection.patch'
       - 'tests/native/android-*'
       - 'tests/native/mpv-playback.c'
       - 'tests/native/android-app/**'
@@ -103,6 +106,7 @@ jobs:
           test -s "$apk"
           for lib in openxr_loader mediamanager_quest; do unzip -Z1 "$apk" | grep -Fx "lib/$ABI/lib$lib.so"; done
           unzip -Z1 "$apk" | grep -Fx 'assets/licenses/openxr/LICENSE'
+          for shader in panorama.vert fisheye.frag cubemap.frag; do unzip -Z1 "$apk" | grep -Fx "assets/quest/$shader"; done
           "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
           unzip -Z1 "$apk" | grep -Fx "assets/licenses/MediaManager"
           unzip -Z1 "$apk" | grep -Fx "lib/$ABI/libmediamanager_mobile.so"

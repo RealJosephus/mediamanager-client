@@ -14,11 +14,12 @@ diff --git a/options/options.c b/options/options.c
 index a432414..fea4c51 100644
 --- a/options/options.c
 +++ b/options/options.c
-@@ -250,6 +250,7 @@ static const m_option_t mp_vo_opt_list[] = {
+@@ -250,6 +250,8 @@ static const m_option_t mp_vo_opt_list[] = {
  #endif
  #if HAVE_EGL_ANDROID
      {"android-surface-size", OPT_SIZE_BOX(android_surface_size)},
 +    {"android-subtitle-wid", OPT_INT64(android_subtitle_wid)},
++    {"android-subtitle-size", OPT_SIZE_BOX(android_subtitle_size)},
  #endif
  #if HAVE_D3D11
      {"d3d11-composition-size", OPT_SIZE_BOX(d3d11_composition_size)},
@@ -26,11 +27,12 @@ diff --git a/options/options.h b/options/options.h
 index 1f8e7cb..848e1bc 100644
 --- a/options/options.h
 +++ b/options/options.h
-@@ -86,6 +86,7 @@ typedef struct mp_vo_opts {
+@@ -86,6 +86,8 @@ typedef struct mp_vo_opts {
      int video_sync;
  
      struct m_geometry android_surface_size;
 +    int64_t android_subtitle_wid;
++    struct m_geometry android_subtitle_size;
  
      struct m_geometry d3d11_composition_size;
  

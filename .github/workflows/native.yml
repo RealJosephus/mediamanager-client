@@ -14,9 +14,11 @@ on:
       - 'tests/native/desktop.py'
       - 'tests/native/wayland-desktop.py'
       - 'tests/native/wayland-pointer.c'
+      - 'tests/native/stereo-fixtures.py'
       - 'pnpm-lock.yaml'
       - 'tools/build-native-linux.sh'
       - 'tools/patches/mpv-wayland-embed.patch'
+      - 'tools/patches/mpv-spherical-projection.patch'
   workflow_dispatch:
 
 permissions:
@@ -73,7 +75,7 @@ jobs:
         id: native-cache
         with:
           path: .test-input/native/install
-          key: linux-native-${{ runner.arch }}-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-linux.sh', 'tools/patches/mpv-wayland-embed.patch', 'apps/tauri/playback/wayland/*') }}
+          key: linux-native-${{ runner.arch }}-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-linux.sh', 'tools/patches/mpv-wayland-embed.patch', 'tools/patches/mpv-spherical-projection.patch', 'apps/tauri/playback/wayland/*') }}
       - name: Build GPL libmpv, FFmpeg and libplacebo from pinned source
         if: steps.native-cache.outputs.cache-hit != 'true'
         run: bash tools/build-native-linux.sh .test-input/native
@@ -89,6 +91,8 @@ jobs:
           prefix="$PWD/.test-input/native/install"
           export LD_LIBRARY_PATH="$prefix/lib" LIBRARY_PATH="$prefix/lib"
           export NATIVE_MEDIA_FIXTURE="$PWD/.test-input/native/green video.mkv"
+          export NATIVE_STEREO_FIXTURES="$PWD/.test-input/native/stereo"
+          python3 tests/native/stereo-fixtures.py "$prefix/bin" "$NATIVE_STEREO_FIXTURES"
           "$prefix/bin/ffmpeg" -loglevel error -f lavfi -i 'color=c=lime:s=128x72:r=24:d=8' -an \
             -c:v ffv1 -threads 1 -flags:v +bitexact -fflags +bitexact "$NATIVE_MEDIA_FIXTURE"
           sha256sum "$NATIVE_MEDIA_FIXTURE" "$prefix/lib/"libmpv.so.*.*.*

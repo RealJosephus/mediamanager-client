@@ -1,0 +1,52 @@
+package dev.mediamanager.playback;
+
+final class QuestProjectionTest {
+    private static void near(double actual, double expected) {
+        if (Math.abs(actual - expected) > 0.00001) throw new AssertionError(actual + " differs from " + expected);
+    }
+
+    public static void main(String[] args) {
+        for (int field : new int[]{180, 190, 205, 220}) {
+            ProjectionMesh mesh = new ProjectionMesh(ProjectionMesh.FISHEYE, field);
+            int columns = field == 180 ? 90 : 180;
+            int stride = columns + 1;
+            for (short index : mesh.indices)
+                if (Short.toUnsignedInt(index) >= mesh.vertices.length / 5) throw new AssertionError("Invalid vertex");
+            int triangles = 0;
+            for (int i = 2; i < mesh.indices.length; i++) {
+                int a = mesh.indices[i - 2], b = mesh.indices[i - 1], c = mesh.indices[i];
+                if (a == b || a == c || b == c) continue;
+                if (Math.max(a, Math.max(b, c)) - Math.min(a, Math.min(b, c)) > stride + 1)
+                    throw new AssertionError("Strip crosses outside its cell");
+                triangles++;
+            }
+            if (triangles != 2 * columns * 90) throw new AssertionError("Incomplete mesh");
+            int origin = (45 * stride + columns / 2) * 5;
+            float[] vertices = mesh.vertices;
+            for (int i = 0; i < 5; i++) near(vertices[origin + i], 0);
+            // Both grids advance two degrees per cell. A horizontal or vertical ray maps linearly in angle.
+            near(vertices[origin + 30 * 5 + 2], 120.0 / field);
+            near(vertices[origin + 30 * stride * 5 + 3], 120.0 / field);
+            near(vertices[origin - 30 * 5 + 2], -120.0 / field);
+            near(vertices[origin - 30 * stride * 5 + 3], -120.0 / field);
+            int diagonal = origin + (15 * stride + 30) * 5;
+            double radius = Math.acos(Math.cos(Math.PI / 6) * Math.cos(Math.PI / 3)) / Math.toRadians(field / 2.0);
+            near(vertices[diagonal + 4], radius);
+            near(Math.hypot(vertices[diagonal + 2], vertices[diagonal + 3]), radius);
+            if (field > 180 && vertices[(45 * stride) * 5 + 4] <= 1) throw new AssertionError("Unmasked rear hemisphere");
+        }
+        for (int kind : new int[]{ProjectionMesh.CUBEMAP, ProjectionMesh.EAC}) {
+            ProjectionMesh cube = new ProjectionMesh(kind, 180);
+            int center = (45 * 181 + 90) * 5;
+            near(cube.vertices[center + 4], 1);
+            near(cube.vertices[center - 45 * 5 + 2], -1);
+            near(cube.vertices[center + 45 * 5 + 2], 1);
+            near(cube.vertices[center + 45 * 181 * 5 + 3], 1);
+            near(cube.vertices[center - 45 * 181 * 5 + 3], -1);
+            near(cube.vertices[center - 90 * 5 + 4], -1);
+        }
+        try { new ProjectionMesh(ProjectionMesh.FISHEYE, Float.NaN); throw new AssertionError("Accepted invalid lens angle"); }
+        catch (IllegalArgumentException expected) { }
+        System.out.println("Verified circular lens meshes from 180 to 220 degrees and unit rays for both cubemap layouts");
+    }
+}

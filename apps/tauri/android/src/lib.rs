@@ -147,6 +147,21 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_resize(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_spatialSubtitles(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    track: jint,
+    width: jint,
+    height: jint,
+) {
+    checked(
+        &mut env,
+        with_player(id, |p| p.configure_spatial_subtitles(track, width, height)),
+    );
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_videoOutput(
     mut env: JNIEnv,
     _: JClass,

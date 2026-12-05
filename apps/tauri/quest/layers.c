@@ -1,13 +1,29 @@
 #include "layers.h"
+#include <math.h>
 #include <stddef.h>
 
+bool mm_subtitle_layer(XrCompositionLayerQuad *out, XrSpace space, XrSwapchain chain,
+                       int width, int height, float distance)
+{
+    if (!chain || width <= 0 || height <= 0 || !(distance >= 0.5f && distance <= 6.0f))
+        return false;
+    // Both eyes see one plane in world space. Keep the angular size constant as its depth changes.
+    float span = 1.2f * distance;
+    *out = (XrCompositionLayerQuad){.type = XR_TYPE_COMPOSITION_LAYER_QUAD,
+        .layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT, .space = space,
+        .eyeVisibility = XR_EYE_VISIBILITY_BOTH, .subImage = {.swapchain = chain, .imageRect.extent = {width, height}},
+        .pose = {.orientation.w = 1, .position.z = -distance}, .size = {span, span * height / width}};
+    return true;
+}
+
 uint32_t mm_frame_layers(const struct mm_movie_layers *movie, const XrCompositionLayerPassthroughFB *room,
-                         bool visible, const XrCompositionLayerBaseHeader *out[3])
+                         const XrCompositionLayerQuad *subtitles, bool visible, const XrCompositionLayerBaseHeader *out[4])
 {
     if (!visible) return 0;
     uint32_t count = 0;
     if (room && room->layerHandle) out[count++] = (const XrCompositionLayerBaseHeader *)room;
     for (uint32_t i = 0; i < movie->count; i++) out[count++] = movie->layers[i];
+    if (subtitles) out[count++] = (const XrCompositionLayerBaseHeader *)subtitles;
     return count;
 }
 
@@ -19,12 +35,17 @@ bool mm_movie_layers(struct mm_movie_layers *out, XrSpace space, XrSwapchain cha
     int width = layout->width, height = layout->height;
     enum mm_projection projection = layout->projection;
     enum mm_packing packing = layout->packing;
-    if (width <= 0 || height <= 0 || projection < MM_FLAT || projection > MM_360 ||
+    if (width <= 0 || height <= 0 || projection < MM_FLAT || projection > MM_EAC ||
         packing < MM_MONO || packing > MM_HALF_TAB)
+        return false;
+    if (projection == MM_FISHEYE && !(layout->lens_degrees >= 180 && layout->lens_degrees <= 220)) return false;
+    if (projection >= MM_180 &&
+        !(fabsf(layout->projection_yaw) <= 180 && fabsf(layout->projection_pitch) <= 90 && fabsf(layout->projection_roll) <= 180))
         return false;
     if (!(layout->width_metres >= 0.6f && layout->width_metres <= 6.0f &&
           layout->distance_metres >= 0.5f && layout->distance_metres <= 6.0f &&
-          layout->arc_degrees >= 20.0f && layout->arc_degrees <= 160.0f))
+          layout->arc_degrees >= 20.0f && layout->arc_degrees <= 160.0f &&
+          layout->convergence_degrees >= -2.0f && layout->convergence_degrees <= 2.0f))
         return false;
     bool sbs = packing == MM_FULL_SBS || packing == MM_HALF_SBS;
     bool tab = packing == MM_FULL_TAB || packing == MM_HALF_TAB;
@@ -51,22 +72,36 @@ bool mm_movie_layers(struct mm_movie_layers *out, XrSpace space, XrSwapchain cha
             .extent = {eye_width, eye_height},
         }};
         XrPosef pose = {.orientation.w = 1.0f};
+        // Rotate each eye's entire image around the viewing origin. Eye order only selects the source rectangle.
+        float yaw = out->count == 2 ? (i == 0 ? -1.0f : 1.0f) * layout->convergence_degrees * pi / 360.0f : 0.0f;
+        if (yaw != 0.0f) {
+            pose.orientation.y = sinf(yaw * 0.5f);
+            pose.orientation.w = cosf(yaw * 0.5f);
+        }
         if (projection == MM_FLAT) {
-            pose.position.z = -layout->distance_metres;
+            pose.position.x = -layout->distance_metres * sinf(yaw);
+            pose.position.z = -layout->distance_metres * cosf(yaw);
             out->eyes[i].quad = (XrCompositionLayerQuad){.type = XR_TYPE_COMPOSITION_LAYER_QUAD, .next = next,
                 .space = space, .eyeVisibility = eye, .subImage = image, .pose = pose,
                 .size = {layout->width_metres, layout->width_metres / aspect}};
         } else if (projection == MM_CYLINDER) {
             float angle = layout->arc_degrees * pi / 180.0f;
             float radius = layout->width_metres / angle;
-            pose.position.z = radius - layout->distance_metres;
+            pose.position.x = (radius - layout->distance_metres) * sinf(yaw);
+            pose.position.z = (radius - layout->distance_metres) * cosf(yaw);
             out->eyes[i].cylinder = (XrCompositionLayerCylinderKHR){.type = XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR,
                 .next = next, .space = space, .eyeVisibility = eye, .subImage = image, .pose = pose,
                 .radius = radius, .centralAngle = angle, .aspectRatio = aspect};
         } else {
+            // Container axes are described looking into the picture. OpenXR faces -Z with +Y up.
+            float hy = (yaw - layout->projection_yaw * pi / 180) * 0.5f;
+            float hx = layout->projection_pitch * pi / 360, hz = -layout->projection_roll * pi / 360;
+            float sy = sinf(hy), cy = cosf(hy), sx = sinf(hx), cx = cosf(hx), sz = sinf(hz), cz = cosf(hz);
+            pose.orientation = (XrQuaternionf){cy*sx*cz + sy*cx*sz, sy*cx*cz - cy*sx*sz,
+                                               cy*cx*sz - sy*sx*cz, cy*cx*cz + sy*sx*sz};
             out->eyes[i].sphere = (XrCompositionLayerEquirect2KHR){.type = XR_TYPE_COMPOSITION_LAYER_EQUIRECT2_KHR,
                 .next = next, .space = space, .eyeVisibility = eye, .subImage = image, .pose = pose, .radius = 0.0f,
-                .centralHorizontalAngle = projection == MM_180 ? pi : 2 * pi,
+                .centralHorizontalAngle = (projection == MM_180 || (projection == MM_FISHEYE && layout->lens_degrees == 180)) ? pi : 2 * pi,
                 .upperVerticalAngle = pi / 2, .lowerVerticalAngle = -pi / 2};
         }
         out->layers[i] = (const XrCompositionLayerBaseHeader *)&out->eyes[i];

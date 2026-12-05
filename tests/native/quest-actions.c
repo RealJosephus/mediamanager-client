@@ -14,6 +14,8 @@
 #include "space.h"
 #include "remote/r_interface.h"
 
+void check_stereo_screen(XrSession session, const XrGraphicsBindingVulkanKHR *gpu);
+
 #define CHECK(call) do { XrResult result_ = (call); if (result_ != XR_SUCCESS) { \
     fprintf(stderr, "%s returned %d\n", #call, result_); exit(1); } } while (0)
 #define LOAD(name) PFN_##name name; CHECK(xrGetInstanceProcAddr(instance, #name, (PFN_xrVoidFunction *)&name))
@@ -233,6 +235,7 @@ int main(void)
     packet.right.b_click = false;
     send_input(fd, &packet);
     check_screen_position(session, fd, &packet);
+    check_stereo_screen(session, &binding);
     close(fd);
     CHECK(xrDestroySession(session));
     CHECK(xrDestroyActionSet(actions.set));

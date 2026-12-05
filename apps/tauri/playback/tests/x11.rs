@@ -122,6 +122,54 @@ fn embeds_gpu_next_resizes_seeks_and_joins_the_video_child() -> Result<(), Box<d
             .check()?;
     }
     assert!(player.seek(f64::NAN).is_err());
+    let stereo = std::path::PathBuf::from(std::env::var("NATIVE_STEREO_FIXTURES")?);
+    for (name, expected) in [("right-first.mkv", "sbs2r"), ("top-first.mp4", "ab2l")] {
+        player.open(stereo.join(name).to_str().unwrap())?;
+        until(
+            "the native player did not expose the container stereo layout",
+            || {
+                player.statistics().stereo_mode.as_deref() == Some(expected)
+                    && green(&surface.pixel(160, 90))
+            },
+        );
+        println!("{name} displayed with stereo layout {expected}");
+        assert!(player.statistics().projection.is_none());
+        player.stop()?;
+        until("stereo playback did not stop", || player.status().idle);
+    }
+    for (name, projection) in [
+        ("sphere.mp4", "equirectangular"),
+        ("sphere.mkv", "equirectangular"),
+        ("half.mp4", "half-equirectangular"),
+        ("half.mkv", "half-equirectangular"),
+        ("partial.mp4", "partial-equirectangular"),
+        ("partial.mkv", "partial-equirectangular"),
+        ("apple-half.mp4", "half-equirectangular"),
+        ("apple-fisheye.mp4", "fisheye"),
+        ("cube.mp4", "cubemap"),
+        ("cube.mkv", "cubemap"),
+        ("cube-unknown.mkv", "unknown"),
+    ] {
+        player.open(stereo.join(name).to_str().unwrap())?;
+        let angles = if name.starts_with("apple-") {
+            [0.0; 3]
+        } else {
+            [30.0, -15.0, 45.0]
+        };
+        until(
+            "the native player did not report the projected video",
+            || {
+                let stats = player.statistics();
+                stats.projection.as_deref() == Some(projection)
+                    && stats.projection_pose == Some(angles)
+                    && stats.cube_padding == (projection == "cubemap").then_some(4)
+                    && green(&surface.pixel(160, 90))
+            },
+        );
+        println!("{name} displayed with projection {projection}, pose {angles:?}");
+        player.stop()?;
+        until("panoramic playback did not stop", || player.status().idle);
+    }
     player.open(&format!("{file}.missing"))?;
     until("missing media did not report an asynchronous error", || {
         player.take_error().is_some()

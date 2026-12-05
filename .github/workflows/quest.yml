@@ -56,6 +56,8 @@ jobs:
           cc -std=c17 -Wall -Wextra -Werror -I"$work/openxr-$sdk/prefab/modules/headers/include" -Iapps/tauri/quest \
             apps/tauri/quest/layers.c tests/native/quest-layers.c -lm -o "$work/layer-test"
           "$work/layer-test"
+          javac --release 8 -d "$work" apps/tauri/quest/ProjectionMesh.java tests/native/quest-projection.java
+          java -cp "$work" dev.mediamanager.playback.QuestProjectionTest
           cc -std=c17 -Wall -Wextra -Werror -I"$work/openxr-$sdk/prefab/modules/headers/include" -Iapps/tauri/quest \
             apps/tauri/quest/passthrough.c tests/native/quest-passthrough.c -o "$work/passthrough-test"
           "$work/passthrough-test"

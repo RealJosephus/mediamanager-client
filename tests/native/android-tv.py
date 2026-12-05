@@ -89,6 +89,7 @@ try:
     adb("logcat", "-c")
     adb("shell", "am", "start", "-W", "-n", package + "/.TvOutputActivity")
     gpu = observe("gpu", lambda s: s["statistics"].get("output") == "gpu-next" and 0.1 < s["time"] < 29, (0, 255, 0), "yellow")
+    assert gpu["statistics"]["subtitleTrack"] == 1, gpu
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_CENTER")
     direct = observe("direct", lambda s: s["statistics"].get("output") == "mediacodec_embed"
                      and s["statistics"].get("hardwareDecoder") == "mediacodec" and s["time"] > gpu["time"], (0, 255, 0), "yellow")

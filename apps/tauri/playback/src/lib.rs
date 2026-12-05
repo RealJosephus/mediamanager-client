@@ -29,6 +29,14 @@ pub struct PlaybackStatistics {
     pub hardware_decoder: Option<String>,
     pub media_type: Option<String>,
     pub video_codec: Option<String>,
+    pub stereo_mode: Option<String>,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub projection: Option<String>,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub projection_pose: Option<[f64; 3]>,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub cube_padding: Option<u32>,
+    pub subtitle_track: Option<u32>,
     pub transfer: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
@@ -209,6 +217,20 @@ impl<S> NativePlayer<S> {
     }
 
     #[cfg(target_os = "android")]
+    pub fn configure_spatial_subtitles(
+        &self,
+        track: i32,
+        width: i32,
+        height: i32,
+    ) -> Result<(), String> {
+        if track <= 0 || width <= 0 || height <= 0 {
+            return Err("Invalid spatial subtitle track or canvas size".into());
+        }
+        self.command(&["set", "android-subtitle-size", &format!("{width}x{height}")])?;
+        self.command(&["set", "sid", &track.to_string()])
+    }
+
+    #[cfg(target_os = "android")]
     pub fn set_android_video_output(&self, direct: bool) -> Result<(), String> {
         let (output, decoder, previous_decoder) = if direct {
             ("mediacodec_embed", "mediacodec", "auto-safe")
@@ -255,12 +277,40 @@ impl<S> NativePlayer<S> {
     }
 
     pub fn statistics(&self) -> PlaybackStatistics {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let projection = self.property(c"current-tracks/video/demux-projection");
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let projection_pose = projection.as_ref().and_then(|_| {
+            let angle = |name| {
+                self.property(name)?
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite())
+            };
+            Some([
+                angle(c"current-tracks/video/demux-projection-yaw")?,
+                angle(c"current-tracks/video/demux-projection-pitch")?,
+                angle(c"current-tracks/video/demux-projection-roll")?,
+            ])
+        });
         PlaybackStatistics {
             output: self.property(c"current-vo"),
             context: self.property(c"current-gpu-context"),
             hardware_decoder: self.property(c"hwdec-current"),
             media_type: self.property(c"file-format"),
             video_codec: self.property(c"current-tracks/video/codec"),
+            stereo_mode: self.property(c"video-params/stereo-in"),
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            projection,
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            projection_pose,
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            cube_padding: self
+                .property(c"current-tracks/video/demux-cubemap-padding")
+                .and_then(|v| v.parse().ok()),
+            subtitle_track: self
+                .property(c"current-tracks/sub/id")
+                .and_then(|v| v.parse().ok()),
             transfer: self.property(c"video-params/gamma"),
             width: self.property(c"width").and_then(|v| v.parse().ok()),
             height: self.property(c"height").and_then(|v| v.parse().ok()),

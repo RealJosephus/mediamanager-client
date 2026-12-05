@@ -63,19 +63,27 @@ void mm_subtitle_overlay_draw(struct mm_subtitle_overlay *overlay, struct vo *vo
 {
     if (!overlay || !vo->params)
         return;
-    int w = vo->opts->android_surface_size.w, h = vo->opts->android_surface_size.h;
+    // A headset uses a separate, unpacked subtitle canvas even for packed stereo video.
+    bool spatial = vo->opts->android_subtitle_size.w > 0 && vo->opts->android_subtitle_size.h > 0;
+    const struct m_geometry *size = spatial ? &vo->opts->android_subtitle_size : &vo->opts->android_surface_size;
+    int w = size->w, h = size->h;
     if (w <= 0 || h <= 0)
         return;
     if (w != overlay->width || h != overlay->height) {
         if (ANativeWindow_setBuffersGeometry(overlay->window, w, h, WINDOW_FORMAT_RGBA_8888) < 0)
             return;
-        overlay->width = vo->dwidth = w;
-        overlay->height = vo->dheight = h;
+        overlay->width = w;
+        overlay->height = h;
+        if (!spatial) {
+            vo->dwidth = w;
+            vo->dheight = h;
+        }
         overlay->published = 0;
     }
     struct mp_rect src, dst, full = {0, 0, w, h};
-    struct mp_osd_res res;
-    vo_get_src_dst_rects(vo, &src, &dst, &res);
+    struct mp_osd_res res = {.w = w, .h = h, .display_par = 1};
+    if (!spatial)
+        vo_get_src_dst_rects(vo, &src, &dst, &res);
     struct sub_bitmap_list *list = osd_render(vo->osd, res, pts, OSD_DRAW_SUB_ONLY, mp_draw_sub_formats);
     if (list->change_id != overlay->published) {
         if (!list->num_items) {

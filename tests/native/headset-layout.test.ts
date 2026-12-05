@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { circularLensDegrees, detectHeadsetLayout } from '../../apps/web/src/headset-layout.ts';
+
+test('uses the active video track for stereo axis and eye order and the matching file tag for packing', () => {
+  assert.deepEqual(detectHeadsetLayout('Deep.VR180.HSBS.mp4', 'sbs2r'), { projection: '180', packing: 'half-sbs', swapEyes: true });
+  assert.deepEqual(detectHeadsetLayout('Deep.VR180.HSBS.mp4', 'ab2l'), { projection: '180', packing: 'full-tab', swapEyes: false });
+  assert.deepEqual(detectHeadsetLayout('Deep.Half-OU.mkv', 'ab2r'), { projection: 'flat', packing: 'half-tab', swapEyes: true });
+  assert.deepEqual(detectHeadsetLayout('Deep.360VR.FTAB.mkv'), { projection: '360', packing: 'full-tab', swapEyes: false });
+  assert.deepEqual(detectHeadsetLayout('Plain 360p about summer.mkv', 'mono'), { projection: 'flat', packing: 'mono', swapEyes: false });
+  assert.equal(detectHeadsetLayout('Movie.HSBS.mp4', 'checkr').packing, null);
+  assert.equal(detectHeadsetLayout('Movie.[HSBS][FTAB].mp4').packing, 'mono');
+  assert.equal(detectHeadsetLayout('Movie.VR360.VR180.mp4').projection, 'flat');
+});
+
+test('prefers the selected video projection over filename hints', () => {
+  for (const [metadata, expected] of [['rectilinear', 'flat'], ['equirectangular', '360'], ['half-equirectangular', '180'],
+    ['mesh', null], ['cubemap', 'cubemap'], ['fisheye', 'fisheye'], ['partial-equirectangular', null], ['unknown', null]]) {
+    assert.equal(detectHeadsetLayout('Ocean.VR180.mkv', 'mono', metadata).projection, expected);
+  }
+});
+
+test('recognizes equi-angular packing tags while respecting the selected track', () => {
+  assert.deepEqual(detectHeadsetLayout('Cliffs.EAC.HSBS.mkv'), { projection: 'eac', packing: 'half-sbs', swapEyes: false });
+  assert.equal(detectHeadsetLayout('Reactor.mp4').projection, 'flat');
+  assert.equal(detectHeadsetLayout('Cliffs.EAC.mp4', 'mono', 'cubemap').projection, 'cubemap');
+  assert.equal(detectHeadsetLayout('Cliffs.EAC.mp4', 'mono', 'mesh').projection, null);
+});
+
+test('uses bounded circular lens tags and preserves the container projection and stereo packing', () => {
+  assert.equal(circularLensDegrees('Dive.Fisheye_205deg.HSBS.mkv'), 205);
+  assert.equal(circularLensDegrees('Dive.Fisheye.mp4'), 180);
+  assert.equal(circularLensDegrees('Dive.Fisheye400.mkv'), undefined);
+  assert.equal(circularLensDegrees('Dive.220p.mp4'), undefined);
+  assert.deepEqual(detectHeadsetLayout('Dive.Fisheye220.HSBS.mkv'), { projection: 'fisheye', packing: 'half-sbs', swapEyes: false });
+  assert.equal(detectHeadsetLayout('Dive.Fisheye220.mkv', 'mono', 'rectilinear').projection, 'flat');
+});

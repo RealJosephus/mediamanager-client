@@ -1,6 +1,7 @@
 #define XR_USE_PLATFORM_ANDROID
 #define XR_USE_GRAPHICS_API_OPENGL_ES
 #include <android/log.h>
+#include <android/native_window_jni.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
@@ -17,8 +18,8 @@
 
 struct movie {
     JNIEnv *env;
-    jobject activity, surface;
-    jmethodID start_video, stop_video, should_exit;
+    jobject activity, surface, subtitle_surface;
+    jmethodID start_video, stop_video, present_panorama, should_exit;
     EGLDisplay display;
     EGLContext context;
     EGLSurface pbuffer;
@@ -26,6 +27,10 @@ struct movie {
     XrSession session;
     XrSpace local, head, screen;
     XrSwapchain chain;
+    XrSwapchain subtitle_chain;
+    XrCompositionLayerQuad subtitle_layer;
+    int subtitle_width, subtitle_height;
+    float subtitle_distance;
     XrEnvironmentBlendMode blend;
     bool running, feeding, visible, focused, requested_exit;
     struct mm_movie_actions actions;
@@ -76,7 +81,7 @@ static bool open_instance(struct movie *m, JavaVM *vm, enum mm_projection projec
                             XR_KHR_ANDROID_SURFACE_SWAPCHAIN_EXTENSION_NAME};
     uint32_t used = 3;
     if (projection == MM_CYLINDER) names[used++] = XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME;
-    if (projection == MM_180 || projection == MM_360) names[used++] = XR_KHR_COMPOSITION_LAYER_EQUIRECT2_EXTENSION_NAME;
+    if (projection >= MM_180) names[used++] = XR_KHR_COMPOSITION_LAYER_EQUIRECT2_EXTENSION_NAME;
     for (uint32_t i = 0; ok && i < used; i++) {
         if (!extension_version(extensions, count, names[i])) {
             snprintf(m->error, sizeof(m->error), "The headset does not offer %s", names[i]);
@@ -105,7 +110,8 @@ static bool open_session(struct movie *m, XrSystemId system)
                  (PFN_xrVoidFunction *)&requirements), "Graphics requirements lookup") ||
         !checked(m, requirements(m->instance, system, &limits), "Graphics requirements")) return false;
     m->display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-    const EGLint attributes[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR, EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
+    const EGLint surface_types = EGL_PBUFFER_BIT | (m->layout.projection >= MM_FISHEYE ? EGL_WINDOW_BIT : 0);
+    const EGLint attributes[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR, EGL_SURFACE_TYPE, surface_types,
         EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_NONE};
     EGLint found = 0;
     EGLConfig config = NULL;
@@ -147,8 +153,10 @@ static bool open_movie(struct movie *m, JavaVM *vm)
     if (!checked(m, xrGetSystem(m->instance, &request, &system), "Headset discovery") ||
         !checked(m, xrGetSystemProperties(m->instance, system, &props), "Headset capabilities")) return false;
     const XrPassthroughCapabilityFlagsFB required = XR_PASSTHROUGH_CAPABILITY_BIT_FB | XR_PASSTHROUGH_CAPABILITY_COLOR_BIT_FB;
-    m->room_supported = (room.capabilities & required) == required &&
-        props.graphicsProperties.maxLayerCount >= (m->layout.packing == MM_MONO ? 2u : 3u);
+    uint32_t needed_layers = (m->layout.packing == MM_MONO ? 1u : 2u) + (m->subtitle_distance > 0);
+    if (props.graphicsProperties.maxLayerCount < needed_layers)
+        return fail(m, "This headset has too few composition layers for this movie");
+    m->room_supported = (room.capabilities & required) == required && props.graphicsProperties.maxLayerCount > needed_layers;
     if (m->room_requested && !m->room_supported) return fail(m, "This headset cannot show color passthrough with this movie");
     if (width <= 0 || height <= 0 || (uint32_t)width > props.graphicsProperties.maxSwapchainImageWidth ||
         (uint32_t)height > props.graphicsProperties.maxSwapchainImageHeight)
@@ -178,6 +186,19 @@ static bool open_movie(struct movie *m, JavaVM *vm)
     if (!checked(m, create_surface(m->session, &chain, &m->chain, &m->surface), "Android surface swapchain")) return false;
     if (!mm_movie_layers(&m->layers, m->local, m->chain, &m->layout, m->sharpen))
         return fail(m, "Invalid screen geometry or stereo video dimensions");
+    if (m->subtitle_distance > 0) {
+        uint32_t scale = props.graphicsProperties.maxSwapchainImageWidth / 16;
+        if (props.graphicsProperties.maxSwapchainImageHeight / 9 < scale) scale = props.graphicsProperties.maxSwapchainImageHeight / 9;
+        if (scale > 80) scale = 80;
+        if (!scale) return fail(m, "The headset cannot fit a subtitle canvas");
+        chain.width = 16 * scale;
+        chain.height = 9 * scale;
+        m->subtitle_width = chain.width;
+        m->subtitle_height = chain.height;
+        if (!checked(m, create_surface(m->session, &chain, &m->subtitle_chain, &m->subtitle_surface), "Subtitle surface swapchain")) return false;
+        if (!mm_subtitle_layer(&m->subtitle_layer, m->local, m->subtitle_chain, m->subtitle_width, m->subtitle_height, m->subtitle_distance))
+            return fail(m, "Cannot create the spatial subtitle layer");
+    }
     __android_log_print(ANDROID_LOG_INFO, "MMOpenXR", "%s: %dx%d, %u composition layers", props.systemName, width, height, m->layers.count);
     return true;
 }
@@ -189,6 +210,23 @@ static void stop_feeding(struct movie *m)
     m->feeding = false;
 }
 
+static bool clear_subtitles(struct movie *m)
+{
+    if (!m->subtitle_surface) return true;
+    ANativeWindow *window = ANativeWindow_fromSurface(m->env, m->subtitle_surface);
+    if (!window) return fail(m, "Cannot open the subtitle canvas");
+    ANativeWindow_Buffer buffer;
+    bool ok = ANativeWindow_setBuffersGeometry(window, m->subtitle_width, m->subtitle_height, WINDOW_FORMAT_RGBA_8888) == 0 &&
+              ANativeWindow_lock(window, &buffer, NULL) == 0;
+    if (ok) {
+        ok = buffer.format == WINDOW_FORMAT_RGBA_8888 && buffer.width == m->subtitle_width && buffer.height == m->subtitle_height;
+        if (ok) memset(buffer.bits, 0, (size_t)buffer.stride * buffer.height * 4);
+        if (ANativeWindow_unlockAndPost(window) != 0) ok = false;
+    }
+    ANativeWindow_release(window);
+    return ok || fail(m, "Cannot initialize a transparent subtitle frame");
+}
+
 static bool center_screen(struct movie *m, XrTime time)
 {
     XrSpace next = XR_NULL_HANDLE;
@@ -198,6 +236,7 @@ static bool center_screen(struct movie *m, XrTime time)
         m->screen = next;
         m->recenter = false;
         mm_movie_layers(&m->layers, next, m->chain, &m->layout, m->sharpen);
+        m->subtitle_layer.space = next;
     }
     return true;
 }
@@ -280,11 +319,17 @@ static bool play(struct movie *m)
             !checked(m, xrBeginFrame(m->session, &begin), "Frame start")) return false;
         bool position_ok = !m->visible || !frame.shouldRender || (m->screen && !m->recenter) ||
                            center_screen(m, frame.predictedDisplayTime);
-        if (position_ok && m->screen && m->visible && frame.shouldRender && !m->feeding && !m->requested_exit)
-            m->feeding = (*m->env)->CallBooleanMethod(m->env, m->activity, m->start_video, m->surface);
+        if (position_ok && m->screen && m->visible && frame.shouldRender && !m->feeding && !m->requested_exit) {
+            position_ok = clear_subtitles(m);
+            if (position_ok) m->feeding = (*m->env)->CallBooleanMethod(m->env, m->activity, m->start_video,
+                m->surface, m->subtitle_surface, (jint)m->subtitle_width, (jint)m->subtitle_height);
+        }
         bool show = position_ok && frame.shouldRender && m->feeding;
-        const XrCompositionLayerBaseHeader *layers[3];
-        uint32_t layer_count = mm_frame_layers(&m->layers, m->room_interrupted ? NULL : &m->room.layer, show, layers);
+        if (show && m->layout.projection >= MM_FISHEYE)
+            show = (*m->env)->CallBooleanMethod(m->env, m->activity, m->present_panorama);
+        const XrCompositionLayerBaseHeader *layers[4];
+        uint32_t layer_count = mm_frame_layers(&m->layers, m->room_interrupted ? NULL : &m->room.layer,
+            m->subtitle_chain ? &m->subtitle_layer : NULL, show, layers);
         XrFrameEndInfo end = {.type = XR_TYPE_FRAME_END_INFO, .displayTime = frame.predictedDisplayTime,
             .environmentBlendMode = m->blend, .layerCount = layer_count, .layers = layer_count ? layers : NULL};
         if (!checked(m, xrEndFrame(m->session, &end), "Frame presentation")) return false;
@@ -295,17 +340,22 @@ static bool play(struct movie *m)
 
 JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_runMovie(
     JNIEnv *env, jobject activity, jint width, jint height, jint projection, jint packing, jboolean swap,
-    jfloat width_metres, jfloat distance_metres, jfloat arc_degrees, jboolean surroundings)
+    jfloat width_metres, jfloat distance_metres, jfloat arc_degrees, jfloat convergence_degrees, jfloat subtitle_distance,
+    jfloat projection_yaw, jfloat projection_pitch, jfloat projection_roll, jfloat lens_degrees, jboolean surroundings)
 {
-    struct movie m = {.env = env, .activity = activity, .room_requested = surroundings, .layout = {.width = width, .height = height,
+    struct movie m = {.env = env, .activity = activity, .room_requested = surroundings, .subtitle_distance = subtitle_distance,
+        .layout = {.width = width, .height = height,
         .projection = projection, .packing = packing, .swap_eyes = swap, .width_metres = width_metres,
-        .distance_metres = distance_metres, .arc_degrees = arc_degrees}};
+        .distance_metres = distance_metres, .arc_degrees = arc_degrees, .convergence_degrees = convergence_degrees,
+        .projection_yaw = projection_yaw, .projection_pitch = projection_pitch, .projection_roll = projection_roll, .lens_degrees = lens_degrees}};
     jclass type = (*env)->GetObjectClass(env, activity);
     if (!type) return NULL;
-    m.start_video = (*env)->GetMethodID(env, type, "startVideo", "(Landroid/view/Surface;)Z");
+    m.start_video = (*env)->GetMethodID(env, type, "startVideo", "(Landroid/view/Surface;Landroid/view/Surface;II)Z");
     if (!m.start_video) return NULL;
     m.stop_video = (*env)->GetMethodID(env, type, "stopVideo", "()V");
     if (!m.stop_video) return NULL;
+    m.present_panorama = (*env)->GetMethodID(env, type, "presentPanorama", "()Z");
+    if (!m.present_panorama) return NULL;
     m.should_exit = (*env)->GetMethodID(env, type, "shouldExit", "(Z)Z");
     if (!m.should_exit) return NULL;
     JavaVM *vm = NULL;
@@ -313,6 +363,7 @@ JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_runMovie(
     if (open_movie(&m, vm)) play(&m);
     stop_feeding(&m);
     mm_stop_passthrough(&m.room);
+    if (m.subtitle_chain) xrDestroySwapchain(m.subtitle_chain);
     if (m.chain) xrDestroySwapchain(m.chain);
     if (m.screen) xrDestroySpace(m.screen);
     if (m.head) xrDestroySpace(m.head);

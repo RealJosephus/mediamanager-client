@@ -15,9 +15,14 @@ curl -fsSL --retry 3 "$archive" -o "$work/driver.tar.xz"
 echo "404fd16332bcf4766c53a3c66fdc746e6d9840dc065d8b9e185218e84539bc26  $work/driver.tar.xz" | sha256sum -c -
 tar -xf "$work/driver.tar.xz" -C "$work/source" src/xrt/include/xrt src/xrt/auxiliary/util/u_logging.h \
   src/xrt/drivers/remote/r_interface.h
-cc -std=c17 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -Iapps/tauri/quest \
+sdk=apps/tauri/quest/sources.json
+curl -fsSL --retry 3 "$(jq -er .archive "$sdk")" -o "$work/openxr.aar"
+echo "$(jq -er .sha256 "$sdk")  $work/openxr.aar" | sha256sum -c -
+unzip -q "$work/openxr.aar" 'prefab/modules/headers/include/*' -d "$work/headers"
+cc -std=c17 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -Iapps/tauri/quest -I"$work/headers/prefab/modules/headers/include" \
   -I"$work/source/src/xrt/include" -I"$work/source/src/xrt/drivers" -I"$work/source/src/xrt/auxiliary" \
-  apps/tauri/quest/actions.c apps/tauri/quest/space.c tests/native/quest-actions.c -lopenxr_loader -lvulkan -lm -o "$work/actions"
+  apps/tauri/quest/actions.c apps/tauri/quest/space.c apps/tauri/quest/layers.c tests/native/quest-actions.c \
+  tests/native/quest-stereo.c -lopenxr_loader -lvulkan -lm -o "$work/actions"
 echo '{"active":"remote","remote":{"version":0,"port":4242}}' > "$XDG_CONFIG_HOME/monado/config_v0.json"
 export XRT_COMPOSITOR_FORCE_XCB=1
 mkfifo "$work/service.in"

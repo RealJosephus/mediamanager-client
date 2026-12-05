@@ -1,0 +1,125 @@
+package dev.mediamanager.playback;
+
+import android.app.Activity;
+import android.graphics.Color;
+import android.graphics.PixelFormat;
+import android.hardware.HardwareBuffer;
+import android.media.Image;
+import android.media.ImageReader;
+import android.opengl.EGLConfig;
+import android.opengl.EGLContext;
+import android.opengl.EGLDisplay;
+import android.opengl.EGLSurface;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.util.Log;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.util.Arrays;
+import static android.opengl.EGL14.*;
+
+/** Compares decoded circular and cubemap movies against independently authored spherical directions. */
+public final class ProjectionActivity extends Activity {
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        new Thread(() -> {
+            try { exercise(); runOnUiThread(this::finish); }
+            catch (Exception error) { throw new IllegalStateException(error); }
+        }, "Panorama playback test").start();
+    }
+
+    private void exercise() throws Exception {
+        EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+        int[] scratch = new int[1];
+        if (!eglInitialize(display, scratch, 0, scratch, 0)) throw new AssertionError("EGL initialization failed");
+        EGLConfig[] configs = new EGLConfig[1];
+        int[] attributes = {EGL_RENDERABLE_TYPE, 0x40, EGL_SURFACE_TYPE, EGL_PBUFFER_BIT | EGL_WINDOW_BIT,
+            EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE};
+        if (!eglChooseConfig(display, attributes, 0, configs, 0, 1, scratch, 0) || scratch[0] != 1)
+            throw new AssertionError("No OpenGL ES 3 surface configuration");
+        EGLContext context = eglCreateContext(display, configs[0], EGL_NO_CONTEXT, new int[]{EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE}, 0);
+        EGLSurface pbuffer = eglCreatePbufferSurface(display, configs[0], new int[]{EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE}, 0);
+        try {
+            if (!eglMakeCurrent(display, pbuffer, pbuffer, context)) throw new AssertionError("No test EGL context");
+            verify("lens-sbs.mp4", 1, ProjectionMesh.FISHEYE, 180, 0);
+            verify("lens-tab.mp4", 3, ProjectionMesh.FISHEYE, 220, 0);
+            verify("cube-sphere.mp4", 0, ProjectionMesh.CUBEMAP, 0, 4);
+            verify("eac-sphere.mp4", 0, ProjectionMesh.EAC, 0, 0);
+        } finally {
+            eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            eglDestroySurface(display, pbuffer);
+            eglDestroyContext(display, context);
+            eglTerminate(display);
+            eglReleaseThread();
+        }
+        Log.i("MMProjection", "Four projected movies released");
+    }
+
+    private void verify(String name, int packing, int projection, int field, int padding) throws Exception {
+        File movie = new File(getCacheDir(), name);
+        try (InputStream input = getAssets().open(name); FileOutputStream file = new FileOutputStream(movie)) {
+            byte[] data = new byte[16384];
+            int count;
+            while ((count = input.read(data)) != -1) file.write(data, 0, count);
+        }
+        int width = packing == 0 ? 384 : packing == 1 ? 512 : 256, height = packing == 3 ? 512 : 256;
+        try (ImageReader output = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3,
+                 HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN);
+             PanoramaRenderer renderer = new PanoramaRenderer(getAssets(), output.getSurface(), width, height, packing, projection, field, padding)) {
+            long player = PlaybackSurface.attach(renderer.input(), null, true);
+            try {
+                PlaybackSurface.videoOutput(player, true);
+                PlaybackSurface.load(player, movie.getAbsolutePath(), 0.5, true);
+                sample(name, player, renderer, output, packing, field, false);
+                PlaybackSurface.seekTo(player, 2.5);
+                sample(name, player, renderer, output, packing, field, true);
+            } finally { PlaybackSurface.release(player); }
+        }
+    }
+
+    private static void sample(String name, long player, PanoramaRenderer renderer, ImageReader output,
+                               int packing, int field, boolean sought) throws Exception {
+        int otherX = packing == 1 ? 256 : 0, otherY = packing == 3 ? 256 : 0;
+        int upperX = field == 180 ? 192 : 172, upperY = field == 180 ? 64 : 55;
+        int[][] points = packing == 0
+            ? new int[][] {{192, 128, sought ? Color.MAGENTA : Color.RED}, {96, 128, Color.BLUE}, {288, 128, Color.GREEN},
+                {10, 128, Color.YELLOW}, {374, 128, Color.YELLOW}, {224, 43, Color.CYAN}, {154, 210, Color.WHITE},
+                {221, 104, Color.rgb(255, 165, 0)}}
+            : new int[][] {{128, 128, sought ? Color.MAGENTA : Color.RED}, {otherX + 128, otherY + 128, sought ? Color.CYAN : Color.BLUE},
+                {upperX, upperY, Color.GREEN}, {otherX + upperX, otherY + upperY, Color.YELLOW}, {8, 128, field > 180 ? Color.BLACK : Color.WHITE}};
+        int[] actual = new int[points.length];
+        long deadline = SystemClock.elapsedRealtime() + 10000;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            renderer.present();
+            try (Image frame = output.acquireLatestImage()) {
+                if (frame != null) {
+                    Image.Plane plane = frame.getPlanes()[0];
+                    boolean matches = true;
+                    for (int i = 0; i < points.length; i++) {
+                        actual[i] = pixel(plane, points[i][0], points[i][1]);
+                        int expected = points[i][2];
+                        if (Math.abs(Color.red(actual[i]) - Color.red(expected)) > 25 ||
+                            Math.abs(Color.green(actual[i]) - Color.green(expected)) > 25 ||
+                            Math.abs(Color.blue(actual[i]) - Color.blue(expected)) > 25) matches = false;
+                    }
+                    if (matches) {
+                        String info = PlaybackSurface.info(player);
+                        if (!info.contains("\"hardwareDecoder\":\"mediacodec\"")) throw new AssertionError(info);
+                        Log.i("MMProjection", name + " sought=" + sought + " pixels=" + Arrays.toString(actual) + " " + info);
+                        return;
+                    }
+                }
+            }
+            Thread.sleep(8);
+        }
+        throw new AssertionError(name + " sought=" + sought + " pixels=" + Arrays.toString(actual) + " " + PlaybackSurface.info(player));
+    }
+
+    private static int pixel(Image.Plane plane, int x, int y) {
+        ByteBuffer bytes = plane.getBuffer();
+        int offset = y * plane.getRowStride() + x * plane.getPixelStride();
+        return Color.rgb(bytes.get(offset) & 255, bytes.get(offset + 1) & 255, bytes.get(offset + 2) & 255);
+    }
+}
