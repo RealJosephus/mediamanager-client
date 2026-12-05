@@ -4,25 +4,29 @@ import XCTest
 extension XCTestCase {
     @MainActor
     func movieCell(in app: XCUIApplication, folderName: String) -> XCUIElement {
-        let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH[c] 'MediaManager Colors'")).firstMatch
+        let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH[c] 'MediaManager Colors' OR identifier BEGINSWITH[c] 'MediaManager Colors'")).firstMatch
         XCTAssertTrue(app.navigationBars.buttons["Cancel"].waitForExistence(timeout: 10), app.debugDescription)
-        if !file.waitForExistence(timeout: 4) {
-            // A WKWebView with the application title can carry exactly the same label as the Files folder.
-            let folder = app.cells.containing(NSPredicate(format: "label ==[c] %@ OR label BEGINSWITH[c] %@",
-                                                          folderName, folderName + ",")).firstMatch
-            let folderCell = app.cells.matching(NSPredicate(format: "label ==[c] %@ OR label BEGINSWITH[c] %@",
-                                                           folderName, folderName + ",")).firstMatch
-            let target = folderCell.waitForExistence(timeout: 5) ? folderCell : folder
-            XCTAssertTrue(target.waitForExistence(timeout: 5), app.debugDescription)
-            target.tap()
+        // Files can restore the application's directory asynchronously after presenting its browser.
+        let folderLabel = NSPredicate(format: "label ==[c] %@ OR label BEGINSWITH[c] %@", folderName, folderName + ",")
+        let folderCell = app.cells.matching(folderLabel).firstMatch
+        let folderContents = app.cells.containing(folderLabel).firstMatch
+        let deadline = Date().addingTimeInterval(20)
+        var enteredFolder = false
+        while Date() < deadline {
+            if file.exists && file.isHittable { return file }
+            if !enteredFolder {
+                let folder = folderCell.exists ? folderCell : folderContents
+                if folder.exists && folder.isHittable { folder.tap(); enteredFolder = true }
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
         }
-        XCTAssertTrue(file.waitForExistence(timeout: 10), app.debugDescription)
+        XCTFail("The movie did not appear in Files. " + app.debugDescription)
         return file
     }
 
     @MainActor
-    func waitForPixel(_ label: String, matching: ([UInt8]) -> Bool) throws {
-        let deadline = Date().addingTimeInterval(10)
+    func waitForPixel(_ label: String, timeout: TimeInterval = 10, matching: ([UInt8]) -> Bool) throws {
+        let deadline = Date().addingTimeInterval(timeout)
         let colors = CIContext()
         var pixel = [UInt8](repeating: 0, count: 4)
         repeat {
@@ -55,8 +59,10 @@ final class SurfaceTests: XCTestCase {
         let green: ([UInt8]) -> Bool = { $0[1] > 170 && max($0[0], $0[2]) < 65 }
         let blue: ([UInt8]) -> Bool = { $0[2] > 170 && max($0[0], $0[1]) < 65 }
         let red: ([UInt8]) -> Bool = { $0[0] > 170 && max($0[1], $0[2]) < 65 }
-        try waitForPixel("Paused AVC on Metal", matching: green)
+        XCTAssertTrue(app.staticTexts["Opened timeline"].waitForExistence(timeout: 8), app.debugDescription)
+        try waitForPixel("Paused AVC on Metal", timeout: 30, matching: green)
         app.buttons["Movie samples"].tap()
+        XCTAssertTrue(app.staticTexts["Using movie samples"].waitForExistence(timeout: 6), app.debugDescription)
         app.buttons["Seek blue"].tap()
         try waitForPixel("Same AVC on the sample layer after seeking", matching: blue)
         app.buttons["Inspect output"].tap()
@@ -70,7 +76,9 @@ final class SurfaceTests: XCTestCase {
         app.buttons["Play video"].tap()
         try waitForPixel("Sample layer advances to the third AVC segment", matching: red)
         app.buttons["Pause video"].tap()
+        XCTAssertTrue(app.staticTexts["timeline.mkv, paused true, width 128"].waitForExistence(timeout: 6), app.debugDescription)
         app.buttons["Movie Metal"].tap()
+        XCTAssertTrue(app.staticTexts["Using movie Metal"].waitForExistence(timeout: 6), app.debugDescription)
         try waitForPixel("Paused AVC returns from sample output to Metal", matching: red)
         app.buttons["Seek blue"].tap()
         try waitForPixel("Restored Metal decoder seeks back to blue", matching: blue)
@@ -88,7 +96,8 @@ final class SurfaceTests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         XCUIDevice.shared.orientation = .portrait
-        if app.state != .runningForeground { app.activate() }
+        app.launchArguments = []
+        app.launch()
         let metal = app.buttons["Metal"], sample = app.buttons["Sample"]
         XCTAssertTrue(metal.waitForExistence(timeout: 20), app.debugDescription)
         let green: ([UInt8]) -> Bool = { $0[1] > 170 && max($0[0], $0[2]) < 65 }

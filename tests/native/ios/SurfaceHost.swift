@@ -36,15 +36,21 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
         web.configuration.userContentController.add(self, name: "surface")
         var buttons = "<button>Metal</button> <button>Sample</button> <button>Close</button>"
 #if MM_LIBMPV
+        let sampleMovie = ProcessInfo.processInfo.arguments.contains("--sample-movie")
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        setenv("MEDIAMANAGER_MPV_LOG", caches.appendingPathComponent(sampleMovie ? "timeline.log" : "movie.log").path, 1)
         buttons += " <button>Seek video</button> <button>Open file</button> <button>Pause video</button> <button>Inspect video</button>"
-        if ProcessInfo.processInfo.arguments.contains("--sample-movie") {
+        if sampleMovie {
             buttons = "<button>Open AVC</button> <button>Movie samples</button> <button>Movie Metal</button> <button>Seek blue</button> <button>Play video</button> <button>Pause video</button> <button>Inspect output</button> <button>Close</button>"
         }
 #endif
         web.loadHTMLString("""
             <meta name="viewport" content="width=device-width, initial-scale=1">
-            <style>body{color:white;background:transparent}section{position:fixed;left:8%;bottom:14%}button{font-size:18px}</style>
-            <section><p role="status">Ready</p>\(buttons)</section>
+            <style>
+            body{color:white;background:transparent}section{position:fixed;left:5%;right:5%;bottom:8%}
+            nav{display:flex;flex-wrap:wrap;gap:6px}button{font-size:18px;min-height:44px;touch-action:manipulation}
+            </style>
+            <section><p role="status">Ready</p><nav>\(buttons)</nav></section>
             <script>for(const b of document.querySelectorAll('button'))b.onclick=()=>webkit.messageHandlers.surface.postMessage(b.textContent);
             webkit.messageHandlers.surface.postMessage('Ready')</script>
             """, baseURL: nil)
@@ -109,7 +115,7 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
             do {
                 guard let player else { status("Missing player"); return }
                 try player.setMovieSamples((message.body as? String) == "Movie samples")
-                status("Switched movie output")
+                status(player.usingMovieSamples ? "Using movie samples" : "Using movie Metal")
             } catch { status(error.localizedDescription) }
         case "Seek blue":
             do { try player?.seek(3); status("Sought to blue") } catch { status(error.localizedDescription) }

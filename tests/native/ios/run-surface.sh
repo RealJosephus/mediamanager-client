@@ -27,6 +27,7 @@ xcodebuild test-without-building -project tests/native/ios/VideoSurface.xcodepro
   "-only-testing:SurfaceTests/$suite" -resultBundlePath "$receipt" || status=$?
 container=$(xcrun simctl get_app_container "$simulator" "$bundle" data)
 if [[ -f "$container/Library/Caches/movie.log" ]]; then cp "$container/Library/Caches/movie.log" ".test-output/$suite-mpv.log"; fi
+if [[ -f "$container/Library/Caches/timeline.log" ]]; then cp "$container/Library/Caches/timeline.log" ".test-output/$suite-timeline-mpv.log"; fi
 if [[ $status != 0 ]]; then
   # Capture the renderer and UIKit during this suite, before the next build rotates the unified logs.
   xcrun simctl spawn "$simulator" log show --last 4m --style compact --predicate "process == '$process'" \

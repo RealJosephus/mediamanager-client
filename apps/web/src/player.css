@@ -13,7 +13,7 @@
 [lang] { font-family: "SF Pro Text", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", var(--font-cjk, system-ui), sans-serif; }
 video::cue { color: #e5e5ea; }
 * { box-sizing: border-box; }
-button { cursor: pointer; }
+button { cursor: pointer; touch-action: manipulation; }
 button:disabled { cursor: wait; opacity: .6; }
 button:focus-visible, input:focus-visible { outline: 2px solid white; outline-offset: 4px; }
 button svg { width: 20px; height: 20px; flex: none; }
@@ -101,4 +101,4 @@ aside button[aria-current] { background: #1d1d1f; }
 .native-stage.inactive .native-statistics:not(:focus-within):not(:has(details[open])) { opacity: 0; pointer-events: none; }
 .native-stage.inactive:not(:focus-within) .native-header, .native-stage.inactive:not(:focus-within) .controls { opacity: 0; pointer-events: none; }
 .native-error { position: absolute; top: calc(var(--safe-top) + 4.5rem); left: calc(var(--safe-left) + 12px); right: calc(var(--safe-right) + 12px); color: #fca5a5; }
-@media (max-width: 760px) { .content { grid-template-columns: 1fr; } .controls { gap: 0; left: max(4px, env(safe-area-inset-left)); right: max(4px, env(safe-area-inset-right)); bottom: max(4px, env(safe-area-inset-bottom)); } .controls button { width: 40px; } }
+@media (max-width: 760px) { .content { grid-template-columns: 1fr; } .controls { gap: 0; left: max(4px, env(safe-area-inset-left)); right: max(4px, env(safe-area-inset-right)); bottom: max(4px, env(safe-area-inset-bottom)); } }

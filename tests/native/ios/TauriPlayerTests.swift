@@ -28,7 +28,10 @@ final class TauriPlayerTests: XCTestCase {
         let exit = app.buttons["Exit immersive view"]
         XCTAssertTrue(exit.waitForExistence(timeout: 5), app.debugDescription)
         exit.tap()
-        app.buttons["Stop playback"].tap()
+        XCTAssertTrue(app.buttons["Enter immersive view"].waitForExistence(timeout: 5), app.debugDescription)
+        let stop = app.buttons["Stop playback"]
+        stop.tap()
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 8), app.debugDescription)
         try waitForPixel("Tauri released document") { $0.prefix(3).allSatisfy { $0 < 24 } }
         XCTAssertFalse(app.buttons["Play"].exists)
         XCTAssertTrue(open.exists)
