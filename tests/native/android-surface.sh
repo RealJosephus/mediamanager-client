@@ -64,7 +64,8 @@ javac --release 8 -classpath "$api" -d "$out/classes" \
   apps/tauri/android/java/dev/mediamanager/playback/*.java apps/tauri/quest/*.java tests/native/android-app/*.java
 jar cf "$out/classes.jar" -C "$out/classes" .
 "$sdk/d8" --min-api 23 --lib "$api" --output "$out" "$out/classes.jar"
-"$sdk/aapt2" link -I "$api" --manifest tests/native/android-app/AndroidManifest.xml -A "$out/assets" -o "$out/unsigned.apk"
+"$sdk/aapt2" compile --dir tests/native/android-app/res -o "$out/resources.zip"
+"$sdk/aapt2" link -I "$api" --manifest tests/native/android-app/AndroidManifest.xml -A "$out/assets" "$out/resources.zip" -o "$out/unsigned.apk"
 cd "$out"
 zip -q -0 unsigned.apk classes.dex lib/x86_64/*.so
 "$sdk/zipalign" -P 16 -f 4 unsigned.apk aligned.apk

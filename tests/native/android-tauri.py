@@ -5,6 +5,7 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from pathlib import Path
 
 from PIL import Image
@@ -97,37 +98,80 @@ def current_renderer():
     return None
 
 
+reader_package = "dev.mediamanager.surfacetest"
+
+
+@contextmanager
+def playback_screen_reader():
+    settings = {key: adb("shell", "settings", "get", "secure", key).decode().strip()
+                for key in ("enabled_accessibility_services", "accessibility_enabled")}
+    services = settings["enabled_accessibility_services"]
+    enabled = [] if services in ("null", "") else services.split(":")
+    component = reader_package + "/.RestoredControls"
+    try:
+        if component not in enabled:
+            adb("shell", "settings", "put", "secure", "enabled_accessibility_services", ":".join([*enabled, component]))
+        adb("shell", "settings", "put", "secure", "accessibility_enabled", "1")
+        yield
+    except Exception:
+        (output / "accessibility-services.txt").write_bytes(adb("shell", "dumpsys", "accessibility"))
+        raise
+    finally:
+        for key, value in settings.items():
+            if value == "null":
+                adb("shell", "settings", "delete", "secure", key)
+            else:
+                adb("shell", "settings", "put", "secure", key, shlex.quote(value))
+
+
+def check_controls(activate, may_reopen=False):
+    request = str(time.monotonic_ns())
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        accepted = adb("shell", "am", "broadcast", "-p", reader_package, "-a", reader_package + ".CHECK_CONTROLS",
+                       "--es", "request", request, "--es", "document", shlex.quote(filename),
+                       "--ez", "activate", str(activate).lower(), "--ez", "mayReopen", str(may_reopen).lower())
+        if b"result=-1" in accepted:
+            break
+        time.sleep(0.25)
+    else:
+        raise AssertionError("The playback accessibility service did not connect")
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        lines = adb("logcat", "-d", "-s", "MMControls:I", "-v", "raw").decode(errors="replace").splitlines()
+        for line in lines:
+            if line.startswith(request + " "):
+                return line[len(request) + 1:]
+        time.sleep(0.25)
+    raise AssertionError("The playback accessibility service did not report its result")
+
+
 def verify_renderer_recovery():
     original = current_renderer()
     player = adb("shell", "pidof", "-s", package).strip()
     assert original and player, "The active player must own a live renderer"
     previous_loss = b"Replacing the closed WebView renderer" in adb("logcat", "-d", "-s", "MMPlayback:W", "-v", "raw")
-    adb("shell", "su", "0", "kill", "-TERM", original)
-    deadline = time.monotonic() + 40
-    reopened = False
-    while time.monotonic() < deadline:
-        replacement = current_renderer()
-        if replacement and replacement != original:
-            break
-        if not reopened:
-            nodes = screen()
-            if any(n.get("package") == package and label(n) == "The playback controls closed again." for n in nodes):
-                assert previous_loss, "The player requested confirmation after its first renderer loss"
-                button = next(n for n in nodes if n.get("resource-id") == "android:id/button1" and label(n).casefold() == "reopen player")
-                tap(button)
-                reopened = True
-                print("Reopened the controls after Android had already reclaimed an earlier renderer", flush=True)
-        time.sleep(0.25)
-    else:
-        raise AssertionError("The player did not acquire a new WebView renderer")
-    color((255, 0, 255))
-    # Keep one accessibility connection alive while the replacement WebView publishes its virtual children.
-    result = subprocess.check_output(["adb", "shell", "am", "instrument", "-w", "-r", "-e", "document", shlex.quote(filename),
-                                      "dev.mediamanager.surfacetest/.RestoredControls"], timeout=55).decode()
-    if "Stopped the restored document" not in result or "INSTRUMENTATION_CODE: -1" not in result:
-        (output / "restored-accessibility.txt").write_text(result, encoding="utf-8")
+    with playback_screen_reader():
+        before = check_controls(activate=False, may_reopen=previous_loss)
+        assert before == "OK", f"The screen reader could not focus Stop before renderer loss: {before}"
+        print("The screen reader focused Stop on the original paused document", flush=True)
+        adb("shell", "su", "0", "kill", "-TERM", original)
+        deadline = time.monotonic() + 40
+        while time.monotonic() < deadline:
+            replacement = current_renderer()
+            if replacement and replacement != original:
+                break
+            time.sleep(0.25)
+        else:
+            raise AssertionError("The player did not acquire a new WebView renderer")
+        color((255, 0, 255))
+        result = check_controls(activate=True)
+        if result != "OK":
+            (output / "restored-accessibility.txt").write_text(result, encoding="utf-8")
+            (output / "accessibility-services.txt").write_bytes(adb("shell", "dumpsys", "accessibility"))
+    if result != "OK":
         (output / "restored-before-touch.png").write_bytes(adb("exec-out", "screencap", "-p"))
-        point = re.search(r"(?m)^INSTRUMENTATION_RESULT: stopPoint=(\d+),(\d+)\b", result)
+        point = re.search(r"\bstopPoint=(\d+),(\d+)\b", result)
         if point:
             print("Testing the same restored Stop button through touchscreen input at", point.groups(), flush=True)
             adb("shell", "input", "tap", *point.groups())
@@ -250,7 +294,7 @@ log = (output / "device.log").open("wb")
 logger = subprocess.Popen(["adb", "logcat", "-T", "1", "-b", "all", "-s", "ActivityManager:I",
                            "ActivityTaskManager:I", "AndroidRuntime:E", "lowmemorykiller:I", "am_kill:I",
                            "am_proc_died:I", "libc:F", "DEBUG:F", "chromium:W", "Tauri:V", "Tauri/Plugin:V",
-                           "MMPlayback:I"], stdout=log)
+                           "MMPlayback:I", "MMControls:I"], stdout=log)
 try:
     # Stage the native libraries on the guest first. A large streamed install can lose the package-service pipe.
     subprocess.run(["adb", "install", "--no-streaming", "--no-incremental", "-r", str(apk)], check=True, timeout=120)

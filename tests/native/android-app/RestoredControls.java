@@ -1,23 +1,62 @@
 package dev.mediamanager.surfacetest;
 
-import android.accessibilityservice.AccessibilityServiceInfo;
+import android.accessibilityservice.AccessibilityService;
 import android.app.Activity;
-import android.app.Instrumentation;
-import android.app.UiAutomation;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Rect;
-import android.os.Bundle;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
+import android.util.Log;
+import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-public final class RestoredControls extends Instrumentation {
-    private String document;
+public final class RestoredControls extends AccessibilityService {
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private boolean mayReopen;
+    private final BroadcastReceiver requests = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            String request = intent.getStringExtra("request"), document = intent.getStringExtra("document");
+            if (request == null || document == null) return;
+            mayReopen = intent.getBooleanExtra("mayReopen", false);
+            handler.removeCallbacksAndMessages(null);
+            handler.post(new Check(request, document, intent.getBooleanExtra("activate", false)));
+            setResultCode(Activity.RESULT_OK);
+        }
+    };
 
-    @Override public void onCreate(Bundle arguments) {
-        super.onCreate(arguments);
-        document = arguments.getString("document");
-        start();
+    @Override public void onCreate() {
+        super.onCreate();
+        IntentFilter filter = new IntentFilter("dev.mediamanager.surfacetest.CHECK_CONTROLS");
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(requests, filter, android.Manifest.permission.DUMP, null, Context.RECEIVER_EXPORTED);
+        else registerReceiver(requests, filter, android.Manifest.permission.DUMP, null);
+    }
+
+    @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (!mayReopen || (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                && event.getEventType() != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)) return;
+        AccessibilityNodeInfo window = getRootInActiveWindow();
+        if (window == null || !"dev.mediamanager.client".equals(String.valueOf(window.getPackageName()))
+                || window.findAccessibilityNodeInfosByText("The playback controls closed again.").isEmpty()) return;
+        for (AccessibilityNodeInfo button : window.findAccessibilityNodeInfosByText("Reopen player")) {
+            if (button.isClickable() && button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                mayReopen = false;
+                Log.i("MMControls", "Reopened the controls after a repeated renderer loss");
+                return;
+            }
+        }
+    }
+    @Override public void onInterrupt() {}
+    @Override public void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
+        unregisterReceiver(requests);
+        super.onDestroy();
     }
 
     private static void recordLabel(Map<String, AccessibilityNodeInfo> labels, CharSequence text, AccessibilityNodeInfo node) {
@@ -31,55 +70,74 @@ public final class RestoredControls extends Instrumentation {
             recordLabel(labels, node.getText(), node);
             recordLabel(labels, node.getContentDescription(), node);
         }
-        // Walk the WebView's virtual children just as UIAutomator does when dumping a window.
         for (int i = 0; i < node.getChildCount(); i++) {
             AccessibilityNodeInfo child = node.getChild(i);
             if (child != null) collectLabels(child, labels);
         }
     }
 
-    @Override public void onStart() {
-        Bundle result = new Bundle();
-        UiAutomation automation = getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
-        AccessibilityServiceInfo service = automation.getServiceInfo();
-        service.flags |= AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE;
-        automation.setServiceInfo(service);
-        long deadline = SystemClock.uptimeMillis() + 35000;
-        Map<String, AccessibilityNodeInfo> labels = new LinkedHashMap<>();
-        boolean focusRequested = false, focusObserved = false, requested = false;
-        while (SystemClock.uptimeMillis() < deadline) {
-            labels.clear();
-            AccessibilityNodeInfo window = automation.getRootInActiveWindow();
+    private static void describe(AccessibilityNodeInfo node, StringBuilder tree, int depth) {
+        Rect bounds = new Rect();
+        node.getBoundsInScreen(bounds);
+        tree.append("\n").append(depth).append(' ').append(node.getClassName()).append(' ')
+            .append(node.getText()).append(' ').append(node.getContentDescription()).append(' ')
+            .append(bounds.toShortString()).append(" visible=").append(node.isVisibleToUser())
+            .append(" children=").append(node.getChildCount());
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) describe(child, tree, depth + 1);
+        }
+    }
+
+    private final class Check implements Runnable {
+        final String request, document;
+        final boolean activate;
+        final long deadline = SystemClock.uptimeMillis() + 35000;
+        boolean focusRequested, focusObserved, clicked;
+
+        Check(String request, String document, boolean activate) {
+            this.request = request;
+            this.document = document;
+            this.activate = activate;
+        }
+
+        @Override public void run() {
+            Map<String, AccessibilityNodeInfo> labels = new LinkedHashMap<>();
+            AccessibilityNodeInfo window = getRootInActiveWindow();
             if (window != null && "dev.mediamanager.client".equals(String.valueOf(window.getPackageName()))) {
                 collectLabels(window, labels);
                 AccessibilityNodeInfo stop = labels.get("Stop playback"), play = labels.get("Play");
-                if (!requested && stop != null && stop.refresh() && stop.isClickable() && stop.isEnabled() && play != null && play.isEnabled() && labels.containsKey(document)) {
-                    // A screen reader focuses a virtual control before activating it. Read the
-                    // focus back from the replacement WebView before sending a single click.
+                if (!clicked && stop != null && play != null && play.isEnabled() && labels.containsKey(document)
+                        && stop.refresh() && stop.isEnabled() && stop.isClickable()) {
                     if (stop.isAccessibilityFocused()) {
                         focusObserved = true;
-                        requested = stop.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                        if (!activate) { Log.i("MMControls", request + " OK"); return; }
+                        clicked = stop.performAction(AccessibilityNodeInfo.ACTION_CLICK);
                     } else if (!focusRequested) {
                         focusRequested = stop.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS);
                     }
-                } else if (requested && stop == null && !labels.containsKey(document) && labels.containsKey("Open file")) {
-                    // Keep the accessibility connection alive until the WebView has processed the action.
-                    result.putString("stream", "Stopped the restored document");
-                    finish(Activity.RESULT_OK, result);
+                } else if (clicked && stop == null && !labels.containsKey(document) && labels.containsKey("Open file")) {
+                    Log.i("MMControls", request + " OK");
                     return;
                 }
             }
-            SystemClock.sleep(250);
-        }
-        AccessibilityNodeInfo stop = labels.get("Stop playback");
-        if (labels.containsKey(document) && stop != null && stop.isClickable() && stop.isEnabled()) {
+            if (SystemClock.uptimeMillis() < deadline) {
+                // Chromium can publish its virtual children after the initial WebView-only snapshot.
+                if (Build.VERSION.SDK_INT >= 33 && (clicked || labels.size() <= 1)) clearCache();
+                handler.postDelayed(this, 250);
+                return;
+            }
             Rect bounds = new Rect();
-            stop.getBoundsInScreen(bounds);
-            if (!bounds.isEmpty()) result.putString("stopPoint", bounds.centerX() + "," + bounds.centerY());
+            if (window != null) {
+                StringBuilder tree = new StringBuilder("Window " + window.getWindowId());
+                describe(window, tree, 0);
+                Log.i("MMControls", tree.toString());
+            }
+            AccessibilityNodeInfo stop = labels.get("Stop playback");
+            if (labels.containsKey(document) && stop != null && stop.isClickable() && stop.isEnabled()) stop.getBoundsInScreen(bounds);
+            Log.i("MMControls", request + " Focus requested=" + focusRequested + ", focused=" + focusObserved
+                + ", click accepted=" + clicked + ", labels=" + labels.keySet()
+                + (bounds.isEmpty() ? "" : ", stopPoint=" + bounds.centerX() + "," + bounds.centerY()));
         }
-        result.putString("stream", "The restored player did not close " + document
-            + ". Accessibility focus requested: " + focusRequested + ", observed: " + focusObserved
-            + ". Stop accepted: " + requested + ". Visible labels: " + labels.keySet());
-        finish(Activity.RESULT_CANCELED, result);
     }
 }

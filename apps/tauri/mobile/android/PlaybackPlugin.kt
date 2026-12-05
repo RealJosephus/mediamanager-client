@@ -10,6 +10,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
 import android.webkit.WebView
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
@@ -76,6 +78,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             if (host.isDestroyed || video != null) return@post
             parent.setBackgroundColor(Color.BLACK)
             val surface = PlaybackSurface(host, Build.HARDWARE in setOf("ranchu", "goldfish", "cuttlefish"))
+            surface.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
             parent.addView(surface, parent.indexOfChild(webView), ViewGroup.LayoutParams(-1, -1))
             video = surface
             val registry = (host as AppCompatActivity).savedStateRegistry
@@ -87,6 +91,18 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 surface.setPaused(restored.getBoolean("paused"))
                 documentRevision++
                 readLayout(uri)
+                val accessibility = host.getSystemService(AccessibilityManager::class.java)
+                if (accessibility?.isTouchExplorationEnabled == true) {
+                    webView.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
+                        override fun onComplete(requestId: Long) {
+                            if (!webView.isAttachedToWindow || host.isDestroyed || !accessibility.isEnabled) return
+                            webView.requestFocus()
+                            // The replacement renderer initializes its virtual nodes on the first provider request.
+                            webView.accessibilityNodeProvider
+                            parent.notifySubtreeAccessibilityStateChanged(webView, webView, AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE)
+                        }
+                    })
+                }
             }
             registry.registerSavedStateProvider(savedDocumentKey) {
                 Bundle().apply {
