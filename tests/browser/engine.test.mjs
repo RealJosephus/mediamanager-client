@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium, firefox, webkit } from 'playwright';
+import { PNG } from 'pngjs';
 import { serveHlsFixture } from './hls-fixture.mjs';
 import { verifyHdrBoxes, withHdrBoxes } from './mp4-metadata.mjs';
 
@@ -255,3 +256,38 @@ test('MediaSource remuxing preserves the mastering display and content light box
   assert.deepEqual(errors, []);
   t.diagnostic(JSON.stringify({ fixtureSha256: createHash('sha256').update(input).digest('hex') }));
 });
+
+for (const curve of ['pq', 'hlg']) {
+  test(`WebGL renders a 10-bit ${curve.toUpperCase()} ICtCp gray patch and RGB primaries`, { timeout: 60000 }, async t => {
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.addInitScript(() => { window.CHEAP_DISABLE_THREAD = true; window.CHEAP_HEAP_INITIAL = 512; });
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    const bytes = await readFile(join(process.env.COLOR_FIXTURE_DIR, curve + '.mkv'));
+    await page.evaluate(async base64 => {
+      const container = document.querySelector('#player');
+      container.style.width = container.style.height = '192px';
+      window.player = new AVPlayer({ container, wasmBaseUrl: location.origin, enableWebCodecs: false, enableWebGPU: false,
+        enableWorker: false, checkUseMSE: () => false });
+      await player.load(new File([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], 'bars.mkv'));
+      await player.play({ video: true, audio: false, subtitle: false });
+    }, bytes.toString('base64'));
+    await page.waitForFunction(() => Number(player.getStats().videoFrameRenderCount) > 0);
+    const { data, width, height } = PNG.sync.read(await page.locator('#player').screenshot());
+    const samples = [1, 3, 5, 7].map(x => {
+      const offset = (Math.floor(height / 2) * width + Math.floor(width * x / 8)) * 4;
+      return [...data.subarray(offset, offset + 3)];
+    });
+    await page.evaluate(() => player.destroy());
+    t.diagnostic(JSON.stringify({ curve, samples, fixtureSha256: createHash('sha256').update(bytes).digest('hex') }));
+    const [gray, ...primaries] = samples;
+    assert.ok(Math.max(...gray) - Math.min(...gray) < 10 && Math.min(...gray) > 35, JSON.stringify(samples));
+    for (const [channel, rgb] of primaries.entries()) {
+      assert.ok(rgb[channel] > Math.max(...rgb.filter((_, i) => i !== channel)) + 70, JSON.stringify(samples));
+    }
+    assert.deepEqual(errors, []);
+  });
+}

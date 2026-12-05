@@ -48,6 +48,15 @@ jobs:
         run: |
           pnpm exec playwright install --with-deps chromium firefox webkit
           sudo apt-get install -y ffmpeg xvfb libgl1-mesa-dri
+          python tests/browser/ictcp-fixture.py .test-input
+          for curve in pq hlg; do
+            transfer=smpte2084
+            if [ "$curve" = hlg ]; then transfer=arib-std-b67; fi
+            ffmpeg -loglevel error -f rawvideo -pixel_format yuv420p10le -video_size 64x64 -framerate 8 \
+              -i ".test-input/$curve.yuv" -c:v libx265 -preset ultrafast -color_range tv -colorspace ictcp \
+              -color_primaries bt2020 -color_trc "$transfer" -x265-params 'lossless=1:pools=1:frame-threads=1:log-level=error' \
+              -fflags +bitexact -flags:v +bitexact ".test-input/$curve.mkv"
+          done
           ffmpeg -loglevel error -f lavfi -i testsrc2=size=128x72:rate=12 \
             -t 2 -c:v libvpx -threads 1 -g 12 -auto-alt-ref 0 -an \
             -flags:v +bitexact -fflags +bitexact -map_metadata -1 .test-input/sample.webm
@@ -66,5 +75,6 @@ jobs:
           VP8_FIXTURE: .test-input/sample.webm
           HLS_FIXTURE_DIR: .test-input/hls
           MP4_FIXTURE: .test-input/remux.mp4
+          COLOR_FIXTURE_DIR: .test-input
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: xvfb-run -a node --test tests/browser/engine.test.mjs
