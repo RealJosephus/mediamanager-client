@@ -56,7 +56,7 @@ export async function withStyledCaptions(session: FilePlayback, container: HTMLE
         } } };
         try {
           overlay = await createAssOverlay({ ...target, subtitles, readDialogues: feed?.read, loadFontAttachments: session.loadSubtitleFonts, signal: request.signal });
-          await overlay.delay(milliseconds);
+          if (milliseconds) await overlay.delay(milliseconds);
           if (!request.signal.aborted) { selected = id; feed?.delegate(true); }
         } catch (error) {
           if (!request.signal.aborted) throw error;

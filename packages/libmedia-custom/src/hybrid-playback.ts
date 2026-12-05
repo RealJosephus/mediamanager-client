@@ -134,6 +134,7 @@ interface HybridPlayer<T> extends CompanionPlayer<T> {
   play(options?: { audio: boolean; video: boolean; subtitle: boolean; audioStreamId?: number; preferMSE?: boolean }): Promise<unknown>;
   pause(): Promise<unknown>;
   seek(milliseconds: bigint): Promise<unknown>;
+  getDuration(): bigint;
   isMSE(): boolean;
   getAudioOutputTimestamp(): AudioOutputTimestamp | null;
 }
@@ -191,6 +192,12 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
     await both(preparedVideo ? Promise.resolve() : native.load(video, { formatOptions: { deferFontAttachments: true } }),
       openCompanionAudio(audio, software).then(session => { audioSession = session; }));
     const session = audioSession!;
+    const containerDuration = Number(native.getDuration()) / 1000;
+    const duration = () => {
+      const elementDuration = videoHost.querySelector('video')?.duration;
+      return elementDuration !== undefined && Number.isFinite(elementDuration) && elementDuration > 0
+        ? elementDuration : containerDuration;
+    };
     const readAudio = () => {
       if (seeking) return null;
       const stamp = software.getAudioOutputTimestamp();
@@ -218,6 +225,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
     const playback = {
       tracks: session.tracks,
       getVideoStreams: () => native.getStreams(),
+      duration,
       getSyncErrorMs: () => sync?.getSyncErrorMs(),
       play(id: number) {
         return enqueue(async () => {
@@ -280,7 +288,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
       play: () => selectedId === undefined ? undefined : playback.play(selectedId),
       pause: playback.pause, seek: playback.seek,
       position: () => videoHost.querySelector('video')?.currentTime ?? 0,
-      duration: () => videoHost.querySelector('video')?.duration ?? NaN,
+      duration,
     }, metadata);
     return playback;
   } catch (error) {

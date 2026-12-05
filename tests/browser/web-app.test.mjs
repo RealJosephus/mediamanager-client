@@ -64,6 +64,12 @@ test('renders sidecar and embedded styled captions on native, hybrid and softwar
     } while (Date.now() < deadline);
     t.diagnostic(JSON.stringify(await page.evaluate(() => ({
       video: document.querySelector('video')?.currentTime,
+      seek: document.querySelector('input[aria-label="Seek"]')?.value,
+      engines: (globalThis.AVPlayer?.Instances ?? []).map(player => {
+        const cues = player.readAssDialogues(-1, 0);
+        return { time: String(player.currentTime), status: player.getStatus(), stream: player.getSelectedSubtitleStreamId(),
+          generation: cues?.generation, count: cues?.count, dialogues: cues?.dialogues };
+      }),
       canvases: [...document.querySelectorAll('canvas')].map(c => [c.className, c.getBoundingClientRect().toJSON()]),
       alert: document.querySelector('[role=alert]')?.textContent,
     }))));
@@ -139,10 +145,16 @@ test('renders sidecar and embedded styled captions on native, hybrid and softwar
     assert.equal(await page.locator('.ASS-dialogue').count(), 0);
     assert.equal(await page.evaluate(() => AVPlayer.Instances.length), software ? 1 : 2);
     const seek = page.getByRole('slider', { name: 'Seek' }), bounds = await seek.boundingBox();
+    assert.ok(Math.abs(Number(await seek.getAttribute('max')) - 20) < 0.1);
     await seek.click({ position: { x: bounds.width * 0.6, y: bounds.height / 2 } });
     await pixels(false);
+    await seek.press('End');
     await seek.press('Home'); await pixels(true);
     await group.getByRole('button', { name: 'Off', exact: true }).click(); await pixels(false);
+    await seek.click({ position: { x: bounds.width * 0.1, y: bounds.height / 2 } });
+    await page.waitForFunction(() => Number(AVPlayer.Instances[0].currentTime) > 1000 && Number(AVPlayer.Instances[0].currentTime) < 3000);
+    await pixels(false);
+    assert.equal(await page.locator('.ASS-dialogue').count(), 0);
     await titles.click(); await pixels(true);
     await page.getByRole('button', { name: 'Stop playback' }).click();
     await page.waitForFunction(() => !AVPlayer.Instances.length && !document.querySelector('canvas.JASSUB'));

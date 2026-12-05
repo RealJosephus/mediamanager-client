@@ -144,7 +144,19 @@ export async function playFile(surface: HTMLDivElement, stage: HTMLElement, file
   const styled = captions.filter(c => /\.(?:ass|ssa)$/i.test(c.input.name));
   const plain = captions.filter(c => !styled.includes(c));
   const session = await openFile(surface, stage, file, probe, signal, onError, companion, plain);
-  return withStyledCaptions(session, surface, styled, signal, onError);
+  const playback = await withStyledCaptions(session, surface, styled, signal, onError);
+  let latest = 0, pending = Promise.resolve(), closing = false;
+  return { ...playback, seek(time) {
+    const request = ++latest;
+    const finished = pending.then(() => {
+      if (request === latest && !closing && !signal.aborted) return playback.seek(time);
+    });
+    pending = finished.catch(() => {});
+    return finished;
+  }, async destroy() {
+    closing = true;
+    await playback.destroy();
+  } };
 }
 
 async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File, probe: Probe, signal: AbortSignal,
@@ -192,7 +204,7 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
       }, captions: choices ?? videoCaptions(video, signal), audio: { tracks: hybrid.tracks, selected: () => selected,
         async select(id) { await hybrid.selectAudio(id); selected = id; }, delay: hybrid.setAudioDelay },
         play: () => hybrid.play(selected), pause: hybrid.pause, seek: hybrid.seek, setImmersive: hybrid.setImmersive,
-        state: () => ({ time: video.currentTime, duration: video.duration, paused: video.paused, ended: video.ended }) };
+        state: () => ({ time: video.currentTime, duration: hybrid.duration(), paused: video.paused, ended: video.ended }) };
     } catch (error) { await destroy(); throw error; }
   }
   if (companion) {

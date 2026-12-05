@@ -61,20 +61,19 @@ export async function createAssOverlay(options: AssOverlayOptions) {
   try { renderer = new JASSUB(video ? { ...params, video } : { ...params, canvas: canvas! }); }
   catch (error) { canvas?.remove(); throw error; }
   let animation = 0, lastTime = NaN, lastWidth = 0, lastHeight = 0;
-  let generation = -1, count = 0, writing = Promise.resolve();
+  let generation = -1, count = 0, drawing = Promise.resolve();
   async function render(force = false) {
+    if (signal.aborted || closed) return;
     const frame = video ? { time: video.currentTime, width: video.videoWidth, height: video.videoHeight } : surface!.frame();
-    if (!frame.width || !frame.height || signal.aborted || closed) return;
+    if (!frame.width || !frame.height) return;
     const update = options.readDialogues?.(generation, count);
     if (update) {
+      if (update.header !== undefined) await renderer.renderer.setTrack(update.header + '\n' + update.dialogues);
+      else await renderer.renderer.processData(update.dialogues);
       generation = update.generation; count = update.count;
-      writing = writing.then(() => update.header !== undefined
-        ? renderer.renderer.setTrack(update.header + '\n' + update.dialogues)
-        : renderer.renderer.processData(update.dialogues));
       force = true;
     }
     if (video && !force) return;
-    await writing;
     if (signal.aborted || closed) return;
     if (canvas && surface) {
       const scale = Math.min(surface.container.clientWidth / frame.width, surface.container.clientHeight / frame.height);
@@ -89,8 +88,13 @@ export async function createAssOverlay(options: AssOverlayOptions) {
       await renderer.manualRender({ mediaTime: frame.time, width: frame.width, height: frame.height, expectedDisplayTime: performance.now() }, force);
     }
   }
+  function draw(force = false) {
+    const result = drawing.then(() => render(force));
+    drawing = result.catch(() => {});
+    return result;
+  }
   function tick() {
-    void render().catch(() => {}).finally(() => {
+    void draw().catch(() => {}).finally(() => {
       if (!closed && !signal.aborted) animation = requestAnimationFrame(tick);
     });
   }
@@ -99,7 +103,8 @@ export async function createAssOverlay(options: AssOverlayOptions) {
     signal.removeEventListener('abort', onAbort);
     cancelAnimationFrame(animation);
     for (const face of registered) registry.delete(face);
-    return closed ??= renderer.destroy();
+    // Let in-flight worker messages settle before JASSUB releases its port.
+    return closed ??= drawing.then(() => renderer.destroy());
   }
   function onAbort() { void destroy().catch(() => {}); }
   try {
@@ -107,13 +112,13 @@ export async function createAssOverlay(options: AssOverlayOptions) {
     signal.addEventListener('abort', onAbort, { once: true });
     await renderer.ready;
     signal.throwIfAborted();
-    await render(true);
+    await draw(true);
     signal.throwIfAborted();
     if (surface || options.readDialogues) animation = requestAnimationFrame(tick);
     return { destroy, rejectedFonts, async delay(milliseconds: number) {
       if (!Number.isFinite(milliseconds)) throw new RangeError('Subtitle delay must be finite');
       renderer.timeOffset = -milliseconds / 1000;
-      await render(true);
+      await draw(true);
     } };
   } catch (error) {
     await destroy().catch(() => {});
