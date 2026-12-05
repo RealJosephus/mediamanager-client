@@ -42,3 +42,18 @@ void i18n.use(ICU).init({
 export function message<K extends MessageKey>(key: K, ...args: Arguments<K>): string {
   return i18n.t(key, key, args[0] ?? {});
 }
+
+let languageNames: { locale: string; formatter: Intl.DisplayNames } | undefined;
+
+export function mediaLanguageName(value: unknown): string | undefined {
+  const tag = typeof value === 'string' ? value.trim() : '';
+  if (!tag || tag.toLowerCase() === 'und') return;
+  if (typeof Intl.DisplayNames !== 'function') return tag;
+  const locale = i18n.resolvedLanguage ?? i18n.language;
+  try {
+    if (!languageNames || languageNames.locale !== locale) {
+      languageNames = { locale, formatter: new Intl.DisplayNames(locale, { type: 'language', fallback: 'none' }) };
+    }
+    return languageNames.formatter.of(tag) ?? tag;
+  } catch { return tag; }
+}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { english, messageFields } from '../../packages/i18n/src/en.ts';
-import { i18n, localeTag, message, textDirection } from '../../packages/i18n/src/index.ts';
+import { i18n, localeTag, mediaLanguageName, message, textDirection } from '../../packages/i18n/src/index.ts';
 
 test('determines direction from the language and script of a BCP 47 tag', () => {
   assert.equal(localeTag('es-ar'), 'es-AR');
@@ -36,4 +36,27 @@ test('declares the interpolation fields used by the English resources', () => {
     }
   }
   assert.deepEqual(fields, messageFields);
+});
+
+test('names media languages in the resolved UI language and preserves unfamiliar metadata', async () => {
+  const original = i18n.language;
+  try {
+    await i18n.changeLanguage('en-US');
+    assert.equal(mediaLanguageName('eng'), 'English');
+    assert.equal(mediaLanguageName('ger'), 'German');
+    assert.equal(mediaLanguageName('deu'), 'German');
+    assert.equal(mediaLanguageName('zh-Hant'), 'Traditional Chinese');
+    assert.equal(mediaLanguageName('qaa'), 'qaa');
+    assert.equal(mediaLanguageName('custom_tag'), 'custom_tag');
+    assert.equal(mediaLanguageName(' UND '), undefined);
+    assert.equal(mediaLanguageName(undefined), undefined);
+    i18n.addResourceBundle('de', 'common', { play: 'Play' });
+    await i18n.changeLanguage('de');
+    assert.equal(mediaLanguageName('jpn'), 'Japanisch');
+    await i18n.changeLanguage('es-AR');
+    assert.equal(mediaLanguageName('jpn'), 'Japanese');
+  } finally {
+    i18n.removeResourceBundle('de', 'common');
+    await i18n.changeLanguage(original);
+  }
 });

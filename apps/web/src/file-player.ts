@@ -1,4 +1,4 @@
-import { message as t } from '@mediamanager/i18n';
+import { mediaLanguageName, message as t } from '@mediamanager/i18n';
 import { attachVideoTextTracks, openWebPlayback } from '@mediamanager/libmedia-custom/native-playback';
 import type { LocalCaption } from '@mediamanager/libmedia-custom/local-library';
 import { subRipToWebVtt } from '@mediamanager/libmedia-custom/subrip';
@@ -55,7 +55,9 @@ export function loadPlaybackDecoder() {
 
 interface AudioTrack { id: number; title?: string; language?: string }
 export function audioTrackLabel(track: AudioTrack) {
-  return [track.title || t('player:numberedTrack', { number: track.id + 1 }), track.language].filter(Boolean).join(' · ');
+  const title = track.title?.trim() || t('player:numberedTrack', { number: track.id + 1 });
+  const language = mediaLanguageName(track.language);
+  return language && title.toLowerCase() !== language.toLowerCase() ? title + ' · ' + language : title;
 }
 
 export interface FilePlayback {
@@ -115,7 +117,9 @@ function videoCaptions(video: HTMLVideoElement, signal: AbortSignal): FilePlayba
   for (const element of video.querySelectorAll('track')) {
     element.addEventListener('load', () => { if (seconds) apply(element.track); }, { signal });
   }
-  return { tracks: list.map((track, id) => ({ id, label: track.label || track.language || t('player:numberedTrack', { number: id + 1 }) })),
+  return { tracks: list.map((track, id) => ({ id, get label() {
+    return track.label || mediaLanguageName(track.language) || t('player:numberedTrack', { number: id + 1 });
+  } })),
     selected: () => list.findIndex(track => track.mode === 'showing'),
     async select(id) { list.forEach((track, index) => {
       track.mode = index === id ? 'showing' : 'disabled';
@@ -134,7 +138,9 @@ function engineCaptions(player: EnginePlayer): FilePlayback['captions'] {
   if (!subtitles.length) return;
   let enabled = true;
   return {
-    tracks: subtitles.map(s => ({ id: s.id, styled: s.styledSubtitle, label: String(s.metadata.title ?? s.metadata.language ?? (t('player:numberedTrack', { number: s.id + 1 }))) })),
+    tracks: subtitles.map(s => ({ id: s.id, styled: s.styledSubtitle, get label() {
+      return String(s.metadata.title || mediaLanguageName(s.metadata.language) || t('player:numberedTrack', { number: s.id + 1 }));
+    } })),
     ass: { read: (generation, count) => player.readAssDialogues(generation, count), delegate: enabled => player.delegateAss(enabled) },
     selected: () => enabled ? player.getSelectedSubtitleStreamId() : -1,
     async delay(milliseconds) {
