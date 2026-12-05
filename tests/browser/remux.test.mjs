@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright';
 import { createEngineServer } from './engine-server.mjs';
-import { withHdrBoxes, verifyHdrBoxes } from './mp4-metadata.mjs';
+import { boxes, fragmentSampleDurations, withHdrBoxes, verifyHdrBoxes } from './mp4-metadata.mjs';
 
 const server = createEngineServer(process.env.LIBMEDIA_DIST);
 let browser;
@@ -16,13 +16,81 @@ before(async () => {
 });
 after(async () => { await browser?.close(); await new Promise(resolve => server.close(resolve)); });
 
-function packetHashes(buffer) {
+function videoPackets(buffer) {
   const probe = spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_packets', '-show_data_hash', 'sha256',
-    '-show_entries', 'packet=data_hash', '-of', 'json', 'pipe:0'], { input: buffer });
+    '-show_entries', 'packet=data_hash,dts_time,pts_time', '-of', 'json', 'pipe:0'], { input: buffer });
   assert.ifError(probe.error);
   assert.equal(probe.status, 0, probe.stderr.toString());
-  return JSON.parse(probe.stdout).packets.map(packet => packet.data_hash);
+  return JSON.parse(probe.stdout).packets;
 }
+
+function packetHashes(buffer) {
+  return videoPackets(buffer).map(packet => packet.data_hash);
+}
+
+test('presents 60 fps VOD through grouped SourceBuffer appends with every timed picture intact', { timeout: 45000 }, async t => {
+  const encoded = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=60',
+    '-frames:v', '241', '-c:v', 'libvpx-vp9', '-cpu-used', '8', '-threads', '1', '-g', '60', '-an',
+    '-movflags', '+empty_moov+default_base_moof+frag_keyframe+skip_trailer', '-f', 'mp4', 'pipe:1']);
+  assert.ifError(encoded.error);
+  assert.equal(encoded.status, 0, encoded.stderr.toString());
+  const input = withHdrBoxes(encoded.stdout);
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => { window.CHEAP_DISABLE_THREAD = true; window.CHEAP_HEAP_INITIAL = 256; });
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const result = await page.evaluate(async base64 => {
+    const appends = [];
+    const append = SourceBuffer.prototype.appendBuffer;
+    SourceBuffer.prototype.appendBuffer = function(data) {
+      const bytes = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
+      appends.push(Array.from(bytes));
+      return append.call(this, data);
+    };
+    const container = document.querySelector('#player');
+    const player = new AVPlayer({ container, wasmBaseUrl: location.origin, enableWorker: false, checkUseMSE: () => true });
+    let timer;
+    try {
+      await player.load(new File([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], 'video.mp4'));
+      const ended = new Promise((resolve, reject) => {
+        player.on(AVPlayer.Events.ENDED, resolve);
+        player.on(AVPlayer.Events.ERROR, () => reject(Error('MSE playback failed')));
+        timer = setTimeout(() => reject(Error('Video did not drain its last fragment')), 18000);
+      });
+      await Promise.all([ended, player.play({ audio: false, video: true, subtitle: false })]);
+      const video = container.querySelector('video');
+      return { appends, width: video.videoWidth, ended: video.ended, time: video.currentTime };
+    } finally {
+      clearTimeout(timer);
+      await player.destroy();
+      SourceBuffer.prototype.appendBuffer = append;
+    }
+  }, input.toString('base64'));
+  const chunks = result.appends.map(bytes => Buffer.from(bytes));
+  const fragments = chunks.map(chunk => boxes(chunk, 0, chunk.length).filter(box => box.type === 'moof').length);
+  const grouped = fragments.filter(count => count >= 2 && count <= 4).length;
+  assert.ok(grouped >= 15 && chunks.length < 150, JSON.stringify(fragments));
+  assert.ok(result.ended && result.width === 128 && result.time >= 4);
+  verifyHdrBoxes(chunks);
+  const output = Buffer.concat(chunks);
+  const expected = videoPackets(input), actual = videoPackets(output);
+  const expectedDurations = fragmentSampleDurations(input), durations = fragmentSampleDurations(output);
+  assert.equal(expected.length, 241);
+  assert.equal(durations.length, 241);
+  assert.equal(expectedDurations.length, 241);
+  assert.deepEqual(actual.map(p => p.data_hash), expected.map(p => p.data_hash));
+  for (const [i, packet] of actual.entries()) {
+    assert.ok(Math.abs(durations[i] - expectedDurations[i]) <= 0.001, `Packet ${i} duration: ${durations[i]} vs ${expectedDurations[i]}`);
+    for (const field of ['dts_time', 'pts_time']) {
+      assert.ok(Math.abs(Number(packet[field]) - Number(expected[i][field])) <= 0.001, `Packet ${i} ${field}`);
+    }
+  }
+  assert.deepEqual(errors, []);
+  t.diagnostic(JSON.stringify({ pictures: actual.length, appends: chunks.length, grouped, time: result.time,
+    inputSha256: createHash('sha256').update(input).digest('hex') }));
+});
 
 function dolbyContent(buffer) {
   const probe = spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_streams', '-show_packets',

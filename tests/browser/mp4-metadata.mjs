@@ -5,7 +5,7 @@ const payloads = {
   clli: Buffer.from('03e80190', 'hex'),
 };
 
-function boxes(data, start, end) {
+export function boxes(data, start, end) {
   const found = [];
   for (let offset = start; offset < end;) {
     assert.ok(offset + 8 <= end, 'Incomplete box header');
@@ -15,6 +15,38 @@ function boxes(data, start, end) {
     offset += size;
   }
   return found;
+}
+
+// These fixtures have one video track. A reader must resolve a trun duration
+// against tfhd and trex even when ffprobe omits duration_time for VP9.
+export function fragmentSampleDurations(file) {
+  const top = boxes(file, 0, file.length);
+  const children = parent => boxes(file, parent.offset + 8, parent.offset + parent.size);
+  const child = (parent, name) => children(parent).find(box => box.type === name);
+  const movie = top.find(box => box.type === 'moov');
+  const media = child(child(child(movie, 'trak'), 'mdia'), 'mdhd');
+  const timescale = file.readUInt32BE(media.offset + (file[media.offset + 8] === 1 ? 28 : 20));
+  const trackDefault = file.readUInt32BE(child(child(movie, 'mvex'), 'trex').offset + 20);
+  assert.ok(timescale > 0);
+  const durations = [];
+  for (const fragment of top.filter(box => box.type === 'moof')) {
+    const track = child(fragment, 'traf'), header = child(track, 'tfhd');
+    const flags = file.readUIntBE(header.offset + 9, 3);
+    const durationAt = header.offset + 16 + (flags & 1 ? 8 : 0) + (flags & 2 ? 4 : 0);
+    const fallback = flags & 8 ? file.readUInt32BE(durationAt) : trackDefault;
+    for (const run of children(track).filter(box => box.type === 'trun')) {
+      const fields = file.readUIntBE(run.offset + 9, 3), count = file.readUInt32BE(run.offset + 12);
+      let at = run.offset + 16 + (fields & 1 ? 4 : 0) + (fields & 4 ? 4 : 0);
+      const stride = [0x100, 0x200, 0x400, 0x800].filter(flag => fields & flag).length * 4;
+      assert.equal(at + count * stride, run.offset + run.size);
+      for (let i = 0; i < count; i++, at += stride) {
+        const duration = fields & 0x100 ? file.readUInt32BE(at) : fallback;
+        assert.ok(duration > 0, `Missing duration for sample ${durations.length}`);
+        durations.push(duration / timescale);
+      }
+    }
+  }
+  return durations;
 }
 
 function sampleEntryPath(data, entry) {

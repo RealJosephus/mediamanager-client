@@ -1,3 +1,5 @@
+import { av1ContentCodec, hevcContentCodec, vp9ContentCodec } from './mp4-video-codec.ts';
+
 interface Box { type: string; data: number; end: number }
 interface Tracks { codecs: string[]; video: boolean; audio: boolean }
 const ascii = new TextDecoder('ascii');
@@ -23,6 +25,10 @@ async function mp4Tracks(file: Blob): Promise<Tracks | undefined> {
   }
   async function find(parent: Box, type: string) {
     for await (const child of boxes(parent.data, parent.end)) if (child.type === type) return child;
+  }
+  async function prefix(parent: Box, tag: string, length: number) {
+    const box = await find(parent, tag);
+    if (box && box.end - box.data >= length) return bytes(box.data, box.data + length);
   }
   const moov = await find({ type: '', data: 0, end: file.size }, 'moov');
   if (!moov) return;
@@ -61,7 +67,22 @@ async function mp4Tracks(file: Blob): Promise<Tracks | undefined> {
         const aac = aacObjectType(await bytes(esds.data + 4, esds.end));
         if (!aac) return;
         codec = 'mp4a.40.' + aac;
-      } else if (!['hvc1', 'hev1', 'vp09', 'av01', 'Opus', 'ac-3', 'ec-3'].includes(codec)) return;
+      } else if (codec === 'hvc1' || codec === 'hev1' || codec === 'vp09' || codec === 'av01') {
+        const children = { ...entry, data: entry.data + 78 };
+        let specified: string | undefined;
+        if (codec === 'av01') {
+          const record = await prefix(children, 'av1C', 4), color = await prefix(children, 'colr', 11);
+          if (record) specified = av1ContentCodec(record, color && ascii.decode(color.subarray(0, 4)) === 'nclx' ? color : undefined);
+        } else if (codec === 'vp09') {
+          const record = await prefix(children, 'vpcC', 12);
+          if (record) specified = vp9ContentCodec(record);
+        } else {
+          const record = await prefix(children, 'hvcC', 23);
+          if (record) specified = hevcContentCodec(codec, record);
+        }
+        if (!specified) return;
+        codec = specified;
+      } else if (!['Opus', 'ac-3', 'ec-3'].includes(codec)) return;
       tracks.codecs.push(codec);
     }
     if (!entries || entries !== new DataView((await bytes(stsd.data + 4, stsd.data + 8)).buffer).getUint32(0)) return;

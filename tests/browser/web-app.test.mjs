@@ -8,6 +8,63 @@ import test from 'node:test';
 import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
+import { inspectLocalMedia } from '../../packages/libmedia-custom/src/local-media.ts';
+
+test('probes real Main 10, VP9 and AV1 files and plays 10-bit HDR MP4 through the browser route', { timeout: 90000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'mediamanager-hdr-probe-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const fixtures = [
+    { entry: 'hvc1', encoder: ['-c:v', 'libx265', '-x265-params', 'pools=1:frame-threads=1:log-level=error'],
+      type: /hvc1\.2\.[0-9A-F]+\.L\d+/ },
+    { entry: 'vp09', encoder: ['-c:v', 'libvpx-vp9', '-cpu-used', '8', '-level', '1.0'],
+      type: /vp09\.02\.10\.10\.0[01]\.09\.16\.09\.00/ },
+    { entry: 'av01', encoder: ['-c:v', 'libaom-av1', '-cpu-used', '8'],
+      type: /av01\.0\.\d\dM\.10\.0\.11\d\.09\.16\.09\.0/ },
+  ];
+  for (const { entry, encoder, type } of fixtures) {
+    const directory = join(root, entry);
+    await mkdir(directory);
+    const file = join(directory, 'Movie.mp4');
+    const source = 'testsrc2=size=128x72:rate=8,format=yuv420p10le,' +
+      'setparams=range=limited:color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc';
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', source,
+      '-t', '2', ...encoder, '-threads', '1', '-pix_fmt', 'yuv420p10le', '-color_range', 'tv',
+      '-color_primaries', 'bt2020', '-color_trc', 'smpte2084', '-colorspace', 'bt2020nc',
+      '-tag:v', entry, '-movflags', '+faststart+write_colr', '-an', '-map_metadata', '-1', file]);
+    const bytes = await readFile(file);
+    const probe = await inspectLocalMedia(new Blob([bytes]));
+    assert.match(probe.contentType, type);
+    t.diagnostic(JSON.stringify({ entry, contentType: probe.contentType, sha256: createHash('sha256').update(bytes).digest('hex') }));
+    if (entry === 'hvc1') continue; // HEVC rendering uses the separate hardware runner.
+    await page.goto(`http://127.0.0.1:${server.address().port}`);
+    await page.getByLabel('Media folder').setInputFiles(directory);
+    await page.getByRole('button', { name: 'Start playback' }).click();
+    await page.waitForFunction(() => {
+      const video = document.querySelector('video');
+      return video?.videoWidth === 128 && video.currentTime > 0;
+    });
+    const color = await page.evaluate(() => {
+      const frame = new VideoFrame(document.querySelector('video'));
+      try { return frame.colorSpace.toJSON(); } finally { frame.close(); }
+    });
+    assert.deepEqual([color.primaries, color.transfer, color.matrix, color.fullRange], ['bt2020', 'pq', 'bt2020-ncl', false]);
+    await page.getByText('Playback statistics', { exact: true }).click();
+    await page.getByText('Tier 1 · Browser media element', { exact: true }).waitFor();
+    await page.getByText(probe.contentType, { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Stop playback' }).click();
+    assert.equal(await page.locator('video').count(), 0);
+    t.diagnostic(JSON.stringify({ entry, chromium: browser.version(), color }));
+  }
+  assert.deepEqual(errors, []);
+});
 
 test('renders sidecar and embedded styled captions on native, hybrid and software video', { timeout: 150000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'mediamanager-ass-'));

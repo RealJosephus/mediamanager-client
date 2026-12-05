@@ -46,6 +46,38 @@ test('probes the Dolby Vision profile and level signalled in the actual sample e
   }
 });
 
+test('preserves MP4 sample entry, profile space, compatibility bits and constraints for HEVC', async () => {
+  const c = Buffer.alloc(23);
+  c.set([1, 0x62, 0xa0, 0, 0, 1, 0xb0, 0, 8, 0, 0, 0, 153]);
+  function media(entry: string, value: Buffer) {
+    return new Blob([ftyp, box('moov', track('vide', box(entry, Buffer.alloc(78), box('hvcC', value))))]);
+  }
+  for (const entry of ['hvc1', 'hev1']) {
+    assert.equal((await inspectLocalMedia(media(entry, c)))?.contentType, `video/mp4; codecs="${entry}.A2.80000005.H153.B0.00.08"`);
+  }
+  assert.equal(await inspectLocalMedia(media('hvc1', c.subarray(0, 13))), undefined);
+  c[0] = 0;
+  assert.equal(await inspectLocalMedia(media('hvc1', c)), undefined);
+});
+
+test('uses AV1 and VP9 profile, bit depth, chroma and HDR metadata for direct playback', async () => {
+  function media(entry: string, config: Buffer, ...extra: Buffer[]) {
+    return new Blob([ftyp, box('moov', track('vide', box(entry, Buffer.alloc(78), config, ...extra)))]);
+  }
+  const hdr = box('colr', Buffer.from('nclx'), Buffer.from([0, 9, 0, 16, 0, 9, 0x80]));
+  const av1 = box('av1C', Buffer.from([0x81, 13, 0x4e, 0]));
+  assert.equal((await inspectLocalMedia(media('av01', av1, hdr)))?.contentType, 'video/mp4; codecs="av01.0.13M.10.0.112.09.16.09.1"');
+  assert.equal((await inspectLocalMedia(media('av01', av1)))?.contentType, 'video/mp4; codecs="av01.0.13M.10"');
+  const pro = box('av1C', Buffer.from([0x81, 0x4e, 0xe0, 0]));
+  assert.equal((await inspectLocalMedia(media('av01', pro, hdr)))?.contentType, 'video/mp4; codecs="av01.2.14H.12.0.000.09.16.09.1"');
+  assert.equal(await inspectLocalMedia(media('av01', box('av1C', Buffer.from([0x81, 13, 0x20, 0])))), undefined);
+  const config = Buffer.from([1, 0, 0, 0, 2, 51, 0xa3, 9, 18, 9, 0, 0]);
+  assert.equal((await inspectLocalMedia(media('vp09', box('vpcC', config))))?.contentType, 'video/mp4; codecs="vp09.02.51.10.01.09.18.09.01"');
+  config[4] = 0;
+  assert.equal(await inspectLocalMedia(media('vp09', box('vpcC', config))), undefined);
+  assert.equal(await inspectLocalMedia(media('vp09', box('vpcC', config.subarray(0, 11)))), undefined);
+});
+
 test('reads video and audio WebM tracks and delegates unsupported or incomplete containers', async () => {
   function element(id: number[], data: Buffer) { return Buffer.concat([Buffer.from([...id, 0x80 + data.length]), data]); }
   const header = (name: string) => element([0x1a,0x45,0xdf,0xa3], element([0x42,0x82], Buffer.from(name)));
