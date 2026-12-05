@@ -22,6 +22,9 @@ struct mm_sampled_buffer {
     uint32_t sampler_descriptors;
 };
 
+// Fill absent image metadata from MediaFormat's color-standard and color-range.
+int32_t mm_decoder_dataspace(int32_t image_space, int32_t standard, int32_t range);
+
 // The compute layout uses an immutable image sampler at 0 and a storage buffer at 1.
 VkResult mm_create_buffer_device(VkInstance instance, VkPhysicalDevice gpu, int family, VkDevice *device, VkBool32 *conversion);
 VkResult mm_import_sampled_buffer(VkInstance instance, VkPhysicalDevice gpu, VkDevice device, bool ycbcr_enabled,

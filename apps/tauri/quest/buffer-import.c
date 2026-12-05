@@ -16,7 +16,7 @@ void mm_release_sampled_buffer(VkDevice device, struct mm_sampled_buffer *sample
     *sampled = (struct mm_sampled_buffer){0};
 }
 
-static void apply_decoder_dataspace(int32_t space, VkSamplerYcbcrConversionCreateInfo *conversion)
+int32_t mm_decoder_dataspace(int32_t space, int32_t standard, int32_t range)
 {
     // ImageReader may return these original Android HAL values even on current devices.
     switch (space) {
@@ -25,6 +25,24 @@ static void apply_decoder_dataspace(int32_t space, VkSamplerYcbcrConversionCreat
     case 0x103: space = ADATASPACE_BT601_525; break;
     case 0x104: space = ADATASPACE_BT709; break;
     }
+    if (!(space & ADATASPACE_STANDARD_MASK)) {
+        switch (standard) {
+        case 1: space |= ADATASPACE_STANDARD_BT709; break;
+        case 2: space |= ADATASPACE_STANDARD_BT601_625; break;
+        case 4: space |= ADATASPACE_STANDARD_BT601_525; break;
+        case 6: space |= ADATASPACE_STANDARD_BT2020; break;
+        }
+    }
+    if (!(space & ADATASPACE_RANGE_MASK)) {
+        if (range == 1) space |= ADATASPACE_RANGE_FULL;
+        if (range == 2) space |= ADATASPACE_RANGE_LIMITED;
+    }
+    return space;
+}
+
+static void apply_decoder_dataspace(int32_t space, VkSamplerYcbcrConversionCreateInfo *conversion)
+{
+    space = mm_decoder_dataspace(space, 0, 0);
     switch (space & ADATASPACE_STANDARD_MASK) {
     case ADATASPACE_STANDARD_BT709: conversion->ycbcrModel = VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709; break;
     case ADATASPACE_STANDARD_BT601_625:

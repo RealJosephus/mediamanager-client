@@ -148,10 +148,13 @@ def test_android_decoder():
                         "-c:v", "libx264", "-threads", "1", "-profile:v", "baseline", "-qp", "12", "-g", "1", "-bf", "0",
                         "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
                         "-map_metadata", "-1", str(movie)], input=source.tobytes(), check=True)
-        decoded = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(movie), "-vf",
-                                          "scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=rgb24",
-                                          "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"])
-        decoded = np.frombuffer(decoded, dtype=np.uint8).reshape(4, 288, 512, 3).transpose(0, 3, 1, 2) / 255
+        def decode_rgb(matrix, color_range):
+            raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(movie), "-vf",
+                                           f"scale=in_color_matrix={matrix}:in_range={color_range}:out_range=pc,format=rgb24",
+                                           "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"])
+            return np.frombuffer(raw, dtype=np.uint8).reshape(4, 288, 512, 3).transpose(0, 3, 1, 2) / 255
+
+        decoded = decode_rgb("bt709", "tv")
         assert np.array_equal(decoded[0], decoded[3])
         subprocess.run(["adb", "push", movie, remote + "/"], check=True)
         subprocess.run(["adb", "shell", f"LD_LIBRARY_PATH={remote}", f"{remote}/zipdepth-buffers", "0",
@@ -164,12 +167,19 @@ def test_android_decoder():
         depths = np.fromfile(Path(work) / "movie-depth.f32", dtype="<f4").reshape(4, 288, 512)
         assert np.isfinite(sampled).all() and sampled.min() >= 0 and sampled.max() <= 1
         assert np.array_equal(sampled[0], sampled[3]), "The decoded RGB changed after a scene cut"
-        for rgb, expected in zip(sampled, decoded, strict=True):
+        rgb_passed = True
+        for index, (rgb, expected) in enumerate(zip(sampled, decoded, strict=True)):
             errors = np.abs(rgb - expected)
-            print(json.dumps({"decoderRgbMeanError": float(errors.mean()), "decoderRgbP95": float(np.quantile(errors, 0.95))}))
-            assert errors.mean() < 0.014 and np.quantile(errors, 0.95) < 0.045
+            mean, p95 = float(errors.mean()), float(np.quantile(errors, 0.95))
+            print(json.dumps({"frame": index, "decoderRgbMeanError": mean, "decoderRgbP95": p95}), flush=True)
+            rgb_passed = rgb_passed and mean < 0.014 and p95 < 0.045
+        if not rgb_passed:
+            for matrix, color_range in (("bt601", "pc"), ("bt601", "tv"), ("bt709", "pc")):
+                errors = abs(sampled - decode_rgb(matrix, color_range))
+                print(json.dumps({"matrix": matrix, "range": color_range, "meanErrorByChannel": errors.mean(axis=(0, 2, 3)).tolist()}), flush=True)
         expected = [desktop.run([dst.name], {src.name: rgb[None]})[0][0, 0] for rgb in sampled[:3]]
         compare("Android decoder to Vulkan depth", ((value, None) for value in depths), 0.01, 0.03, expected)
+        assert rgb_passed, "The Vulkan RGB tensor differs from the tagged BT.709 limited-range video"
 
 
 if args.android_buffers:

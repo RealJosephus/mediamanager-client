@@ -4,6 +4,7 @@
 #include <command.h>
 #include <gpu.h>
 #include <android/hardware_buffer.h>
+#include <media/NdkMediaFormat.h>
 extern "C" {
 #include "rgb-input.h"
 }
@@ -19,7 +20,8 @@ public:
     AndroidInput& operator=(const AndroidInput&) = delete;
 
     // The producer fence must already be signaled. Records the conversion before the graph on the same queue.
-    VkResult record(AHardwareBuffer* buffer, int32_t dataspace, ncnn::VkAllocator& allocator, ncnn::VkCompute& inference);
+    VkResult record(AHardwareBuffer* buffer, int32_t dataspace, AMediaFormat* decodedFormat, AMediaFormat* trackFormat,
+                    ncnn::VkAllocator& allocator, ncnn::VkCompute& inference);
     const ncnn::VkMat& tensor() const { return rgb; }
 
 private:

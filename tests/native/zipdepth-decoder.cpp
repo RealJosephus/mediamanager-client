@@ -1,6 +1,7 @@
 #include "zipdepth-decoder.h"
 #include "android-input.h"
 #include "depth-history.h"
+#include <android/data_space.h>
 #include <media/NdkImageReader.h>
 #include <media/NdkMediaCodec.h>
 #include <media/NdkMediaExtractor.h>
@@ -31,7 +32,8 @@ void write_floats(std::ostream& out, const ncnn::Mat& result, int channels) {
     check(out.good(), "Writing the observation failed");
 }
 
-void observe(AImageReader* reader, int64_t pts, const ncnn::VulkanDevice& gpu, const zipdepth::VulkanModel& model,
+void observe(AImageReader* reader, int64_t pts, AMediaFormat* output, AMediaFormat* track,
+             const ncnn::VulkanDevice& gpu, const zipdepth::VulkanModel& model,
              zipdepth::DepthHistory& history, std::ostream& depths, std::ostream& tensors) {
     AImage* raw = nullptr;
     const auto deadline = Clock::now() + std::chrono::seconds(10);
@@ -56,7 +58,7 @@ void observe(AImageReader* reader, int64_t pts, const ncnn::VulkanDevice& gpu, c
     int32_t dataspace = 0;
     check(get_dataspace && get_dataspace(image.get(), &dataspace) == AMEDIA_OK, "Cannot read the decoded image dataspace");
     const auto& options = model.options();
-    VkResult converted = frame.record(buffer, dataspace, *options.blob_vkallocator, inference);
+    VkResult converted = frame.record(buffer, dataspace, output, track, *options.blob_vkallocator, inference);
     if (converted != VK_SUCCESS) throw std::runtime_error("Recording the decoder input failed: " + std::to_string(converted));
     ncnn::VkMat depth;
     check(model.record(frame.tensor(), inference, depth), "The graph did not produce a Vulkan depth buffer");
@@ -73,12 +75,18 @@ void observe(AImageReader* reader, int64_t pts, const ncnn::VulkanDevice& gpu, c
     check(download.submit_and_wait() == 0, "Could not read the test observations");
     write_floats(tensors, observed_rgb, 3);
     write_floats(depths, observed_depth, 1);
-    std::cout << "Decoded opaque image at " << pts << " us into a Vulkan depth map" << std::endl;
+    std::cout << "Decoded opaque image at " << pts << " us with dataspace " << dataspace << " into a Vulkan depth map" << std::endl;
 }
 }
 
 void run_decoded_frames(const ncnn::VulkanDevice& gpu, const zipdepth::VulkanModel& model,
                         const char* movie, const char* depth_path, const char* tensor_path) {
+    check(mm_decoder_dataspace(0x104, 6, 1) == ADATASPACE_BT709, "The image's legacy BT.709 tag must take precedence");
+    check(mm_decoder_dataspace(ADATASPACE_STANDARD_BT709, 4, 2) == (ADATASPACE_STANDARD_BT709 | ADATASPACE_RANGE_LIMITED),
+          "A missing range must retain the image's color standard");
+    check(mm_decoder_dataspace(ADATASPACE_RANGE_FULL, 6, 2) == (ADATASPACE_STANDARD_BT2020 | ADATASPACE_RANGE_FULL),
+          "A missing color standard must retain the image's range");
+    check(mm_decoder_dataspace(0, 0, 0) == 0, "Unspecified color aspects must preserve the driver's defaults");
     std::unique_ptr<FILE, decltype(&fclose)> file(fopen(movie, "rb"), fclose);
     struct stat details{};
     check(file && fstat(fileno(file.get()), &details) == 0, "Cannot open the encoded movie");
@@ -103,6 +111,7 @@ void run_decoded_frames(const ncnn::VulkanDevice& gpu, const zipdepth::VulkanMod
 
     zipdepth::DepthHistory history;
     bool end_input = false, end_output = false;
+    std::unique_ptr<AMediaFormat, decltype(&AMediaFormat_delete)> outputFormat(nullptr, AMediaFormat_delete);
     int count = 0;
     int64_t last_pts = -1;
     auto deadline = Clock::now() + std::chrono::seconds(20);
@@ -122,6 +131,11 @@ void run_decoded_frames(const ncnn::VulkanDevice& gpu, const zipdepth::VulkanMod
         }
         AMediaCodecBufferInfo info{};
         index = AMediaCodec_dequeueOutputBuffer(codec.get(), &info, 2000);
+        if (index == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
+            outputFormat.reset(AMediaCodec_getOutputFormat(codec.get()));
+            if (outputFormat) std::cout << "Decoder output: " << AMediaFormat_toString(outputFormat.get()) << std::endl;
+            continue;
+        }
         if (index < 0) continue;
         end_output = (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) != 0;
         if (info.size > 0 && !(info.flags & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG)) {
@@ -129,7 +143,7 @@ void run_decoded_frames(const ncnn::VulkanDevice& gpu, const zipdepth::VulkanMod
             last_pts = info.presentationTimeUs;
             check(AMediaCodec_releaseOutputBufferAtTime(codec.get(), index, last_pts * 1000) == AMEDIA_OK, "Cannot render decoder output");
             if (count >= 2) history.reset(); // The fixture changes shot on its third and fourth frames.
-            observe(reader.get(), last_pts, gpu, model, history, depths, tensors);
+            observe(reader.get(), last_pts, outputFormat.get(), format.get(), gpu, model, history, depths, tensors);
             count++;
             deadline = Clock::now() + std::chrono::seconds(20);
         } else check(AMediaCodec_releaseOutputBuffer(codec.get(), index, false) == AMEDIA_OK, "Cannot release decoder output");

@@ -11,7 +11,14 @@ AndroidInput::~AndroidInput() {
     mm_release_sampled_buffer(device, &source);
 }
 
-VkResult AndroidInput::record(AHardwareBuffer* buffer, int32_t dataspace, ncnn::VkAllocator& allocator, ncnn::VkCompute& inference) {
+static int32_t colorAspect(AMediaFormat* output, AMediaFormat* track, const char* key) {
+    int32_t value = 0;
+    if (output && AMediaFormat_getInt32(output, key, &value) && value != 0) return value;
+    return track && AMediaFormat_getInt32(track, key, &value) ? value : 0;
+}
+
+VkResult AndroidInput::record(AHardwareBuffer* buffer, int32_t dataspace, AMediaFormat* decodedFormat, AMediaFormat* trackFormat,
+                              ncnn::VkAllocator& allocator, ncnn::VkCompute& inference) {
     if (!rgb.empty() || !buffer) return VK_ERROR_INITIALIZATION_FAILED;
     if (!gpu.info.support_VK_ANDROID_external_memory_android_hardware_buffer() || !gpu.info.support_VK_EXT_queue_family_foreign())
         return VK_ERROR_EXTENSION_NOT_PRESENT;
@@ -27,8 +34,10 @@ VkResult AndroidInput::record(AHardwareBuffer* buffer, int32_t dataspace, ncnn::
     const VkDevice device = gpu.vkdevice();
     const uint32_t family = gpu.info.compute_queue_family_index();
     mm_buffer_import report{};
+    const int32_t standard = colorAspect(decodedFormat, trackFormat, "color-standard");
+    const int32_t range = colorAspect(decodedFormat, trackFormat, "color-range");
     VkResult result = mm_import_sampled_buffer(ncnn::get_gpu_instance(), gpu.info.physicalDevice(), device, gpu.info.support_ycbcr_conversion(),
-                                                buffer, desc.width, desc.height, dataspace, &source, &report);
+                                                buffer, desc.width, desc.height, mm_decoder_dataspace(dataspace, standard, range), &source, &report);
     if (result != VK_SUCCESS) return result;
     VkDescriptorBufferInfo target{rgb.buffer(), rgb.buffer_offset(), 3 * width * height * sizeof(float)};
     result = mm_create_rgb_input(device, &source, target, width, height, &conversion);
