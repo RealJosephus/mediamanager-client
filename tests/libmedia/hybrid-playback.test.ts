@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { synchronizeHybridVideo, type PresentationSample } from '../../packages/libmedia-custom/src/hybrid-playback.ts';
+
+test('uses display and DAC timestamps, handles signed delays and releases the video callback', () => {
+  let next: VideoFrameRequestCallback | undefined;
+  const video = {
+    playbackRate: 1, paused: false, seeking: false, currentTime: 2,
+    buffered: { length: 1, start: () => 0, end: () => 10 },
+    requestVideoFrameCallback(callback: VideoFrameRequestCallback) { next = callback; return 9; },
+    cancelVideoFrameCallback(id: number) { assert.equal(id, 9); next = undefined; },
+  };
+  let output: { mediaTime: number; performanceTime: number } | null = { mediaTime: 2, performanceTime: 1000 };
+  const samples: PresentationSample[] = [];
+  const sync = synchronizeHybridVideo(video, () => output, sample => samples.push(sample));
+  const present = (now: number, mediaTime: number) => next!(now, { expectedDisplayTime: now + 10, mediaTime } as VideoFrameCallbackMetadata);
+  present(1000, 2.01);
+  assert.ok(Math.abs(samples[0]!.driftMs) < 0.001);
+  assert.equal(video.playbackRate, 1);
+  sync.setAudioDelay(300);
+  present(1000, 2.01);
+  assert.ok(Math.abs(video.currentTime - 2.3) < 0.001);
+  assert.ok(video.playbackRate > 1);
+  sync.setAudioDelay(-300);
+  output = { mediaTime: 3, performanceTime: 2000 };
+  present(2000, 3.01);
+  assert.ok(Math.abs(video.currentTime - 2.7) < 0.001);
+  assert.ok(video.playbackRate < 1);
+  output = null;
+  present(2050, 2.75);
+  assert.equal(video.playbackRate, 1);
+  output = { mediaTime: 3, performanceTime: 1000 };
+  present(2100, 2.8);
+  assert.equal(samples.length, 3);
+  assert.throws(() => sync.setAudioDelay(Infinity), RangeError);
+  sync.destroy();
+  sync.destroy();
+  assert.equal(next, undefined);
+});
+
+test('never seeks the media element into an evicted range during drift correction', () => {
+  let next: VideoFrameRequestCallback | undefined;
+  const video = {
+    playbackRate: 1, paused: false, seeking: false, currentTime: 6,
+    buffered: { length: 1, start: () => 5, end: () => 8 },
+    requestVideoFrameCallback(callback: VideoFrameRequestCallback) { next = callback; return 1; },
+    cancelVideoFrameCallback() { next = undefined; },
+  };
+  const sync = synchronizeHybridVideo(video, () => ({ performanceTime: 1000, mediaTime: 2 }));
+  next!(1000, { expectedDisplayTime: 1000, mediaTime: 6 } as VideoFrameCallbackMetadata);
+  assert.equal(video.currentTime, 6);
+  sync.destroy();
+});
+
+test('recovers a 150 ms discontinuity within 650 ms when the corrected position is outside the buffer', () => {
+  let next: VideoFrameRequestCallback | undefined, audioTime = 0, timestamp = 0;
+  const video = {
+    playbackRate: 1, paused: false, seeking: false, currentTime: 0.15,
+    buffered: { length: 0, start: () => 0, end: () => 0 },
+    requestVideoFrameCallback(callback: VideoFrameRequestCallback) { next = callback; return 2; },
+    cancelVideoFrameCallback() { next = undefined; },
+  };
+  const sync = synchronizeHybridVideo(video, () => ({ performanceTime: timestamp, mediaTime: audioTime }));
+  for (let frame = 0; frame < 39; frame++) {
+    next!(timestamp, { expectedDisplayTime: timestamp, mediaTime: video.currentTime } as VideoFrameCallbackMetadata);
+    audioTime += 1 / 60;
+    timestamp += 1000 / 60;
+    video.currentTime += video.playbackRate / 60;
+  }
+  assert.ok(Math.abs(video.currentTime - audioTime) < 0.015);
+  sync.destroy();
+});

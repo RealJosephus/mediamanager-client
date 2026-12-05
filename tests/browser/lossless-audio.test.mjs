@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { stripTypeScriptTypes } from 'node:module';
 import { join } from 'node:path';
 import { before, after, test } from 'node:test';
 import { chromium } from 'playwright';
@@ -80,3 +81,74 @@ for (const [codec, family, extension] of [
       peakHz: result.peaks[Math.floor(result.peaks.length / 2)], fixtureSha256: createHash('sha256').update(file).digest('hex') }));
   });
 }
+
+test('opens one companion file, starts on the second audio track and switches its audible output', { timeout: 35000 }, async t => {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const errors = [], decoderLoads = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('response', response => {
+    if (new URL(response.url()).pathname === '/decode/alac-simd.wasm') decoderLoads.push(response.status());
+  });
+  const source = await readFile(new URL('../../packages/libmedia-custom/src/companion-audio.ts', import.meta.url), 'utf8');
+  await page.route('**/companion-audio.js', route => route.fulfill({ contentType: 'text/javascript', body: stripTypeScriptTypes(source) }));
+  await page.addInitScript(() => { window.CHEAP_DISABLE_THREAD = true; window.CHEAP_HEAP_INITIAL = 512; });
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const file = await readFile(join(process.env.AUDIO_FIXTURE_DIR, 'companion.mka'));
+  const result = await page.evaluate(async base64 => {
+    const { companionAudioFiles, openCompanionAudio } = await import('/companion-audio.js');
+    const input = new File([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], 'companion.mka');
+    const associated = { directoryKey: 'film', pathKey: 'film/companion.mka', input };
+    const files = companionAudioFiles('film', [associated, { ...associated, input: '/alternate-delivery' }]);
+    if (files.length !== 1) throw new Error('Duplicate companion file');
+    const player = new AVPlayer({ container: document.querySelector('#player'), wasmBaseUrl: location.origin,
+      checkUseMSE: () => false, enableWebCodecs: false, enableAudioWorklet: true, enableWorker: false });
+    const session = await openCompanionAudio(files[0], player);
+    let analyser;
+    try {
+      const { tracks } = session;
+      await session.select(tracks[1].id);
+      const output = player.getAudioOutputNode();
+      analyser = output.context.createAnalyser();
+      analyser.fftSize = 4096;
+      analyser.smoothingTimeConstant = 0;
+      output.connect(analyser);
+      const spectrum = new Float32Array(analyser.frequencyBinCount);
+      async function hear(target, allowTransition) {
+        const start = performance.now(), peaks = [];
+        let consecutive = 0;
+        while (performance.now() - start < 3000) {
+          await new Promise(resolve => setTimeout(resolve, 20));
+          analyser.getFloatFrequencyData(spectrum);
+          let peak = 1;
+          for (let bin = 2; bin < spectrum.length; bin++) if (spectrum[bin] > spectrum[peak]) peak = bin;
+          if (spectrum[peak] <= -45) continue;
+          const hz = peak * output.context.sampleRate / analyser.fftSize;
+          peaks.push(hz);
+          if (Math.abs(hz - target) <= 15) consecutive++;
+          else if (allowTransition) consecutive = 0;
+          else throw new Error(`First audible track had a peak at ${hz} Hz, expected ${target}`);
+          if (consecutive === 5) return { hz, elapsedMs: performance.now() - start };
+        }
+        throw new Error(`Did not hear ${target} Hz. Measured ${JSON.stringify(peaks)}`);
+      }
+      const first = await hear(960, false);
+      const startedChange = performance.now();
+      await session.select(tracks[0].id);
+      const next = await hear(480, true);
+      return { tracks, selected: player.getSelectedAudioStreamId(), first, next, switchMs: performance.now() - startedChange };
+    } finally {
+      analyser?.disconnect();
+      await session.destroy();
+      if (AVPlayer.Instances.includes(player)) throw new Error('Companion player remained registered');
+    }
+  }, file.toString('base64'));
+  assert.deepEqual(result.tracks.map(({ title, language, channels, sampleRate }) => [title, language, channels, sampleRate]), [
+    ['Main', 'eng', 2, 48000], ['Commentary', 'jpn', 2, 48000],
+  ]);
+  assert.notEqual(result.tracks[0].id, result.tracks[1].id);
+  assert.equal(result.selected, result.tracks[0].id);
+  assert.deepEqual(decoderLoads, [200]);
+  assert.deepEqual(errors, []);
+  t.diagnostic(JSON.stringify({ ...result, fixtureSha256: createHash('sha256').update(file).digest('hex') }));
+});

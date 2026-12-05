@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { stripTypeScriptTypes } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { chromium } from 'playwright';
+import { createEngineServer } from './engine-server.mjs';
+
+test('keeps native video aligned to independently decoded audio across pause, seek and signed delays', { timeout: 105000 }, async t => {
+  const physical = process.env.HYBRID_HARDWARE === '1', codec = process.env.HYBRID_AUDIO_CODEC ?? 'flac';
+  const dir = await mkdtemp(join(tmpdir(), 'mediamanager-hybrid-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const videoPath = join(dir, 'video.mp4'), audioPath = join(dir, 'audio.mka');
+  const ffmpeg = args => execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', ...args], { timeout: 60000 });
+  const filter = physical ? 'format=yuv420p10le,setparams=range=limited:color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc' : 'format=yuv420p';
+  const videoOptions = physical ? ['-c:v', 'libx265', '-tag:v', 'hvc1', '-color_primaries', 'bt2020', '-color_trc', 'smpte2084',
+    '-colorspace', 'bt2020nc', '-x265-params', 'log-level=error:pools=2:frame-threads=1:keyint=60:bframes=0:hdr10=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:master-display=G(8500,39850)B(6550,2300)R(35400,14600)WP(15635,16450)L(10000000,50):max-cll=1000,400']
+    : ['-c:v', 'libx264', '-g', '60', '-bf', '0', '-threads', '1'];
+  ffmpeg(['-f', 'lavfi', '-i', `smptehdbars=size=${physical ? '3840x2160' : '160x90'}:rate=60`, '-t', '12',
+    '-an', '-vf', filter, ...videoOptions, '-preset', 'ultrafast', '-flags:v', '+bitexact', '-fflags', '+bitexact', '-movflags', '+faststart+write_colr', videoPath]);
+  ffmpeg(['-f', 'lavfi', '-i', "aevalsrc=exprs='0.1*sin(2*PI*if(lt(mod(t,2),1),480,960)*t)':s=48000:d=12",
+    '-ac', '2', '-c:a', codec, '-strict', '-2', '-flags:a', '+bitexact', '-fflags', '+bitexact', audioPath]);
+  const [video, audio] = await Promise.all([readFile(videoPath), readFile(audioPath)]);
+  const server = createEngineServer(process.env.LIBMEDIA_DIST, process.env.WASM_DIST ?? process.env.LIBMEDIA_DIST);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const browser = await chromium.launch({ channel: physical ? 'msedge' : undefined,
+    args: ['--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage(), errors = [], properties = new Map(), decoders = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') t.diagnostic(message.text()); });
+  page.on('response', response => {
+    if (new URL(response.url()).pathname.startsWith('/decode/')) decoders.push([new URL(response.url()).pathname, response.status()]);
+  });
+  const cdp = await page.context().newCDPSession(page);
+  cdp.on('Media.playerPropertiesChanged', event => { for (const { name, value } of event.properties) properties.set(name, value); });
+  await cdp.send('Media.enable');
+  t.after(() => t.diagnostic(JSON.stringify({ codec, engine: browser.version(), decoder: properties.get('kVideoDecoderName'),
+    platform: properties.get('kIsPlatformVideoDecoder'), decoders, errors,
+    videoSha256: createHash('sha256').update(video).digest('hex'), audioSha256: createHash('sha256').update(audio).digest('hex') })));
+  for (const name of ['companion-audio', 'hybrid-playback']) {
+    const source = await readFile(new URL(`../../packages/libmedia-custom/src/${name}.ts`, import.meta.url), 'utf8');
+    await page.route(`**/modules/${name}.ts`, route => route.fulfill({ contentType: 'text/javascript', body: stripTypeScriptTypes(source) }));
+  }
+  await page.addInitScript(() => { window.CHEAP_DISABLE_THREAD = true; window.CHEAP_HEAP_INITIAL = 512; });
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const result = await page.evaluate(async ({ video, audio }) => {
+    const { openHybridPlayback } = await import('/modules/hybrid-playback.ts');
+    const file = (encoded, name) => new File([Uint8Array.from(atob(encoded), c => c.charCodeAt(0))], name);
+    const players = [], samples = [], audible = [], container = document.querySelector('#player');
+    let analyser, spectrum, phase = 'start';
+    const session = await openHybridPlayback({ container, video: file(video, 'video.mp4'),
+      audio: { directoryKey: 'fixture', pathKey: 'fixture/audio.mka', input: file(audio, 'audio.mka') },
+      createPlayer(options) {
+        const player = new AVPlayer({ ...options, wasmBaseUrl: location.origin, enableWorker: false });
+        players.push(player);
+        return player;
+      },
+      observe(sample) {
+        samples.push({ phase, ...sample });
+        const fraction = sample.audioTime - Math.floor(sample.audioTime);
+        if (!analyser || fraction < 0.25 || fraction > 0.75) return;
+        analyser.getFloatFrequencyData(spectrum);
+        let peak = 1;
+        for (let k = 2; k < spectrum.length; k++) if (spectrum[k] > spectrum[peak]) peak = k;
+        if (spectrum[peak] > -45) audible.push({ measured: peak * analyser.context.sampleRate / analyser.fftSize,
+          expected: Math.floor(sample.audioTime) % 2 === 0 ? 480 : 960 });
+      } });
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const started = performance.now();
+    async function measure(name, milliseconds) {
+      phase = name;
+      const deadline = performance.now() + 4500;
+      while (performance.now() < deadline) {
+        const list = samples.filter(s => s.phase === name);
+        if (list.length >= 5 && list.at(-1).displayTime - list[0].displayTime > milliseconds) return;
+        await sleep(40);
+      }
+      throw new Error(`Insufficient ${name} frames. ${JSON.stringify({ samples: samples.slice(-6), clock: players[1].getAudioOutputTimestamp(),
+        elapsed: performance.now() - started, audio: String(players[1].currentTime), video: container.querySelector('video')?.currentTime })}`);
+    }
+    try {
+      const id = session.tracks[0].id;
+      await session.play(id);
+      const output = players[1].getAudioOutputNode();
+      analyser = output.context.createAnalyser();
+      analyser.fftSize = 4096;
+      analyser.smoothingTimeConstant = 0;
+      spectrum = new Float32Array(analyser.frequencyBinCount);
+      output.connect(analyser);
+      await measure('initial', 1450);
+      phase = 'transport';
+      await session.pause();
+      const pausedClock = players[1].getAudioOutputTimestamp();
+      await session.seek(5);
+      await session.play(id);
+      session.setAudioDelay(250);
+      await measure('delayed', 1500);
+      session.setAudioDelay(-250);
+      await measure('advanced', 1500);
+      const surface = container.querySelector('video');
+      const quality = surface.getVideoPlaybackQuality();
+      const frame = new VideoFrame(surface);
+      let color;
+      try { color = frame.colorSpace.toJSON(); } finally { frame.close(); }
+      return { samples, audible, pausedClock, native: players[0].isMSE(), software: !players[1].isMSE(),
+        width: surface.videoWidth, height: surface.videoHeight, total: quality.totalVideoFrames, dropped: quality.droppedVideoFrames, color };
+    } finally {
+      analyser?.disconnect();
+      await session.destroy();
+      if (container.children.length || players.some(player => AVPlayer.Instances.includes(player))) throw new Error('Hybrid players remained mounted');
+    }
+  }, { video: video.toString('base64'), audio: audio.toString('base64') });
+  const { samples, audible, ...details } = result;
+  const phases = {};
+  for (const phase of ['initial', 'delayed', 'advanced']) {
+    const seen = samples.filter(sample => sample.phase === phase);
+    const settled = seen.filter(sample => sample.displayTime - seen[0].displayTime >= 650);
+    const drift = settled.map(sample => Math.abs(sample.driftMs)).sort((a, b) => a - b);
+    phases[phase] = { frames: drift.length, p50: drift[Math.floor(drift.length * 0.5)],
+      p95: drift[Math.floor(drift.length * 0.95)], max: drift.at(-1), firstDrift: seen[0].driftMs, lastDrift: seen.at(-1).driftMs };
+  }
+  const correct = audible.filter(({ measured, expected }) => Math.abs(measured - expected) < 15).length;
+  t.diagnostic(JSON.stringify({ ...details, phases, audible: audible.length, correct }));
+  assert.ok(result.native && result.software);
+  assert.equal(result.pausedClock, null);
+  assert.ok(correct >= 10 && correct >= audible.length * 0.9, JSON.stringify({ correct, samples: audible.length }));
+  for (const stats of Object.values(phases)) assert.ok(stats.frames >= 5 && stats.p50 < 15, JSON.stringify(phases));
+  if (physical) {
+    assert.deepEqual([result.width, result.height, result.color.primaries, result.color.transfer], [3840, 2160, 'bt2020', 'pq']);
+    assert.equal(properties.get('kIsPlatformVideoDecoder'), 'true');
+  }
+  assert.ok(decoders.some(([path, status]) => path.includes(`/${codec}-`) && status === 200));
+  assert.deepEqual(errors, []);
+});

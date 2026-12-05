@@ -1,0 +1,78 @@
+/** Source adapters supply canonical physical keys separately from the input used for playback. */
+export interface AssociatedAudioFile<T> {
+  directoryKey: string;
+  pathKey: string;
+  fingerprint?: string;
+  input: T;
+}
+
+export function companionAudioFiles<T>(directoryKey: string, associated: readonly AssociatedAudioFile<T>[]) {
+  const files = associated.filter(file => directoryKey && file.directoryKey === directoryKey && file.pathKey);
+  const fingerprintByPath = new Map<string, string>();
+  for (const file of files) {
+    if (file.fingerprint && !fingerprintByPath.has(file.pathKey)) fingerprintByPath.set(file.pathKey, file.fingerprint);
+  }
+  const paths = new Set<string>(), fingerprints = new Set<string>();
+  return files.filter(file => {
+    const fingerprint = fingerprintByPath.get(file.pathKey);
+    const duplicate = paths.has(file.pathKey) || (fingerprint !== undefined && fingerprints.has(fingerprint));
+    paths.add(file.pathKey);
+    if (fingerprint) fingerprints.add(fingerprint);
+    return !duplicate;
+  });
+}
+
+interface EngineStream {
+  id: number;
+  mediaType: string;
+  metadata: Record<string, unknown>;
+  codecparProxy: { codecId: number; sampleRate: number; chLayout: { nbChannels: number } };
+}
+
+export interface CompanionPlayer<T> {
+  load(input: T): Promise<unknown>;
+  getStreams(): readonly EngineStream[];
+  getSelectedAudioStreamId(): number;
+  play(options: { audio: true; video: false; subtitle: false; audioStreamId: number }): Promise<unknown>;
+  selectAudio(id: number): Promise<unknown>;
+  destroy(): Promise<unknown>;
+}
+
+/** Owns one audio-only player for the lifetime of an associated file, including track changes. */
+export async function openCompanionAudio<T>(file: AssociatedAudioFile<T>, player: CompanionPlayer<T>) {
+  try {
+    await player.load(file.input);
+    const tracks = player.getStreams().filter(stream => stream.mediaType === 'Audio').map(stream => ({
+      id: stream.id,
+      title: typeof stream.metadata.title === 'string' ? stream.metadata.title : undefined,
+      language: typeof stream.metadata.language === 'string' ? stream.metadata.language : undefined,
+      codecId: stream.codecparProxy.codecId,
+      sampleRate: stream.codecparProxy.sampleRate,
+      channels: stream.codecparProxy.chLayout.nbChannels,
+    }));
+    if (!tracks.length) throw new RangeError('The companion file contains no audio tracks');
+    let pending = Promise.resolve();
+    let teardown: Promise<void> | undefined;
+    return {
+      tracks,
+      select(id: number) {
+        if (!tracks.some(track => track.id === id)) return Promise.reject(new RangeError('Unknown companion audio track'));
+        const change = pending.then(async () => {
+          if (teardown) throw new Error('The companion audio player is closed');
+          const current = player.getSelectedAudioStreamId();
+          if (current === -1) await player.play({ audio: true, video: false, subtitle: false, audioStreamId: id });
+          else if (current !== id) await player.selectAudio(id);
+          if (player.getSelectedAudioStreamId() !== id) throw new Error('The player did not select the requested audio track');
+        });
+        pending = change.catch(() => {});
+        return change;
+      },
+      destroy() {
+        return teardown ??= pending.then(async () => { await player.destroy(); });
+      },
+    };
+  } catch (error) {
+    await player.destroy();
+    throw error;
+  }
+}

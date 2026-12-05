@@ -6,8 +6,11 @@ on:
     paths:
       - '.github/workflows/wasm.yml'
       - 'packages/libmedia-custom/engine.json'
+      - 'packages/libmedia-custom/src/companion-audio.ts'
+      - 'packages/libmedia-custom/src/hybrid-playback.ts'
       - 'tools/*decoder*.ts'
       - 'tests/browser/lossless-audio.test.mjs'
+      - 'tests/browser/hybrid-playback.test.mjs'
       - 'tests/browser/engine-server.mjs'
       - 'pnpm-lock.yaml'
   workflow_dispatch:
@@ -95,7 +98,18 @@ jobs:
               -ac 2 -c:a "$codec" -strict -2 -flags:a +bitexact -fflags +bitexact ".test-input/audio/$codec.$extension"
           done
           ffmpeg -loglevel error -i .test-input/audio/alac.m4a -map 0:a:0 -c:a copy -fflags +bitexact .test-input/audio/alac.mka
+          ffmpeg -loglevel error -f lavfi -i 'sine=frequency=480:sample_rate=48000:duration=8' \
+            -f lavfi -i 'sine=frequency=960:sample_rate=48000:duration=8' \
+            -map 0:a:0 -map 1:a:0 -ac:a 2 -c:a alac -metadata:s:a:0 language=eng -metadata:s:a:0 title=Main \
+            -metadata:s:a:1 language=jpn -metadata:s:a:1 title=Commentary -flags:a +bitexact -fflags +bitexact .test-input/audio/companion.mka
           node --test tests/browser/lossless-audio.test.mjs
+      - name: Measure native video against the TrueHD output clock
+        if: matrix.variant == 'simd'
+        env:
+          LIBMEDIA_DIST: .test-input/libmedia/dist
+          WASM_DIST: .test-input/output
+          HYBRID_AUDIO_CODEC: truehd
+        run: node --test tests/browser/hybrid-playback.test.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wasm-build-manifest-${{ matrix.variant }}

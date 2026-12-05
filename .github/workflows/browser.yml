@@ -86,3 +86,7 @@ jobs:
           COLOR_FIXTURE_DIR: .test-input
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: xvfb-run -a node --test tests/browser/engine.test.mjs tests/browser/remux.test.mjs
+      - name: Measure native video against the FLAC output clock
+        env:
+          LIBMEDIA_DIST: .test-input/libmedia/dist
+        run: node --test tests/browser/hybrid-playback.test.mjs
