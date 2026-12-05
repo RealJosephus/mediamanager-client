@@ -77,29 +77,40 @@ class FirstFrameTimeout extends Error {}
 
 function waitForFirstFrame(video: HTMLVideoElement, signal: AbortSignal) {
   const document = video.ownerDocument;
-  if (typeof video.requestVideoFrameCallback !== 'function' || document.hidden) return;
+  const frameCallback = typeof video.requestVideoFrameCallback === 'function';
+  if (document.hidden || (!frameCallback && typeof video.getVideoPlaybackQuality !== 'function')) return;
   return new Promise<void>((resolve, reject) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let callback: number | undefined = video.requestVideoFrameCallback(presented);
+    let callback: number | undefined;
+    let finished = false;
+    function hasDisplayedFrames() {
+      const quality = video.getVideoPlaybackQuality?.();
+      return quality && quality.totalVideoFrames > quality.droppedVideoFrames;
+    }
     function presented() {
+      if (finished) return;
+      finished = true;
       clearTimeout(timer);
       if (callback !== undefined) video.cancelVideoFrameCallback(callback);
-      callback = undefined;
       resolve();
     }
     function watch() {
-      if (timer !== undefined || callback === undefined) return;
+      if (finished) return;
+      if (!frameCallback && hasDisplayedFrames()) { presented(); return; }
+      if (timer !== undefined) return;
       // Start on local metadata or playable network data. Waiting for the first bytes is not a decoder stall.
       const local = video.src.startsWith('blob:') && video.readyState >= video.HAVE_METADATA;
       if (!local && video.readyState < video.HAVE_FUTURE_DATA) return;
       timer = setTimeout(() => {
-        const quality = video.getVideoPlaybackQuality?.();
-        if (document.hidden || (quality && quality.totalVideoFrames > quality.droppedVideoFrames)) presented();
+        if (document.hidden || hasDisplayedFrames()) presented();
         else if (local || video.readyState >= video.HAVE_FUTURE_DATA) reject(new FirstFrameTimeout());
         else timer = undefined;
       }, 1500);
     }
-    for (const event of ['loadedmetadata', 'canplay', 'playing']) video.addEventListener(event, watch, { signal });
+    const events = ['loadedmetadata', 'canplay', 'playing'];
+    if (frameCallback) callback = video.requestVideoFrameCallback(presented);
+    else events.push('loadeddata', 'timeupdate');
+    for (const event of events) video.addEventListener(event, watch, { signal });
     document.addEventListener('visibilitychange', () => { if (document.hidden) presented(); }, { signal });
     signal.addEventListener('abort', presented, { once: true });
     watch();

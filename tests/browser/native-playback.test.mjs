@@ -75,7 +75,7 @@ for (const engine of engines) {
         native: { url: '/movie', contentType: type, hasAudio: true,
           metadata: { title: 'Direct playback' },
           textTracks: [{ url: '/captions.vtt', language: 'en', label: 'English', default: true }], ...overrides },
-        openEngine: async () => ++window.calls });
+        openEngine: async failure => { window.directFailure = failure; return ++window.calls; } });
       document.querySelector('button').onclick = () => { window.opening = window.open(); };
     }, type);
     await page.click('button');
@@ -130,6 +130,24 @@ for (const engine of engines) {
       } finally { session.destroy(); }
     }, apple ? 'audio/mp4; codecs="mp4a.40.2"' : 'audio/webm; codecs="opus"');
     assert.deepEqual(music, { route: 'native', width: 0, playing: true, calls: 2 });
+    const legacy = await page.evaluate(async () => {
+      const prototype = HTMLVideoElement.prototype;
+      Object.defineProperty(prototype, 'requestVideoFrameCallback', { value: undefined });
+      const playing = await window.open({ textTracks: [] });
+      const quality = playing.video.getVideoPlaybackQuality();
+      playing.destroy();
+      Object.defineProperty(prototype, 'getVideoPlaybackQuality', {
+        configurable: true, value: () => ({ totalVideoFrames: 8, droppedVideoFrames: 8 }),
+      });
+      const stalled = await window.open({ textTracks: [] });
+      const fallback = window.directFailure, remaining = document.querySelectorAll('video').length;
+      Object.defineProperty(prototype, 'getVideoPlaybackQuality', { value: undefined });
+      const unmeasured = await window.open({ textTracks: [] });
+      unmeasured.destroy();
+      return { displayed: quality.totalVideoFrames > quality.droppedVideoFrames, stalled: stalled.route,
+        fallback, remaining, unmeasured: unmeasured.route };
+    });
+    assert.deepEqual(legacy, { displayed: true, stalled: 'engine', fallback: 'first-frame-timeout', remaining: 0, unmeasured: 'native' });
     assert.ok(!requests.some(url => url === '/forbidden' || /avplayer|\.wasm/.test(url)));
     assert.deepEqual(errors, []);
     t.diagnostic(JSON.stringify({ engine: engine.name(), version: browser.version(),
