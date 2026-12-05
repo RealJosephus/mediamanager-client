@@ -42,6 +42,9 @@ permissions:
 
 jobs:
   playback:
+    concurrency:
+      group: apple-player-${{ github.ref }}-${{ matrix.sdk }}
+      cancel-in-progress: false
     runs-on: ${{ startsWith(matrix.sdk, 'appletv') && 'macos-26' || 'macos-15' }}
     timeout-minutes: 105
     strategy:

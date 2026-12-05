@@ -11,6 +11,9 @@ permissions:
 
 jobs:
   validate:
+    concurrency:
+      group: client-validation-${{ github.ref }}-${{ matrix.os }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
