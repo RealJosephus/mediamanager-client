@@ -119,7 +119,12 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
             do {
                 guard let player else { status("Missing player"); return }
                 let state = try player.snapshot(), stats = try player.snapshot(statistics: true)
-                let ready = surface.sampleLayer.isReadyForDisplay && surface.sampleLayer.superlayer != nil
+                let ready: Bool
+                if #available(iOS 17.4, *) {
+                    ready = surface.sampleLayer.superlayer != nil && surface.sampleLayer.isReadyForDisplay
+                } else {
+                    ready = surface.sampleLayer.superlayer != nil && surface.sampleLayer.status == .rendering
+                }
                 let output = stats["output"] as? String ?? "none", decoder = stats["hardwareDecoder"] as? String ?? "none"
                 let position = (state["time"] as? Double ?? 0), paused = state["paused"] as? Bool ?? false
                 let clock = surface.sampleLayer.controlTimebase.map { CMTimeGetSeconds(CMTimebaseGetTime($0)) } ?? -1
