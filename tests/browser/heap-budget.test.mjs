@@ -42,7 +42,14 @@ test(`${engine.name()} links modules against the negotiated memory reservation`,
       }, profile);
       await page.goto(`http://127.0.0.1:${server.address().port}/`);
       const result = await page.evaluate(async () => {
-        const { Config, Memory } = window.CHeap;
+        const { Allocator, Config, Memory } = window.CHeap;
+        const before = Allocator.getUsedBytes();
+        const left = Allocator.malloc(65536), middle = Allocator.malloc(131072), right = Allocator.malloc(65536);
+        const filled = Allocator.getUsedBytes();
+        Allocator.free(middle);
+        const fragmented = Allocator.getUsedBytes();
+        Allocator.free(left); Allocator.free(right);
+        const freed = Allocator.getUsedBytes();
         const flags = Config.USE_THREADS ? 3 : 1;
         const source = Uint8Array.of(0,97,115,109,1,0,0,0,2,16,1,3,101,110,118,6,109,101,109,111,114,121,2,flags,1,2);
         const { module } = await AVPlayer.Util.compile({ source }, { enableThread: Config.USE_THREADS });
@@ -61,7 +68,7 @@ test(`${engine.name()} links modules against the negotiated memory reservation`,
           } finally { worker.terminate(); URL.revokeObjectURL(url); }
         }
         return { reservations, initial: Config.HEAP_INITIAL, maximum: Config.HEAP_MAXIMUM, bytes: Memory.buffer.byteLength,
-          shared: Config.USE_THREADS, workerBytes, standalone: 'standalone' in navigator,
+          allocation: { before, filled, fragmented, freed }, shared: Config.USE_THREADS, workerBytes, standalone: 'standalone' in navigator,
           orientation: 'orientation' in window, deviceMemory: navigator.deviceMemory };
       });
       const expected = profile.expected ?? [result.deviceMemory > 0 && result.deviceMemory <= 2 ? 8192 :
@@ -72,6 +79,9 @@ test(`${engine.name()} links modules against the negotiated memory reservation`,
       assert.equal(result.maximum, expected.at(-1));
       assert.ok(result.initial >= 256 && result.initial <= 512);
       assert.equal(result.bytes, result.initial * 65536);
+      assert.ok(result.allocation.filled - result.allocation.before >= 262144);
+      assert.ok(result.allocation.filled - result.allocation.fragmented >= 131072);
+      assert.equal(result.allocation.freed, result.allocation.before);
       if (result.shared) assert.equal(result.workerBytes, result.bytes);
       assert.deepEqual(errors, []);
     } finally { await page.close(); }

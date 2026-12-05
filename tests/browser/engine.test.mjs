@@ -18,6 +18,64 @@ const server = createEngineServer(engineDist);
 before(() => new Promise(resolve => server.listen(0, '127.0.0.1', resolve)));
 after(() => new Promise(resolve => server.close(resolve)));
 
+test('plays through actual heap pressure and resumes read-ahead when allocations are freed', { timeout: 35000 }, async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage(), errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => { window.CHEAP_DISABLE_THREAD = true; window.CHEAP_HEAP_MAXIMUM = 2048; });
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const bytes = await readFile(fixture);
+  const result = await page.evaluate(async data => {
+    const { Allocator, Config, Memory } = window.CHeap;
+    const measure = Allocator.getUsedBytes.bind(Allocator);
+    const maximum = Config.HEAP_MAXIMUM * 65536;
+    let highProbes = 0, lowProbes = 0, reservation = 0, freedAt = 0, timer, timeout, high, low, committed;
+    const player = new AVPlayer({ container: document.querySelector('#player'), checkUseMSE: () => false,
+      enableWorker: false, enableWebGPU: false, enableWebCodecs: true, wasmBaseUrl: location.origin });
+    try {
+      await player.load(new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], 'pressure.webm'));
+      reservation = Allocator.malloc(Math.ceil(maximum * 0.81 - measure()));
+      if (!reservation) throw Error('Cannot create a constrained heap fixture');
+      high = measure();
+      Allocator.getUsedBytes = () => {
+        const used = measure();
+        if (used >= maximum * 0.8) highProbes++;
+        if (used < maximum * 0.65) lowProbes++;
+        return used;
+      };
+      const ended = new Promise((resolve, reject) => {
+        player.on(AVPlayer.Events.ENDED, resolve);
+        player.on(AVPlayer.Events.ERROR, () => reject(Error('Playback under pressure failed')));
+        timeout = setTimeout(() => reject(Error('Demux demand did not drain the queue')), 15000);
+      });
+      timer = setInterval(() => {
+        const count = Number(player.getStats().videoFrameRenderCount);
+        if (reservation && count >= 4) {
+          freedAt = count;
+          Allocator.free(reservation);
+          reservation = 0;
+          low = measure();
+          committed = Memory.buffer.byteLength;
+        }
+      }, 20);
+      await Promise.all([ended, player.play({ audio: false, video: true, subtitle: false })]);
+      return { maximum, high, low, committed, highProbes, lowProbes, freedAt, rendered: Number(player.getStats().videoFrameRenderCount) };
+    } finally {
+      clearInterval(timer); clearTimeout(timeout);
+      if (reservation) Allocator.free(reservation);
+      Allocator.getUsedBytes = measure;
+      await player.destroy();
+    }
+  }, bytes.toString('base64'));
+  t.diagnostic(JSON.stringify({ browser: browser.version(), sha256: createHash('sha256').update(bytes).digest('hex'), ...result }));
+  assert.deepEqual(errors, []);
+  assert.ok(result.high >= result.maximum * 0.8 && result.low < result.maximum * 0.65);
+  assert.ok(result.committed >= result.high);
+  assert.ok(result.highProbes > 0 && result.lowProbes > 0);
+  assert.ok(result.freedAt >= 4 && result.freedAt < result.rendered && result.rendered >= 23);
+});
+
 test('a constrained WebCodecs player releases every native frame and keeps at most three live', { timeout: 35000 }, async t => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
