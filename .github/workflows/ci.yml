@@ -32,4 +32,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck
       - run: pnpm test
+      - if: runner.os == 'Linux'
+        run: bash tests/native/gradle-download.sh
       - run: cargo test --locked --manifest-path apps/tauri/Cargo.toml -p mediamanager-storage

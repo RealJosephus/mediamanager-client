@@ -51,20 +51,33 @@ def tap(node, fraction=0.5):
     adb("shell", "input", "tap", round(left + (right - left) * fraction), (top + bottom) // 2)
 
 
-def find(name, seconds=25, reveal_controls=False):
+def find(name, seconds=25, reveal_controls=False, foreground_player=False):
     deadline = time.monotonic() + seconds
     while True:
         nodes = screen()
-        for node in nodes:
-            if label(node) == name:
-                return node
+        target = next((node for node in nodes if label(node) == name), None)
+        if target is not None and not reveal_controls:
+            return target
+        if foreground_player and any(n.get("resource-id") == "android:id/alertTitle"
+                                     and label(n) == "Pixel Launcher isn't responding" for n in nodes):
+            close = next((n for n in nodes if n.get("resource-id") == "android:id/aerr_close"), None)
+            if close is not None:
+                (output / "launcher-dialog.xml").write_bytes((output / "window.xml").read_bytes())
+                print("Closing the system launcher's ANR dialog before choosing a document", flush=True)
+                tap(close)
+                adb("shell", "am", "start", "-W", "-n", package + "/.MainActivity")
+                foreground_player = False
+                continue
         if reveal_controls:
             # The restored native video can present before its new WebView is ready to receive input.
             if any(n.get("package") == "android" and n.get("resource-id") == "android:id/aerr_close" for n in nodes):
                 raise AssertionError("Android reported an unresponsive player after restoration")
             player = next((n for n in nodes if n.get("package") == package and n.get("class") == "android.webkit.WebView"), None)
             if player is not None and any(n.get("package") == package and label(n) in ("Open file", filename) for n in nodes):
+                # The accessibility tree can include Pause while its transparent controls ignore touches.
                 tap(player)
+                if target is not None:
+                    return target
         if time.monotonic() >= deadline:
             raise AssertionError(f"Cannot find {name}: {[label(n) for n in nodes if label(n)]}")
         time.sleep(0.25)
@@ -78,7 +91,7 @@ def choose(reclaim_process=False):
                      and node.get("clickable") == "true"
                      and any(label(child) in labels for child in node.iter("node"))), None)
 
-    button = find("Open file")
+    button = find("Open file", foreground_player=True)
     original_pid = adb("shell", "pidof", "-s", package).decode().strip()
     assert original_pid.isdecimal()
     bounds = list(map(int, re.findall(r"\d+", button.get("bounds"))))
@@ -143,7 +156,20 @@ def choose(reclaim_process=False):
             x, y = (left + right) // 2, (top + bottom) // 2
             print(f"Selecting {filename} at ({x}, {y}) in visible bounds {(left, top, right, bottom)}", flush=True)
             adb("shell", "input", "tap", x, y)
-            return original_pid
+            deadline = time.monotonic() + 25
+            confirmed = False
+            while time.monotonic() < deadline:
+                visible = screen()
+                picker = [node for node in visible if node.get("package", "").endswith("documentsui")]
+                if not picker and any(node.get("package") == package for node in visible):
+                    return original_pid
+                if not confirmed and any(label(node) == "1 selected" for node in picker):
+                    action = next((node for node in picker if label(node) in ("Select", "Open")
+                                   and node.get("enabled") == "true"), None)
+                    if action is not None:
+                        tap(action)
+                        confirmed = True
+            raise AssertionError(f"Document selection did not return to the player: {[label(n) for n in visible if label(n)]}")
     raise AssertionError(f"Document item {rectangle(item)} is outside the visible picker area {top_edge}..{bottom_edge}")
 
 
@@ -186,7 +212,7 @@ try:
             raise AssertionError("The Android phone did not settle into portrait before document selection")
         time.sleep(0.25)
     choose()
-    tap(find("Pause"))
+    tap(find("Pause", reveal_controls=True))
     find("Play")
     find(filename)
     color((0, 255, 0))

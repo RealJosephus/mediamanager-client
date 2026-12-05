@@ -11,6 +11,8 @@ on:
       - 'apps/tv/**'
       - 'apps/tauri/android/**'
       - 'apps/tauri/playback/**'
+      - '!apps/tauri/playback/tests/x11.rs'
+      - '!apps/tauri/playback/tests/win32.rs'
       - 'apps/tauri/storage/**'
       - 'packages/sqlite-engine/schema/**'
       - 'apps/tauri/Cargo.*'
@@ -33,6 +35,7 @@ on:
       - 'tools/patches/rubberband-apple-size-type.patch'
       - 'tools/android-toolchain.sh'
       - 'tools/build-android-*.sh'
+      - 'tools/retry-gradle-download.sh'
       - 'tools/fetch-codec-sources.sh'
       - 'tools/patches/*android*.patch'
       - 'tools/patches/mpv-spherical-projection.patch'
@@ -102,13 +105,13 @@ jobs:
           path: |
             ~/.gradle/caches/modules-2
             ~/.gradle/wrapper/dists
-          key: television-gradle-${{ runner.arch }}-${{ hashFiles('apps/tv/package.json', 'tools/prebuild-tv.sh') }}
+          key: television-gradle-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'apps/tv/package.json', 'apps/tv/modules/**/android/build.gradle', 'tools/prebuild-tv.sh') }}
           restore-keys: television-gradle-${{ runner.arch }}-
       - name: Build the release APK and inspect its embedded bytecode
         if: matrix.platform == 'android'
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
-          (cd apps/tv/android && ./gradlew --no-daemon :app:assembleRelease -PreactNativeArchitectures=x86_64)
+          (cd apps/tv/android && bash ../../../tools/retry-gradle-download.sh ./gradlew --no-daemon :app:assembleRelease -PreactNativeArchitectures=x86_64)
           apk=$(find apps/tv/android/app/build/outputs/apk/release -name '*.apk' -print -quit)
           unzip -p "$apk" assets/index.android.bundle > .test-output/tv-android.hbc
           node tests/tv/verify-bytecode.mjs .test-output/tv-android.hbc

@@ -10,6 +10,8 @@ on:
       - 'apps/tauri/native-sources.json'
       - 'apps/tauri/desktop/**'
       - 'apps/tauri/playback/**'
+      - '!apps/tauri/playback/tests/x11.rs'
+      - '!apps/tauri/playback/tests/win32.rs'
       - 'apps/web/**'
       - 'tests/native/metal-surface.m'
       - 'tests/native/macos-plane-upload.c'

@@ -32,3 +32,4 @@ for codec in TRUEHD DCA FLAC ALAC HEVC; do grep -Fx "#define CONFIG_${codec}_DEC
 mkdir -p "$prefix/share/licenses/ffmpeg" "$prefix/share/ffmpeg"
 cp "$work"/ffmpeg/COPYING* "$work/ffmpeg/LICENSE.md" "$prefix/share/licenses/ffmpeg/"
 cp config.h "$prefix/share/ffmpeg/build-config.h"
+git -C "$work/ffmpeg" rev-parse HEAD > "$prefix/share/ffmpeg-revision"

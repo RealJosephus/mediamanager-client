@@ -62,10 +62,14 @@ methods = set(re.findall(r"\bstatic native \w+ (\w+)\(", java))
 exports = set(re.findall(r"\bJava_dev_mediamanager_playback_PlaybackSurface_(\w+)\b", symbols))
 if not methods or exports != methods:
     raise ValueError(f"{abi} JNI exports differ from the Java surface: {exports ^ methods}")
-revision = subprocess.check_output(["git", "-C", str(work / "ffmpeg"), "rev-parse", "HEAD"], text=True).strip()
+revision = (prefix / "share/ffmpeg-revision").read_text().strip()
 source = json.loads(Path("apps/tauri/native-sources.json").read_text())["ffmpeg"]
-if revision != source["commit"]:
+if revision != source["commit"] or revision != sources["ffmpeg"]["commit"]:
     raise ValueError("The Android build used a different FFmpeg revision")
+if (work / "ffmpeg/.git").exists():
+    checkout = subprocess.check_output(["git", "-C", str(work / "ffmpeg"), "rev-parse", "HEAD"], text=True).strip()
+    if checkout != revision:
+        raise ValueError("The installed FFmpeg revision differs from the checked-out source")
 config = (prefix / "share/ffmpeg/build-config.h").read_text()
 manifest = {"abi": abi, "source": "https://github.com/" + source["repository"], "commit": revision,
             "sources": sources,

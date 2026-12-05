@@ -26,7 +26,8 @@ cmp reference.yuv software.yuv
 decode -c:v h264_mediacodec -ndk_codec 1 -i "$remote/sample.mkv" -map 0:v:0 -pix_fmt yuv420p -f rawvideo "$remote/platform.yuv"
 adb pull "$remote/platform.yuv" platform.yuv
 # Keep the encoded samples identical and change only their declared color characteristics.
-for color in 'bt709 bt709 bt709 1 1 1' 'bt2020 bt2020nc smpte2084 9 9 16'; do
+for color in 'bt709 bt709 bt709 1 1 1' 'bt2020 bt2020nc bt2020-10 9 9 14' \
+             'bt2020 bt2020nc smpte2084 9 9 16' 'bt2020 bt2020nc arib-std-b67 9 9 18'; do
   read -r primaries matrix transfer primary_id matrix_id transfer_id <<< "$color"
   ffmpeg -v error -i android.mkv -map 0:v:0 -c copy \
     -bsf:v "h264_metadata=colour_primaries=$primary_id:transfer_characteristics=$transfer_id:matrix_coefficients=$matrix_id:video_full_range_flag=0" \

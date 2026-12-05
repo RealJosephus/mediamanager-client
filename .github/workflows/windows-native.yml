@@ -10,6 +10,7 @@ on:
       - 'apps/tauri/native-sources.json'
       - 'apps/tauri/desktop/**'
       - 'apps/tauri/playback/**'
+      - '!apps/tauri/playback/tests/x11.rs'
       - 'apps/web/**'
       - 'tests/native/windows-desktop.py'
       - 'pnpm-lock.yaml'

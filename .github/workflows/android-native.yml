@@ -30,6 +30,8 @@ on:
       - 'apps/web/src/player.css'
       - 'apps/tauri/Cargo.*'
       - 'apps/tauri/playback/**'
+      - '!apps/tauri/playback/tests/x11.rs'
+      - '!apps/tauri/playback/tests/win32.rs'
       - 'apps/tauri/storage/**'
       - 'packages/sqlite-engine/schema/**'
       - 'tools/android-toolchain.sh'
@@ -38,6 +40,7 @@ on:
       - 'tools/build-android-bridge.sh'
       - 'tools/build-android-app.sh'
       - 'tools/android-playback-strings.mjs'
+      - 'tools/retry-gradle-download.sh'
       - 'tools/build-android-ffmpeg.sh'
       - 'tools/patches/ffmpeg-android*.patch'
       - 'tools/patches/mpv-android*.patch'
@@ -113,15 +116,10 @@ jobs:
       - name: Build and verify the Tauri Android APK
         if: matrix.abi == 'x86_64'
         run: |
-          set -o pipefail
           pnpm install --frozen-lockfile
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
-          for attempt in 1 2 3; do
-            if bash tools/build-android-app.sh ".test-input/android/install/$ABI" "$ABI" debug 2>&1 | tee "$RUNNER_TEMP/android-gradle.log"; then break; fi
-            if [ "$attempt" = 3 ] || ! grep -Eq 'Received status code (429|502|503|504)' "$RUNNER_TEMP/android-gradle.log"; then exit 1; fi
-            sleep "$((45 * attempt))"
-          done
+          bash tools/retry-gradle-download.sh bash tools/build-android-app.sh ".test-input/android/install/$ABI" "$ABI" debug
           apk=$(find apps/tauri/mobile/gen/android/app/build/outputs/apk -name '*-debug.apk' -print -quit)
           test -s "$apk"
           for lib in openxr_loader mediamanager_quest; do unzip -Z1 "$apk" | grep -Fx "lib/$ABI/lib$lib.so"; done

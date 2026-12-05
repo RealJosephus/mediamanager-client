@@ -19,3 +19,29 @@ diff --git a/libavcodec/mediacodecdec.c b/libavcodec/mediacodecdec.c
      } else {
          ff_AMediaFormat_setInt32(format, "channel-count", avctx->ch_layout.nb_channels);
          ff_AMediaFormat_setInt32(format, "sample-rate", avctx->sample_rate);
+diff --git a/libavcodec/mediacodec_wrapper.c b/libavcodec/mediacodec_wrapper.c
+--- a/libavcodec/mediacodec_wrapper.c
++++ b/libavcodec/mediacodec_wrapper.c
+@@ -2428,6 +2428,9 @@ static struct {
+ } color_transfer_map[] = {
+     { COLOR_TRANSFER_LINEAR,        AVCOL_TRC_LINEAR        },
+     { COLOR_TRANSFER_SDR_VIDEO,     AVCOL_TRC_SMPTE170M     },
++    { COLOR_TRANSFER_SDR_VIDEO,     AVCOL_TRC_BT709         },
++    { COLOR_TRANSFER_SDR_VIDEO,     AVCOL_TRC_BT2020_10     },
++    { COLOR_TRANSFER_SDR_VIDEO,     AVCOL_TRC_BT2020_12     },
+     { COLOR_TRANSFER_ST2084,        AVCOL_TRC_SMPTEST2084   },
+     { COLOR_TRANSFER_HLG,           AVCOL_TRC_ARIB_STD_B67  },
+ };
+diff --git a/libavcodec/mediacodecdec_common.c b/libavcodec/mediacodecdec_common.c
+--- a/libavcodec/mediacodecdec_common.c
++++ b/libavcodec/mediacodecdec_common.c
+@@ -642,7 +642,8 @@ static int mediacodec_dec_parse_video_format(AVCodecContext *avctx, MediaCodecDe
+     }
+ 
+     AMEDIAFORMAT_GET_INT32(color_transfer, "color-transfer", 0);
+-    if (color_transfer)
++    /* Android groups several distinct stream transfer tags under SDR_VIDEO. */
++    if (color_transfer && color_transfer != ff_AMediaFormatColorTransfer_from_AVColorTransfer(avctx->color_trc))
+         avctx->color_trc = ff_AMediaFormatColorTransfer_to_AVColorTransfer(color_transfer);
+ 
+     av_log(avctx, AV_LOG_INFO,

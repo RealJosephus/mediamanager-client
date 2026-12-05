@@ -11,6 +11,7 @@ on:
       - 'apps/tauri/native-sources.json'
       - 'apps/tauri/desktop/**'
       - 'apps/tauri/playback/**'
+      - '!apps/tauri/playback/tests/win32.rs'
       - 'apps/web/**'
       - 'tests/native/desktop.py'
       - 'tests/native/wayland-desktop.py'
