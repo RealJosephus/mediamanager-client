@@ -27,16 +27,31 @@ final class SafariTests: XCTestCase {
         share.tap()
         let addToHome = safari.descendants(matching: .any).matching(NSPredicate(format: "label == 'Add to Home Screen'")).firstMatch
         let activities = safari.collectionViews["activityCollectionView"].firstMatch
+        let moreLabel = NSPredicate(format: "label IN %@", ["More", "More…", "More...", "View More", "More Actions"])
         let moreActions = activities.cells.matching(identifier: "actionGroupCell")
-            .containing(NSPredicate(format: "label == 'More'")).firstMatch
-        if !addToHome.waitForExistence(timeout: 2), moreActions.waitForExistence(timeout: 5), moreActions.isHittable {
-            moreActions.tap()
+            .containing(moreLabel).firstMatch
+        if !addToHome.waitForExistence(timeout: 2) || !addToHome.isHittable {
+            if moreActions.waitForExistence(timeout: 5) && moreActions.isHittable {
+                moreActions.tap()
+            } else if family == "iPad" {
+                let more = safari.descendants(matching: .any).matching(moreLabel)
+                if let action = more.allElementsBoundByIndex.first(where: { $0.isHittable }) { action.tap() }
+            }
         }
         for _ in 0..<4 {
             if addToHome.exists && addToHome.isHittable { break }
-            if activities.exists && activities.isHittable { activities.swipeUp() } else { safari.swipeUp() }
+            let containers = [activities, safari.popovers.firstMatch, safari.sheets.firstMatch, safari.menus.firstMatch]
+            if let list = containers.first(where: { $0.exists && $0.isHittable }) {
+                list.swipeUp()
+            } else if family == "iPhone" {
+                safari.swipeUp()
+            } else {
+                // Swiping the page outside an iPad share popover dismisses it.
+                break
+            }
         }
-        XCTAssertTrue(addToHome.exists && addToHome.isHittable, safari.debugDescription)
+        let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCTAssertTrue(addToHome.exists && addToHome.isHittable, safari.debugDescription + "\n" + home.debugDescription)
         addToHome.tap()
         let name = safari.textFields.matching(NSPredicate(format: "value == 'MM Playback'")).firstMatch
         let webApp = safari.switches["Open as Web App"].firstMatch
@@ -51,7 +66,6 @@ final class SafariTests: XCTestCase {
             safari.state != .runningForeground || !add.exists || !add.isHittable
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 45), .completed, safari.debugDescription)
-        let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let icon = home.icons["MM Playback"].firstMatch
         if !icon.waitForExistence(timeout: 3) { XCUIDevice.shared.press(.home) }
         for _ in 0..<4 {
