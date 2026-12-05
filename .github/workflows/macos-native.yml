@@ -113,6 +113,7 @@ jobs:
         env:
           METAL: ${{ steps.surface.outputs.metal }}
           REQUIRE_METAL: ${{ inputs.require_metal }}
+          RUST_BACKTRACE: '1'
         run: |
           if [[ "$METAL" == true ]]; then
             .test-output/macos-desktop-test apps/tauri/target/debug/mediamanager-desktop '.test-input/native/Color change.mkv'
@@ -120,9 +121,32 @@ jobs:
             echo 'AppKit surface exercised and desktop linked. MTLCreateSystemDefaultDevice returned nil; native display pixels and EDR playback remain unverified.' | tee -a "$GITHUB_STEP_SUMMARY"
             [[ "$REQUIRE_METAL" != true ]]
           fi
+      - name: Inspect native crash reports on failure
+        if: failure()
+        run: |
+          mkdir -p .test-output/macos-reports
+          for reports in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
+            if [[ -d "$reports" ]]; then
+              find "$reports" -type f -name 'mediamanager-desktop*.ips' -exec cp {} .test-output/macos-reports/ \;
+            fi
+          done
+          python3 - <<'PY'
+          import json, pathlib
+          for path in pathlib.Path('.test-output/macos-reports').glob('*.ips'):
+              with path.open() as report:
+                  report.readline()
+                  crash = json.load(report)
+              print(path.name, crash.get('exception'), crash.get('termination'), crash.get('asi'))
+              for thread in crash.get('threads', []):
+                  if thread.get('triggered'):
+                      for frame in thread.get('frames', [])[:30]:
+                          print(crash['usedImages'][frame['imageIndex']].get('name'), frame.get('symbol', frame.get('imageOffset')))
+          PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: macos-desktop-screen
-          path: .test-output/macos-desktop.png
+          path: |
+            .test-output/macos-desktop.png
+            .test-output/macos-reports/*.ips
           if-no-files-found: ignore

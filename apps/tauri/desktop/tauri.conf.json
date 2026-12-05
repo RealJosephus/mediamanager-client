@@ -4,6 +4,7 @@
   "identifier": "dev.mediamanager.client",
   "build": { "frontendDist": "../../web/dist" },
   "app": {
+    "macOSPrivateApi": true,
     "windows": [{
       "label": "player", "title": "MediaManager", "url": "index.html?native",
       "width": 960, "height": 540, "minWidth": 320, "minHeight": 180,

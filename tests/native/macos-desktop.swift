@@ -10,6 +10,8 @@ let player = Process()
 let movie = URL(fileURLWithPath: CommandLine.arguments[2]).standardizedFileURL
 player.executableURL = URL(fileURLWithPath: CommandLine.arguments[1]).standardizedFileURL
 player.arguments = [movie.path]
+player.standardOutput = FileHandle.standardOutput
+player.standardError = FileHandle.standardError
 try player.run()
 defer { if player.isRunning { player.terminate(); player.waitUntilExit() } }
 
@@ -34,7 +36,9 @@ func current() -> Window? {
 func wait<T>(_ description: String, _ read: () throws -> T?) throws -> T {
     let deadline = Date().addingTimeInterval(30)
     repeat {
-        if !player.isRunning { throw TestFailure("Desktop exited during " + description) }
+        if !player.isRunning {
+            throw TestFailure("Desktop exited during \(description) with \(player.terminationReason), status \(player.terminationStatus)")
+        }
         if let result = try read() { return result }
         Thread.sleep(forTimeInterval: 0.15)
     } while Date() < deadline
@@ -77,6 +81,9 @@ let opened: Window = try wait("React title") {
     guard let w = current(), w.title == movie.lastPathComponent + " | MediaManager" else { return nil }
     return w
 }
+guard let application = NSRunningApplication(processIdentifier: player.processIdentifier),
+      application.activate(options: []) else { throw TestFailure("The playback window could not be activated") }
+let _: Bool = try wait("frontmost playback window") { application.isActive ? true : nil }
 let green = try waitColor(opened.id)
 click(opened.frame, x: opened.frame.width * 0.045)
 let _: Window = try wait("pause") {
