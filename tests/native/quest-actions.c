@@ -11,6 +11,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "actions.h"
+#include "color-space.h"
 #include "space.h"
 #include "remote/r_interface.h"
 
@@ -112,10 +113,20 @@ static void check_screen_position(XrSession session, int fd, struct r_remote_dat
 
 int main(void)
 {
-    const char *extensions[] = {XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME};
+    uint32_t extension_count = 0;
+    CHECK(xrEnumerateInstanceExtensionProperties(NULL, 0, &extension_count, NULL));
+    XrExtensionProperties *available = calloc(extension_count, sizeof(*available));
+    assert(available);
+    for (uint32_t i = 0; i < extension_count; i++) available[i].type = XR_TYPE_EXTENSION_PROPERTIES;
+    CHECK(xrEnumerateInstanceExtensionProperties(NULL, extension_count, &extension_count, available));
+    bool color_space = false;
+    for (uint32_t i = 0; i < extension_count; i++)
+        if (!strcmp(available[i].extensionName, XR_FB_COLOR_SPACE_EXTENSION_NAME)) color_space = true;
+    free(available);
+    const char *extensions[] = {XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME, XR_FB_COLOR_SPACE_EXTENSION_NAME};
     XrInstanceCreateInfo create = {.type = XR_TYPE_INSTANCE_CREATE_INFO,
         .applicationInfo = {.applicationName = "Movie input test", .apiVersion = XR_MAKE_VERSION(1, 0, 0)},
-        .enabledExtensionCount = 1, .enabledExtensionNames = extensions};
+        .enabledExtensionCount = color_space ? 2 : 1, .enabledExtensionNames = extensions};
     XrInstance instance;
     CHECK(xrCreateInstance(&create, &instance));
     XrInstanceProperties runtime = {.type = XR_TYPE_INSTANCE_PROPERTIES};
@@ -163,6 +174,10 @@ int main(void)
     XrSessionCreateInfo session_info = {.type = XR_TYPE_SESSION_CREATE_INFO, .next = &binding, .systemId = system};
     XrSession session;
     CHECK(xrCreateSession(instance, &session_info, &session));
+    bool selected;
+    CHECK(mm_set_rec709_output(instance, session, color_space, &selected));
+    if (!color_space) assert(!selected);
+    printf("Movie color space extension: %s, Rec. 709 selected: %s\n", color_space ? "yes" : "no", selected ? "yes" : "no");
     struct mm_movie_actions actions = {0};
     CHECK(mm_attach_movie_actions(instance, session, &actions));
     bool running = false, focused = false;

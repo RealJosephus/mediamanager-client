@@ -22,7 +22,7 @@ unzip -q "$work/openxr.aar" 'prefab/modules/headers/include/*' -d "$work/headers
 cc -std=c17 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -Iapps/tauri/quest -I"$work/headers/prefab/modules/headers/include" \
   -I"$work/source/src/xrt/include" -I"$work/source/src/xrt/drivers" -I"$work/source/src/xrt/auxiliary" \
   apps/tauri/quest/actions.c apps/tauri/quest/space.c apps/tauri/quest/layers.c tests/native/quest-actions.c \
-  tests/native/quest-stereo.c -lopenxr_loader -lvulkan -lm -o "$work/actions"
+  tests/native/quest-stereo.c apps/tauri/quest/color-space.c -lopenxr_loader -lvulkan -lm -o "$work/actions"
 echo '{"active":"remote","remote":{"version":0,"port":4242}}' > "$XDG_CONFIG_HOME/monado/config_v0.json"
 export XRT_COMPOSITOR_FORCE_XCB=1
 mkfifo "$work/service.in"

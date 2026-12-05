@@ -191,20 +191,33 @@ public final class ProjectionActivity extends Activity {
             try {
                 QuestActivity.configureVideo(player, size, size, false, true);
                 PlaybackSurface.load(player, movie.getAbsolutePath(), 0.5, true);
-                int[] initial = awaitHdr(output, renderer, player, curve, false);
+                int[] initial = awaitHdr(output, renderer, player, curve, false, null);
                 PlaybackSurface.seekTo(player, 2.5);
-                int[] reversed = awaitHdr(output, renderer, player, curve, true);
+                int[] reversed = awaitHdr(output, renderer, player, curve, true, null);
                 for (int i = 0; i < initial.length; i++) {
                     if (Math.abs(initial[i] - reversed[i]) > 5) throw new AssertionError("HDR level changed after seek");
                 }
-                return initial;
+                int black = initial[0], lit = initial[1];
+                int[] expected = {lit, black, black, black, lit, black, black, black, lit, lit, lit, black};
+                PlaybackSurface.seekTo(player, 4.5);
+                int[] colors = awaitHdr(output, renderer, player, curve, false, expected);
+                PlaybackSurface.seekTo(player, 6.5);
+                int[] backwards = awaitHdr(output, renderer, player, curve, true, expected);
+                for (int i = 0; i < colors.length; i++) {
+                    if (Math.abs(colors[i] - backwards[i]) > 5) throw new AssertionError("HDR color changed after seek");
+                }
+                int[] result = Arrays.copyOf(initial, initial.length + colors.length);
+                System.arraycopy(colors, 0, result, initial.length, colors.length);
+                return result;
             } finally { PlaybackSurface.release(player); }
         }
     }
 
-    private static int[] awaitHdr(ImageReader output, PanoramaRenderer renderer, long player, String curve, boolean reversed) throws Exception {
+    private static int[] awaitHdr(ImageReader output, PanoramaRenderer renderer, long player, String curve, boolean reversed,
+                                   int[] expectedRgb) throws Exception {
         long deadline = SystemClock.uptimeMillis() + 12000;
         int[] levels = new int[4];
+        int[] rgb = new int[12];
         do {
             if (renderer != null) renderer.present();
             try (Image image = output.acquireLatestImage()) {
@@ -212,25 +225,34 @@ public final class ProjectionActivity extends Activity {
                     boolean neutral = true;
                     for (int i = 0; i < levels.length; i++) {
                         int color = pixel(image.getPlanes()[0], 20 + 40 * (reversed ? 3 - i : i), 80);
+                        rgb[3 * i] = Color.red(color);
+                        rgb[3 * i + 1] = Color.green(color);
+                        rgb[3 * i + 2] = Color.blue(color);
                         int gray = Color.green(color);
                         neutral &= Math.max(Math.abs(Color.red(color) - gray), Math.abs(Color.blue(color) - gray)) <= 6;
                         levels[i] = gray;
                     }
                     // A raw 1000-nit PQ signal only reaches code 192 on an 8-bit surface.
-                    if (neutral && levels[0] < 23 && levels[1] > 28 && levels[1] < 145 &&
-                            levels[2] > Math.max(140, levels[1] + 30) && levels[3] > Math.max(235, levels[2] + 10)) {
+                    boolean matches = neutral && levels[0] < 23 && levels[1] > 28 && levels[1] < 145 &&
+                            levels[2] > Math.max(140, levels[1] + 30) && levels[3] > Math.max(235, levels[2] + 10);
+                    if (expectedRgb != null) {
+                        matches = true;
+                        for (int i = 0; i < rgb.length; i++) matches &= Math.abs(expectedRgb[i] - rgb[i]) <= 18;
+                    }
+                    if (matches) {
                         JSONObject stats = new JSONObject(PlaybackSurface.info(player));
                         if (!curve.equals(stats.optString("transfer")) || !"gpu-next".equals(stats.optString("output")))
                             throw new AssertionError(stats);
                         Log.i("MMProjection", curve + " circular=" + (renderer != null) + " reversed=" + reversed +
-                            " SDR levels=" + Arrays.toString(levels) + " " + stats);
-                        return levels;
+                            " SDR RGB=" + Arrays.toString(rgb) + " " + stats);
+                        return expectedRgb == null ? levels : rgb;
                     }
                 }
             }
             Thread.sleep(12);
         } while (SystemClock.uptimeMillis() < deadline);
-        throw new AssertionError(curve + " reversed=" + reversed + " SDR levels=" + Arrays.toString(levels) + " " + PlaybackSurface.info(player));
+        throw new AssertionError(curve + " reversed=" + reversed + " SDR RGB=" + Arrays.toString(rgb) +
+            " expected=" + Arrays.toString(expectedRgb) + " " + PlaybackSurface.info(player));
     }
 
     private static boolean near(int color, int expected) {

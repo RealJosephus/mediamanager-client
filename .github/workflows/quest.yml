@@ -61,4 +61,7 @@ jobs:
           cc -std=c17 -Wall -Wextra -Werror -I"$work/openxr-$sdk/prefab/modules/headers/include" -Iapps/tauri/quest \
             apps/tauri/quest/passthrough.c tests/native/quest-passthrough.c -o "$work/passthrough-test"
           "$work/passthrough-test"
+          cc -std=c17 -Wall -Wextra -Werror -I"$work/openxr-$sdk/prefab/modules/headers/include" -Iapps/tauri/quest \
+            apps/tauri/quest/color-space.c tests/native/quest-color-space.c -o "$work/color-space-test"
+          "$work/color-space-test"
           python3 tests/native/quest-manifest.py "$work/arm64-v8a/loader-manifest.xml"

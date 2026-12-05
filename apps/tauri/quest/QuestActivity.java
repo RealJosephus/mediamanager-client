@@ -61,7 +61,7 @@ public final class QuestActivity extends Activity {
                     request.getFloatExtra("convergenceDegrees", 0.0f), request.getFloatExtra("subtitleDistanceMetres", 0.0f),
                     request.getFloatExtra("poseYaw", 0.0f), request.getFloatExtra("posePitch", 0.0f), request.getFloatExtra("poseRoll", 0.0f),
                     request.getFloatExtra("lensDegrees", 180.0f),
-                    request.getBooleanExtra("surroundings", false));
+                    request.getBooleanExtra("surroundings", false), request.getBooleanExtra("toneMap", false));
                 if (result != null && failure == null) failure = result;
             } finally { fileDescriptor = -1; }
         } catch (Exception | UnsatisfiedLinkError error) {
@@ -161,5 +161,5 @@ public final class QuestActivity extends Activity {
     private native String runMovie(int width, int height, int projection, int packing, boolean swapEyes,
                                    float widthMetres, float distanceMetres, float arcDegrees, float convergenceDegrees,
                                    float subtitleDistanceMetres, float projectionYaw, float projectionPitch, float projectionRoll, float lensDegrees,
-                                   boolean surroundings);
+                                   boolean surroundings, boolean toneMap);
 }

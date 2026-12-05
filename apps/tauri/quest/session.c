@@ -12,6 +12,7 @@
 #include <string.h>
 #include <time.h>
 #include "actions.h"
+#include "color-space.h"
 #include "layers.h"
 #include "passthrough.h"
 #include "space.h"
@@ -36,6 +37,7 @@ struct movie {
     struct mm_movie_actions actions;
     struct mm_movie_layout layout;
     bool sharpen, recenter;
+    bool tone_mapped, color_space_extension;
     bool room_supported, room_requested, room_interrupted;
     struct mm_passthrough room;
     struct mm_movie_layers layers;
@@ -77,7 +79,7 @@ static bool open_instance(struct movie *m, JavaVM *vm, enum mm_projection projec
     if (!extensions) return fail(m, "Cannot allocate the OpenXR extension list");
     for (uint32_t i = 0; i < count; i++) extensions[i].type = XR_TYPE_EXTENSION_PROPERTIES;
     bool ok = checked(m, xrEnumerateInstanceExtensionProperties(NULL, count, &count, extensions), "Extension discovery");
-    const char *names[6] = {XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME, XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME,
+    const char *names[7] = {XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME, XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME,
                             XR_KHR_ANDROID_SURFACE_SWAPCHAIN_EXTENSION_NAME};
     uint32_t used = 3;
     if (projection == MM_CYLINDER) names[used++] = XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME;
@@ -92,6 +94,8 @@ static bool open_instance(struct movie *m, JavaVM *vm, enum mm_projection projec
     if (*sharpen) names[used++] = XR_FB_COMPOSITION_LAYER_SETTINGS_EXTENSION_NAME;
     m->room_supported = ok && extension_version(extensions, count, XR_FB_PASSTHROUGH_EXTENSION_NAME) >= 3;
     if (m->room_supported) names[used++] = XR_FB_PASSTHROUGH_EXTENSION_NAME;
+    m->color_space_extension = ok && m->tone_mapped && extension_version(extensions, count, XR_FB_COLOR_SPACE_EXTENSION_NAME);
+    if (m->color_space_extension) names[used++] = XR_FB_COLOR_SPACE_EXTENSION_NAME;
     free(extensions);
     if (!ok) return false;
     XrInstanceCreateInfoAndroidKHR android = {.type = XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR,
@@ -176,6 +180,12 @@ static bool open_movie(struct movie *m, JavaVM *vm)
     if (!ok) return false;
     if (!m->blend) return fail(m, "The headset cannot present an opaque cinema environment");
     if (!open_session(m, system)) return false;
+    if (m->tone_mapped) {
+        bool selected;
+        if (!checked(m, mm_set_rec709_output(m->instance, m->session, m->color_space_extension, &selected),
+                     "Movie color space")) return false;
+        __android_log_print(ANDROID_LOG_INFO, "MMOpenXR", "Tone-mapped output: %s primaries", selected ? "Rec. 709" : "runtime default");
+    }
     if (!checked(m, mm_attach_movie_actions(m->instance, m->session, &m->actions), "Controller setup")) return false;
     PFN_xrCreateSwapchainAndroidSurfaceKHR create_surface = NULL;
     if (!checked(m, xrGetInstanceProcAddr(m->instance, "xrCreateSwapchainAndroidSurfaceKHR",
@@ -341,9 +351,10 @@ static bool play(struct movie *m)
 JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_runMovie(
     JNIEnv *env, jobject activity, jint width, jint height, jint projection, jint packing, jboolean swap,
     jfloat width_metres, jfloat distance_metres, jfloat arc_degrees, jfloat convergence_degrees, jfloat subtitle_distance,
-    jfloat projection_yaw, jfloat projection_pitch, jfloat projection_roll, jfloat lens_degrees, jboolean surroundings)
+    jfloat projection_yaw, jfloat projection_pitch, jfloat projection_roll, jfloat lens_degrees, jboolean surroundings, jboolean tone_map)
 {
     struct movie m = {.env = env, .activity = activity, .room_requested = surroundings, .subtitle_distance = subtitle_distance,
+        .tone_mapped = tone_map,
         .layout = {.width = width, .height = height,
         .projection = projection, .packing = packing, .swap_eyes = swap, .width_metres = width_metres,
         .distance_metres = distance_metres, .arc_degrees = arc_degrees, .convergence_degrees = convergence_degrees,
