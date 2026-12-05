@@ -14,7 +14,7 @@ interface PlaybackOptions<T> {
   presentationContainer?: HTMLElement;
   /** Omit this candidate for sources requiring remuxing, external audio or a software decoder. */
   native?: NativePlaybackSource;
-  openEngine: () => Promise<T>;
+  openEngine: (directFailure?: 'first-frame-timeout') => Promise<T>;
   signal?: AbortSignal;
 }
 
@@ -48,19 +48,59 @@ function supportsNative(video: HTMLVideoElement, type: string) {
   return !/\bavc[13]\.(?:6e|7a|f4)[\da-f]{4}\b/i.test(type) && video.canPlayType(type) !== '';
 }
 
-function startVideo(video: HTMLVideoElement, signal?: AbortSignal) {
+class FirstFrameTimeout extends Error {}
+
+function waitForFirstFrame(video: HTMLVideoElement, signal: AbortSignal) {
+  const document = video.ownerDocument;
+  if (typeof video.requestVideoFrameCallback !== 'function' || document.hidden) return;
+  return new Promise<void>((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let callback: number | undefined = video.requestVideoFrameCallback(presented);
+    function presented() {
+      clearTimeout(timer);
+      if (callback !== undefined) video.cancelVideoFrameCallback(callback);
+      callback = undefined;
+      resolve();
+    }
+    function watch() {
+      if (timer !== undefined || callback === undefined) return;
+      // Start on local metadata or playable network data. Waiting for the first bytes is not a decoder stall.
+      const local = video.src.startsWith('blob:') && video.readyState >= video.HAVE_METADATA;
+      if (!local && video.readyState < video.HAVE_FUTURE_DATA) return;
+      timer = setTimeout(() => {
+        const quality = video.getVideoPlaybackQuality?.();
+        if (document.hidden || (quality && quality.totalVideoFrames > quality.droppedVideoFrames)) presented();
+        else if (local || video.readyState >= video.HAVE_FUTURE_DATA) reject(new FirstFrameTimeout());
+        else timer = undefined;
+      }, 1500);
+    }
+    for (const event of ['loadedmetadata', 'canplay', 'playing']) video.addEventListener(event, watch, { signal });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) presented(); }, { signal });
+    signal.addEventListener('abort', presented, { once: true });
+    watch();
+  });
+}
+
+async function startVideo(video: HTMLVideoElement, contentType: string, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const listeners = new AbortController();
-  return new Promise<void>((resolve, reject) => {
-    video.addEventListener('error', () => reject(video.error ?? new Error('Native media failed to load')), { signal: listeners.signal });
-    signal?.addEventListener('abort', () => reject(signal.reason), { signal: listeners.signal });
-    video.play().then(resolve, reject);
-  }).finally(() => listeners.abort());
+  const options = { signal: listeners.signal };
+  try {
+    const failed = new Promise<never>((_, reject) => {
+      video.addEventListener('error', () => reject(video.error ?? new Error('Native media failed to load')), options);
+      signal?.addEventListener('abort', () => reject(signal.reason), options);
+    });
+    const firstFrame = /^video\//i.test(contentType) ? waitForFirstFrame(video, listeners.signal) : undefined;
+    await Promise.race([failed, Promise.all([video.play(), firstFrame])]);
+  } finally {
+    listeners.abort();
+  }
 }
 
 /** Call from the playback gesture. The engine is loaded only when the direct candidate needs it. */
 export async function openWebPlayback<T>({ container, presentationContainer = container, native, openEngine, signal }: PlaybackOptions<T>) {
   signal?.throwIfAborted();
+  let directFailure: 'first-frame-timeout' | undefined;
   if (native) {
     const document = container.ownerDocument;
     const video: SystemVideo = document.createElement('video');
@@ -95,7 +135,7 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
         presentation.activate();
         video.addEventListener('playing', () => presentation.setPlaying(true), { signal: events.signal });
         for (const name of ['pause', 'ended']) video.addEventListener(name, () => presentation.setPlaying(false), { signal: events.signal });
-        await startVideo(video, signal);
+        await startVideo(video, native.contentType, signal);
         signal?.throwIfAborted();
         signal?.addEventListener('abort', destroy, { once: true });
         return {
@@ -130,9 +170,10 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
         const code = video.error?.code;
         destroy();
         signal?.throwIfAborted();
-        if (code !== 3 && code !== 4 && !(error instanceof DOMException && error.name === 'NotSupportedError')) throw error;
+        if (error instanceof FirstFrameTimeout) directFailure = 'first-frame-timeout';
+        else if (code !== 3 && code !== 4 && !(error instanceof DOMException && error.name === 'NotSupportedError')) throw error;
       }
     }
   }
-  return { route: 'engine' as const, session: await openEngine() };
+  return { route: 'engine' as const, session: await openEngine(directFailure) };
 }

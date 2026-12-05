@@ -216,13 +216,13 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
   try {
     const selected = await openWebPlayback({ container: surface, presentationContainer: stage, signal,
       native: probe && { ...probe, url, metadata: { title: file.name }, textTracks },
-      openEngine: async function openEngine(hybridFailure?: string): Promise<FilePlayback> {
+      openEngine: async function openEngine(failure?: string): Promise<FilePlayback> {
         const Engine = await engine();
         signal.throwIfAborted();
-        const { host, player } = await loadPlayer(Engine, hybridFailure === undefined ? undefined : () => false);
+        const { host, player } = await loadPlayer(Engine, failure === undefined ? undefined : () => false);
         let embeddedIndex: number | undefined;
         try {
-          if (hybridFailure === undefined && typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function') {
+          if (failure === undefined && typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function') {
             const id = player.getHybridAudioStreamId();
             if (id !== -1) embeddedIndex = player.getStreams().find(stream => stream.id === id)?.index;
           }
@@ -260,7 +260,8 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
             const video = host.querySelector('video');
             if (player.isMSE() && video) return surfaceStatistics(video, t('player:mediaSource'));
             const stats = player.getStats();
-            return { pipeline: t('player:softwareDecoder'), fallback: hybridFailure, width: stats.width, height: stats.height,
+            const fallback = failure === 'first-frame-timeout' ? t('player:firstFrameTimeout') : failure;
+            return { pipeline: t('player:softwareDecoder'), fallback, width: stats.width, height: stats.height,
               videoCodec: stats.videocodec, frames: Number(stats.videoFrameRenderCount), dropped: stats.videoFrameDropCount };
           }, captions: engineCaptions(player), play: () => player.play(), pause: () => player.pause(), setImmersive: presentation.setImmersive,
             seek: (t: number) => player.seek(BigInt(Math.round(t * 1000))),

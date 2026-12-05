@@ -24,6 +24,9 @@ for (const engine of engines) {
       '-f', 'lavfi', '-i', 'sine=frequency=480:sample_rate=48000', '-t', '3', '-threads', '1',
       ...encoding, '-flags:v', '+bitexact', '-fflags', '+bitexact', file], { cwd: dir });
     const media = await readFile(join(dir, file));
+    const audioFile = apple ? 'sound.m4a' : 'sound.webm';
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-i', file, '-vn', '-c:a', 'copy', audioFile], { cwd: dir });
+    const audio = await readFile(join(dir, audioFile));
     const module = stripTypeScriptTypes(await readFile(new URL('../../packages/libmedia-custom/src/native-playback.ts', import.meta.url), 'utf8'));
     const presentation = stripTypeScriptTypes(await readFile(new URL('../../packages/libmedia-custom/src/playback-presentation.ts', import.meta.url), 'utf8'));
     const requests = [];
@@ -45,6 +48,7 @@ for (const engine of engines) {
             'Content-Length': end - start + 1 }).end(media.subarray(start, end + 1));
         }
         case '/bad': return res.writeHead(200, { 'Content-Type': type.split(';')[0] }).end('invalid media');
+        case '/audio': return res.writeHead(200, { 'Content-Type': apple ? 'audio/mp4' : 'audio/webm' }).end(audio);
         case '/pending': return;
         default: return res.writeHead(404).end();
       }
@@ -111,12 +115,21 @@ for (const engine of engines) {
       const broken = await window.open({ url: '/bad' });
       const controller = new AbortController();
       const pending = window.open({ url: '/pending' }, controller.signal);
+      // A server that has supplied no bytes must stay on the original route beyond the decoder deadline.
+      await new Promise(resolve => setTimeout(resolve, 1700));
       controller.abort('switch title');
       const reason = await pending.catch(value => value);
       return { routes: [high10, broken], reason, nodes: document.querySelector('main').children.length, calls, allocations };
     });
     assert.deepEqual(fallback, { routes: [{ route: 'engine', session: 1 }, { route: 'engine', session: 2 }],
       reason: 'switch title', nodes: 0, calls: 2, allocations: 0 });
+    const music = await page.evaluate(async contentType => {
+      const session = await window.open({ url: '/audio', contentType, textTracks: [] });
+      try {
+        return { route: session.route, width: session.video.videoWidth, playing: !session.video.paused, calls };
+      } finally { session.destroy(); }
+    }, apple ? 'audio/mp4; codecs="mp4a.40.2"' : 'audio/webm; codecs="opus"');
+    assert.deepEqual(music, { route: 'native', width: 0, playing: true, calls: 2 });
     assert.ok(!requests.some(url => url === '/forbidden' || /avplayer|\.wasm/.test(url)));
     assert.deepEqual(errors, []);
     t.diagnostic(JSON.stringify({ engine: engine.name(), version: browser.version(),

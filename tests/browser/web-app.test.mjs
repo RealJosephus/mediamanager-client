@@ -523,6 +523,30 @@ test('opens local media online and offline and loads the pinned engine only for 
   await context.setOffline(true); await page.reload(); await select(direct, remux); await checkDirect();
   assert.deepEqual(engineAssets, []);
   await context.setOffline(false);
+  // Withhold both browser signals of a presented picture on the first direct element.
+  await page.evaluate(() => {
+    const prototype = HTMLVideoElement.prototype;
+    const request = prototype.requestVideoFrameCallback;
+    prototype.requestVideoFrameCallback = function (callback) {
+      if (!this.matches('.surface > video')) return request.call(this, callback);
+      prototype.requestVideoFrameCallback = request;
+      window.stalledVideo = this;
+      this.getVideoPlaybackQuality = () => ({ totalVideoFrames: 0, droppedVideoFrames: 0 });
+      window.startupWatch = { started: performance.now(), cancelled: 0 };
+      this.cancelVideoFrameCallback = () => { startupWatch.cancelled++; };
+      return 1;
+    };
+  });
+  await start();
+  await page.waitForFunction(() => window.AVPlayer?.Instances.some(p => Number(p.getStats().videoFrameRenderCount) > 0));
+  await checkStats('Tier 3 · libmedia decoder');
+  const statistics = page.locator('details.playback-stats');
+  await statistics.locator('summary').click();
+  await statistics.getByText('The browser did not display the first video frame in time.').waitFor();
+  assert.ok(await page.evaluate(() => performance.now() - startupWatch.started >= 1500 && startupWatch.cancelled === 1
+    && !stalledVideo.isConnected && !stalledVideo.hasAttribute('src') && AVPlayer.Instances.length === 1));
+  await stop();
+  await page.waitForFunction(() => !AVPlayer.Instances.length);
   await page.getByRole('button', { name: 'Closing.mkv' }).click(); await start();
   await page.waitForFunction(() => window.AVPlayer?.Instances.some(p => Number(p.getStats().videoFrameRenderCount) > 0), null, { timeout: 24000 });
   await checkStats('Tier 3 · libmedia decoder');
