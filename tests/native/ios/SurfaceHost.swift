@@ -37,6 +37,9 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
         var buttons = "<button>Metal</button> <button>Sample</button> <button>Close</button>"
 #if MM_LIBMPV
         buttons += " <button>Seek video</button> <button>Open file</button> <button>Pause video</button> <button>Inspect video</button>"
+        if ProcessInfo.processInfo.arguments.contains("--sample-movie") {
+            buttons = "<button>Open AVC</button> <button>Movie samples</button> <button>Movie Metal</button> <button>Seek blue</button> <button>Play video</button> <button>Pause video</button> <button>Inspect output</button> <button>Close</button>"
+        }
 #endif
         web.loadHTMLString("""
             <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -97,6 +100,32 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
         case "Sample":
             presentDecodedFrame(surface)
 #if MM_LIBMPV
+        case "Open AVC":
+            guard let url = Bundle.main.url(forResource: "timeline", withExtension: "mkv") else { status("Missing AVC movie"); return }
+            let session = NativePlaybackSession(surface: surface)
+            do { try session.open(url, paused: true); player = session; status("Opened timeline") }
+            catch { status(error.localizedDescription) }
+        case "Movie samples", "Movie Metal":
+            do {
+                guard let player else { status("Missing player"); return }
+                try player.setMovieSamples((message.body as? String) == "Movie samples")
+                status("Switched movie output")
+            } catch { status(error.localizedDescription) }
+        case "Seek blue":
+            do { try player?.seek(3); status("Sought to blue") } catch { status(error.localizedDescription) }
+        case "Play video":
+            do { try player?.setPaused(false); status("Playing timeline") } catch { status(error.localizedDescription) }
+        case "Inspect output":
+            do {
+                guard let player else { status("Missing player"); return }
+                let state = try player.snapshot(), stats = try player.snapshot(statistics: true)
+                let ready = surface.sampleLayer.isReadyForDisplay && surface.sampleLayer.superlayer != nil
+                let output = stats["output"] as? String ?? "none", decoder = stats["hardwareDecoder"] as? String ?? "none"
+                let position = (state["time"] as? Double ?? 0), paused = state["paused"] as? Bool ?? false
+                let clock = surface.sampleLayer.controlTimebase.map { CMTimeGetSeconds(CMTimebaseGetTime($0)) } ?? -1
+                status(String(format: "%@ %@ paused %d ready %d position %.3f clock %.3f", output, decoder,
+                              paused ? 1 : 0, ready ? 1 : 0, position, clock))
+            } catch { status(error.localizedDescription) }
         case "Seek video":
             guard let player else { status("Missing player"); return }
             do { try player.seek(2); status("Paused seek") }

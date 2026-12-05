@@ -40,6 +40,49 @@ extension XCTestCase {
 }
 
 final class SurfaceTests: XCTestCase {
+#if MM_LIBMPV
+    @MainActor
+    func testOneMovieSwitchesBetweenMetalAndLiveVideoToolboxSamples() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--sample-movie"]
+        app.launch()
+        defer { app.terminate() }
+        XCUIDevice.shared.orientation = .portrait
+        let open = app.buttons["Open AVC"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20), app.debugDescription)
+        open.tap()
+        let green: ([UInt8]) -> Bool = { $0[1] > 170 && max($0[0], $0[2]) < 65 }
+        let blue: ([UInt8]) -> Bool = { $0[2] > 170 && max($0[0], $0[1]) < 65 }
+        let red: ([UInt8]) -> Bool = { $0[0] > 170 && max($0[1], $0[2]) < 65 }
+        try waitForPixel("Paused AVC on Metal", matching: green)
+        app.buttons["Movie samples"].tap()
+        app.buttons["Seek blue"].tap()
+        try waitForPixel("Same AVC on the sample layer after seeking", matching: blue)
+        app.buttons["Inspect output"].tap()
+        let sample = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'avsamplebuffer videotoolbox paused 1 ready 1'")).firstMatch
+        XCTAssertTrue(sample.waitForExistence(timeout: 6), app.debugDescription)
+        let words = sample.label.split(separator: " ")
+        let position = try XCTUnwrap(Double(words[7])), clock = try XCTUnwrap(Double(words[9]))
+        XCTAssertEqual(position, 3, accuracy: 0.13)
+        XCTAssertEqual(clock, position, accuracy: 0.13)
+        print(sample.label)
+        app.buttons["Play video"].tap()
+        try waitForPixel("Sample layer advances to the third AVC segment", matching: red)
+        app.buttons["Pause video"].tap()
+        app.buttons["Movie Metal"].tap()
+        try waitForPixel("Paused AVC returns from sample output to Metal", matching: red)
+        app.buttons["Seek blue"].tap()
+        try waitForPixel("Restored Metal decoder seeks back to blue", matching: blue)
+        app.buttons["Inspect output"].tap()
+        let metal = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'gpu-next ' AND label CONTAINS 'paused 1 ready 0 position 3.'")).firstMatch
+        XCTAssertTrue(metal.waitForExistence(timeout: 6), app.debugDescription)
+        print(metal.label)
+        app.buttons["Close"].tap()
+        XCTAssertTrue(app.staticTexts["Detached"].waitForExistence(timeout: 5))
+    }
+#endif
+
     @MainActor
     func testSwitchSurfacesUnderTheWebView() throws {
         continueAfterFailure = false

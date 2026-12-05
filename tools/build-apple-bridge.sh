@@ -13,4 +13,4 @@ cp "$work/rust/$rust_target/release/libmediamanager_ios.a" "$prefix/lib/"
 host=$(rustc -vV | sed -n 's/^host: //p')
 rust_nm="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-nm"
 "$rust_nm" --extern-only --defined-only --just-symbol-name "$prefix/lib/libmediamanager_ios.a" > "$work/exports-$sdk.txt"
-for name in create open seek set_paused snapshot free_string destroy; do grep -Fx "_mm_ios_player_$name" "$work/exports-$sdk.txt"; done
+for name in create open seek set_paused set_sample_output snapshot free_string destroy; do grep -Fx "_mm_ios_player_$name" "$work/exports-$sdk.txt"; done

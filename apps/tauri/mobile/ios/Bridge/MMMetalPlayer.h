@@ -7,6 +7,7 @@ MMIosPlayer * _Nullable mm_ios_player_create(void * _Nonnull metalLayer, bool al
 bool mm_ios_player_open(MMIosPlayer * _Nonnull player, const char * _Nonnull path, double seconds, bool paused);
 bool mm_ios_player_seek(MMIosPlayer * _Nonnull player, double seconds);
 bool mm_ios_player_set_paused(MMIosPlayer * _Nonnull player, bool paused);
+bool mm_ios_player_set_sample_output(MMIosPlayer * _Nonnull player, void * _Nullable layer);
 char * _Nullable mm_ios_player_snapshot(MMIosPlayer * _Nonnull player, bool statistics);
 void mm_ios_player_free_string(char * _Nonnull value);
 void mm_ios_player_destroy(MMIosPlayer * _Nonnull player);

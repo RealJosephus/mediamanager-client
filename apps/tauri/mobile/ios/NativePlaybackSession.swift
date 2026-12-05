@@ -1,5 +1,7 @@
 #if MM_LIBMPV || SWIFT_PACKAGE
 import Foundation
+import AVFoundation
+import AVKit
 import UIKit
 import UniformTypeIdentifiers
 #if canImport(PlaybackBridge)
@@ -29,6 +31,11 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
     private let surface: PlaybackVideoSurface
     private var player: OpaquePointer?
     private var file: PlaybackFile?
+    private(set) var usingMovieSamples = false
+    private var pip: AVPictureInPictureController?
+    private var pipReady: NSKeyValueObservation?
+    private var pipTimeout: DispatchWorkItem?
+    private var pipStart: ((Result<Void, Error>) -> Void)?
     private weak var picker: UIDocumentPickerViewController?
     private var selection: ((Result<Void, Error>) -> Void)?
 
@@ -65,10 +72,29 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
 
     func seek(_ seconds: Double) throws {
         guard let player, mm_ios_player_seek(player, seconds) else { throw NativePlaybackError("Cannot seek the media") }
+        pip?.invalidatePlaybackState()
     }
 
     func setPaused(_ paused: Bool) throws {
         guard let player, mm_ios_player_set_paused(player, paused) else { throw NativePlaybackError("Cannot change playback state") }
+        pip?.invalidatePlaybackState()
+    }
+
+    func setMovieSamples(_ enabled: Bool) throws {
+        guard let player else { throw NativePlaybackError("Open a movie first") }
+        guard usingMovieSamples != enabled else { return }
+        if enabled {
+            let state = try snapshot()
+            guard surface.attachMovieSamples(at: state["time"] as? Double ?? 0, paused: state["paused"] as? Bool ?? true)
+                else { throw NativePlaybackError("Cannot create the sample presentation clock") }
+        }
+        let target = enabled ? Unmanaged.passUnretained(surface.sampleLayer).toOpaque() : nil
+        guard mm_ios_player_set_sample_output(player, target) else {
+            if enabled { surface.resumeMetal() }
+            throw NativePlaybackError("Cannot switch video output")
+        }
+        usingMovieSamples = enabled
+        if !enabled { surface.resumeMetal() }
     }
 
     func snapshot(statistics: Bool = false) throws -> [String: Any] {
@@ -83,12 +109,26 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
             throw NativePlaybackError("Invalid playback state")
         }
         if let message = result["error"] as? String { stop(); throw NativePlaybackError(message) }
-        if !statistics { result["title"] = file?.url.lastPathComponent }
+        if !statistics {
+            result["title"] = file?.url.lastPathComponent
+            if AVPictureInPictureController.isPictureInPictureSupported() {
+                let decoder = try snapshot(statistics: true)["hardwareDecoder"] as? String
+                result["pictureInPictureAvailable"] = decoder == "videotoolbox" && pip == nil
+            }
+        }
         return result
     }
 
     func stop() {
+        if let controller = pip {
+            controller.delegate = nil
+            controller.stopPictureInPicture()
+            controller.contentSource = nil
+            pip = nil
+            finishPiPStart(.failure(NativePlaybackError("Playback closed")))
+        }
         if let player { mm_ios_player_destroy(player); self.player = nil }
+        if usingMovieSamples { surface.resumeMetal(); usingMovieSamples = false }
         file = nil
         surface.isHidden = true
     }
@@ -140,5 +180,91 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
     func presentationControllerDidDismiss(_ controller: UIPresentationController) {
         if controller.presentedViewController === picker { finish(.success(())) }
     }
+}
+
+extension NativePlaybackSession: AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate {
+    func startPictureInPicture(_ completion: @escaping (Result<Void, Error>) -> Void) {
+        do {
+            guard try snapshot()["pictureInPictureAvailable"] as? Bool == true else {
+                throw NativePlaybackError("Picture in Picture is unavailable for this movie")
+            }
+            try setMovieSamples(true)
+            let controller = AVPictureInPictureController(contentSource: surface.pictureInPictureSource(delegate: self))
+            pip = controller
+            controller.delegate = self
+            pipStart = completion
+            pipReady = controller.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] controller, _ in
+                DispatchQueue.main.async {
+                    guard let self, self.pip === controller, self.pipReady != nil, controller.isPictureInPicturePossible else { return }
+                    self.pipReady = nil
+                    controller.startPictureInPicture()
+                }
+            }
+            let timeout = DispatchWorkItem { [weak self, weak controller] in
+                guard let self, let controller, self.pip === controller, self.pipStart != nil else { return }
+                self.endPiP(controller, .failure(NativePlaybackError("Picture in Picture did not start")))
+            }
+            pipTimeout = timeout
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: timeout)
+        } catch { completion(.failure(error)) }
+    }
+
+    private func finishPiPStart(_ result: Result<Void, Error>) {
+        pipReady = nil
+        pipTimeout?.cancel()
+        pipTimeout = nil
+        let callback = pipStart
+        pipStart = nil
+        callback?(result)
+    }
+
+    private func endPiP(_ controller: AVPictureInPictureController, _ result: Result<Void, Error>) {
+        guard pip === controller else { return }
+        pip = nil
+        controller.delegate = nil
+        controller.stopPictureInPicture()
+        controller.contentSource = nil
+        do { try setMovieSamples(false); finishPiPStart(result) }
+        catch { finishPiPStart(.failure(error)) }
+    }
+
+    func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        if controller === pip { finishPiPStart(.success(())) }
+    }
+
+    func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+        endPiP(controller, .failure(error))
+    }
+
+    func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        endPiP(controller, .failure(NativePlaybackError("Picture in Picture stopped")))
+    }
+
+    func pictureInPictureController(_ controller: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void) {
+        completion(surface.window != nil)
+    }
+
+    func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {
+        if controller === pip { try? setPaused(!playing) }
+    }
+
+    func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool {
+        (try? snapshot()["paused"] as? Bool) ?? true
+    }
+
+    func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {
+        guard let duration = (try? snapshot()["duration"]) as? Double, duration > 0 else { return .invalid }
+        return CMTimeRange(start: .zero, duration: CMTime(seconds: duration, preferredTimescale: 1000000))
+    }
+
+    func pictureInPictureController(_ controller: AVPictureInPictureController, skipByInterval interval: CMTime,
+                                    completion completionHandler: @escaping () -> Void) {
+        defer { completionHandler() }
+        guard controller === pip, let state = try? snapshot(), let position = state["time"] as? Double,
+              let duration = state["duration"] as? Double, interval.seconds.isFinite else { return }
+        try? seek(max(0, min(duration, position + interval.seconds)))
+    }
+
+    func pictureInPictureController(_ controller: AVPictureInPictureController, didTransitionToRenderSize size: CMVideoDimensions) {}
 }
 #endif

@@ -31,7 +31,9 @@ on:
       - 'tools/patches/libplacebo-moltenvk-image-copy.patch'
       - 'tools/patches/mpv-moltenvk-resize.patch'
       - 'tools/patches/mpv-ios-audio-session.patch'
+      - 'tools/patches/mpv-apple-sample-output.patch'
       - 'tools/patches/ffmpeg-ios-simulator-videotoolbox.patch'
+      - 'tools/patches/ffmpeg-ios-rubberband-libcxx.patch'
       - 'tools/patches/rubberband-apple-size-type.patch'
       - 'tests/native/mpv-playback.c'
       - 'tests/native/ios/**'
@@ -67,11 +69,15 @@ jobs:
           export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" PKG_CONFIG_PATH=
           source tools/apple-player-target.sh "$APPLE_SDK"
           pkg-config --static --libs mpv | grep -F -- '-framework AVFoundation'
-          xcrun --sdk "$APPLE_SDK" clang -target "$triple" -Wall -Wextra -Werror tests/native/mpv-playback.c \
+          pkg-config --static --libs-only-l libavfilter | tr ' ' '\n' > .test-input/ios-player/filter-libraries.txt
+          grep -Fx -- '-lc++' .test-input/ios-player/filter-libraries.txt
+          if grep -Fx -- '-lstdc++' .test-input/ios-player/filter-libraries.txt; then exit 1; fi
+          sdkroot=$(xcrun --sdk "$APPLE_SDK" --show-sdk-path)
+          xcrun --sdk "$APPLE_SDK" clang -isysroot "$sdkroot" -target "$triple" -Wall -Wextra -Werror tests/native/mpv-playback.c \
             $(pkg-config --static --cflags --libs mpv) -o .test-input/ios-player/playback
           xcrun vtool -show-build .test-input/ios-player/playback | grep -E "platform[[:space:]]+$macho_platform$"
-          xcrun --sdk "$APPLE_SDK" clang -target "$triple" -Wall -Wextra -Werror tests/native/ios/stretch-audio.c \
-            $(pkg-config --static --cflags --libs rubberband) -lc++ -o .test-input/ios-player/stretch-audio
+          xcrun --sdk "$APPLE_SDK" clang -isysroot "$sdkroot" -target "$triple" -Wall -Wextra -Werror tests/native/ios/stretch-audio.c \
+            $(pkg-config --static --cflags --libs libavfilter rubberband) -o .test-input/ios-player/stretch-audio
           jq -r 'keys[]' "$prefix/share/ios-sources.json" | while read -r name; do
             test -n "$(find "$prefix/share/licenses/$name" -maxdepth 1 -type f -print -quit)"
           done

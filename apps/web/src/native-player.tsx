@@ -7,7 +7,7 @@ import { HeadsetOptions } from './headset-options';
 import type { SavedHeadsetLayout } from './headset-layout';
 
 interface Status extends TransportState {
-  title: string | null; immersiveAvailable?: boolean; notice?: string; documentRevision?: number;
+  title: string | null; immersiveAvailable?: boolean; pictureInPictureAvailable?: boolean; notice?: string; documentRevision?: number;
   stereoMode?: string; projectionMode?: string; hasSubtitles?: boolean; savedLayout?: SavedHeadsetLayout; layoutPending?: boolean;
 }
 
@@ -77,6 +77,8 @@ export function NativePlayerApp() {
       <button className="secondary" onClick={() => void command('choose_file')}><Icon name="folder" />{t('player:openFile')}</button>
     </header>
     {state.title && <div className="native-statistics"><StatisticsPanel read={readStatistics} />
+      {state.pictureInPictureAvailable && <button className="secondary" onClick={() => void command('picture_in_picture')}>
+        {t('player:pictureInPicture')}</button>}
       {state.immersiveAvailable && <HeadsetOptions key={state.documentRevision ?? state.title}
         title={state.title} stereoMode={state.stereoMode} projectionMode={state.projectionMode} hasSubtitles={state.hasSubtitles}
         saved={state.savedLayout} loading={state.layoutPending}

@@ -72,6 +72,19 @@ final class PlaybackVideoSurface: UIView {
         AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer: sampleLayer, playbackDelegate: delegate)
     }
 
+    func attachMovieSamples(at seconds: Double, paused: Bool) -> Bool {
+        var clock: CMTimebase?
+        guard superview != nil, CMTimebaseCreateWithSourceClock(allocator: kCFAllocatorDefault,
+            sourceClock: CMClockGetHostTimeClock(), timebaseOut: &clock) == noErr, let clock else { return false }
+        sampleLayer.flushAndRemoveImage()
+        CMTimebaseSetTime(clock, time: CMTime(seconds: seconds, preferredTimescale: 1000000))
+        CMTimebaseSetRate(clock, rate: paused ? 0 : 1)
+        sampleLayer.controlTimebase = clock
+        sampleLayer.frame = bounds
+        layer.addSublayer(sampleLayer)
+        return true
+    }
+
     func resumeMetal() {
         sampleLayer.flushAndRemoveImage()
         sampleLayer.controlTimebase = nil

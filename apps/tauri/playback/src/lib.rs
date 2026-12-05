@@ -273,6 +273,27 @@ impl<S> NativePlayer<S> {
         self.command(&["set", "pause", if paused { "yes" } else { "no" }])
     }
 
+    /// Switch the existing video chain without interrupting the audio or reopening the document.
+    ///
+    /// # Safety
+    /// The caller owns the AVSampleBufferDisplayLayer and its timebase until the output is removed.
+    #[cfg(any(target_os = "ios", target_os = "tvos"))]
+    pub unsafe fn set_apple_sample_output(
+        &self,
+        layer: Option<NonNull<std::ffi::c_void>>,
+    ) -> Result<(), String> {
+        if let Some(layer) = layer {
+            self.command(&[
+                "set",
+                "vo-avsamplebuffer-layer",
+                &(layer.as_ptr() as usize).to_string(),
+            ])?;
+            self.command(&["set", "vo", "avsamplebuffer"])
+        } else {
+            self.command(&["set", "vo", "gpu-next"])
+        }
+    }
+
     /// Configure an idle player to pack two HEVC views into a full-width stereo frame.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pub fn enable_hevc_stereo(&self) -> Result<(), String> {

@@ -28,6 +28,8 @@ targets:
         buildPhase: resources
       - path: ../../../.test-input/ios-native/movie.mkv
         buildPhase: resources
+      - path: ../../../.test-input/ios-native/timeline.mkv
+        buildPhase: resources
       - path: ../../../LICENSE
         buildPhase: resources
       - path: ../../../.test-input/ios-native/licenses

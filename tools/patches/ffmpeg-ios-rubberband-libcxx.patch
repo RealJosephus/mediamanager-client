@@ -1,0 +1,11 @@
+--- a/configure
++++ b/configure
+@@ -7376,3 +7376,7 @@
+ enabled librtmp           && require_pkg_config librtmp librtmp librtmp/rtmp.h RTMP_Socket
+-enabled librubberband     && require_pkg_config librubberband "rubberband >= 1.8.1" rubberband/rubberband-c.h rubberband_new -lstdc++ && append librubberband_extralibs "-lstdc++"
++if enabled librubberband; then
++    rubberband_cxxlib=-lstdc++
++    test "$target_os" = darwin && rubberband_cxxlib=-lc++
++    require_pkg_config librubberband "rubberband >= 1.8.1" rubberband/rubberband-c.h rubberband_new "$rubberband_cxxlib" && append librubberband_extralibs "$rubberband_cxxlib"
++fi
+ enabled libshaderc        && require_pkg_config spirv_library "shaderc >= 2019.1" shaderc/shaderc.h shaderc_compiler_initialize

@@ -43,7 +43,9 @@ settings = app.fetch('settings').fetch('base')
 settings['OTHER_LDFLAGS'] = ['$(inherited)', *Shellwords.split(ENV.fetch('MM_PLAYER_LDFLAGS'))]
 files = app.fetch('sources')
 files << { 'path' => 'PlaybackLicenses', 'type' => 'folder', 'buildPhase' => 'resources' } unless files.any? { |s| s.is_a?(Hash) && s['path'] == 'PlaybackLicenses' }
-app.fetch('info').fetch('properties').merge!('UIFileSharingEnabled' => true, 'LSSupportsOpeningDocumentsInPlace' => true)
+info = app.fetch('info').fetch('properties')
+info.merge!('UIFileSharingEnabled' => true, 'LSSupportsOpeningDocumentsInPlace' => true)
+info['UIBackgroundModes'] = Array(info['UIBackgroundModes']) | ['audio']
 File.write(path, YAML.dump(project))
 RUBY
 xcodegen generate --spec gen/apple/project.yml
@@ -60,6 +62,7 @@ for key in UIFileSharingEnabled LSSupportsOpeningDocumentsInPlace; do
   test "$(plutil -extract "$key" raw -expect bool "$app/Info.plist")" = true
 done
 binary=$(plutil -extract CFBundleExecutable raw "$app/Info.plist")
+plutil -extract UIBackgroundModes json -o - "$app/Info.plist" | jq -e 'index("audio") != null'
 xcrun vtool -show-build "$app/$binary" | grep -E "platform[[:space:]]+$platform$"
 xcrun nm -uj "$app/$binary" > "$link_dir/$rust_target.imports"
 if grep -E '^_(mm_ios_player_|mpv_)' "$link_dir/$rust_target.imports"; then

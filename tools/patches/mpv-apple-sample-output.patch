@@ -1,0 +1,19 @@
+--- a/meson.build
++++ b/meson.build
+@@ -1383,3 +1383,3 @@
+     if features['vulkan'] and features['moltenvk']
+-        sources += files('video/out/vulkan/context_moltenvk.m')
++        sources += files('video/out/vulkan/context_moltenvk.m', 'video/out/vo_avsamplebuffer.m')
+     endif
+--- a/video/out/vo.c
++++ b/video/out/vo.c
+@@ -42,2 +42,3 @@
+ extern const struct vo_driver video_out_mediacodec_embed;
++extern const struct vo_driver video_out_avsamplebuffer;
+ extern const struct vo_driver video_out_x11;
+@@ -102,2 +103,5 @@
+     // should not be auto-selected
++#if HAVE_MOLTENVK
++    &video_out_avsamplebuffer,
++#endif
+     &video_out_image,

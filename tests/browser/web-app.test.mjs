@@ -41,6 +41,33 @@ test('touching a hidden native transport reveals it before a second tap pauses t
   await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
 });
 
+test('offers system Picture in Picture only when the current native movie supports it', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript(() => {
+    window.pipAvailable = false;
+    window.pipStarts = 0;
+    window.__TAURI_INTERNALS__ = { invoke: async command => {
+      if (command === 'playback_status') return { title: 'Movie.mkv', time: 3, duration: 14, paused: true, ended: false,
+        pictureInPictureAvailable: window.pipAvailable };
+      if (command === 'picture_in_picture') { window.pipStarts++; window.pipAvailable = false; return; }
+      throw Error('Unexpected native command ' + command);
+    } };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/?native`);
+  await page.getByText('Movie.mkv', { exact: true }).waitFor();
+  const pip = page.getByRole('button', { name: 'Picture in Picture' });
+  assert.equal(await pip.count(), 0);
+  await page.evaluate(() => { window.pipAvailable = true; });
+  await pip.click();
+  await pip.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => window.pipStarts), 1);
+});
+
 test('operates the headset panel with keyboard and touch and sends the selected projection to the host', async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

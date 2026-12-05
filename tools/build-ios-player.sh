@@ -121,6 +121,8 @@ build_meson libplacebo -Ddemos=false -Dauto_features=disabled -Dvulkan=enabled -
 bash "$tools_dir/build-ios-ffmpeg.sh" "$work" "$sdk" --with-player-libraries
 bash "$tools_dir/patch-mpv-moltenvk.sh" "$work"
 git -C "$work/mpv" apply "$tools_dir/patches/mpv-ios-audio-session.patch"
+git -C "$work/mpv" apply "$tools_dir/patches/mpv-apple-sample-output.patch"
+cp "$root/apps/tauri/ios/"{vo_avsamplebuffer.m,ImageSample.h} "$work/mpv/video/out/"
 build_meson mpv -Dauto_features=disabled -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dgl=disabled \
   -Dvulkan=enabled -Dmoltenvk=enabled -Dvideotoolbox-pl=enabled -Daudiounit=enabled -Drubberband=enabled
 for feature in VULKAN MOLTENVK VIDEOTOOLBOX_PL AUDIOUNIT RUBBERBAND; do

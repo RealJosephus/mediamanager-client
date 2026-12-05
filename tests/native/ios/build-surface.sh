@@ -9,7 +9,11 @@ ffmpeg -loglevel error -y -f lavfi -i color=magenta:size=128x72:rate=4 -t 1 -an 
   -pix_fmt yuv420p -g 1 -flags:v +bitexact -fflags +bitexact -map_metadata -1 "$work/frame.mp4"
 ffmpeg -loglevel error -y -f lavfi -i 'color=lime:s=128x72:r=8:d=1' -f lavfi -i 'color=blue:s=128x72:r=8:d=2' \
   -filter_complex 'concat=n=2:v=1:a=0' -threads 1 -c:v ffv1 -fflags +bitexact -map_metadata -1 "$work/movie.mkv"
-shasum -a 256 "$work/frame.mp4" "$work/movie.mkv"
+ffmpeg -loglevel error -y -f lavfi -i 'color=lime:s=128x72:r=8:d=2' -f lavfi -i 'color=blue:s=128x72:r=8:d=2' \
+  -f lavfi -i 'color=red:s=128x72:r=8:d=10' -f lavfi -i sine=sample_rate=48000:duration=14 \
+  -filter_complex 'concat=n=3:v=1:a=0[v]' -map '[v]' -map 3:a -threads 1 -c:v libx264 -pix_fmt yuv420p -g 8 \
+  -c:a flac -fflags +bitexact -map_metadata -1 "$work/timeline.mkv"
+shasum -a 256 "$work/frame.mp4" "$work/movie.mkv" "$work/timeline.mkv"
 export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" PKG_CONFIG_PATH=
 packages=(libavformat libavcodec libavutil)
 settings=()

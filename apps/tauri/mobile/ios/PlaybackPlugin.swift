@@ -82,6 +82,19 @@ final class PlaybackPlugin: Plugin {
     }
     @objc func stop(_ invoke: Invoke) { withPlayback(invoke) { $0.stop(); return nil } }
 
+    @objc func pictureInPicture(_ invoke: Invoke) {
+        DispatchQueue.main.async {
+            do {
+                try self.playback().startPictureInPicture { result in
+                    switch result {
+                    case .success: invoke.resolve()
+                    case .failure(let error): invoke.reject(error.localizedDescription)
+                    }
+                }
+            } catch { invoke.reject(error.localizedDescription) }
+        }
+    }
+
     @objc func fullscreen(_ invoke: Invoke) {
         DispatchQueue.main.async {
             do {

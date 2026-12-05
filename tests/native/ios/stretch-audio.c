@@ -1,10 +1,12 @@
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <libavfilter/avfilter.h>
 #include <rubberband/rubberband-c.h>
 
 int main(void)
 {
+    assert(avfilter_get_by_name("rubberband"));
     RubberBandState state = rubberband_new(48000, 1, RubberBandOptionProcessRealTime | RubberBandOptionThreadingNever, 1.0, 1.0);
     assert(state);
     rubberband_set_time_ratio(state, 1.25);

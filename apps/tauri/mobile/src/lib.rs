@@ -92,6 +92,11 @@ async fn fullscreen(webview: Webview, enabled: bool) -> Result<Value, String> {
 }
 
 #[tauri::command]
+async fn picture_in_picture(webview: Webview) -> Result<Value, String> {
+    call(webview, "pictureInPicture", json!({})).await
+}
+
+#[tauri::command]
 async fn stop(webview: Webview) -> Result<Value, String> {
     call(webview, "stop", json!({})).await
 }
@@ -118,6 +123,7 @@ pub fn run() {
             set_paused,
             seek,
             fullscreen,
+            picture_in_picture,
             stop
         ])
         .run(tauri::generate_context!())

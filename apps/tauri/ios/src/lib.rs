@@ -50,6 +50,19 @@ fn report(result: Result<(), String>) -> bool {
 }
 
 /// # Safety
+/// The caller owns the player and retains a supplied AVSampleBufferDisplayLayer until switching back.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mm_ios_player_set_sample_output(
+    player: *mut IosPlayer,
+    layer: *mut c_void,
+) -> bool {
+    let Some(player) = (unsafe { player.as_ref() }) else {
+        return false;
+    };
+    report(unsafe { player.0.set_apple_sample_output(NonNull::new(layer)) })
+}
+
+/// # Safety
 /// The handle must be live and the path must be a null-terminated UTF-8 string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mm_ios_player_open(
