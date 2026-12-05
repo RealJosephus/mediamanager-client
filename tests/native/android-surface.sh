@@ -10,13 +10,18 @@ mkdir -p "$out"/{assets,classes,lib/x86_64}
 ffmpeg -v error -f lavfi -i 'color=lime:s=128x72:r=8:d=30' -f lavfi -i 'color=magenta:s=128x72:r=8:d=30' \
   -filter_complex 'concat=n=2:v=1:a=0' -threads 1 -c:v ffv1 -fflags +bitexact -y "$out/assets/colors.mkv"
 ffmpeg -v error -f lavfi -i 'color=lime:s=256x144:r=30:d=30' -f lavfi -i 'color=magenta:s=256x144:r=30:d=30' \
-  -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=60' -filter_complex 'concat=n=2:v=1:a=0[v]' \
-  -map '[v]' -map 2:a -threads 1 -c:v libx264 -preset ultrafast -profile:v baseline -bf 0 -g 30 \
-  -c:a aac -fflags +bitexact -map_metadata -1 -y "$out/assets/tv-colors.mp4"
-ffmpeg -v error -f lavfi -i 'color=lime:s=1280x720:r=120:d=45' -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=45' \
+  -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=60' -i tests/native/android-app/tv-captions.ass \
+  -filter_complex 'concat=n=2:v=1:a=0[v]' -map '[v]' -map 2:a -map 3:s -threads 1 -c:v libx264 -preset ultrafast \
+  -profile:v baseline -bf 0 -g 30 -c:a aac -c:s ass -disposition:s:0 default -fflags +bitexact -map_metadata -1 \
+  -attach /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf -metadata:s:t:0 mimetype=application/x-truetype-font \
+  -y "$out/assets/tv-colors.mkv"
+cp /usr/share/doc/fonts-dejavu-core/copyright "$out/assets/DejaVuSans-LICENSE"
+ffmpeg -v error -f lavfi -i 'color=lime:s=1280x720:r=120:d=45,format=rgb24,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p' \
+  -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=45' \
   -threads 2 -c:v libx264 -preset ultrafast -profile:v baseline -bf 0 -g 120 -c:a aac -fflags +bitexact \
+  -colorspace bt709 -color_trc bt709 -color_primaries bt709 -color_range tv \
   -map_metadata -1 -y "$out/assets/tv-pressure.mp4"
-sha256sum "$out/assets/colors.mkv" "$out"/assets/tv-*.mp4 "$prefix/lib/libmpv.so" "$prefix/lib/libmediamanager_android.so"
+sha256sum "$out/assets/colors.mkv" "$out"/assets/tv-* "$prefix/lib/libmpv.so" "$prefix/lib/libmediamanager_android.so"
 cp -L "$prefix"/lib/*.so "$out/lib/x86_64/"
 javac --release 8 -classpath "$api" -d "$out/classes" \
   apps/tauri/android/java/dev/mediamanager/playback/*.java tests/native/android-app/*.java

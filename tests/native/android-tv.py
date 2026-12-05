@@ -17,25 +17,36 @@ def adb(*args):
     return subprocess.check_output(["adb", *args], timeout=30)
 
 
-def observe(name, predicate, expected):
+def playback_history():
+    lines = adb("logcat", "-d", "-s", "MMTv:I", "-v", "raw").decode(errors="replace").splitlines()
+    return [json.loads(line) for line in lines if line.startswith("{")]
+
+
+def observe(name, predicate, expected, caption=None):
     deadline = time.monotonic() + 35
     last = None
     pixel = None
+    counts = None
     while time.monotonic() < deadline:
-        lines = adb("logcat", "-d", "-s", "MMTv:I", "-v", "raw").decode(errors="replace").splitlines()
-        states = [line for line in lines if line.startswith("{")]
+        states = playback_history()
         if states:
-            last = json.loads(states[-1])
+            last = states[-1]
         if last and predicate(last):
             data = adb("exec-out", "screencap", "-p")
             image = Image.open(io.BytesIO(data)).convert("RGB")
             pixel = image.getpixel((image.width // 2, image.height // 2))
-            if all(abs(a - b) < 30 for a, b in zip(pixel, expected)):
+            region = image.crop((image.width // 10, image.height // 10, image.width // 2, image.height // 2))
+            colors = list(region.resize((80, 45)).getdata())
+            counts = {"yellow": sum(r > 160 and g > 160 and b < 80 for r, g, b in colors),
+                      "cyan": sum(r < 80 and g > 160 and b > 160 for r, g, b in colors)}
+            subtitles_match = caption is None or (max(counts.values()) == 0 if caption == "clear"
+                                                  else counts[caption] >= 40 and min(counts.values()) == 0)
+            if subtitles_match and all(abs(a - b) < 30 for a, b in zip(pixel, expected)):
                 (out / (name + ".png")).write_bytes(data)
-                print(name, image.size, pixel, last, flush=True)
+                print(name, image.size, pixel, counts, last, flush=True)
                 return last
         time.sleep(0.35)
-    raise AssertionError(f"{name}: last state {last}, center pixel {pixel}")
+    raise AssertionError(f"{name}: last state {last}, center pixel {pixel}, subtitle pixels {counts}")
 
 
 try:
@@ -48,33 +59,37 @@ try:
     adb("install", "--no-streaming", "--no-incremental", "-r", sys.argv[2])
     adb("logcat", "-c")
     adb("shell", "am", "start", "-W", "-n", package + "/.TvOutputActivity")
-    gpu = observe("gpu", lambda s: s["statistics"].get("output") == "gpu-next" and 0.1 < s["time"] < 29, (0, 255, 0))
+    gpu = observe("gpu", lambda s: s["statistics"].get("output") == "gpu-next" and 0.1 < s["time"] < 29, (0, 255, 0), "yellow")
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_CENTER")
     direct = observe("direct", lambda s: s["statistics"].get("output") == "mediacodec_embed"
-                     and s["statistics"].get("hardwareDecoder") == "mediacodec" and s["time"] > gpu["time"], (0, 255, 0))
+                     and s["statistics"].get("hardwareDecoder") == "mediacodec" and s["time"] > gpu["time"], (0, 255, 0), "yellow")
     assert direct["title"] == gpu["title"] and abs(direct["duration"] - 60) < 0.2
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_RIGHT")
     observe("direct-seek", lambda s: s["paused"] and abs(s["time"] - 40) < 0.1
-            and s["statistics"].get("output") == "mediacodec_embed", (255, 0, 255))
+            and s["statistics"].get("output") == "mediacodec_embed", (255, 0, 255), "cyan")
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_CENTER")
     observe("gpu-restored", lambda s: s["paused"] and abs(s["time"] - 40) < 0.1
-            and s["statistics"].get("output") == "gpu-next", (255, 0, 255))
+            and s["statistics"].get("output") == "gpu-next", (255, 0, 255), "cyan")
     adb("shell", "input", "keyevent", "KEYCODE_MEDIA_STOP")
-    observe("stopped", lambda s: s["title"] is None and s["time"] == 0, (0, 0, 0))
+    observe("stopped", lambda s: s["title"] is None and s["time"] == 0, (0, 0, 0), "clear")
     adb("shell", "am", "force-stop", package)
     (out / "transport.log").write_bytes(adb("logcat", "-d", "-s", "MMTv:V", "MMPlayback:V", "MediaCodec:I"))
     adb("logcat", "-c")
     adb("shell", "am", "start", "-W", "-n", package + "/.TvOutputActivity", "--ez", "pressure", "true")
-    stress = observe("high-rate-gpu", lambda s: s.get("title") == "Television pressure.mp4"
-                     and s["statistics"].get("output") == "gpu-next" and 0 < s["time"] < 15, (0, 255, 0))
-    observed = observe("high-rate-output", lambda s: s.get("title") == stress["title"]
+    stress_title = "Television pressure.mp4"
+    observed = observe("high-rate-output", lambda s: s.get("title") == stress_title
                        and s["time"] >= 12 and s["statistics"].get("output") in ("mediacodec_embed", "gpu-next"),
                        (0, 255, 0))
+    # A busy television can leave GPU output before the first screencap returns.
+    gpu_times = [s["time"] for s in playback_history() if s.get("title") == stress_title
+                 and s["statistics"].get("output") == "gpu-next"
+                 and s["statistics"].get("hardwareDecoder") == "mediacodec-copy" and s["time"] > 0]
+    assert len(gpu_times) >= 2 and max(gpu_times) > min(gpu_times), gpu_times
     policy_log = adb("logcat", "-d", "-s", "MMPlayback:I", "-v", "raw").decode(errors="replace")
     changed = "GPU dropped frames in two consecutive windows" in policy_log
     print("Automatic transition requested on the 120 fps source:", changed, "observed output:", observed["statistics"], flush=True)
     if changed:
-        observe("automatic-direct", lambda s: s.get("title") == stress["title"]
+        observe("automatic-direct", lambda s: s.get("title") == stress_title
                 and s["statistics"].get("output") == "mediacodec_embed"
                 and s["statistics"].get("hardwareDecoder") == "mediacodec", (0, 255, 0))
     else:

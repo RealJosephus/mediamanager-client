@@ -3,6 +3,7 @@ package dev.mediamanager.playback;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.database.Cursor;
+import android.graphics.PixelFormat;
 import android.net.Uri;
 import android.os.CancellationSignal;
 import android.os.Handler;
@@ -13,6 +14,7 @@ import android.provider.OpenableColumns;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
+import android.widget.FrameLayout;
 import java.io.File;
 import java.io.IOException;
 import java.util.concurrent.ExecutorService;
@@ -21,9 +23,11 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /** Place this view below the transparent WebView. Surface destruction joins the native renderer. */
-public final class PlaybackSurface extends SurfaceView implements SurfaceHolder.Callback, AutoCloseable {
+public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.Callback, AutoCloseable {
     static { System.loadLibrary("mediamanager_android"); }
     private final boolean allowSoftwareGpu;
+    private final SurfaceView picture;
+    private final SurfaceView subtitleLayer;
     private long player;
     private String source;
     private Uri document;
@@ -37,13 +41,23 @@ public final class PlaybackSurface extends SurfaceView implements SurfaceHolder.
     private String title;
     private double resumeTime;
     private boolean paused, closed, surfaceReady, directVideo;
+    private boolean pictureReady, subtitlesReady;
 
     public PlaybackSurface(Context context, boolean allowSoftwareGpu) {
         super(context);
         this.allowSoftwareGpu = allowSoftwareGpu;
         int mode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK;
         tvOutput = mode == Configuration.UI_MODE_TYPE_TELEVISION ? new TvVideoOutputPolicy() : null;
-        getHolder().addCallback(this);
+        picture = new SurfaceView(context);
+        picture.getHolder().addCallback(this);
+        addView(picture, new LayoutParams(-1, -1));
+        if (tvOutput != null) {
+            subtitleLayer = new SurfaceView(context);
+            subtitleLayer.setZOrderMediaOverlay(true);
+            subtitleLayer.getHolder().setFormat(PixelFormat.TRANSLUCENT);
+            subtitleLayer.getHolder().addCallback(this);
+            addView(subtitleLayer, new LayoutParams(-1, -1));
+        } else subtitleLayer = null;
     }
 
     private static void mainThread() {
@@ -141,9 +155,10 @@ public final class PlaybackSurface extends SurfaceView implements SurfaceHolder.
 
     private void attachPlayer() {
         if (!surfaceReady || player != 0) return;
-        player = attach(getHolder().getSurface(), allowSoftwareGpu);
+        SurfaceHolder output = picture.getHolder();
+        player = attach(output.getSurface(), subtitleLayer == null ? null : subtitleLayer.getHolder().getSurface(), allowSoftwareGpu);
         if (directVideo) videoOutput(player, true);
-        int width = getHolder().getSurfaceFrame().width(), height = getHolder().getSurfaceFrame().height();
+        int width = output.getSurfaceFrame().width(), height = output.getSurfaceFrame().height();
         if (width > 0 && height > 0) resize(player, width, height);
     }
 
@@ -249,7 +264,8 @@ public final class PlaybackSurface extends SurfaceView implements SurfaceHolder.
     }
 
     @Override public void surfaceCreated(SurfaceHolder holder) {
-        if (closed || surfaceReady) return;
+        if (holder == picture.getHolder()) pictureReady = true; else subtitlesReady = true;
+        if (closed || surfaceReady || !pictureReady || (subtitleLayer != null && !subtitlesReady)) return;
         surfaceReady = true;
         if (document != null) readDocument();
         else if (source != null) {
@@ -260,10 +276,12 @@ public final class PlaybackSurface extends SurfaceView implements SurfaceHolder.
     }
 
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-        if (player != 0 && width > 0 && height > 0) resize(player, width, height);
+        if (holder == picture.getHolder() && player != 0 && width > 0 && height > 0) resize(player, width, height);
     }
 
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
+        if (holder == picture.getHolder()) pictureReady = false; else subtitlesReady = false;
+        if (!surfaceReady) return;
         surfaceReady = false;
         if (tvOutput != null) tvOutput.interrupt();
         cancelOpening();
@@ -290,11 +308,12 @@ public final class PlaybackSurface extends SurfaceView implements SurfaceHolder.
         if (closed) return;
         stop();
         closed = true;
-        getHolder().removeCallback(this);
+        picture.getHolder().removeCallback(this);
+        if (subtitleLayer != null) subtitleLayer.getHolder().removeCallback(this);
         reader.shutdown();
     }
 
-    private static native long attach(Surface surface, boolean software);
+    private static native long attach(Surface surface, Surface subtitles, boolean software);
     private static native void load(long player, String source, double position, boolean paused);
     private static native void pause(long player, boolean paused);
     private static native void seekTo(long player, double seconds);

@@ -15,7 +15,7 @@ unsafe extern "C" {
     fn av_jni_set_java_vm(vm: *mut c_void, log_context: *mut c_void) -> jint;
 }
 
-type Player = NativePlayer<GlobalRef>;
+type Player = NativePlayer<(GlobalRef, Option<GlobalRef>)>;
 thread_local! { static PLAYERS: RefCell<HashMap<jlong, Player>> = RefCell::new(HashMap::new()); }
 static NEXT_ID: AtomicI64 = AtomicI64::new(1);
 
@@ -42,6 +42,7 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_attach(
     mut env: JNIEnv,
     _: JClass,
     surface: JObject,
+    subtitle_surface: JObject,
     software: jboolean,
 ) -> jlong {
     let result = (|| {
@@ -52,8 +53,26 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_attach(
         let owner = env.new_global_ref(surface).map_err(|e| e.to_string())?;
         let reference =
             NonNull::new(owner.as_obj().as_raw().cast()).ok_or("Missing video Surface")?;
-        // The global reference belongs to NativePlayer until all rendering and decoding threads have joined.
-        let player = unsafe { Player::attach_android(owner, reference, software == JNI_TRUE)? };
+        let subtitles = if subtitle_surface.is_null() {
+            None
+        } else {
+            Some(
+                env.new_global_ref(subtitle_surface)
+                    .map_err(|e| e.to_string())?,
+            )
+        };
+        let subtitle_ref = subtitles
+            .as_ref()
+            .and_then(|view| NonNull::new(view.as_obj().as_raw().cast()));
+        // Both surfaces outlive the VO and decoder threads that use their JNI references.
+        let player = unsafe {
+            Player::attach_android(
+                (owner, subtitles),
+                reference,
+                subtitle_ref,
+                software == JNI_TRUE,
+            )?
+        };
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         PLAYERS.with_borrow_mut(|players| players.insert(id, player));
         Ok(id)

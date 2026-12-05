@@ -59,20 +59,29 @@ impl<S> NativePlayer<S> {
     /// Attaches Android/EGL to a Java Surface held by the caller.
     ///
     /// # Safety
-    /// The reference must be a live JNI global reference owned by `surface`. The process
+    /// Both references must be live JNI global references owned by `surface`. The process
     /// must have registered its Java VM with FFmpeg before calling this method.
     #[cfg(target_os = "android")]
     pub unsafe fn attach_android(
         surface: S,
         reference: NonNull<std::ffi::c_void>,
+        subtitle_surface: Option<NonNull<std::ffi::c_void>>,
         allow_software_gpu: bool,
     ) -> Result<Self, String> {
-        Self::create(
+        let player = Self::create(
             surface,
             (reference.as_ptr() as usize).to_string(),
             "android",
             allow_software_gpu,
-        )
+        )?;
+        if let Some(subtitles) = subtitle_surface {
+            player.command(&[
+                "set",
+                "android-subtitle-wid",
+                &(subtitles.as_ptr() as usize).to_string(),
+            ])?;
+        }
+        Ok(player)
     }
 
     /// Creates a gpu-next renderer for a caller-owned CAMetalLayer.

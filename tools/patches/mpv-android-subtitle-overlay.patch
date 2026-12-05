@@ -1,0 +1,101 @@
+diff --git a/meson.build b/meson.build
+index b15f310..b3a3d50 100644
+--- a/meson.build
++++ b/meson.build
+@@ -500,6 +500,7 @@ if features['android']
+     sources += files('misc/jni.c',
+                      'osdep/android/strnlen.c',
+                      'video/out/android_common.c',
++                     'video/out/subtitle_overlay.c',
+                      'video/out/vo_mediacodec_embed.c')
+ endif
+ 
+diff --git a/options/options.c b/options/options.c
+index a432414..fea4c51 100644
+--- a/options/options.c
++++ b/options/options.c
+@@ -250,6 +250,7 @@ static const m_option_t mp_vo_opt_list[] = {
+ #endif
+ #if HAVE_EGL_ANDROID
+     {"android-surface-size", OPT_SIZE_BOX(android_surface_size)},
++    {"android-subtitle-wid", OPT_INT64(android_subtitle_wid)},
+ #endif
+ #if HAVE_D3D11
+     {"d3d11-composition-size", OPT_SIZE_BOX(d3d11_composition_size)},
+diff --git a/options/options.h b/options/options.h
+index 1f8e7cb..848e1bc 100644
+--- a/options/options.h
++++ b/options/options.h
+@@ -86,6 +86,7 @@ typedef struct mp_vo_opts {
+     int video_sync;
+ 
+     struct m_geometry android_surface_size;
++    int64_t android_subtitle_wid;
+ 
+     struct m_geometry d3d11_composition_size;
+ 
+diff --git a/video/out/vo_mediacodec_embed.c b/video/out/vo_mediacodec_embed.c
+index 985b526..bc40c87 100644
+--- a/video/out/vo_mediacodec_embed.c
++++ b/video/out/vo_mediacodec_embed.c
+@@ -21,12 +21,15 @@
+ 
+ #include "common/common.h"
+ #include "vo.h"
++#include "subtitle_overlay.h"
+ #include "video/mp_image.h"
+ #include "video/hwdec.h"
+ 
+ struct priv {
+     struct mp_image *next_image;
+     struct mp_hwdec_ctx hwctx;
++    struct mm_subtitle_overlay *subtitles;
++    double subtitle_pts;
+ };
+ 
+ static AVBufferRef *create_mediacodec_device_ref(struct vo *vo)
+@@ -61,6 +64,14 @@ static int preinit(struct vo *vo)
+         return -1;
+     }
+ 
++    p->subtitle_pts = MP_NOPTS_VALUE;
++    if (vo->opts->android_subtitle_wid) {
++        p->subtitles = mm_subtitle_overlay_create(vo, vo->opts->android_subtitle_wid);
++        if (!p->subtitles) {
++            av_buffer_unref(&p->hwctx.av_device_ref);
++            return -1;
++        }
++    }
+     hwdec_devices_add(vo->hwdec_devs, &p->hwctx);
+     return 0;
+ }
+@@ -80,6 +91,9 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+ {
+     struct priv *p = vo->priv;
+ 
++    if (frame->current)
++        p->subtitle_pts = frame->current->pts;
++    mm_subtitle_overlay_draw(p->subtitles, vo, p->subtitle_pts);
+     mp_image_t *mpi = NULL;
+     if (!frame->redraw && !frame->repeat)
+         mpi = mp_image_new_ref(frame->current);
+@@ -96,6 +110,11 @@ static int query_format(struct vo *vo, int format)
+ 
+ static int control(struct vo *vo, uint32_t request, void *data)
+ {
++    struct priv *p = vo->priv;
++    if (request == VOCTRL_REDRAW && p->subtitles) {
++        mm_subtitle_overlay_draw(p->subtitles, vo, p->subtitle_pts);
++        return VO_TRUE;
++    }
+     return VO_NOTIMPL;
+ }
+ 
+@@ -107,6 +126,7 @@ static int reconfig(struct vo *vo, struct mp_image_params *params)
+ static void uninit(struct vo *vo)
+ {
+     struct priv *p = vo->priv;
++    mm_subtitle_overlay_destroy(p->subtitles);
+     mp_image_unrefp(&p->next_image);
+ 
+     hwdec_devices_remove(vo->hwdec_devs, &p->hwctx);

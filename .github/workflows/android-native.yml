@@ -29,6 +29,7 @@ on:
       - 'tools/build-android-ffmpeg.sh'
       - 'tools/patches/ffmpeg-android-drain.patch'
       - 'tools/patches/mpv-android-resize.patch'
+      - 'tools/patches/mpv-android-subtitle-overlay.patch'
       - 'tests/native/android-*'
       - 'tests/native/mpv-playback.c'
       - 'tests/native/android-app/**'
@@ -72,7 +73,7 @@ jobs:
         id: cache
         with:
           path: .test-input/android/install/${{ matrix.abi }}
-          key: android-player-${{ matrix.abi }}-${{ env.NDK_VERSION }}-${{ hashFiles('apps/tauri/native-sources.json', 'apps/tauri/codec-dependencies.json', 'tools/fetch-codec-sources.sh', 'tools/android-toolchain.sh', 'tools/build-android-ffmpeg.sh', 'tools/build-android-player.sh', 'tools/patches/ffmpeg-android-drain.patch', 'tools/patches/mpv-android-resize.patch') }}
+          key: android-player-${{ matrix.abi }}-${{ env.NDK_VERSION }}-${{ hashFiles('apps/tauri/native-sources.json', 'apps/tauri/codec-dependencies.json', 'apps/tauri/android/native/*', 'tools/fetch-codec-sources.sh', 'tools/android-toolchain.sh', 'tools/build-android-ffmpeg.sh', 'tools/build-android-player.sh', 'tools/patches/ffmpeg-android-drain.patch', 'tools/patches/mpv-android*.patch') }}
       - name: Build the Android libmpv, FFmpeg and GPU rendering libraries
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
@@ -117,6 +118,7 @@ jobs:
             ~/.gradle/caches/modules-2
             ~/.gradle/wrapper/dists
           key: android-gradle-${{ runner.arch }}-${{ hashFiles('apps/tauri/mobile/Cargo.toml', 'tools/build-android-app.sh') }}
+          restore-keys: android-gradle-${{ runner.arch }}-
       - name: Build and verify the Tauri Android APK
         if: matrix.abi == 'x86_64'
         run: |

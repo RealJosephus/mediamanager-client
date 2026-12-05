@@ -63,6 +63,8 @@ build_meson rubberband -Dauto_features=disabled -Dfft=builtin -Dresampler=builti
 build_meson libplacebo -Ddemos=false -Dauto_features=disabled -Dopengl=enabled -Dgl-proc-addr=enabled -Ddovi=enabled -Dlibdovi=enabled
 bash "$tools_dir/build-android-ffmpeg.sh" "$work" "$abi" --with-player-libraries
 git -C "$work/mpv" apply "$tools_dir/patches/mpv-android-resize.patch"
+git -C "$work/mpv" apply "$tools_dir/patches/mpv-android-subtitle-overlay.patch"
+cp "$root/apps/tauri/android/native/subtitle_overlay."{c,h} "$work/mpv/video/out/"
 build_meson mpv -Dauto_features=disabled -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dgl=enabled -Degl-android=enabled \
   -Daudiotrack=enabled -Daaudio=enabled -Dandroid-media-ndk=enabled -Drubberband=enabled
 for feature in EGL_ANDROID ANDROID_MEDIA_NDK AUDIOTRACK AAUDIO RUBBERBAND; do

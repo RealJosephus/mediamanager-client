@@ -40,8 +40,8 @@ public final class TvOutputActivity extends Activity {
         stage.addView(overlay, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         setContentView(stage);
         boolean pressure = getIntent().getBooleanExtra("pressure", false);
-        File movie = new File(getFilesDir(), pressure ? "Television pressure.mp4" : "Television colors.mp4");
-        try (InputStream input = getAssets().open(pressure ? "tv-pressure.mp4" : "tv-colors.mp4");
+        File movie = new File(getFilesDir(), pressure ? "Television pressure.mp4" : "Television colors.mkv");
+        try (InputStream input = getAssets().open(pressure ? "tv-pressure.mp4" : "tv-colors.mkv");
              FileOutputStream out = new FileOutputStream(movie)) {
             byte[] buffer = new byte[16384];
             int count;
