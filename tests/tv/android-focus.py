@@ -76,9 +76,10 @@ def check_thumbnail(index, centered=False):
     while time.monotonic() < deadline:
         data = adb("exec-out", "screencap", "-p")
         image = Image.open(io.BytesIO(data)).convert("RGB")
-        def matches(px, py):
-            return max(abs(a - b) for a, b in zip(image.getpixel((px, py)), expected)) <= 8
-        if matches(x, y):
+        def matches(px, py, target=expected):
+            return max(abs(a - b) for a, b in zip(image.getpixel((px, py)), target)) <= 8
+        neighbor_color = color(adjacent_index)
+        if matches(x, y) and matches((other_left + other_right) // 2, y, neighbor_color):
             def focus_edge(edge):
                 return any(min(image.getpixel((px, y))) >= 245 for px in range(max(0, edge - 5), min(image.width, edge + 6)))
             assert focus_edge(left) and focus_edge(right), f"{label} lost its focus ring"
@@ -88,7 +89,9 @@ def check_thumbnail(index, centered=False):
             assert not matches(edge_x + 1, edge_y + 1), f"{label} lost its rounded cover corners"
             (out / f"thumbnail-{index:03d}.png").write_bytes(data)
             print("Displayed recycled cover", label, expected, (edge_x, edge_y), flush=True)
-            return
+            cover = sum(matches(px, y) for px in range(left, right))
+            neighbor_cover = sum(matches(px, y, neighbor_color) for px in range(other_left, other_right))
+            return cover, neighbor_cover
         time.sleep(0.2)
     raise AssertionError(f"{label} did not display its cached thumbnail")
 
@@ -102,9 +105,12 @@ try:
     assert "Status: ok" in launch, launch
     print(launch, ram, "KiB RAM", flush=True)
     wait_focus(r"Photo 001\.png")
+    first_focused, second_resting = check_thumbnail(1)
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_RIGHT")
     wait_focus(r"Photo 002\.png")
-    check_thumbnail(2)
+    second_focused, first_resting = check_thumbnail(2)
+    for focused_width, resting_width in ((first_focused, first_resting), (second_focused, second_resting)):
+        assert abs(focused_width - resting_width * 1.035) <= 2, (focused_width, resting_width)
     delivered = adb("shell", "am", "instrument", "-w", "dev.mediamanager.tv.fixtures/.ScrollRemote")
     assert b"Delivered 36 D-pad presses" in delivered, delivered
     name = wait_focus(r"Photo \d{3}\.png")
@@ -173,5 +179,5 @@ try:
     wait_focus(r"Television colors\.mkv")
     print(json.dumps({"video": "Television colors.mkv", "paused": green, "seek": magenta, "statistics": stats}), flush=True)
 finally:
-    (out / "device.log").write_bytes(adb("logcat", "-d", "-s", "ReactNativeJS:V", "ReactNative:W", "AndroidRuntime:E"))
+    (out / "device.log").write_bytes(adb("logcat", "-d", "-s", "ReactNativeJS:V", "ReactNative:W", "AndroidRuntime:E", "MMPlayback:I"))
     adb("shell", "am", "force-stop", package)

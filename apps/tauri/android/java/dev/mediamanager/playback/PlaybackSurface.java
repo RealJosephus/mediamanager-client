@@ -28,7 +28,7 @@ import org.json.JSONObject;
 public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.Callback, AutoCloseable {
     static { System.loadLibrary("mediamanager_android"); }
     private final boolean allowSoftwareGpu;
-    private final SurfaceView picture;
+    private SurfaceView picture;
     private final SurfaceView subtitleLayer;
     private long player;
     private String source;
@@ -291,7 +291,9 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     private void compareTvOutputs(double anchor) {
         pause(player, true);
         seekTo(player, anchor);
-        colorCheck = new TvSurfaceColorCheck(picture, main, new TvSurfaceColorCheck.Player() {
+        colorCheck = new TvSurfaceColorCheck(main, new TvSurfaceColorCheck.Player() {
+            @Override public SurfaceView picture() { return picture; }
+
             @Override public boolean ready(boolean direct) {
                 if (player == 0) return false;
                 try {
@@ -326,9 +328,14 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     }
 
     private void restoreGpu() {
+        boolean reopen = directVideo || player == 0;
         cancelColorCheck();
         tvOutput.restored();
-        reopenOnOutput(false);
+        if (reopen) reopenOnOutput(false);
+        else {
+            pause(player, paused);
+            scheduleTvCheck();
+        }
     }
 
     private void reopenOnOutput(boolean direct) {
@@ -336,14 +343,20 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         releaseDecoder();
         directVideo = direct;
         if (!surfaceReady) return;
-        try {
-            if (document != null) readDocument();
-            else if (source != null) {
-                attachPlayer();
-                load(player, source, resumeTime, paused || colorCheck != null);
-                scheduleTvCheck();
-            }
-        } catch (RuntimeException error) { openFailed(error); }
+        // A producer can disconnect while its last image remains queued on the Surface.
+        // Give the new decoder an empty queue so PixelCopy can only read its own output.
+        int left = picture.getLeft(), top = picture.getTop(), width = picture.getWidth(), height = picture.getHeight();
+        pictureReady = surfaceReady = false;
+        picture.getHolder().removeCallback(this);
+        removeView(picture);
+        picture = new SurfaceView(getContext());
+        picture.getHolder().addCallback(this);
+        addView(picture, 0, new LayoutParams(-1, -1));
+        // A React Native host can retain its current layout when only this native child changes.
+        if (width > 0 && height > 0) {
+            picture.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
+            picture.layout(left, top, left + width, top + height);
+        }
     }
 
     private void openFailed(Exception error) {
@@ -380,15 +393,19 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     }
 
     @Override public void surfaceCreated(SurfaceHolder holder) {
-        if (holder == picture.getHolder()) pictureReady = true; else subtitlesReady = true;
+        if (holder == picture.getHolder()) pictureReady = true;
+        else if (subtitleLayer != null && holder == subtitleLayer.getHolder()) subtitlesReady = true;
+        else return;
         if (closed || surfaceReady || !pictureReady || (subtitleLayer != null && !subtitlesReady)) return;
         surfaceReady = true;
-        if (document != null) readDocument();
-        else if (source != null) {
-            attachPlayer();
-            load(player, source, resumeTime, paused);
-            scheduleTvCheck();
-        }
+        try {
+            if (document != null) readDocument();
+            else if (source != null) {
+                attachPlayer();
+                load(player, source, resumeTime, paused || colorCheck != null);
+                scheduleTvCheck();
+            }
+        } catch (RuntimeException error) { openFailed(error); }
     }
 
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
@@ -396,7 +413,9 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     }
 
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
-        if (holder == picture.getHolder()) pictureReady = false; else subtitlesReady = false;
+        if (holder == picture.getHolder()) pictureReady = false;
+        else if (subtitleLayer != null && holder == subtitleLayer.getHolder()) subtitlesReady = false;
+        else return;
         if (!surfaceReady) return;
         surfaceReady = false;
         if (tvOutput != null) tvOutput.interrupt();

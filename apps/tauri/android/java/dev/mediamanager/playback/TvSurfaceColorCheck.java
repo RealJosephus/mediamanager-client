@@ -8,20 +8,19 @@ import android.view.SurfaceView;
 /** Samples both output surfaces at the same paused movie time before accepting an automatic switch. */
 final class TvSurfaceColorCheck implements Runnable {
     interface Player {
+        SurfaceView picture();
         boolean ready(boolean direct);
         void switchToDirect();
         void finish(boolean accepted, String reason);
     }
 
-    private final SurfaceView picture;
     private final Handler main;
     private final Player player;
     private final Runnable timeout = () -> complete(false, "Timed out waiting for a settled video frame");
     private int[] reference;
     private boolean settled, closed;
 
-    TvSurfaceColorCheck(SurfaceView picture, Handler main, Player player) {
-        this.picture = picture;
+    TvSurfaceColorCheck(Handler main, Player player) {
         this.main = main;
         this.player = player;
     }
@@ -61,7 +60,7 @@ final class TvSurfaceColorCheck implements Runnable {
             }
             Bitmap bitmap = Bitmap.createBitmap(32, 18, Bitmap.Config.ARGB_8888);
             try {
-                PixelCopy.request(picture.getHolder().getSurface(), bitmap, result -> {
+                PixelCopy.request(player.picture(), bitmap, result -> {
                     try {
                         if (closed) return;
                         if (result != PixelCopy.SUCCESS) {

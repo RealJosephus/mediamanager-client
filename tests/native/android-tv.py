@@ -51,7 +51,7 @@ def system_color_reference():
     deadline = time.monotonic() + 30
     try:
         while time.monotonic() < deadline:
-            if b"System player presented 1280x720" in adb("logcat", "-d", "-s", "MMTvReference:I", "-v", "raw"):
+            if b"Paused reference at 40 seconds: 1280x720" in adb("logcat", "-d", "-s", "MMTvReference:I", "-v", "raw"):
                 data = adb("exec-out", "screencap", "-p")
                 image = Image.open(io.BytesIO(data)).convert("RGB")
                 pixel = image.getpixel((image.width // 2, image.height // 2))
@@ -171,8 +171,9 @@ try:
     with Image.open(out / "high-rate-manual-direct.png").convert("RGB") as image:
         direct = compare_surface_colors("manual-direct", image)
     platform = json.loads((out / "system-pressure-palette.json").read_text())
-    assert all(max(abs(x - y) for x, y in zip(actual, expected)) < 4
-               for actual, expected in zip(direct["surfacePixelCopy"], platform["surfacePixelCopy"])), direct
+    for location in ("surfacePixelCopy", "systemScreenshot"):
+        assert all(max(abs(x - y) for x, y in zip(actual, expected)) < 4
+                   for actual, expected in zip(direct[location], platform[location])), (location, direct, platform)
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_DOWN")
     restored = observe("high-rate-auto-restored", lambda s: s.get("outputMode") == "auto" and s["paused"]
             and abs(s["time"] - 40) < 0.1 and s["statistics"].get("output") == "gpu-next", (0, 255, 0))

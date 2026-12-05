@@ -55,9 +55,15 @@ public final class TvOutputActivity extends Activity {
         if (getIntent().getBooleanExtra("systemReference", false)) {
             reference = new VideoView(this);
             stage.addView(reference, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+            reference.setOnPreparedListener(player -> player.setOnSeekCompleteListener(positioned -> {
+                if (positioned.isPlaying() || Math.abs(positioned.getCurrentPosition() - 40_000) > 50)
+                    throw new IllegalStateException("System reference did not pause at the requested frame");
+                Log.i("MMTvReference", "Paused reference at 40 seconds: " + positioned.getVideoWidth() + "x" + positioned.getVideoHeight());
+            }));
             reference.setOnInfoListener((player, what, extra) -> {
-                if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
-                    Log.i("MMTvReference", "System player presented " + player.getVideoWidth() + "x" + player.getVideoHeight());
+                if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START && reference.isPlaying()) {
+                    reference.pause();
+                    player.seekTo(40_000, MediaPlayer.SEEK_CLOSEST);
                 }
                 return false;
             });
@@ -116,7 +122,14 @@ public final class TvOutputActivity extends Activity {
         switch (key) {
             case KeyEvent.KEYCODE_DPAD_CENTER:
                 direct = !direct;
+                SurfaceView previous = (SurfaceView)surface.getChildAt(0);
                 surface.setVideoOutputMode(direct ? "direct" : "gpu");
+                SurfaceView replacement = (SurfaceView)surface.getChildAt(0);
+                if (replacement == previous)
+                    throw new AssertionError("The new decoder retained the previous output's buffer queue");
+                if (replacement.getWidth() <= 0 || replacement.getHeight() <= 0 ||
+                    replacement.getWidth() != previous.getWidth() || replacement.getHeight() != previous.getHeight())
+                    throw new AssertionError("The replacement surface must inherit the current video bounds before the next layout");
                 return true;
             case KeyEvent.KEYCODE_DPAD_UP:
                 surface.setVideoOutputMode("gpu");
