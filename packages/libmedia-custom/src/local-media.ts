@@ -47,13 +47,21 @@ async function mp4Tracks(file: Blob): Promise<Tracks | undefined> {
         const avc = await bytes(config.data, config.data + 4);
         if (avc[0] !== 1) return;
         codec += '.' + Array.from(avc.subarray(1), hex).join('');
+      } else if (codec === 'dvh1' || codec === 'dvhe') {
+        const children = { ...entry, data: entry.data + 78 };
+        const config = await find(children, 'dvcC') ?? await find(children, 'dvvC');
+        if (!config || config.data + 5 > config.end) return;
+        const dv = await bytes(config.data, config.data + 5);
+        const profile = dv[2]! >> 1, level = ((dv[2]! & 1) << 5) | (dv[3]! >> 3);
+        if (dv[0] !== 1 || !profile || !level) return;
+        codec += '.' + String(profile).padStart(2, '0') + '.' + String(level).padStart(2, '0');
       } else if (codec === 'mp4a') {
         const esds = await find({ ...entry, data: entry.data + 28 }, 'esds');
         if (!esds || esds.end - esds.data > 8192) return;
         const aac = aacObjectType(await bytes(esds.data + 4, esds.end));
         if (!aac) return;
         codec = 'mp4a.40.' + aac;
-      } else if (!['hvc1', 'hev1', 'dvh1', 'dvhe', 'vp09', 'av01', 'Opus', 'ac-3', 'ec-3'].includes(codec)) return;
+      } else if (!['hvc1', 'hev1', 'vp09', 'av01', 'Opus', 'ac-3', 'ec-3'].includes(codec)) return;
       tracks.codecs.push(codec);
     }
     if (!entries || entries !== new DataView((await bytes(stsd.data + 4, stsd.data + 8)).buffer).getUint32(0)) return;

@@ -36,6 +36,16 @@ test('reads actual AVC profile and AAC object type past an extended media payloa
   assert.equal(await inspectLocalMedia(new Blob([ftyp, box('moov', track('soun', box('mp4a', Buffer.alloc(28))))])), undefined);
 });
 
+test('probes the Dolby Vision profile and level signalled in the actual sample entry', async () => {
+  for (const [entry, atom, profile, level] of [['dvh1', 'dvcC', 5, 5], ['dvhe', 'dvvC', 8, 12]] as const) {
+    const config = box(atom, Buffer.from([1, 0, profile << 1, (level << 3) | 5, 0]));
+    const sample = (children: Buffer[]) => new Blob([ftyp, box('moov', track('vide', box(entry, Buffer.alloc(78), ...children)))]);
+    assert.deepEqual(await inspectLocalMedia(sample([config])), { hasAudio: false,
+      contentType: `video/mp4; codecs="${entry}.${String(profile).padStart(2, '0')}.${String(level).padStart(2, '0')}"` });
+    assert.equal(await inspectLocalMedia(sample([])), undefined);
+  }
+});
+
 test('reads video and audio WebM tracks and delegates unsupported or incomplete containers', async () => {
   function element(id: number[], data: Buffer) { return Buffer.concat([Buffer.from([...id, 0x80 + data.length]), data]); }
   const header = (name: string) => element([0x1a,0x45,0xdf,0xa3], element([0x42,0x82], Buffer.from(name)));
