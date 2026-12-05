@@ -1,0 +1,65 @@
+name: Android Chrome playback
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/android.yml'
+      - 'packages/libmedia-custom/engine.json'
+      - 'packages/libmedia-custom/src/native-playback.ts'
+      - 'packages/libmedia-custom/src/playback-presentation.ts'
+      - 'tests/mobile/android-chrome.mjs'
+      - 'tests/mobile/mobile-fixture.mjs'
+      - 'tests/mobile/playback-page.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  chrome:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.16.0
+          package-manager-cache: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - run: pnpm install --frozen-lockfile
+      - id: engine
+        run: node -p "require('./packages/libmedia-custom/engine.json').revision" | sed 's/^/revision=/' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: RealJosephus/libmedia
+          ref: ${{ steps.engine.outputs.revision }}
+          path: .test-input/libmedia
+          persist-credentials: false
+      - name: Build AVPlayer
+        working-directory: .test-input/libmedia
+        run: |
+          npm ci --ignore-scripts --legacy-peer-deps
+          pnpm --dir packages/cheap --ignore-workspace install --frozen-lockfile --ignore-scripts
+          npm run build-avplayer
+      - name: Play twenty titles in the system Chrome browser
+        env:
+          LIBMEDIA_DIST: .test-input/libmedia/dist
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          system_image='system-images;android-35;google_apis_playstore;x86_64'
+          sdkmanager 'emulator' 'platform-tools' "$system_image"
+          avdmanager create avd --name playback --package "$system_image" --device pixel_6 <<<no
+          emulator @playback -no-window -no-snapshot -no-boot-anim -no-audio -gpu software -cores 2 -memory 3072 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          timeout 160 adb wait-for-device || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
+          timeout 280 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+          adb shell input keyevent 82
+          adb shell settings put system screen_off_timeout 600000
+          node tests/mobile/android-chrome.mjs

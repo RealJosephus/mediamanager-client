@@ -2,17 +2,11 @@ import { openWebPlayback } from '/modules/native-playback.ts';
 
 const cycle = document.querySelector('output');
 const device = new URL(location.href).searchParams.get('device');
-const result = { device, userAgent: navigator.userAgent, platform: navigator.platform, touchPoints: navigator.maxTouchPoints,
-  standaloneIDL: 'standalone' in navigator, orientationIDL: 'orientation' in window, standalone: navigator.standalone, completed: 0, errors: [] };
-addEventListener('error', event => result.errors.push(event.message));
-addEventListener('unhandledrejection', event => result.errors.push(String(event.reason)));
-const report = () => fetch('/receipt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(result) });
-const deadline = setTimeout(() => {
-  result.errors.push(`Safari stopped at cycle ${result.completed}, ${document.visibilityState}, ${document.querySelector('video')?.readyState}`);
-  void report();
-}, 60000);
+const result = window.mobilePlayback = { device, userAgent: navigator.userAgent, platform: navigator.platform, touchPoints: navigator.maxTouchPoints,
+  deviceMemory: navigator.deviceMemory, standaloneIDL: 'standalone' in navigator, orientationIDL: 'orientation' in window,
+  standalone: navigator.standalone, completed: 0, errors: window.mobileErrors, done: false };
 
-try {
+async function play() {
   let heaps = 0;
   WebAssembly.Memory = new Proxy(WebAssembly.Memory, { construct(target, args) {
     heaps++;
@@ -22,7 +16,7 @@ try {
   for (let i = 0; i < 20; i++) {
     cycle.textContent = `Opening video ${i + 1} of 20`;
     const session = await openWebPlayback({ container, native: { url: '/movie.mp4?cycle=' + i,
-      contentType: 'video/mp4; codecs="avc1.42C00A"', hasAudio: false, metadata: { title: 'Simulator playback' } },
+      contentType: 'video/mp4; codecs="avc1.42C00A"', hasAudio: false, metadata: { title: 'Mobile playback' } },
       openEngine: () => { throw Error('A direct source unexpectedly required a decoder'); } });
     try {
       session.setImmersive(true);
@@ -52,5 +46,11 @@ try {
   await WebAssembly.instantiate(module, { env: { memory: Memory } });
   result.heap = { initial: Config.HEAP_INITIAL, maximum: Config.HEAP_MAXIMUM, bytes: Memory.buffer.byteLength, shared: !!Config.USE_THREADS };
   result.managedSource = typeof ManagedMediaSource === 'function';
-} catch (error) { result.errors.push(String(error)); }
-finally { clearTimeout(deadline); cycle.textContent = JSON.stringify(result); await report(); }
+}
+
+const button = document.querySelector('button');
+button.addEventListener('click', () => {
+  button.disabled = true;
+  play().catch(error => result.errors.push(String(error))).finally(() => { result.done = true; cycle.textContent = JSON.stringify(result); });
+}, { once: true });
+button.disabled = false;

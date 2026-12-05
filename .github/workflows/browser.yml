@@ -8,6 +8,8 @@ on:
       - 'packages/libmedia-custom/**'
       - 'tests/browser/**'
       - 'tests/mobile/safari-*.mjs'
+      - 'tests/mobile/mobile-fixture.mjs'
+      - 'tests/mobile/playback-page.mjs'
       - 'pnpm-lock.yaml'
   workflow_dispatch:
 
@@ -141,4 +143,12 @@ jobs:
       - name: Play twenty titles in iPhone and iPad simulator Safari
         env:
           LIBMEDIA_DIST: .test-input/libmedia/dist
-        run: node tests/mobile/safari-simulator.mjs
+        run: |
+          sudo /usr/bin/safaridriver --enable
+          node tests/mobile/safari-simulator.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: safari-simulator-screen
+          path: .test-output/safari-failure.png
+          if-no-files-found: ignore
