@@ -7,10 +7,10 @@ final class SafariTests: XCTestCase {
         continueAfterFailure = false
         let family = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
         let url = try XCTUnwrap(URL(string: "https://127.0.0.1:17853/scenario?device=\(family)"))
-        XCUIDevice.shared.system.open(url)
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        safari.activate()
         if !safari.buttons["Play twenty titles"].waitForExistence(timeout: 12) {
-            // A newly provisioned iPad may show its editable Start Page over the externally opened tab.
+            // A fresh device may stay on its Start Page after the external navigation.
             let address = safari.textFields["Address"].firstMatch
             XCTAssertTrue(address.waitForExistence(timeout: 10), safari.debugDescription)
             address.tap()

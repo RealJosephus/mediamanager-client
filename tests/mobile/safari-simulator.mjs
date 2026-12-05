@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { serveMobileFixture } from './mobile-fixture.mjs';
 
 const listing = JSON.parse(execFileSync('xcrun', ['simctl', 'list', 'devices', 'available', '-j']));
@@ -42,6 +43,14 @@ try {
     try {
       simctl('bootstatus', id, '-b');
       simctl('keychain', id, 'add-root-cert', join(certs, 'ca.cer'));
+      // Serve the first navigation while the simulator launches Safari on its fresh device.
+      try {
+        await promisify(execFile)('xcrun', ['simctl', 'openurl', id, 'https://127.0.0.1:' + fixture.port + '/scenario?device=' + device.family],
+          { timeout: 120000 });
+      } catch (error) {
+        if (error.code !== 60 || !error.stderr?.includes('domain=NSPOSIXErrorDomain, code=60')) throw error;
+        console.warn('SpringBoard timed out opening the URL. The UI test will navigate from Safari.');
+      }
       const process = spawn('xcodebuild', ['test', '-project', 'tests/mobile/ios/PlaybackTests.xcodeproj', '-scheme', 'SafariTests',
         '-destination', 'id=' + id, '-derivedDataPath', '.test-output/ios-build', '-parallel-testing-enabled', 'NO',
         '-resultBundlePath', '.test-output/' + device.family + '.xcresult'], { stdio: 'inherit' });
