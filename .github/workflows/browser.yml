@@ -90,3 +90,42 @@ jobs:
         env:
           LIBMEDIA_DIST: .test-input/libmedia/dist
         run: node --test tests/browser/hybrid-playback.test.mjs
+      - name: Check controlled streaming demand on a native SourceBuffer
+        env:
+          LIBMEDIA_DIST: .test-input/libmedia/dist
+        run: node --test tests/browser/managed-media.test.mjs
+  apple-media:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.16.0
+          package-manager-cache: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - run: pnpm install --frozen-lockfile
+      - id: engine
+        run: node -p "require('./packages/libmedia-custom/engine.json').revision" | sed 's/^/revision=/' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: RealJosephus/libmedia
+          ref: ${{ steps.engine.outputs.revision }}
+          path: .test-input/libmedia
+          persist-credentials: false
+      - name: Build AVPlayer
+        working-directory: .test-input/libmedia
+        run: |
+          npm ci --ignore-scripts --legacy-peer-deps
+          pnpm --dir packages/cheap --ignore-workspace install --frozen-lockfile --ignore-scripts
+          npm run build-avplayer
+      - name: Play a managed source and its HLS alternative in macOS WebKit
+        env:
+          LIBMEDIA_DIST: .test-input/libmedia/dist
+          MANAGED_BROWSER: webkit
+        run: |
+          command -v ffmpeg || brew install ffmpeg
+          pnpm exec playwright install webkit
+          node --test tests/browser/managed-media.test.mjs

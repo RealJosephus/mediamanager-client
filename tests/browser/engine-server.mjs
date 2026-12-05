@@ -2,11 +2,12 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 
-export function createEngineServer(engineDist, wasmDist = engineDist) {
+export function createEngineServer(engineDist, wasmDist = engineDist, serveFixture) {
   return createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://localhost');
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
     res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+    if (serveFixture && await serveFixture(pathname, req, res)) return;
     if (pathname === '/') {
       res.setHeader('Content-Type', 'text/html');
       res.end('<!doctype html><div id="player" style="width:320px;height:180px"></div><script src="/avplayer/avplayer.js"></script>');
