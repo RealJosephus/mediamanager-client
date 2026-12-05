@@ -1,0 +1,66 @@
+name: Native playback
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/i18n/**'
+      - '.github/workflows/native.yml'
+      - 'apps/tauri/**'
+      - 'tools/build-native-linux.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: sources
+        run: |
+          jq -r 'to_entries[] | "\(.key)=\(.value.commit)"' apps/tauri/native-sources.json >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mpv-player/mpv
+          ref: ${{ steps.sources.outputs.mpv }}
+          path: .test-input/native/mpv
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FFmpeg/FFmpeg
+          ref: ${{ steps.sources.outputs.ffmpeg }}
+          path: .test-input/native/ffmpeg
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: haasn/libplacebo
+          ref: ${{ steps.sources.outputs.libplacebo }}
+          path: .test-input/native/libplacebo
+          submodules: true
+          persist-credentials: false
+      - name: Install native build and X11 test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y meson ninja-build pkg-config nasm python3-jinja2 libdovi-dev libass-dev libdav1d-dev \
+            librubberband-dev libx264-dev liblcms2-dev libvulkan-dev libshaderc-dev glslang-dev spirv-tools \
+            libegl-dev libgl-dev libx11-dev libxext-dev libxrandr-dev libxpresent-dev libxss-dev \
+            libxinerama-dev libxi-dev libxkbcommon-x11-dev libdrm-dev xvfb xauth mesa-vulkan-drivers libgl1-mesa-dri
+      - name: Build GPL libmpv, FFmpeg and libplacebo from pinned source
+        run: bash tools/build-native-linux.sh .test-input/native
+      - name: Check native video pixels, resize, seek, reopen and disposal
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          prefix="$PWD/.test-input/native/install"
+          export LD_LIBRARY_PATH="$prefix/lib" LIBRARY_PATH="$prefix/lib"
+          export NATIVE_MEDIA_FIXTURE="$PWD/.test-input/native/green video.mkv"
+          "$prefix/bin/ffmpeg" -loglevel error -f lavfi -i 'color=c=lime:s=128x72:r=24:d=8' -an \
+            -c:v ffv1 -threads 1 -flags:v +bitexact -fflags +bitexact "$NATIVE_MEDIA_FIXTURE"
+          sha256sum "$NATIVE_MEDIA_FIXTURE" "$prefix/lib/"libmpv.so.*.*.*
+          cargo fmt --manifest-path apps/tauri/Cargo.toml --all --check
+          xvfb-run -a -s '-screen 0 640x480x24' cargo test --locked --manifest-path apps/tauri/Cargo.toml -- --nocapture

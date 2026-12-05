@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+work=$(cd "$1" && pwd)
+prefix="$work/install"
+mkdir -p "$prefix" "$work/build-ffmpeg"
+export PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+export LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+meson setup "$work/build-placebo" "$work/libplacebo" --prefix "$prefix" --libdir lib --buildtype release \
+  --wrap-mode nodownload -Ddemos=false -Dopengl=enabled -Dvulkan=enabled -Dlibdovi=enabled
+meson compile -C "$work/build-placebo" -j 4
+meson install -C "$work/build-placebo"
+(
+  cd "$work/build-ffmpeg"
+  "$work/ffmpeg/configure" --prefix="$prefix" --disable-static --enable-shared --enable-gpl --enable-version3 \
+    --enable-libass --enable-libdav1d --enable-libplacebo --enable-librubberband --enable-libx264 \
+    --disable-doc --disable-debug --disable-ffplay
+  make -j4
+  make install
+)
+meson setup "$work/build-mpv" "$work/mpv" --prefix "$prefix" --libdir lib --buildtype release \
+  --wrap-mode nodownload -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dx11=enabled -Degl-x11=enabled -Drubberband=enabled
+meson compile -C "$work/build-mpv" -j 4
+meson install -C "$work/build-mpv"
+pkg-config --modversion mpv libplacebo libavcodec libass dovi dav1d rubberband
+"$prefix/bin/ffmpeg" -buildconf

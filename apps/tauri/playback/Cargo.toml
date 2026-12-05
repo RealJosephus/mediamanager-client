@@ -1,0 +1,13 @@
+[package]
+name = "mediamanager-native-playback"
+version = "0.1.0-dev.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+libmpv2-sys = "=4.0.1"
+raw-window-handle = "=0.6.2"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb = "=0.13.2"
