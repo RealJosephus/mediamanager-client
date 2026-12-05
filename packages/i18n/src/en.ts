@@ -8,6 +8,7 @@ export type MessageKey = { [N in Namespace]: `${N}:${keyof typeof english[N] & s
 
 export const messageFields = {
   'player:numberedTrack': ["number"],
+  'player:subtitleReadFailed': ["name"],
   'player:milliseconds': ["value"],
   'player:outputMode': ["mode"],
   'vr:automaticLayout': ["layout"],

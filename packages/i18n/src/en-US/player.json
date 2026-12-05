@@ -53,6 +53,7 @@
   "decoderUnavailable": "The decoder package could not be loaded.",
   "audioUnavailable": "The default audio stream could not be opened.",
   "invalidSubtitleHeader": "The styled subtitle track has no script header.",
+  "subtitleReadFailed": "Could not read subtitles from {name}.",
   "photos": "Photos",
   "videos": "Videos",
   "photoAddress": "Photo address",

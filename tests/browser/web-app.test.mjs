@@ -287,7 +287,7 @@ test('probes real Main 10, VP9 and AV1 files and plays 10-bit HDR MP4 through th
   assert.deepEqual(errors, []);
 });
 
-test('renders sidecar and embedded styled captions on native, hybrid and software video', { timeout: 150000 }, async t => {
+test('renders SubRip and styled captions on native, hybrid and software video', { timeout: 150000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'mediamanager-ass-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const server = await createPlayerServer();
@@ -318,6 +318,7 @@ test('renders sidecar and embedded styled captions on native, hybrid and softwar
     if (route === 'hybrid') execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=d=20', '-c:a', 'flac', join(folder, 'Film.en.mka')]);
     await writeFile(join(folder, 'Film.en.ass'), route === 'software' ? script.replace('Liberation Sans', 'Caption Fixture').replace(',,Playback', ',,AAAAA') : script);
     await writeFile(join(folder, 'Film.fr.vtt'), 'WEBVTT\n\n00:00:00.000 --> 00:00:15.000\nOpening\n');
+    await writeFile(join(folder, 'Film.it.SRT'), Buffer.from('\ufeff1\r\n00:00:00,000 --> 00:00:15,125\r\nSubRip opening', 'utf16le'));
     t.diagnostic(route + ' ' + createHash('sha256').update(await readFile(movie)).digest('hex'));
   }
   const url = 'http://127.0.0.1:' + server.address().port;
@@ -388,9 +389,24 @@ test('renders sidecar and embedded styled captions on native, hybrid and softwar
     await chooseTrack(group, 'Film.fr.vtt');
     await page.locator('canvas.JASSUB').waitFor({ state: 'detached' });
     assert.equal(await page.evaluate(() => [...document.fonts].filter(f => f.family.includes('Caption')).length), 0);
+    const subRip = page.locator('track[label="Film.it.SRT"]');
+    if (route !== 'software') assert.equal(await subRip.getAttribute('src'), null);
+    await chooseTrack(group, 'Film.it.SRT');
+    let subtitleUrl;
+    if (route === 'software') {
+      await page.locator('.ASS-dialogue').filter({ hasText: 'SubRip opening' }).first().waitFor();
+    } else {
+      await page.waitForFunction(() => {
+        const cue = document.querySelector('track[label="Film.it.SRT"]').track.activeCues?.[0];
+        return cue?.text === 'SubRip opening' && cue.startTime === 0 && cue.endTime === 15.125;
+      });
+      subtitleUrl = await subRip.getAttribute('src');
+      assert.match(subtitleUrl, /^blob:/);
+    }
     await chooseTrack(group, 'Film.en.ass'); await pixels(true);
     await page.getByRole('button', { name: 'Stop playback' }).click();
     await page.locator('canvas.JASSUB').waitFor({ state: 'detached' });
+    if (subtitleUrl) assert.equal(await page.evaluate(url => fetch(url).then(() => true, () => false), subtitleUrl), false);
     if (route === 'offline') await context.setOffline(false);
     t.diagnostic(JSON.stringify({ route, white }));
   }

@@ -6,7 +6,7 @@ export interface NativePlaybackSource {
   contentType: string;
   hasAudio: boolean;
   metadata?: MediaMetadataInit;
-  textTracks?: readonly { url: string | Blob; language: string; label: string; default?: boolean }[];
+  textTracks?: readonly { url: string | Blob | (() => Promise<Blob>); language: string; label: string; default?: boolean }[];
 }
 
 interface PlaybackOptions<T> {
@@ -27,7 +27,27 @@ interface SystemVideo extends HTMLVideoElement {
 
 export function attachVideoTextTracks(video: HTMLVideoElement, tracks: NativePlaybackSource['textTracks']) {
   const elements: HTMLTrackElement[] = [], urls: string[] = [];
+  const deferred = new Map<HTMLTrackElement, () => Promise<Blob>>();
+  const events = new AbortController();
+  function attachBlob(element: HTMLTrackElement, blob: Blob) {
+    const url = URL.createObjectURL(blob);
+    urls.push(url);
+    element.src = url;
+  }
+  function loadSelected() {
+    for (const [element, read] of deferred) {
+      if (element.track.mode === 'disabled') continue;
+      deferred.delete(element);
+      void Promise.resolve().then(read).then(blob => { if (!events.signal.aborted) attachBlob(element, blob); }).catch(() => {
+        if (events.signal.aborted) return;
+        deferred.set(element, read);
+        element.dispatchEvent(new Event('error'));
+      });
+    }
+  }
   function release() {
+    events.abort();
+    deferred.clear();
     for (const element of elements.splice(0)) element.remove();
     for (const url of urls.splice(0)) URL.revokeObjectURL(url);
   }
@@ -36,8 +56,13 @@ export function attachVideoTextTracks(video: HTMLVideoElement, tracks: NativePla
       const element = video.ownerDocument.createElement('track');
       element.kind = 'subtitles'; element.label = track.label; element.srclang = track.language; element.default = track.default === true;
       if (typeof track.url === 'string') element.src = track.url;
-      else { const url = URL.createObjectURL(track.url); urls.push(url); element.src = url; }
+      else if (typeof track.url === 'function') deferred.set(element, track.url);
+      else attachBlob(element, track.url);
       elements.push(element); video.append(element);
+    }
+    if (deferred.size) {
+      video.textTracks.addEventListener('change', loadSelected, { signal: events.signal });
+      loadSelected();
     }
     return release;
   } catch (error) { release(); throw error; }

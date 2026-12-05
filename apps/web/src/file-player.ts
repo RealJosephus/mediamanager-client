@@ -1,6 +1,7 @@
 import { message as t } from '@mediamanager/i18n';
 import { attachVideoTextTracks, openWebPlayback } from '@mediamanager/libmedia-custom/native-playback';
 import type { LocalCaption } from '@mediamanager/libmedia-custom/local-library';
+import { subRipToWebVtt } from '@mediamanager/libmedia-custom/subrip';
 import { createPlaybackPresentation } from '@mediamanager/libmedia-custom/playback-presentation';
 import type { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
 import type { AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
@@ -161,15 +162,26 @@ export async function playFile(surface: HTMLDivElement, stage: HTMLElement, file
 
 async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File, probe: Probe, signal: AbortSignal,
   onError: (message: string) => void, companion: AssociatedAudioFile<File> | undefined, captions: readonly LocalCaption[]): Promise<FilePlayback> {
-  const textTracks = captions.map(c => ({ url: c.input.slice(0, c.input.size, 'text/vtt'), label: c.label, language: c.language }));
+  const textTracks = captions.map(({ input, label, language }) => {
+    const url = /\.srt$/i.test(input.name) ? () => subRipToWebVtt(input).catch(error => {
+      if (!signal.aborted) onError(t('player:subtitleReadFailed', { name: label }));
+      throw error;
+    }) : new File([input], input.name.replace(/\.vtt$/i, '.vtt'), { type: 'text/vtt' });
+    return { url, label, language };
+  });
   async function loadPlayer(Engine: EngineConstructor, checkUseMSE?: () => boolean) {
+    const externalSubtitles = [];
+    for (const { url, label, language } of textTracks) {
+      const source = typeof url === 'function' ? await url().catch(() => undefined) : url;
+      signal.throwIfAborted();
+      if (source) externalSubtitles.push({ source, title: label, lang: language });
+    }
     const host = surface.ownerDocument.createElement('div');
     host.className = 'engine-surface';
     surface.append(host);
     const player = new Engine({ container: host, wasmBaseUrl: engineBase.href.replace(/\/$/, ''), checkUseMSE });
     try {
-      await player.load(file, { formatOptions: { deferFontAttachments: true },
-        externalSubtitles: captions.map(c => ({ source: c.input, title: c.label, lang: c.language })) });
+      await player.load(file, { formatOptions: { deferFontAttachments: true }, externalSubtitles });
       signal.throwIfAborted();
       return { host, player };
     } catch (error) {

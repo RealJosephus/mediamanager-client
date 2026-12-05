@@ -3,7 +3,7 @@ import { companionAudioFiles, type AssociatedAudioFile } from './companion-audio
 const video = /\.(?:mp4|m4v|mov|mkv|webm|avi|flv|m2?ts|ts|mpg|mpeg|vob|ogv)$/i;
 const audio = /\.(?:mka|flac|dts|truehd|ac3|eac3|wav|mp3|m4a|aac|ogg|opus|alac|aiff?)$/i;
 const sidecar = /\.(?:mka|flac|dts)$/i;
-const caption = /\.(?:vtt|ass|ssa)$/i;
+const caption = /\.(?:vtt|srt|ass|ssa)$/i;
 export interface LocalCaption { input: File; language: string; label: string }
 
 /** Match the most specific video basename in the directory actually granted by the file picker. */

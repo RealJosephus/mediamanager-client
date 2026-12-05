@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { subRipToWebVtt } from '../../packages/libmedia-custom/src/subrip.ts';
+
+test('converts timed SubRip blocks across Unicode encodings without changing dialogue punctuation or line breaks', async () => {
+  const text = '\ufeff1\r\n0:00:00,01 --> 00:00:04,125 X1:0 X2:320 Y1:20 Y2:60\r\n<i>Café, 1,25</i>\r\nLeft --> right' +
+    '\r\n \r\n2\r\n00:70:00,000 --> 00:71:00,000\r\nInvalid minutes' +
+    '\r\n\r\n3\r\n00:00:01,000 --> 00:00:00,500\r\nReversed' +
+    '\r\n\r\n00:00:02.500-->00:00:05.250\r\nOverlapping cue';
+  const utf16 = Buffer.from(text, 'utf16le');
+  for (const data of [Buffer.from(text), utf16, Buffer.from(utf16).swap16()]) {
+    const result = await subRipToWebVtt(new File([Uint8Array.from(data)], 'Movie.fr.SRT'));
+    assert.equal(result.name, 'Movie.fr.vtt');
+    assert.equal(result.type, 'text/vtt');
+    assert.equal(await result.text(), 'WEBVTT\n\n1\n00:00:00.010 --> 00:00:04.125\n<i>Café, 1,25</i>\nLeft --&gt; right\n\n' +
+      '00:00:02.500 --> 00:00:05.250\nOverlapping cue\n\n');
+  }
+});
