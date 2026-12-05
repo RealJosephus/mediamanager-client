@@ -1,0 +1,152 @@
+interface Box { type: string; data: number; end: number }
+interface Tracks { codecs: string[]; video: boolean; audio: boolean }
+const ascii = new TextDecoder('ascii');
+const hex = (n: number) => n.toString(16).padStart(2, '0');
+
+/** Skip media payloads and sample tables, including when moov follows a multi-gigabyte mdat. */
+async function mp4Tracks(file: Blob): Promise<Tracks | undefined> {
+  let remaining = 512;
+  const bytes = async (start: number, end: number) => new Uint8Array(await file.slice(start, end).arrayBuffer());
+  async function* boxes(start: number, end: number): AsyncGenerator<Box> {
+    while (start + 8 <= end && remaining-- > 0) {
+      const header = await bytes(start, Math.min(start + 16, end));
+      const view = new DataView(header.buffer);
+      let size = view.getUint32(0), head = 8;
+      if (size === 1) {
+        if (header.length < 16) return;
+        size = Number(view.getBigUint64(8)); head = 16;
+      } else if (size === 0) size = end - start;
+      if (!Number.isSafeInteger(size) || size < head || size > end - start) return;
+      yield { type: ascii.decode(header.subarray(4, 8)), data: start + head, end: start + size };
+      start += size;
+    }
+  }
+  async function find(parent: Box, type: string) {
+    for await (const child of boxes(parent.data, parent.end)) if (child.type === type) return child;
+  }
+  const moov = await find({ type: '', data: 0, end: file.size }, 'moov');
+  if (!moov) return;
+  const tracks: Tracks = { codecs: [], video: false, audio: false };
+  for await (const track of boxes(moov.data, moov.end)) {
+    if (track.type !== 'trak') continue;
+    const mdia = await find(track, 'mdia');
+    const hdlr = mdia && await find(mdia, 'hdlr');
+    if (!hdlr || hdlr.data + 12 > hdlr.end) return;
+    const kind = ascii.decode(await bytes(hdlr.data + 8, hdlr.data + 12));
+    if (kind !== 'soun' && kind !== 'vide') continue;
+    const video = kind === 'vide';
+    const minf = await find(mdia!, 'minf'), stbl = minf && await find(minf, 'stbl'), stsd = stbl && await find(stbl, 'stsd');
+    if (!stsd || stsd.data + 8 > stsd.end) return;
+    let entries = 0;
+    for await (const entry of boxes(stsd.data + 8, stsd.end)) {
+      entries++;
+      let codec = entry.type;
+      if (codec === 'avc1' || codec === 'avc3') {
+        const config = await find({ ...entry, data: entry.data + 78 }, 'avcC');
+        if (!config || config.data + 4 > config.end) return;
+        const avc = await bytes(config.data, config.data + 4);
+        if (avc[0] !== 1) return;
+        codec += '.' + Array.from(avc.subarray(1), hex).join('');
+      } else if (codec === 'mp4a') {
+        const esds = await find({ ...entry, data: entry.data + 28 }, 'esds');
+        if (!esds || esds.end - esds.data > 8192) return;
+        const aac = aacObjectType(await bytes(esds.data + 4, esds.end));
+        if (!aac) return;
+        codec = 'mp4a.40.' + aac;
+      } else if (!['hvc1', 'hev1', 'dvh1', 'dvhe', 'vp09', 'av01', 'Opus', 'ac-3', 'ec-3'].includes(codec)) return;
+      tracks.codecs.push(codec);
+    }
+    if (!entries || entries !== new DataView((await bytes(stsd.data + 4, stsd.data + 8)).buffer).getUint32(0)) return;
+    if (video) tracks.video = true; else tracks.audio = true;
+  }
+  if (remaining > 0 && tracks.codecs.length) return tracks;
+}
+
+function aacObjectType(data: Uint8Array) {
+  let offset = 0, end = data.length;
+  function descriptor(tag: number) {
+    if (data[offset++] !== tag) return false;
+    let size = 0;
+    for (let i = 0; i < 4 && offset < end; i++) {
+      const byte = data[offset++]!;
+      size = size * 128 + (byte & 127);
+      if (byte < 128) {
+        if (offset + size > end) return false;
+        end = offset + size;
+        return true;
+      }
+    }
+    return false;
+  }
+  if (!descriptor(3) || offset + 3 > end) return;
+  offset += 2;
+  const flags = data[offset++]!;
+  if (flags & 128) offset += 2;
+  if (flags & 64) { if (offset >= end) return; offset += 1 + data[offset]!; }
+  if (flags & 32) offset += 2;
+  if (!descriptor(4) || offset + 13 > end || data[offset] !== 0x40) return;
+  offset += 13;
+  if (!descriptor(5) || offset >= end) return;
+  const first = data[offset++]!, type = first >> 3;
+  if (type !== 31) return type;
+  if (offset < end) return 32 + ((first & 7) << 3) + (data[offset]! >> 5);
+}
+
+function webmTracks(data: Uint8Array): Tracks | undefined {
+  const codecs: Record<string, string> = { V_VP8: 'vp8', V_VP9: 'vp9', V_AV1: 'av01', A_OPUS: 'opus', A_VORBIS: 'vorbis' };
+  const tracks: Tracks = { codecs: [], audio: false, video: false };
+  function* elements(start: number, end: number) {
+    let at = start;
+    function vint(id: boolean) {
+      if (!data[at] || at >= end) return;
+      let mask = 128, width = 1;
+      while (!(data[at]! & mask)) { mask >>= 1; width++; }
+      if (width > (id ? 4 : 8) || at + width > end) return;
+      let value = id ? data[at++]! : data[at++]! & (mask - 1);
+      let unknown = !id && value === mask - 1;
+      for (let i = 1; i < width; i++) {
+        const byte = data[at++]!;
+        value = value * 256 + byte; unknown &&= byte === 255;
+      }
+      return unknown ? Infinity : value;
+    }
+    while (at < end) {
+      const id = vint(true), size = vint(false);
+      if (id === undefined || size === undefined) return;
+      yield { id, start: at, end: Math.min(end, at + size), complete: size <= end - at };
+      at += size;
+    }
+  }
+  let webm = false;
+  for (const root of elements(0, data.length)) {
+    if (root.id === 0x1a45dfa3) {
+      for (const e of elements(root.start, root.end)) if (e.id === 0x4282) webm = ascii.decode(data.subarray(e.start, e.end)) === 'webm';
+    } else if (root.id === 0x18538067 && webm) {
+      for (const group of elements(root.start, root.end)) {
+        if (group.id !== 0x1654ae6b || !group.complete) continue;
+        for (const entry of elements(group.start, group.end)) {
+          if (entry.id !== 0xae) continue;
+          let type = 0, codec: string | undefined;
+          for (const field of elements(entry.start, entry.end)) {
+            if (field.id === 0x83 && field.end - field.start === 1) type = data[field.start]!;
+            if (field.id === 0x86) codec = codecs[ascii.decode(data.subarray(field.start, field.end))];
+          }
+          if (type !== 1 && type !== 2) continue;
+          if (!codec) return;
+          if (type === 1) tracks.video = true; else tracks.audio = true;
+          tracks.codecs.push(codec);
+        }
+        if (tracks.codecs.length) return tracks;
+      }
+    }
+  }
+}
+
+export async function inspectLocalMedia(file: Blob) {
+  const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  const webm = head.length >= 4 && new DataView(head.buffer).getUint32(0) === 0x1a45dfa3;
+  const tracks = webm ? webmTracks(new Uint8Array(await file.slice(0, 65536).arrayBuffer()))
+    : ascii.decode(head.subarray(4, 8)) === 'ftyp' ? await mp4Tracks(file) : undefined;
+  if (tracks) return { hasAudio: tracks.audio,
+    contentType: (tracks.video ? 'video/' : 'audio/') + (webm ? 'webm' : 'mp4') + '; codecs="' + [...new Set(tracks.codecs)].join(',') + '"' };
+}

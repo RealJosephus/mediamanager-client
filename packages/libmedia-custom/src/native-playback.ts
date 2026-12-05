@@ -11,6 +11,7 @@ export interface NativePlaybackSource {
 
 interface PlaybackOptions<T> {
   container: HTMLElement;
+  presentationContainer?: HTMLElement;
   /** Omit this candidate for sources requiring remuxing, external audio or a software decoder. */
   native?: NativePlaybackSource;
   openEngine: () => Promise<T>;
@@ -40,7 +41,7 @@ function startVideo(video: HTMLVideoElement, signal?: AbortSignal) {
 }
 
 /** Call from the playback gesture. The engine is loaded only when the direct candidate needs it. */
-export async function openWebPlayback<T>({ container, native, openEngine, signal }: PlaybackOptions<T>) {
+export async function openWebPlayback<T>({ container, presentationContainer = container, native, openEngine, signal }: PlaybackOptions<T>) {
   signal?.throwIfAborted();
   if (native) {
     const document = container.ownerDocument;
@@ -48,7 +49,7 @@ export async function openWebPlayback<T>({ container, native, openEngine, signal
     if (supportsNative(video, native.contentType)) {
       let closed = false;
       const events = new AbortController();
-      const presentation = createPlaybackPresentation(container, {
+      const presentation = createPlaybackPresentation(presentationContainer, {
         play: () => video.play(), pause: () => video.pause(), seek: time => { video.currentTime = time; },
         position: () => video.currentTime, duration: () => video.duration,
       }, native.metadata);

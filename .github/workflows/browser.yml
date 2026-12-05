@@ -4,7 +4,10 @@ on:
   push:
     branches: [main]
     paths:
+      - 'LICENSE'
+      - 'packages/i18n/**'
       - '.github/workflows/browser.yml'
+      - 'apps/web/**'
       - 'packages/libmedia-custom/**'
       - 'tests/browser/**'
       - 'tests/mobile/safari-*.mjs'
@@ -100,6 +103,13 @@ jobs:
         run: node --test tests/browser/managed-media.test.mjs
       - name: Play a direct video with captions and no decoder heap
         run: node --test tests/browser/native-playback.test.mjs
+      - name: Build and play the installable app online and offline
+        env:
+          LIBMEDIA_DIST: .test-input/libmedia/dist
+        run: |
+          pnpm --filter @mediamanager/web build
+          cmp LICENSE apps/web/dist/LICENSE
+          node --test tests/browser/web-app.test.mjs
       - name: Verify the browser heap limit and worker imports
         env:
           LIBMEDIA_DIST: .test-input/libmedia/dist

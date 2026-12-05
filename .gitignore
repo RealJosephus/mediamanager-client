@@ -3,3 +3,4 @@ node_modules/
 /.test-output/
 /apps/tauri/target/
 /tests/mobile/ios/*.xcodeproj/
+/apps/web/dist/

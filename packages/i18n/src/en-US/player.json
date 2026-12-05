@@ -1,0 +1,18 @@
+{
+  "localPlayback": "Local playback",
+  "dropMedia": "Drop video or audio files here to play them on this device.",
+  "openFiles": "Open files",
+  "chooseFiles": "Choose files",
+  "mediaFiles": "Media files",
+  "mediaPlayer": "Media player",
+  "opening": "Opening media",
+  "start": "Start playback",
+  "stop": "Stop playback",
+  "enterImmersive": "Enter immersive view",
+  "exitImmersive": "Exit immersive view",
+  "seek": "Seek",
+  "queue": "Play queue",
+  "numberedTrack": "Track {number}",
+  "decoderFailed": "The decoder could not play this file.",
+  "decoderUnavailable": "The decoder package could not be loaded."
+}

@@ -1,0 +1,56 @@
+@import "tailwindcss";
+@theme {
+  --color-canvas: #0a0a0a;
+  --color-ink: #f5f5f7;
+  --color-secondary-ink: #a1a1a6;
+  --color-line: #262628;
+}
+:root { color-scheme: dark; font-family: "SF Pro Text", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", var(--font-cjk, system-ui), sans-serif; background: var(--color-canvas); color: var(--color-ink); }
+:lang(zh) { --font-cjk: "PingFang SC", "HarmonyOS Sans SC", "Noto Sans CJK SC"; }
+:lang(zh-Hant), :lang(zh-TW), :lang(zh-HK), :lang(zh-MO) { --font-cjk: "PingFang TC", "Noto Sans CJK TC"; }
+:lang(ja) { --font-cjk: "Hiragino Sans", "Noto Sans CJK JP"; }
+:lang(ko) { --font-cjk: "Apple SD Gothic Neo", "Noto Sans CJK KR"; }
+[lang] { font-family: "SF Pro Text", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", var(--font-cjk, system-ui), sans-serif; }
+video::cue { color: #e5e5ea; }
+* { box-sizing: border-box; }
+button { cursor: pointer; }
+button:disabled { cursor: wait; opacity: .6; }
+button:focus-visible, input:focus-visible { outline: 2px solid white; outline-offset: 4px; }
+button svg { width: 20px; height: 20px; flex: none; }
+.app { min-height: 100dvh; padding: 0 max(env(safe-area-inset-right), 5vw) max(env(safe-area-inset-bottom), 24px) max(env(safe-area-inset-left), 5vw); }
+.app.dragging { outline: 2px solid #e5e5ea; outline-offset: -6px; }
+.top { min-height: 72px; padding-top: env(safe-area-inset-top); display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--color-line); }
+.brand, .primary, .secondary { display: inline-flex; align-items: center; gap: .65rem; }
+.brand { font-size: 19px; font-weight: 600; letter-spacing: -.05em; }
+.brand img { width: 30px; height: 30px; border-radius: 7px; }
+.primary, .secondary { border-radius: 999px; padding: .8rem 1.25rem; font-size: 14px; font-weight: 600; }
+.primary { background: white; color: #0a0a0a; }
+.primary:hover { background: #e5e5ea; }
+.secondary { background: #1d1d1f; }
+.secondary:hover, aside button:hover { background: #242426; }
+.empty { max-width: 720px; margin: clamp(75px, 20dvh, 240px) auto 0; text-align: center; }
+.empty-symbol { display: grid; place-items: center; margin: 0 auto 28px; width: 68px; height: 68px; background: #1a1a1c; border-radius: 16px; }
+.empty-symbol svg { width: 33px; height: 33px; }
+h1 { font-weight: 600; line-height: 1.08; letter-spacing: -.045em; overflow-wrap: anywhere; }
+.empty h1 { font-size: clamp(2.4rem, 5vw, 4.6rem); }
+.empty p { margin: 18px 0 32px; font-size: 17px; color: var(--color-secondary-ink); line-height: 1.6; }
+.content { display: grid; grid-template-columns: minmax(0, 1fr) minmax(190px, 23%); gap: clamp(20px, 3.5vw, 56px); padding-top: clamp(32px, 7vh, 84px); }
+.now h1 { margin: 0 0 22px; font-size: clamp(24px, 3.6vw, 48px); }
+.stage { isolation: isolate; position: relative; aspect-ratio: 16 / 9; background: #000; color: #e5e5ea; }
+.surface, .engine-surface { position: absolute; inset: 0; width: 100%; height: 100%; }
+.start, .controls button { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; }
+.start { position: absolute; inset: 0; margin: auto; width: 64px; height: 64px; background: #242426; }
+.start svg { width: 26px; height: 26px; }
+.controls { position: absolute; z-index: 1; bottom: max(12px, env(safe-area-inset-bottom)); inset-inline: max(12px, env(safe-area-inset-left)); display: flex; align-items: center; gap: .5rem; border-radius: 16px; padding: 3px 6px; background: #0a0a0ad9; }
+.controls button:hover { background: #333336; }
+.stage.inactive { cursor: none; }
+.stage.inactive .controls:not(:focus-within) { opacity: 0; pointer-events: none; }
+.controls input { min-width: 16px; flex: 1; accent-color: white; cursor: pointer; }
+.time { font-variant-numeric: tabular-nums; font-size: 12px; }
+aside { padding-top: 6px; }
+aside h2 { color: var(--color-secondary-ink); font-size: 14px; font-weight: 600; margin-bottom: 14px; }
+aside li + li { border-top: 1px solid var(--color-line); }
+aside button { display: flex; align-items: center; gap: 12px; min-height: 46px; text-align: start; width: 100%; padding: 9px 12px; border-radius: 8px; overflow-wrap: anywhere; }
+aside button[aria-current] { background: #1d1d1f; }
+.error { color: #fca5a5; margin-top: 10px; }
+@media (max-width: 760px) { .content { grid-template-columns: 1fr; } .controls { gap: 0; inset-inline: 4px; bottom: max(4px, env(safe-area-inset-bottom)); } .controls button { width: 40px; } }

@@ -6,7 +6,9 @@
     "./ass-overlay": "./src/ass-overlay.ts",
     "./companion-audio": "./src/companion-audio.ts",
     "./hybrid-playback": "./src/hybrid-playback.ts",
+    "./local-media": "./src/local-media.ts",
     "./native-playback": "./src/native-playback.ts",
+    "./playback-presentation": "./src/playback-presentation.ts",
     "./subtitle-fonts": "./src/subtitle-fonts.ts"
   },
   "license": "GPL-3.0-or-later",
