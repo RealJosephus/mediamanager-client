@@ -127,7 +127,8 @@ public final class ProjectionActivity extends Activity {
 
     private void verifyStereo() throws Exception {
         File movie = movieFile("spatial.mov");
-        try (ImageReader output = ImageReader.newInstance(256, 72, PixelFormat.RGBA_8888, 3,
+        // gpu-next presents an opaque EGL window. Its fourth byte is padding, not alpha.
+        try (ImageReader output = ImageReader.newInstance(256, 72, PixelFormat.RGBX_8888, 3,
                  HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN)) {
             long player = PlaybackSurface.attach(output.getSurface(), null, true);
             try {
