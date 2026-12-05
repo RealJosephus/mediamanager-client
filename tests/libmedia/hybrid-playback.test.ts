@@ -13,13 +13,18 @@ test('uses display and DAC timestamps, handles signed delays and releases the vi
   let output: { mediaTime: number; performanceTime: number } | null = { mediaTime: 2, performanceTime: 1000 };
   const samples: PresentationSample[] = [];
   const sync = synchronizeHybridVideo(video, () => output, sample => samples.push(sample));
-  const present = (now: number, mediaTime: number) => next!(now, { expectedDisplayTime: now + 10, mediaTime } as VideoFrameCallbackMetadata);
+  const present = (now: number, mediaTime: number) => next!(now, { expectedDisplayTime: now + 10, mediaTime,
+    presentedFrames: 8, presentationTime: now - 1, processingDuration: 0.005 } as VideoFrameCallbackMetadata);
   present(1000, 2.01);
   assert.ok(Math.abs(samples[0]!.driftMs) < 0.001);
   assert.equal(video.playbackRate, 1);
+  const first = samples[0]!;
+  assert.deepEqual([first.outputMediaTime, first.outputPerformanceTime, first.presentedFrames, first.submittedTime,
+    first.callbackTime, first.decodeSeconds, first.playbackRate, first.correctionSeek], [2, 1000, 8, 999, 1000, 0.005, 1, undefined]);
   sync.setAudioDelay(300);
   present(1000, 2.01);
   assert.ok(Math.abs(video.currentTime - 2.3) < 0.001);
+  assert.equal(samples[1]!.correctionSeek, video.currentTime);
   assert.ok(video.playbackRate > 1);
   sync.setAudioDelay(-300);
   output = { mediaTime: 3, performanceTime: 2000 };

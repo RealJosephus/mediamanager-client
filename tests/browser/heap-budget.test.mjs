@@ -14,7 +14,8 @@ test(`${engine.name()} links modules against the negotiated memory reservation`,
   const cases = [{ name: 'actual' }];
   if (engine === chromium) {
     cases.push({ name: 'touch desktop', memory: 8, refuseAbove: 8192, expected: [32768, 16384, 8192] },
-      { name: 'standalone IDL', memory: 8, standalone: false, expected: [16384] },
+      { name: 'touch desktop with standalone IDL', memory: 8, standalone: false, expected: [32768] },
+      { name: 'mobile WebKit IDL', memory: 8, standalone: false, orientation: 0, expected: [16384] },
       { name: 'low memory', memory: 2, expected: [8192] });
   }
   for (const profile of cases) {
@@ -29,6 +30,7 @@ test(`${engine.name()} links modules against the negotiated memory reservation`,
           }
         }
         if ('standalone' in profile) Object.defineProperty(navigator, 'standalone', { value: profile.standalone });
+        if ('orientation' in profile) Object.defineProperty(window, 'orientation', { value: profile.orientation });
         WebAssembly.Memory = new Proxy(WebAssembly.Memory, { construct(target, args) {
           const descriptor = args[0];
           if (descriptor.address === 'i32' && Number(descriptor.maximum) >= 8192) {
@@ -59,10 +61,12 @@ test(`${engine.name()} links modules against the negotiated memory reservation`,
           } finally { worker.terminate(); URL.revokeObjectURL(url); }
         }
         return { reservations, initial: Config.HEAP_INITIAL, maximum: Config.HEAP_MAXIMUM, bytes: Memory.buffer.byteLength,
-          shared: Config.USE_THREADS, workerBytes, standalone: 'standalone' in navigator, deviceMemory: navigator.deviceMemory };
+          shared: Config.USE_THREADS, workerBytes, standalone: 'standalone' in navigator,
+          orientation: 'orientation' in window, deviceMemory: navigator.deviceMemory };
       });
       const expected = profile.expected ?? [result.deviceMemory > 0 && result.deviceMemory <= 2 ? 8192 :
-        result.standalone || result.deviceMemory > 0 && result.deviceMemory <= 4 ? 16384 : 32768];
+        result.standalone && result.orientation || result.deviceMemory > 0 && result.deviceMemory <= 4 ? 16384 : 32768];
+      if (engine === webkit && profile.name === 'actual') assert.equal(expected[0], 32768, 'Desktop WebKit received a mobile budget');
       t.diagnostic(JSON.stringify({ browser: browser.version(), profile: profile.name, ...result }));
       assert.deepEqual(result.reservations, expected);
       assert.equal(result.maximum, expected.at(-1));

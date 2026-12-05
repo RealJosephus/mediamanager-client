@@ -81,7 +81,7 @@ try {
         assert.equal(visits.get(device.udid), 1);
         assert.equal(result.completed, 20); assert.equal(result.directHeaps, 0);
         assert.equal(result.audioSession, 'playback'); assert.equal(result.mediaState, 'playing');
-        assert.equal(result.standaloneIDL, true); assert.equal(result.managedSource, true);
+        assert.equal(result.standaloneIDL, true); assert.equal(result.orientationIDL, true); assert.equal(result.managedSource, true);
         assert.ok(result.heap.maximum >= 8192 && result.heap.maximum <= 16384);
         assert.ok(result.heap.initial >= 256 && result.heap.initial <= 512);
         assert.equal(result.heap.bytes, result.heap.initial * 65536);

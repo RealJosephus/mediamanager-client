@@ -3,7 +3,7 @@ import { openWebPlayback } from '/modules/native-playback.ts';
 const cycle = document.querySelector('output');
 const device = new URL(location.href).searchParams.get('device');
 const result = { device, userAgent: navigator.userAgent, platform: navigator.platform, touchPoints: navigator.maxTouchPoints,
-  standaloneIDL: 'standalone' in navigator, standalone: navigator.standalone, completed: 0, errors: [] };
+  standaloneIDL: 'standalone' in navigator, orientationIDL: 'orientation' in window, standalone: navigator.standalone, completed: 0, errors: [] };
 addEventListener('error', event => result.errors.push(event.message));
 addEventListener('unhandledrejection', event => result.errors.push(String(event.reason)));
 const report = () => fetch('/receipt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(result) });

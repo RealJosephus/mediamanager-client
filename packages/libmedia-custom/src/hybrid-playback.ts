@@ -11,6 +11,14 @@ export interface PresentationSample {
   audioTime: number;
   driftMs: number;
   displayTime: number;
+  callbackTime: number;
+  submittedTime: number;
+  presentedFrames: number;
+  decodeSeconds: number | undefined;
+  outputMediaTime: number;
+  outputPerformanceTime: number;
+  playbackRate: number;
+  correctionSeek: number | undefined;
 }
 
 type VideoSurface = Pick<HTMLVideoElement, 'requestVideoFrameCallback' | 'cancelVideoFrameCallback' |
@@ -24,9 +32,10 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
   let active = true;
   let callback = video.requestVideoFrameCallback(frame);
 
-  function frame(now: number, { expectedDisplayTime, mediaTime }: VideoFrameCallbackMetadata) {
+  function frame(now: number, metadata: VideoFrameCallbackMetadata) {
     if (!active) return;
     callback = video.requestVideoFrameCallback(frame);
+    const { expectedDisplayTime, mediaTime } = metadata;
     const audio = readAudio();
     if (!audio || video.paused || video.seeking || Math.abs(expectedDisplayTime - audio.performanceTime) > 250) {
       previousDisplay = -Infinity;
@@ -40,11 +49,14 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
     previousDisplay = expectedDisplayTime;
     average += (drift - average) * (1 - Math.exp(-elapsed / 60));
 
+    let correctionSeek: number | undefined;
+    const previousRate = video.playbackRate;
     if (Math.abs(drift) > 0.18 && now - previousSeek >= 350) {
       const currentTarget = Math.max(0, target + (now - expectedDisplayTime) / 1000);
       for (let i = 0; i < video.buffered.length; i++) {
         if (currentTarget >= video.buffered.start(i) && currentTarget < video.buffered.end(i)) {
           video.currentTime = currentTarget;
+          correctionSeek = currentTarget;
           previousSeek = now;
           previousDisplay = -Infinity;
           break;
@@ -55,7 +67,10 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
     const correction = Math.abs(average) < 0.003 ? 0 : Math.max(-0.35, Math.min(0.35, average * 6));
     const rate = normalRate - correction;
     if (Math.abs(video.playbackRate - rate) > 0.001) video.playbackRate = rate;
-    observe?.({ videoTime: mediaTime, audioTime, driftMs: drift * 1000, displayTime: expectedDisplayTime });
+    observe?.({ videoTime: mediaTime, audioTime, driftMs: drift * 1000, displayTime: expectedDisplayTime,
+      callbackTime: now, submittedTime: metadata.presentationTime, presentedFrames: metadata.presentedFrames,
+      decodeSeconds: metadata.processingDuration, outputMediaTime: audio.mediaTime,
+      outputPerformanceTime: audio.performanceTime, playbackRate: previousRate, correctionSeek });
   }
   return {
     setAudioDelay(milliseconds: number) {
