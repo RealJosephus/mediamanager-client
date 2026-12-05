@@ -114,6 +114,7 @@ jobs:
           grep -q 'react-native-tvos 0.88.1-0' .test-output/tv-licenses.txt
           unzip -Z1 "$apk" | grep -Fx lib/x86_64/libmediamanager_android.so
           unzip -Z1 "$apk" | grep -Fx assets/PlaybackLicenses/android-sources.json
+          unzip -p "$apk" assets/PlaybackLicenses/Fresco-LICENSE.txt | cmp - apps/tv/modules/media-player/android/src/main/assets/PlaybackLicenses/Fresco-LICENSE.txt
           echo "TV_APK=$apk" >> "$GITHUB_ENV"
       - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         if: matrix.platform == 'android' && steps.gradle.outputs.cache-hit != 'true'

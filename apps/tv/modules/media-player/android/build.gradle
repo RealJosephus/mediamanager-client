@@ -10,3 +10,7 @@ android {
   namespace 'dev.mediamanager.tv.playback'
   sourceSets.main.java.srcDir new File(projectDir, '../../../../tauri/android/java')
 }
+
+dependencies {
+  implementation 'com.facebook.fresco:fresco:3.7.0'
+}

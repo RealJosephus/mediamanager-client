@@ -58,6 +58,28 @@ def wait_pixel(name, expected):
         time.sleep(0.25)
     raise AssertionError(f"{name} expected {expected}, found {pixel}")
 
+def check_thumbnail(index):
+    label = f"Photo {index:03d}.png"
+    node = next(n for n in window() if n.get("content-desc") == label and n.get("focused") == "true")
+    left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
+    expected = color(index)
+    x, y = (left + right) // 2, top + (bottom - top) // 3
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        data = adb("exec-out", "screencap", "-p")
+        image = Image.open(io.BytesIO(data)).convert("RGB")
+        def matches(px, py):
+            return max(abs(a - b) for a, b in zip(image.getpixel((px, py)), expected)) <= 8
+        if matches(x, y):
+            edge_x = next(px for px in range(left, x + 1) if matches(px, y))
+            edge_y = next(py for py in range(top, y + 1) if matches(x, py))
+            assert not matches(edge_x + 1, edge_y + 1), f"{label} lost its rounded cover corners"
+            (out / f"thumbnail-{index:03d}.png").write_bytes(data)
+            print("Displayed recycled cover", label, expected, (edge_x, edge_y), flush=True)
+            return
+        time.sleep(0.2)
+    raise AssertionError(f"{label} did not display its cached thumbnail")
+
 
 try:
     memory = adb("shell", "cat", "/proc/meminfo").decode()
@@ -70,11 +92,13 @@ try:
     wait_focus(r"Photo 001\.png")
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_RIGHT")
     wait_focus(r"Photo 002\.png")
+    check_thumbnail(2)
     delivered = adb("shell", "am", "instrument", "-w", "dev.mediamanager.tv.fixtures/.ScrollRemote")
     assert b"Delivered 36 D-pad presses" in delivered, delivered
     name = wait_focus(r"Photo \d{3}\.png")
     index = int(name[6:9])
     assert index > 48 and index % 4 == 2, (index, name)
+    check_thumbnail(index)
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_CENTER")
     wait_focus("Back to photos")
     pixel = wait_pixel("photo", color(index))

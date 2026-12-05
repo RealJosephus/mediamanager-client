@@ -1,9 +1,10 @@
 import { useMessages } from '@mediamanager/i18n/react';
 import "./global.css";
 import { FlashList, type ListRenderItemInfo } from "@shopify/flash-list";
+import { requireNativeView } from "expo";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  AppState, BackHandler, Image, Platform, Pressable, StyleSheet, Text, TextInput, TVEventControl, useWindowDimensions, View,
+  AppState, BackHandler, Image, Platform, Pressable, StyleSheet, Text, TextInput, TVEventControl, useWindowDimensions, View, type ViewProps,
 } from "react-native";
 import { Action } from "./Action";
 import { VideoPlayer, supportsVideo } from "./VideoPlayer";
@@ -12,12 +13,19 @@ import type { CachedMedia, MediaKind } from "./media-files";
 
 type Screen = { kind: "library" } | { kind: "add" } | { kind: "detail"; item: CachedMedia };
 const keyForItem = (item: CachedMedia) => item.uri;
+const AndroidThumbnail = Platform.OS === "android" ? requireNativeView<ViewProps & { source?: string }>("TVThumbnail") : null;
 const styles = StyleSheet.create({
   tile: { margin: 6, padding: 4, borderRadius: 12, borderWidth: 2, borderColor: "transparent" },
   focusedTile: { borderColor: "#ffffff", transform: [{ scale: 1.035 }] },
-  poster: { width: "100%", aspectRatio: 16 / 9, backgroundColor: "#121212", borderRadius: 8 },
+  posterSize: { width: "100%", aspectRatio: 16 / 9 },
+  posterSurface: { backgroundColor: "#121212", borderRadius: 12 },
   lightbox: { position: "absolute", width: "100%", height: "100%" },
 });
+
+function Thumbnail({ uri }: { uri?: string }) {
+  if (AndroidThumbnail) return <AndroidThumbnail source={uri} style={styles.posterSize} />;
+  return <Image source={uri ? { uri } : undefined} resizeMode="cover" fadeDuration={0} style={[styles.posterSize, styles.posterSurface]} />;
+}
 
 function MediaGrid({ items, kind, returnTo, open }: {
   items: CachedMedia[]; kind: MediaKind; returnTo: string | null; open: (item: CachedMedia) => void;
@@ -29,9 +37,8 @@ function MediaGrid({ items, kind, returnTo, open }: {
     return <Pressable accessibilityRole="imagebutton" accessibilityLabel={item.name} focusable={cell}
       hasTVPreferredFocus={cell && item.uri === preferred} onPress={() => open(item)}
       style={({ focused }) => [styles.tile, focused && styles.focusedTile]}>
-      {kind === "photo" ? <Image source={cell ? { uri: item.uri } : undefined} resizeMode="cover"
-        resizeMethod="resize" fadeDuration={0} style={styles.poster} />
-        : <View style={styles.poster} className="justify-end p-3">
+      {kind === "photo" ? <Thumbnail uri={cell ? item.uri : undefined} />
+        : <View style={[styles.posterSize, styles.posterSurface]} className="justify-end p-3">
           <Text className="text-secondary text-lg">{item.name.split(".").at(-1)?.toUpperCase()}</Text>
         </View>}
       <Text numberOfLines={1} className="pt-2 text-ink text-lg font-medium">{item.name}</Text>
