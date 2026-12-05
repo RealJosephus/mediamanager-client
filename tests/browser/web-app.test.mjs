@@ -520,7 +520,7 @@ test('renders SubRip and styled captions on native, hybrid and software video', 
   assert.deepEqual(errors, []);
 });
 
-test('opens unlisted audio tracks on demand and restores direct playback when the decoder is unavailable', { timeout: 60000 }, async t => {
+test('preserves direct playback while opening companion audio and unlisted tracks on demand', { timeout: 60000 }, async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
@@ -533,6 +533,7 @@ test('opens unlisted audio tracks on demand and restores direct playback when th
     '-map', '0:v', '-map', '1:a', '-map', '2:a', '-c:v', 'libx264', '-threads', '1', '-g', '24',
     '-c:a', 'aac', '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=jpn',
     '-disposition:a:0', 'default', '-disposition:a:1', '0', '-t', '18', '-movflags', '+faststart', movie]);
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-i', movie, '-map', '0:a:1', '-c:a', 'flac', join(work, 'Languages.ja.flac')]);
   const browser = await chromium.launch(); t.after(() => browser.close());
   const context = await browser.newContext({ serviceWorkers: 'block' });
   const page = await context.newPage();
@@ -543,17 +544,29 @@ test('opens unlisted audio tracks on demand and restores direct playback when th
   const requests = [];
   page.on('request', request => { if (new URL(request.url()).pathname.startsWith('/engine/')) requests.push(request.url()); });
   await page.goto('http://127.0.0.1:' + server.address().port);
-  await page.getByLabel('Media files').setInputFiles([movie, caption]);
+  await page.getByLabel('Media folder').setInputFiles(work);
+  const source = page.getByRole('group', { name: 'Audio source' });
+  await chooseTrack(source, 'Original audio');
   await page.getByRole('button', { name: 'Start playback' }).click();
   const allTracks = page.getByRole('button', { name: 'Show all audio tracks' });
   await allTracks.waitFor();
   const captions = page.getByRole('group', { name: 'Subtitles' });
   await chooseTrack(captions, 'Languages.en.vtt');
   await page.waitForFunction(() => document.querySelector('.surface > video')?.currentTime > 1);
-  await page.getByRole('button', { name: 'Pause', exact: true }).click();
-  const at = await page.locator('.surface > video').evaluate(video => video.currentTime);
   const originalVideo = await page.locator('.surface > video').elementHandle();
   assert.deepEqual(requests, []);
+  const intercepted = Promise.withResolvers();
+  await page.route('**/avplayer/avplayer.js', route => intercepted.resolve(route), { times: 1 });
+  await chooseTrack(source, 'Languages.ja.flac');
+  const download = await intercepted.promise;
+  const before = await originalVideo.evaluate(video => video.currentTime);
+  await page.waitForFunction(time => document.querySelector('.surface > video')?.currentTime > time + 0.1, before);
+  await download.abort();
+  await page.getByRole('alert').filter({ hasText: 'The decoder package could not be loaded.' }).waitFor();
+  await source.getByRole('button', { name: 'Audio source Original audio', exact: true }).waitFor();
+  assert.equal(await originalVideo.evaluate(video => video.isConnected && !video.paused && video.textTracks[0].mode === 'showing'), true);
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  const at = await page.locator('.surface > video').evaluate(video => video.currentTime);
   await page.route('**/avplayer/avplayer.js', route => route.abort(), { times: 1 });
   await allTracks.click();
   await page.getByRole('alert').filter({ hasText: 'The decoder package could not be loaded.' }).waitFor();

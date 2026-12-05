@@ -122,10 +122,11 @@ function PlayerApp() {
       if (session.current === player) setState(player.state());
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
   }
-  async function reopen(source?: AssociatedAudioFile<File>, allAudioTracks = false) {
+  async function reopen(next: number, allAudioTracks = false) {
     const player = session.current;
-    if (!player) return;
-    if (allAudioTracks) {
+    if (!player || !title) return;
+    const source = title.companions[next];
+    if (source || allAudioTracks) {
       setLoadingAudioTracks(true); setError('');
       try { await loadPlaybackDecoder(); }
       catch (reason) {
@@ -138,15 +139,14 @@ function PlayerApp() {
     }
     const current = resumeState(player);
     const released = stop(), requested = selection.current;
-    setPhase('opening');
+    setPhase('opening'); setAudioIndex(next);
     await released;
     if (requested === selection.current) await start(source, current, allAudioTracks);
   }
   function changeSource(next: number) {
     if (audioIndex === next || !title) return;
-    setAudioIndex(next);
-    if (!session.current) { selection.current++; return; }
-    return reopen(title.companions[next]);
+    if (session.current) return reopen(next);
+    selection.current++; setAudioIndex(next);
   }
   async function changeTrack(change: () => Promise<void>) {
     const player = session.current;
@@ -195,7 +195,8 @@ function PlayerApp() {
             {t('player:systemFullscreen')}</button>}
           {session.current?.pictureInPicture && <button onClick={() => void session.current?.pictureInPicture?.().catch(reason => setError(String(reason)))}>
             {t('player:pictureInPicture')}</button>}</fieldset>}
-        {!!title.companions.length && <fieldset className="audio-options" disabled={phase === 'opening'}><legend>{t('player:audioSource')}</legend>
+        {!!title.companions.length && <fieldset className="audio-options" disabled={phase === 'opening' || loadingAudioTracks}
+          aria-busy={loadingAudioTracks}><legend>{t('player:audioSource')}</legend>
           <ChoiceMenu<number> label={t('player:audioSource')} hideLabel value={audioIndex}
             choices={[{ value: -1, label: t('player:originalAudio') }, ...title.companions.map((item, i) => ({ value: i, label: item.input.name }))]}
             onChange={next => void changeSource(next)} /></fieldset>}
@@ -215,7 +216,7 @@ function PlayerApp() {
             choices={audioTracks.map(track => ({ value: track.id, label: audioTrackLabel(track) }))}
             onChange={next => void changeTrack(() => audio.select(next))} />}
           {hasUnlistedAudio && <button disabled={loadingAudioTracks} aria-busy={loadingAudioTracks}
-            onClick={() => void reopen(undefined, true)}>{t('player:showAllAudioTracks')}</button>}
+            onClick={() => void reopen(audioIndex, true)}>{t('player:showAllAudioTracks')}</button>}
           {audio?.delay && <label>{t('player:audioDelay')}<input type="number" step="1" value={delay} onChange={e => {
             const value = e.currentTarget.valueAsNumber;
             if (Number.isFinite(value)) { audio.delay?.(value); setDelay(value); }
