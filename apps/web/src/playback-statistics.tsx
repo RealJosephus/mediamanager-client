@@ -7,6 +7,7 @@ export interface PlaybackStatistics {
   mediaType?: string;
   videoCodec?: string;
   context?: string;
+  headsetCompute?: string;
   hardwareDecoder?: string;
   width?: number;
   height?: number;
@@ -38,6 +39,7 @@ export function StatisticsPanel({ read }: { read: () => PlaybackStatistics | Pro
   const rows: [string, string | number | undefined][] = stats ? [
     [t('player:source'), t('player:localFile')], [t('player:pipeline'), stats.pipeline], [t('player:fallbackReason'), stats.fallback], [t('player:mediaType'), stats.mediaType],
     [t('player:videoCodec'), stats.videoCodec], [t('player:gpuContext'), stats.context], [t('player:hardwareDecoder'), stats.hardwareDecoder],
+    [t('player:headsetCompute'), stats.headsetCompute],
     [t('player:dimensions'), stats.width && stats.height ? `${stats.width} × ${stats.height}` : undefined],
     [t('player:renderedFrames'), stats.frames], [t('player:droppedFrames'), stats.dropped], [t('player:audioTrack'), stats.audioTrack],
     [t('player:syncError'), stats.syncErrorMs === undefined ? undefined : t('player:milliseconds', { value: (stats.syncErrorMs > 0 ? '+' : '') + stats.syncErrorMs.toFixed(2) })],

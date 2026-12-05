@@ -158,6 +158,12 @@ public final class QuestActivity extends Activity {
     @Override public void onBackPressed() { closing = true; opening.cancel(); }
     @Override public void onStop() { closing = true; opening.cancel(); super.onStop(); }
 
+    static String computeCapabilities() {
+        System.loadLibrary("mediamanager_quest");
+        return probeCompute();
+    }
+
+    private static native String probeCompute();
     private native String runMovie(int width, int height, int projection, int packing, boolean swapEyes,
                                    float widthMetres, float distanceMetres, float arcDegrees, float convergenceDegrees,
                                    float subtitleDistanceMetres, float projectionYaw, float projectionPitch, float projectionRoll, float lensDegrees,

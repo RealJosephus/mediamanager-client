@@ -32,6 +32,13 @@ public final class ProjectionActivity extends Activity {
     }
 
     private void exercise() throws Exception {
+        String compute = QuestActivity.computeCapabilities();
+        if (!compute.matches(".+, FP16 arithmetic (yes|no), 16-bit storage (yes|no), compute-only queue family (none|[0-9]+), Android hardware buffer extension (yes|no)")
+                && !(compute.startsWith("Vulkan compute query unavailable (") &&
+                    !getPackageManager().hasSystemFeature("android.hardware.vulkan.version", (1 << 22) | (1 << 12)))) {
+            throw new AssertionError("Unexpected device capability report: " + compute);
+        }
+        Log.i("MMProjection", compute);
         EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
         int[] scratch = new int[1];
         if (!eglInitialize(display, scratch, 0, scratch, 0)) throw new AssertionError("EGL initialization failed");

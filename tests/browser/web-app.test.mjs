@@ -79,10 +79,15 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 54, left: 8, right: 12, bottom: 30 } });
   await page.addInitScript(() => {
     window.nativeMovie = { title: 'Movie.mkv', documentRevision: 1, hasSubtitles: true };
+    window.statsReads = 0;
     const saved = new Map();
     window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
       if (command === 'playback_status') return { ...window.nativeMovie, savedLayout: saved.get(window.nativeMovie.title),
         time: 12, duration: 60, paused: true, ended: false, immersiveAvailable: true };
+      if (command === 'playback_statistics') {
+        window.statsReads++;
+        return { output: 'gpu-next', headsetCompute: window.statsReads > 1 ? 'Example GPU, FP16 arithmetic yes' : undefined };
+      }
       if (command === 'save_headset_layout') {
         if (args.documentRevision !== window.nativeMovie.documentRevision) throw Error('A different movie is open');
         if (args.layout) saved.set(window.nativeMovie.title, args.layout); else saved.delete(window.nativeMovie.title);
@@ -100,6 +105,12 @@ test('operates the headset panel with keyboard and touch and sends the selected 
     const r = button.getBoundingClientRect();
     return button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
   }), true);
+  const statistics = page.getByText('Playback statistics', { exact: true });
+  assert.equal(await page.evaluate(() => window.statsReads), 0);
+  await statistics.tap();
+  await page.getByText('Headset compute', { exact: true }).waitFor();
+  await page.getByText('Example GPU, FP16 arithmetic yes', { exact: true }).waitFor();
+  await statistics.tap();
   await page.getByText('Headset playback', { exact: true }).tap();
   const screen = page.getByRole('button', { name: /^Screen / });
   await screen.press('ArrowDown');

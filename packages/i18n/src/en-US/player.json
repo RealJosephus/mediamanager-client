@@ -37,6 +37,7 @@
   "videoCodec": "Video codec",
   "gpuContext": "GPU context",
   "hardwareDecoder": "Hardware decoder",
+  "headsetCompute": "Headset compute",
   "dimensions": "Video dimensions",
   "renderedFrames": "Rendered frames",
   "droppedFrames": "Dropped frames",

@@ -12,6 +12,7 @@
 #include <unistd.h>
 #include "actions.h"
 #include "color-space.h"
+#include "compute.h"
 #include "space.h"
 #include "remote/r_interface.h"
 
@@ -157,6 +158,29 @@ int main(void)
     VkQueueFamilyProperties *families = calloc(count, sizeof(*families));
     assert(count > 0 && families);
     vkGetPhysicalDeviceQueueFamilyProperties(binding.physicalDevice, &count, families);
+    struct mm_compute_device compute;
+    assert(mm_probe_compute_device(&compute) == VK_SUCCESS);
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(binding.physicalDevice, &props);
+    // Both instances run on the runner's only GPU, Mesa lavapipe.
+    assert(!strcmp(compute.properties.deviceName, props.deviceName));
+    int compute_only = -1;
+    for (uint32_t i = 0; i < count; i++) {
+        if (families[i].queueCount && (families[i].queueFlags & (VK_QUEUE_COMPUTE_BIT | VK_QUEUE_GRAPHICS_BIT)) == VK_QUEUE_COMPUTE_BIT) {
+            compute_only = (int)i;
+            break;
+        }
+    }
+    assert(compute.compute_family == compute_only && !compute.android_buffer);
+    VkPhysicalDeviceVulkan12Features v12 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    VkPhysicalDeviceVulkan11Features v11 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, .pNext = &v12};
+    VkPhysicalDeviceFeatures2 features = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &v11};
+    assert(props.apiVersion >= VK_API_VERSION_1_2);
+    vkGetPhysicalDeviceFeatures2(binding.physicalDevice, &features);
+    assert(compute.arithmetic16 == (v12.shaderFloat16 == VK_TRUE));
+    assert(compute.storage16 == (v11.storageBuffer16BitAccess == VK_TRUE));
+    printf("Vulkan GPU %s, FP16 arithmetic %d, 16-bit storage %d, compute-only queue family %d\n",
+           props.deviceName, compute.arithmetic16, compute.storage16, compute.compute_family);
     while (binding.queueFamilyIndex < count && !(families[binding.queueFamilyIndex].queueFlags & VK_QUEUE_GRAPHICS_BIT))
         binding.queueFamilyIndex++;
     free(families);

@@ -37,7 +37,13 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private var stereoMode: String? = null
     private var projectionMode: String? = null
     private var subtitleTrack = 0
-    private val layoutIO = Executors.newSingleThreadExecutor()
+    private val headsetIO = Executors.newSingleThreadExecutor()
+    private val computeInfo by lazy {
+        headsetIO.submit<String> {
+            try { QuestActivity.computeCapabilities() }
+            catch (error: LinkageError) { "Vulkan compute query unavailable: " + error.message }
+        }
+    }
     private val layoutDatabase by lazy { host.getDatabasePath("mediamanager.sqlite3").absolutePath }
     private var savedLayout: JSONObject? = null
     private var layoutPending = false
@@ -47,7 +53,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         layoutPending = headTracking
         if (!headTracking) return
         val revision = documentRevision
-        layoutIO.execute {
+        headsetIO.execute {
             val result = runCatching { HeadsetLayouts.read(layoutDatabase, uri.toString()).takeUnless { it == "null" }?.let(::JSONObject) }
             host.runOnUiThread {
                 if (revision == documentRevision && video?.currentDocument() == uri) {
@@ -202,7 +208,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 return@runOnUiThread
             }
             val layout = args.optJSONObject("layout")
-            layoutIO.execute {
+            headsetIO.execute {
                 val result = runCatching { HeadsetLayouts.write(layoutDatabase, uri.toString(), layout?.toString() ?: "null") }
                 host.runOnUiThread {
                     result.fold(onSuccess = {
@@ -280,7 +286,11 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         }
         null
     }
-    @Command fun statistics(invoke: Invoke) = withVideo(invoke) { JSObject(it.statistics()) }
+    @Command fun statistics(invoke: Invoke) = withVideo(invoke) { surface ->
+        JSObject(surface.statistics()).apply {
+            if (headTracking && computeInfo.isDone) put("headsetCompute", computeInfo.get())
+        }
+    }
     @Command fun seek(invoke: Invoke) = withVideo(invoke) { it.seek(invoke.getArgs().getDouble("seconds")); null }
     @Command fun setPaused(invoke: Invoke) = withVideo(invoke) { it.setPaused(invoke.getArgs().getBoolean("paused")); null }
     @Command fun stop(invoke: Invoke) = withVideo(invoke) {
@@ -312,7 +322,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             headset = null
             documentPicker = null
             pendingChoice = null
-            layoutIO.shutdown()
+            headsetIO.shutdown()
             video?.let { it.close(); (it.parent as? ViewGroup)?.removeView(it) }
             video = null
         }

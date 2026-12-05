@@ -13,6 +13,7 @@
 #include <time.h>
 #include "actions.h"
 #include "color-space.h"
+#include "compute.h"
 #include "layers.h"
 #include "passthrough.h"
 #include "space.h"
@@ -346,6 +347,24 @@ static bool play(struct movie *m)
         if (!position_ok) return false;
     }
     return true;
+}
+
+JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_probeCompute(JNIEnv *env, jclass type)
+{
+    (void)type;
+    struct mm_compute_device device;
+    VkResult result = mm_probe_compute_device(&device);
+    char text[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE + 160];
+    if (result != VK_SUCCESS) {
+        snprintf(text, sizeof(text), "Vulkan compute query unavailable (%d)", (int)result);
+    } else {
+        char queue[24] = "none";
+        if (device.compute_family >= 0) snprintf(queue, sizeof(queue), "%d", device.compute_family);
+        snprintf(text, sizeof(text), "%s, FP16 arithmetic %s, 16-bit storage %s, compute-only queue family %s, Android hardware buffer extension %s",
+                 device.properties.deviceName, device.arithmetic16 ? "yes" : "no", device.storage16 ? "yes" : "no",
+                 queue, device.android_buffer ? "yes" : "no");
+    }
+    return (*env)->NewStringUTF(env, text);
 }
 
 JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_runMovie(
