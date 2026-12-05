@@ -7,6 +7,7 @@ on:
       - '.github/workflows/browser.yml'
       - 'packages/libmedia-custom/**'
       - 'tests/browser/**'
+      - 'tests/mobile/safari-*.mjs'
       - 'pnpm-lock.yaml'
   workflow_dispatch:
 
@@ -137,3 +138,7 @@ jobs:
           node --test tests/browser/managed-media.test.mjs
           node --test tests/browser/native-playback.test.mjs
           node --test tests/browser/heap-budget.test.mjs
+      - name: Play twenty titles in iPhone and iPad simulator Safari
+        env:
+          LIBMEDIA_DIST: .test-input/libmedia/dist
+        run: node tests/mobile/safari-simulator.mjs
