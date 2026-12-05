@@ -12,7 +12,12 @@ export function createEngineServer(engineDist, wasmDist = engineDist) {
       res.end('<!doctype html><div id="player" style="width:320px;height:180px"></div><script src="/avplayer/avplayer.js"></script>');
       return;
     }
-    if (/^\/(avplayer|decode|resample|stretchpitch)\/[\w.-]+\.(js|wasm)$/.test(pathname)) {
+    if (pathname === '/remux') {
+      res.setHeader('Content-Type', 'text/html');
+      res.end('<!doctype html><script src="/avtranscoder/avtranscoder.js"></script>');
+      return;
+    }
+    if (/^\/(avplayer|avtranscoder|decode|resample|stretchpitch)\/[\w.-]+\.(js|wasm)$/.test(pathname)) {
       try {
         const body = await readFile(join(pathname.endsWith('.wasm') ? wasmDist : engineDist, pathname.slice(1)));
         res.setHeader('Content-Type', pathname.endsWith('.js') ? 'text/javascript' : 'application/wasm');

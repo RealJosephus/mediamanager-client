@@ -44,11 +44,19 @@ jobs:
           npm ci --ignore-scripts --legacy-peer-deps
           pnpm --dir packages/cheap --ignore-workspace install --frozen-lockfile --ignore-scripts
           npm run build-avplayer
+          npm run build-avtranscoder
       - name: Install browsers and generate the video fixture
         run: |
           pnpm exec playwright install --with-deps chromium firefox webkit
           sudo apt-get install -y ffmpeg xvfb libgl1-mesa-dri
           python tests/browser/ictcp-fixture.py .test-input
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=128x72:rate=8 -t 2 -pix_fmt yuv420p10le \
+            -c:v libx264 -profile:v high10 -preset ultrafast -threads 1 -g 8 -bf 0 -an \
+            -flags:v +bitexact -fflags +bitexact .test-input/high10.mkv
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=128x72:rate=8 -t 1 -pix_fmt yuv420p10le \
+            -c:v libx265 -preset ultrafast -x265-params 'pools=1:frame-threads=1:log-level=error:bframes=0' \
+            -an -tag:v hvc1 -flags:v +bitexact -fflags +bitexact -map_metadata -1 \
+            -movflags +empty_moov+default_base_moof+frag_keyframe+skip_trailer .test-input/hevc.mp4
           for curve in pq hlg; do
             transfer=smpte2084
             if [ "$curve" = hlg ]; then transfer=arib-std-b67; fi
@@ -77,4 +85,4 @@ jobs:
           MP4_FIXTURE: .test-input/remux.mp4
           COLOR_FIXTURE_DIR: .test-input
           LIBGL_ALWAYS_SOFTWARE: '1'
-        run: xvfb-run -a node --test tests/browser/engine.test.mjs
+        run: xvfb-run -a node --test tests/browser/engine.test.mjs tests/browser/remux.test.mjs

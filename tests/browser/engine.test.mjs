@@ -165,6 +165,48 @@ for (const live of [false, true]) {
   });
 }
 
+test('H.264 High 10 renders in WASM when the platform claims AVC support', { timeout: 60000 }, async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const requests = [], errors = [];
+  page.on('response', response => {
+    if (/\/decode\/h264[^/]*\.wasm$/.test(response.url())) requests.push(response.status());
+  });
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => { window.CHEAP_DISABLE_THREAD = true; window.CHEAP_HEAP_INITIAL = 512; });
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const bytes = await readFile(join(process.env.COLOR_FIXTURE_DIR, 'high10.mkv'));
+  const result = await page.evaluate(async base64 => {
+    const nativeSupport = MediaSource.isTypeSupported.bind(MediaSource);
+    MediaSource.isTypeSupported = type => type.includes('avc1') || nativeSupport(type);
+    const configure = VideoDecoder.prototype.configure;
+    const configured = [];
+    VideoDecoder.prototype.configure = function(config) {
+      configured.push(config.codec);
+      return configure.call(this, config);
+    };
+    const player = new AVPlayer({ container: document.querySelector('#player'), wasmBaseUrl: location.origin,
+      enableHardware: true, enableWebCodecs: true, enableWorker: false, checkUseMSE: () => true });
+    let timer;
+    try {
+      await player.load(new File([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], 'high10.mkv'));
+      const ended = new Promise((resolve, reject) => {
+        player.on(AVPlayer.Events.ENDED, resolve);
+        player.on(AVPlayer.Events.ERROR, () => reject(new Error('High 10 playback failed')));
+        timer = setTimeout(() => reject(new Error('High 10 did not reach EOF')), 15000);
+      });
+      await Promise.all([ended, player.play({ video: true, audio: false, subtitle: false })]);
+      const stats = player.getStats();
+      return { mse: player.isMSE(), configured, decoded: Number(stats.videoFrameDecodeCount), rendered: Number(stats.videoFrameRenderCount) };
+    } finally { clearTimeout(timer); await player.destroy(); }
+  }, bytes.toString('base64'));
+  assert.deepEqual(result, { mse: false, configured: [], decoded: 16, rendered: 16 });
+  assert.deepEqual(requests, [200]);
+  assert.deepEqual(errors, []);
+  t.diagnostic(JSON.stringify({ ...result, inputSha256: createHash('sha256').update(bytes).digest('hex') }));
+});
+
 test('a live segment loader reads byte zero and rejects a server that ignores the range', async t => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
