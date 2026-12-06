@@ -126,13 +126,15 @@ export async function installFromChrome(requestInstall) {
   throw Error('No installed launcher entry: ' + JSON.stringify({ choice, confirmations, lastScreen: labels(lastScreen), shortcuts }));
 }
 
-export async function playFromLauncher(installation) {
+export async function playFromLauncher(installation, playStandalone) {
   const deadline = Date.now() + 45000;
   let items, attempts = 1, lastTap = Date.now();
   do {
     items = await screen();
     const play = items.find(item => item.label === 'Play twenty titles');
     if (play) { await tap(play); return; }
+    // Chrome can expose only the installed Web View to UIAutomator while the page is already interactive.
+    if (await playStandalone()) return;
     // The launcher may still be animating when it first exposes the pinned icon.
     const icon = installation.launcher && items.find(item => item.pkg === installation.launcher && item.clickable && /^MM Playback\b/i.test(item.label));
     if (icon && attempts < 3 && Date.now() - lastTap > 3000) {

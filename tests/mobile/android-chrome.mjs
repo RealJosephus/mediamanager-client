@@ -72,7 +72,27 @@ try {
     return true;
   });
   console.log('Launcher entry', installation);
-  await playFromLauncher(installation);
+  await playFromLauncher(installation, async () => {
+    for (const installed of browser.contexts().flatMap(context => context.pages())) {
+      if (installed.url() !== target) continue;
+      const state = await installed.locator('html').evaluate(() => ({
+        standalone: matchMedia('(display-mode: standalone)').matches,
+        visible: document.visibilityState === 'visible', errors: window.mobileErrors ?? [],
+      }), null, { timeout: 1200 }).catch(() => undefined);
+      if (!state?.standalone || !state.visible) continue;
+      assert.deepEqual(state.errors, [], 'The installed page reported a startup error');
+      const play = installed.getByRole('button', { name: 'Play twenty titles', exact: true });
+      if (!await play.isVisible().catch(() => false)) continue;
+      try { await play.click({ timeout: 1500 }); }
+      catch (error) {
+        if (error.name === 'TimeoutError' || installed.isClosed()) continue;
+        throw error;
+      }
+      console.log('Started playback in the visible standalone Chrome page');
+      return true;
+    }
+    return false;
+  });
   const until = Date.now() + 100000;
   while (!fixture.receipts.has('android-home') && Date.now() < until) await sleep(300);
   verify(fixture.receipts.get('android-home'), true, installation);
