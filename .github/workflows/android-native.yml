@@ -25,7 +25,7 @@ on:
       - 'apps/tauri/mobile/src/**'
       - 'apps/tauri/mobile/android/**'
       - 'apps/tauri/mobile/tauri*.json'
-      - 'apps/web/src/native-player.tsx'
+      - 'apps/web/src/native-*.tsx'
       - 'apps/web/src/headset-*'
       - 'apps/web/src/selection-controls.tsx'
       - 'apps/web/src/transport.tsx'

@@ -15,7 +15,9 @@ const trace = `(() => {
     }, true);
   }
   const { x, y, width, height } = stop.getBoundingClientRect();
-  return { stop: { x, y, width, height }, dpr: devicePixelRatio };
+  const hit = document.elementFromPoint(x + width / 2, y + height / 2)?.closest('button');
+  return { stop: { x, y, width, height }, hit: hit?.getAttribute('aria-label'),
+    dpr: devicePixelRatio, focused: document.hasFocus(), visibility: document.visibilityState };
 })()`;
 const read = '({ events: window.mmControlEvents, title: document.querySelector("h1")?.textContent })';
 

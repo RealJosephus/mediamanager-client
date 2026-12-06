@@ -17,6 +17,7 @@
         </activity>
         <activity android:name=".TvOutputActivity" android:exported="true"
                   android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
+        <activity android:name=".ReaderReferenceActivity" android:exported="true" android:process=":references" />
         <activity android:name="dev.mediamanager.playback.SpatialSubtitleActivity" android:exported="true" />
         <activity android:name="dev.mediamanager.playback.ProjectionActivity" android:exported="true" />
         <activity android:name="dev.mediamanager.playback.LayoutActivity" android:exported="true" />

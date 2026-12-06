@@ -20,14 +20,16 @@ import java.util.Map;
 public final class RestoredControls extends AccessibilityService {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean mayReopen;
+    private AccessibilityNodeInfo announcedFocus;
     private final BroadcastReceiver requests = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             String request = intent.getStringExtra("request"), document = intent.getStringExtra("document");
             if (request == null || document == null) return;
             mayReopen = intent.getBooleanExtra("mayReopen", false);
+            announcedFocus = null;
             handler.removeCallbacksAndMessages(null);
             if (Build.VERSION.SDK_INT >= 33) clearCache();
-            handler.post(new Check(request, document, intent.getBooleanExtra("activate", false)));
+            handler.post(new Check(request, document, intent.getBooleanExtra("activate", false), intent.getStringExtra("reference")));
             setResultCode(Activity.RESULT_OK);
         }
     };
@@ -43,6 +45,7 @@ public final class RestoredControls extends AccessibilityService {
         int type = event.getEventType();
         if (type == AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED || type == AccessibilityEvent.TYPE_VIEW_CLICKED) {
             AccessibilityNodeInfo source = event.getSource();
+            if (type == AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED) announcedFocus = source;
             Log.i("MMControls", AccessibilityEvent.eventTypeToString(type) + " window=" + event.getWindowId()
                 + " text=" + event.getText() + " source=" + (source == null ? null : source.getText()));
         }
@@ -97,35 +100,50 @@ public final class RestoredControls extends AccessibilityService {
     }
 
     private final class Check implements Runnable {
-        final String request, document;
+        final String request, document, reference;
         final boolean activate;
         final long deadline = SystemClock.uptimeMillis() + 35000;
-        boolean focusRequested, focusObserved, clicked;
+        boolean focusRequested, focusObserved, focusAnnounced, clicked;
+        long nextFocusRequest;
 
-        Check(String request, String document, boolean activate) {
+        Check(String request, String document, boolean activate, String reference) {
             this.request = request;
             this.document = document;
             this.activate = activate;
+            this.reference = reference;
         }
 
         @Override public void run() {
             Map<String, AccessibilityNodeInfo> labels = new LinkedHashMap<>();
             AccessibilityNodeInfo window = getRootInActiveWindow();
-            AccessibilityNodeInfo focused = window == null ? null : window.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY);
-            if (window != null && "dev.mediamanager.client".equals(String.valueOf(window.getPackageName()))) {
+            AccessibilityNodeInfo focused = findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY);
+            String targetPackage = reference == null ? "dev.mediamanager.client" : getPackageName();
+            if (window != null && targetPackage.equals(String.valueOf(window.getPackageName()))) {
                 collectLabels(window, labels);
-                AccessibilityNodeInfo stop = labels.get("Stop playback"), play = labels.get("Play");
-                if (!clicked && stop != null && play != null && play.isEnabled() && labels.containsKey(document)
-                        && stop.refresh() && stop.isEnabled() && stop.isClickable()) {
-                    if (stop.equals(focused) && focused.getWindowId() == window.getWindowId()) {
+                AccessibilityNodeInfo target = labels.get(reference == null ? "Stop playback" : reference), play = labels.get("Play");
+                boolean ready = reference != null || (play != null && play.isEnabled() && labels.containsKey(document));
+                if (!clicked && ready && target != null && target.refresh() && target.isEnabled() && target.isClickable()) {
+                    boolean hasFocus = target.equals(focused) && focused.getWindowId() == window.getWindowId();
+                    if (hasFocus) {
                         focusObserved = true;
                         if (!activate) { Log.i("MMControls", request + " OK"); return; }
+                    }
+                    // A newly attached WebView can report focus before a reader receives its virtual node.
+                    if (hasFocus && target.equals(announcedFocus)) {
+                        focusAnnounced = true;
                         Log.i("MMControls", "Activating " + focused.getText() + " in window " + focused.getWindowId());
                         clicked = focused.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-                    } else if (!focusRequested) {
-                        focusRequested = stop.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS);
+                    } else if (SystemClock.uptimeMillis() >= nextFocusRequest) {
+                        // WebView can replace its initial virtual tree as the screen reader connects.
+                        // Resolve the button again until Android has assigned focus to this window.
+                        if (target.isAccessibilityFocused()) {
+                            target.performAction(AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS);
+                        }
+                        focusRequested |= target.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS);
+                        nextFocusRequest = SystemClock.uptimeMillis() + 1000;
                     }
-                } else if (clicked && stop == null && !labels.containsKey(document) && labels.containsKey("Open file")) {
+                } else if (clicked && target == null && (reference == null
+                        ? !labels.containsKey(document) && labels.containsKey("Open file") : labels.containsKey(reference + " activated"))) {
                     Log.i("MMControls", request + " OK");
                     return;
                 }
@@ -145,6 +163,7 @@ public final class RestoredControls extends AccessibilityService {
             AccessibilityNodeInfo stop = labels.get("Stop playback");
             if (labels.containsKey(document) && stop != null && stop.isClickable() && stop.isEnabled()) stop.getBoundsInScreen(bounds);
             Log.i("MMControls", request + " Focus requested=" + focusRequested + ", focused=" + focusObserved
+                + ", announced=" + focusAnnounced
                 + ", focusedWindow=" + (focused == null ? null : focused.getWindowId())
                 + ", click accepted=" + clicked + ", labels=" + labels.keySet()
                 + (bounds.isEmpty() ? "" : ", stopPoint=" + bounds.centerX() + "," + bounds.centerY()));
