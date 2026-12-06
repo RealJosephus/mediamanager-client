@@ -1,6 +1,6 @@
 --- a/libass/ass_fontselect.c
 +++ b/libass/ass_fontselect.c
-@@ -17,8 +17,14 @@
+@@ -17,8 +17,15 @@
   * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   */
  
@@ -11,11 +11,12 @@
 +
 +#include <android/font.h>
 +#include <android/font_matcher.h>
++#include <android/system_fonts.h>
 +#include <unistd.h>
  
  #include <stdlib.h>
  #include <stdio.h>
-@@ -82,7 +88,15 @@
+@@ -82,7 +89,15 @@
      bool is_postscript;
  };
  
@@ -31,7 +32,7 @@
      ASS_Library *library;
      FT_Library ftlibrary;
  
-@@ -871,6 +885,68 @@
+@@ -871,6 +886,126 @@
  }
  
  
@@ -58,6 +59,62 @@
 +    return face->path;
 +}
 +
++// The JNI player registers its VM with libavcodec before creating libmpv.
++// An independently launched executable has no framework font collection.
++extern void *av_jni_get_java_vm(void *ctx) __attribute__((weak, visibility("default")));
++
++static char *select_android_catalog_font(ASS_FontSelector *priv, const char *family,
++                                         int weight, bool italic, uint32_t code,
++                                         int *index, int *uid) __INTRODUCED_IN(29);
++
++static char *select_android_catalog_font(ASS_FontSelector *priv, const char *family,
++                                         int weight, bool italic, uint32_t code,
++                                         int *index, int *uid)
++{
++    ASystemFontIterator *catalog = ASystemFontIterator_open();
++    if (!catalog)
++        return NULL;
++
++    if (!family || !*family || !ass_strcasecmp(family, "sans-serif"))
++        family = "Roboto";
++    else if (!ass_strcasecmp(family, "serif"))
++        family = "Noto Serif";
++    const bool monospace = !ass_strcasecmp(family, "monospace");
++    AFont *best = NULL, *candidate;
++    int best_score = INT_MAX;
++    while ((candidate = ASystemFontIterator_next(catalog))) {
++        size_t face_index = AFont_getCollectionIndex(candidate);
++        int score = abs(weight - (int)AFont_getWeight(candidate)) +
++                    (italic != AFont_isItalic(candidate) ? 1001 : 0);
++        FT_Face face;
++        if (score < best_score && face_index <= INT_MAX &&
++            !FT_New_Face(priv->ftlibrary, AFont_getFontFilePath(candidate), (FT_Long)face_index, &face)) {
++            if (!(monospace && FT_IS_FIXED_WIDTH(face)) &&
++                (!face->family_name || ass_strcasecmp(face->family_name, family)))
++                score += 2048;
++            if (score < best_score && (!code || FT_Get_Char_Index(face, code))) {
++                AFont_close(best);
++                best = candidate;
++                candidate = NULL;
++                best_score = score;
++            }
++            FT_Done_Face(face);
++        }
++        AFont_close(candidate);
++        if (!best_score)
++            break;
++    }
++
++    char *path = NULL;
++    if (best) {
++        *index = (int)AFont_getCollectionIndex(best);
++        path = remember_android_font(priv, AFont_getFontFilePath(best), *index, uid);
++        AFont_close(best);
++    }
++    ASystemFontIterator_close(catalog);
++    return path;
++}
++
 +static char *select_android_font(ASS_FontSelector *priv, const char *family,
 +                                 unsigned weight, unsigned italic, uint32_t code,
 +                                 int *index, int *uid)
@@ -72,9 +129,10 @@
 +            text[1] = 0xdc00 + (value & 0x3ff);
 +            length = 2;
 +        }
-+        AFontMatcher *matcher = AFontMatcher_create();
++        weight = weight > 1000 ? 1000 : weight;
++        AFontMatcher *matcher = av_jni_get_java_vm && av_jni_get_java_vm(NULL) ? AFontMatcher_create() : NULL;
 +        if (matcher) {
-+            AFontMatcher_setStyle(matcher, weight > 1000 ? 1000 : weight, italic != 0);
++            AFontMatcher_setStyle(matcher, weight, italic != 0);
 +            AFont *font = AFontMatcher_match(matcher, family && *family ? family : "sans-serif",
 +                                             text, length, NULL);
 +            char *path = NULL;
@@ -90,6 +148,7 @@
 +            if (path)
 +                return path;
 +        }
++        return select_android_catalog_font(priv, family, weight, italic != 0, code, index, uid);
 +    }
 +
 +    const char *legacy_font = "/system/fonts/Roboto-Regular.ttf";
@@ -100,7 +159,7 @@
  /**
   * \brief Find a font. Use default family or path if necessary.
   * \param family font family
-@@ -918,6 +994,9 @@
+@@ -918,6 +1053,9 @@
              free(fallback_family);
          }
      }
@@ -110,7 +169,7 @@
  
      if (!res && priv->path_default) {
          res = priv->path_default;
-@@ -1079,6 +1158,7 @@
+@@ -1079,6 +1217,7 @@
      priv->library = library;
      priv->ftlibrary = ftlibrary;
      priv->uid = 1;
@@ -118,7 +177,7 @@
      priv->family_default = family ? strdup(family) : NULL;
      priv->path_default = path ? strdup(path) : NULL;
      priv->index_default = 0;
-@@ -1109,7 +1189,7 @@
+@@ -1109,7 +1248,7 @@
                  }
              }
  
@@ -127,7 +186,7 @@
              ass_msg(library, MSGL_WARN, "can't find selected font provider");
  
      }
-@@ -1165,6 +1245,11 @@
+@@ -1165,6 +1304,11 @@
      if (priv->embedded_provider)
          ass_font_provider_free(priv->embedded_provider);
  

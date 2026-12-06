@@ -18,6 +18,18 @@ ffmpeg -v error -f lavfi -i 'color=lime:s=256x144:r=30:d=30' -f lavfi -i 'color=
   -attach /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf -metadata:s:t:0 mimetype=application/x-truetype-font \
   -y "$out/assets/tv-colors.mkv"
 cp /usr/share/doc/fonts-dejavu-core/copyright "$out/assets/DejaVuSans-LICENSE"
+python3 - "$out/spatial-captions.ass" <<'PY'
+from pathlib import Path
+import sys
+script = Path("tests/native/android-app/tv-captions.ass").read_text().rstrip() + "\n"
+for x, glyph in zip((40, 104, 168), ("A", "\u6f22", "\u5b57")):
+    script += (f"Dialogue: 1,0:00:00.00,0:01:00.00,Caption,,0,0,0,,"
+               f"{{\\an7\\pos({x},68)\\fnsans-serif\\fs24}}{glyph}\n")
+Path(sys.argv[1]).write_text(script, encoding="utf-8")
+PY
+# Omit the attached font so the player must resolve each subtitle glyph on Android.
+ffmpeg -v error -i "$out/assets/tv-colors.mkv" -i "$out/spatial-captions.ass" \
+  -map 0:v:0 -map 0:a:0 -map 1:s:0 -c copy -disposition:s:0 default -map_metadata -1 -y "$out/assets/spatial-captions.mkv"
 left="color=white:s=256x256:r=12:d=4,drawbox=112:112:32:32:red:t=fill,drawbox=169:50:16:16:lime:t=fill,drawbox=112:112:32:32:magenta:t=fill:enable='gte(t,2)'"
 right="color=white:s=256x256:r=12:d=4,drawbox=112:112:32:32:blue:t=fill,drawbox=169:50:16:16:yellow:t=fill,drawbox=112:112:32:32:cyan:t=fill:enable='gte(t,2)'"
 ffmpeg -v error -f lavfi -i "$left" -f lavfi -i "$right" \

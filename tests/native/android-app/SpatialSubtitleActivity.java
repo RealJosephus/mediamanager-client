@@ -19,6 +19,9 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
+import java.util.BitSet;
+import java.util.HashSet;
 
 /** Reads the libass surface and checks the corresponding uncaptioned video surface. */
 public final class SpatialSubtitleActivity extends Activity implements SurfaceHolder.Callback {
@@ -32,7 +35,7 @@ public final class SpatialSubtitleActivity extends Activity implements SurfaceHo
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         movie = new File(getFilesDir(), "spatial-captions.mkv");
-        try (InputStream input = getAssets().open("tv-colors.mkv"); FileOutputStream out = new FileOutputStream(movie)) {
+        try (InputStream input = getAssets().open("spatial-captions.mkv"); FileOutputStream out = new FileOutputStream(movie)) {
             byte[] buffer = new byte[16384];
             int count;
             while ((count = input.read(buffer)) != -1) out.write(buffer, 0, count);
@@ -54,6 +57,7 @@ public final class SpatialSubtitleActivity extends Activity implements SurfaceHo
 
     private void readCaption(ImageReader reader) {
         int yellow = 0, cyan = 0, transparent = 0;
+        BitSet[] glyphs = {new BitSet(), new BitSet(), new BitSet()};
         try (Image image = reader.acquireLatestImage()) {
             if (image == null) return;
             if (image.getWidth() != WIDTH || image.getHeight() != HEIGHT) throw new AssertionError("Incorrect subtitle canvas");
@@ -64,6 +68,12 @@ public final class SpatialSubtitleActivity extends Activity implements SurfaceHo
                     int offset = y * plane.getRowStride() + x * plane.getPixelStride();
                     int alpha = rgba.get(offset + 3) & 255;
                     if (alpha == 0) { transparent++; continue; }
+                    // Three equally spaced text cells share the same baseline and local origin.
+                    if (y >= 128 && y < 224 && x >= 64 && x < 448) {
+                        int column = (x - 64) / 128, localX = (x - 64) % 128;
+                        if (alpha >= 128) glyphs[column].set((y - 128) / 2 * 64 + localX / 2);
+                        continue;
+                    }
                     // The authored ASS rectangle occupies (46,27) to (90,42) on a 256x144 script canvas.
                     if (x < 90 || x > 182 || y < 52 || y > 86) throw new AssertionError("Caption is outside its authored position");
                     int red = rgba.get(offset) & 255, green = rgba.get(offset + 1) & 255, blue = rgba.get(offset + 2) & 255;
@@ -74,6 +84,13 @@ public final class SpatialSubtitleActivity extends Activity implements SurfaceHo
         }
         if (transparent < WIDTH * HEIGHT / 4 * 0.9) throw new AssertionError("Subtitle surface background is opaque");
         if (stage == 0 && yellow > 500 && cyan == 0) {
+            int distinct = new HashSet<>(Arrays.asList(glyphs)).size();
+            Log.i("MMSpatialSubs", "System glyph samples: " + glyphs[0].cardinality() + ", "
+                  + glyphs[1].cardinality() + ", " + glyphs[2].cardinality() + "; distinct shapes: " + distinct);
+            // Simultaneous ASS events arrive in separate Matroska packets. Advance only after
+            // all three different glyphs have actually appeared in the same captured image.
+            if (distinct != glyphs.length) return;
+            for (BitSet glyph : glyphs) if (glyph.cardinality() < 20) return;
             Log.i("MMSpatialSubs", "Yellow subtitle samples: " + yellow + ", transparent: " + transparent);
             stage++;
             PlaybackSurface.pause(player, true);
@@ -104,7 +121,7 @@ public final class SpatialSubtitleActivity extends Activity implements SurfaceHo
                 for (int y = 0; y < bitmap.getHeight(); y++) {
                     for (int x = 0; x < bitmap.getWidth(); x++) {
                         int color = bitmap.getPixel(x, y);
-                        if (Color.green(color) > 210 && Color.red(color) < 45 && Color.blue(color) > 210)
+                        if (Color.green(color) > 210 && Color.blue(color) > 210)
                             throw new AssertionError("The spatial subtitle was also drawn into the movie");
                     }
                 }
