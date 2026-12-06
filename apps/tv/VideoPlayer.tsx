@@ -47,7 +47,14 @@ export function VideoPlayer({ item, close, insets }: {
         const handle = surface.current;
         if (handle) {
           const value: PlaybackState = JSON.parse(await handle.playbackState(statistics));
-          if (active) { setState(value); setError(value.error ?? ""); }
+          if (active) {
+            // Reopening the decoder temporarily clears the duration of the same cached file.
+            // Keep its seek controls mounted so the remote retains its focused button.
+            setState(previous => value.duration === 0 && !value.error && previous && previous.duration > 0
+              ? { ...value, duration: previous.duration, seekable: previous.seekable }
+              : value);
+            setError(value.error ?? "");
+          }
         }
       } catch (reason) { if (active) setError(reason instanceof Error ? reason.message : t('player:stateUnavailable')); }
       if (active) timer = setTimeout(read, 300);

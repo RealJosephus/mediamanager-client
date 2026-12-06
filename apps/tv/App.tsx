@@ -116,7 +116,7 @@ export function App() {
     }
   };
 
-  if (screen.kind === "detail" && kind === "video") return <VideoPlayer item={screen.item} close={back} insets={insets} />;
+  if (screen.kind === "detail" && kind === "video") return <VideoPlayer key={screen.item.uri} item={screen.item} close={back} insets={insets} />;
   if (screen.kind === "detail") {
     const photo = screen.item;
     const browse = items.length > 1 && items.some(item => item.uri === photo.uri);
