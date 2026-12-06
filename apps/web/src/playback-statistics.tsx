@@ -17,7 +17,7 @@ export interface PlaybackStatistics {
   syncErrorMs?: number;
 }
 
-export function StatisticsPanel({ read }: { read: () => PlaybackStatistics | Promise<PlaybackStatistics> }) {
+export function StatisticsPanel({ read, source }: { read: () => PlaybackStatistics | Promise<PlaybackStatistics>; source?: string }) {
   const t = useMessages();
   const [open, setOpen] = useState(false);
   const [stats, setStats] = useState<PlaybackStatistics>();
@@ -37,7 +37,7 @@ export function StatisticsPanel({ read }: { read: () => PlaybackStatistics | Pro
     return () => { active = false; clearTimeout(timer); };
   }, [open, read]);
   const rows: [string, string | number | undefined][] = stats ? [
-    [t('player:source'), t('player:localFile')], [t('player:pipeline'), stats.pipeline], [t('player:fallbackReason'), stats.fallback], [t('player:mediaType'), stats.mediaType],
+    [t('player:source'), source ?? t('player:localFile')], [t('player:pipeline'), stats.pipeline], [t('player:fallbackReason'), stats.fallback], [t('player:mediaType'), stats.mediaType],
     [t('player:videoCodec'), stats.videoCodec], [t('player:gpuContext'), stats.context], [t('player:hardwareDecoder'), stats.hardwareDecoder],
     [t('player:headsetCompute'), stats.headsetCompute],
     [t('player:dimensions'), stats.width && stats.height ? `${stats.width} × ${stats.height}` : undefined],

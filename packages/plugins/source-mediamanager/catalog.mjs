@@ -96,7 +96,8 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       typeof login.User?.Id !== 'string' || !guid.test(login.User.Id)) throw new Error('response');
   token = login.AccessToken;
   const items = 'Users/' + login.User.Id + '/Items';
-  /** @type {{ id: string, itemId: string, sourceId: string, started: boolean, position: number, paused: boolean } | undefined} */
+  /** @typedef {{ audio?: number, subtitle?: number }} TrackSelection */
+  /** @type {{ id: string, itemId: string, sourceId: string, started: boolean, position: number, paused: boolean, tracks?: TrackSelection } | undefined} */
   let playback;
   /** @param {'start' | 'progress' | 'stop'} event */
   async function report(event) {
@@ -105,6 +106,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     await request('Sessions/Playing' + suffix, { method: 'POST', keepalive: event === 'stop', body: JSON.stringify({
       ItemId: playback.itemId, MediaSourceId: playback.sourceId, PlaySessionId: playback.id,
       PositionTicks: ticks(playback.position), IsPaused: playback.paused, PlayMethod: 'DirectPlay', CanSeek: true,
+      AudioStreamIndex: playback.tracks?.audio, SubtitleStreamIndex: playback.tracks?.subtitle,
     }) });
   }
   async function finish() {
@@ -165,6 +167,18 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       if (!source || source.RequiresOpening || !Array.isArray(source.MediaStreams)) throw new Error('unsupported');
       /** @typedef {{ Type: string, Index?: number, Codec?: string, IsDefault?: boolean, IsExternal?: boolean, IsAttachedPic?: boolean, BitDepth?: number, Profile?: string }} Stream */
       const streams = /** @type {Stream[]} */ (source.MediaStreams);
+      /** @param {'Audio' | 'Subtitle'} type */
+      function embeddedIndices(type) {
+        /** @type {number[]} */
+        const indices = [];
+        for (const stream of streams) {
+          if (stream.Type !== type || stream.IsExternal) continue;
+          const index = stream.Index;
+          if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0 || indices.includes(index)) return [];
+          indices.push(index);
+        }
+        return indices.sort((a, b) => a - b);
+      }
       const video = streams.find(stream => stream.Type === 'Video' && !stream.IsAttachedPic);
       const audioTracks = streams.filter(stream => stream.Type === 'Audio');
       const audio = audioTracks.find(stream => stream.Index != null && stream.Index === source.DefaultAudioStreamIndex)
@@ -187,12 +201,13 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         PlaySessionId: playback.id, ApiKey: token }).toString();
       // The capability probe uses a baseline AVC sample. The actual AVC configuration is in the MP4.
       return { id: playback.id, url: url.href, contentType: format?.codec === 'h264' ? 'video/mp4' : format?.mime,
-        extension: decoder?.extension, hasAudio: Boolean(audio) };
+        extension: decoder?.extension, hasAudio: Boolean(audio), audioIndices: embeddedIndices('Audio'), subtitleIndices: embeddedIndices('Subtitle') };
     },
-    /** @param {string} id @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused */
-    async update(id, event, position, paused) {
+    /** @param {string} id @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {TrackSelection} [tracks] */
+    async update(id, event, position, paused, tracks) {
       if (!playback || playback.id !== id) return;
       playback.position = position; playback.paused = paused;
+      if (tracks) playback.tracks = tracks;
       if (event === 'stop') { await finish(); return; }
       if (event === 'start') playback.started = true;
       if (playback.started) await report(event);

@@ -56,7 +56,7 @@ export function loadPlaybackDecoder() {
   });
 }
 
-interface AudioTrack { id: number; title?: string; language?: string }
+interface AudioTrack { id: number; index?: number; title?: string; language?: string }
 export function audioTrackLabel(track: AudioTrack) {
   return mediaTrackLabel(track, track.id + 1);
 }
@@ -69,7 +69,7 @@ export interface FilePlayback {
   hasUnlistedAudioTracks?(): boolean;
   loadSubtitleFonts?(signal: AbortSignal): Promise<Uint8Array[]>;
   captions?: {
-    tracks: { id: number; label: string; styled?: boolean }[];
+    tracks: { id: number; index?: number; label: string; styled?: boolean }[];
     selected(): number;
     select(id: number): Promise<void>;
     delay(milliseconds: number): void | Promise<void>;
@@ -157,7 +157,7 @@ function engineCaptions(player: EnginePlayer): FilePlayback['captions'] {
   if (!subtitles.length) return;
   let enabled = true;
   return {
-    tracks: subtitles.map(s => ({ id: s.id, styled: s.styledSubtitle, get label() {
+    tracks: subtitles.map(s => ({ id: s.id, index: s.index, styled: s.styledSubtitle, get label() {
       return String(s.metadata.title || mediaLanguageName(s.metadata.language) || t('player:numberedTrack', { number: s.id + 1 }));
     } })),
     ass: { read: (generation, count) => player.readAssDialogues(generation, count), delegate: enabled => player.delegateAss(enabled) },
@@ -334,7 +334,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
               { host, player, audioIndex: embeddedIndex });
           } catch (reason) {
             signal.throwIfAborted();
-            return openEngine(String(reason));
+            return openEngine(file ? String(reason) : t('player:hybridUnavailable'));
           }
         }
         let paused = true, ended = false, closing: Promise<void> | undefined;
@@ -390,6 +390,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     };
     try {
       signal.throwIfAborted();
+      if (!file && session.captions && session.captions.selected() !== -1) await waitForMedia(session.captions.select(-1), signal);
       if (selected.route === 'engine' && media.startTime && media.startTime > 0) await waitForMedia(session.seek(media.startTime), signal);
       signal.throwIfAborted();
     } catch (error) { await session.destroy(); throw error; }

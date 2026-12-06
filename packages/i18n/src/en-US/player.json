@@ -60,6 +60,7 @@
   "invalidSubtitleDelay": "Subtitle delay must be finite",
   "decoderFailed": "The decoder could not play this file.",
   "firstFrameTimeout": "The browser did not display the first video frame in time.",
+  "hybridUnavailable": "The browser could not start separate video and audio playback.",
   "decoderUnavailable": "The decoder package could not be loaded.",
   "audioUnavailable": "The default audio stream could not be opened.",
   "audioSourceOpenFailed": "Could not open the audio source {name}.",

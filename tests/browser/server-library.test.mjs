@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { chromium, firefox, webkit } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
+import { chooseTrack, outputTone } from './playback-controls.mjs';
 
 async function listen(t, server) {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -23,7 +24,7 @@ for (const [engine, format] of [[chromium, webm], [firefox, webm], [webkit, mp4]
   test(engine.name() + ' browses, plays and resumes a movie under an authenticated server base path',
     t => playFromLibrary(t, engine, format));
 }
-test('plays the original Matroska stream with the bundled decoder and saves its clock', { timeout: 90000 },
+test('plays, switches tracks and resumes the original Matroska stream with the bundled decoder', { timeout: 90000 },
   t => playFromLibrary(t, chromium, mkv));
 
 async function playFromLibrary(t, engine, format) {
@@ -31,8 +32,18 @@ async function playFromLibrary(t, engine, format) {
   const directory = await mkdtemp(join(tmpdir(), 'mm-library-playback-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const filename = join(directory, 'film.' + format.extension);
+  const caption = join(directory, 'dialogue.srt');
+  if (format.audio) {
+    const time = seconds => '00:00:' + String(seconds).padStart(2, '0') + ',000';
+    await writeFile(caption, Array.from({ length: 15 }, (_, i) =>
+      (i + 1) + '\n' + time(i * 2) + ' --> ' + time(i * 2 + 2) + '\nLibrary dialogue\n').join('\n'));
+  }
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=4',
-    ...(format.audio ? ['-f', 'lavfi', '-i', 'sine=frequency=480:sample_rate=48000'] : ['-an']),
+    ...(format.audio ? ['-f', 'lavfi', '-i', 'sine=frequency=480:sample_rate=48000', '-f', 'lavfi', '-i', 'sine=frequency=960:sample_rate=48000',
+      '-i', caption, '-map', '0:v', '-map', '1:a', '-map', '2:a', '-map', '3:s', '-c:s', 'srt',
+      '-metadata:s:a:0', 'language=eng', '-metadata:s:a:0', 'title=Main', '-disposition:a:0', 'default',
+      '-metadata:s:a:1', 'language=fra', '-metadata:s:a:1', 'title=Commentary', '-disposition:a:1', '0',
+      '-metadata:s:s:0', 'language=eng', '-metadata:s:s:0', 'title=Dialogue'] : ['-an']),
     '-t', '30', ...format.encode, '-threads', '1', '-g', '4', filename]);
   const media = await readFile(filename);
   const user = 'a'.repeat(32), token = 'b'.repeat(32);
@@ -95,7 +106,10 @@ async function playFromLibrary(t, engine, format) {
       negotiations++;
       json(200, { PlaySessionId: negotiations.toString().padStart(32, 'f'), MediaSources: [{
         Id: itemId, Container: format.container, SupportsDirectPlay: allowOriginal,
-        MediaStreams: [{ Type: 'Video', Codec: format.codec }, ...(format.audio ? [{ Type: 'Audio', Index: 1, Codec: format.audio }] : [])],
+        MediaStreams: [{ Type: 'Video', Index: 0, Codec: format.codec }, ...(format.audio ? [
+          { Type: 'Audio', Index: 2, Codec: format.audio }, { Type: 'Audio', Index: 1, IsDefault: true, Codec: format.audio },
+          { Type: 'Subtitle', Index: 4, IsExternal: true }, { Type: 'Subtitle', Index: 3, Codec: 'subrip' },
+        ] : [])],
       }] });
     } else if (url.pathname.startsWith('/media/Sessions/Playing')) {
       if (url.pathname.endsWith('/Stopped')) saved = body.PositionTicks >= 290000000 ? 0 : body.PositionTicks;
@@ -150,14 +164,41 @@ async function playFromLibrary(t, engine, format) {
   if (format === mkv) {
     await page.waitForFunction(() => window.AVPlayer?.Instances.some(player => Number(player.currentTime) >= 12500 &&
       (Number(player.getStats().videoFrameRenderCount) > 0 || document.querySelector('.surface video')?.videoWidth === 128)));
+    const slider = page.getByRole('slider', { name: 'Seek' });
+    await slider.press('Home');
+    await page.waitForFunction(() => AVPlayer.Instances.some(player => Number(player.currentTime) < 2000));
+    const audio = page.getByRole('group', { name: 'Audio tracks' });
+    const subtitles = page.getByRole('group', { name: 'Subtitles' });
+    await subtitles.getByRole('button', { name: 'Subtitle track Off' }).waitFor();
+    await outputTone(page, 480);
+    await chooseTrack(audio, 'Commentary · French');
+    await outputTone(page, 960);
+    await chooseTrack(subtitles, 'Dialogue');
+    await page.locator('.ASS-dialogue').filter({ hasText: 'Library dialogue' }).first().waitFor();
+    await chooseTrack(subtitles, 'Off');
+    await page.locator('.ASS-dialogue').filter({ hasText: 'Library dialogue' }).first().waitFor({ state: 'hidden' });
+    await page.locator('.stage').hover();
     await pause.click();
     await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
-    await page.getByRole('slider', { name: 'Seek' }).press('PageUp');
+    const stats = page.locator('.playback-stats');
+    await stats.locator('summary').click();
+    await stats.getByText('Media library', { exact: true }).waitFor();
+    await stats.getByText('Commentary · French', { exact: true }).waitFor();
+    await stats.getByText('128 × 72', { exact: true }).waitFor();
+    assert.ok(!(await stats.innerText()).includes(token));
+    await stats.locator('summary').click();
+    await slider.press('Home');
+    await slider.press('PageUp');
     await page.waitForFunction(() => AVPlayer.Instances.some(player => Math.abs(Number(player.currentTime) - 20000) < 300));
     await page.getByRole('button', { name: 'Stop playback' }).click();
     await resume.waitFor();
     await page.waitForFunction(() => AVPlayer.Instances.length === 0);
     assert.ok(Math.abs(saved / 10000000 - 20) < 0.3);
+    assert.equal(byPath('/Sessions/Playing')[0].body.AudioStreamIndex, 1);
+    assert.equal(byPath('/Sessions/Playing')[0].body.SubtitleStreamIndex, -1);
+    assert.ok(byPath('/Progress').some(({ body }) => body.AudioStreamIndex === 2 && body.SubtitleStreamIndex === 3));
+    assert.equal(byPath('/Stopped')[0].body.AudioStreamIndex, 2);
+    assert.equal(byPath('/Stopped')[0].body.SubtitleStreamIndex, -1);
     const savedAfterSeek = saved;
     await resumeMovie();
     await page.getByRole('button', { name: 'Back to movies' }).click();

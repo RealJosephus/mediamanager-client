@@ -10,11 +10,7 @@ import { PNG } from 'pngjs';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { inspectLocalMedia } from '../../packages/libmedia-custom/src/local-media.ts';
 import { dvdPalette, presentationGraphics, writeBilingualVobSub } from '../subtitles/bitmap-fixture.mjs';
-
-async function chooseTrack(group, name) {
-  await group.getByRole('button', { expanded: false }).click();
-  await group.getByRole('option', { name, exact: true }).click();
-}
+import { chooseTrack, outputTone } from './playback-controls.mjs';
 
 test('previews played video frames without seeking or opening another media source', async t => {
   const work = await mkdtemp(join(tmpdir(), 'mediamanager-preview-'));
@@ -1102,40 +1098,6 @@ test('preserves direct playback while opening companion audio and unlisted track
   }, retryAt);
   await page.getByRole('button', { name: 'Stop playback' }).click();
 });
-
-async function outputTone(page, frequency) {
-  return page.evaluate(async wanted => {
-    let output = window.AVPlayer?.Instances.map(player => player.getAudioOutputNode()).find(Boolean);
-    if (!output) {
-      const video = document.querySelector('.surface video');
-      if (!video.testAudioOutput) {
-        const context = new AudioContext();
-        video.testAudioOutput = context.createMediaElementSource(video);
-        video.testAudioOutput.connect(context.destination);
-        video.addEventListener('emptied', () => void context.close(), { once: true });
-      }
-      output = video.testAudioOutput;
-      await output.context.resume();
-    }
-    const analyser = output.context.createAnalyser();
-    analyser.fftSize = 4096; analyser.smoothingTimeConstant = 0;
-    const bins = new Float32Array(analyser.frequencyBinCount);
-    try {
-      output.connect(analyser);
-      const until = performance.now() + 5000;
-      let matches = 0;
-      while (performance.now() < until) {
-        analyser.getFloatFrequencyData(bins);
-        const peak = bins.indexOf(Math.max(...bins));
-        const hz = peak * output.context.sampleRate / analyser.fftSize;
-        matches = bins[peak] > -75 && Math.abs(hz - wanted) < 20 ? matches + 1 : 0;
-        if (matches >= 4) return hz;
-        await new Promise(resolve => setTimeout(resolve, 25));
-      }
-      throw Error('The selected output did not reach ' + wanted + ' Hz');
-    } finally { output.disconnect(analyser); analyser.disconnect(); }
-  }, frequency);
-}
 
 test('opens local media online and offline and loads the pinned engine only for an unsupported container', { timeout: 90000 }, async t => {
   const server = await createPlayerServer();

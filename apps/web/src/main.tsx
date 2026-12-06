@@ -5,9 +5,10 @@ import { createRoot } from 'react-dom/client';
 import { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
 import { groupLocalMedia } from '@mediamanager/libmedia-custom/local-library';
 import type { AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
-import { audioTrackLabel, loadPlaybackDecoder, playFile, type FilePlayback } from './file-player';
+import { loadPlaybackDecoder, playFile, type FilePlayback } from './file-player';
 import { Icon, Transport, useIdleControls } from './transport';
 import { StatisticsPanel } from './playback-statistics';
+import { AudioTracks, SubtitleTracks } from './playback-tracks';
 import { ChoiceMenu } from './selection-controls';
 import { ServerLibrary } from './server-library';
 import './player.css';
@@ -42,8 +43,6 @@ function PlayerApp() {
   const title = titles[index], file = title?.file, companion = title?.companions[audioIndex];
   const { stage, inactive } = useIdleControls(phase === 'playing' && !state.paused && !state.ended ? file?.name : null);
   const audio = session.current?.audio;
-  const audioTracks = audio?.tracks ?? [];
-  const showAudioMenu = audio && (audioTracks.length > 1 || Boolean(audio.delay));
   const hasUnlistedAudio = session.current?.hasUnlistedAudioTracks?.();
   const captions = session.current?.captions;
   function stop() {
@@ -230,27 +229,10 @@ function PlayerApp() {
           <ChoiceMenu<number> label={t('player:audioSource')} hideLabel value={audioIndex}
             choices={[{ value: -1, label: t('player:originalAudio') }, ...title.companions.map((item, i) => ({ value: i, label: item.input.name }))]}
             onChange={next => void changeSource(next)} /></fieldset>}
-        {captions && <fieldset className="audio-options"><legend>{t('player:subtitles')}</legend>
-          <ChoiceMenu<number> label={t('player:subtitleTrack')} hideLabel value={captions.selected()}
-            choices={[{ value: -1, label: t('common:off') }, ...captions.tracks.map(track => ({ value: track.id, label: track.label }))]}
-            onChange={next => void changeTrack(() => captions.select(next))} />
-          <label>{t('player:subtitleDelay')}<input type="number" step="1" value={subtitleDelay} onChange={e => {
-            const value = e.currentTarget.valueAsNumber;
-            if (Number.isFinite(value)) {
-              setSubtitleDelay(value);
-              void Promise.resolve(captions.delay(value)).catch(reason => setError(String(reason)));
-            }
-          }} /></label></fieldset>}
-        {(hasUnlistedAudio || showAudioMenu) && <fieldset className="audio-options" disabled={phase === 'opening'}><legend>{t('player:audioTracks')}</legend>
-          {showAudioMenu && <ChoiceMenu<number> label={t('player:audioTrack')} hideLabel value={audio.selected()}
-            choices={audioTracks.map(track => ({ value: track.id, label: audioTrackLabel(track) }))}
-            onChange={next => void changeTrack(() => audio.select(next))} />}
-          {hasUnlistedAudio && <button disabled={loadingAudioTracks} aria-busy={loadingAudioTracks}
-            onClick={() => void reopen(audioIndex, true)}>{t('player:showAllAudioTracks')}</button>}
-          {audio?.delay && <label>{t('player:audioDelay')}<input type="number" step="1" value={delay} onChange={e => {
-            const value = e.currentTarget.valueAsNumber;
-            if (Number.isFinite(value)) { audio.delay?.(value); setDelay(value); }
-          }} /></label>}</fieldset>}
+        {captions && <SubtitleTracks captions={captions} select={changeTrack} delay={subtitleDelay} onDelay={setSubtitleDelay}
+          onError={reason => setError(String(reason))} />}
+        <AudioTracks audio={audio} select={changeTrack} delay={delay} onDelay={setDelay} disabled={phase === 'opening'}
+          more={hasUnlistedAudio ? { loading: loadingAudioTracks, open: () => void reopen(audioIndex, true) } : undefined} />
         {error && <p role="alert" className="error">{error}</p>}</section>
         <aside aria-label={t('player:queue')}><h2>{t('player:queue')}</h2><ol>{titles.map(({ file: item }, i) => <li key={i}>
           <button aria-current={i === index ? 'true' : undefined} onClick={() => select(i)}>

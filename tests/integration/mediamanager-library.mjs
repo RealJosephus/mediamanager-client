@@ -38,7 +38,9 @@ test('streams a scanned MediaManager movie and reads back the account resume pos
   await mkdir(mkvDir);
   const mkvFile = join(mkvDir, mkvTitle + ' (2026).mkv');
   execFileSync('ffmpeg', ['-loglevel', 'error', '-i', filename, '-f', 'lavfi', '-i', 'sine=frequency=480',
-    '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-t', '60', mkvFile]);
+    '-f', 'lavfi', '-i', 'sine=frequency=960', '-f', 'srt', '-i', 'pipe:0', '-map', '0:v:0', '-map', '1:a:0', '-map', '2:a:0',
+    '-map', '3:s:0', '-c:v', 'copy', '-c:a', 'aac', '-c:s', 'srt', '-t', '60', mkvFile],
+  { input: '1\n00:00:00,000 --> 00:01:00,000\nLibrary dialogue\n' });
   await writeFile(join(mkvDir, 'movie.nfo'), '<movie><title>Container playback</title><year>2026</year></movie>');
   const storageConfiguration = await writeLocalFixtureStorage(join(root, 'storage.json'), media);
   database = await createPostgresTestDatabase(null, 'client_library');
@@ -77,9 +79,19 @@ test('streams a scanned MediaManager movie and reads back the account resume pos
     assert.equal(original.extension, 'mkv');
     assert.equal(original.contentType, undefined);
     assert.equal(original.hasAudio, true);
+    assert.deepEqual(original.audioIndices, [1, 2]);
+    assert.deepEqual(original.subtitleIndices, [3]);
     const ranged = await fetch(original.url, { headers: { Range: 'bytes=64-127' } });
     assert.equal(ranged.status, 206);
     assert.deepEqual(Buffer.from(await ranged.arrayBuffer()), (await readFile(mkvFile)).subarray(64, 128));
+    await catalog.update(original.id, 'start', 0, false, { audio: 1, subtitle: -1 });
+    await catalog.update(original.id, 'progress', 12.5, true, { audio: 2, subtitle: 3 });
+    const sessions = await fetch(address + '/Sessions', { headers: { Authorization: 'MediaBrowser Token="' + admin + '"' } });
+    assert.equal(sessions.status, 200);
+    const playing = (await sessions.json()).find(session => session.NowPlayingItem?.Id === mkv.id);
+    assert.equal(playing.PlayState.AudioStreamIndex, 2);
+    assert.equal(playing.PlayState.SubtitleStreamIndex, 3);
+    await catalog.update(original.id, 'stop', 0, true);
     const { entries } = await catalog.browse(title, 0);
     assert.deepEqual(entries.map(item => item.title), [title]);
     const movie = await catalog.details(entries[0].id);
