@@ -107,7 +107,10 @@ jobs:
       - name: Check native video pixels, resize, seek, reopen and disposal
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
+          MEDIAMANAGER_MPV_LOG: ${{ github.workspace }}/.test-output/native-player.log
+          RUST_BACKTRACE: '1'
         run: |
+          mkdir -p .test-output
           prefix="$PWD/.test-input/native/install"
           export LD_LIBRARY_PATH="$prefix/lib" LIBRARY_PATH="$prefix/lib"
           export NATIVE_MEDIA_FIXTURE="$PWD/.test-input/native/green video.mkv"
@@ -123,9 +126,7 @@ jobs:
             $(pkg-config --cflags --libs libavcodec libavutil) -o "$RUNNER_TEMP/stereo-pair"
           "$RUNNER_TEMP/stereo-pair"
           python3 tests/native/stereo-fixtures.py "$prefix/bin" "$NATIVE_STEREO_FIXTURES"
-          python3 tests/native/track-fixture.py "$prefix/bin/ffmpeg" "$NATIVE_TRACK_FIXTURE"
-          "$prefix/bin/ffmpeg" -loglevel error -i "$NATIVE_TRACK_FIXTURE" -map 0 -c copy \
-            -max_interleave_delta 0 -live 1 "$NATIVE_UNINDEXED_TRACK_FIXTURE"
+          python3 tests/native/track-fixture.py "$prefix/bin/ffmpeg" "$NATIVE_TRACK_FIXTURE" --without-cues "$NATIVE_UNINDEXED_TRACK_FIXTURE"
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=tracks rate=48000 channels=1
           export PULSE_SINK=tracks
@@ -186,6 +187,7 @@ jobs:
         with:
           name: native-desktop-screen
           path: |
+            .test-output/native-player.log
             .test-output/native-desktop.png
             .test-output/openbox.log
             .test-output/xcompmgr.log

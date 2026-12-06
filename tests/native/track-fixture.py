@@ -1,7 +1,7 @@
 """Build a movie with independently identifiable audio and subtitle tracks."""
 
+import argparse
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
@@ -57,4 +57,13 @@ def build(ffmpeg, output, video=None):
 
 
 if __name__ == "__main__":
-    build(*sys.argv[1:])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("ffmpeg")
+    parser.add_argument("output")
+    parser.add_argument("video", nargs="?")
+    parser.add_argument("--without-cues", metavar="OUTPUT")
+    args = parser.parse_args()
+    build(args.ffmpeg, args.output, args.video)
+    if args.without_cues:
+        subprocess.run([args.ffmpeg, "-y", "-loglevel", "error", "-i", args.output, "-map", "0", "-c", "copy",
+                        "-max_interleave_delta", "0", "-live", "1", args.without_cues], check=True)

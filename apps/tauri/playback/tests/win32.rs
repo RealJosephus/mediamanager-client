@@ -1,6 +1,8 @@
 #![cfg(windows)]
 
-use mediamanager_native_playback::NativePlayer;
+mod common;
+
+use mediamanager_native_playback::{NativePlayer, TrackKind};
 use raw_window_handle::{RawWindowHandle, Win32WindowHandle, WindowHandle};
 use std::num::NonZeroIsize;
 use std::ptr::{null, null_mut};
@@ -142,5 +144,39 @@ fn embeds_d3d11_video_resizes_and_releases_the_hwnd() -> Result<(), Box<dyn std:
     drop(player);
     assert!(start.elapsed() < Duration::from_secs(2));
     assert!(unsafe { GetWindow(surface.0, GW_CHILD) }.is_null());
+    drop(surface);
+    check_subtitle_seeks()
+}
+
+fn check_subtitle_seeks() -> Result<(), Box<dyn std::error::Error>> {
+    let surface = Surface::new();
+    let mut player = NativePlayer::attach(surface.handle(), true)?;
+    for fixture in ["NATIVE_TRACK_FIXTURE", "NATIVE_UNINDEXED_TRACK_FIXTURE"] {
+        let movie = std::env::var(fixture)?;
+        let check = |player: &mut NativePlayer<WindowHandle<'_>>, seconds, enabled, step: &str| {
+            until(&format!("{fixture}: {step} at {seconds} seconds"), || {
+                common::paused_track_frame(player, seconds, enabled, |x, y, rgb| {
+                    surface
+                        .pixel(i32::from(x), i32::from(y))
+                        .iter()
+                        .zip(rgb)
+                        .all(|(a, b)| a.abs_diff(b) < 30)
+                })
+            });
+        };
+        player.open_at_with_tracks(&movie, 18.0, true, Some(2), Some(2))?;
+        check(&mut player, 18.0, true, "opening with subtitles");
+        player.seek(2.0)?;
+        check(&mut player, 2.0, true, "seeking back");
+        player.open_at_with_tracks(&movie, 18.0, true, Some(2), Some(0))?;
+        check(&mut player, 18.0, false, "opening without subtitles");
+        player.select_track(player.status().track_revision, TrackKind::Subtitle, 2)?;
+        check(
+            &mut player,
+            18.0,
+            true,
+            "enabling subtitles after reopening",
+        );
+    }
     Ok(())
 }

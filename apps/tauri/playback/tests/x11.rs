@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 
+mod common;
+
 use mediamanager_native_playback::{NativePlayer, TrackKind};
 use raw_window_handle::{RawWindowHandle, WindowHandle, XcbWindowHandle};
 use std::error::Error;
@@ -193,47 +195,46 @@ fn check_tracks(surface: &Surface) -> Result<(), Box<dyn Error>> {
     assert_eq!(selected, [(TrackKind::Audio, 2)]);
     player.select_track(restored.revision, TrackKind::Subtitle, 2)?;
     let check_cues =
-        |player: &mut NativePlayer<WindowHandle<'_>>, position: f64, marker: [u8; 3]| {
-            until(
-                &format!("incorrect paused cues at {position} seconds"),
-                || {
-                    assert!(player.take_error().is_none());
-                    let state = player.status();
-                    let short_cue = if position < 3.0 {
-                        [255, 0, 0]
-                    } else {
-                        [0, 255, 0]
-                    };
-                    state.track_revision != 0
-                        && state.paused
-                        && state.position.is_some_and(|t| (t - position).abs() < 0.1)
-                        && surface.matches(240, 32, [255, 0, 0])
-                        && surface.matches(240, 80, short_cue)
-                        && surface.matches(160, 128, marker)
-                },
-            );
+        |player: &mut NativePlayer<WindowHandle<'_>>, position, enabled, step: &str| {
+            until(&format!("{step} at {position} seconds"), || {
+                common::paused_track_frame(player, position, enabled, |x, y, [r, g, b]| {
+                    surface.matches(x, y, [b, g, r])
+                })
+            });
         };
-    check_cues(&mut player, 2.0, [0, 255, 0]);
+    check_cues(&mut player, 2.0, true, "selecting indexed subtitles");
     player.seek(18.0)?;
-    check_cues(&mut player, 18.0, [255, 0, 255]);
+    check_cues(
+        &mut player,
+        18.0,
+        true,
+        "seeking forward with indexed subtitles",
+    );
     player.seek(2.0)?;
-    check_cues(&mut player, 2.0, [0, 255, 0]);
+    check_cues(
+        &mut player,
+        2.0,
+        true,
+        "seeking back with indexed subtitles",
+    );
     drop(player);
     let mut player = NativePlayer::attach(surface.handle(), true)?;
     player.open_at_with_tracks(&movie, 18.0, true, Some(2), Some(2))?;
-    check_cues(&mut player, 18.0, [255, 0, 255]);
+    check_cues(&mut player, 18.0, true, "opening with indexed subtitles");
     player.open_at_with_tracks(&movie, 18.0, true, Some(2), Some(0))?;
-    until("the reopened movie still had subtitles", || {
-        assert!(player.take_error().is_none());
-        let state = player.status();
-        state.track_revision != 0
-            && state.paused
-            && state.position.is_some_and(|t| (t - 18.0).abs() < 0.1)
-            && surface.matches(240, 32, [0, 255, 0])
-            && surface.matches(160, 128, [0, 255, 0])
-    });
+    check_cues(
+        &mut player,
+        18.0,
+        false,
+        "reopening with subtitles disabled",
+    );
     player.select_track(player.status().track_revision, TrackKind::Subtitle, 2)?;
-    check_cues(&mut player, 18.0, [255, 0, 255]);
+    check_cues(
+        &mut player,
+        18.0,
+        true,
+        "enabling indexed subtitles after reopening",
+    );
     player.open(&movie)?;
     until(
         "a freshly opened file did not select its own default audio",
@@ -250,9 +251,9 @@ fn check_tracks(surface: &Surface) -> Result<(), Box<dyn Error>> {
     assert!(player.tracks().tracks.is_empty());
     let unindexed = std::env::var("NATIVE_UNINDEXED_TRACK_FIXTURE")?;
     player.open_at_with_tracks(&unindexed, 18.0, true, Some(2), Some(2))?;
-    check_cues(&mut player, 18.0, [255, 0, 255]);
+    check_cues(&mut player, 18.0, true, "opening without on-disk cues");
     player.seek(2.0)?;
-    check_cues(&mut player, 2.0, [0, 255, 0]);
+    check_cues(&mut player, 2.0, true, "seeking back without on-disk cues");
     Ok(())
 }
 

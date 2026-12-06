@@ -13,6 +13,7 @@ on:
       - '!apps/tauri/playback/tests/x11.rs'
       - 'apps/web/**'
       - 'tests/native/windows-desktop.py'
+      - 'tests/native/track-fixture.py'
       - 'pnpm-lock.yaml'
       - 'tools/build-native-windows.sh'
       - 'tools/patches/mpv-mkv-subtitle-seek.patch'
@@ -75,18 +76,30 @@ jobs:
         with:
           path: .test-input/native/install
           key: ${{ steps.native-cache.outputs.cache-primary-key }}
-      - name: Check D3D11 pixels, pause, resize and HWND disposal
+      - name: Check D3D11 pixels, paused subtitles, resize and HWND disposal
+        id: pixels
         shell: msys2 {0}
         run: |
           prefix="$PWD/.test-input/native/install"
           export PATH="$prefix/bin:$PATH"
           export RUSTFLAGS="-Lnative=$(cygpath -m "$prefix/lib")"
+          mkdir -p .test-output
+          export RUST_BACKTRACE=1 MEDIAMANAGER_MPV_LOG="$(cygpath -m "$PWD/.test-output/native-player.log")"
           export NATIVE_MEDIA_FIXTURE="$(cygpath -m "$PWD/.test-input/native/green video.mkv")"
+          export NATIVE_TRACK_FIXTURE="$(cygpath -m "$PWD/.test-input/native/tracks.mkv")"
+          export NATIVE_UNINDEXED_TRACK_FIXTURE="$(cygpath -m "$PWD/.test-input/native/tracks-without-cues.mkv")"
+          python tests/native/track-fixture.py ffmpeg "$NATIVE_TRACK_FIXTURE" --without-cues "$NATIVE_UNINDEXED_TRACK_FIXTURE"
           ffmpeg -loglevel error -f lavfi -i 'color=c=lime:s=128x72:r=24:d=8' -an \
             -c:v ffv1 -threads 1 -flags:v +bitexact -fflags +bitexact "$NATIVE_MEDIA_FIXTURE"
           sha256sum "$NATIVE_MEDIA_FIXTURE" "$prefix"/bin/*mpv*.dll
           cargo test --locked --manifest-path apps/tauri/Cargo.toml -p mediamanager-native-playback \
             --target x86_64-pc-windows-gnu --test win32 -- --nocapture
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() && steps.pixels.outcome == 'failure'
+        with:
+          name: windows-native-playback-log
+          path: .test-output/native-player.log
+          if-no-files-found: ignore
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24.16.0
