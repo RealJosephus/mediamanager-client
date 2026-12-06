@@ -34,8 +34,13 @@ interface EngineStream {
   };
 }
 
+export interface MediaLoadOptions {
+  ext?: string;
+  http?: { credentials: RequestCredentials; referrerPolicy: ReferrerPolicy };
+  formatOptions?: { deferFontAttachments: boolean };
+}
 export interface CompanionPlayer<T> {
-  load(input: T, options?: { formatOptions?: { deferFontAttachments: boolean } }): Promise<unknown>;
+  load(input: T, options?: MediaLoadOptions): Promise<unknown>;
   getStreams(): readonly EngineStream[];
   getSelectedAudioStreamId(): number;
   play(options: { audio: true; video: false; subtitle: false; audioStreamId: number }): Promise<unknown>;
@@ -78,9 +83,9 @@ export function playerAudioTracks<T>(player: CompanionPlayer<T>, startAudio?: (i
 }
 
 /** Owns one audio-only player for the lifetime of an associated file, including track changes. */
-export async function openCompanionAudio<T>(file: AssociatedAudioFile<T>, player: CompanionPlayer<T>) {
+export async function openCompanionAudio<T>(file: AssociatedAudioFile<T>, player: CompanionPlayer<T>, options?: MediaLoadOptions) {
   try {
-    await player.load(file.input, { formatOptions: { deferFontAttachments: true } });
+    await player.load(file.input, { ...options, formatOptions: { deferFontAttachments: true } });
     const audio = playerAudioTracks(player, id => player.play({ audio: true, video: false, subtitle: false, audioStreamId: id }));
     if (!audio.tracks.length) throw new RangeError('The companion file contains no audio tracks');
     return audio;

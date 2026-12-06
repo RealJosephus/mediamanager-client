@@ -1,22 +1,21 @@
 import { mediaLanguageName, mediaTrackLabel, message as t } from '@mediamanager/i18n';
-import { attachVideoTextTracks, openWebPlayback } from '@mediamanager/libmedia-custom/native-playback';
+import { attachVideoTextTracks, openWebPlayback, type NativePlaybackSource } from '@mediamanager/libmedia-custom/native-playback';
 import type { LocalCaption } from '@mediamanager/libmedia-custom/local-library';
 import { subRipToWebVtt } from '@mediamanager/libmedia-custom/subrip';
 import { utf8WebVtt } from '@mediamanager/libmedia-custom/subtitle-text';
 import { createPlaybackPresentation } from '@mediamanager/libmedia-custom/playback-presentation';
 import { engineChapters, type PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
 import type { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
-import { playerAudioTracks, type AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
+import { playerAudioTracks, type AssociatedAudioFile, type MediaLoadOptions } from '@mediamanager/libmedia-custom/companion-audio';
 import { openHybridPlayback } from '@mediamanager/libmedia-custom/hybrid-playback';
 import type { PlaybackStatistics } from './playback-statistics';
 import { prepareSubtitleFiles, readSubtitleFonts, withSubtitleOverlays } from './subtitle-overlays';
 import type { AssDialogueUpdate } from '@mediamanager/libmedia-custom/ass-overlay';
 
 type Probe = Awaited<ReturnType<typeof inspectLocalMedia>>;
-type HybridFactory = Parameters<typeof openHybridPlayback<File>>[0]['createPlayer'];
+type HybridFactory = Parameters<typeof openHybridPlayback<File | string>>[0]['createPlayer'];
 interface EnginePlayer extends ReturnType<HybridFactory> {
-  load(file: File, options?: { externalSubtitles?: { source: File; title: string; lang: string }[];
-    formatOptions?: { deferFontAttachments: boolean } }): Promise<void>;
+  load(input: File | string, options?: MediaLoadOptions & { externalSubtitles?: { source: File; title: string; lang: string }[] }): Promise<void>;
   play(options?: { audio: boolean; video: boolean; subtitle: boolean; audioStreamId?: number; preferMSE?: boolean }): Promise<void>;
   pause(): Promise<void>;
   seek(time: bigint): Promise<void>;
@@ -183,7 +182,8 @@ export async function playFile(surface: HTMLDivElement, stage: HTMLElement, file
   onError: (message: string) => void, companion?: AssociatedAudioFile<File>, captions: readonly LocalCaption[] = [],
   allAudioTracks = false): Promise<FilePlayback> {
   const { overlays, plain } = await prepareSubtitleFiles(captions, signal);
-  const open = (descriptor: Probe) => openFile(surface, stage, file, descriptor, signal, onError, companion, plain);
+  const open = (descriptor: Probe) => openMedia(surface, stage, { input: file, title: file.name,
+    native: descriptor, audioTrackCount: descriptor?.audioTrackCount }, signal, onError, companion, plain);
   let session: FilePlayback;
   if (allAudioTracks && probe) {
     try {
@@ -199,9 +199,13 @@ export async function playFile(surface: HTMLDivElement, stage: HTMLElement, file
     }
   } else session = await open(probe);
   const playback = await withSubtitleOverlays(session, surface, overlays, signal, onError);
+  return withOrderedSeeks(playback, signal, playback.chapters?.length ? playback.chapters : probe?.chapters);
+}
+
+function withOrderedSeeks(playback: FilePlayback, signal: AbortSignal, chapters = playback.chapters): FilePlayback {
   let latest = 0, pending = Promise.resolve(), closing = false;
   let seekTarget: number | undefined;
-  return { ...playback, chapters: playback.chapters?.length ? playback.chapters : probe?.chapters, state() {
+  return { ...playback, chapters, state() {
     const snapshot = playback.state();
     return seekTarget === undefined ? snapshot : { ...snapshot, time: seekTarget };
   }, seek(time) {
@@ -220,8 +224,29 @@ export async function playFile(surface: HTMLDivElement, stage: HTMLElement, file
   } };
 }
 
-async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File, probe: Probe, signal: AbortSignal,
+interface NetworkMovie {
+  url: string; title: string; hasAudio: boolean; contentType?: string; extension?: string; startTime: number;
+}
+
+export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLElement, movie: NetworkMovie, signal: AbortSignal,
+  onError: (message: string) => void) {
+  const session = await openMedia(surface, stage, { input: movie.url, title: movie.title, extension: movie.extension, startTime: movie.startTime,
+    native: movie.contentType ? { contentType: movie.contentType, hasAudio: movie.hasAudio, startTime: movie.startTime, crossOrigin: 'anonymous' } : undefined,
+  }, signal, onError, undefined, []);
+  return withOrderedSeeks(session, signal);
+}
+
+interface MediaInput {
+  input: File | string; title: string; startTime?: number; extension?: string; audioTrackCount?: number;
+  native?: Omit<NativePlaybackSource, 'url' | 'metadata' | 'textTracks'>;
+}
+
+async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: MediaInput, signal: AbortSignal,
   onError: (message: string) => void, companion: AssociatedAudioFile<File> | undefined, captions: readonly LocalCaption[]): Promise<FilePlayback> {
+  const { input, title, native } = media;
+  const file = typeof input === 'string' ? undefined : input;
+  const loadOptions: MediaLoadOptions | undefined = typeof input === 'string'
+    ? { ext: media.extension, http: { credentials: 'omit', referrerPolicy: 'no-referrer' } } : undefined;
   const textTracks = captions.map(({ input, label, language }) => {
     const url = () => /\.srt$/i.test(input.name) ? subRipToWebVtt(input) : utf8WebVtt(input);
     const readFailed = () => { if (!signal.aborted) onError(t('player:subtitleReadFailed', { name: label })); };
@@ -239,7 +264,7 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
     surface.append(host);
     const player = new Engine({ container: host, wasmBaseUrl: engineBase.href.replace(/\/$/, ''), checkUseMSE });
     try {
-      await player.load(file, { formatOptions: { deferFontAttachments: true }, externalSubtitles });
+      await player.load(input, { ...loadOptions, formatOptions: { deferFontAttachments: true }, externalSubtitles });
       signal.throwIfAborted();
       return { host, player };
     } catch (error) {
@@ -247,12 +272,12 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
       throw error;
     }
   }
-  async function playHybrid(Engine: EngineConstructor, audio: AssociatedAudioFile<File>,
+  async function playHybrid(Engine: EngineConstructor, audio: AssociatedAudioFile<File | string>,
     prepared?: { host: HTMLDivElement; player: EnginePlayer; audioIndex?: number }): Promise<FilePlayback> {
     const choices = prepared && engineCaptions(prepared.player);
-    const hybrid = await openHybridPlayback({ container: surface, presentationContainer: stage, video: file, audio,
+    const hybrid = await openHybridPlayback({ container: surface, presentationContainer: stage, video: input, audio, loadOptions,
       preparedVideo: prepared && { ...prepared, subtitles: Boolean(choices) },
-      metadata: { title: file.name }, createPlayer: options => new Engine({ ...options, wasmBaseUrl: engineBase.href.replace(/\/$/, '') }) });
+      metadata: { title }, createPlayer: options => new Engine({ ...options, wasmBaseUrl: engineBase.href.replace(/\/$/, '') }) });
     let releaseText: (() => void) | undefined;
     const abort = () => { void destroy().catch(onError); };
     const destroy = async () => { signal.removeEventListener('abort', abort); releaseText?.(); await hybrid.destroy(); };
@@ -269,7 +294,8 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
       if (!choices) releaseText = attachVideoTextTracks(video, textTracks);
       const audioTracks = { tracks: hybrid.tracks, selected: () => selected,
         async select(id: number) { await hybrid.selectAudio(id); selected = id; }, delay: hybrid.setAudioDelay };
-      return { video, chapters: hybrid.chapters, destroy, loadSubtitleFonts: signal => readSubtitleFonts(file, hybrid.getVideoStreams(), signal), statistics() {
+      return { video, chapters: hybrid.chapters, destroy,
+        loadSubtitleFonts: file && (signal => readSubtitleFonts(file, hybrid.getVideoStreams(), signal)), statistics() {
         return { ...surfaceStatistics(video, t('player:companionAudio')), syncErrorMs: hybrid.getSyncErrorMs(),
           audioTrack: selectedAudioLabel(audioTracks) };
       }, captions: choices ?? videoCaptions(video, signal), audio: audioTracks,
@@ -280,14 +306,15 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
   if (companion) {
     const Engine = await loadPlaybackDecoder();
     signal.throwIfAborted();
-    return playHybrid(Engine, companion, probe ? undefined : await loadPlayer(Engine, () => true));
+    return playHybrid(Engine, companion, native ? undefined : await loadPlayer(Engine, () => true));
   }
-  const type = probe?.contentType.split(';', 1)[0];
-  const url = URL.createObjectURL(type && file.type !== type ? file.slice(0, file.size, type) : file);
+  const type = native?.contentType.split(';', 1)[0];
+  const url = typeof input === 'string' ? input : URL.createObjectURL(type && input.type !== type ? input.slice(0, input.size, type) : input);
   try {
     const selected = await openWebPlayback({ container: surface, presentationContainer: stage, signal,
-      native: probe && { ...probe, url, metadata: { title: file.name }, textTracks },
+      native: native && { ...native, url, metadata: { title }, textTracks },
       openEngine: async function openEngine(failure?: string): Promise<FilePlayback> {
+        if (typeof input === 'string' && !media.extension) throw new Error('unsupported');
         const Engine = await loadPlaybackDecoder();
         signal.throwIfAborted();
         const { host, player } = await loadPlayer(Engine, failure === undefined ? undefined : () => false);
@@ -303,7 +330,7 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
         }
         if (embeddedIndex !== undefined) {
           try {
-            return await playHybrid(Engine, { directoryKey: '.', pathKey: file.webkitRelativePath || file.name, input: file },
+            return await playHybrid(Engine, { directoryKey: '.', pathKey: file?.webkitRelativePath || title, input },
               { host, player, audioIndex: embeddedIndex });
           } catch (reason) {
             signal.throwIfAborted();
@@ -316,7 +343,7 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
           play: () => player.play(), pause: () => player.pause(), seek: t => player.seek(BigInt(Math.round(t * 1000))),
           position: () => Number(player.currentTime) / 1000, duration: () => Number(player.getDuration()) / 1000,
           playbackRate: () => player.getPlaybackRate(),
-        }, { title: file.name });
+        }, { title });
         const destroy = () => closing ??= (async () => {
           presentation.destroy();
           try { await destroyPlayer(); } finally { host.remove(); }
@@ -334,7 +361,7 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
           destroyPlayer = audio.destroy;
           return { video: player.isMSE() ? host.querySelector('video') ?? undefined : undefined,
             subtitleFrame: player.isMSE() ? undefined : softwareSubtitleFrame(player), chapters: engineChapters(player.getChapters?.()),
-            destroy, loadSubtitleFonts: signal => readSubtitleFonts(file, player.getStreams(), signal), statistics() {
+            destroy, loadSubtitleFonts: file && (signal => readSubtitleFonts(file, player.getStreams(), signal)), statistics() {
             const audioTrack = selectedAudioLabel(audio);
             const video = host.querySelector('video');
             if (player.isMSE() && video) return { ...surfaceStatistics(video, t('player:mediaSource')), audioTrack };
@@ -349,10 +376,10 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
         } catch (error) { await destroy(); throw error; }
       } });
     const session: FilePlayback = selected.route === 'engine' ? selected.session : {
-      video: probe?.contentType.startsWith('video/') ? selected.video : undefined,
-      statistics: () => ({ ...surfaceStatistics(selected.video, t('player:browserElement')), mediaType: probe?.contentType,
+      video: native?.contentType.startsWith('video/') ? selected.video : undefined,
+      statistics: () => ({ ...surfaceStatistics(selected.video, t('player:browserElement')), mediaType: native?.contentType,
         audioTrack: selectedAudioLabel(selected.audio) }),
-      hasUnlistedAudioTracks: () => (probe?.audioTrackCount ?? 0) > Math.max(1, selected.audio?.tracks.length ?? 0),
+      hasUnlistedAudioTracks: () => (media.audioTrackCount ?? 0) > Math.max(1, selected.audio?.tracks.length ?? 0),
       audio: selected.audio,
       captions: videoCaptions(selected.video, signal),
       play: () => selected.video.play(), pause: async () => selected.video.pause(), seek: async t => { selected.video.currentTime = t; },
@@ -361,7 +388,12 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
       systemFullscreen: selected.supportsSystemFullscreen ? selected.systemFullscreen : undefined,
       pictureInPicture: selected.supportsPictureInPicture ? selected.pictureInPicture : undefined,
     };
-    if (signal.aborted) { await session.destroy(); signal.throwIfAborted(); }
+    try {
+      signal.throwIfAborted();
+      if (selected.route === 'engine' && media.startTime && media.startTime > 0) await session.seek(media.startTime);
+      signal.throwIfAborted();
+    } catch (error) { await session.destroy(); throw error; }
+    if (!file) return session;
     return { ...session, async destroy() { try { await session.destroy(); } finally { URL.revokeObjectURL(url); } } };
-  } catch (error) { URL.revokeObjectURL(url); throw error; }
+  } catch (error) { if (file) URL.revokeObjectURL(url); throw error; }
 }

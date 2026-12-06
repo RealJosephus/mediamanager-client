@@ -10,6 +10,11 @@ const directFormats = [
   { container: 'webm', codec: 'vp9', mime: 'video/webm; codecs="vp9"', audio: 'vorbis', audioMime: 'audio/webm; codecs="vorbis"' },
 ];
 export const playbackTypes = [...new Set(directFormats.flatMap(format => [format.mime, format.audioMime]))];
+// The bundled demuxers and decoders can play these original files without a server-side conversion.
+const decoderProfiles = [
+  { extension: 'mkv', Container: 'mkv,matroska,webm' }, { extension: 'mp4', Container: 'mp4,m4v,mov' },
+].map(profile => ({ ...profile, Type: 'Video', VideoCodec: 'h264,hevc,vp8,vp9,av1,mpeg4,mpeg2video',
+  AudioCodec: 'aac,ac3,eac3,dts,truehd,alac,flac,mp3,opus,vorbis,pcm_s16le,pcm_s24le,pcm_f32le' }));
 
 /** @param {number} position */
 function ticks(position) {
@@ -135,17 +140,20 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       const detail = movie(item);
       return { ...detail, chapters: movieChapters(item.Chapters, detail.duration) };
     },
-    /** @param {string} itemId @param {number} position @param {string[]} supported */
-    async prepare(itemId, position, supported) {
+    /** @param {string} itemId @param {number} position @param {string[]} supported @param {boolean} [useDecoder] */
+    async prepare(itemId, position, supported, useDecoder = false) {
       if (!guid.test(itemId)) throw new Error('response');
       await finish();
       const formats = directFormats.filter(format => supported.includes(format.mime));
-      if (!formats.length) throw new Error('unsupported');
       const DirectPlayProfiles = formats.map(format => ({
         Type: 'Video', Container: format.container, VideoCodec: format.codec,
         // An empty audio codec list is a wildcard in the server profile.
         AudioCodec: supported.includes(format.audioMime) ? format.audio : 'none',
       }));
+      if (useDecoder) for (const { Type, Container, VideoCodec, AudioCodec } of decoderProfiles) {
+        DirectPlayProfiles.push({ Type, Container, VideoCodec, AudioCodec });
+      }
+      if (!DirectPlayProfiles.length) throw new Error('unsupported');
       const result = await (await request('Items/' + itemId + '/PlaybackInfo', { method: 'POST', body: JSON.stringify({
         UserId: login.User.Id, MediaSourceId: itemId, StartTimeTicks: ticks(position), SubtitleStreamIndex: -1,
         EnableDirectPlay: true, EnableDirectStream: false, EnableTranscoding: false,
@@ -155,24 +163,31 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         /** @param {{Id?: string, SupportsDirectPlay?: boolean}} candidate */ candidate =>
           candidate?.Id?.toLowerCase() === itemId.toLowerCase() && candidate.SupportsDirectPlay);
       if (!source || source.RequiresOpening || !Array.isArray(source.MediaStreams)) throw new Error('unsupported');
-      /** @typedef {{ Type: string, Codec?: string, IsAttachedPic?: boolean, BitDepth?: number, Profile?: string }} Stream */
+      /** @typedef {{ Type: string, Index?: number, Codec?: string, IsDefault?: boolean, IsExternal?: boolean, IsAttachedPic?: boolean, BitDepth?: number, Profile?: string }} Stream */
       const streams = /** @type {Stream[]} */ (source.MediaStreams);
       const video = streams.find(stream => stream.Type === 'Video' && !stream.IsAttachedPic);
+      const audioTracks = streams.filter(stream => stream.Type === 'Audio');
+      const audio = audioTracks.find(stream => stream.Index != null && stream.Index === source.DefaultAudioStreamIndex)
+        ?? audioTracks.find(stream => stream.IsDefault) ?? audioTracks[0];
+      if (audio?.IsExternal) throw new Error('unsupported');
+      const videoCodec = video?.Codec?.toLowerCase() ?? '', audioCodec = audio?.Codec?.toLowerCase() ?? '';
       // FFprobe can name several aliases for the same demuxer in the negotiated source.
       const containers = String(source.Container).toLowerCase().split(',').map(name => name.trim());
-      const format = formats.find(entry => entry.codec === video?.Codec?.toLowerCase() &&
-        entry.container.split(',').some(name => containers.includes(name)));
-      if (!format || (format.codec === 'h264' && ((video?.BitDepth ?? 8) > 8 || /high (10|4:2:2|4:4:4)/i.test(video?.Profile ?? '')))) {
-        throw new Error('unsupported');
-      }
+      const needsAvcDecoder = videoCodec === 'h264' && ((video?.BitDepth ?? 8) > 8 || /high (10|4:2:2|4:4:4)/i.test(video?.Profile ?? ''));
+      const format = needsAvcDecoder ? undefined : formats.find(entry => entry.codec === videoCodec &&
+        entry.container.split(',').some(name => containers.includes(name)) &&
+        (!audio || entry.audio === audioCodec && supported.includes(entry.audioMime)));
+      const decoder = useDecoder ? decoderProfiles.find(entry => entry.Container.split(',').some(name => containers.includes(name)) &&
+        entry.VideoCodec.split(',').includes(videoCodec) && (!audio || entry.AudioCodec.split(',').includes(audioCodec))) : undefined;
+      if (!format && !decoder) throw new Error('unsupported');
       if (typeof result.PlaySessionId !== 'string' || !guid.test(result.PlaySessionId)) throw new Error('response');
       playback = { id: result.PlaySessionId, itemId, sourceId: source.Id, started: false, position, paused: false };
       const url = new URL('Videos/' + itemId + '/stream', root);
       url.search = new URLSearchParams({ Static: 'true', MediaSourceId: source.Id, DeviceId: deviceId,
         PlaySessionId: playback.id, ApiKey: token }).toString();
       // The capability probe uses a baseline AVC sample. The actual AVC configuration is in the MP4.
-      return { id: playback.id, url: url.href, contentType: format.codec === 'h264' ? 'video/mp4' : format.mime,
-        hasAudio: streams.some(stream => stream.Type === 'Audio') };
+      return { id: playback.id, url: url.href, contentType: format?.codec === 'h264' ? 'video/mp4' : format?.mime,
+        extension: decoder?.extension, hasAudio: Boolean(audio) };
     },
     /** @param {string} id @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused */
     async update(id, event, position, paused) {

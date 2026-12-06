@@ -34,6 +34,12 @@ test('streams a scanned MediaManager movie and reads back the account resume pos
       '[CHAPTER]', 'TIMEBASE=1/1', 'START=30', 'END=60', 'title=Finale'].join('\n'),
   });
   await writeFile(join(dir, 'movie.nfo'), '<movie><title>Library playback</title><year>2026</year><plot>A library integration fixture.</plot></movie>');
+  const mkvTitle = 'Container playback', mkvDir = join(media, mkvTitle + ' (2026)');
+  await mkdir(mkvDir);
+  const mkvFile = join(mkvDir, mkvTitle + ' (2026).mkv');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-i', filename, '-f', 'lavfi', '-i', 'sine=frequency=480',
+    '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-t', '60', mkvFile]);
+  await writeFile(join(mkvDir, 'movie.nfo'), '<movie><title>Container playback</title><year>2026</year></movie>');
   const storageConfiguration = await writeLocalFixtureStorage(join(root, 'storage.json'), media);
   database = await createPostgresTestDatabase(null, 'client_library');
   runtime = await createTestRuntime({ database, serverId: randomUUID().replaceAll('-', ''),
@@ -64,6 +70,16 @@ test('streams a scanned MediaManager movie and reads back the account resume pos
   }
   const catalog = await createViewer('Movie viewer');
   try {
+    const [mkv] = (await catalog.browse(mkvTitle, 0)).entries;
+    assert.equal(mkv.title, mkvTitle);
+    await assert.rejects(catalog.prepare(mkv.id, 0, playbackTypes), /unsupported/);
+    const original = await catalog.prepare(mkv.id, 0, playbackTypes, true);
+    assert.equal(original.extension, 'mkv');
+    assert.equal(original.contentType, undefined);
+    assert.equal(original.hasAudio, true);
+    const ranged = await fetch(original.url, { headers: { Range: 'bytes=64-127' } });
+    assert.equal(ranged.status, 206);
+    assert.deepEqual(Buffer.from(await ranged.arrayBuffer()), (await readFile(mkvFile)).subarray(64, 128));
     const { entries } = await catalog.browse(title, 0);
     assert.deepEqual(entries.map(item => item.title), [title]);
     const movie = await catalog.details(entries[0].id);

@@ -1,12 +1,11 @@
 import { useMessages } from '@mediamanager/i18n/react';
-import { openWebPlayback } from '@mediamanager/libmedia-custom/native-playback';
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { playbackTypes } from '../../../packages/plugins/source-mediamanager/catalog.mjs';
+import { playNetworkMovie, type FilePlayback } from './file-player';
 import type { openLibrarySource, LibraryMovie, LibraryStream } from './library-source';
 import { Icon, Transport, useIdleControls } from './transport';
 
-type Direct = Extract<Awaited<ReturnType<typeof openWebPlayback<never>>>, { route: 'native' }>;
-interface Attempt { controller: AbortController; stream?: LibraryStream; direct?: Direct }
+interface Attempt { controller: AbortController; stream?: LibraryStream; player?: FilePlayback; sample?: () => void }
 type PlayerError = 'library:unsupported' | 'library:playError' | 'library:reportError' | 'library:tapToPlay';
 const idle = { time: 0, duration: 0, paused: true, ended: false };
 
@@ -28,11 +27,12 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
   function stop(completedAt?: number) {
     const active = attempt.current;
     attempt.current = null;
-    const video = active?.direct?.video;
-    // Aborting releases the media element and resets its clock. Take the final sample first.
-    const position = completedAt ?? video?.currentTime ?? movie.position, paused = video?.paused ?? true;
+    const snapshot = active?.player?.state();
+    // Both the media element and the decoder release their clocks during teardown.
+    const position = completedAt ?? snapshot?.time ?? movie.position, paused = snapshot?.paused ?? true;
     active?.controller.abort();
-    return active?.stream ? source.call('update', active.stream.id, 'stop', position, paused) : Promise.resolve();
+    const report = active?.stream && source.call('update', active.stream.id, 'stop', position, paused);
+    return Promise.all([report, active?.player?.destroy()]).then(() => {});
   }
   useLayoutEffect(() => {
     mounted.current = true;
@@ -69,41 +69,60 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     try {
       if (!active.stream) {
         const probe = document.createElement('video');
-        active.stream = await source.call('prepare', movie.id, movie.position, playbackTypes.filter(type => probe.canPlayType(type) !== ''));
+        active.stream = await source.call('prepare', movie.id, movie.position, playbackTypes.filter(type => probe.canPlayType(type) !== ''),
+          typeof WebAssembly === 'object');
       }
       if (signal.aborted) return;
-      const { id, url, contentType, hasAudio } = active.stream;
-      const direct = await openWebPlayback({ container, presentationContainer: frame, signal,
-        native: { url, contentType, hasAudio, startTime: movie.position, crossOrigin: 'anonymous', metadata: { title: movie.title } },
-        openEngine: () => { throw new Error('unsupported'); },
-      });
-      if (signal.aborted || direct.route !== 'native') return;
-      active.direct = direct;
-      const { video } = direct;
-      const options = { signal };
-      const update = () => setState({ time: video.currentTime, duration: video.duration, paused: video.paused, ended: video.ended });
-      const started = source.call('update', id, 'start', video.currentTime, video.paused);
+      const { id } = active.stream;
+      let failed = false;
+      const playbackFailed = () => {
+        if (signal.aborted) return;
+        failed = true; setError('library:playError');
+        if (active.player) void finish();
+      };
+      const player = await playNetworkMovie(container, frame, { ...active.stream, title: movie.title, startTime: movie.position }, signal, playbackFailed);
+      if (signal.aborted) { await player.destroy(); return; }
+      active.player = player;
+      if (failed) throw new Error('playback');
+      let previous = player.state();
+      setState(previous);
+      const started = source.call('update', id, 'start', previous.time, previous.paused);
       let lastCheck = performance.now(), sending = false, changed = false;
       function progress(immediate: boolean) {
-        if (signal.aborted || video.ended) return;
+        if (signal.aborted) return;
         if (sending) { changed ||= immediate; return; }
-        if (!immediate && performance.now() - lastCheck < 10000) return;
+        if (!immediate && (previous.paused || performance.now() - lastCheck < 10000)) return;
         sending = true; changed = false; lastCheck = performance.now();
-        void source.call('update', id, 'progress', video.currentTime, video.paused)
+        void source.call('update', id, 'progress', previous.time, previous.paused)
           .catch(() => { if (!signal.aborted) setError('library:reportError'); })
           .finally(() => { sending = false; if (changed) progress(true); });
       }
-      for (const event of ['timeupdate', 'durationchange', 'play', 'pause', 'seeked']) {
-        video.addEventListener(event, () => { update(); progress(event === 'pause' || event === 'play' || event === 'seeked'); }, options);
-      }
-      video.addEventListener('ended', () => {
+      function complete() {
+        if (signal.aborted) return;
         // A completed stream can already have rewound its clock when WebKit dispatches ended.
-        const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : movie.duration;
+        const reported = player.state().duration;
+        const duration = Number.isFinite(reported) && reported > 0 ? reported : movie.duration;
         void finish(duration > 0 ? duration : undefined);
-      }, options);
-      video.addEventListener('error', () => { setError('library:playError'); void finish(); }, options);
+      }
+      function sample(immediate = false) {
+        if (signal.aborted) return;
+        const snapshot = player.state();
+        if (snapshot.ended) { complete(); return; }
+        const moved = snapshot.paused !== previous.paused || Math.abs(snapshot.time - previous.time) > 1;
+        if (moved || snapshot.time !== previous.time || snapshot.duration !== previous.duration) setState(snapshot);
+        previous = snapshot; progress(immediate || moved);
+      }
+      active.sample = () => sample(true);
+      const video = player.video;
+      video?.addEventListener('seeked', active.sample, { signal });
+      for (const event of ['play', 'pause', 'timeupdate', 'durationchange']) video?.addEventListener(event, () => sample(), { signal });
+      video?.addEventListener('ended', complete, { signal });
+      video?.addEventListener('error', playbackFailed, { signal });
+      // The decoder can render to a canvas without a media element or DOM playback events.
+      const timer = window.setInterval(sample, 250);
+      signal.addEventListener('abort', () => window.clearInterval(timer), { once: true });
       await started;
-      if (!signal.aborted) { update(); setPhase('playing'); }
+      if (!signal.aborted) { sample(); if (!signal.aborted) setPhase('playing'); }
     } catch (reason) {
       if (signal.aborted) return;
       // Some mobile browsers require another gesture after asynchronous server negotiation.
@@ -115,18 +134,18 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       if (mounted.current) setPhase('idle');
     }
   }
-  const direct = attempt.current?.direct;
+  const active = attempt.current, player = active?.player;
+  function control(operation: Promise<void>) {
+    void operation.then(() => active?.sample?.()).catch(() => { if (active === attempt.current) setError('library:playError'); });
+  }
   return <>
     <section className={'stage' + (inactive ? ' inactive' : '')} ref={stage} aria-label={t('player:mediaPlayer')}>
       <div className="surface" ref={surface} />
       {phase !== 'playing' ? <button className="start" disabled={disabled || phase !== 'idle'} onClick={() => void start()}
         aria-label={t(movie.position > 0 ? 'library:resume' : 'player:start')}><Icon name="play" /></button> :
-        direct && <Transport state={state} video={direct.video} chapters={movie.chapters} immersive={immersive}
-          onToggle={() => {
-            if (direct.video.paused) void direct.video.play().catch(() => setError('library:playError'));
-            else direct.video.pause();
-          }} onSeek={seconds => { direct.video.currentTime = seconds; }}
-          onFull={() => { direct.setImmersive(!immersive); setImmersive(!immersive); }} onStop={() => void finish()} />}
+        player && <Transport state={state} video={player.video} chapters={movie.chapters.length ? movie.chapters : player.chapters} immersive={immersive}
+          onToggle={() => control(player.state().paused ? player.play() : player.pause())} onSeek={seconds => control(player.seek(seconds))}
+          onFull={() => { player.setImmersive(!immersive); setImmersive(!immersive); }} onStop={() => void finish()} />}
     </section>
     {error && <p role="alert" className="error">{t(error)}</p>}
   </>;
