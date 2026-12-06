@@ -1,15 +1,18 @@
 package dev.mediamanager.tv.playback
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.os.Build
 import com.facebook.drawee.backends.pipeline.Fresco
 import com.facebook.drawee.drawable.ScalingUtils
 import com.facebook.drawee.generic.GenericDraweeHierarchy
 import com.facebook.drawee.generic.GenericDraweeHierarchyBuilder
 import com.facebook.drawee.generic.RoundingParams
 import com.facebook.drawee.view.DraweeHolder
+import com.facebook.imagepipeline.common.ImageDecodeOptions
 import com.facebook.imagepipeline.common.ResizeOptions
 import com.facebook.imagepipeline.request.ImageRequestBuilder
 import expo.modules.kotlin.AppContext
@@ -17,6 +20,10 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.views.ExpoView
 import java.io.File
+
+private val hardwareThumbnails = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+    ImageDecodeOptions.newBuilder().setBitmapConfig(Bitmap.Config.HARDWARE).build()
+} else null
 
 class TVThumbnailView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
     private val picture: DraweeHolder<GenericDraweeHierarchy>
@@ -58,10 +65,13 @@ class TVThumbnailView(context: Context, appContext: AppContext) : ExpoView(conte
             picture.controller = null
             return
         }
-        val image = ImageRequestBuilder.newBuilderWithSource(uri)
-            .setResizeOptions(ResizeOptions(width, height)).build()
+        val image = ImageRequestBuilder.newBuilderWithSource(uri).setResizeOptions(ResizeOptions(width, height))
+        // These display-only bitmaps can be uploaded by the decoder before the next scrolling frame.
+        if (hardwareThumbnails != null && isHardwareAccelerated) {
+            image.setImageDecodeOptions(hardwareThumbnails)
+        }
         picture.controller = Fresco.newDraweeControllerBuilder().setOldController(picture.controller)
-            .setImageRequest(image).build()
+            .setImageRequest(image.build()).build()
     }
 }
 
