@@ -10,6 +10,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.system.ErrnoException;
+import android.system.Os;
 import android.util.Log;
 import android.view.PixelCopy;
 import android.view.SurfaceHolder;
@@ -31,9 +33,14 @@ public final class SpatialSubtitleActivity extends Activity implements SurfaceHo
     private SurfaceHolder output;
     private long player;
     private int stage;
+    private boolean pausedVideo, pausedCaption;
+    private int lastYellow, lastCyan, lastTransparent;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        File log = new File(getFilesDir(), "spatial-mpv.log");
+        try { Os.setenv("MEDIAMANAGER_MPV_LOG", log.getAbsolutePath(), true); }
+        catch (ErrnoException error) { throw new IllegalStateException(error); }
         movie = new File(getFilesDir(), "spatial-captions.mkv");
         try (InputStream input = getAssets().open("spatial-captions.mkv"); FileOutputStream out = new FileOutputStream(movie)) {
             byte[] buffer = new byte[16384];
@@ -82,6 +89,9 @@ public final class SpatialSubtitleActivity extends Activity implements SurfaceHo
                 }
             }
         }
+        lastYellow = yellow;
+        lastCyan = cyan;
+        lastTransparent = transparent;
         if (transparent < WIDTH * HEIGHT / 4 * 0.9) throw new AssertionError("Subtitle surface background is opaque");
         if (stage == 0 && yellow > 500 && cyan == 0) {
             int distinct = new HashSet<>(Arrays.asList(glyphs)).size();
@@ -95,11 +105,18 @@ public final class SpatialSubtitleActivity extends Activity implements SurfaceHo
             stage++;
             PlaybackSurface.pause(player, true);
             PlaybackSurface.seekTo(player, 40);
-        } else if (stage == 1 && cyan > 500 && yellow == 0) {
-            Log.i("MMSpatialSubs", "Paused cyan subtitle samples: " + cyan + ", transparent: " + transparent);
-            stage++;
             checkVideo(SystemClock.uptimeMillis() + 5000);
-        } else if (stage == 3 && transparent == WIDTH * HEIGHT / 4) {
+            new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                if (stage == 1 && player != 0)
+                    throw new AssertionError("Paused surface mismatch: " + PlaybackSurface.snapshot(player)
+                        + ", video=" + pausedVideo + ", yellow=" + lastYellow
+                        + ", cyan=" + lastCyan + ", transparent=" + lastTransparent);
+            }, 10000);
+        } else if (stage == 1 && !pausedCaption && cyan > 500 && yellow == 0) {
+            Log.i("MMSpatialSubs", "Paused cyan subtitle samples: " + cyan + ", transparent: " + transparent);
+            pausedCaption = true;
+            releaseWhenVerified();
+        } else if (stage == 2 && transparent == WIDTH * HEIGHT / 4) {
             stage++;
             Log.i("MMSpatialSubs", "Subtitle canvas cleared after release: " + transparent);
             finish();
@@ -107,14 +124,18 @@ public final class SpatialSubtitleActivity extends Activity implements SurfaceHo
     }
 
     private void checkVideo(long deadline) {
+        if (stage != 1 || player == 0) return;
         Handler main = new Handler(Looper.getMainLooper());
         Bitmap bitmap = Bitmap.createBitmap(128, 72, Bitmap.Config.ARGB_8888);
         PixelCopy.request(output.getSurface(), bitmap, result -> {
             try {
+                if (stage != 1 || player == 0) return;
                 int center = bitmap.getPixel(64, 36);
                 if (result != PixelCopy.SUCCESS || Color.red(center) < 200 || Color.green(center) > 40 || Color.blue(center) < 200) {
                     if (SystemClock.uptimeMillis() >= deadline)
-                        throw new AssertionError("Missing paused magenta frame: " + result + ", " + Integer.toHexString(center));
+                        throw new AssertionError("Missing paused magenta frame: " + result + ", "
+                            + Integer.toHexString(center) + ", playback=" + PlaybackSurface.snapshot(player)
+                            + ", yellow=" + lastYellow + ", cyan=" + lastCyan);
                     main.postDelayed(() -> checkVideo(deadline), 80);
                     return;
                 }
@@ -125,12 +146,19 @@ public final class SpatialSubtitleActivity extends Activity implements SurfaceHo
                             throw new AssertionError("The spatial subtitle was also drawn into the movie");
                     }
                 }
-                Log.i("MMSpatialSubs", "Uncaptioned paused video: " + Integer.toHexString(center));
-                stage = 3;
-                PlaybackSurface.release(player);
-                player = 0;
+                Log.i("MMSpatialSubs", "Uncaptioned paused video: " + Integer.toHexString(center)
+                      + ", playback=" + PlaybackSurface.snapshot(player));
+                pausedVideo = true;
+                releaseWhenVerified();
             } finally { bitmap.recycle(); }
         }, main);
+    }
+
+    private void releaseWhenVerified() {
+        if (!pausedVideo || !pausedCaption) return;
+        stage++;
+        PlaybackSurface.release(player);
+        player = 0;
     }
 
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}

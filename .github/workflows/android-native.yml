@@ -192,6 +192,7 @@ jobs:
             .test-output/surface-apk/activity-exit.txt
             .test-output/surface-apk/memory.txt
             .test-output/surface-apk/device.log
+            .test-output/surface-apk/spatial-mpv-gpu-*.log
             .test-output/android-vulkan.json
             .test-output/android-codec-crash.log
             .test-output/tauri-android/

@@ -27,9 +27,16 @@ for x, glyph in zip((40, 104, 168), ("A", "\u6f22", "\u5b57")):
                f"{{\\an7\\pos({x},68)\\fnsans-serif\\fs24}}{glyph}\n")
 Path(sys.argv[1]).write_text(script, encoding="utf-8")
 PY
-# Omit the attached font so the player must resolve each subtitle glyph on Android.
+# The fixture has four simultaneous ASS packets and a sparse second cue. Keep them
+# beside their video frames, and omit attachments to exercise Android system fonts.
 ffmpeg -v error -i "$out/assets/tv-colors.mkv" -i "$out/spatial-captions.ass" \
-  -map 0:v:0 -map 0:a:0 -map 1:s:0 -c copy -disposition:s:0 default -map_metadata -1 -y "$out/assets/spatial-captions.mkv"
+  -map 0:v:0 -map 0:a:0 -map 1:s:0 -c copy -disposition:s:0 default -max_interleave_delta 0 -map_metadata -1 -y "$out/assets/spatial-captions.mkv"
+ffprobe -v error -show_entries packet=stream_index,pts_time -of csv=p=0 "$out/assets/spatial-captions.mkv" |
+  awk -F, '$1 == 0 { video = $2 }
+    $1 == 2 { cues++; if ($2 < video - 0.1 || $2 > video + 0.1) {
+      print "Misplaced subtitle at " $2 " beside video at " video > "/dev/stderr"; bad = 1
+    } }
+    END { if (cues != 5 || bad) exit 1 }'
 left="color=white:s=256x256:r=12:d=4,drawbox=112:112:32:32:red:t=fill,drawbox=169:50:16:16:lime:t=fill,drawbox=112:112:32:32:magenta:t=fill:enable='gte(t,2)'"
 right="color=white:s=256x256:r=12:d=4,drawbox=112:112:32:32:blue:t=fill,drawbox=169:50:16:16:yellow:t=fill,drawbox=112:112:32:32:cyan:t=fill:enable='gte(t,2)'"
 ffmpeg -v error -f lavfi -i "$left" -f lavfi -i "$right" \
@@ -117,6 +124,7 @@ for gpu in false true; do
   adb shell am start -W -n dev.mediamanager.surfacetest/dev.mediamanager.playback.SpatialSubtitleActivity --ez gpu "$gpu"
   timeout 45 bash -c 'until adb logcat -d -s MMSpatialSubs:I | grep -F "Subtitle canvas cleared after release"; do sleep 1; done' || status=1
   adb logcat -d -s MMSpatialSubs:I AndroidRuntime:E
+  adb exec-out run-as dev.mediamanager.surfacetest cat files/spatial-mpv.log > "$out/spatial-mpv-gpu-$gpu.log" || status=1
   adb shell am force-stop dev.mediamanager.surfacetest
 done
 adb logcat -c
