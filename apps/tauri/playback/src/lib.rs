@@ -251,6 +251,13 @@ impl<S> NativePlayer<S> {
             return Err("Invalid playback position".into());
         }
         let mut options = format!("start={seconds:.6}");
+        if seconds > 10.0 && subtitle != Some(0) {
+            // mpv normally looks back ten seconds for indexed Matroska subtitles.
+            // A fresh demuxer can find an earlier overlapping cue by its duration.
+            options.push_str(&format!(
+                ",demuxer-mkv-subtitle-preroll-secs-index={seconds:.6}"
+            ));
+        }
         if let Some(id) = audio {
             if id == 0 {
                 return Err("Invalid audio track".into());

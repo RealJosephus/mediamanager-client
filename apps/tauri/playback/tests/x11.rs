@@ -185,6 +185,19 @@ fn check_tracks(surface: &Surface) -> Result<(), Box<dyn Error>> {
         .map(|t| (t.kind, t.id))
         .collect();
     assert_eq!(selected, [(TrackKind::Audio, 2)]);
+    drop(player);
+    let mut player = NativePlayer::attach(surface.handle(), true)?;
+    player.open_at_with_tracks(&movie, 18.0, true, Some(2), Some(2))?;
+    until("the earlier subtitle cue was missing after resume", || {
+        assert!(player.take_error().is_none());
+        let state = player.status();
+        let pixel = surface.pixel(240, 32);
+        state.paused
+            && state.position.is_some_and(|t| (t - 18.0).abs() < 0.1)
+            && pixel[0] > 225
+            && pixel[1] < 30
+            && pixel[2] < 30
+    });
     player.open(&movie)?;
     until(
         "a freshly opened file did not select its own default audio",
