@@ -58,6 +58,20 @@ function layer3FrameSize(header: Uint8Array) {
   return Math.floor((version === 3 ? 144000 : 72000) * bitrate / hz) + ((header[2]! >> 1) & 1);
 }
 
+function adtsFrame(header: Uint8Array) {
+  if (header.length < 7 || header[0] !== 0xff || (header[1]! & 0xf6) !== 0xf0) return;
+  const mpeg2 = (header[1]! & 8) !== 0;
+  const profile = header[2]! >> 6, rateIndex = (header[2]! >> 2) & 15;
+  if (rateIndex > 12 || (mpeg2 && profile === 3)) return;
+  const channelConfig = ((header[2]! & 1) << 2) | (header[3]! >> 6);
+  const size = ((header[3]! & 3) << 11) | (header[4]! << 3) | (header[5]! >> 5);
+  const extraBlocks = header[6]! & 3;
+  // Protected multi-block frames carry block offsets, a header CRC and a CRC per block.
+  const protectionBytes = (header[1]! & 1) ? 0 : extraBlocks ? 4 * (extraBlocks + 1) : 2;
+  if (size <= 7 + protectionBytes) return;
+  return { size, mpeg2, profile, rateIndex, channelConfig };
+}
+
 /** Skip ID3 artwork and confirm the audio framing without reading the full track. */
 export async function standaloneAudioType(file: Blob, header: Uint8Array) {
   const magic = ascii.decode(header.subarray(0, 4));
@@ -78,6 +92,15 @@ export async function standaloneAudioType(file: Blob, header: Uint8Array) {
     // FLAC starts with a 34-byte STREAMINFO block.
     if ((header[4]! & 0x7f) === 0 && header[5] === 0 && header[6] === 0 && header[7] === 34 &&
         file.size > start + 42) return 'audio/flac';
+    return;
+  }
+  const adts = adtsFrame(header);
+  if (adts) {
+    const offset = start + adts.size;
+    if (offset + 7 > file.size) return;
+    const next = adtsFrame(new Uint8Array(await file.slice(offset, offset + 7).arrayBuffer()));
+    if (next && offset + next.size <= file.size && adts.mpeg2 === next.mpeg2 && adts.profile === next.profile &&
+        adts.rateIndex === next.rateIndex && adts.channelConfig === next.channelConfig) return 'audio/aac';
     return;
   }
   const first = layer3FrameSize(header);

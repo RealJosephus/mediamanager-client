@@ -296,3 +296,41 @@ test('checks two aligned MP3 frames past ID3 artwork without reading the tag pay
   tag[9] = 128;
   assert.equal(await inspectLocalMedia(new Blob([tag, audio])), undefined);
 });
+
+test('identifies aligned ADTS AAC frames with bounded reads even after a large ID3 tag', async () => {
+  function frame(size: number, flags = 0xf1) {
+    const bytes = Buffer.alloc(size);
+    // AAC LC, 44.1 kHz, stereo. The 13-bit frame size includes the header.
+    bytes.set([0xff, flags, 0x50, 0x80 | (size >> 11), (size >> 3) & 255, ((size & 7) << 5) | 31, 0xfc]);
+    return bytes;
+  }
+  const first = frame(8191), second = frame(29, 0xf0);
+  second[2]! |= 2; // Private bit and CRC protection may change between frames.
+  const expected = { hasAudio: true, audioTrackCount: 1, contentType: 'audio/aac' };
+  assert.deepEqual(await inspectLocalMedia(new Blob([first, second])), expected);
+  const tag = Buffer.from([0x49, 0x44, 0x33, 4, 0, 0, 4, 0, 0, 0]);
+  const offset = 10 + 4 * 128 ** 3;
+  const reads: number[][] = [];
+  const tagged = { size: offset + first.length + second.length, slice(start: number, end: number) {
+    reads.push([start, end]);
+    if (!start) return new Blob([tag, Buffer.alloc(2)]);
+    const bytes = start === offset ? first : second;
+    return new Blob([bytes.subarray(0, end - start)]);
+  } } as Blob;
+  assert.deepEqual(await inspectLocalMedia(tagged), expected);
+  assert.deepEqual(reads, [[0, 12], [offset, offset + 8], [offset + 8191, offset + 8198]]);
+  assert.deepEqual(await inspectLocalMedia(new Blob([frame(35, 0xf9), frame(22, 0xf8)])), expected);
+  assert.equal(await inspectLocalMedia(new Blob([first, second.subarray(0, -1)])), undefined);
+  for (const [index, value] of [[0, 0xfe], [1, 0xf3], [1, 0xf9], [2, 0x90], [2, 0x54], [3, 0x40]] as const) {
+    const different = Buffer.from(second);
+    different[index] = value;
+    assert.equal(await inspectLocalMedia(new Blob([first, different])), undefined);
+  }
+  const protectedBlocks = frame(14, 0xf0), reservedRate = frame(20), reservedProfile = frame(20, 0xf9);
+  protectedBlocks[6]! |= 1;
+  reservedRate[2] = 0x7c;
+  reservedProfile[2] = 0xd0;
+  for (const invalid of [frame(7), frame(9, 0xf0), protectedBlocks, reservedRate, reservedProfile]) {
+    assert.equal(await inspectLocalMedia(new Blob([invalid, invalid])), undefined);
+  }
+});

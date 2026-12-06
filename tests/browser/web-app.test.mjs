@@ -988,7 +988,7 @@ test('opens local media online and offline and loads the pinned engine only for 
   }
   for (const [name, codec, tone, options = []] of [['Tagged.mp3', 'libmp3lame', 720], ['Lossless.flac', 'flac', 960],
     ['Recording.wav', 'pcm_s24le', 840], ['Mix.wav', 'pcm_f32le', 640], ['Album.mp4', 'flac', 880, ['-strict', 'experimental']],
-    ['Voice.opus', 'libopus', 720], ['Album.oga', 'libvorbis', 960]]) {
+    ['Voice.opus', 'libopus', 720], ['Album.oga', 'libvorbis', 960], ['Recording.aac', 'aac', 800, ['-write_id3v2', '1']]]) {
     const sound = join(work, name);
     execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=' + tone + ':duration=6',
       '-metadata', 'title=Sound fixture', '-c:a', codec, ...options, sound]);
