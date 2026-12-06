@@ -31,6 +31,13 @@ impl Surface {
             .unwrap()
             .data
     }
+
+    fn matches(&self, x: i16, y: i16, bgr: [u8; 3]) -> bool {
+        self.pixel(x, y)
+            .iter()
+            .zip(bgr)
+            .all(|(a, b)| a.abs_diff(b) < 30)
+    }
 }
 
 fn until(description: &str, mut condition: impl FnMut() -> bool) {
@@ -150,18 +157,11 @@ fn check_tracks(surface: &Surface) -> Result<(), Box<dyn Error>> {
         until(
             "the selected subtitle did not reach the paused video",
             || {
-                let matches = |x, expected: [u8; 3]| {
-                    surface
-                        .pixel(x, 32)
-                        .iter()
-                        .zip(expected)
-                        .all(|(a, b)| a.abs_diff(b) < 30)
-                };
                 let state = player.status();
                 state.paused
                     && state.position.is_some_and(|t| (2.0 - t).abs() < 0.1)
-                    && matches(40, if id == 1 { [0, 0, 255] } else { [0, 255, 0] })
-                    && matches(240, if id == 2 { [255, 0, 0] } else { [0, 255, 0] })
+                    && surface.matches(40, 32, if id == 1 { [0, 0, 255] } else { [0, 255, 0] })
+                    && surface.matches(240, 32, if id == 2 { [255, 0, 0] } else { [0, 255, 0] })
             },
         );
     }
@@ -192,32 +192,42 @@ fn check_tracks(surface: &Surface) -> Result<(), Box<dyn Error>> {
         .collect();
     assert_eq!(selected, [(TrackKind::Audio, 2)]);
     player.select_track(restored.revision, TrackKind::Subtitle, 2)?;
-    until(
-        "enabling subtitles did not repaint the paused frame",
-        || {
-            assert!(player.take_error().is_none());
-            let state = player.status();
-            let pixel = surface.pixel(240, 32);
-            state.paused
-                && state.position.is_some_and(|t| (t - 2.0).abs() < 0.1)
-                && pixel[0] > 225
-                && pixel[1] < 30
-                && pixel[2] < 30
-        },
-    );
+    let check_cues =
+        |player: &mut NativePlayer<WindowHandle<'_>>, position: f64, marker: [u8; 3]| {
+            until(
+                &format!("incorrect paused cues at {position} seconds"),
+                || {
+                    assert!(player.take_error().is_none());
+                    let state = player.status();
+                    state.track_revision != 0
+                        && state.paused
+                        && state.position.is_some_and(|t| (t - position).abs() < 0.1)
+                        && surface.matches(240, 32, [255, 0, 0])
+                        && surface.matches(160, 128, marker)
+                },
+            );
+        };
+    check_cues(&mut player, 2.0, [0, 255, 0]);
+    player.seek(18.0)?;
+    check_cues(&mut player, 18.0, [255, 0, 255]);
+    player.seek(2.0)?;
+    check_cues(&mut player, 2.0, [0, 255, 0]);
     drop(player);
     let mut player = NativePlayer::attach(surface.handle(), true)?;
     player.open_at_with_tracks(&movie, 18.0, true, Some(2), Some(2))?;
-    until("the earlier subtitle cue was missing after resume", || {
+    check_cues(&mut player, 18.0, [255, 0, 255]);
+    player.open_at_with_tracks(&movie, 18.0, true, Some(2), Some(0))?;
+    until("the reopened movie still had subtitles", || {
         assert!(player.take_error().is_none());
         let state = player.status();
-        let pixel = surface.pixel(240, 32);
-        state.paused
+        state.track_revision != 0
+            && state.paused
             && state.position.is_some_and(|t| (t - 18.0).abs() < 0.1)
-            && pixel[0] > 225
-            && pixel[1] < 30
-            && pixel[2] < 30
+            && surface.matches(240, 32, [0, 255, 0])
+            && surface.matches(160, 128, [0, 255, 0])
     });
+    player.select_track(player.status().track_revision, TrackKind::Subtitle, 2)?;
+    check_cues(&mut player, 18.0, [255, 0, 255]);
     player.open(&movie)?;
     until(
         "a freshly opened file did not select its own default audio",
@@ -232,6 +242,11 @@ fn check_tracks(surface: &Surface) -> Result<(), Box<dyn Error>> {
     );
     player.stop()?;
     assert!(player.tracks().tracks.is_empty());
+    let unindexed = std::env::var("NATIVE_UNINDEXED_TRACK_FIXTURE")?;
+    player.open_at_with_tracks(&unindexed, 18.0, true, Some(2), Some(2))?;
+    check_cues(&mut player, 18.0, [255, 0, 255]);
+    player.seek(2.0)?;
+    check_cues(&mut player, 2.0, [0, 255, 0]);
     Ok(())
 }
 

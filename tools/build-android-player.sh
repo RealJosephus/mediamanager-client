@@ -72,6 +72,7 @@ git -C "$work/mpv" apply "$tools_dir/patches/mpv-android-subtitle-overlay.patch"
 git -C "$work/mpv" apply "$tools_dir/patches/mpv-android-spatial-gpu.patch"
 git -C "$work/mpv" apply "$tools_dir/patches/mpv-spherical-projection.patch"
 git -C "$work/mpv" apply "$tools_dir/patches/mpv-multiview.patch"
+git -C "$work/mpv" apply "$tools_dir/patches/mpv-mkv-subtitle-seek.patch"
 cp "$root/apps/tauri/playback/multiview/"stereo_pair.{c,h} "$work/mpv/video/decode/"
 cp "$root/apps/tauri/android/native/subtitle_overlay."{c,h} "$work/mpv/video/out/"
 build_meson mpv -Dauto_features=disabled -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dgl=enabled -Degl-android=enabled \

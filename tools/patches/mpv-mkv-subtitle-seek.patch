@@ -1,0 +1,155 @@
+diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
+--- a/demux/demux_mkv.c
++++ b/demux/demux_mkv.c
+@@ -225,6 +225,7 @@
+     int v_skip_to_keyframe, a_skip_to_keyframe;
+     int a_skip_preroll;
+     int subtitle_preroll;
++    bool reading_subtitle_cluster;
+ 
+     bool index_has_durations;
+ 
+@@ -3065,6 +3066,17 @@
+     }
+ }
+ 
++static bool selected_subtitle_track(mkv_demuxer_t *mkv_d, uint64_t tnum)
++{
++    for (int i = 0; i < mkv_d->num_tracks; i++) {
++        mkv_track_t *track = mkv_d->tracks[i];
++        if (track->tnum == tnum)
++            return track->type == MATROSKA_TRACK_SUBTITLE && track->stream &&
++                   demux_stream_is_selected(track->stream);
++    }
++    return false;
++}
++
+ static int read_block(demuxer_t *demuxer, int64_t end, struct block_info *block)
+ {
+     mkv_demuxer_t *mkv_d = (mkv_demuxer_t *) demuxer->priv;
+@@ -3086,6 +3098,10 @@
+     num = ebml_read_length(s);
+     if (num == EBML_UINT_INVALID || stream_tell(s) >= endpos)
+         goto exit;
++    if (mkv_d->reading_subtitle_cluster && !selected_subtitle_track(mkv_d, num)) {
++        res = 0;
++        goto exit;
++    }
+ 
+     /* time (relative to cluster time) */
+     if (stream_tell(s) + 3 > endpos)
+@@ -3341,6 +3357,8 @@
+ 
+     while (1) {
+         while (stream_tell(s) < mkv_d->cluster_end) {
++            if (mkv_d->reading_subtitle_cluster && demux_cancel_test(demuxer))
++                return -1;
+             int64_t start_filepos = stream_tell(s);
+             switch (ebml_read_id(s)) {
+             case MATROSKA_ID_TIMECODE: {
+@@ -3380,6 +3398,8 @@
+             }
+ 
+             case MATROSKA_ID_CLUSTER:
++                if (mkv_d->reading_subtitle_cluster)
++                    return -1;
+                 mkv_d->cluster_start = start_filepos;
+                 goto next_cluster;
+ 
+@@ -3394,6 +3414,8 @@
+         }
+ 
+     find_next_cluster:
++        if (mkv_d->reading_subtitle_cluster)
++            return -1;
+         mkv_d->cluster_end = 0;
+         for (;;) {
+             mkv_d->cluster_start = stream_tell(s);
+@@ -3428,7 +3450,10 @@
+     MP_ASSERT_UNREACHABLE();
+ 
+ add_block:
+-    index_block(demuxer, &block);
++    // A subtitle-only reread must not grow the index while seek_with_cues()
++    // holds a pointer to its video or audio entry.
++    if (!mkv_d->reading_subtitle_cluster)
++        index_block(demuxer, &block);
+     MP_TARRAY_APPEND(mkv_d, mkv_d->blocks, mkv_d->num_blocks, block);
+     return 1;
+ }
+@@ -3524,6 +3549,38 @@
+         return -1;
+     }
+     return 0;
++}
++
++// Read the selected subtitle blocks in one indexed cluster. The next normal
++// read starts at the video seek position, even for an hours-long subtitle.
++static void read_subtitle_cluster(demuxer_t *demuxer, uint64_t pos)
++{
++    mkv_demuxer_t *mkv_d = demuxer->priv;
++    stream_t *s = demuxer->stream;
++    if (pos > INT64_MAX || !stream_seek(s, pos) || ebml_read_id(s) != MATROSKA_ID_CLUSTER)
++        return;
++    uint64_t size = ebml_read_length(s);
++    int64_t start = stream_tell(s);
++    if (start < 0 || (size != EBML_UINT_INVALID && size > (uint64_t)(INT64_MAX - start)))
++        return;
++
++    MP_VERBOSE(demuxer, "Reading indexed subtitle cluster at %"PRIu64"\n", pos);
++    int64_t previous_tc = mkv_d->cluster_tc;
++    mkv_d->cluster_tc = 0;
++    mkv_d->cluster_start = pos;
++    mkv_d->cluster_end = size == EBML_UINT_INVALID ? size : start + size;
++    mkv_d->reading_subtitle_cluster = true;
++    while (mkv_d->subtitle_preroll && mkv_d->num_packets < NUM_SUB_PREROLL_PACKETS &&
++           !demux_cancel_test(demuxer)) {
++        struct block_info block;
++        if (read_next_block(demuxer, &block) < 1)
++            break;
++        if (block.timecode <= mkv_d->skip_to_timecode)
++            handle_block(demuxer, &block);
++        free_block(&block);
++    }
++    mkv_d->reading_subtitle_cluster = false;
++    mkv_d->cluster_tc = previous_tc;
+ }
+ 
+ static struct mkv_index *seek_with_cues(struct demuxer *demuxer, int seek_id,
+@@ -3587,16 +3644,30 @@
+                 // but contains subtitle packets overlapping with the cluster
+                 // at seek_pos.
+                 uint64_t target = seek_pos;
++                uint64_t older[NUM_SUB_PREROLL_PACKETS];
++                int num_older = 0;
+                 for (size_t i = 0; i < mkv_d->num_indexes; i++) {
+                     struct mkv_index *cur = &mkv_d->indexes[i];
+-                    if (cur->timecode <= index->timecode &&
+-                        cur->timecode + cur->duration > index->timecode &&
+-                        cur->filepos >= prev_target &&
+-                        cur->filepos < target)
+-                    {
+-                        target = cur->filepos;
++                    if (cur->timecode < 0 || cur->timecode > index->timecode ||
++                        cur->duration <= index->timecode - cur->timecode)
++                        continue;
++                    if (cur->filepos >= prev_target) {
++                        target = MPMIN(target, cur->filepos);
++                    } else if (num_older < NUM_SUB_PREROLL_PACKETS &&
++                               selected_subtitle_track(mkv_d, cur->tnum)) {
++                        // Keep distinct earlier clusters in file order.
++                        int j = 0;
++                        while (j < num_older && older[j] < cur->filepos)
++                            j++;
++                        if (j == num_older || older[j] != cur->filepos) {
++                            memmove(older + j + 1, older + j, (num_older - j) * sizeof(*older));
++                            older[j] = cur->filepos;
++                            num_older++;
++                        }
+                     }
+                 }
++                for (int i = 0; i < num_older && mkv_d->subtitle_preroll; i++)
++                    read_subtitle_cluster(demuxer, older[i]);
+                 prev_target = target;
+             }
+             seek_pos = prev_target;

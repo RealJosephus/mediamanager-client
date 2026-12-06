@@ -19,6 +19,14 @@ def build(ffmpeg, output, video=None):
         captions = []
         for name, x, color in [("Left", 16, "0000FF"), ("Right", 216, "FF0000")]:
             path = Path(work) / f"{name}.ass"
+            rectangles = [(0, x, 16, color)]
+            if name == "Right":
+                rectangles.append((6, 136, 112, "FF00FF"))
+            events = "".join(
+                f"Dialogue: 0,0:00:{start:02}.00,0:{duration // 60:02}:{duration % 60:02}.00,Default,,0,0,0,,"
+                f"{{\\an7\\pos({left},{top})\\bord0\\shad0\\1c&H{ink}&\\p1}}m 0 0 l 48 0 48 32 0 32\n"
+                for start, left, top, ink in rectangles
+            )
             path.write_text(
                 "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n"
                 "[V4+ Styles]\n"
@@ -28,8 +36,7 @@ def build(ffmpeg, output, video=None):
                 "Style: Default,sans-serif,20,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,"
                 "0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n"
                 "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
-                f"Dialogue: 0,0:00:00.00,0:{duration // 60:02}:{duration % 60:02}.00,Default,,0,0,0,,"
-                f"{{\\an7\\pos({x},16)\\bord0\\shad0\\1c&H{color}&\\p1}}m 0 0 l 48 0 48 32 0 32\n",
+                + events,
                 encoding="utf-8",
             )
             captions.extend(["-i", str(path)])
@@ -39,7 +46,7 @@ def build(ffmpeg, output, video=None):
             "-f", "lavfi", "-i", f"sine=frequency=880:sample_rate=48000:duration={duration}", *captions,
             "-f", "ffmetadata", "-i", str(chapters),
             "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:s", "-map", "4:s", "-map_chapters", "5",
-            "-c:v", "copy" if video else "ffv1", "-threads", "1", "-c:a", "flac", "-c:s", "ass",
+            "-c:v", "copy" if video else "ffv1", "-threads", "1", "-c:a", "flac", "-c:s", "ass", "-max_interleave_delta", "0",
             "-metadata:s:a:0", "title=Main", "-metadata:s:a:0", "language=eng",
             "-metadata:s:a:1", "title=Commentary", "-metadata:s:a:1", "language=fra",
             "-metadata:s:s:0", "title=Left", "-metadata:s:s:0", "language=eng",

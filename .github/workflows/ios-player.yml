@@ -31,6 +31,7 @@ on:
       - 'tools/patches/libplacebo-moltenvk-image-copy.patch'
       - 'tools/patches/mpv-moltenvk-resize.patch'
       - 'tools/patches/mpv-ios-audio-session.patch'
+      - 'tools/patches/mpv-mkv-subtitle-seek.patch'
       - 'tools/patches/mpv-apple-sample-output.patch'
       - 'tools/patches/ffmpeg-ios-simulator-videotoolbox.patch'
       - 'tools/patches/ffmpeg-ios-rubberband-libcxx.patch'

@@ -40,6 +40,7 @@ on:
       - 'tools/patches/*android*.patch'
       - 'tools/patches/mpv-spherical-projection.patch'
       - 'tools/patches/mpv-multiview.patch'
+      - 'tools/patches/mpv-mkv-subtitle-seek.patch'
       - 'tests/tv/**'
       - 'tests/native/android_install.py'
       - 'tests/native/track-fixture.py'

@@ -23,7 +23,7 @@ runs:
       id: cache
       with:
         path: .test-input/android/install/${{ inputs.abi }}
-        key: android-player-${{ inputs.abi }}-${{ inputs.ndk }}-${{ hashFiles('apps/tauri/native-sources.json', 'apps/tauri/codec-dependencies.json', 'apps/tauri/android/native/*', 'apps/tauri/playback/multiview/*', 'tools/fetch-codec-sources.sh', 'tools/android-toolchain.sh', 'tools/build-android-ffmpeg.sh', 'tools/build-android-player.sh', 'tools/patches/*android*.patch', 'tools/patches/mpv-spherical-projection.patch', 'tools/patches/mpv-multiview.patch') }}
+        key: android-player-${{ inputs.abi }}-${{ inputs.ndk }}-${{ hashFiles('apps/tauri/native-sources.json', 'apps/tauri/codec-dependencies.json', 'apps/tauri/android/native/*', 'apps/tauri/playback/multiview/*', 'tools/fetch-codec-sources.sh', 'tools/android-toolchain.sh', 'tools/build-android-ffmpeg.sh', 'tools/build-android-player.sh', 'tools/patches/*android*.patch', 'tools/patches/mpv-spherical-projection.patch', 'tools/patches/mpv-multiview.patch', 'tools/patches/mpv-mkv-subtitle-seek.patch') }}
     - id: source
       if: steps.cache.outputs.cache-hit != 'true'
       shell: bash

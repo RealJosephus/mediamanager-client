@@ -26,6 +26,7 @@ on:
       - 'tools/patches/mpv-wayland-embed.patch'
       - 'tools/patches/mpv-spherical-projection.patch'
       - 'tools/patches/mpv-multiview.patch'
+      - 'tools/patches/mpv-mkv-subtitle-seek.patch'
       - 'tests/native/stereo-pair.c'
   workflow_dispatch:
 
@@ -86,7 +87,7 @@ jobs:
         id: native-cache
         with:
           path: .test-input/native/install
-          key: linux-native-${{ runner.arch }}-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-linux.sh', 'tools/patches/mpv-wayland-embed.patch', 'tools/patches/mpv-spherical-projection.patch', 'tools/patches/mpv-multiview.patch', 'apps/tauri/playback/multiview/*', 'apps/tauri/playback/wayland/*') }}
+          key: linux-native-${{ runner.arch }}-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-linux.sh', 'tools/patches/mpv-wayland-embed.patch', 'tools/patches/mpv-spherical-projection.patch', 'tools/patches/mpv-multiview.patch', 'tools/patches/mpv-mkv-subtitle-seek.patch', 'apps/tauri/playback/multiview/*', 'apps/tauri/playback/wayland/*') }}
       - name: Build GPL libmpv, FFmpeg and libplacebo from pinned source
         if: steps.native-cache.outputs.cache-hit != 'true'
         run: bash tools/build-native-linux.sh .test-input/native
@@ -111,6 +112,7 @@ jobs:
           export LD_LIBRARY_PATH="$prefix/lib" LIBRARY_PATH="$prefix/lib"
           export NATIVE_MEDIA_FIXTURE="$PWD/.test-input/native/green video.mkv"
           export NATIVE_TRACK_FIXTURE="$PWD/.test-input/native/tracks.mkv"
+          export NATIVE_UNINDEXED_TRACK_FIXTURE="$PWD/.test-input/native/tracks-without-cues.mkv"
           export NATIVE_STEREO_FIXTURES="$PWD/.test-input/native/stereo"
           export NATIVE_HDR_FIXTURES="$PWD/.test-input/hdr"
           (cd "$NATIVE_HDR_FIXTURES" && sha256sum -c SHA256SUMS)
@@ -122,6 +124,8 @@ jobs:
           "$RUNNER_TEMP/stereo-pair"
           python3 tests/native/stereo-fixtures.py "$prefix/bin" "$NATIVE_STEREO_FIXTURES"
           python3 tests/native/track-fixture.py "$prefix/bin/ffmpeg" "$NATIVE_TRACK_FIXTURE"
+          "$prefix/bin/ffmpeg" -loglevel error -i "$NATIVE_TRACK_FIXTURE" -map 0 -c copy \
+            -max_interleave_delta 0 -live 1 "$NATIVE_UNINDEXED_TRACK_FIXTURE"
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=tracks rate=48000 channels=1
           export PULSE_SINK=tracks

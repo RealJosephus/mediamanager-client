@@ -20,6 +20,7 @@ on:
       - 'tools/build-native-macos.sh'
       - 'tools/patch-mpv-moltenvk.sh'
       - 'tools/patches/mpv-moltenvk-resize.patch'
+      - 'tools/patches/mpv-mkv-subtitle-seek.patch'
       - 'tools/patches/libplacebo-moltenvk-image-copy.patch'
   workflow_dispatch:
     inputs:
@@ -85,7 +86,7 @@ jobs:
         id: native-cache
         with:
           path: .test-input/native/install
-          key: macos-native-${{ runner.arch }}-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-macos.sh', 'tools/patch-mpv-moltenvk.sh', 'tools/patches/mpv-moltenvk-resize.patch', 'tools/patches/libplacebo-moltenvk-image-copy.patch') }}
+          key: macos-native-${{ runner.arch }}-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-macos.sh', 'tools/patch-mpv-moltenvk.sh', 'tools/patches/mpv-moltenvk-resize.patch', 'tools/patches/mpv-mkv-subtitle-seek.patch', 'tools/patches/libplacebo-moltenvk-image-copy.patch') }}
       - name: Build patched GPL libmpv, FFmpeg and libplacebo with libdovi
         if: steps.native-cache.outputs.cache-hit != 'true'
         run: |

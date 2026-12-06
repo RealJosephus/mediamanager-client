@@ -2,6 +2,7 @@
 set -euo pipefail
 
 work=$(cd "$1" && pwd)
+patches=$(cd "$(dirname "$0")/patches" && pwd)
 prefix="$work/install"
 mkdir -p "$prefix" "$work/build-ffmpeg"
 export PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
@@ -14,6 +15,7 @@ export PATH="$prefix/bin:$PATH"
   make -j4
   make install
 )
+git -C "$work/mpv" apply "$patches/mpv-mkv-subtitle-seek.patch"
 meson setup "$work/build-mpv" "$work/mpv" --prefix "$(cygpath -m "$prefix")" --buildtype release --libdir lib \
   --wrap-mode nodownload -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dd3d11=enabled -Drubberband=enabled
 meson compile -C "$work/build-mpv" -j 4

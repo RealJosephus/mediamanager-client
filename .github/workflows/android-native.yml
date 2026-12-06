@@ -51,6 +51,7 @@ on:
       - 'tools/patches/libass-android*.patch'
       - 'tools/patches/mpv-spherical-projection.patch'
       - 'tools/patches/mpv-multiview.patch'
+      - 'tools/patches/mpv-mkv-subtitle-seek.patch'
       - 'tests/native/android-*'
       - 'tests/native/android_install.py'
       - 'tests/native/mpv-playback.c'
@@ -193,6 +194,7 @@ jobs:
             .test-output/surface-apk/memory.txt
             .test-output/surface-apk/device.log
             .test-output/surface-apk/spatial-mpv-gpu-*.log
+            .test-output/surface-apk/assets/spatial-captions.mkv
             .test-output/android-vulkan.json
             .test-output/android-codec-crash.log
             .test-output/tauri-android/

@@ -34,6 +34,7 @@ public final class SpatialSubtitleActivity extends Activity implements SurfaceHo
     private long player;
     private int stage;
     private boolean pausedVideo, pausedCaption;
+    private BitSet[] openingGlyphs;
     private int lastYellow, lastCyan, lastTransparent;
 
     @Override public void onCreate(Bundle state) {
@@ -101,6 +102,7 @@ public final class SpatialSubtitleActivity extends Activity implements SurfaceHo
             // all three different glyphs have actually appeared in the same captured image.
             if (distinct != glyphs.length) return;
             for (BitSet glyph : glyphs) if (glyph.cardinality() < 20) return;
+            openingGlyphs = glyphs;
             Log.i("MMSpatialSubs", "Yellow subtitle samples: " + yellow + ", transparent: " + transparent);
             stage++;
             PlaybackSurface.pause(player, true);
@@ -112,7 +114,7 @@ public final class SpatialSubtitleActivity extends Activity implements SurfaceHo
                         + ", video=" + pausedVideo + ", yellow=" + lastYellow
                         + ", cyan=" + lastCyan + ", transparent=" + lastTransparent);
             }, 10000);
-        } else if (stage == 1 && !pausedCaption && cyan > 500 && yellow == 0) {
+        } else if (stage == 1 && !pausedCaption && cyan > 500 && yellow == 0 && Arrays.equals(openingGlyphs, glyphs)) {
             Log.i("MMSpatialSubs", "Paused cyan subtitle samples: " + cyan + ", transparent: " + transparent);
             pausedCaption = true;
             releaseWhenVerified();
