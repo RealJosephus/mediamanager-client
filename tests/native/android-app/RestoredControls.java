@@ -26,6 +26,7 @@ public final class RestoredControls extends AccessibilityService {
             if (request == null || document == null) return;
             mayReopen = intent.getBooleanExtra("mayReopen", false);
             handler.removeCallbacksAndMessages(null);
+            if (Build.VERSION.SDK_INT >= 33) clearCache();
             handler.post(new Check(request, document, intent.getBooleanExtra("activate", false)));
             setResultCode(Activity.RESULT_OK);
         }
@@ -110,15 +111,16 @@ public final class RestoredControls extends AccessibilityService {
         @Override public void run() {
             Map<String, AccessibilityNodeInfo> labels = new LinkedHashMap<>();
             AccessibilityNodeInfo window = getRootInActiveWindow();
-            AccessibilityNodeInfo focused = findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY);
+            AccessibilityNodeInfo focused = window == null ? null : window.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY);
             if (window != null && "dev.mediamanager.client".equals(String.valueOf(window.getPackageName()))) {
                 collectLabels(window, labels);
                 AccessibilityNodeInfo stop = labels.get("Stop playback"), play = labels.get("Play");
                 if (!clicked && stop != null && play != null && play.isEnabled() && labels.containsKey(document)
                         && stop.refresh() && stop.isEnabled() && stop.isClickable()) {
-                    if (stop.equals(focused)) {
+                    if (stop.equals(focused) && focused.getWindowId() == window.getWindowId()) {
                         focusObserved = true;
                         if (!activate) { Log.i("MMControls", request + " OK"); return; }
+                        Log.i("MMControls", "Activating " + focused.getText() + " in window " + focused.getWindowId());
                         clicked = focused.performAction(AccessibilityNodeInfo.ACTION_CLICK);
                     } else if (!focusRequested) {
                         focusRequested = stop.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS);

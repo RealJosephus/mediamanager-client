@@ -166,7 +166,18 @@ def verify_renderer_recovery():
         else:
             raise AssertionError("The player did not acquire a new WebView renderer")
         color((255, 0, 255))
-        result = check_controls(activate=True)
+        # Observe which DOM element receives the system action without sending input to the WebView.
+        port = adb("forward", "tcp:0", "localabstract:webview_devtools_remote_" + player.decode()).decode().strip()
+        def trace(mode):
+            receipt = subprocess.run(["node", str(Path(__file__).with_name("android-ax-events.mjs")), port, mode],
+                                     capture_output=True, timeout=15)
+            (output / f"reader-dom-{mode}.txt").write_bytes(receipt.stdout + receipt.stderr)
+        try:
+            trace("arm")
+            result = check_controls(activate=True)
+            trace("read")
+        finally:
+            adb("forward", "--remove", "tcp:" + port)
         if result != "OK":
             (output / "restored-accessibility.txt").write_text(result, encoding="utf-8")
             (output / "accessibility-services.txt").write_bytes(adb("shell", "dumpsys", "accessibility"))
