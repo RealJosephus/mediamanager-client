@@ -73,6 +73,8 @@
   "addVideo": "Add video",
   "downloading": "Downloading…",
   "backToPhotos": "Back to photos",
+  "previousPhoto": "Previous photo",
+  "nextPhoto": "Next photo",
   "backToVideos": "Back to videos",
   "cacheEviction": "Your TV can clear cached files to free space.",
   "downloadFailed": "The download failed.",

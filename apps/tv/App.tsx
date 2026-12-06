@@ -117,14 +117,30 @@ export function App() {
   };
 
   if (screen.kind === "detail" && kind === "video") return <VideoPlayer item={screen.item} close={back} insets={insets} />;
-  if (screen.kind === "detail") return <View className="flex-1 bg-black">
-    <Image source={{ uri: screen.item.uri }} accessibilityLabel={screen.item.name} resizeMode="contain"
-      style={styles.lightbox} onError={() => setError(t('player:photoUnavailable'))} />
-    <View pointerEvents="box-none" className="flex-1 items-start justify-between" style={insets}>
-      <Action label={t('player:backToPhotos')} press={back} preferred />
-      <Text className="text-ink text-xl bg-canvas px-3 py-1">{error || screen.item.name}</Text>
-    </View>
-  </View>;
+  if (screen.kind === "detail") {
+    const photo = screen.item;
+    const browse = items.length > 1 && items.some(item => item.uri === photo.uri);
+    function step(direction: -1 | 1) {
+      const current = items.findIndex(item => item.uri === returning.current.photo);
+      if (current >= 0) open(items[(current + direction + items.length) % items.length]!);
+    }
+    return <View className="flex-1 bg-black">
+      <Image key={photo.uri} source={{ uri: photo.uri }} accessibilityLabel={photo.name} resizeMode="contain"
+        style={styles.lightbox} onError={() => {
+          if (returning.current.photo === photo.uri) setError(t('player:photoUnavailable'));
+        }} />
+      <View pointerEvents="box-none" className="flex-1 items-start justify-between" style={insets}>
+        <View className="flex-row gap-3">
+          <Action label={t('player:backToPhotos')} press={back} preferred />
+          {browse && <>
+            <Action label={t('player:previousPhoto')} press={() => step(-1)} />
+            <Action label={t('player:nextPhoto')} press={() => step(1)} />
+          </>}
+        </View>
+        <Text className="text-ink text-xl bg-canvas px-3 py-1">{error || photo.name}</Text>
+      </View>
+    </View>;
+  }
   if (screen.kind === "add") return <View className="flex-1 bg-canvas justify-center gap-5" style={insets}>
     <Text accessibilityRole="header" className="text-ink text-4xl font-semibold">{t(kind === 'photo' ? 'player:addPhoto' : 'player:addVideo')}</Text>
     <Text className="text-secondary text-lg">{kind === "photo" ? t('player:photoAddressHint') : t('player:videoAddressHint')}</Text>
