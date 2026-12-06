@@ -62,6 +62,7 @@ test('streams a scanned MediaManager movie and reads back the account resume pos
     const movie = await catalog.details(entries[0].id);
     assert.equal(movie.position, 0);
     assert.equal(movie.duration, 60);
+    assert.deepEqual((await catalog.browse('', 0, true)).entries, []);
     const stream = await catalog.prepare(movie.id, 0, playbackTypes);
     const response = await fetch(stream.url, { headers: { Range: 'bytes=8-47' } });
     assert.equal(response.status, 206);
@@ -71,6 +72,8 @@ test('streams a scanned MediaManager movie and reads back the account resume pos
     await catalog.update(stream.id, 'stop', 21.75, true);
     const saved = await catalog.details(movie.id);
     assert.equal(saved.position, 21.75);
+    const continuing = await catalog.browse('', 0, true);
+    assert.deepEqual(continuing.entries.map(item => [item.id, item.position]), [[movie.id, saved.position]]);
     const resumed = await catalog.prepare(movie.id, saved.position, playbackTypes);
     assert.notEqual(resumed.id, stream.id);
     await catalog.update(resumed.id, 'start', saved.position, false);

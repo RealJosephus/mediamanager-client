@@ -14,17 +14,19 @@ export function ServerLibrary() {
   const [address, setAddress] = useState(''), [username, setUsername] = useState(''), [password, setPassword] = useState('');
   const [account, setAccount] = useState<string | null>(null);
   const [draft, setDraft] = useState(''), [search, setSearch] = useState('');
+  const [resumeOnly, setResumeOnly] = useState(false);
   const [page, setPage] = useState<LibraryPage>(), [movie, setMovie] = useState<LibraryMovie>();
   const [busy, setBusy] = useState(false), [error, setError] = useState<LibraryMessage>();
   const title = useRef<HTMLHeadingElement>(null), selected = useRef<HTMLButtonElement | null>(null);
+  const listHeading = useRef<HTMLHeadingElement>(null);
   useEffect(() => () => { source.current?.close(); source.current = null; }, []);
   useEffect(() => {
     if (movie) title.current?.focus();
-    else selected.current?.focus();
+    else if (selected.current) (selected.current.isConnected ? selected.current : listHeading.current)?.focus();
   }, [movie]);
 
   function reset() {
-    setAccount(null); setPage(undefined); setMovie(undefined); setPassword(''); setDraft(''); setSearch('');
+    setAccount(null); setPage(undefined); setMovie(undefined); setPassword(''); setDraft(''); setSearch(''); setResumeOnly(false);
     selected.current = null;
   }
   async function run<T>(work: (active: Source) => Promise<T>, apply: (result: T) => void) {
@@ -51,10 +53,15 @@ export function ServerLibrary() {
     void run(active => active.call('connect', { address: address.trim(), username, password, deviceId: tabDeviceId() }),
       name => { setPassword(''); setAccount(name); });
   }
-  function browse(query: string, offset = 0) {
-    void run(active => active.call('browse', query, offset), result => {
-      setSearch(query);
-      setPage(current => offset && current ? { ...result, entries: current.entries.concat(result.entries) } : result);
+  function browse(query: string, offset = 0, resumeList = resumeOnly) {
+    void run(active => active.call('browse', query, offset, resumeList), result => {
+      if (!resumeList) setSearch(query);
+      setResumeOnly(resumeList);
+      setPage(current => {
+        if (!offset || !current) return result;
+        const ids = new Set(current.entries.map(entry => entry.id));
+        return { ...result, entries: current.entries.concat(result.entries.filter(entry => !ids.has(entry.id))) };
+      });
     });
   }
   useEffect(() => { if (account !== null) browse(''); }, [account]);
@@ -77,22 +84,30 @@ export function ServerLibrary() {
           await active.call('signOut');
         }, reset)}>{t('library:signOut')}</button></div>
       <div hidden={!!movie}>
-        <h1>{t('library:movies')}</h1>
-        <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); browse(draft.trim()); }}>
+        <div className="library-heading"><h1 ref={listHeading} tabIndex={-1}>{t(resumeOnly ? 'library:continueWatching' : 'library:movies')}</h1>
+          <button className="secondary" disabled={busy} onClick={() => browse(search, 0, !resumeOnly)}>
+            {t(resumeOnly ? 'library:allMovies' : 'library:continueWatching')}</button></div>
+        {!resumeOnly && <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); browse(draft.trim()); }}>
           <label>{t('library:searchMovies')}<input type="search" value={draft} onChange={event => setDraft(event.target.value)} /></label>
           <button className="secondary" disabled={busy}>{t('library:search')}</button>
-        </form>
+        </form>}
         {page && (page.entries.length ? <ul className="library-movies">{page.entries.map(entry => <li key={entry.id}>
           <button disabled={busy} onClick={event => {
             selected.current = event.currentTarget;
             void run(active => active.call('details', entry.id), setMovie);
-          }}><span dir="auto">{entry.title}</span><span>{entry.year}</span></button>
-        </li>)}</ul> : <p>{t('library:empty')}</p>)}
+          }}><span dir="auto">{entry.title}</span><span>{resumeOnly ? formatPlaybackTime(entry.position) : entry.year}</span></button>
+        </li>)}</ul> : <p>{t(resumeOnly ? 'library:noResume' : 'library:empty')}</p>)}
         {page?.next != null && <button className="secondary" disabled={busy}
           onClick={() => browse(search, page.next!)}>{t('library:loadMore')}</button>}
       </div>
       {movie && <article className="library-detail">
-        <button className="secondary" disabled={busy} onClick={() => { setError(undefined); setMovie(undefined); }}>{t('library:back')}</button>
+        <button className="secondary" disabled={busy} onClick={() => {
+          if (!resumeOnly) { setError(undefined); setMovie(undefined); return; }
+          void run(async active => {
+            await release.current?.();
+            return active.call('browse', '', 0, true);
+          }, result => { setPage(result); setMovie(undefined); });
+        }}>{t('library:back')}</button>
         <h1 ref={title} tabIndex={-1} dir="auto">{movie.title}</h1>
         {source.current && <LibraryMoviePlayer key={movie.id} movie={movie} source={source.current} release={release} disabled={busy}
           onStopped={() => void run(active => active.call('details', movie.id), setMovie)} />}

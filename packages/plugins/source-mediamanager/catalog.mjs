@@ -93,14 +93,19 @@ export async function connectCatalog({ address, username, password, deviceId, ve
   }
   return {
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
-    /** @param {string} search @param {number} offset */
-    async browse(search, offset) {
+    /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
+    async browse(search, offset, resumeOnly = false) {
       const query = new URLSearchParams({
-        IncludeItemTypes: 'Movie', Recursive: 'true', EnableUserData: 'true', EnableImages: 'false',
-        SortBy: 'PremiereDate,SortName', SortOrder: 'Descending,Ascending', StartIndex: String(offset), Limit: String(pageSize),
+        IncludeItemTypes: 'Movie', EnableUserData: 'true', EnableImages: 'false', EnableTotalRecordCount: 'true',
+        StartIndex: String(offset), Limit: String(pageSize),
       });
-      if (search.trim()) query.set('SearchTerm', search.trim());
-      const result = await (await request(items + '?' + query)).json();
+      if (!resumeOnly) {
+        query.set('Recursive', 'true');
+        query.set('SortBy', 'PremiereDate,SortName');
+        query.set('SortOrder', 'Descending,Ascending');
+        if (search.trim()) query.set('SearchTerm', search.trim());
+      }
+      const result = await (await request(items + (resumeOnly ? '/Resume?' : '?') + query)).json();
       if (!Array.isArray(result.Items) || !Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0) {
         throw new Error('response');
       }

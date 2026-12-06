@@ -68,6 +68,8 @@ async function playFromLibrary(t, engine, format) {
       const start = Number(url.searchParams.get('StartIndex')), limit = Number(url.searchParams.get('Limit'));
       const titles = url.searchParams.has('SearchTerm') ? [] : movies;
       json(200, { Items: titles.slice(start, start + limit), TotalRecordCount: titles.length, StartIndex: start });
+    } else if (url.pathname === '/media/Users/' + user + '/Items/Resume') {
+      json(200, { Items: [{ ...movies[40], UserData: { PlaybackPositionTicks: saved } }], TotalRecordCount: 1 });
     } else if (url.pathname === '/media/Users/' + user + '/Items/' + itemId) {
       json(200, { ...movies[40], Overview: 'The final film in the library.', RunTimeTicks: 300000000,
         UserData: { PlaybackPositionTicks: saved } });
@@ -145,6 +147,19 @@ async function playFromLibrary(t, engine, format) {
   const searches = byPath('/Items');
   assert.equal(searches.at(-1).url.searchParams.get('SearchTerm'), 'no match & more');
   assert.equal(searches.at(-1).url.searchParams.get('StartIndex'), '0');
+  await page.getByRole('button', { name: 'Continue watching' }).click();
+  await page.getByRole('heading', { name: 'Continue watching' }).waitFor();
+  const continuing = page.getByRole('button', { name: /^Film 41 0:/ });
+  await continuing.click();
+  await resume.waitFor();
+  await page.getByRole('button', { name: 'Back to movies' }).click();
+  await continuing.waitFor();
+  assert.equal(byPath('/Items/Resume').length, 2);
+  assert.ok(byPath('/Items/Resume').every(({ url }) =>
+    url.searchParams.get('IncludeItemTypes') === 'Movie' && !url.searchParams.has('SearchTerm')));
+  await page.getByRole('button', { name: 'All movies' }).click();
+  await page.getByText('No movies found.').waitFor();
+  assert.equal(await page.getByRole('searchbox').inputValue(), 'no match & more');
   const info = byPath('/PlaybackInfo'), starts = byPath('/Sessions/Playing'), stops = byPath('/Stopped');
   assert.equal(info.length, 2);
   assert.ok(info[0].body.DeviceProfile.DirectPlayProfiles.some(profile =>
