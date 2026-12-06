@@ -80,10 +80,15 @@ aside button { display: flex; align-items: center; gap: 12px; min-height: 46px; 
 aside button[aria-current] { background: #1d1d1f; }
 .error { color: #fca5a5; margin-top: 10px; }
 :root:has(.native-stage) { background: transparent; }
-.native-stage { position: fixed; inset: 0; color: #e5e5ea; --safe-top: max(env(safe-area-inset-top, 0px), var(--host-top, 0px)); --safe-start: var(--safe-left); }
-.native-header { position: absolute; top: calc(var(--safe-top) + 12px); left: calc(var(--safe-left) + 12px); right: calc(var(--safe-right) + 12px); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.native-stage {
+  position: fixed; inset: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; color: #e5e5ea;
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--host-top, 0px));
+  padding: calc(var(--safe-top) + 12px) calc(var(--safe-right) + 12px) calc(var(--safe-bottom) + 68px) calc(var(--safe-left) + 12px);
+}
+.native-header { align-self: stretch; display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; }
 .native-header h1, .native-error { padding: .5rem .85rem; background: #0a0a0ad9; font-size: 15px; }
-.native-header button { margin-inline-start: auto; }
+.native-header h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.native-header button { margin-inline-start: auto; flex: none; }
 .headset-options { padding-block: 0.5rem; }
 .headset-options summary { cursor: pointer; }
 .native-tracks { padding-block: .5rem; }
@@ -91,7 +96,6 @@ aside button[aria-current] { background: #1d1d1f; }
 .native-tracks fieldset { border: 0; min-width: 0; padding: 0; margin: 0; }
 .native-tracks .choice-trigger { min-width: 0; }
 .native-tracks .choice-trigger span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.headset-options[open] { max-height: 65vh; overflow-y: auto; }
 .headset-options input[type="range"] { width: clamp(5rem, 14vw, 11rem); }
 .headset-options output { min-width: 3rem; font-variant-numeric: tabular-nums; }
 .headset-options label { display: flex; align-items: center; gap: .6rem; margin-block: .65rem; }
@@ -106,9 +110,14 @@ aside button[aria-current] { background: #1d1d1f; }
 .switch-track::before { content: ''; position: absolute; inset-block-start: 2px; inset-inline-start: 2px; width: 20px; height: 20px; background: white; border-radius: 50%; }
 .setting-switch[aria-checked=true] .switch-track { background: white; }
 .setting-switch[aria-checked=true] .switch-track::before { inset-inline-start: 20px; background: #151515; }
-.native-stage:dir(rtl) { --safe-start: var(--safe-right); }
-.native-statistics { position: absolute; top: calc(var(--safe-top) + 4.2rem); inset-inline-start: calc(var(--safe-start) + 12px); max-width: calc(100% - var(--safe-left) - var(--safe-right) - 24px); background: #0a0a0ae8; padding-inline: 12px; }
+.native-statistics { min-height: 0; max-width: 100%; overflow: auto; background: #0a0a0ae8; padding-inline: 12px; }
+.native-statistics .choice-menu:has(.choice-list) { flex-wrap: wrap; }
+.native-statistics .choice-list { position: static; flex-basis: 100%; min-width: 0; max-width: 100%; }
 .native-stage.inactive .native-statistics:not(:focus-within):not(:has(details[open])) { opacity: 0; pointer-events: none; }
 .native-stage.inactive:not(:focus-within) .native-header, .native-stage.inactive:not(:focus-within) .controls { opacity: 0; pointer-events: none; }
-.native-error { position: absolute; top: calc(var(--safe-top) + 4.5rem); left: calc(var(--safe-left) + 12px); right: calc(var(--safe-right) + 12px); color: #fca5a5; }
+.native-error { max-width: 100%; max-height: 35%; overflow: auto; overflow-wrap: anywhere; color: #fca5a5; }
 @media (max-width: 760px) { .content { grid-template-columns: 1fr; } .controls { gap: 0; --edge-gap: 4px; } }
+@media (max-width: 400px) {
+  .native-tracks .choice-menu { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .native-tracks .choice-trigger { justify-content: space-between; }
+}

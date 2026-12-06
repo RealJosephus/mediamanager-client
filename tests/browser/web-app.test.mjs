@@ -136,6 +136,62 @@ test('switches native tracks by kind and discards late results after reopening t
   assert.equal(await page.getByRole('alert').count(), 0);
 });
 
+test('keeps native controls reachable with a long title and a track list on a narrow phone', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 274, height: 488 }, deviceScaleFactor: 2.625, hasTouch: true });
+  const title = 'MediaManager Colors with multiple commentary recordings.mkv';
+  await page.addInitScript(title => {
+    let subtitle = 0;
+    window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
+      if (command === 'playback_status') return { title, trackRevision: 1, time: 4, duration: 60, paused: true,
+        safeAreaPixels: { top: 128, right: 0, bottom: 63, left: 0 } };
+      if (command === 'choose_file') throw Error('The selected document is unavailable.');
+      if (command === 'select_playback_track' && args.kind === 'subtitle') { subtitle = args.id; return; }
+      if (command === 'playback_tracks') return { revision: 1, tracks: [
+        ...Array.from({ length: 20 }, (_, i) => ({
+          kind: 'audio', id: i + 1, title: 'Commentary recording ' + (i + 1), language: null, selected: i === 0,
+        })),
+        ...['Left', 'Right'].map((title, i) => ({ kind: 'subtitle', id: i + 1, title, language: null, selected: subtitle === i + 1 })),
+      ] };
+      throw Error('Unexpected native command ' + command);
+    } };
+  }, title);
+  await page.goto(`http://127.0.0.1:${server.address().port}/?native`);
+  const heading = page.getByRole('heading', { name: title, exact: true });
+  await heading.waitFor();
+  await page.getByRole('button', { name: 'Open file' }).tap();
+  await page.getByRole('alert').waitFor();
+  const panel = page.getByText('Audio and subtitles', { exact: true });
+  await panel.tap();
+  for (const dir of ['ltr', 'rtl']) {
+    await page.evaluate(dir => { document.documentElement.dir = dir; }, dir);
+    const [header, alert, settings, transport] = await Promise.all(['.native-header', '.native-error', '.native-statistics', '.controls']
+      .map(selector => page.locator(selector).boundingBox()));
+    assert.ok(header.y + header.height <= alert.y && alert.y + alert.height <= settings.y);
+    assert.ok(settings.y + settings.height <= transport.y);
+    const track = page.getByRole('button', { name: 'Audio track Commentary recording 1', exact: true });
+    await track.press('ArrowDown');
+    await page.keyboard.press('End');
+    const last = page.getByRole('option', { name: 'Commentary recording 20', exact: true });
+    assert.equal(await last.evaluate(element => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return document.activeElement === element && element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await track.evaluate(element => document.activeElement === element), true);
+  }
+  await page.getByRole('button', { name: 'Subtitle track Off' }).tap();
+  const right = page.getByRole('option', { name: 'Right', exact: true });
+  const { x, y, width, height } = await right.boundingBox();
+  // Use the physical hit point without Playwright scrolling the option first.
+  await page.touchscreen.tap(x + width / 2, y + height / 2);
+  await page.getByRole('button', { name: 'Subtitle track Right' }).waitFor();
+});
+
 test('offers system Picture in Picture only when the current native movie supports it', async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

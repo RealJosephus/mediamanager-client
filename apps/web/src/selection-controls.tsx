@@ -26,7 +26,10 @@ export function ChoiceMenu<T extends string | number>({ label, hideLabel, choice
     trigger.current?.focus();
   }
   useLayoutEffect(() => {
-    if (open) list.current?.querySelectorAll<HTMLButtonElement>('[role="option"]')[start.current]?.focus();
+    const options = list.current;
+    if (!open || !options) return;
+    options.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    options.querySelectorAll<HTMLButtonElement>('[role="option"]')[start.current]?.focus();
   }, [open]);
   useEffect(() => {
     if (!open || !root.current) return;

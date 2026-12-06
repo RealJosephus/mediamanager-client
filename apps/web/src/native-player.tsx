@@ -63,9 +63,10 @@ export function NativePlayerApp() {
   } as CSSProperties;
   return <main className={'native-stage' + (inactive ? ' inactive' : '')} style={safeArea} ref={stage} aria-label={t('player:mediaPlayer')}>
     <header className="native-header">
-      {state.title && <h1>{state.title}</h1>}
+      {state.title && <h1 title={state.title}>{state.title}</h1>}
       <button className="secondary" onClick={() => void command('choose_file')}><Icon name="folder" />{t('player:openFile')}</button>
     </header>
+    {(error || state.notice) && <p className="native-error" role="alert">{error || state.notice}</p>}
     {state.title && <div className="native-statistics"><StatisticsPanel read={readStatistics} />
       {state.trackRevision ? <NativeTrackMenus key={state.trackRevision} revision={state.trackRevision} /> : null}
       {state.pictureInPictureAvailable && <button className="secondary" onClick={() => void command('picture_in_picture')}>
@@ -78,6 +79,5 @@ export function NativePlayerApp() {
     </div>}
     {state.title && <Transport state={state} immersive={immersive} onToggle={() => void toggle()}
       onSeek={seconds => void command('seek', { seconds })} onFull={() => void full(!immersive)} onStop={() => void command('stop')} />}
-    {(error || state.notice) && <p className="native-error" role="alert">{error || state.notice}</p>}
   </main>;
 }
