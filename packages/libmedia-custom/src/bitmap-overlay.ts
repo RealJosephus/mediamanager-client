@@ -2,6 +2,7 @@ import type { BitmapReply, BitmapRequest } from './bitmap-subtitle-worker.ts';
 
 interface Options {
   file: File;
+  vobSubData?: File;
   container: HTMLElement;
   video?: HTMLVideoElement;
   frame(): { time: number; width: number; height: number };
@@ -20,7 +21,7 @@ function cueAt(starts: Float64Array, milliseconds: number) {
 }
 
 /** Own one parser worker for the selected file. Transfer cropped pixels only when the cue changes. */
-export async function createBitmapOverlay({ file, container, video, frame, signal, onError }: Options) {
+export async function createBitmapOverlay({ file, vobSubData, container, video, frame, signal, onError }: Options) {
   signal.throwIfAborted();
   const layer = container.ownerDocument.createElement('div'), canvas = container.ownerDocument.createElement('canvas');
   layer.className = 'bitmap-subtitles';
@@ -83,7 +84,7 @@ export async function createBitmapOverlay({ file, container, video, frame, signa
         if (data.type === 'ready') resolve(data.starts);
         if (data.type === 'error') reject(Error(data.message));
       };
-      worker.postMessage({ file } satisfies BitmapRequest);
+      worker.postMessage({ file, vobSubData } satisfies BitmapRequest);
     });
     cancelLoad = undefined;
     signal.throwIfAborted();

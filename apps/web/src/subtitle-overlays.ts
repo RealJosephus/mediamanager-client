@@ -1,6 +1,24 @@
-import { message as t } from '@mediamanager/i18n';
-import type { LocalCaption } from '@mediamanager/libmedia-custom/local-library';
+import { mediaTrackLabel, message as t } from '@mediamanager/i18n';
+import { maxVobSubBytes, readVobSubTracks, type LocalCaption } from '@mediamanager/libmedia-custom/local-library';
 import type { FilePlayback } from './file-player';
+
+export async function prepareSubtitleFiles(captions: readonly LocalCaption[], signal: AbortSignal) {
+  const plain: LocalCaption[] = [], overlays: LocalCaption[] = [];
+  for (const caption of captions) {
+    if (!/\.(?:ass|ssa|sup|mks|idx)$/i.test(caption.input.name)) { plain.push(caption); continue; }
+    if (!caption.vobSubData || caption.input.size > maxVobSubBytes - caption.vobSubData.size) { overlays.push(caption); continue; }
+    const entries = await readVobSubTracks(caption.input, signal).catch(() => []);
+    signal.throwIfAborted();
+    // A headerless or unreadable index still has a selectable track and the usual playback error handling.
+    if (!entries.length) { overlays.push(caption); continue; }
+    for (const entry of entries) {
+      const language = entry.language === '--' ? caption.language : entry.language;
+      const label = entries.length === 1 ? caption.label : caption.label + ' · ' + mediaTrackLabel({ language }, entry.index + 1);
+      overlays.push({ ...caption, input: entry.input, language, label });
+    }
+  }
+  return { plain, overlays };
+}
 
 export async function readSubtitleFonts(file: Blob, streams: readonly { mediaType: string; metadata: Record<string, unknown> }[],
   signal: AbortSignal) {
@@ -51,9 +69,9 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
         const video = session.video;
         const surface = { container, frame: session.subtitleFrame ?? (() => ({ time: session.state().time, width: 0, height: 0 })) };
         try {
-          if (file && /\.(?:sup|mks)$/i.test(file.input.name)) {
+          if (file && /\.(?:sup|mks|idx)$/i.test(file.input.name)) {
             const { createBitmapOverlay } = await import('@mediamanager/libmedia-custom/bitmap-overlay');
-            overlay = await createBitmapOverlay({ ...surface, video: video ?? undefined, file: file.input, signal: request.signal,
+            overlay = await createBitmapOverlay({ ...surface, video, file: file.input, vobSubData: file.vobSubData, signal: request.signal,
               onError: () => { if (!request.signal.aborted) reportUnreadable(file); } });
           } else {
             const [{ createAssOverlay }, subtitles] = await Promise.all([

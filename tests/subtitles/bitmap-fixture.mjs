@@ -1,3 +1,26 @@
+import { execFileSync } from 'node:child_process';
+import { writeFile } from 'node:fs/promises';
+
+export const dvdPalette = '000000,ffffff,c0c0c0,808080,404040,ff0000,00ff00,0000ff,ffff00,ff00ff,00ffff,800000,008000,000080,808000,800080';
+
+export async function writeBilingualVobSub(english, french, idx, sub) {
+  execFileSync('ffmpeg', ['-v', 'fatal', '-fix_sub_duration', '-i', english, '-itsoffset', '3', '-fix_sub_duration', '-i', french,
+    '-map', '0:s', '-map', '1:s', '-c:s', 'dvdsub', '-palette', dvdPalette, '-packetsize', '2048', '-f', 'vob', sub]);
+  const { packets } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 's', '-show_packets',
+    '-show_entries', 'packet=stream_index,pos', '-of', 'json', sub]));
+  const lines = ['# VobSub index file, v7 (do not modify this line!)', 'size: 720x480', 'palette: ' + dvdPalette, 'langidx: 0'];
+  for (const [index, language] of ['en', 'fr'].entries()) {
+    lines.push('id: ' + language + ', index: ' + index);
+    for (const [i, packet] of packets.filter(packet => packet.stream_index === index).entries()) {
+      const sector = Math.floor(Number(packet.pos) / 2048) * 2048;
+      if (language === 'fr') lines.push(i ? 'delay: -00:00:01:000' : 'delay: +00:00:03:000');
+      const second = String(i * 9 + (language === 'fr' && i ? 1 : 0)).padStart(2, '0');
+      lines.push('timestamp: 00:00:' + second + ':000, filepos: ' + sector.toString(16).padStart(9, '0'));
+    }
+  }
+  await writeFile(idx, lines.join('\r\n') + '\r\n');
+}
+
 // A Blu-ray presentation graphics stream with two white rectangles separated by a clear display.
 export function presentationGraphics({ x = 300, y = 216 } = {}) {
   const u16 = value => [value >> 8, value & 255];

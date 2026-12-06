@@ -1,10 +1,29 @@
 import { companionAudioFiles, type AssociatedAudioFile } from './companion-audio.ts';
+export { readVobSubTracks, maxVobSubBytes } from './vobsub-index.ts';
 
 const video = /\.(?:mp4|m4v|mov|mkv|webm|avi|flv|m2?ts|ts|mpg|mpeg|vob|ogv)$/i;
 const audio = /\.(?:mka|flac|dts|truehd|ac3|eac3|wav|mp3|m4[ab]|aac|oga|ogg|opus|alac|aiff?)$/i;
 const sidecar = /\.(?:mka|flac|dts)$/i;
-const caption = /\.(?:vtt|srt|ass|ssa|sup|mks)$/i;
-export interface LocalCaption { input: File; language: string; label: string }
+const caption = /\.(?:vtt|srt|ass|ssa|sup|mks|idx|sub)$/i;
+export interface LocalCaption { input: File; language: string; label: string; vobSubData?: File }
+
+const stem = (file: File) => file.name.replace(/\.[^.]+$/, '').normalize('NFC').toLowerCase();
+
+function vobSubPairs(items: readonly { file: File }[], directorySelection: boolean) {
+  const groups = new Map<string, { index?: File; data?: File; ambiguous?: boolean }>();
+  for (const { file } of items) {
+    if (!/\.(?:idx|sub)$/i.test(file.name)) continue;
+    const key = stem(file), part = /\.idx$/i.test(file.name) ? 'index' : 'data';
+    let pair = groups.get(key);
+    if (!pair) groups.set(key, pair = {});
+    const other = pair[part];
+    if (other && file !== other && !(directorySelection && file.webkitRelativePath === other.webkitRelativePath)) pair.ambiguous = true;
+    pair[part] ??= file;
+  }
+  const result = new Map<File, File>();
+  for (const { index, data, ambiguous } of groups.values()) if (index && data && !ambiguous) result.set(index, data);
+  return result;
+}
 
 /** Match sidecars by the most specific video basename. Audio requires a known directory. */
 export function groupLocalMedia(files: readonly File[], directorySelection: boolean) {
@@ -21,9 +40,9 @@ export function groupLocalMedia(files: readonly File[], directorySelection: bool
     const items = directories.get(key);
     if (items) items.push(title); else directories.set(key, [title]);
   }
-  const stem = (file: File) => file.name.replace(/\.[^.]+$/, '').normalize('NFC').toLowerCase();
   for (const [directoryKey, items] of directories) {
-    const videos = items.filter(item => video.test(item.file.name) || item.file.type.startsWith('video/'));
+    const pairs = vobSubPairs(items, directorySelection);
+    const videos = items.filter(({ file }) => !caption.test(file.name) && (video.test(file.name) || file.type.startsWith('video/')));
     const byName = new Map<string, typeof titles>();
     for (const title of videos) {
       const key = stem(title.file);
@@ -32,6 +51,7 @@ export function groupLocalMedia(files: readonly File[], directorySelection: bool
     }
     const seen = new Set<string | File>();
     for (const { file } of items) {
+      if (/\.sub$/i.test(file.name) || (/\.idx$/i.test(file.name) && !pairs.has(file))) continue;
       const isCaption = caption.test(file.name);
       if (!isCaption && !(directorySelection && sidecar.test(file.name))) continue;
       const basename = stem(file);
@@ -48,7 +68,7 @@ export function groupLocalMedia(files: readonly File[], directorySelection: bool
         if (isCaption) {
           const suffix = basename.slice(key.length + 1).split('.');
           const tag = suffix.find(part => /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/.test(part) && !['sdh', 'cc'].includes(part));
-          title.captions.push({ input: file, language: tag || 'und', label: file.name });
+          title.captions.push({ input: file, language: tag || 'und', label: file.name, vobSubData: pairs.get(file) });
         } else title.companions.push({ directoryKey, pathKey: file.webkitRelativePath, input: file });
       }
     }

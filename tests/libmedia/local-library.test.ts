@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { groupLocalMedia } from '../../packages/libmedia-custom/src/local-library.ts';
+import { groupLocalMedia, readVobSubTracks } from '../../packages/libmedia-custom/src/local-library.ts';
+import { vobSubTiming } from '../../packages/libmedia-custom/src/vobsub-index.ts';
 
 function file(path: string) {
   const file = new File([], path.split('/').at(-1)!);
@@ -43,4 +44,36 @@ test('matches explicitly picked subtitles to one title and keeps standalone audi
   const ambiguous = groupLocalMedia([movie, new File([], 'Film.mkv'), new File([], 'Film.en.ssa')], false);
   assert.deepEqual(ambiguous.map(t => t.captions), [[], []]);
   assert.deepEqual(groupLocalMedia([caption], false), []);
+});
+
+test('requires a unique matching DVD index and data file in the same selection', () => {
+  const movie = file('Box/Film.mp4'), idx = file('Box/Film.en.IDX'), sub = file('Box/Film.en.sub');
+  const titles = groupLocalMedia([sub, file('Box/Film.ja.idx'), idx, movie, file('Other/Film.ja.sub')], true);
+  assert.deepEqual(titles.map(t => [t.file, t.captions]), [[movie, [{ input: idx, language: 'en', label: idx.name, vobSubData: sub }]]]);
+  assert.equal(groupLocalMedia([sub, idx, movie, idx], false)[0]!.captions.length, 1);
+  assert.deepEqual(groupLocalMedia([sub, idx, movie, new File([], sub.name)], false)[0]!.captions, []);
+  assert.deepEqual(groupLocalMedia([sub, idx, movie, new File([], idx.name)], false)[0]!.captions, []);
+  assert.deepEqual(groupLocalMedia([sub, idx], false), []);
+});
+
+test('preserves VobSub header bytes and isolates the timestamps of each language', async () => {
+  const header = '# Edition \u00e9\r\nsize: 720x480\r\npalette: 000000,ffffff\r\n';
+  const first = 'id: en, index: 0\r\ntimestamp: 00:00:01:000, filepos: 00000000\r\n';
+  const empty = 'id: --, index: 1\r\n';
+  const last = 'id: ja, index: 2\r\ntimestamp: 00:00:07:000, filepos: 00000800';
+  const index = new File([header, first, empty, last], 'Film.idx');
+  const tracks = await readVobSubTracks(index, new AbortController().signal);
+  assert.deepEqual(tracks.map(track => [track.index, track.language]), [[0, 'en'], [2, 'ja']]);
+  assert.deepEqual(await Promise.all(tracks.map(track => track.input.text())), [header + first, header + last]);
+});
+
+test('applies signed VobSub cell delays and preserves cues starting before the movie', () => {
+  const index = ['time offset: -1500', 'id: en, index: 0', 'delay: +00:00:01:000',
+    'timestamp: 00:00:00:000, filepos: 00000000', 'delay: -00:00:00:500',
+    'timestamp: 00:00:06:000, filepos: 00000800'].join('\r\n');
+  const corrected = vobSubTiming(index);
+  assert.equal(corrected.origin, -500);
+  assert.match(corrected.text, /timestamp: 00:00:00:000, filepos: 00000000/);
+  assert.match(corrected.text, /timestamp: 00:00:05:500, filepos: 00000800/);
+  assert.doesNotMatch(corrected.text, /delay:|time offset:/);
 });

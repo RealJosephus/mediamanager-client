@@ -9,7 +9,7 @@ import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { inspectLocalMedia } from '../../packages/libmedia-custom/src/local-media.ts';
-import { presentationGraphics } from '../subtitles/bitmap-fixture.mjs';
+import { dvdPalette, presentationGraphics, writeBilingualVobSub } from '../subtitles/bitmap-fixture.mjs';
 
 async function chooseTrack(group, name) {
   await group.getByRole('button', { expanded: false }).click();
@@ -642,8 +642,10 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
   const sup = join(root, 'sample.sup'), mks = join(root, 'sample.mks');
   await writeFile(sup, presentationGraphics());
   execFileSync('ffmpeg', ['-v', 'error', '-fix_sub_duration', '-i', sup, '-map', '0:s:0', '-c:s', 'dvdsub',
-    '-palette', '000000,ffffff,c0c0c0,808080,404040,ff0000,00ff00,0000ff,ffff00,ff00ff,00ffff,800000,008000,000080,808000,800080',
-    '-f', 'matroska', mks]);
+    '-palette', dvdPalette, '-f', 'matroska', mks]);
+  const idx = join(root, 'sample.idx'), sub = join(root, 'sample.sub'), french = join(root, 'french.sup');
+  await writeFile(french, presentationGraphics({ x: 120 }));
+  await writeBilingualVobSub(sup, french, idx, sub);
   for (const route of ['direct', 'hybrid', 'software']) {
     const folder = join(root, route);
     await mkdir(folder);
@@ -656,11 +658,15 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
     await writeFile(join(folder, 'Film.en.ass'), route === 'software' ? script.replace('Liberation Sans', 'Caption Fixture').replace(',,Playback', ',,AAAAA') : script);
     await copyFile(sup, join(folder, 'Film.en.sup'));
     await copyFile(mks, join(folder, 'Film.ja.mks'));
+    await copyFile(idx, join(folder, 'Film.dvd.idx'));
+    await copyFile(sub, join(folder, 'Film.dvd.sub'));
     await writeFile(join(folder, 'Film.fr.vtt'), 'WEBVTT\n\n00:00:00.000 --> 00:00:15.000\nOpening\n');
     await writeFile(join(folder, 'Film.it.SRT'), Buffer.from('\ufeff1\r\n00:00:00,000 --> 00:00:15,125\r\nSubRip opening', 'utf16le'));
     if (route === 'direct') {
       await writeFile(join(folder, 'Film.de.srt'), '1\n00:00:05,000 --> 00:00:02,000\nReversed timestamps\n');
       for (const name of ['Film.bad.sup', 'Film.bad.mks']) await writeFile(join(folder, name), Buffer.from([1, 2, 3]));
+      await writeFile(join(folder, 'Film.bad.idx'), 'size: 720x480\nid: en, index: 0\ntimestamp: 00:00:00:000, filepos: 00000000\n');
+      await writeFile(join(folder, 'Film.bad.sub'), Buffer.from([1, 2, 3]));
     }
     t.diagnostic(route + ' ' + createHash('sha256').update(await readFile(movie)).digest('hex'));
   }
@@ -708,9 +714,9 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
       await page.getByRole('button', { name: 'Choose files' }).click();
       const chooser = await opening;
       const accepted = (await chooser.element().getAttribute('accept')).split(',');
-      for (const extension of ['.srt', '.vtt', '.ass', '.ssa', '.sup', '.mks']) assert.ok(accepted.includes(extension));
+      for (const extension of ['.srt', '.vtt', '.ass', '.ssa', '.sup', '.mks', '.idx', '.sub']) assert.ok(accepted.includes(extension));
       const names = ['Film.mp4', 'Film.it.SRT', 'Film.fr.vtt', 'Film.en.ass', 'Film.de.srt', 'Film.en.sup', 'Film.ja.mks', 'Film.bad.sup', 'Film.bad.mks'];
-      await chooser.setFiles(names.map(name => join(root, 'direct', name)));
+      await chooser.setFiles([...names, 'Film.dvd.idx', 'Film.dvd.sub', 'Film.bad.idx', 'Film.bad.sub'].map(name => join(root, 'direct', name)));
       const queue = page.getByRole('complementary', { name: 'Play queue' });
       await queue.getByRole('button', { name: 'Film.mp4' }).waitFor();
       assert.equal(await queue.getByRole('button').count(), 1);
@@ -723,7 +729,7 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
     await chooseTrack(group, 'Off');
     const bitmapWorker = worker => worker.url().includes('bitmap-subtitle-worker');
     if (route === 'direct') {
-      for (const name of ['Film.bad.sup', 'Film.bad.mks']) {
+      for (const name of ['Film.bad.sup', 'Film.bad.mks', 'Film.bad.idx']) {
         const closed = page.waitForEvent('worker', bitmapWorker).then(worker => worker.waitForEvent('close'));
         await Promise.all([closed, chooseTrack(group, name)]);
         await page.getByRole('alert').filter({ hasText: 'Could not read subtitles from ' + name + '.' }).waitFor();
@@ -753,7 +759,7 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
     const delay = group.getByRole('spinbutton', { name: 'Subtitle delay (ms)' });
     const seek = page.getByRole('slider', { name: 'Seek' });
     const seekBox = await seek.boundingBox();
-    for (const label of ['Film.en.sup', 'Film.ja.mks']) {
+    for (const label of ['Film.en.sup', 'Film.ja.mks', 'Film.dvd.idx · Track 1 · English']) {
       await chooseTrack(group, label);
       await page.locator('.bitmap-subtitles canvas').waitFor();
       await pixels(true);
@@ -771,6 +777,19 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
       await page.locator('.bitmap-subtitles').waitFor({ state: 'detached' });
       await pixels(false);
     }
+    const frenchDvd = 'Film.dvd.idx · Track 2 · French';
+    await chooseTrack(group, frenchDvd);
+    await group.getByRole('button', { name: 'Subtitle track ' + frenchDvd, exact: true }).waitFor();
+    await pixels(false);
+    await seek.click({ position: { x: seekBox.width * 0.2, y: seekBox.height / 2 } });
+    await pixels(true);
+    const frenchLeft = await page.locator('.bitmap-subtitles canvas').evaluate(canvas => parseFloat(canvas.style.left));
+    assert.ok(Math.abs(frenchLeft - 100 * 120 / 720) < 1, 'Expected the authored French bitmap position, got ' + frenchLeft);
+    await seek.click({ position: { x: seekBox.width * 0.55, y: seekBox.height / 2 } }); await pixels(false);
+    await seek.click({ position: { x: seekBox.width * 0.65, y: seekBox.height / 2 } }); await pixels(true);
+    await seek.press('Home');
+    await pixels(false);
+    await chooseTrack(group, 'Off');
     if (route === 'direct') {
       const assets = await cached();
       assert.ok(assets.some(path => path.includes('bitmap-subtitle-worker')));
