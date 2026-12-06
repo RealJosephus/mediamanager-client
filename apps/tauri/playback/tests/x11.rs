@@ -199,10 +199,16 @@ fn check_tracks(surface: &Surface) -> Result<(), Box<dyn Error>> {
                 || {
                     assert!(player.take_error().is_none());
                     let state = player.status();
+                    let short_cue = if position < 3.0 {
+                        [255, 0, 0]
+                    } else {
+                        [0, 255, 0]
+                    };
                     state.track_revision != 0
                         && state.paused
                         && state.position.is_some_and(|t| (t - position).abs() < 0.1)
                         && surface.matches(240, 32, [255, 0, 0])
+                        && surface.matches(240, 80, short_cue)
                         && surface.matches(160, 128, marker)
                 },
             );

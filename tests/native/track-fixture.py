@@ -19,13 +19,14 @@ def build(ffmpeg, output, video=None):
         captions = []
         for name, x, color in [("Left", 16, "0000FF"), ("Right", 216, "FF0000")]:
             path = Path(work) / f"{name}.ass"
-            rectangles = [(0, x, 16, color)]
+            rectangles = [(0, duration, x, 16, color)]
             if name == "Right":
-                rectangles.append((6, 136, 112, "FF00FF"))
+                rectangles.insert(0, (0, 3, x, 64, color))
+                rectangles.append((6, duration, 136, 112, "FF00FF"))
             events = "".join(
-                f"Dialogue: 0,0:00:{start:02}.00,0:{duration // 60:02}:{duration % 60:02}.00,Default,,0,0,0,,"
+                f"Dialogue: 0,0:00:{start:02}.00,0:{end // 60:02}:{end % 60:02}.00,Default,,0,0,0,,"
                 f"{{\\an7\\pos({left},{top})\\bord0\\shad0\\1c&H{ink}&\\p1}}m 0 0 l 48 0 48 32 0 32\n"
-                for start, left, top, ink in rectangles
+                for start, end, left, top, ink in rectangles
             )
             path.write_text(
                 "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n"
