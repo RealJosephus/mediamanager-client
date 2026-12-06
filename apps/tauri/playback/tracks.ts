@@ -11,4 +11,5 @@ export interface PlaybackTrack {
 export interface PlaybackTracks {
   revision: number;
   tracks: PlaybackTrack[];
+  chapters?: { start: number; title: string }[];
 }

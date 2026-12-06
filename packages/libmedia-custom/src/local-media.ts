@@ -1,10 +1,31 @@
 import { av1ContentCodec, hevcContentCodec, vp9ContentCodec } from './mp4-video-codec.ts';
 import { standaloneAudioType } from './standalone-audio.ts';
+import type { PlaybackChapter } from './chapters.ts';
 
 interface Box { type: string; data: number; end: number }
-interface Tracks { codecs: string[]; video: boolean; audioTrackCount: number }
+interface Tracks { codecs: string[]; video: boolean; audioTrackCount: number; chapters?: PlaybackChapter[] }
 const ascii = new TextDecoder('ascii');
 const hex = (n: number) => n.toString(16).padStart(2, '0');
+
+function mp4Chapters(data: Uint8Array): PlaybackChapter[] | undefined {
+  const version = data[0];
+  if (version !== 0 && version !== 1) return;
+  let offset = version === 1 ? 8 : 4;
+  const count = data[offset++];
+  if (!count) return;
+  const fields = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const utf8 = new TextDecoder(), chapters: PlaybackChapter[] = [];
+  for (let i = 0; i < count; i++) {
+    if (offset + 9 > data.length) return;
+    const start = Number(fields.getBigUint64(offset)) / 10_000_000;
+    const length = data[offset + 8]!;
+    offset += 9;
+    if (offset + length > data.length) return;
+    chapters.push({ start, title: utf8.decode(data.subarray(offset, offset + length)).trim() });
+    offset += length;
+  }
+  return chapters.sort((a, b) => a.start - b.start);
+}
 
 /** Skip media payloads and sample tables, including when moov follows a multi-gigabyte mdat. */
 async function mp4Tracks(file: Blob): Promise<Tracks | undefined> {
@@ -34,7 +55,9 @@ async function mp4Tracks(file: Blob): Promise<Tracks | undefined> {
   const moov = await find({ type: '', data: 0, end: file.size }, 'moov');
   if (!moov) return;
   const tracks: Tracks = { codecs: [], video: false, audioTrackCount: 0 };
+  let userData: Box | undefined;
   for await (const track of boxes(moov.data, moov.end)) {
+    if (track.type === 'udta') userData = track;
     if (track.type !== 'trak') continue;
     const mdia = await find(track, 'mdia');
     const hdlr = mdia && await find(mdia, 'hdlr');
@@ -100,7 +123,13 @@ async function mp4Tracks(file: Blob): Promise<Tracks | undefined> {
     if (!entries || entries !== new DataView((await bytes(stsd.data + 4, stsd.data + 8)).buffer).getUint32(0)) return;
     if (video) tracks.video = true; else tracks.audioTrackCount++;
   }
-  if (remaining > 0 && tracks.codecs.length) return tracks;
+  if (remaining <= 0 || !tracks.codecs.length) return;
+  const chpl = userData && await find(userData, 'chpl');
+  // Both the chapter count and each UTF-8 title length fit in a single byte.
+  if (chpl && chpl.end - chpl.data <= 9 + 255 * (9 + 255)) {
+    tracks.chapters = mp4Chapters(await bytes(chpl.data, chpl.end));
+  }
+  return tracks;
 }
 
 function aacObjectType(data: Uint8Array) {
@@ -183,7 +212,9 @@ function webmTracks(data: Uint8Array): Tracks | undefined {
   }
 }
 
-export async function inspectLocalMedia(file: Blob) {
+export async function inspectLocalMedia(file: Blob): Promise<{
+  contentType: string; hasAudio: boolean; audioTrackCount: number; chapters?: PlaybackChapter[];
+} | undefined> {
   const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
   const webm = head.length >= 4 && new DataView(head.buffer).getUint32(0) === 0x1a45dfa3;
   if (!webm && ascii.decode(head.subarray(4, 8)) !== 'ftyp') {
@@ -194,5 +225,6 @@ export async function inspectLocalMedia(file: Blob) {
   const tracks = webm ? webmTracks(new Uint8Array(await file.slice(0, 65536).arrayBuffer()))
     : await mp4Tracks(file);
   if (tracks) return { hasAudio: tracks.audioTrackCount > 0, audioTrackCount: tracks.audioTrackCount,
+    ...(tracks.chapters && { chapters: tracks.chapters }),
     contentType: (tracks.video ? 'video/' : 'audio/') + (webm ? 'webm' : 'mp4') + '; codecs="' + [...new Set(tracks.codecs)].join(',') + '"' };
 }

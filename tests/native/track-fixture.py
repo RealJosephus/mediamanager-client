@@ -10,6 +10,12 @@ def build(ffmpeg, output, video=None):
     duration = 60 if video else 20
     picture = ["-i", video] if video else ["-f", "lavfi", "-i", f"color=lime:s=320x180:r=12:d={duration}"]
     with tempfile.TemporaryDirectory() as work:
+        chapters = Path(work) / "chapters.ffmeta"
+        chapters.write_text(
+            f";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1\nSTART=0\nEND={duration // 2}\ntitle=Opening\n"
+            f"[CHAPTER]\nTIMEBASE=1/1\nSTART={duration // 2}\nEND={duration}\ntitle=Finale\n",
+            encoding="utf-8",
+        )
         captions = []
         for name, x, color in [("Left", 16, "0000FF"), ("Right", 216, "FF0000")]:
             path = Path(work) / f"{name}.ass"
@@ -31,7 +37,8 @@ def build(ffmpeg, output, video=None):
             ffmpeg, "-y", "-loglevel", "error", *picture,
             "-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=48000:duration={duration}",
             "-f", "lavfi", "-i", f"sine=frequency=880:sample_rate=48000:duration={duration}", *captions,
-            "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:s", "-map", "4:s",
+            "-f", "ffmetadata", "-i", str(chapters),
+            "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:s", "-map", "4:s", "-map_chapters", "5",
             "-c:v", "copy" if video else "ffv1", "-threads", "1", "-c:a", "flac", "-c:s", "ass",
             "-metadata:s:a:0", "title=Main", "-metadata:s:a:0", "language=eng",
             "-metadata:s:a:1", "title=Commentary", "-metadata:s:a:1", "language=fra",

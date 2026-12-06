@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./ass-overlay": "./src/ass-overlay.ts",
+    "./chapters": "./src/chapters.ts",
     "./companion-audio": "./src/companion-audio.ts",
     "./hybrid-playback": "./src/hybrid-playback.ts",
     "./local-media": "./src/local-media.ts",

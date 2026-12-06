@@ -47,6 +47,16 @@ pub struct PlaybackTrack {
 pub struct PlaybackTracks {
     pub revision: u64,
     pub tracks: Vec<PlaybackTrack>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub chapters: Vec<PlaybackChapter>,
+}
+
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
+pub struct PlaybackChapter {
+    #[serde(rename(deserialize = "time"))]
+    pub start: f64,
+    #[serde(default)]
+    pub title: String,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -396,10 +406,9 @@ impl<S> NativePlayer<S> {
         self.property(c"hwdec-current")
     }
 
-    pub fn tracks(&self) -> PlaybackTracks {
-        let revision = self.track_revision.get();
+    fn track_entries(&self) -> Vec<PlaybackTrack> {
         let mut tracks = Vec::new();
-        if revision != 0 {
+        if self.track_revision.get() != 0 {
             let count = self
                 .property(c"track-list/count")
                 .and_then(|v| v.parse::<u32>().ok())
@@ -430,7 +439,26 @@ impl<S> NativePlayer<S> {
                 }
             }
         }
-        PlaybackTracks { revision, tracks }
+        tracks
+    }
+
+    pub fn tracks(&self) -> PlaybackTracks {
+        let revision = self.track_revision.get();
+        let mut chapters: Vec<PlaybackChapter> = Vec::new();
+        if revision != 0 {
+            // mpv returns the entire structured property as JSON in its raw string format.
+            chapters = self
+                .property(c"chapter-list")
+                .and_then(|list| serde_json::from_str(&list).ok())
+                .unwrap_or_default();
+            chapters.retain(|chapter| chapter.start.is_finite() && chapter.start >= 0.0);
+            chapters.sort_by(|a, b| a.start.total_cmp(&b.start));
+        }
+        PlaybackTracks {
+            revision,
+            tracks: self.track_entries(),
+            chapters,
+        }
     }
 
     pub fn select_track(&self, revision: u64, kind: TrackKind, id: u32) -> Result<(), String> {
@@ -441,8 +469,7 @@ impl<S> NativePlayer<S> {
             return self.command(&["set", "sid", "no"]);
         }
         if !self
-            .tracks()
-            .tracks
+            .track_entries()
             .iter()
             .any(|track| track.kind == kind && track.id == id)
         {

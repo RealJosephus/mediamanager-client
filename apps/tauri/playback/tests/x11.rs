@@ -95,6 +95,12 @@ fn check_tracks(surface: &Surface) -> Result<(), Box<dyn Error>> {
     });
     let list = player.tracks();
     assert_eq!(list.tracks.len(), 4);
+    let chapters: Vec<_> = list
+        .chapters
+        .iter()
+        .map(|chapter| (chapter.start, chapter.title.as_str()))
+        .collect();
+    assert_eq!(chapters, [(0.0, "Opening"), (10.0, "Finale")]);
     for (kind, id, title, languages) in [
         (TrackKind::Audio, 1, "Main", &["eng", "en"][..]),
         (TrackKind::Audio, 2, "Commentary", &["fra", "fre", "fr"][..]),

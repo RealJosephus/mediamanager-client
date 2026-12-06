@@ -85,6 +85,30 @@ test('previews played video frames without seeking or opening another media sour
   await page.getByRole('button', { name: 'Stop playback' }).click();
   await page.waitForFunction(() => window.previewUrls.size === 0);
   assert.equal(await image.count(), 0);
+
+  const metadata = join(work, 'chapters.ffmeta');
+  await writeFile(metadata, [';FFMETADATA1', '[CHAPTER]', 'TIMEBASE=1/1000', 'START=0', 'END=8000', 'title=Opening',
+    '[CHAPTER]', 'TIMEBASE=1/1000', 'START=8000', 'END=16000', 'title=Après la pluie'].join('\n'));
+  for (const extension of ['mp4', 'mkv']) {
+    const chaptered = join(work, 'Chapters.' + extension);
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-i', movie, '-f', 'ffmetadata', '-i', metadata,
+      '-map', '0:v:0', '-map_chapters', '1', '-c:v', extension === 'mp4' ? 'libvpx-vp9' : 'copy', '-threads', '1', chaptered]);
+    await page.getByLabel('Media files').setInputFiles(chaptered);
+    await page.getByRole('button', { name: 'Start playback' }).click();
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    if (extension === 'mp4') assert.equal(await video.count(), 1);
+    else assert.equal(await page.evaluate(() => window.AVPlayer?.Instances.length), 1);
+    const bounds = await slider.boundingBox();
+    await page.mouse.move(bounds.x + bounds.width * 0.8, bounds.y + bounds.height / 2);
+    const title = page.locator('.seek-preview .chapter');
+    await title.filter({ hasText: 'Après la pluie' }).waitFor();
+    assert.match(await slider.getAttribute('aria-valuetext'), /Opening$/);
+    await slider.press('End');
+    await slider.press('Home');
+    await title.filter({ hasText: 'Opening' }).waitFor();
+    await page.getByRole('button', { name: 'Stop playback' }).click();
+    await title.waitFor({ state: 'detached' });
+  }
 });
 
 test('touching hidden web and native controls reveals them before a second tap pauses the movie', async t => {
@@ -162,7 +186,8 @@ test('switches native tracks by kind and discards late results after reopening t
       if (name === 'playback_tracks') {
         window.trackReads++;
         const revision = window.trackRevision;
-        const result = { revision, tracks: revision === 1 ? structuredClone(tracks)
+        const result = { revision, chapters: revision === 1 ? [{ start: 0, title: 'Opening' }, { start: 8, title: 'Finale' }]
+          : [{ start: 0, title: 'New chapter' }], tracks: revision === 1 ? structuredClone(tracks)
           : [{ kind: 'subtitle', id: 1, title: 'Replacement', language: null, selected: true }] };
         if (window.delayTracks && revision === 1) await new Promise(resolve => { window.releaseTracks = resolve; });
         return result;
@@ -179,6 +204,11 @@ test('switches native tracks by kind and discards late results after reopening t
   await page.goto(`http://127.0.0.1:${server.address().port}/?native`);
   const panel = page.getByText('Audio and subtitles', { exact: true });
   await panel.click();
+  const slider = page.getByRole('slider', { name: 'Seek' });
+  const bounds = await slider.boundingBox();
+  await page.mouse.move(bounds.x + bounds.width * 0.9, bounds.y + bounds.height / 2);
+  await page.locator('.seek-preview .chapter').filter({ hasText: 'Finale' }).waitFor();
+  assert.equal(await slider.getAttribute('aria-valuetext'), '0:04 of 0:12, Opening');
   const audio = page.getByRole('button', { name: /Audio track Main · English/ });
   await audio.press('ArrowDown');
   await page.getByRole('option', { name: 'Commentary · French' }).press('Enter');
@@ -205,6 +235,7 @@ test('switches native tracks by kind and discards late results after reopening t
   await page.getByRole('button', { name: 'Subtitle track Replacement' }).waitFor();
   await page.evaluate(() => window.releaseTracks());
   assert.equal(await page.getByRole('button', { name: /Audio track/ }).count(), 0);
+  assert.equal(await slider.getAttribute('aria-valuetext'), '0:04 of 0:12, New chapter');
   assert.equal(await page.getByRole('alert').count(), 0);
 });
 

@@ -64,8 +64,14 @@ h1 { font-weight: 600; line-height: 1.08; letter-spacing: -.045em; overflow-wrap
 .stage.inactive { cursor: none; }
 .stage.inactive .controls:not(:focus-within) { opacity: 0; pointer-events: none; }
 .controls input { min-width: 16px; flex: 1; accent-color: white; cursor: pointer; }
-.seek-preview { position: absolute; bottom: calc(100% + 4px); transform: translateX(-50%); pointer-events: none; overflow: hidden; border-radius: 8px; background: #171719; text-align: center; }
+.seek-preview {
+  --half-width: min(72px, 15vw, 50%);
+  position: absolute; bottom: calc(100% + 4px); left: clamp(var(--half-width), var(--preview-x), calc(100% - var(--half-width)));
+  transform: translateX(-50%); width: max-content; max-width: min(144px, 30vw, 100%);
+  pointer-events: none; overflow: hidden; border-radius: 8px; background: #171719; text-align: center;
+}
 .seek-preview img { width: min(144px, 30vw); height: auto; max-height: 90px; object-fit: contain; }
+.seek-preview .chapter { display: block; padding: 2px 6px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .seek-preview .time { display: block; padding: 2px 6px; }
 .time { font-variant-numeric: tabular-nums; font-size: 12px; }
 aside { padding-top: 6px; }

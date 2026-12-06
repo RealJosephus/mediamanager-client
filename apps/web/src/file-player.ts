@@ -3,6 +3,7 @@ import { attachVideoTextTracks, openWebPlayback } from '@mediamanager/libmedia-c
 import type { LocalCaption } from '@mediamanager/libmedia-custom/local-library';
 import { subRipToWebVtt } from '@mediamanager/libmedia-custom/subrip';
 import { createPlaybackPresentation } from '@mediamanager/libmedia-custom/playback-presentation';
+import { engineChapters, type PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
 import type { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
 import { playerAudioTracks, type AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
 import { openHybridPlayback } from '@mediamanager/libmedia-custom/hybrid-playback';
@@ -60,6 +61,7 @@ export function audioTrackLabel(track: AudioTrack) {
 
 export interface FilePlayback {
   video?: HTMLVideoElement;
+  chapters?: readonly PlaybackChapter[];
   statistics(): PlaybackStatistics;
   hasUnlistedAudioTracks?(): boolean;
   loadSubtitleFonts?(signal: AbortSignal): Promise<Uint8Array[]>;
@@ -180,7 +182,7 @@ export async function playFile(surface: HTMLDivElement, stage: HTMLElement, file
   } else session = await open(probe);
   const playback = await withStyledCaptions(session, surface, styled, signal, onError);
   let latest = 0, pending = Promise.resolve(), closing = false;
-  return { ...playback, seek(time) {
+  return { ...playback, chapters: playback.chapters?.length ? playback.chapters : probe?.chapters, seek(time) {
     const request = ++latest;
     const finished = pending.then(() => {
       if (request === latest && !closing && !signal.aborted) return playback.seek(time);
@@ -243,7 +245,7 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
       if (!choices) releaseText = attachVideoTextTracks(video, textTracks);
       const audioTracks = { tracks: hybrid.tracks, selected: () => selected,
         async select(id: number) { await hybrid.selectAudio(id); selected = id; }, delay: hybrid.setAudioDelay };
-      return { video, destroy, loadSubtitleFonts: signal => readSubtitleFonts(file, hybrid.getVideoStreams(), signal), statistics() {
+      return { video, chapters: hybrid.chapters, destroy, loadSubtitleFonts: signal => readSubtitleFonts(file, hybrid.getVideoStreams(), signal), statistics() {
         return { ...surfaceStatistics(video, t('player:companionAudio')), syncErrorMs: hybrid.getSyncErrorMs(),
           audioTrack: selectedAudioLabel(audioTracks) };
       }, captions: choices ?? videoCaptions(video, signal), audio: audioTracks,
@@ -304,7 +306,7 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
           signal.throwIfAborted();
           const audio = playerAudioTracks(player);
           destroyPlayer = audio.destroy;
-          return { video: player.isMSE() ? host.querySelector('video') ?? undefined : undefined,
+          return { video: player.isMSE() ? host.querySelector('video') ?? undefined : undefined, chapters: engineChapters(player.getChapters?.()),
             destroy, loadSubtitleFonts: signal => readSubtitleFonts(file, player.getStreams(), signal), statistics() {
             const audioTrack = selectedAudioLabel(audio);
             const video = host.querySelector('video');

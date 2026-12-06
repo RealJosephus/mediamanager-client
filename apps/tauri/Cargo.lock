@@ -1956,6 +1956,7 @@ dependencies = [
  "libmpv2-sys",
  "raw-window-handle",
  "serde",
+ "serde_json",
  "windows-sys 0.61.2",
  "x11rb",
 ]

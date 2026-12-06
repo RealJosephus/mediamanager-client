@@ -5,9 +5,11 @@ import { useEffect, useRef, useState } from 'react';
 import type { PlaybackTrack, PlaybackTracks, TrackKind } from '../../tauri/playback/tracks';
 import { ChoiceMenu } from './selection-controls';
 
-export function NativeTrackMenus({ revision }: { revision: number }) {
+export function NativeTrackMenus({ revision, tracks, onRead }: {
+  revision: number; tracks: readonly PlaybackTrack[]; onRead(list: PlaybackTracks): void;
+}) {
   const t = useMessages();
-  const [tracks, setTracks] = useState<PlaybackTrack[]>([]), [error, setError] = useState('');
+  const [error, setError] = useState('');
   const [busy, setBusy] = useState(false), [attempt, setAttempt] = useState(0);
   const active = useRef(false);
   useEffect(() => {
@@ -15,10 +17,10 @@ export function NativeTrackMenus({ revision }: { revision: number }) {
     active.current = true;
     setError('');
     void invoke<PlaybackTracks>('playback_tracks').then(list => {
-      if (current && list.revision === revision) setTracks(list.tracks);
+      if (current && list.revision === revision) onRead(list);
     }).catch(reason => { if (current) setError(String(reason)); });
     return () => { current = false; active.current = false; };
-  }, [revision, attempt]);
+  }, [revision, attempt, onRead]);
 
   async function select(kind: TrackKind, id: number) {
     setBusy(true);
@@ -26,7 +28,7 @@ export function NativeTrackMenus({ revision }: { revision: number }) {
     try {
       await invoke('select_playback_track', { revision, kind, id });
       const list = await invoke<PlaybackTracks>('playback_tracks');
-      if (active.current && list.revision === revision) setTracks(list.tracks);
+      if (active.current && list.revision === revision) onRead(list);
     } catch (reason) { if (active.current) setError(String(reason)); }
     finally { if (active.current) setBusy(false); }
   }

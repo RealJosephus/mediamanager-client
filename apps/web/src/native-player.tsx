@@ -5,6 +5,7 @@ import { Icon, Transport, useIdleControls, type TransportState } from './transpo
 import { StatisticsPanel, type PlaybackStatistics } from './playback-statistics';
 import { HeadsetOptions } from './headset-options';
 import { NativeTrackMenus } from './native-tracks';
+import type { PlaybackTracks } from '../../tauri/playback/tracks';
 import type { SavedHeadsetLayout } from './headset-layout';
 
 interface Status extends TransportState {
@@ -23,6 +24,9 @@ async function readStatistics(): Promise<PlaybackStatistics> {
 export function NativePlayerApp() {
   const t = useMessages();
   const [state, setState] = useState<Status>({ title: null, time: 0, duration: 0, paused: true, ended: false });
+  const [trackList, setTrackList] = useState<PlaybackTracks>();
+  const media = trackList?.revision === state.trackRevision ? trackList : undefined;
+  useEffect(() => { if (!state.trackRevision) setTrackList(undefined); }, [state.trackRevision]);
   const [error, setError] = useState(''), [immersive, setImmersive] = useState(false);
   const { stage, inactive } = useIdleControls(!state.paused && !state.ended && !state.keepControlsVisible ? state.title : null);
   useEffect(() => {
@@ -68,7 +72,8 @@ export function NativePlayerApp() {
     </header>
     {(error || state.notice) && <p className="native-error" role="alert">{error || state.notice}</p>}
     {state.title && <div className="native-statistics"><StatisticsPanel read={readStatistics} />
-      {state.trackRevision ? <NativeTrackMenus key={state.trackRevision} revision={state.trackRevision} /> : null}
+      {state.trackRevision ? <NativeTrackMenus key={state.trackRevision} revision={state.trackRevision}
+        tracks={media?.tracks ?? []} onRead={setTrackList} /> : null}
       {state.pictureInPictureAvailable && <button className="secondary" onClick={() => void command('picture_in_picture')}>
         {t('player:pictureInPicture')}</button>}
       {state.immersiveAvailable && <HeadsetOptions key={state.documentRevision ?? state.title}
@@ -77,7 +82,7 @@ export function NativePlayerApp() {
         save={layout => command('save_headset_layout', { documentRevision: state.documentRevision, layout })}
         enter={args => void command('enter_immersive', { ...args, documentRevision: state.documentRevision })} />}
     </div>}
-    {state.title && <Transport state={state} immersive={immersive} onToggle={() => void toggle()}
+    {state.title && <Transport state={state} chapters={media?.chapters} immersive={immersive} onToggle={() => void toggle()}
       onSeek={seconds => void command('seek', { seconds })} onFull={() => void full(!immersive)} onStop={() => void command('stop')} />}
   </main>;
 }

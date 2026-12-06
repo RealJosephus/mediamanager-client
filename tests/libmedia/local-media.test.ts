@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { inspectLocalMedia } from '../../packages/libmedia-custom/src/local-media.ts';
+import { chapterTitleAt, engineChapters } from '../../packages/libmedia-custom/src/chapters.ts';
 
 function box(type: string, ...parts: Buffer[]) {
   const body = Buffer.concat(parts), head = Buffer.alloc(8);
@@ -37,6 +38,42 @@ test('reads actual AVC profile and AAC object type past an extended media payloa
   assert.deepEqual(await inspectLocalMedia(new Blob([ftyp, alternate])),
     { hasAudio: true, audioTrackCount: 2, contentType: 'audio/mp4; codecs="mp4a.40.2"' });
   assert.equal(await inspectLocalMedia(new Blob([ftyp, box('moov', track('soun', box('mp4a', Buffer.alloc(28))))])), undefined);
+});
+
+test('reads both Nero chapter list versions without making direct playback depend on chapter metadata', async () => {
+  const entry = (seconds: number, title: string) => {
+    const text = Buffer.from(title), header = Buffer.alloc(9);
+    header.writeBigUInt64BE(BigInt(seconds * 10_000_000));
+    header[8] = text.length;
+    return Buffer.concat([header, text]);
+  };
+  const movie = (data: Buffer) => new Blob([ftyp, box('moov', track('vide', avc(100)), box('udta', box('chpl', data)))]);
+  for (const version of [0, 1]) {
+    const header = Buffer.alloc(version === 0 ? 5 : 9);
+    header[0] = version;
+    header[header.length - 1] = 3;
+    const data = Buffer.concat([header, entry(15, 'Après la pluie'), entry(1, 'Arrival'), entry(5, '')]);
+    const chapters = (await inspectLocalMedia(movie(data)))?.chapters;
+    assert.deepEqual(chapters, [{ start: 1, title: 'Arrival' }, { start: 5, title: '' }, { start: 15, title: 'Après la pluie' }]);
+    assert.equal(chapterTitleAt(chapters, 0), undefined);
+    assert.equal(chapterTitleAt(chapters, 4.99), 'Arrival');
+    assert.equal(chapterTitleAt(chapters, 5), undefined);
+    assert.equal(chapterTitleAt(chapters, 15), 'Après la pluie');
+    const truncated = await inspectLocalMedia(movie(data.subarray(0, -1)));
+    assert.equal(truncated?.contentType, 'video/mp4; codecs="avc1.640028"');
+    assert.equal(truncated?.chapters, undefined);
+  }
+});
+
+test('respects chapter time bases, gaps and missing timestamps from the decoder', () => {
+  const timeBase = { num: 1, den: 1_000_000_000 };
+  const chapter = (start: bigint, end: bigint, title: string) => ({ start, end, timeBase, metadata: { title } });
+  const chapters = engineChapters([chapter(15_000_000_000n, -1n, 'Finale'), chapter(-1n, 0n, 'Unknown'),
+    chapter(0n, 5_000_000_000n, 'Opening'), { ...chapter(0n, 0n, 'Invalid'), timeBase: { num: 1, den: 0 } }]);
+  assert.equal(chapters.length, 2);
+  assert.equal(chapterTitleAt(chapters, 4.99), 'Opening');
+  assert.equal(chapterTitleAt(chapters, 5), undefined);
+  assert.equal(chapterTitleAt(chapters, 15), 'Finale');
 });
 
 test('reads FLAC and Apple Lossless tracks from their MP4 configuration boxes', async () => {

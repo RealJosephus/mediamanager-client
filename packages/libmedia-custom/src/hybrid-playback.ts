@@ -1,5 +1,6 @@
 import { openCompanionAudio, type AssociatedAudioFile, type CompanionPlayer } from './companion-audio.ts';
 import { createPlaybackPresentation } from './playback-presentation.ts';
+import { engineChapters, type EngineChapter } from './chapters.ts';
 
 interface AudioOutputTimestamp {
   mediaTime: number;
@@ -205,6 +206,7 @@ interface HybridPlayer<T> extends CompanionPlayer<T> {
   pause(): Promise<unknown>;
   seek(milliseconds: bigint): Promise<unknown>;
   getDuration(): bigint;
+  getChapters?(): readonly EngineChapter[];
   isMSE(): boolean;
   getAudioOutputTimestamp(): AudioOutputTimestamp | null;
 }
@@ -327,6 +329,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
     }
     const playback = {
       tracks: session.tracks,
+      chapters: engineChapters(native.getChapters?.()),
       getVideoStreams: () => native.getStreams(),
       duration,
       getSyncErrorMs: () => sync?.getSyncErrorMs(),
