@@ -243,37 +243,81 @@ test('finds indexed WebM chapters beyond the probe without scanning intervening 
   assert.deepEqual(oversized.reads, [12, 65536, 12]);
 });
 
+function oggPage(packet: Buffer, flags: number, sequence: number, serial = 17, segments?: number[]) {
+  const header = Buffer.alloc(27);
+  const laces = segments ? Buffer.from(segments) : Buffer.alloc(Math.floor(packet.length / 255) + 1, 255);
+  if (!segments) laces[laces.length - 1] = packet.length % 255;
+  header.write('OggS'); header[5] = flags; header[26] = laces.length;
+  header.writeUInt32LE(serial, 14); header.writeUInt32LE(sequence, 18);
+  return Buffer.concat([header, laces, packet]);
+}
+
 test('identifies single-stream Ogg audio from its first two pages without reading the full comments', async () => {
-  function page(packet: Buffer, flags: number, sequence: number, serial = 17) {
-    const header = Buffer.alloc(27), laces = Buffer.alloc(Math.floor(packet.length / 255) + 1, 255);
-    laces[laces.length - 1] = packet.length % 255;
-    header.write('OggS'); header[5] = flags; header[26] = laces.length;
-    header.writeUInt32LE(serial, 14); header.writeUInt32LE(sequence, 18);
-    return Buffer.concat([header, laces, packet]);
-  }
   const opus = Buffer.alloc(19);
   opus.write('OpusHead'); opus[8] = 1; opus[9] = 2;
   const surround = Buffer.concat([opus, Buffer.from([4, 2, 0, 4, 1, 2, 3, 5])]);
   surround[9] = 6; surround[18] = 1;
   const vorbis = Buffer.alloc(30);
   vorbis.write('\x01vorbis'); vorbis[11] = 2; vorbis.writeUInt32LE(48000, 12); vorbis[28] = 0xb8; vorbis[29] = 1;
-  const data = page(Buffer.from([0xf8, 0xff, 0xfe]), 4, 2);
+  const data = oggPage(Buffer.from([0xf8, 0xff, 0xfe]), 4, 2);
   for (const [packet, codec, marker] of [[opus, 'opus', 'OpusTags'], [surround, 'opus', 'OpusTags'],
     [vorbis, 'vorbis', '\x03vorbis']] as const) {
     const comments = Buffer.alloc(64000); comments.write(marker);
-    const id = page(packet, 2, 0), tags = page(comments, 0, 1);
+    const id = oggPage(packet, 2, 0), tags = oggPage(comments, 0, 1);
     const file = new File([id, tags, data], 'unknown.bin', { type: 'application/octet-stream' });
     let read = 0;
     const counted = { size: file.size, slice(start: number, end: number) { read += end - start; return file.slice(start, end); } } as Blob;
     assert.deepEqual(await inspectLocalMedia(counted), { hasAudio: true, audioTrackCount: 1, contentType: 'audio/ogg; codecs="' + codec + '"' });
     assert.ok(read <= 612);
-    assert.equal(await inspectLocalMedia(new Blob([id, page(packet, 2, 0, 18), tags, data])), undefined);
-    assert.equal(await inspectLocalMedia(new Blob([id, page(comments, 0, 1, 18), data])), undefined);
+    assert.equal(await inspectLocalMedia(new Blob([id, oggPage(packet, 2, 0, 18), tags, data])), undefined);
+    assert.equal(await inspectLocalMedia(new Blob([id, oggPage(comments, 0, 1, 18), data])), undefined);
     assert.equal(await inspectLocalMedia(new Blob([id, tags.subarray(0, -1)])), undefined);
-    assert.equal(await inspectLocalMedia(new Blob([id, page(Buffer.from('not tags'), 0, 1), data])), undefined);
+    assert.equal(await inspectLocalMedia(new Blob([id, oggPage(Buffer.from('not tags'), 0, 1), data])), undefined);
   }
   const invalidMapping = Buffer.from(surround); invalidMapping[21] = 6;
-  assert.equal(await inspectLocalMedia(new Blob([page(invalidMapping, 2, 0), page(Buffer.from('OpusTags'), 0, 1), data])), undefined);
+  assert.equal(await inspectLocalMedia(new Blob([oggPage(invalidMapping, 2, 0), oggPage(Buffer.from('OpusTags'), 0, 1), data])), undefined);
+});
+
+test('reads Ogg chapter fields split across pages and skips large picture values', async () => {
+  const size = (n: number) => { const length = Buffer.alloc(4); length.writeUInt32LE(n); return length; };
+  const opus = Buffer.alloc(19);
+  opus.write('OpusHead'); opus[8] = 1; opus[9] = 2;
+  const id = oggPage(opus, 2, 0), signature = Buffer.from('OpusTags');
+  const vendor = Buffer.alloc(255 - signature.length - 12 - Buffer.byteLength('CHAPTER001NAME=Pr') - 1);
+  const fields = [Buffer.from('CHAPTER001NAME=Prélude'), Buffer.concat([Buffer.from('METADATA_BLOCK_PICTURE='), Buffer.alloc(140000)]),
+    Buffer.from('chapter001=00:00:02.500'), Buffer.from('CHAPTER002NAME=第二章'), Buffer.from('CHAPTER002=00:00:08.000')];
+  const packet = Buffer.concat([signature, size(vendor.length), vendor, size(fields.length), ...fields.flatMap(f => [size(f.length), f])]);
+  // The é in Prélude is split between two pages.
+  const pages = [oggPage(packet.subarray(0, 255), 0, 1, 17, [255])];
+  let at = 255;
+  while (packet.length - at >= 65025) {
+    pages.push(oggPage(packet.subarray(at, at + 65025), 1, pages.length + 1, 17, Array(255).fill(255)));
+    at += 65025;
+  }
+  pages.push(oggPage(packet.subarray(at), 1, pages.length + 1));
+  const audio = oggPage(Buffer.from([0xf8, 0xff, 0xfe]), 4, pages.length + 1);
+  const source = new Blob([id, ...pages, audio]);
+  let bytes = 0;
+  const counted = { size: source.size, slice(start: number, end: number) {
+    bytes += end - start;
+    return source.slice(start, end);
+  } } as Blob;
+  const direct = { hasAudio: true, audioTrackCount: 1, contentType: 'audio/ogg; codecs="opus"' };
+  assert.deepEqual(await inspectLocalMedia(counted), { ...direct, chapters: [
+    { start: 2.5, title: 'Prélude' }, { start: 8, title: '第二章' },
+  ] });
+  assert.ok(bytes < 2500, 'chapter lookup read the picture payload');
+  for (const [offset, value] of [[5, 0], [14, 18], [18, 19]] as const) {
+    const broken = Buffer.from(pages[1]!);
+    broken[offset] = value;
+    assert.deepEqual(await inspectLocalMedia(new Blob([id, pages[0]!, broken, ...pages.slice(2), audio])), direct);
+  }
+  const field = Buffer.from('CHAPTER001=00:00:02.500'), body = Buffer.concat([signature, size(0), size(1), size(field.length), field]);
+  const truncated = oggPage(body, 0, 1, 17, [body.length - 4, 4]);
+  assert.deepEqual(await inspectLocalMedia(new Blob([id, truncated, audio])), direct);
+  const full = Buffer.concat([body, Buffer.alloc(255 - body.length)]);
+  assert.deepEqual(await inspectLocalMedia(new Blob([id, oggPage(full, 0, 1, 17, [255]), oggPage(Buffer.alloc(0), 1, 2), audio])),
+    { ...direct, chapters: [{ start: 2.5, title: '' }] });
 });
 
 test('identifies standalone FLAC from STREAMINFO independently of the filename and MIME type', async () => {

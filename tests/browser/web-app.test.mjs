@@ -92,11 +92,14 @@ test('previews played video frames without seeking or opening another media sour
   const metadata = join(work, 'chapters.ffmeta');
   await writeFile(metadata, [';FFMETADATA1', '[CHAPTER]', 'TIMEBASE=1/1000', 'START=0', 'END=8000', 'title=Opening',
     '[CHAPTER]', 'TIMEBASE=1/1000', 'START=8000', 'END=16000', 'title=Après la pluie'].join('\n'));
+  const chapterTags = ['-metadata', 'CHAPTER001=00:00:00.000', '-metadata', 'CHAPTER001NAME=Opening',
+    '-metadata', 'CHAPTER002=00:00:08.000', '-metadata', 'CHAPTER002NAME=Après la pluie'];
   const audioOptions = {
     m4b: ['-c:a', 'aac', '-movflags', 'disable_chpl'],
     mp3: ['-c:a', 'libmp3lame', '-id3v2_version', '3'],
-    flac: ['-c:a', 'flac', '-metadata', 'CHAPTER001=00:00:00.000', '-metadata', 'CHAPTER001NAME=Opening',
-      '-metadata', 'CHAPTER002=00:00:08.000', '-metadata', 'CHAPTER002NAME=Après la pluie'],
+    flac: ['-c:a', 'flac', ...chapterTags],
+    ogg: ['-c:a', 'libvorbis', ...chapterTags],
+    opus: ['-c:a', 'libopus'],
   };
   for (const extension of ['mp4', 'webm', ...Object.keys(audioOptions), 'mkv']) {
     const chaptered = join(work, 'Chapters.' + extension);

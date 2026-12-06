@@ -9,22 +9,28 @@ export async function flacChapters(file: Blob, offset: number): Promise<Playback
     offset += 4;
     const end = offset + (header & 0xffffff);
     if (end > file.size) return;
-    if ((header >>> 24 & 0x7f) === 4) return commentChapters(file, offset, end);
+    if ((header >>> 24 & 0x7f) === 4) {
+      return vorbisCommentChapters(async (at, size) => new Uint8Array(await file.slice(at, at + size).arrayBuffer()), offset, end);
+    }
     if (header >>> 31) return;
     offset = end;
   }
 }
 
-async function commentChapters(file: Blob, start: number, end: number) {
+export async function vorbisCommentChapters(readAt: (offset: number, size: number) => Promise<Uint8Array>, start: number, end: number) {
   let at = start, budget = 256 * 1024;
   async function read(size: number) {
-    if (at + size > end || size > budget) throw new RangeError('Invalid FLAC chapter metadata');
-    const bytes = new Uint8Array(await file.slice(at, at + size).arrayBuffer());
+    if (at + size > end || size > budget) throw new RangeError('Invalid Vorbis comment size');
+    const bytes = await readAt(at, size);
+    if (bytes.length !== size) throw new RangeError('Incomplete Vorbis comment');
     at += size;
     budget -= size;
     return bytes;
   }
-  const length = async () => new DataView((await read(4)).buffer).getUint32(0, true);
+  async function length() {
+    const bytes = await read(4);
+    return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0, true);
+  }
   const vendor = await length();
   at += vendor;
   const count = await length();

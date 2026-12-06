@@ -1,6 +1,6 @@
-import { oggAudioType } from './ogg-audio.ts';
+import { inspectOggAudio } from './ogg-audio.ts';
 import { id3Chapters, synchsafeSize } from './id3-chapters.ts';
-import { flacChapters } from './flac-chapters.ts';
+import { flacChapters } from './vorbis-chapters.ts';
 import type { PlaybackChapter } from './chapters.ts';
 
 const mpeg1Bitrates = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
@@ -114,8 +114,9 @@ function adtsFrame(header: Uint8Array) {
 export async function inspectStandaloneAudio(file: Blob, head: Uint8Array) {
   let header = head;
   const magic = ascii.decode(head.subarray(0, 4));
-  if (['OggS', 'RIFF', 'RF64', 'BW64'].includes(magic)) {
-    const contentType = magic === 'OggS' ? await oggAudioType(file) : await waveAudioType(file, head, magic !== 'RIFF');
+  if (magic === 'OggS') return inspectOggAudio(file);
+  if (['RIFF', 'RF64', 'BW64'].includes(magic)) {
+    const contentType = await waveAudioType(file, head, magic !== 'RIFF');
     return contentType ? { contentType } : undefined;
   }
   let start = 0;
