@@ -172,17 +172,20 @@ def start_running_player():
 
 
 def reclaim_background_player(pid):
-    # Keep DocumentsUI and its pending result alive while Android reclaims our background player.
-    current = subprocess.run(["adb", "shell", "pidof", "-s", package], capture_output=True)
-    if current.stdout.decode().strip() == pid:
-        adb("shell", "run-as", package, "kill", "-9", pid)
-    deadline = time.monotonic() + 10
+    # DocumentsUI can already have accessibility focus while the caller is still stopping.
+    # Reclaim only after Android has saved the activity that owns the pending result.
+    deadline = time.monotonic() + 30
+    activity = b""
     while time.monotonic() < deadline:
         active = subprocess.run(["adb", "shell", "pidof", "-s", package], capture_output=True)
         if active.stdout.decode().strip() != pid:
             return
-        time.sleep(0.1)
-    raise AssertionError(f"Original player process {pid} is still running")
+        activity = adb("shell", "dumpsys", "activity", "-a", "-p", package, "activities")
+        if re.search(rb"\bmHaveState=true\b[^\n]*\n\s*state=STOPPED\b", activity):
+            adb("shell", "am", "kill", "--user", "current", package)
+        time.sleep(0.25)
+    (output / "reclaim-activity.txt").write_bytes(activity)
+    raise AssertionError(f"Android did not reclaim stopped player process {pid}")
 
 
 def compare_reader_buttons():
