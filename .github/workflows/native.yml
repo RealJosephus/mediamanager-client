@@ -23,6 +23,7 @@ on:
       - 'tests/native/build-multiview-fixture.sh'
       - 'pnpm-lock.yaml'
       - 'tools/build-native-linux.sh'
+      - 'tools/build-native-linux-deps.sh'
       - 'tools/patches/mpv-wayland-embed.patch'
       - 'tools/patches/mpv-spherical-projection.patch'
       - 'tools/patches/mpv-multiview.patch'
@@ -87,10 +88,26 @@ jobs:
         id: native-cache
         with:
           path: .test-input/native/install
-          key: linux-native-${{ runner.arch }}-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-linux.sh', 'tools/patches/mpv-wayland-embed.patch', 'tools/patches/mpv-spherical-projection.patch', 'tools/patches/mpv-multiview.patch', 'tools/patches/mpv-mkv-subtitle-seek.patch', 'apps/tauri/playback/multiview/*', 'apps/tauri/playback/wayland/*') }}
-      - name: Build GPL libmpv, FFmpeg and libplacebo from pinned source
+          key: linux-native-${{ runner.arch }}-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-linux*.sh', 'tools/patches/mpv-wayland-embed.patch', 'tools/patches/mpv-spherical-projection.patch', 'tools/patches/mpv-multiview.patch', 'tools/patches/mpv-mkv-subtitle-seek.patch', 'apps/tauri/playback/multiview/*', 'apps/tauri/playback/wayland/*') }}
+      - name: Restore the codec libraries for a player rebuild
         if: steps.native-cache.outputs.cache-hit != 'true'
-        run: bash tools/build-native-linux.sh .test-input/native
+        id: codecs
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .test-input/native/install
+          key: linux-codecs-${{ runner.arch }}-${{ steps.system.outputs.digest }}-${{ steps.sources.outputs.ffmpeg }}-${{ steps.sources.outputs.libplacebo }}-${{ steps.sources.outputs.libdovi }}-${{ hashFiles('tools/build-native-linux-deps.sh') }}
+      - name: Build FFmpeg, libplacebo and libdovi from pinned source
+        if: steps.native-cache.outputs.cache-hit != 'true' && steps.codecs.outputs.cache-hit != 'true'
+        run: bash tools/build-native-linux-deps.sh .test-input/native
+      - name: Cache the codec libraries before installing libmpv
+        if: steps.native-cache.outputs.cache-hit != 'true' && steps.codecs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .test-input/native/install
+          key: ${{ steps.codecs.outputs.cache-primary-key }}
+      - name: Build GPL libmpv from pinned source
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        run: bash tools/build-native-linux.sh .test-input/native --player-only
       - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         if: steps.native-cache.outputs.cache-hit != 'true'
         with:

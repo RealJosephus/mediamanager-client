@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+work=$(cd "$1" && pwd)
+prefix="$work/install"
+mkdir -p "$prefix" "$work/build-ffmpeg"
+export PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+export LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+cargo cinstall --release --locked --manifest-path "$work/libdovi/dolby_vision/Cargo.toml" \
+  --features capi --prefix "$prefix" --libdir "$prefix/lib"
+grep -q 'dovi_parse_unspec62_nalu' "$prefix/include/libdovi/rpu_parser.h"
+meson setup "$work/build-placebo" "$work/libplacebo" --prefix "$prefix" --libdir lib --buildtype release \
+  --wrap-mode nodownload -Ddemos=false -Dopengl=enabled -Dvulkan=enabled -Dlibdovi=enabled
+meson compile -C "$work/build-placebo" -j 4
+meson install -C "$work/build-placebo"
+(
+  cd "$work/build-ffmpeg"
+  "$work/ffmpeg/configure" --prefix="$prefix" --disable-static --enable-shared --enable-gpl --enable-version3 \
+    --enable-libass --enable-libdav1d --enable-libplacebo --enable-librubberband --enable-libx264 \
+    --disable-doc --disable-debug --disable-ffplay
+  make -j4
+  make install
+)
