@@ -108,6 +108,39 @@ test('reads video and audio WebM tracks and delegates unsupported or incomplete 
   assert.equal(await inspectLocalMedia(new Blob([new Uint8Array(0)])), undefined);
 });
 
+test('identifies single-stream Ogg audio from its first two pages without reading the full comments', async () => {
+  function page(packet: Buffer, flags: number, sequence: number, serial = 17) {
+    const header = Buffer.alloc(27), laces = Buffer.alloc(Math.floor(packet.length / 255) + 1, 255);
+    laces[laces.length - 1] = packet.length % 255;
+    header.write('OggS'); header[5] = flags; header[26] = laces.length;
+    header.writeUInt32LE(serial, 14); header.writeUInt32LE(sequence, 18);
+    return Buffer.concat([header, laces, packet]);
+  }
+  const opus = Buffer.alloc(19);
+  opus.write('OpusHead'); opus[8] = 1; opus[9] = 2;
+  const surround = Buffer.concat([opus, Buffer.from([4, 2, 0, 4, 1, 2, 3, 5])]);
+  surround[9] = 6; surround[18] = 1;
+  const vorbis = Buffer.alloc(30);
+  vorbis.write('\x01vorbis'); vorbis[11] = 2; vorbis.writeUInt32LE(48000, 12); vorbis[28] = 0xb8; vorbis[29] = 1;
+  const data = page(Buffer.from([0xf8, 0xff, 0xfe]), 4, 2);
+  for (const [packet, codec, marker] of [[opus, 'opus', 'OpusTags'], [surround, 'opus', 'OpusTags'],
+    [vorbis, 'vorbis', '\x03vorbis']] as const) {
+    const comments = Buffer.alloc(64000); comments.write(marker);
+    const id = page(packet, 2, 0), tags = page(comments, 0, 1);
+    const file = new File([id, tags, data], 'unknown.bin', { type: 'application/octet-stream' });
+    let read = 0;
+    const counted = { size: file.size, slice(start: number, end: number) { read += end - start; return file.slice(start, end); } } as Blob;
+    assert.deepEqual(await inspectLocalMedia(counted), { hasAudio: true, audioTrackCount: 1, contentType: 'audio/ogg; codecs="' + codec + '"' });
+    assert.ok(read <= 612);
+    assert.equal(await inspectLocalMedia(new Blob([id, page(packet, 2, 0, 18), tags, data])), undefined);
+    assert.equal(await inspectLocalMedia(new Blob([id, page(comments, 0, 1, 18), data])), undefined);
+    assert.equal(await inspectLocalMedia(new Blob([id, tags.subarray(0, -1)])), undefined);
+    assert.equal(await inspectLocalMedia(new Blob([id, page(Buffer.from('not tags'), 0, 1), data])), undefined);
+  }
+  const invalidMapping = Buffer.from(surround); invalidMapping[21] = 6;
+  assert.equal(await inspectLocalMedia(new Blob([page(invalidMapping, 2, 0), page(Buffer.from('OpusTags'), 0, 1), data])), undefined);
+});
+
 test('identifies standalone FLAC from STREAMINFO independently of the filename and MIME type', async () => {
   const header = Buffer.from([0x66, 0x4c, 0x61, 0x43, 0x80, 0, 0, 34]);
   const file = new File([header, Buffer.alloc(34), Buffer.from([0xff, 0xf8])], 'audio.bin', { type: 'application/octet-stream' });

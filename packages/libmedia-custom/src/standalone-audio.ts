@@ -1,3 +1,5 @@
+import { oggAudioType } from './ogg-audio.ts';
+
 const mpeg1Bitrates = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
 const mpeg2Bitrates = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
 const sampleRates = [44100, 48000, 32000];
@@ -58,7 +60,9 @@ function layer3FrameSize(header: Uint8Array) {
 
 /** Skip ID3 artwork and confirm the audio framing without reading the full track. */
 export async function standaloneAudioType(file: Blob, header: Uint8Array) {
-  if (ascii.decode(header.subarray(0, 4)) === 'RIFF') return waveAudioType(file, header);
+  const magic = ascii.decode(header.subarray(0, 4));
+  if (magic === 'OggS') return oggAudioType(file);
+  if (magic === 'RIFF') return waveAudioType(file, header);
   let start = 0;
   if (ascii.decode(header.subarray(0, 3)) === 'ID3') {
     const version = header[3]!, flags = header[5]!;

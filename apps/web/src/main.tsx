@@ -187,7 +187,7 @@ function PlayerApp() {
     <header className="top"><div className="brand"><img src="./app-icon.svg" alt="" />MediaManager</div>
       {file && <div className="file-actions"><button className="secondary" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
         <button className="secondary" onClick={() => picker.current?.click()}><Icon name="folder" />{t('player:openFiles')}</button></div>}</header>
-    <input ref={picker} type="file" multiple accept="video/*,audio/*,.mkv,.mka,.avi,.flv,.m2ts,.ts,.dts,.truehd,.vtt,.srt,.ass,.ssa" className="hidden"
+    <input ref={picker} type="file" multiple accept="video/*,audio/*,.mkv,.mka,.avi,.flv,.m2ts,.ts,.dts,.truehd,.oga,.ogg,.opus,.vtt,.srt,.ass,.ssa" className="hidden"
       aria-label={t('player:mediaFiles')} onChange={e => { if (e.target.files) choose(e.target.files); e.target.value = ''; }} />
     <input type="file" ref={folder} multiple {...{ webkitdirectory: '' }} className="hidden" aria-label={t('player:mediaFolder')}
       onChange={e => { if (e.target.files) choose(e.target.files, true); e.target.value = ''; }} />
