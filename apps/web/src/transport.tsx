@@ -54,6 +54,7 @@ export interface TransportState {
 
 interface Props {
   state: TransportState;
+  mediaId?: number | string;
   video?: HTMLVideoElement;
   chapters?: readonly PlaybackChapter[];
   immersive: boolean;
@@ -63,10 +64,10 @@ interface Props {
   onStop(): void;
 }
 
-function SeekBar({ state, video, chapters, onSeek }: Pick<Props, 'state' | 'video' | 'chapters' | 'onSeek'>) {
+function SeekBar({ state, mediaId, video, chapters, onSeek }: Pick<Props, 'state' | 'mediaId' | 'video' | 'chapters' | 'onSeek'>) {
   const t = useMessages();
   const frames = useRef<ReturnType<typeof watchPlayedFrames> | null>(null);
-  const source = video ?? chapters;
+  const source = video ?? mediaId;
   const [preview, setPreview] = useState<{ source: typeof source; seconds: number; x: number; url?: string }>();
   const duration = Number.isFinite(state.duration) ? state.duration : 0;
   useEffect(() => {
@@ -77,9 +78,9 @@ function SeekBar({ state, video, chapters, onSeek }: Pick<Props, 'state' | 'vide
     });
     frames.current = cache;
     return () => { frames.current = null; cache.close(); };
-  }, [video]);
+  }, [source, video]);
   function show(input: HTMLInputElement, clientX?: number) {
-    if ((!video?.videoWidth && !chapters?.length) || duration <= 0) return;
+    if (duration <= 0) return;
     const bounds = input.getBoundingClientRect();
     if (!bounds.width) return;
     const rtl = getComputedStyle(input).direction === 'rtl';
@@ -104,20 +105,20 @@ function SeekBar({ state, video, chapters, onSeek }: Pick<Props, 'state' | 'vide
       if (e.currentTarget.matches(':focus-visible')) show(e.currentTarget);
       onSeek(e.currentTarget.valueAsNumber);
     }} />
-    {preview && preview.source === source && <div className="seek-preview" aria-hidden="true" style={{ '--preview-x': preview.x + 'px' } as CSSProperties}>
+    {preview && preview.source === source && duration > 0 && <div className="seek-preview" aria-hidden="true" style={{ '--preview-x': preview.x + 'px' } as CSSProperties}>
       {preview.url && <img src={preview.url} alt="" />}
       {previewChapter && <span className="chapter" dir="auto">{previewChapter}</span>}
       <span className="time">{clock(preview.seconds)}</span>
     </div>}</>;
 }
 
-export function Transport({ state, video, chapters, immersive, onToggle, onSeek, onFull, onStop }: Props) {
+export function Transport({ state, mediaId, video, chapters, immersive, onToggle, onSeek, onFull, onStop }: Props) {
   const t = useMessages();
   const playLabel = state.ended ? t('common:replay') : state.paused ? t('common:play') : t('common:pause');
   return <div className="controls">
     <button aria-label={playLabel} onClick={onToggle}><Icon name={state.paused || state.ended ? 'play' : 'pause'} /></button>
     <span className="time">{clock(state.time)}</span>
-    <SeekBar state={state} video={video} chapters={chapters} onSeek={onSeek} />
+    <SeekBar state={state} mediaId={mediaId} video={video} chapters={chapters} onSeek={onSeek} />
     <span className="time">{clock(state.duration)}</span>
     <button aria-label={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} onClick={onFull}><Icon name="expand" /></button>
     <button aria-label={t('player:stop')} onClick={onStop}><Icon name="close" /></button>

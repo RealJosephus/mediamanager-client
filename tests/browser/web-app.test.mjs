@@ -183,14 +183,14 @@ test('switches native tracks by kind and discards late results after reopening t
       { kind: 'audio', id: 2, title: 'Commentary', language: 'fra', selected: false },
       { kind: 'subtitle', id: 1, title: null, language: 'eng', selected: true },
     ];
+    const chapters = [[{ start: 0, title: 'Opening' }, { start: 8, title: 'Finale' }], [{ start: 0, title: 'New chapter' }]];
     window.__TAURI_INTERNALS__ = { invoke: async (name, args) => {
       if (name === 'playback_status') return { title: 'Movie.mkv', trackRevision: window.trackRevision,
         paused: true, ended: false, time: 4, duration: 12 };
       if (name === 'playback_tracks') {
         window.trackReads++;
         const revision = window.trackRevision;
-        const result = { revision, chapters: revision === 1 ? [{ start: 0, title: 'Opening' }, { start: 8, title: 'Finale' }]
-          : [{ start: 0, title: 'New chapter' }], tracks: revision === 1 ? structuredClone(tracks)
+        const result = { revision, chapters: chapters[revision - 1] ?? [], tracks: revision === 1 ? structuredClone(tracks)
           : [{ kind: 'subtitle', id: 1, title: 'Replacement', language: null, selected: true }] };
         if (window.delayTracks && revision === 1) await new Promise(resolve => { window.releaseTracks = resolve; });
         return result;
@@ -232,13 +232,22 @@ test('switches native tracks by kind and discards late results after reopening t
   assert.equal(await pending.getAttribute('aria-disabled'), 'true');
   await page.keyboard.press('ArrowDown');
   assert.equal(await page.getByRole('listbox').count(), 0);
+  await page.mouse.move(bounds.x + bounds.width * 0.9, bounds.y + bounds.height / 2);
+  await page.locator('.seek-preview .chapter').filter({ hasText: 'Finale' }).waitFor();
   await page.evaluate(() => { window.trackRevision = 2; });
   await page.waitForFunction(() => window.trackReads === 5);
+  await page.locator('.seek-preview').waitFor({ state: 'detached' });
   await panel.click();
   await page.getByRole('button', { name: 'Subtitle track Replacement' }).waitFor();
   await page.evaluate(() => window.releaseTracks());
   assert.equal(await page.getByRole('button', { name: /Audio track/ }).count(), 0);
   assert.equal(await slider.getAttribute('aria-valuetext'), '0:04 of 0:12, New chapter');
+  await page.evaluate(() => { window.trackRevision = 3; });
+  await page.waitForFunction(() => window.trackReads === 6);
+  await page.mouse.move(bounds.x + bounds.width * 0.9, bounds.y + bounds.height / 2);
+  await page.locator('.seek-preview .time').filter({ hasText: '0:10' }).waitFor();
+  assert.equal(await page.locator('.seek-preview img, .seek-preview .chapter').count(), 0);
+  assert.equal(await slider.getAttribute('aria-valuetext'), '0:04 of 0:12');
   assert.equal(await page.getByRole('alert').count(), 0);
 });
 
@@ -998,6 +1007,18 @@ test('opens local media online and offline and loads the pinned engine only for 
     await outputTone(page, tone);
     assert.equal(await page.getByRole('button', { name: 'Picture in picture' }).count(), 0);
     assert.equal(await page.getByRole('button', { name: 'System fullscreen' }).count(), 0);
+    if (name === 'Recording.wav') {
+      await page.getByRole('button', { name: 'Pause', exact: true }).click();
+      const video = page.locator('.surface > video');
+      const time = await video.evaluate(v => v.currentTime);
+      const slider = page.getByRole('slider', { name: 'Seek' }), bounds = await slider.boundingBox();
+      await page.mouse.move(bounds.x + bounds.width * 0.8, bounds.y + bounds.height / 2);
+      await page.locator('.seek-preview .time').filter({ hasText: '0:04' }).waitFor();
+      assert.equal(await page.locator('.seek-preview img').count(), 0);
+      assert.equal(await video.evaluate(v => v.currentTime), time);
+      await slider.press('Home');
+      await page.locator('.seek-preview .time').filter({ hasText: '0:00' }).waitFor();
+    }
     await stop();
     assert.equal(await page.locator('video').count(), 0);
   }

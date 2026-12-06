@@ -82,7 +82,8 @@ export function NativePlayerApp() {
         save={layout => command('save_headset_layout', { documentRevision: state.documentRevision, layout })}
         enter={args => void command('enter_immersive', { ...args, documentRevision: state.documentRevision })} />}
     </div>}
-    {state.title && <Transport state={state} chapters={media?.chapters} immersive={immersive} onToggle={() => void toggle()}
+    {state.title && <Transport state={state} mediaId={state.trackRevision || state.documentRevision || state.title}
+      chapters={media?.chapters} immersive={immersive} onToggle={() => void toggle()}
       onSeek={seconds => void command('seek', { seconds })} onFull={() => void full(!immersive)} onStop={() => void command('stop')} />}
   </main>;
 }
