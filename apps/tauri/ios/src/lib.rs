@@ -1,6 +1,6 @@
 #![cfg(any(target_os = "ios", target_os = "tvos"))]
 
-use mediamanager_native_playback::NativePlayer;
+use mediamanager_native_playback::{NativePlayer, TrackKind};
 use serde_json::json;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::ptr::{self, NonNull};
@@ -104,6 +104,36 @@ pub unsafe extern "C" fn mm_ios_player_set_paused(player: *mut IosPlayer, paused
 }
 
 /// # Safety
+/// The caller owns a live handle and releases the returned JSON with mm_ios_player_free_string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mm_ios_player_tracks(player: *mut IosPlayer) -> *mut c_char {
+    let Some(player) = (unsafe { player.as_ref() }) else {
+        return ptr::null_mut();
+    };
+    CString::new(json!(player.0.tracks()).to_string()).map_or(ptr::null_mut(), CString::into_raw)
+}
+
+/// # Safety
+/// The caller must own a live handle and serialize playback commands.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mm_ios_player_select_track(
+    player: *mut IosPlayer,
+    revision: u64,
+    subtitle: bool,
+    id: u32,
+) -> bool {
+    let Some(player) = (unsafe { player.as_ref() }) else {
+        return false;
+    };
+    let kind = if subtitle {
+        TrackKind::Subtitle
+    } else {
+        TrackKind::Audio
+    };
+    report(player.0.select_track(revision, kind, id))
+}
+
+/// # Safety
 /// The caller serializes access and releases the returned JSON with mm_ios_player_free_string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mm_ios_player_snapshot(
@@ -120,6 +150,7 @@ pub unsafe extern "C" fn mm_ios_player_snapshot(
     } else {
         let state = player.0.status();
         json!({
+            "trackRevision": state.track_revision,
             "time": state.position.unwrap_or_default(), "duration": state.duration.unwrap_or_default(),
             "paused": state.paused, "ended": state.ended,
         })
@@ -128,7 +159,7 @@ pub unsafe extern "C" fn mm_ios_player_snapshot(
 }
 
 /// # Safety
-/// Release a string returned by mm_ios_player_snapshot exactly once.
+/// Release a JSON string returned by this bridge exactly once.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mm_ios_player_free_string(value: *mut c_char) {
     if !value.is_null() {

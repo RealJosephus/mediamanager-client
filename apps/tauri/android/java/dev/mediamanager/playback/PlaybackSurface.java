@@ -394,6 +394,16 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         return player == 0 ? "{}" : info(player);
     }
 
+    public String tracks() {
+        requireOpen();
+        return player == 0 ? "{\"revision\":0,\"tracks\":[]}" : trackList(player);
+    }
+
+    public void selectTrack(long revision, boolean subtitle, int id) {
+        requireOpen();
+        chooseTrack(player, revision, subtitle, id);
+    }
+
     @Override public void surfaceCreated(SurfaceHolder holder) {
         if (holder == picture.getHolder()) pictureReady = true;
         else if (subtitleLayer != null && holder == subtitleLayer.getHolder()) subtitlesReady = true;
@@ -463,5 +473,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     static native void hevcStereo(long player);
     static native void headsetToneMap(long player);
     static native String info(long player);
+    static native String trackList(long player);
+    static native void chooseTrack(long player, long revision, boolean subtitle, int id);
     static native void release(long player);
 }

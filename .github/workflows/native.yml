@@ -17,6 +17,7 @@ on:
       - 'tests/native/wayland-desktop.py'
       - 'tests/native/wayland-pointer.c'
       - 'tests/native/stereo-fixtures.py'
+      - 'tests/native/track-fixture.py'
       - 'tests/native/hdr-fixtures.py'
       - 'tests/native/multiview-fixture.py'
       - 'tests/native/build-multiview-fixture.sh'
@@ -78,7 +79,7 @@ jobs:
             libegl-dev libgl-dev libx11-dev libxext-dev libxrandr-dev libxpresent-dev libxss-dev \
             libxinerama-dev libxi-dev libxkbcommon-x11-dev libdrm-dev xvfb xauth mesa-vulkan-drivers libgl1-mesa-dri \
             libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev xdotool x11-utils openbox xcompmgr dbus-x11 python3-pil python3-xlib \
-            libwayland-dev wayland-protocols sway grim wtype
+            libwayland-dev wayland-protocols sway grim wtype libpulse-dev pulseaudio pulseaudio-utils
       - id: system
         run: echo "digest=$(dpkg-query -W | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -109,6 +110,7 @@ jobs:
           prefix="$PWD/.test-input/native/install"
           export LD_LIBRARY_PATH="$prefix/lib" LIBRARY_PATH="$prefix/lib"
           export NATIVE_MEDIA_FIXTURE="$PWD/.test-input/native/green video.mkv"
+          export NATIVE_TRACK_FIXTURE="$PWD/.test-input/native/tracks.mkv"
           export NATIVE_STEREO_FIXTURES="$PWD/.test-input/native/stereo"
           export NATIVE_HDR_FIXTURES="$PWD/.test-input/hdr"
           (cd "$NATIVE_HDR_FIXTURES" && sha256sum -c SHA256SUMS)
@@ -119,6 +121,10 @@ jobs:
             $(pkg-config --cflags --libs libavcodec libavutil) -o "$RUNNER_TEMP/stereo-pair"
           "$RUNNER_TEMP/stereo-pair"
           python3 tests/native/stereo-fixtures.py "$prefix/bin" "$NATIVE_STEREO_FIXTURES"
+          python3 tests/native/track-fixture.py "$prefix/bin/ffmpeg" "$NATIVE_TRACK_FIXTURE"
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=tracks rate=48000 channels=1
+          export PULSE_SINK=tracks
           "$prefix/bin/ffmpeg" -loglevel error -f lavfi -i 'color=c=lime:s=128x72:r=24:d=8' -an \
             -c:v ffv1 -threads 1 -flags:v +bitexact -fflags +bitexact "$NATIVE_MEDIA_FIXTURE"
           sha256sum "$NATIVE_MEDIA_FIXTURE" "$prefix/lib/"libmpv.so.*.*.*

@@ -1,12 +1,15 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 
 typedef struct MMIosPlayer MMIosPlayer;
 MMIosPlayer * _Nullable mm_ios_player_create(void * _Nonnull metalLayer, bool allowSoftware);
 bool mm_ios_player_open(MMIosPlayer * _Nonnull player, const char * _Nonnull path, double seconds, bool paused);
 bool mm_ios_player_seek(MMIosPlayer * _Nonnull player, double seconds);
 bool mm_ios_player_set_paused(MMIosPlayer * _Nonnull player, bool paused);
+char * _Nullable mm_ios_player_tracks(MMIosPlayer * _Nonnull player);
+bool mm_ios_player_select_track(MMIosPlayer * _Nonnull player, uint64_t revision, bool subtitle, uint32_t id);
 bool mm_ios_player_set_sample_output(MMIosPlayer * _Nonnull player, void * _Nullable layer);
 char * _Nullable mm_ios_player_snapshot(MMIosPlayer * _Nonnull player, bool statistics);
 void mm_ios_player_free_string(char * _Nonnull value);

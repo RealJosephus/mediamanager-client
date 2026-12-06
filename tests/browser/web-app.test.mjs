@@ -68,6 +68,69 @@ test('touching hidden web and native controls reveals them before a second tap p
   }
 });
 
+test('switches native tracks by kind and discards late results after reopening the same title', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 720 } });
+  await page.addInitScript(() => {
+    window.trackRevision = 1;
+    window.trackRequests = [];
+    window.trackReads = 0;
+    const tracks = [
+      { kind: 'audio', id: 1, title: 'Main', language: 'eng', selected: true },
+      { kind: 'audio', id: 2, title: 'Commentary', language: 'fra', selected: false },
+      { kind: 'subtitle', id: 1, title: null, language: 'eng', selected: true },
+    ];
+    window.__TAURI_INTERNALS__ = { invoke: async (name, args) => {
+      if (name === 'playback_status') return { title: 'Movie.mkv', trackRevision: window.trackRevision,
+        paused: true, ended: false, time: 4, duration: 12 };
+      if (name === 'playback_tracks') {
+        window.trackReads++;
+        const revision = window.trackRevision;
+        const result = { revision, tracks: revision === 1 ? structuredClone(tracks)
+          : [{ kind: 'subtitle', id: 1, title: 'Replacement', language: null, selected: true }] };
+        if (window.delayTracks && revision === 1) await new Promise(resolve => { window.releaseTracks = resolve; });
+        return result;
+      }
+      if (name === 'select_playback_track') {
+        window.trackRequests.push(args);
+        if (args.revision !== window.trackRevision) throw Error('Stale movie');
+        for (const track of tracks) if (track.kind === args.kind) track.selected = track.id === args.id;
+        return;
+      }
+      throw Error('Unexpected native command ' + name);
+    } };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/?native`);
+  const panel = page.getByText('Audio and subtitles', { exact: true });
+  await panel.click();
+  const audio = page.getByRole('button', { name: /Audio track Main · English/ });
+  await audio.press('ArrowDown');
+  await page.getByRole('option', { name: 'Commentary · French' }).press('Enter');
+  await page.getByRole('button', { name: /Audio track Commentary · French/ }).waitFor();
+  await page.getByRole('button', { name: /Subtitle track Track 1 · English/ }).click();
+  await page.getByRole('option', { name: 'Off', exact: true }).click();
+  await page.getByRole('button', { name: 'Subtitle track Off' }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.trackRequests), [
+    { revision: 1, kind: 'audio', id: 2 }, { revision: 1, kind: 'subtitle', id: 0 },
+  ]);
+  assert.equal(await page.evaluate(() => window.trackReads), 3);
+  await page.evaluate(() => { window.delayTracks = true; });
+  await page.getByRole('button', { name: 'Subtitle track Off' }).click();
+  await page.getByRole('option', { name: 'Track 1 · English' }).click();
+  await page.waitForFunction(() => !!window.releaseTracks);
+  await page.evaluate(() => { window.trackRevision = 2; });
+  await page.waitForFunction(() => window.trackReads === 5);
+  await panel.click();
+  await page.getByRole('button', { name: 'Subtitle track Replacement' }).waitFor();
+  await page.evaluate(() => window.releaseTracks());
+  assert.equal(await page.getByRole('button', { name: /Audio track/ }).count(), 0);
+  assert.equal(await page.getByRole('alert').count(), 0);
+});
+
 test('offers system Picture in Picture only when the current native movie supports it', async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

@@ -341,6 +341,15 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         }
         null
     }
+    @Command fun tracks(invoke: Invoke) = withVideo(invoke) { JSObject(it.tracks()) }
+    @Command fun selectTrack(invoke: Invoke) = withVideo(invoke) { surface ->
+        val args = invoke.getArgs()
+        val subtitle = args.getBoolean("subtitle")
+        val id = args.getInt("id")
+        surface.selectTrack(args.getLong("revision"), subtitle, id)
+        if (subtitle) subtitleTrack = id
+        null
+    }
     @Command fun statistics(invoke: Invoke) = withVideo(invoke) { surface ->
         JSObject(surface.statistics()).apply {
             if (headTracking && computeInfo.isDone) put("headsetCompute", computeInfo.get())

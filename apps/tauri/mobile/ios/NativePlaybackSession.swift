@@ -97,17 +97,33 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         if !enabled { surface.resumeMetal() }
     }
 
+    private func readJSON(_ pointer: UnsafeMutablePointer<CChar>?) throws -> [String: Any] {
+        guard let value = pointer else { throw NativePlaybackError("Cannot read playback state") }
+        defer { mm_ios_player_free_string(value) }
+        let data = Data(bytes: value, count: strlen(value))
+        guard let result = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw NativePlaybackError("Invalid playback state")
+        }
+        return result
+    }
+
+    func tracks() throws -> [String: Any] {
+        guard let player else { return ["revision": 0, "tracks": []] }
+        return try readJSON(mm_ios_player_tracks(player))
+    }
+
+    func selectTrack(revision: UInt64, subtitle: Bool, id: UInt32) throws {
+        guard let player, mm_ios_player_select_track(player, revision, subtitle, id) else {
+            throw NativePlaybackError("The requested track is unavailable")
+        }
+    }
+
     func snapshot(statistics: Bool = false) throws -> [String: Any] {
         guard let player else {
             if statistics { return [:] }
             return ["title": NSNull(), "time": 0.0, "duration": 0.0, "paused": true, "ended": false]
         }
-        guard let value = mm_ios_player_snapshot(player, statistics) else { throw NativePlaybackError("Cannot read playback state") }
-        defer { mm_ios_player_free_string(value) }
-        let data = Data(bytes: value, count: strlen(value))
-        guard var result = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw NativePlaybackError("Invalid playback state")
-        }
+        var result = try readJSON(mm_ios_player_snapshot(player, statistics))
         if let message = result["error"] as? String { stop(); throw NativePlaybackError(message) }
         if !statistics {
             result["title"] = file?.url.lastPathComponent

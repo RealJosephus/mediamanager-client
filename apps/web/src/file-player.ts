@@ -1,4 +1,4 @@
-import { mediaLanguageName, message as t } from '@mediamanager/i18n';
+import { mediaLanguageName, mediaTrackLabel, message as t } from '@mediamanager/i18n';
 import { attachVideoTextTracks, openWebPlayback } from '@mediamanager/libmedia-custom/native-playback';
 import type { LocalCaption } from '@mediamanager/libmedia-custom/local-library';
 import { subRipToWebVtt } from '@mediamanager/libmedia-custom/subrip';
@@ -55,9 +55,7 @@ export function loadPlaybackDecoder() {
 
 interface AudioTrack { id: number; title?: string; language?: string }
 export function audioTrackLabel(track: AudioTrack) {
-  const title = track.title?.trim() || t('player:numberedTrack', { number: track.id + 1 });
-  const language = mediaLanguageName(track.language);
-  return language && title.toLowerCase() !== language.toLowerCase() ? title + ' · ' + language : title;
+  return mediaTrackLabel(track, track.id + 1);
 }
 
 export interface FilePlayback {

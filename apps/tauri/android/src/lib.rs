@@ -5,7 +5,7 @@ mod layouts;
 use jni::JNIEnv;
 use jni::objects::{GlobalRef, JClass, JObject, JString};
 use jni::sys::{JNI_TRUE, jboolean, jdouble, jint, jlong, jstring};
-use mediamanager_native_playback::NativePlayer;
+use mediamanager_native_playback::{NativePlayer, TrackKind};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -204,6 +204,35 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_info(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_trackList(
+    env: JNIEnv,
+    _: JClass,
+    id: jlong,
+) -> jstring {
+    playback_json(env, id, false, |p| serde_json::to_string(&p.tracks()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_chooseTrack(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    revision: jlong,
+    subtitle: jboolean,
+    track: jint,
+) {
+    let kind = if subtitle == JNI_TRUE {
+        TrackKind::Subtitle
+    } else {
+        TrackKind::Audio
+    };
+    checked(
+        &mut env,
+        with_player(id, |p| p.select_track(revision as u64, kind, track as u32)),
+    );
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_snapshot(
     env: JNIEnv,
     _: JClass,
@@ -212,6 +241,7 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_snapshot(
     playback_json(env, id, true, |p| {
         let state = p.status();
         serde_json::to_string(&serde_json::json!({
+            "trackRevision": state.track_revision,
             "time": state.position.unwrap_or_default(),
             "duration": state.duration.unwrap_or_default(),
             "paused": state.paused,

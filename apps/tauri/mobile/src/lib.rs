@@ -34,6 +34,31 @@ async fn playback_statistics(webview: Webview) -> Result<Value, String> {
 }
 
 #[tauri::command]
+async fn playback_tracks(webview: Webview) -> Result<Value, String> {
+    call(webview, "tracks", json!({})).await
+}
+
+#[tauri::command]
+async fn select_playback_track(
+    webview: Webview,
+    revision: u64,
+    kind: String,
+    id: u32,
+) -> Result<Value, String> {
+    let subtitle = match kind.as_str() {
+        "audio" => false,
+        "subtitle" => true,
+        _ => return Err("Unknown playback track type".into()),
+    };
+    call(
+        webview,
+        "selectTrack",
+        json!({ "revision": revision, "subtitle": subtitle, "id": id }),
+    )
+    .await
+}
+
+#[tauri::command]
 async fn set_paused(webview: Webview, paused: bool) -> Result<Value, String> {
     call(webview, "setPaused", json!({ "paused": paused })).await
 }
@@ -118,6 +143,8 @@ pub fn run() {
             choose_file,
             playback_status,
             playback_statistics,
+            playback_tracks,
+            select_playback_track,
             save_headset_layout,
             enter_immersive,
             set_paused,

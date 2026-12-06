@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { Icon, Transport, useIdleControls, type TransportState } from './transport';
 import { StatisticsPanel, type PlaybackStatistics } from './playback-statistics';
 import { HeadsetOptions } from './headset-options';
+import { NativeTrackMenus } from './native-tracks';
 import type { SavedHeadsetLayout } from './headset-layout';
 
 interface Status extends TransportState {
@@ -11,6 +12,7 @@ interface Status extends TransportState {
   stereoMode?: string; projectionMode?: string; displayAspect?: number; hasSubtitles?: boolean; savedLayout?: SavedHeadsetLayout; layoutPending?: boolean;
   safeAreaPixels?: { top: number; right: number; bottom: number; left: number };
   keepControlsVisible?: boolean;
+  trackRevision?: number;
 }
 
 async function readStatistics(): Promise<PlaybackStatistics> {
@@ -65,6 +67,7 @@ export function NativePlayerApp() {
       <button className="secondary" onClick={() => void command('choose_file')}><Icon name="folder" />{t('player:openFile')}</button>
     </header>
     {state.title && <div className="native-statistics"><StatisticsPanel read={readStatistics} />
+      {state.trackRevision ? <NativeTrackMenus key={state.trackRevision} revision={state.trackRevision} /> : null}
       {state.pictureInPictureAvailable && <button className="secondary" onClick={() => void command('picture_in_picture')}>
         {t('player:pictureInPicture')}</button>}
       {state.immersiveAvailable && <HeadsetOptions key={state.documentRevision ?? state.title}

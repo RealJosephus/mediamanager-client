@@ -22,6 +22,7 @@
   "output": "Video output",
   "audioSource": "Audio source",
   "audioTrack": "Audio track",
+  "audioAndSubtitles": "Audio and subtitles",
   "audioTracks": "Audio tracks",
   "showAllAudioTracks": "Show all audio tracks",
   "audioTracksUnavailable": "The decoder could not open all the audio tracks in this file.",

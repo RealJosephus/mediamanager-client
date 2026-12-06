@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use mediamanager_native_playback::NativePlayer;
+use mediamanager_native_playback::{NativePlayer, TrackKind};
 use raw_window_handle::{RawWindowHandle, WindowHandle, XcbWindowHandle};
 use std::error::Error;
 use std::num::NonZeroU32;
@@ -39,6 +39,149 @@ fn until(description: &str, mut condition: impl FnMut() -> bool) {
         assert!(start.elapsed() < Duration::from_secs(12), "{description}");
         sleep(Duration::from_millis(25));
     }
+}
+
+fn check_tone(frequency: usize) -> Result<(), Box<dyn Error>> {
+    let output = std::process::Command::new("timeout")
+        .args([
+            "2",
+            "parec",
+            "--device=tracks.monitor",
+            "--rate=48000",
+            "--channels=1",
+            "--format=s16le",
+            "--latency-msec=50",
+            "--raw",
+        ])
+        .output()?;
+    assert_eq!(
+        output.status.code(),
+        Some(124),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let pcm: Vec<_> = output
+        .stdout
+        .chunks_exact(2)
+        .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+        .collect();
+    let audible = pcm
+        .chunks_exact(4800)
+        .filter(|window| {
+            let cycles = window
+                .windows(2)
+                .filter(|pair| pair[0] <= 0 && pair[1] > 0)
+                .count();
+            cycles.abs_diff(frequency / 10) <= 1 && window.iter().any(|&v| v > 500)
+        })
+        .count();
+    assert!(
+        audible >= 3,
+        "missing {frequency} Hz at the audio output ({} samples, {audible} matching windows)",
+        pcm.len()
+    );
+    Ok(())
+}
+
+fn check_tracks(surface: &Surface) -> Result<(), Box<dyn Error>> {
+    let movie = std::env::var("NATIVE_TRACK_FIXTURE")?;
+    let mut player = NativePlayer::attach(surface.handle(), true)?;
+    player.open_at(&movie, 2.0, true)?;
+    until("the multitrack movie did not load", || {
+        assert!(player.take_error().is_none());
+        player.status().track_revision != 0
+            && player
+                .status()
+                .position
+                .is_some_and(|t| (2.0 - t).abs() < 0.1)
+    });
+    let list = player.tracks();
+    assert_eq!(list.tracks.len(), 4);
+    for (kind, id, title, languages) in [
+        (TrackKind::Audio, 1, "Main", &["eng", "en"][..]),
+        (TrackKind::Audio, 2, "Commentary", &["fra", "fre", "fr"][..]),
+        (TrackKind::Subtitle, 1, "Left", &["eng", "en"][..]),
+        (TrackKind::Subtitle, 2, "Right", &["fra", "fre", "fr"][..]),
+    ] {
+        let track = list
+            .tracks
+            .iter()
+            .find(|t| t.kind == kind && t.id == id)
+            .unwrap();
+        assert_eq!(track.title.as_deref(), Some(title));
+        assert!(
+            languages.contains(&track.language.as_deref().unwrap()),
+            "{track:?}"
+        );
+    }
+    let revision = list.revision;
+    for (id, hz) in [(1, 440), (2, 880)] {
+        player.select_track(revision, TrackKind::Audio, id)?;
+        until(
+            "audio selection did not preserve the paused timeline",
+            || {
+                let state = player.status();
+                state.paused
+                    && state.position.is_some_and(|t| (2.0 - t).abs() < 0.1)
+                    && player
+                        .tracks()
+                        .tracks
+                        .iter()
+                        .any(|t| t.kind == TrackKind::Audio && t.id == id && t.selected)
+            },
+        );
+        player.set_paused(false)?;
+        check_tone(hz)?;
+        player.set_paused(true)?;
+        player.seek(2.0)?;
+        until("the paused seek did not settle", || {
+            player
+                .status()
+                .position
+                .is_some_and(|t| (2.0 - t).abs() < 0.1)
+        });
+    }
+    for id in [1, 2, 0] {
+        player.select_track(revision, TrackKind::Subtitle, id)?;
+        until(
+            "the selected subtitle did not reach the paused video",
+            || {
+                let matches = |x, expected: [u8; 3]| {
+                    surface
+                        .pixel(x, 32)
+                        .iter()
+                        .zip(expected)
+                        .all(|(a, b)| a.abs_diff(b) < 30)
+                };
+                let state = player.status();
+                state.paused
+                    && state.position.is_some_and(|t| (2.0 - t).abs() < 0.1)
+                    && matches(40, if id == 1 { [0, 0, 255] } else { [0, 255, 0] })
+                    && matches(240, if id == 2 { [255, 0, 0] } else { [0, 255, 0] })
+            },
+        );
+    }
+    assert!(player.select_track(revision, TrackKind::Audio, 0).is_err());
+    assert!(
+        player
+            .select_track(revision, TrackKind::Subtitle, 3)
+            .is_err()
+    );
+    player.open_at(&movie, 2.0, true)?;
+    assert!(player.select_track(revision, TrackKind::Audio, 1).is_err());
+    until("reopening the same file did not publish new tracks", || {
+        assert!(player.take_error().is_none());
+        let next = player.status().track_revision;
+        next != 0 && next != revision
+    });
+    assert!(
+        player
+            .select_track(revision, TrackKind::Subtitle, 0)
+            .is_err()
+    );
+    player.stop()?;
+    assert!(player.tracks().tracks.is_empty());
+    Ok(())
 }
 
 fn check_srgb_mapping(surface: &Surface, fixtures: &std::path::Path) -> Result<(), Box<dyn Error>> {
@@ -296,5 +439,6 @@ fn embeds_gpu_next_resizes_seeks_and_joins_the_video_child() -> Result<(), Box<d
     );
     let hdr = std::env::var("NATIVE_HDR_FIXTURES")?;
     check_srgb_mapping(&surface, std::path::Path::new(&hdr))?;
+    check_tracks(&surface)?;
     Ok(())
 }

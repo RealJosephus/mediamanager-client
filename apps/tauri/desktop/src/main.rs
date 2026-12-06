@@ -10,7 +10,7 @@ mod platform;
 #[path = "windows.rs"]
 mod platform;
 
-use mediamanager_native_playback::NativePlayer;
+use mediamanager_native_playback::{NativePlayer, PlaybackTracks, TrackKind};
 use platform::Surface;
 use serde::Serialize;
 use std::cell::RefCell;
@@ -46,8 +46,10 @@ fn open(path: &Path) -> Result<(), String> {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Status {
     title: Option<String>,
+    track_revision: u64,
     time: f64,
     duration: f64,
     paused: bool,
@@ -78,6 +80,7 @@ fn playback_status(window: WebviewWindow) -> Result<Status, String> {
         }
         Ok(Status {
             title: name,
+            track_revision: status.track_revision,
             time: status.position.unwrap_or_default(),
             duration: status.duration.unwrap_or_default(),
             paused: status.paused,
@@ -89,6 +92,16 @@ fn playback_status(window: WebviewWindow) -> Result<Status, String> {
 #[tauri::command]
 fn playback_statistics() -> Result<mediamanager_native_playback::PlaybackStatistics, String> {
     with_player(|state| Ok(state.player.statistics()))
+}
+
+#[tauri::command]
+fn playback_tracks() -> Result<PlaybackTracks, String> {
+    with_player(|state| Ok(state.player.tracks()))
+}
+
+#[tauri::command]
+fn select_playback_track(revision: u64, kind: TrackKind, id: u32) -> Result<(), String> {
+    with_player(|state| state.player.select_track(revision, kind, id))
 }
 
 #[tauri::command]
@@ -159,6 +172,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             playback_status,
             playback_statistics,
+            playback_tracks,
+            select_playback_track,
             choose_file,
             set_paused,
             seek,

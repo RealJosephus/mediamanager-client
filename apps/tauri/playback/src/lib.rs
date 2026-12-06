@@ -1,16 +1,22 @@
 use libmpv2_sys as mpv;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use std::cell::Cell;
 use std::ffi::{CStr, CString};
 use std::ptr::{self, NonNull};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_TRACK_REVISION: AtomicU64 = AtomicU64::new(1);
 
 /// Owns the mpv core and its video child for the lifetime of the host surface.
 pub struct NativePlayer<S> {
     core: NonNull<mpv::mpv_handle>,
+    track_revision: Cell<u64>,
     _surface: S,
 }
 
 #[derive(Debug)]
 pub struct PlaybackStatus {
+    pub track_revision: u64,
     pub video_output: Option<String>,
     pub position: Option<f64>,
     pub duration: Option<f64>,
@@ -19,6 +25,28 @@ pub struct PlaybackStatus {
     pub paused: bool,
     pub idle: bool,
     pub ended: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TrackKind {
+    Audio,
+    Subtitle,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct PlaybackTrack {
+    pub kind: TrackKind,
+    pub id: u32,
+    pub title: Option<String>,
+    pub language: Option<String>,
+    pub selected: bool,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct PlaybackTracks {
+    pub revision: u64,
+    pub tracks: Vec<PlaybackTrack>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -144,6 +172,7 @@ impl<S> NativePlayer<S> {
             NonNull::new(unsafe { mpv::mpv_create() }).ok_or("Cannot create the mpv core")?;
         let player = Self {
             core,
+            track_revision: Cell::new(0),
             _surface: surface,
         };
         for (name, value) in [
@@ -201,7 +230,9 @@ impl<S> NativePlayer<S> {
     }
 
     pub fn open(&self, source: &str) -> Result<(), String> {
-        self.command(&["loadfile", source, "replace"])
+        self.command(&["loadfile", source, "replace"])?;
+        self.track_revision.set(0);
+        Ok(())
     }
 
     pub fn open_at(&self, source: &str, seconds: f64, paused: bool) -> Result<(), String> {
@@ -215,7 +246,9 @@ impl<S> NativePlayer<S> {
             "replace",
             "-1",
             &format!("start={seconds:.6}"),
-        ])
+        ])?;
+        self.track_revision.set(0);
+        Ok(())
     }
 
     #[cfg(target_os = "android")]
@@ -315,7 +348,9 @@ impl<S> NativePlayer<S> {
     }
 
     pub fn stop(&self) -> Result<(), String> {
-        self.command(&["stop"])
+        self.command(&["stop"])?;
+        self.track_revision.set(0);
+        Ok(())
     }
 
     fn property(&self, name: &CStr) -> Option<String> {
@@ -331,6 +366,65 @@ impl<S> NativePlayer<S> {
 
     pub fn version(&self) -> Option<String> {
         self.property(c"mpv-version")
+    }
+
+    pub fn tracks(&self) -> PlaybackTracks {
+        let revision = self.track_revision.get();
+        let mut tracks = Vec::new();
+        if revision != 0 {
+            let count = self
+                .property(c"track-list/count")
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(0);
+            let audio = self
+                .property(c"current-tracks/audio/id")
+                .and_then(|v| v.parse::<u32>().ok());
+            let subtitle = self
+                .property(c"current-tracks/sub/id")
+                .and_then(|v| v.parse::<u32>().ok());
+            for index in 0..count {
+                let field = |key: &str| {
+                    self.property(&CString::new(format!("track-list/{index}/{key}")).ok()?)
+                };
+                let (kind, selected_id) = match field("type").as_deref() {
+                    Some("audio") => (TrackKind::Audio, audio),
+                    Some("sub") => (TrackKind::Subtitle, subtitle),
+                    _ => continue,
+                };
+                if let Some(id) = field("id").and_then(|v| v.parse().ok()) {
+                    tracks.push(PlaybackTrack {
+                        kind,
+                        id,
+                        title: field("title"),
+                        language: field("lang"),
+                        selected: selected_id == Some(id),
+                    });
+                }
+            }
+        }
+        PlaybackTracks { revision, tracks }
+    }
+
+    pub fn select_track(&self, revision: u64, kind: TrackKind, id: u32) -> Result<(), String> {
+        if revision == 0 || self.track_revision.get() != revision {
+            return Err("The selected media has changed".into());
+        }
+        if kind == TrackKind::Subtitle && id == 0 {
+            return self.command(&["set", "sid", "no"]);
+        }
+        if !self
+            .tracks()
+            .tracks
+            .iter()
+            .any(|track| track.kind == kind && track.id == id)
+        {
+            return Err("The requested track is unavailable".into());
+        }
+        let property = match kind {
+            TrackKind::Audio => "aid",
+            TrackKind::Subtitle => "sid",
+        };
+        self.command(&["set", property, &id.to_string()])
     }
 
     pub fn statistics(&self) -> PlaybackStatistics {
@@ -398,8 +492,14 @@ impl<S> NativePlayer<S> {
             }
             if event.event_id == mpv::mpv_event_id_MPV_EVENT_START_FILE {
                 last = None;
+                self.track_revision.set(0);
+            }
+            if event.event_id == mpv::mpv_event_id_MPV_EVENT_FILE_LOADED {
+                self.track_revision
+                    .set(NEXT_TRACK_REVISION.fetch_add(1, Ordering::Relaxed));
             }
             if event.event_id == mpv::mpv_event_id_MPV_EVENT_END_FILE {
+                self.track_revision.set(0);
                 let end = unsafe { &*event.data.cast::<mpv::mpv_event_end_file>() };
                 if end.reason == mpv::mpv_end_file_reason_MPV_END_FILE_REASON_ERROR {
                     last = Some(mpv::mpv_error_str(end.error).to_owned());
@@ -410,6 +510,7 @@ impl<S> NativePlayer<S> {
 
     pub fn status(&self) -> PlaybackStatus {
         PlaybackStatus {
+            track_revision: self.track_revision.get(),
             video_output: self.property(c"current-vo"),
             position: self.property(c"time-pos").and_then(|v| v.parse().ok()),
             duration: self.property(c"duration").and_then(|v| v.parse().ok()),

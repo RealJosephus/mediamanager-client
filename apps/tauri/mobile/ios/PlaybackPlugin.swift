@@ -3,6 +3,7 @@ import UIKit
 import WebKit
 
 private struct PauseArgs: Decodable { let paused: Bool }
+private struct TrackArgs: Decodable { let revision: UInt64; let subtitle: Bool; let id: UInt32 }
 private struct SeekArgs: Decodable { let seconds: Double }
 private struct FullscreenArgs: Decodable { let enabled: Bool }
 
@@ -80,6 +81,14 @@ final class PlaybackPlugin: Plugin {
         }
     }
     @objc func statistics(_ invoke: Invoke) { withPlayback(invoke) { try $0.snapshot(statistics: true) } }
+    @objc func tracks(_ invoke: Invoke) { withPlayback(invoke) { try $0.tracks() } }
+    @objc func selectTrack(_ invoke: Invoke) {
+        withPlayback(invoke) { player in
+            let args = try invoke.parseArgs(TrackArgs.self)
+            try player.selectTrack(revision: args.revision, subtitle: args.subtitle, id: args.id)
+            return nil
+        }
+    }
     @objc func setPaused(_ invoke: Invoke) {
         withPlayback(invoke) { try $0.setPaused(invoke.parseArgs(PauseArgs.self).paused); return nil }
     }

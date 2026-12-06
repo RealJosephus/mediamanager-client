@@ -86,6 +86,11 @@ aside button[aria-current] { background: #1d1d1f; }
 .native-header button { margin-inline-start: auto; }
 .headset-options { padding-block: 0.5rem; }
 .headset-options summary { cursor: pointer; }
+.native-tracks { padding-block: .5rem; }
+.native-tracks summary { cursor: pointer; }
+.native-tracks fieldset { border: 0; min-width: 0; padding: 0; margin: 0; }
+.native-tracks .choice-trigger { min-width: 0; }
+.native-tracks .choice-trigger span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .headset-options[open] { max-height: 65vh; overflow-y: auto; }
 .headset-options input[type="range"] { width: clamp(5rem, 14vw, 11rem); }
 .headset-options output { min-width: 3rem; font-variant-numeric: tabular-nums; }

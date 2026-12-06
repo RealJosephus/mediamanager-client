@@ -1,0 +1,43 @@
+"""Build a movie with independently identifiable audio and subtitle tracks."""
+
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+def build(ffmpeg, output):
+    with tempfile.TemporaryDirectory() as work:
+        captions = []
+        for name, x, color in [("Left", 16, "0000FF"), ("Right", 216, "FF0000")]:
+            path = Path(work) / f"{name}.ass"
+            path.write_text(
+                "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n"
+                "[V4+ Styles]\n"
+                "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+                "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+                "Alignment, MarginL, MarginR, MarginV, Encoding\n"
+                "Style: Default,sans-serif,20,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,"
+                "0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n"
+                "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                f"Dialogue: 0,0:00:00.00,0:00:20.00,Default,,0,0,0,,"
+                f"{{\\an7\\pos({x},16)\\bord0\\shad0\\1c&H{color}&\\p1}}m 0 0 l 48 0 48 32 0 32\n",
+                encoding="utf-8",
+            )
+            captions.extend(["-i", str(path)])
+        subprocess.run([
+            ffmpeg, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=lime:s=320x180:r=12:d=20",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20",
+            "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=20", *captions,
+            "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:s", "-map", "4:s",
+            "-c:v", "ffv1", "-threads", "1", "-c:a", "flac", "-c:s", "ass",
+            "-metadata:s:a:0", "title=Main", "-metadata:s:a:0", "language=eng",
+            "-metadata:s:a:1", "title=Commentary", "-metadata:s:a:1", "language=fra",
+            "-metadata:s:s:0", "title=Left", "-metadata:s:s:0", "language=eng",
+            "-metadata:s:s:1", "title=Right", "-metadata:s:s:1", "language=fra",
+            "-disposition:a:0", "default", "-disposition:a:1", "0", str(output),
+        ], check=True)
+
+
+if __name__ == "__main__":
+    build(*sys.argv[1:])
