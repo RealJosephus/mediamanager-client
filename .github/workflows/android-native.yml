@@ -191,6 +191,7 @@ jobs:
           path: |
             .test-output/surface-apk/screen.png
             .test-output/surface-apk/activity-exit.txt
+            .test-output/surface-apk/surface-events.txt
             .test-output/surface-apk/memory.txt
             .test-output/surface-apk/device.log
             .test-output/surface-apk/spatial-mpv-gpu-*.log

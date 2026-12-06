@@ -15,6 +15,23 @@ def adb(*args):
     return subprocess.check_output(["adb", *args], timeout=20)
 
 
+def surface_events():
+    events = adb("exec-out", "run-as", package, "cat", "files/surface-events.txt")
+    (out / "surface-events.txt").write_bytes(events)
+    return events
+
+
+def wait_event(event, count=1):
+    deadline = time.monotonic() + 16
+    while True:
+        events = surface_events()
+        if events.count(event) >= count:
+            return events
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"Expected {count} occurrence(s) of {event!r} in {events!r}")
+        time.sleep(0.25)
+
+
 def frame():
     png = adb("exec-out", "screencap", "-p")
     (out / "screen.png").write_bytes(png)
@@ -68,7 +85,7 @@ try:
     tap("Document")
     deadline = time.monotonic() + 16
     retry = time.monotonic() + 4
-    while b"Playing from a MediaStore descriptor" not in adb("logcat", "-d", "-s", "MMSurface:I"):
+    while b"Playing from a MediaStore descriptor" not in surface_events():
         if time.monotonic() > deadline:
             raise AssertionError("The Android document did not open")
         if time.monotonic() >= retry and b"Activated Document" not in adb("logcat", "-d", "-s", "MMControls:I"):
@@ -81,11 +98,7 @@ try:
     tap("Seek")
     wait_pixels(magenta, inset=True)
     tap("Recreate")
-    deadline = time.monotonic() + 16
-    while b"Restored paused at " not in adb("logcat", "-d", "-s", "MMSurface:I"):
-        if time.monotonic() > deadline:
-            raise AssertionError("The replacement surface did not restore the paused playhead")
-        time.sleep(0.25)
+    wait_event(b"Restored paused at ")
     wait_pixels(magenta, inset=True)
     adb("shell", "settings", "put", "system", "user_rotation", "1")
     wait_pixels(magenta, landscape=True)
@@ -93,14 +106,10 @@ try:
     wait_pixels((0, 0, 0))
     tap("Document")
     wait_pixels(green, landscape=True)
-    deadline = time.monotonic() + 16
-    while adb("logcat", "-d", "-s", "MMSurface:I").count(b"Playing from a MediaStore descriptor") < 2:
-        if time.monotonic() > deadline:
-            raise AssertionError("The stopped surface did not reopen the selected document")
-        time.sleep(0.25)
+    wait_event(b"Playing from a MediaStore descriptor", 2)
     tap("Close")
     wait_pixels((0, 0, 0))
-    logs = adb("logcat", "-d", "-s", "MMSurface:I").decode()
+    logs = wait_event(b"Closed the video surface").decode()
     print(logs)
     assert "Stopped document" in logs and logs.count("Playing from a MediaStore descriptor") >= 2
     assert "Released the MediaStore document" in logs

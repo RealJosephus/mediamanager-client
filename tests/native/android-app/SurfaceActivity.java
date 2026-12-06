@@ -16,6 +16,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -25,6 +26,7 @@ public final class SurfaceActivity extends Activity {
     private PlaybackSurface surface;
     private WebView controls;
     private Uri document;
+    private boolean firstEvent = true;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -44,6 +46,7 @@ public final class SurfaceActivity extends Activity {
             startActivityForResult(headset, 7);
             return;
         }
+        report("Started surface test");
         stage = new FrameLayout(this);
         stage.setBackgroundColor(Color.BLACK);
         surface = new PlaybackSurface(this, true);
@@ -81,6 +84,14 @@ public final class SurfaceActivity extends Activity {
         }
     }
 
+    private void report(String event) {
+        try (FileOutputStream output = openFileOutput("surface-events.txt", firstEvent ? MODE_PRIVATE : MODE_APPEND)) {
+            output.write((event + "\n").getBytes(StandardCharsets.UTF_8));
+            firstEvent = false;
+        } catch (IOException error) { throw new IllegalStateException(error); }
+        Log.i("MMSurface", event);
+    }
+
     private void apply(String name) {
         Log.i("MMControls", "Activated " + name);
         switch (name) {
@@ -100,7 +111,7 @@ public final class SurfaceActivity extends Activity {
                 if (!empty.isNull("title") || empty.optDouble("time") != 0 || empty.optDouble("duration") != 0
                         || !empty.optBoolean("paused") || empty.optBoolean("ended") || FixtureDocuments.openHandles(getContentResolver(), document) != 0)
                     throw new IllegalStateException("Stopping did not clear the transport and descriptor: " + empty);
-                Log.i("MMSurface", "Stopped document " + empty);
+                report("Stopped document " + empty);
                 return;
             case "Recreate":
                 FrameLayout.LayoutParams size = (FrameLayout.LayoutParams) surface.getLayoutParams();
@@ -114,14 +125,14 @@ public final class SurfaceActivity extends Activity {
                 surface.close();
                 stage.removeView(surface);
                 if (FixtureDocuments.openHandles(getContentResolver(), document) != 0) throw new IllegalStateException("The selected document descriptor was retained");
-                Log.i("MMSurface", "Released the MediaStore document");
+                report("Released the MediaStore document");
                 getContentResolver().delete(document, null, null);
                 document = null;
-                Log.i("MMSurface", "Closed the video surface");
+                report("Closed the video surface");
                 return;
             default: throw new IllegalArgumentException(name);
         }
-        Log.i("MMSurface", name + " at " + surface.currentTime() + " seconds " + surface.statistics());
+        report(name + " at " + surface.currentTime() + " seconds " + surface.statistics());
     }
 
     private void observeDocument(int attempts) {
@@ -131,8 +142,10 @@ public final class SurfaceActivity extends Activity {
                     && "MediaManager surface fixture.mkv".equals(state.optString("title"))
                     && !state.optBoolean("paused") && !state.optBoolean("ended")
                     && surface.statistics().contains("ffv1") && FixtureDocuments.openHandles(getContentResolver(), document) > 0)
-                Log.i("MMSurface", "Playing from a MediaStore descriptor " + state);
+                report("Playing from a MediaStore descriptor " + state);
             else if (attempts < 80) observeDocument(attempts + 1);
+            else report("Document did not start " + state + " " + surface.statistics()
+                + " handles=" + FixtureDocuments.openHandles(getContentResolver(), document));
         }, 150);
     }
 
@@ -147,7 +160,7 @@ public final class SurfaceActivity extends Activity {
             if (position >= 39.9 && position < 40.2 && surface.statistics().contains("gpu-next")) {
                 stage.postDelayed(() -> {
                     if (status().optBoolean("paused") && Math.abs(position - surface.currentTime()) < 0.02) {
-                        Log.i("MMSurface", "Restored paused at " + position + " seconds " + surface.statistics());
+                        report("Restored paused at " + position + " seconds " + surface.statistics());
                     }
                 }, 650);
             } else if (attempts < 80) observeRestoredSurface(attempts + 1);
