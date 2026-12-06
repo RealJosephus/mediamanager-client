@@ -42,6 +42,26 @@ async function waitForOfflineWorker() {
   } finally { clearTimeout(timeout); }
 }
 
+async function immersiveFrame(session) {
+  const { video } = session;
+  const ended = video.ended;
+  let callback, timer;
+  // Subscribe before resizing. A slow simulator can reach the last frame of the short clip during the transition.
+  try {
+    return await new Promise((resolve, reject) => {
+      callback = video.requestVideoFrameCallback((_, frame) => resolve(frame));
+      timer = setTimeout(() => reject(Error('No immersive frame at ' + video.currentTime
+        + 's (readyState=' + video.readyState + ', paused=' + video.paused + ', ended=' + video.ended + ')')), 12000);
+      video.loop = true;
+      session.setImmersive(true);
+      if (ended) { video.currentTime = 0; video.play().catch(reject); }
+    });
+  } finally {
+    clearTimeout(timer);
+    if (callback !== undefined) video.cancelVideoFrameCallback(callback);
+  }
+}
+
 async function play() {
   let heaps = 0;
   WebAssembly.Memory = new Proxy(WebAssembly.Memory, { construct(target, args) {
@@ -55,8 +75,7 @@ async function play() {
       contentType: 'video/mp4; codecs="avc1.42C00A"', hasAudio: false, metadata: { title: 'Mobile playback' } },
       openEngine: () => { throw Error('A direct source unexpectedly required a decoder'); } });
     try {
-      session.setImmersive(true);
-      const presented = await new Promise(resolve => session.video.requestVideoFrameCallback((_, frame) => resolve(frame)));
+      const presented = await immersiveFrame(session);
       const bounds = container.getBoundingClientRect();
       if (presented.width !== 128 || presented.height !== 72 || !session.video.playsInline) throw Error('Missing inline video frame');
       if (Math.abs(bounds.width - visualViewport.width) > 2 || Math.abs(bounds.height - visualViewport.height) > 2) {
