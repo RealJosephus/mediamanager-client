@@ -89,15 +89,18 @@ test('previews played video frames without seeking or opening another media sour
   const metadata = join(work, 'chapters.ffmeta');
   await writeFile(metadata, [';FFMETADATA1', '[CHAPTER]', 'TIMEBASE=1/1000', 'START=0', 'END=8000', 'title=Opening',
     '[CHAPTER]', 'TIMEBASE=1/1000', 'START=8000', 'END=16000', 'title=Après la pluie'].join('\n'));
-  for (const extension of ['mp4', 'mkv']) {
+  for (const extension of ['mp4', 'webm', 'mkv']) {
     const chaptered = join(work, 'Chapters.' + extension);
     execFileSync('ffmpeg', ['-loglevel', 'error', '-i', movie, '-f', 'ffmetadata', '-i', metadata,
       '-map', '0:v:0', '-map_chapters', '1', '-c:v', extension === 'mp4' ? 'libvpx-vp9' : 'copy', '-threads', '1', chaptered]);
     await page.getByLabel('Media files').setInputFiles(chaptered);
     await page.getByRole('button', { name: 'Start playback' }).click();
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
-    if (extension === 'mp4') assert.equal(await video.count(), 1);
-    else assert.equal(await page.evaluate(() => window.AVPlayer?.Instances.length), 1);
+    if (extension === 'mkv') assert.equal(await page.evaluate(() => window.AVPlayer?.Instances.length), 1);
+    else {
+      assert.equal(await video.count(), 1);
+      assert.equal(await page.evaluate(() => window.AVPlayer?.Instances.length ?? 0), 0);
+    }
     const bounds = await slider.boundingBox();
     await page.mouse.move(bounds.x + bounds.width * 0.8, bounds.y + bounds.height / 2);
     const title = page.locator('.seek-preview .chapter');

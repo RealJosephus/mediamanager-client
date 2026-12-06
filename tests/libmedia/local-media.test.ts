@@ -132,17 +132,65 @@ test('uses AV1 and VP9 profile, bit depth, chroma and HDR metadata for direct pl
   assert.equal(await inspectLocalMedia(media('vp09', box('vpcC', config.subarray(0, 11)))), undefined);
 });
 
+function ebml(id: number, ...parts: Buffer[]) {
+  const body = Buffer.concat(parts), tag = Buffer.alloc(Math.ceil((32 - Math.clz32(id)) / 8));
+  tag.writeUIntBE(id, 0, tag.length);
+  let width = 1;
+  while (body.length >= 2 ** (7 * width) - 1) width++;
+  const size = Buffer.alloc(width);
+  size.writeUIntBE(2 ** (7 * width) + body.length, 0, width);
+  return Buffer.concat([tag, size, body]);
+}
+const ebmlHeader = (name: string) => ebml(0x1a45dfa3, ebml(0x4282, Buffer.from(name)));
+const segmentHeader = Buffer.from([0x18, 0x53, 0x80, 0x67, 0xff]);
+const webmTrack = (type: number, name: string) => ebml(0xae, ebml(0x83, Buffer.from([type])), ebml(0x86, Buffer.from(name)));
+
 test('reads video and audio WebM tracks and delegates unsupported or incomplete containers', async () => {
-  function element(id: number[], data: Buffer) { return Buffer.concat([Buffer.from([...id, 0x80 + data.length]), data]); }
-  const header = (name: string) => element([0x1a,0x45,0xdf,0xa3], element([0x42,0x82], Buffer.from(name)));
-  const entry = (type: number, name: string) => element([0xae], Buffer.concat([
-    element([0x83], Buffer.from([type])), element([0x86], Buffer.from(name))]));
-  const tracks = element([0x16,0x54,0xae,0x6b], Buffer.concat([entry(1, 'V_VP8'), entry(2, 'A_OPUS'), entry(2, 'A_OPUS')]));
-  const segment = Buffer.concat([Buffer.from([0x18,0x53,0x80,0x67,0xff]), tracks]);
-  assert.deepEqual(await inspectLocalMedia(new Blob([header('webm'), segment])), { hasAudio: true, audioTrackCount: 2, contentType: 'video/webm; codecs="vp8,opus"' });
-  assert.equal(await inspectLocalMedia(new Blob([header('matroska'), segment])), undefined);
-  assert.equal(await inspectLocalMedia(new Blob([header('webm'), segment.subarray(0, -1)])), undefined);
+  const tracks = ebml(0x1654ae6b, webmTrack(1, 'V_VP8'), webmTrack(2, 'A_OPUS'), webmTrack(2, 'A_OPUS'));
+  const segment = Buffer.concat([segmentHeader, tracks]);
+  assert.deepEqual(await inspectLocalMedia(new Blob([ebmlHeader('webm'), segment])), { hasAudio: true, audioTrackCount: 2, contentType: 'video/webm; codecs="vp8,opus"' });
+  assert.equal(await inspectLocalMedia(new Blob([ebmlHeader('matroska'), segment])), undefined);
+  assert.equal(await inspectLocalMedia(new Blob([ebmlHeader('webm'), segment.subarray(0, -1)])), undefined);
   assert.equal(await inspectLocalMedia(new Blob([new Uint8Array(0)])), undefined);
+});
+
+test('finds indexed WebM chapters beyond the probe without scanning intervening media', async () => {
+  const tracks = ebml(0x1654ae6b, webmTrack(1, 'V_VP8'));
+  const uintElement = (id: number, value: number) => {
+    const bytes = Buffer.alloc(8); bytes.writeBigUInt64BE(BigInt(value));
+    return ebml(id, bytes);
+  };
+  const atom = (seconds: number, title: string, ...fields: Buffer[]) => ebml(0xb6, uintElement(0x91, seconds * 1e9),
+    ebml(0x80, ebml(0x85, Buffer.from(title))), ...fields);
+  const edition = ebml(0x45b9, uintElement(0x45db, 1), atom(5, 'Hidden', uintElement(0x98, 1)),
+    atom(0, 'Opening'), atom(8.125, 'Après la pluie', uintElement(0x92, 12e9)));
+  const chapters = ebml(0x1043a770, ebml(0x45b9, atom(0, 'Alternate')), edition);
+  const position = 128 * 1024;
+  async function inspect(tail: Buffer, seekPosition = position) {
+    const seek = ebml(0x114d9b74, ebml(0x4dbb, ebml(0x53ab, Buffer.from([0x10, 0x43, 0xa7, 0x70])), uintElement(0x53ac, seekPosition)));
+    const gap = ebml(0xec, Buffer.alloc(position - tracks.length - seek.length - 4));
+    const header = Buffer.concat([ebmlHeader('webm'), segmentHeader]);
+    const source = new Blob([header, seek, tracks, gap, tail]), offset = header.length + position;
+    const reads: number[] = [];
+    const result = await inspectLocalMedia({ size: source.size, slice(start: number, end: number) {
+      assert.ok(end <= 65536 || (start >= offset && end <= source.size), 'read outside the header or chapter element');
+      reads.push(end - start); return source.slice(start, end);
+    } } as Blob);
+    assert.ok(result);
+    assert.equal(result.contentType, 'video/webm; codecs="vp8"');
+    return { chapters: result.chapters, reads };
+  }
+  const result = await inspect(chapters);
+  assert.equal(chapterTitleAt(result.chapters, 4), 'Opening');
+  assert.equal(chapterTitleAt(result.chapters, 5), undefined);
+  assert.equal(chapterTitleAt(result.chapters, 8.125), 'Après la pluie');
+  assert.equal(chapterTitleAt(result.chapters, 12), undefined);
+  assert.equal((await inspect(chapters, position + 1)).chapters, undefined);
+  assert.equal((await inspect(chapters.subarray(0, -1))).chapters, undefined);
+  assert.equal((await inspect(ebml(0x1043a770, ebml(0x45b9, uintElement(0x45dd, 1), atom(0, 'Ordered'))))).chapters, undefined);
+  const oversized = await inspect(ebml(0x1043a770, Buffer.alloc(65537)));
+  assert.equal(oversized.chapters, undefined);
+  assert.deepEqual(oversized.reads, [12, 65536, 12]);
 });
 
 test('identifies single-stream Ogg audio from its first two pages without reading the full comments', async () => {

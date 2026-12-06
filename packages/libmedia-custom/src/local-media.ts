@@ -1,5 +1,6 @@
 import { av1ContentCodec, hevcContentCodec, vp9ContentCodec } from './mp4-video-codec.ts';
 import { standaloneAudioType } from './standalone-audio.ts';
+import { webmTracks } from './webm-tracks.ts';
 import type { PlaybackChapter } from './chapters.ts';
 
 interface Box { type: string; data: number; end: number }
@@ -162,56 +163,6 @@ function aacObjectType(data: Uint8Array) {
   if (offset < end) return 32 + ((first & 7) << 3) + (data[offset]! >> 5);
 }
 
-function webmTracks(data: Uint8Array): Tracks | undefined {
-  const codecs: Record<string, string> = { V_VP8: 'vp8', V_VP9: 'vp9', V_AV1: 'av01', A_OPUS: 'opus', A_VORBIS: 'vorbis' };
-  const tracks: Tracks = { codecs: [], audioTrackCount: 0, video: false };
-  function* elements(start: number, end: number) {
-    let at = start;
-    function vint(id: boolean) {
-      if (!data[at] || at >= end) return;
-      let mask = 128, width = 1;
-      while (!(data[at]! & mask)) { mask >>= 1; width++; }
-      if (width > (id ? 4 : 8) || at + width > end) return;
-      let value = id ? data[at++]! : data[at++]! & (mask - 1);
-      let unknown = !id && value === mask - 1;
-      for (let i = 1; i < width; i++) {
-        const byte = data[at++]!;
-        value = value * 256 + byte; unknown &&= byte === 255;
-      }
-      return unknown ? Infinity : value;
-    }
-    while (at < end) {
-      const id = vint(true), size = vint(false);
-      if (id === undefined || size === undefined) return;
-      yield { id, start: at, end: Math.min(end, at + size), complete: size <= end - at };
-      at += size;
-    }
-  }
-  let webm = false;
-  for (const root of elements(0, data.length)) {
-    if (root.id === 0x1a45dfa3) {
-      for (const e of elements(root.start, root.end)) if (e.id === 0x4282) webm = ascii.decode(data.subarray(e.start, e.end)) === 'webm';
-    } else if (root.id === 0x18538067 && webm) {
-      for (const group of elements(root.start, root.end)) {
-        if (group.id !== 0x1654ae6b || !group.complete) continue;
-        for (const entry of elements(group.start, group.end)) {
-          if (entry.id !== 0xae) continue;
-          let type = 0, codec: string | undefined;
-          for (const field of elements(entry.start, entry.end)) {
-            if (field.id === 0x83 && field.end - field.start === 1) type = data[field.start]!;
-            if (field.id === 0x86) codec = codecs[ascii.decode(data.subarray(field.start, field.end))];
-          }
-          if (type !== 1 && type !== 2) continue;
-          if (!codec) return;
-          if (type === 1) tracks.video = true; else tracks.audioTrackCount++;
-          tracks.codecs.push(codec);
-        }
-        if (tracks.codecs.length) return tracks;
-      }
-    }
-  }
-}
-
 export async function inspectLocalMedia(file: Blob): Promise<{
   contentType: string; hasAudio: boolean; audioTrackCount: number; chapters?: PlaybackChapter[];
 } | undefined> {
@@ -222,8 +173,7 @@ export async function inspectLocalMedia(file: Blob): Promise<{
     if (contentType) return { hasAudio: true, audioTrackCount: 1, contentType };
     return;
   }
-  const tracks = webm ? webmTracks(new Uint8Array(await file.slice(0, 65536).arrayBuffer()))
-    : await mp4Tracks(file);
+  const tracks = webm ? await webmTracks(file) : await mp4Tracks(file);
   if (tracks) return { hasAudio: tracks.audioTrackCount > 0, audioTrackCount: tracks.audioTrackCount,
     ...(tracks.chapters && { chapters: tracks.chapters }),
     contentType: (tracks.video ? 'video/' : 'audio/') + (webm ? 'webm' : 'mp4') + '; codecs="' + [...new Set(tracks.codecs)].join(',') + '"' };
