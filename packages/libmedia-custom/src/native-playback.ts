@@ -5,6 +5,8 @@ export interface NativePlaybackSource {
   /** Include the original codec strings when the container or playlist declares them. */
   contentType: string;
   hasAudio: boolean;
+  crossOrigin?: 'anonymous';
+  startTime?: number;
   metadata?: MediaMetadataInit;
   textTracks?: readonly { url: string | Blob | (() => Promise<Blob>); language: string; label: string; default?: boolean; onError?(): void }[];
 }
@@ -212,6 +214,11 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
       };
       try {
         video.playsInline = true;
+        if (native.crossOrigin) video.crossOrigin = native.crossOrigin;
+        const start = native.startTime;
+        if (start !== undefined && start > 0) video.addEventListener('loadedmetadata', () => {
+          if (start < video.duration) video.currentTime = start;
+        }, { once: true, signal: events.signal });
         video.disablePictureInPicture = !systemVideo;
         video.style.cssText = 'display:block;width:100%;height:100%;object-fit:contain';
         releaseText = attachVideoTextTracks(video, native.textTracks);

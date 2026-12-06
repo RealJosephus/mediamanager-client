@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
@@ -10,13 +14,21 @@ async function listen(t, server) {
   return 'http://127.0.0.1:' + server.address().port;
 }
 
-test('signs in under a server base path and browses movies only as requested', async t => {
+test('browses, plays and resumes a movie under an authenticated server base path', async t => {
   const player = await listen(t, await createPlayerServer());
+  const directory = await mkdtemp(join(tmpdir(), 'mm-library-playback-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const filename = join(directory, 'film.webm');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=4',
+    '-t', '30', '-an', '-c:v', 'libvpx', '-threads', '1', '-g', '4', filename]);
+  const media = await readFile(filename);
   const user = 'a'.repeat(32), token = 'b'.repeat(32);
   const movies = Array.from({ length: 41 }, (_, index) => ({
     Id: (index + 1).toString(16).padStart(32, '0'), Type: 'Movie', Name: 'Film ' + (index + 1), ProductionYear: 2026,
   }));
   const requests = [];
+  let saved = 125000000, negotiations = 0;
+  const itemId = movies[40].Id;
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
@@ -28,6 +40,16 @@ test('signs in under a server base path and browses movies only as requested', a
     const body = parts.length ? JSON.parse(Buffer.concat(parts)) : undefined;
     requests.push({ url, method: req.method, auth: req.headers.authorization, body });
     const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (url.pathname === '/media/Videos/' + itemId + '/stream' && url.searchParams.get('ApiKey') === token &&
+        url.searchParams.get('Static') === 'true' && url.searchParams.get('MediaSourceId') === itemId) {
+      const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+      const start = Number(range?.[1] ?? 0), end = Math.min(Number(range?.[2] || media.length - 1), media.length - 1);
+      if (start > end) { res.writeHead(416, { 'Content-Range': 'bytes */' + media.length }).end(); return; }
+      if (range) res.setHeader('Content-Range', `bytes ${start}-${end}/${media.length}`);
+      res.writeHead(range ? 206 : 200, { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1 })
+        .end(media.subarray(start, end + 1));
+      return;
+    }
     if (url.pathname === '/media/Users/AuthenticateByName') {
       if (body.Pw || body.Username !== 'Movie viewer') { json(401, {}); return; }
       json(200, { User: { Id: user, Name: 'Movie viewer' }, AccessToken: token });
@@ -38,9 +60,17 @@ test('signs in under a server base path and browses movies only as requested', a
       const start = Number(url.searchParams.get('StartIndex')), limit = Number(url.searchParams.get('Limit'));
       const titles = url.searchParams.has('SearchTerm') ? [] : movies;
       json(200, { Items: titles.slice(start, start + limit), TotalRecordCount: titles.length, StartIndex: start });
-    } else if (url.pathname === '/media/Users/' + user + '/Items/' + movies[40].Id) {
-      json(200, { ...movies[40], Overview: 'The final film in the library.', RunTimeTicks: 900000000,
-        UserData: { PlaybackPositionTicks: 125000000 } });
+    } else if (url.pathname === '/media/Users/' + user + '/Items/' + itemId) {
+      json(200, { ...movies[40], Overview: 'The final film in the library.', RunTimeTicks: 300000000,
+        UserData: { PlaybackPositionTicks: saved } });
+    } else if (url.pathname === '/media/Items/' + itemId + '/PlaybackInfo') {
+      negotiations++;
+      json(200, { PlaySessionId: negotiations.toString().padStart(32, 'f'), MediaSources: [{
+        Id: itemId, Container: 'webm', SupportsDirectPlay: true, MediaStreams: [{ Type: 'Video', Codec: 'vp8' }],
+      }] });
+    } else if (url.pathname.startsWith('/media/Sessions/Playing')) {
+      if (url.pathname.endsWith('/Stopped')) saved = body.PositionTicks;
+      res.writeHead(204).end();
     } else if (url.pathname === '/media/Sessions/Logout') res.writeHead(204).end();
     else json(404, {});
   }));
@@ -74,20 +104,55 @@ test('signs in under a server base path and browses movies only as requested', a
   await last.click();
   await page.getByText('The final film in the library.').waitFor();
   assert.equal(requests[3].url.searchParams.get('StartIndex'), '40');
-  assert.deepEqual(await page.locator('.library-detail dd').allTextContents(), ['1:30', '0:12']);
+  assert.deepEqual(await page.locator('.library-detail dd').allTextContents(), ['0:30', '0:12']);
+  assert.equal(negotiations, 0);
+  const resume = page.getByRole('button', { name: 'Resume playback' });
+  await resume.click();
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await page.waitForFunction(() => {
+    const video = document.querySelector('video');
+    return video?.paused && video.videoWidth === 128 && video.currentTime >= 12.5;
+  });
+  const slider = page.getByRole('slider', { name: 'Seek' });
+  const box = await slider.boundingBox();
+  await slider.click({ position: { x: box.width * .65, y: box.height / 2 } });
+  await page.waitForFunction(() => document.querySelector('video')?.currentTime > 18);
+  await page.getByRole('button', { name: 'Stop playback' }).click();
+  await resume.waitFor();
+  await resume.click();
+  await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
   await page.getByRole('button', { name: 'Back to movies' }).click();
   assert.equal(await last.evaluate(button => button === document.activeElement), true);
   await page.getByRole('searchbox').fill('no match & more');
   await page.getByRole('button', { name: 'Search', exact: true }).click();
   await page.getByText('No movies found.').waitFor();
-  assert.equal(requests[5].url.searchParams.get('SearchTerm'), 'no match & more');
-  assert.equal(requests[5].url.searchParams.get('StartIndex'), '0');
+  const byPath = suffix => requests.filter(({ url }) => url.pathname.endsWith(suffix));
+  const searches = byPath('/Items');
+  assert.equal(searches.at(-1).url.searchParams.get('SearchTerm'), 'no match & more');
+  assert.equal(searches.at(-1).url.searchParams.get('StartIndex'), '0');
+  const info = byPath('/PlaybackInfo'), starts = byPath('/Sessions/Playing'), stops = byPath('/Stopped');
+  assert.equal(info.length, 2);
+  assert.ok(info[0].body.DeviceProfile.DirectPlayProfiles.some(profile => profile.Container === 'webm' && profile.VideoCodec === 'vp8'));
+  assert.equal(info[0].body.StartTimeTicks, 125000000);
+  assert.equal(starts.length, 2); assert.equal(stops.length, 2);
+  assert.ok(stops[0].body.PositionTicks > 180000000 && stops[0].body.IsPaused);
+  assert.equal(info[1].body.StartTimeTicks, stops[0].body.PositionTicks);
+  for (const [i, start] of starts.entries()) {
+    const sessionId = (i + 1).toString().padStart(32, 'f');
+    assert.equal(start.body.PlaySessionId, sessionId);
+    assert.equal(stops[i].body.PlaySessionId, sessionId);
+    assert.equal(start.body.MediaSourceId, itemId);
+    assert.equal(start.body.ItemId, itemId);
+    assert.equal(start.body.PlayMethod, 'DirectPlay');
+    assert.ok(byPath('/stream').some(({ url }) => url.searchParams.get('PlaySessionId') === sessionId));
+    assert.ok(requests.indexOf(start) < requests.indexOf(stops[i]));
+  }
+  assert.ok(byPath('/Progress').some(({ body }) => body.PlaySessionId === starts[0].body.PlaySessionId && body.IsPaused));
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByRole('button', { name: 'Sign in' }).waitFor();
-  assert.equal(requests.length, 7);
-  assert.equal(requests[6].url.pathname, '/media/Sessions/Logout');
-  assert.equal(requests[6].method, 'POST');
-  assert.ok(requests.every(({ url }) => !url.search.includes(token)));
+  assert.equal(requests.at(-1).url.pathname, '/media/Sessions/Logout');
+  assert.equal(requests.at(-1).method, 'POST');
+  assert.ok(requests.filter(({ url }) => !url.pathname.endsWith('/stream')).every(({ url }) => !url.search.includes(token)));
   assert.equal(await page.getByLabel('Password').inputValue(), '');
   await page.getByRole('button', { name: 'Local playback' }).click();
   await page.getByRole('button', { name: 'Choose files' }).waitFor();

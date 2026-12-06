@@ -1,11 +1,12 @@
 import type { connectCatalog } from '../../../packages/plugins/source-mediamanager/catalog.mjs';
 
 type Catalog = Awaited<ReturnType<typeof connectCatalog>>;
-type Commands = Pick<Catalog, 'browse' | 'details' | 'signOut'> & {
+type Commands = Pick<Catalog, 'browse' | 'details' | 'signOut' | 'prepare' | 'update'> & {
   connect(input: Omit<Parameters<typeof connectCatalog>[0], 'version'>): Promise<string>;
 };
 export type LibraryPage = Awaited<ReturnType<Catalog['browse']>>;
 export type LibraryMovie = Awaited<ReturnType<Catalog['details']>>;
+export type LibraryStream = Awaited<ReturnType<Catalog['prepare']>>;
 export type LibraryRequest = {
   [K in keyof Commands]: { id: number; method: K; args: Parameters<Commands[K]> }
 }[keyof Commands];

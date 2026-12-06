@@ -2,6 +2,7 @@ import { formatPlaybackTime, type MessageKey } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useRef, useState } from 'react';
 import { openLibrarySource, tabDeviceId, type LibraryMovie, type LibraryPage } from './library-source';
+import { LibraryMoviePlayer } from './library-movie-player';
 
 type Source = ReturnType<typeof openLibrarySource>;
 type LibraryMessage = Extract<MessageKey, `library:${string}`>;
@@ -9,6 +10,7 @@ type LibraryMessage = Extract<MessageKey, `library:${string}`>;
 export function ServerLibrary() {
   const t = useMessages();
   const source = useRef<Source | null>(null);
+  const release = useRef<(() => Promise<void>) | null>(null);
   const [address, setAddress] = useState(''), [username, setUsername] = useState(''), [password, setPassword] = useState('');
   const [account, setAccount] = useState<string | null>(null);
   const [draft, setDraft] = useState(''), [search, setSearch] = useState('');
@@ -70,7 +72,10 @@ export function ServerLibrary() {
       </form>
     </> : <>
       <div className="library-account"><span>{account}</span><button className="secondary" disabled={busy}
-        onClick={() => void run(active => active.call('signOut'), reset)}>{t('library:signOut')}</button></div>
+        onClick={() => void run(async active => {
+          await release.current?.();
+          await active.call('signOut');
+        }, reset)}>{t('library:signOut')}</button></div>
       <div hidden={!!movie}>
         <h1>{t('library:movies')}</h1>
         <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); browse(draft.trim()); }}>
@@ -87,8 +92,10 @@ export function ServerLibrary() {
           onClick={() => browse(search, page.next!)}>{t('library:loadMore')}</button>}
       </div>
       {movie && <article className="library-detail">
-        <button className="secondary" onClick={() => { setError(undefined); setMovie(undefined); }}>{t('library:back')}</button>
+        <button className="secondary" disabled={busy} onClick={() => { setError(undefined); setMovie(undefined); }}>{t('library:back')}</button>
         <h1 ref={title} tabIndex={-1} dir="auto">{movie.title}</h1>
+        {source.current && <LibraryMoviePlayer key={movie.id} movie={movie} source={source.current} release={release} disabled={busy}
+          onStopped={() => void run(active => active.call('details', movie.id), setMovie)} />}
         {movie.year && <p>{movie.year}</p>}
         {movie.overview && <p dir="auto">{movie.overview}</p>}
         <dl>{movie.duration > 0 && <><dt>{t('library:duration')}</dt><dd>{formatPlaybackTime(movie.duration)}</dd></>}

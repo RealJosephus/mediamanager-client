@@ -2,6 +2,20 @@
 
 const pageSize = 40;
 const guid = /^(?:[\da-f]{32}|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})$/i;
+const directFormats = [
+  { container: 'mp4,m4v,mov', codec: 'h264', mime: 'video/mp4; codecs="avc1.42E01E"', audio: 'aac', audioMime: 'audio/mp4; codecs="mp4a.40.2"' },
+  { container: 'webm', codec: 'vp8', mime: 'video/webm; codecs="vp8"', audio: 'opus', audioMime: 'audio/webm; codecs="opus"' },
+  { container: 'webm', codec: 'vp9', mime: 'video/webm; codecs="vp9"', audio: 'opus', audioMime: 'audio/webm; codecs="opus"' },
+  { container: 'webm', codec: 'vp8', mime: 'video/webm; codecs="vp8"', audio: 'vorbis', audioMime: 'audio/webm; codecs="vorbis"' },
+  { container: 'webm', codec: 'vp9', mime: 'video/webm; codecs="vp9"', audio: 'vorbis', audioMime: 'audio/webm; codecs="vorbis"' },
+];
+export const playbackTypes = [...new Set(directFormats.flatMap(format => [format.mime, format.audioMime]))];
+
+/** @param {number} position */
+function ticks(position) {
+  const value = Math.round(position * 10000000);
+  return Number.isSafeInteger(value) && value >= 0 ? value : 0;
+}
 
 /** @param {string} address */
 function serverRoot(address) {
@@ -62,6 +76,21 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       typeof login.User?.Id !== 'string' || !guid.test(login.User.Id)) throw new Error('response');
   token = login.AccessToken;
   const items = 'Users/' + login.User.Id + '/Items';
+  /** @type {{ id: string, itemId: string, sourceId: string, started: boolean, position: number, paused: boolean } | undefined} */
+  let playback;
+  /** @param {'start' | 'progress' | 'stop'} event */
+  async function report(event) {
+    if (!playback) return;
+    const suffix = { start: '', progress: '/Progress', stop: '/Stopped' }[event];
+    await request('Sessions/Playing' + suffix, { method: 'POST', keepalive: event === 'stop', body: JSON.stringify({
+      ItemId: playback.itemId, MediaSourceId: playback.sourceId, PlaySessionId: playback.id,
+      PositionTicks: ticks(playback.position), IsPaused: playback.paused, PlayMethod: 'DirectPlay', CanSeek: true,
+    }) });
+  }
+  async function finish() {
+    if (playback?.started) await report('stop');
+    playback = undefined;
+  }
   return {
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
     /** @param {string} search @param {number} offset */
@@ -84,8 +113,52 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       if (!guid.test(id)) throw new Error('response');
       return movie(await (await request(items + '/' + id)).json());
     },
+    /** @param {string} itemId @param {number} position @param {string[]} supported */
+    async prepare(itemId, position, supported) {
+      if (!guid.test(itemId)) throw new Error('response');
+      await finish();
+      const formats = directFormats.filter(format => supported.includes(format.mime));
+      if (!formats.length) throw new Error('unsupported');
+      const DirectPlayProfiles = formats.map(format => ({
+        Type: 'Video', Container: format.container, VideoCodec: format.codec,
+        // An empty audio codec list is a wildcard in the server profile.
+        AudioCodec: supported.includes(format.audioMime) ? format.audio : 'none',
+      }));
+      const result = await (await request('Items/' + itemId + '/PlaybackInfo', { method: 'POST', body: JSON.stringify({
+        UserId: login.User.Id, MediaSourceId: itemId, StartTimeTicks: ticks(position), SubtitleStreamIndex: -1,
+        EnableDirectPlay: true, EnableDirectStream: false, EnableTranscoding: false,
+        DeviceProfile: { MaxStreamingBitrate: 2147483647, DirectPlayProfiles },
+      }) })).json();
+      const source = Array.isArray(result.MediaSources) && result.MediaSources.find(
+        /** @param {{Id?: string, SupportsDirectPlay?: boolean}} candidate */ candidate =>
+          candidate?.Id?.toLowerCase() === itemId.toLowerCase() && candidate.SupportsDirectPlay);
+      if (!source || source.RequiresOpening || !Array.isArray(source.MediaStreams)) throw new Error('unsupported');
+      /** @typedef {{ Type: string, Codec?: string, IsAttachedPic?: boolean, BitDepth?: number, Profile?: string }} Stream */
+      const streams = /** @type {Stream[]} */ (source.MediaStreams);
+      const video = streams.find(stream => stream.Type === 'Video' && !stream.IsAttachedPic);
+      const format = formats.find(entry => entry.codec === video?.Codec?.toLowerCase() &&
+        entry.container.split(',').includes(String(source.Container).toLowerCase()));
+      if (!format || (format.codec === 'h264' && ((video?.BitDepth ?? 8) > 8 || /high (10|4:2:2|4:4:4)/i.test(video?.Profile ?? '')))) {
+        throw new Error('unsupported');
+      }
+      if (typeof result.PlaySessionId !== 'string' || !guid.test(result.PlaySessionId)) throw new Error('response');
+      playback = { id: result.PlaySessionId, itemId, sourceId: source.Id, started: false, position, paused: false };
+      const url = new URL('Videos/' + itemId + '/stream', root);
+      url.search = new URLSearchParams({ Static: 'true', MediaSourceId: source.Id, DeviceId: deviceId,
+        PlaySessionId: playback.id, ApiKey: token }).toString();
+      return { id: playback.id, url: url.href, contentType: format.mime, hasAudio: streams.some(stream => stream.Type === 'Audio') };
+    },
+    /** @param {string} id @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused */
+    async update(id, event, position, paused) {
+      if (!playback || playback.id !== id) return;
+      playback.position = position; playback.paused = paused;
+      if (event === 'stop') { await finish(); return; }
+      if (event === 'start') playback.started = true;
+      if (playback.started) await report(event);
+    },
     async signOut() {
       if (!token) return;
+      await finish();
       try { await request('Sessions/Logout', { method: 'POST' }); }
       catch (reason) { if (!(reason instanceof Error && reason.message === 'unauthorized')) throw reason; }
       token = '';

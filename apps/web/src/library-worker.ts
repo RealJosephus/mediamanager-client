@@ -17,6 +17,8 @@ async function execute(command: LibraryRequest) {
   switch (command.method) {
     case 'browse': return catalog.browse(...command.args);
     case 'details': return catalog.details(...command.args);
+    case 'prepare': return catalog.prepare(...command.args);
+    case 'update': return catalog.update(...command.args);
   }
 }
 
