@@ -11,6 +11,7 @@ export async function writeBilingualVobSub(english, french, idx, sub) {
   const lines = ['# VobSub index file, v7 (do not modify this line!)', 'size: 720x480', 'palette: ' + dvdPalette, 'langidx: 0'];
   for (const [index, language] of ['en', 'fr'].entries()) {
     lines.push('id: ' + language + ', index: ' + index);
+    if (language === 'fr') lines.push('alt: Commentaire du r\u00e9alisateur');
     for (const [i, packet] of packets.filter(packet => packet.stream_index === index).entries()) {
       const sector = Math.floor(Number(packet.pos) / 2048) * 2048;
       if (language === 'fr') lines.push(i ? 'delay: -00:00:01:000' : 'delay: +00:00:03:000');

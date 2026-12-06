@@ -13,7 +13,8 @@ export async function prepareSubtitleFiles(captions: readonly LocalCaption[], si
     if (!entries.length) { overlays.push(caption); continue; }
     for (const entry of entries) {
       const language = entry.language === '--' ? caption.language : entry.language;
-      const label = entries.length === 1 ? caption.label : caption.label + ' · ' + mediaTrackLabel({ language }, entry.index + 1);
+      const label = entries.length > 1 || entry.title
+        ? caption.label + ' · ' + mediaTrackLabel({ title: entry.title, language }, entry.index + 1) : caption.label;
       overlays.push({ ...caption, input: entry.input, language, label });
     }
   }

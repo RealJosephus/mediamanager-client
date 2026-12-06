@@ -777,7 +777,7 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
       await page.locator('.bitmap-subtitles').waitFor({ state: 'detached' });
       await pixels(false);
     }
-    const frenchDvd = 'Film.dvd.idx · Track 2 · French';
+    const frenchDvd = 'Film.dvd.idx · Commentaire du r\u00e9alisateur · French';
     await chooseTrack(group, frenchDvd);
     await group.getByRole('button', { name: 'Subtitle track ' + frenchDvd, exact: true }).waitFor();
     await pixels(false);

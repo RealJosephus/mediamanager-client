@@ -67,6 +67,19 @@ test('preserves VobSub header bytes and isolates the timestamps of each language
   assert.deepEqual(await Promise.all(tracks.map(track => track.input.text())), [header + first, header + last]);
 });
 
+test('reads UTF-8 and legacy DVD track titles independently for the same language', async () => {
+  const cue = 'timestamp: 00:00:00:000, filepos: 00000000';
+  const index = new File([
+    'id: fr, index: 0\r\nalt: Sc\u00e8nes coup\u00e9es\r\n', cue, '\r\n',
+    'id: fr, index: 1\r\nalt: Commentaire du r', Uint8Array.of(0xe9), 'alisateur\r\n', cue, '\r\n',
+    'id: fr, index: 2\r\nalt: Unused\r\nid: fr, index: 3\r\n', cue,
+  ], 'Film.idx');
+  const tracks = await readVobSubTracks(index, new AbortController().signal);
+  assert.deepEqual(tracks.map(track => [track.index, track.title]), [
+    [0, 'Sc\u00e8nes coup\u00e9es'], [1, 'Commentaire du r\u00e9alisateur'], [3, undefined],
+  ]);
+});
+
 test('applies signed VobSub cell delays and preserves cues starting before the movie', () => {
   const index = ['time offset: -1500', 'id: en, index: 0', 'delay: +00:00:01:000',
     'timestamp: 00:00:00:000, filepos: 00000000', 'delay: -00:00:00:500',
