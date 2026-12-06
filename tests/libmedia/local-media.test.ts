@@ -166,7 +166,7 @@ test('finds indexed WebM chapters beyond the probe without scanning intervening 
     atom(0, 'Opening'), atom(8.125, 'Après la pluie', uintElement(0x92, 12e9)));
   const chapters = ebml(0x1043a770, ebml(0x45b9, atom(0, 'Alternate')), edition);
   const position = 128 * 1024;
-  async function inspect(tail: Buffer, seekPosition = position) {
+  async function inspect(tail: Uint8Array<ArrayBuffer>, seekPosition = position) {
     const seek = ebml(0x114d9b74, ebml(0x4dbb, ebml(0x53ab, Buffer.from([0x10, 0x43, 0xa7, 0x70])), uintElement(0x53ac, seekPosition)));
     const gap = ebml(0xec, Buffer.alloc(position - tracks.length - seek.length - 4));
     const header = Buffer.concat([ebmlHeader('webm'), segmentHeader]);
