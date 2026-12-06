@@ -146,6 +146,7 @@ jobs:
             ~/.gradle/wrapper/dists
           key: ${{ steps.gradle.outputs.cache-primary-key }}
       - name: Decode H.264 through the platform and compare lossless audio on Android with 16 KB pages
+        id: phone
         if: matrix.abi == 'x86_64'
         run: |
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
@@ -177,8 +178,26 @@ jobs:
           adb shell wm dismiss-keyguard
           python3 tests/native/track-fixture.py ffmpeg .test-output/tauri-tracks.mkv .test-output/surface-apk/assets/colors.mkv
           /usr/bin/python3 tests/native/android-tauri.py "$MM_ANDROID_APK" .test-output/tauri-tracks.mkv .test-output/tauri-android || status=1
+          if [[ -s .test-output/tauri-android/reader-playback.txt ]]; then
+            sed 's/^/- /' .test-output/tauri-android/reader-playback.txt >> "$GITHUB_STEP_SUMMARY"
+          fi
           exit "$status"
+      - name: Upload phone playback diagnostics
+        if: ${{ !cancelled() && steps.phone.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-native-surface-screen
+          path: |
+            .test-output/surface-apk/screen.png
+            .test-output/surface-apk/activity-exit.txt
+            .test-output/surface-apk/memory.txt
+            .test-output/surface-apk/device.log
+            .test-output/android-vulkan.json
+            .test-output/android-codec-crash.log
+            .test-output/tauri-android/
+          if-no-files-found: ignore
       - name: Switch a low-memory television between GPU and direct MediaCodec output
+        id: television
         if: ${{ !cancelled() && matrix.abi == 'x86_64' && steps.bridge.outcome == 'success' }}
         timeout-minutes: 18
         env:
@@ -203,18 +222,12 @@ jobs:
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard
           /usr/bin/python3 tests/native/android-tv.py .test-output/android-tv .test-output/surface-apk/surface.apk
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure() && matrix.abi == 'x86_64'
+      - name: Upload television playback diagnostics
+        if: ${{ !cancelled() && steps.television.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: android-native-surface-screen
-          path: |
-            .test-output/surface-apk/screen.png
-            .test-output/surface-apk/activity-exit.txt
-            .test-output/surface-apk/memory.txt
-            .test-output/surface-apk/device.log
-            .test-output/android-vulkan.json
-            .test-output/tauri-android/
-            .test-output/android-tv/
+          name: android-native-tv-screen
+          path: .test-output/android-tv/
           if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
