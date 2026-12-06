@@ -79,15 +79,15 @@ function SeekBar({ state, mediaId, video, chapters, onSeek }: Pick<Props, 'state
     frames.current = cache;
     return () => { frames.current = null; cache.close(); };
   }, [source, video]);
-  function show(input: HTMLInputElement, clientX?: number) {
+  function show(input: HTMLInputElement, clientX?: number, time = input.valueAsNumber) {
     if (duration <= 0) return;
     const bounds = input.getBoundingClientRect();
     if (!bounds.width) return;
     const rtl = getComputedStyle(input).direction === 'rtl';
-    const progress = input.valueAsNumber / duration;
+    const progress = time / duration;
     const position = clientX === undefined ? (rtl ? 1 - progress : progress)
       : Math.max(0, Math.min(1, (clientX - bounds.left) / bounds.width));
-    const seconds = clientX === undefined ? input.valueAsNumber : (rtl ? 1 - position : position) * duration;
+    const seconds = clientX === undefined ? time : (rtl ? 1 - position : position) * duration;
     setPreview({ source, seconds, x: input.offsetLeft + position * input.offsetWidth, url: frames.current?.at(seconds) });
   }
   const hide = () => setPreview(undefined);
@@ -97,6 +97,13 @@ function SeekBar({ state, mediaId, video, chapters, onSeek }: Pick<Props, 'state
   const valueText = currentChapter ? t('player:seekChapterPosition', { ...times, chapter: currentChapter }) : t('player:seekPosition', times);
   return <><input aria-label={t('player:seek')} type="range" min="0" max={duration} step="0.05" value={state.time}
     aria-valuetext={duration > 0 ? valueText : undefined}
+    onKeyDown={e => {
+      if (e.key !== 'Home' && e.key !== 'End') return;
+      e.preventDefault();
+      const time = e.key === 'Home' ? 0 : duration;
+      show(e.currentTarget, undefined, time);
+      onSeek(time);
+    }}
     onPointerMove={e => { if (e.pointerType !== 'touch' || e.buttons) show(e.currentTarget, e.clientX); }}
     onPointerDown={e => show(e.currentTarget, e.clientX)} onPointerLeave={hide} onPointerCancel={hide}
     onPointerUp={e => { if (e.pointerType === 'touch') hide(); }}

@@ -198,10 +198,17 @@ export async function playFile(surface: HTMLDivElement, stage: HTMLElement, file
   } else session = await open(probe);
   const playback = await withSubtitleOverlays(session, surface, overlays, signal, onError);
   let latest = 0, pending = Promise.resolve(), closing = false;
-  return { ...playback, chapters: playback.chapters?.length ? playback.chapters : probe?.chapters, seek(time) {
+  let seekTarget: number | undefined;
+  return { ...playback, chapters: playback.chapters?.length ? playback.chapters : probe?.chapters, state() {
+    const snapshot = playback.state();
+    return seekTarget === undefined ? snapshot : { ...snapshot, time: seekTarget };
+  }, seek(time) {
     const request = ++latest;
+    seekTarget = time;
     const finished = pending.then(() => {
       if (request === latest && !closing && !signal.aborted) return playback.seek(time);
+    }).finally(() => {
+      if (request === latest) seekTarget = undefined;
     });
     pending = finished.catch(() => {});
     return finished;

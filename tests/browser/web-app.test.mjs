@@ -788,6 +788,10 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
     await seek.click({ position: { x: seekBox.width * 0.55, y: seekBox.height / 2 } }); await pixels(false);
     await seek.click({ position: { x: seekBox.width * 0.65, y: seekBox.height / 2 } }); await pixels(true);
     await seek.press('Home');
+    await page.waitForFunction(() => {
+      const video = document.querySelector('.surface video');
+      return (video?.currentTime ?? Number(AVPlayer.Instances[0].currentTime) / 1000) < 0.25;
+    });
     await pixels(false);
     await chooseTrack(group, 'Off');
     if (route === 'direct') {
