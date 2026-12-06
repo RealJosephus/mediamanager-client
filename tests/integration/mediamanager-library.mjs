@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { connectCatalog, playbackTypes } from '../../packages/plugins/source-mediamanager/catalog.mjs';
+
+// Run with a MediaManager checkout, its installed dependencies and a disposable PostgreSQL database.
+test('streams a scanned MediaManager movie and reads back the account resume position', async t => {
+  const checkout = process.env.MEDIAMANAGER_SERVER_ROOT;
+  assert.ok(checkout && process.env.MEDIAMANAGER_TEST_POSTGRES, 'Set MEDIAMANAGER_SERVER_ROOT and MEDIAMANAGER_TEST_POSTGRES');
+  const load = path => import(pathToFileURL(resolve(checkout, path)).href);
+  const { createTestRuntime } = await load('tests/helpers/runtime.js');
+  const { createPostgresTestDatabase, dropPostgresTestDatabase } = await load('tests/database/postgres-fixture.js');
+  const { waitForLibraryScan } = await load('tests/helpers/wait-for-reviewed-scan.js');
+  const { writeLocalFixtureStorage } = await load('tests/helpers/local-state-storage.ts');
+  const root = await mkdtemp(join(tmpdir(), 'mm-library-integration-'));
+  let runtime, database;
+  t.after(async () => {
+    try { await runtime?.close(); } finally {
+      try { await dropPostgresTestDatabase(database); } finally { await rm(root, { recursive: true, force: true }); }
+    }
+  });
+  const media = join(root, 'media'), title = 'Library playback', dir = join(media, title + ' (2026)');
+  await mkdir(dir, { recursive: true });
+  const filename = join(dir, title + ' (2026).mp4');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=4',
+    '-t', '60', '-an', '-c:v', 'libx264', '-profile:v', 'baseline', '-threads', '1', '-movflags', '+faststart', filename]);
+  await writeFile(join(dir, 'movie.nfo'), '<movie><title>Library playback</title><year>2026</year><plot>A library integration fixture.</plot></movie>');
+  const storageConfiguration = await writeLocalFixtureStorage(join(root, 'storage.json'), media);
+  database = await createPostgresTestDatabase(null, 'client_library');
+  runtime = await createTestRuntime({ database, serverId: randomUUID().replaceAll('-', ''),
+    programDataPath: join(root, 'program'), configurationDirectoryPath: join(root, 'config'), storageConfiguration,
+    configuration: { UICulture: 'en-US', IsStartupWizardCompleted: true, MinResumePct: 1, MaxResumePct: 95, MinResumeDurationSeconds: 1 },
+  });
+  const address = 'http://127.0.0.1:' + runtime.networkHost.listeners.find(listener => listener.scheme === 'http').port;
+  const admin = (await runtime.apiKeys.create('Fixture provisioning')).AccessToken;
+  async function provision(path, body) {
+    const response = await fetch(address + path, { method: 'POST', headers: {
+      Authorization: 'MediaBrowser Token="' + admin + '"', 'Content-Type': 'application/json',
+    }, body: JSON.stringify(body) });
+    assert.ok(response.ok, path + ' returned HTTP ' + response.status);
+  }
+  await provision('/Plugins/tmdb/Enabled', { enabled: false });
+  await provision('/Library/VirtualFolders?name=Movies&collectionType=movies&refreshLibrary=false', {
+    LibraryOptions: { PathInfos: [{ Path: media }], EnableRealtimeMonitor: false, EnableInternetProviders: false },
+  });
+  const scan = waitForLibraryScan(runtime.tasks, { signal: AbortSignal.timeout(90000) });
+  await provision('/Library/Refresh');
+  const [{ Result }] = await scan;
+  assert.equal(Result.Status, 'Completed', Result.ErrorMessage);
+  await runtime.metadata.drain();
+  const username = 'Movie viewer', password = randomUUID();
+  await provision('/Users/New', { Name: username, Password: password });
+  const catalog = await connectCatalog({ address, username, password, deviceId: randomUUID(), version: '1' });
+  try {
+    const { entries } = await catalog.browse(title, 0);
+    assert.deepEqual(entries.map(item => item.title), [title]);
+    const movie = await catalog.details(entries[0].id);
+    assert.equal(movie.position, 0);
+    assert.equal(movie.duration, 60);
+    const stream = await catalog.prepare(movie.id, 0, playbackTypes);
+    const response = await fetch(stream.url, { headers: { Range: 'bytes=8-47' } });
+    assert.equal(response.status, 206);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), (await readFile(filename)).subarray(8, 48));
+    await catalog.update(stream.id, 'start', 0, false);
+    await catalog.update(stream.id, 'progress', 12.5, true);
+    await catalog.update(stream.id, 'stop', 21.75, true);
+    const saved = await catalog.details(movie.id);
+    assert.equal(saved.position, 21.75);
+    const resumed = await catalog.prepare(movie.id, saved.position, playbackTypes);
+    assert.notEqual(resumed.id, stream.id);
+    await catalog.update(resumed.id, 'start', saved.position, false);
+    await catalog.update(resumed.id, 'stop', 24, true);
+    assert.equal((await catalog.details(movie.id)).position, 24);
+  } finally { await catalog.signOut(); }
+});

@@ -136,8 +136,10 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       /** @typedef {{ Type: string, Codec?: string, IsAttachedPic?: boolean, BitDepth?: number, Profile?: string }} Stream */
       const streams = /** @type {Stream[]} */ (source.MediaStreams);
       const video = streams.find(stream => stream.Type === 'Video' && !stream.IsAttachedPic);
+      // FFprobe can name several aliases for the same demuxer in the negotiated source.
+      const containers = String(source.Container).toLowerCase().split(',').map(name => name.trim());
       const format = formats.find(entry => entry.codec === video?.Codec?.toLowerCase() &&
-        entry.container.split(',').includes(String(source.Container).toLowerCase()));
+        entry.container.split(',').some(name => containers.includes(name)));
       if (!format || (format.codec === 'h264' && ((video?.BitDepth ?? 8) > 8 || /high (10|4:2:2|4:4:4)/i.test(video?.Profile ?? '')))) {
         throw new Error('unsupported');
       }
@@ -146,7 +148,9 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       const url = new URL('Videos/' + itemId + '/stream', root);
       url.search = new URLSearchParams({ Static: 'true', MediaSourceId: source.Id, DeviceId: deviceId,
         PlaySessionId: playback.id, ApiKey: token }).toString();
-      return { id: playback.id, url: url.href, contentType: format.mime, hasAudio: streams.some(stream => stream.Type === 'Audio') };
+      // The capability probe uses a baseline AVC sample. The actual AVC configuration is in the MP4.
+      return { id: playback.id, url: url.href, contentType: format.codec === 'h264' ? 'video/mp4' : format.mime,
+        hasAudio: streams.some(stream => stream.Type === 'Audio') };
     },
     /** @param {string} id @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused */
     async update(id, event, position, paused) {

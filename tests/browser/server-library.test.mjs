@@ -66,7 +66,7 @@ test('browses, plays and resumes a movie under an authenticated server base path
     } else if (url.pathname === '/media/Items/' + itemId + '/PlaybackInfo') {
       negotiations++;
       json(200, { PlaySessionId: negotiations.toString().padStart(32, 'f'), MediaSources: [{
-        Id: itemId, Container: 'webm', SupportsDirectPlay: true, MediaStreams: [{ Type: 'Video', Codec: 'vp8' }],
+        Id: itemId, Container: 'matroska,webm', SupportsDirectPlay: true, MediaStreams: [{ Type: 'Video', Codec: 'vp8' }],
       }] });
     } else if (url.pathname.startsWith('/media/Sessions/Playing')) {
       if (url.pathname.endsWith('/Stopped')) saved = body.PositionTicks;
