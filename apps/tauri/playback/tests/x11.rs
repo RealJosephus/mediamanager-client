@@ -191,6 +191,20 @@ fn check_tracks(surface: &Surface) -> Result<(), Box<dyn Error>> {
         .map(|t| (t.kind, t.id))
         .collect();
     assert_eq!(selected, [(TrackKind::Audio, 2)]);
+    player.select_track(restored.revision, TrackKind::Subtitle, 2)?;
+    until(
+        "enabling subtitles did not repaint the paused frame",
+        || {
+            assert!(player.take_error().is_none());
+            let state = player.status();
+            let pixel = surface.pixel(240, 32);
+            state.paused
+                && state.position.is_some_and(|t| (t - 2.0).abs() < 0.1)
+                && pixel[0] > 225
+                && pixel[1] < 30
+                && pixel[2] < 30
+        },
+    );
     drop(player);
     let mut player = NativePlayer::attach(surface.handle(), true)?;
     player.open_at_with_tracks(&movie, 18.0, true, Some(2), Some(2))?;

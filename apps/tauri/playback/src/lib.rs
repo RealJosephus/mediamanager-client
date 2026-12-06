@@ -468,18 +468,27 @@ impl<S> NativePlayer<S> {
         if kind == TrackKind::Subtitle && id == 0 {
             return self.command(&["set", "sid", "no"]);
         }
-        if !self
+        let track = self
             .track_entries()
-            .iter()
-            .any(|track| track.kind == kind && track.id == id)
-        {
-            return Err("The requested track is unavailable".into());
-        }
+            .into_iter()
+            .find(|track| track.kind == kind && track.id == id)
+            .ok_or("The requested track is unavailable")?;
         let property = match kind {
             TrackKind::Audio => "aid",
             TrackKind::Subtitle => "sid",
         };
-        self.command(&["set", property, &id.to_string()])
+        self.command(&["set", property, &id.to_string()])?;
+        if kind == TrackKind::Subtitle
+            && !track.selected
+            && self.property(c"pause").as_deref() == Some("yes")
+            && self.property(c"seekable").as_deref() == Some("yes")
+            && self.property(c"eof-reached").as_deref() != Some("yes")
+        {
+            // A newly selected stream may have no packets for the already displayed frame.
+            // Keep the new selection even if the input stops accepting seeks.
+            let _ = self.command(&["seek", "0", "relative+exact"]);
+        }
+        Ok(())
     }
 
     pub fn statistics(&self) -> PlaybackStatistics {
