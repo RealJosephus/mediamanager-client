@@ -43,9 +43,9 @@ try {
     try {
       simctl('bootstatus', id, '-b');
       simctl('keychain', id, 'add-root-cert', join(certs, 'ca.cer'));
-      // Serve the first navigation while the simulator launches Safari on its fresh device.
+      // Warm Safari without starting the worker deadline while XCTest builds and launches its host.
       try {
-        await promisify(execFile)('xcrun', ['simctl', 'openurl', id, 'https://127.0.0.1:' + fixture.port + '/scenario?device=' + device.family],
+        await promisify(execFile)('xcrun', ['simctl', 'openurl', id, 'https://127.0.0.1:' + fixture.port + '/launch?device=' + device.family],
           { timeout: 120000 });
       } catch (error) {
         if (error.code !== 60 || !error.stderr?.includes('domain=NSPOSIXErrorDomain, code=60')) throw error;

@@ -1,4 +1,5 @@
 import UIKit
+import Vision
 import XCTest
 
 final class SafariTests: XCTestCase {
@@ -9,8 +10,12 @@ final class SafariTests: XCTestCase {
         let url = try XCTUnwrap(URL(string: "https://127.0.0.1:17853/scenario?device=\(family)"))
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         safari.activate()
-        if !safari.buttons["Play twenty titles"].waitForExistence(timeout: 12) {
-            // A fresh device may stay on its Start Page after the external navigation.
+        let launch = safari.links["Open playback test"].firstMatch
+        if launch.waitForExistence(timeout: 12) && launch.isHittable {
+            launch.tap()
+        }
+        if !safari.buttons["Play twenty titles"].firstMatch.waitForExistence(timeout: 6) {
+            // Safari can stay on the launch page with its link focused after the tap.
             let address = safari.textFields["Address"].firstMatch
             XCTAssertTrue(address.waitForExistence(timeout: 10), safari.debugDescription)
             address.tap()
@@ -27,19 +32,34 @@ final class SafariTests: XCTestCase {
         share.tap()
         let addToHome = safari.descendants(matching: .any).matching(NSPredicate(format: "label == 'Add to Home Screen'")).firstMatch
         let activities = safari.collectionViews["activityCollectionView"].firstMatch
+        let panel = safari.otherElements["ShareSheet.RemoteContainerView"].firstMatch
         let moreLabel = NSPredicate(format: "label IN %@", ["More", "More…", "More...", "View More", "More Actions"])
         let moreActions = activities.cells.matching(identifier: "actionGroupCell")
             .containing(moreLabel).firstMatch
+        var expandedActions = false
         if !addToHome.waitForExistence(timeout: 2) || !addToHome.isHittable {
             if moreActions.waitForExistence(timeout: 5) && moreActions.isHittable {
                 moreActions.tap()
+                expandedActions = true
             } else if family == "iPad" {
                 let more = safari.descendants(matching: .any).matching(moreLabel)
-                if let action = more.allElementsBoundByIndex.first(where: { $0.isHittable }) { action.tap() }
+                if let action = more.allElementsBoundByIndex.first(where: { $0.isHittable }) {
+                    action.tap()
+                    expandedActions = true
+                }
             }
         }
-        for _ in 0..<4 {
+        var visibleAdd: XCUICoordinate?
+        for _ in 0..<5 {
             if addToHome.exists && addToHome.isHittable { break }
+            let actions = visibleShareActions(in: panel)
+            visibleAdd = actions.home
+            if visibleAdd != nil { break }
+            if !expandedActions, let action = actions.more {
+                action.tap()
+                expandedActions = true
+                continue
+            }
             let containers = [activities, safari.popovers.firstMatch, safari.sheets.firstMatch, safari.menus.firstMatch]
             if let list = containers.first(where: { $0.exists && $0.isHittable }) {
                 list.swipeUp()
@@ -51,8 +71,12 @@ final class SafariTests: XCTestCase {
             }
         }
         let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        XCTAssertTrue(addToHome.exists && addToHome.isHittable, safari.debugDescription + "\n" + home.debugDescription)
-        addToHome.tap()
+        if addToHome.exists && addToHome.isHittable {
+            addToHome.tap()
+        } else {
+            try XCTUnwrap(visibleAdd ?? visibleShareActions(in: panel).home,
+                          safari.debugDescription + "\n" + home.debugDescription).tap()
+        }
         let name = safari.textFields.matching(NSPredicate(format: "value == 'MM Playback'")).firstMatch
         let webApp = safari.switches["Open as Web App"].firstMatch
         XCTAssertTrue(name.waitForExistence(timeout: 10) || webApp.exists, safari.debugDescription)
@@ -75,6 +99,29 @@ final class SafariTests: XCTestCase {
         XCTAssertTrue(icon.exists && icon.isHittable, home.debugDescription)
         icon.tap()
         playTwenty(in: XCUIApplication(bundleIdentifier: "com.apple.webapp"))
+    }
+
+    // Safari can expose only the remote share panel even while its actions are visible.
+    @MainActor
+    private func visibleShareActions(in panel: XCUIElement) -> (home: XCUICoordinate?, more: XCUICoordinate?) {
+        guard panel.exists, !panel.frame.isEmpty, let image = panel.screenshot().image.cgImage else { return (nil, nil) }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLanguages = ["en-US"]
+        do { try VNImageRequestHandler(cgImage: image, options: [:]).perform([request]) }
+        catch { return (nil, nil) }
+        let labels = (request.results ?? []).compactMap { observation -> (text: String, box: CGRect)? in
+            guard let text = observation.topCandidates(1).first?.string else { return nil }
+            return (text, observation.boundingBox)
+        }
+        func coordinate(_ matches: [(text: String, box: CGRect)]) -> XCUICoordinate? {
+            guard matches.count == 1, let box = matches.first?.box else { return nil }
+            return panel.coordinate(withNormalizedOffset: CGVector(dx: box.midX, dy: 1 - box.midY))
+        }
+        // The app-sharing row also has a More button. The actions row contains Copy.
+        let more = labels.filter { item in
+            item.text == "More" && labels.contains { $0.text == "Copy" && ($0.box.minY...$0.box.maxY).contains(item.box.midY) }
+        }
+        return (coordinate(labels.filter { $0.text == "Add to Home Screen" }), coordinate(more))
     }
 
     @MainActor

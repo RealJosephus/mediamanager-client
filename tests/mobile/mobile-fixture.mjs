@@ -25,7 +25,11 @@ export async function serveMobileFixture(engine, port = 0, tls) {
     requests.set(path, (requests.get(path) ?? 0) + 1);
     const device = new URL(req.url, 'http://localhost').searchParams.get('device');
     const family = ['iPhone', 'iPad', 'android'].includes(device) ? device : 'unknown';
-    if (path === '/scenario') {
+    if (path === '/launch') {
+      res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' }).end(
+        '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">' +
+        '<a href="/scenario?device=' + family + '">Open playback test</a>');
+    } else if (path === '/scenario') {
       res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' }).end('<!doctype html>' +
         '<title>MM Playback</title><meta name="apple-mobile-web-app-title" content="MM Playback">' +
         '<meta name="apple-mobile-web-app-capable" content="yes"><link rel="apple-touch-icon" href="/app-icon-180.png">' +
