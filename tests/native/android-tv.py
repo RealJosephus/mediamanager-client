@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 from PIL import Image
+from android_install import install_apk
 
 out = Path(sys.argv[1])
 out.mkdir(parents=True, exist_ok=True)
@@ -113,7 +114,7 @@ try:
     kb = int(re.search(r"^MemTotal:\s+(\d+)", mem, re.M)[1])
     assert 1024 * 1024 <= kb <= 2 * 1024 * 1024, kb
     print("Android TV", adb("shell", "getprop", "ro.build.fingerprint").decode().strip(), kb, "KiB RAM", flush=True)
-    adb("install", "--no-streaming", "--no-incremental", "-r", sys.argv[2])
+    install_apk(sys.argv[2], package)
     adb("logcat", "-c")
     adb("shell", "am", "start", "-W", "-n", package + "/.TvOutputActivity")
     gpu = observe("gpu", lambda s: s.get("outputMode") == "gpu" and s["statistics"].get("output") == "gpu-next"

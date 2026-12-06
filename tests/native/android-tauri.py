@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from PIL import Image
+from android_install import install_apk
 
 apk, fixture, output = map(Path, sys.argv[1:])
 output.mkdir(parents=True, exist_ok=True)
@@ -296,8 +297,7 @@ logger = subprocess.Popen(["adb", "logcat", "-T", "1", "-b", "all", "-s", "Activ
                            "am_proc_died:I", "libc:F", "DEBUG:F", "chromium:W", "Tauri:V", "Tauri/Plugin:V",
                            "MMPlayback:I", "MMControls:I"], stdout=log)
 try:
-    # Stage the native libraries on the guest first. A large streamed install can lose the package-service pipe.
-    subprocess.run(["adb", "install", "--no-streaming", "--no-incremental", "-r", str(apk)], check=True, timeout=120)
+    install_apk(apk, package)
     (output / "memory-before-launch.txt").write_bytes(adb("shell", "cat", "/proc/meminfo"))
     adb("push", fixture, "/sdcard/Download/" + filename)
     adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",

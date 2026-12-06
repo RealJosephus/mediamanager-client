@@ -74,7 +74,7 @@ keytool -genkeypair -noprompt -keystore test.p12 -storepass android -alias test 
 "$sdk/apksigner" sign --ks test.p12 --ks-pass pass:android --out surface.apk aligned.apk
 "$sdk/zipalign" -c -P 16 4 surface.apk
 if [[ ${3:-} == --build-only ]]; then exit 0; fi
-adb install --no-incremental -r surface.apk
+python3 "$root/tests/native/android_install.py" surface.apk dev.mediamanager.surfacetest
 original_rotation=$(adb shell settings get system user_rotation | tr -d '\r')
 original_auto=$(adb shell settings get system accelerometer_rotation | tr -d '\r')
 adb logcat -b all -T 1 > "$out/device.log" 2>&1 &
