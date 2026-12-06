@@ -9,6 +9,7 @@ import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { inspectLocalMedia } from '../../packages/libmedia-custom/src/local-media.ts';
+import { presentationGraphics } from '../subtitles/bitmap-fixture.mjs';
 
 async function chooseTrack(group, name) {
   await group.getByRole('button', { expanded: false }).click();
@@ -565,7 +566,7 @@ test('probes real Main 10, VP9 and AV1 files and plays 10-bit HDR MP4 through th
   assert.deepEqual(errors, []);
 });
 
-test('renders SubRip and styled captions on native, hybrid and software video', { timeout: 150000 }, async t => {
+test('renders text, styled and bitmap captions on native, hybrid and software video', { timeout: 180000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'mediamanager-ass-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const server = await createPlayerServer();
@@ -585,6 +586,11 @@ test('renders SubRip and styled captions on native, hybrid and software video', 
     '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
     'Dialogue: 0,0:00:00.00,0:00:15.00,Text,,0,0,0,,Playback', '',
   ].join('\n');
+  const sup = join(root, 'sample.sup'), mks = join(root, 'sample.mks');
+  await writeFile(sup, presentationGraphics());
+  execFileSync('ffmpeg', ['-v', 'error', '-fix_sub_duration', '-i', sup, '-map', '0:s:0', '-c:s', 'dvdsub',
+    '-palette', '000000,ffffff,c0c0c0,808080,404040,ff0000,00ff00,0000ff,ffff00,ff00ff,00ffff,800000,008000,000080,808000,800080',
+    '-f', 'matroska', mks]);
   for (const route of ['direct', 'hybrid', 'software']) {
     const folder = join(root, route);
     await mkdir(folder);
@@ -595,6 +601,8 @@ test('renders SubRip and styled captions on native, hybrid and software video', 
       '-an', '-c:v', route === 'software' ? 'libvpx' : 'libx264', '-g', '12', '-threads', '1', '-fflags', '+bitexact', ...attachment, movie]);
     if (route === 'hybrid') execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=d=20', '-c:a', 'flac', join(folder, 'Film.en.mka')]);
     await writeFile(join(folder, 'Film.en.ass'), route === 'software' ? script.replace('Liberation Sans', 'Caption Fixture').replace(',,Playback', ',,AAAAA') : script);
+    await copyFile(sup, join(folder, 'Film.en.sup'));
+    await copyFile(mks, join(folder, 'Film.ja.mks'));
     await writeFile(join(folder, 'Film.fr.vtt'), 'WEBVTT\n\n00:00:00.000 --> 00:00:15.000\nOpening\n');
     await writeFile(join(folder, 'Film.it.SRT'), Buffer.from('\ufeff1\r\n00:00:00,000 --> 00:00:15,125\r\nSubRip opening', 'utf16le'));
     if (route === 'direct') await writeFile(join(folder, 'Film.de.srt'), '1\n00:00:05,000 --> 00:00:02,000\nReversed timestamps\n');
@@ -607,7 +615,7 @@ test('renders SubRip and styled captions on native, hybrid and software video', 
     const cache = await caches.open((await caches.keys()).find(key => key.startsWith('mediamanager-shell:')));
     return (await cache.keys()).map(request => new URL(request.url).pathname);
   });
-  assert.ok(!(await cached()).some(path => /jassub|\.wasm$/.test(path)));
+  assert.ok(!(await cached()).some(path => /bitmap-subtitle-worker|libbitsub|jassub|\.wasm$/.test(path)));
   async function pixels(visible) {
     const box = await page.locator('.surface').boundingBox();
     const clip = { x: box.x + box.width * 0.25, y: box.y + box.height * 0.4, width: box.width * 0.5, height: box.height * 0.2 };
@@ -644,8 +652,9 @@ test('renders SubRip and styled captions on native, hybrid and software video', 
       await page.getByRole('button', { name: 'Choose files' }).click();
       const chooser = await opening;
       const accepted = (await chooser.element().getAttribute('accept')).split(',');
-      for (const extension of ['.srt', '.vtt', '.ass', '.ssa']) assert.ok(accepted.includes(extension));
-      await chooser.setFiles(['Film.mp4', 'Film.it.SRT', 'Film.fr.vtt', 'Film.en.ass', 'Film.de.srt'].map(name => join(root, 'direct', name)));
+      for (const extension of ['.srt', '.vtt', '.ass', '.ssa', '.sup', '.mks']) assert.ok(accepted.includes(extension));
+      await chooser.setFiles(['Film.mp4', 'Film.it.SRT', 'Film.fr.vtt', 'Film.en.ass', 'Film.de.srt', 'Film.en.sup', 'Film.ja.mks']
+        .map(name => join(root, 'direct', name)));
       const queue = page.getByRole('complementary', { name: 'Play queue' });
       await queue.getByRole('button', { name: 'Film.mp4' }).waitFor();
       assert.equal(await queue.getByRole('button').count(), 1);
@@ -677,6 +686,30 @@ test('renders SubRip and styled captions on native, hybrid and software video', 
       assert.equal(Number(deferred.range[1]), (await readFile(process.env.TTC_FIXTURE ?? '.test-input/caption.ttc')).length);
       t.diagnostic(JSON.stringify(deferred));
     }
+    const delay = group.getByRole('spinbutton', { name: 'Subtitle delay (ms)' });
+    const seek = page.getByRole('slider', { name: 'Seek' });
+    const seekBox = await seek.boundingBox();
+    for (const label of ['Film.en.sup', 'Film.ja.mks']) {
+      await chooseTrack(group, label);
+      await page.locator('.bitmap-subtitles canvas').waitFor();
+      await pixels(true);
+      await delay.fill('20000'); await pixels(false);
+      await delay.fill('0'); await pixels(true);
+      // Seek into the authored 6–9 s gap, then into the second cue, while playback is paused.
+      await seek.click({ position: { x: seekBox.width * 0.375, y: seekBox.height / 2 } });
+      await pixels(false);
+      await seek.click({ position: { x: seekBox.width * 0.55, y: seekBox.height / 2 } });
+      await pixels(true);
+      await seek.press('Home');
+      await chooseTrack(group, 'Off');
+      await page.locator('.bitmap-subtitles').waitFor({ state: 'detached' });
+      await pixels(false);
+    }
+    if (route === 'direct') {
+      const assets = await cached();
+      assert.ok(assets.some(path => path.includes('bitmap-subtitle-worker')));
+      assert.ok(assets.some(path => /libbitsub.*\.wasm$/.test(path)));
+    }
     await chooseTrack(group, 'Film.en.ass');
     await page.waitForFunction(() => document.querySelector('canvas.JASSUB'));
     const white = await pixels(true);
@@ -685,7 +718,6 @@ test('renders SubRip and styled captions on native, hybrid and software video', 
       assert.ok(faces.some(([w, s, status]) => w === '700' && s === 'italic' && status === 'loaded'));
       assert.ok(faces.some(([w, s, status]) => w === '400' && s === 'normal' && status === 'loaded'));
     }
-    const delay = group.getByRole('spinbutton', { name: 'Subtitle delay (ms)' });
     await delay.fill('20000'); await pixels(false);
     await delay.fill('-20000'); await pixels(false);
     await delay.fill('0'); await pixels(true);

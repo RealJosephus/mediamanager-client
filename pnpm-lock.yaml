@@ -131,6 +131,9 @@ importers:
       jassub:
         specifier: 2.5.38
         version: 2.5.38
+      libbitsub:
+        specifier: 1.13.3
+        version: 1.13.3(react@19.3.1)
 
 packages:
 
@@ -1870,6 +1873,24 @@ packages:
 
   lfa-ponyfill@1.1.1:
     resolution: {integrity: sha512-Had4tsGEHtIj58MRtf6SlubNDltxinxMSdxIn1GdwrWbye8TD+pZ+D6qKETnJ9+vQOfG9q/Ds4WUPskhyAMp5Q==}
+
+  libbitsub@1.13.3:
+    resolution: {integrity: sha512-5KKffROFUIDxOD5TlgsNTzgI4UcQmHNubOJfsuaOu7T++0l0dWMP6AcfFfods9M7LFRUU8Z9XM0NwpkmX8wImg==}
+    engines: {node: '>=18'}
+    peerDependencies:
+      hls.js: '>=1.0.0'
+      react: '>=18.0.0'
+      shaka-player: '>=4.0.0'
+      video.js: '>=7.0.0'
+    peerDependenciesMeta:
+      hls.js:
+        optional: true
+      react:
+        optional: true
+      shaka-player:
+        optional: true
+      video.js:
+        optional: true
 
   lightningcss-android-arm64@1.32.0:
     resolution: {integrity: sha512-YK7/ClTt4kAK0vo6w3X+Pnm0D2cf2vPHbhOXdoNti1Ga0al1P4TBZhwjATvjNwLEBCnKvjJc2jQgHXH0NEwlAg==}
@@ -4802,6 +4823,12 @@ snapshots:
   leven@3.1.0: {}
 
   lfa-ponyfill@1.1.1: {}
+
+  libbitsub@1.13.3(react@19.3.1):
+    dependencies:
+      '@webgpu/types': 0.1.74
+    optionalDependencies:
+      react: 19.3.1
 
   lightningcss-android-arm64@1.32.0:
     optional: true

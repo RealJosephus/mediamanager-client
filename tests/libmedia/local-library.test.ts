@@ -24,11 +24,12 @@ test('associates subtitle sidecars with the longest same-folder title and preser
   const all = ['Box/Movie.mp4', 'Box/Movie.Part.mkv', 'Box/Movie.Part.zh-Hant.sdh.vtt', 'Box/Movie.vtt',
     'Box/Movie.Part.zh-Hant.sdh.vtt', 'Box/other/Movie.Part.vtt', 'Box/Another.vtt',
     'Box/Movie.Part.ja.ASS', 'Box/Movie.en.ssa', 'Box/other/Movie.en.ssa', 'Box/Movie.Part.pt-BR.SRT',
-    'Box/Movie.Part.pt-BR.SRT', 'Box/other/Movie.Part.pt-BR.srt'].map(file);
+    'Box/Movie.Part.pt-BR.SRT', 'Box/other/Movie.Part.pt-BR.srt', 'Box/Movie.ja.SUP', 'Box/Movie.Part.zh.MKS',
+    'Box/other/Movie.Part.zh.MKS'].map(file);
   const titles = groupLocalMedia(all, true);
   assert.deepEqual(titles.map(t => t.captions.map(c => [c.label, c.language])), [
-    [['Movie.vtt', 'und'], ['Movie.en.ssa', 'en']],
-    [['Movie.Part.zh-Hant.sdh.vtt', 'zh-hant'], ['Movie.Part.ja.ASS', 'ja'], ['Movie.Part.pt-BR.SRT', 'pt-br']],
+    [['Movie.vtt', 'und'], ['Movie.en.ssa', 'en'], ['Movie.ja.SUP', 'ja']],
+    [['Movie.Part.zh-Hant.sdh.vtt', 'zh-hant'], ['Movie.Part.ja.ASS', 'ja'], ['Movie.Part.pt-BR.SRT', 'pt-br'], ['Movie.Part.zh.MKS', 'zh']],
   ]);
 });
 

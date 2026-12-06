@@ -1,0 +1,121 @@
+import type { BitmapReply, BitmapRequest } from './bitmap-subtitle-worker.ts';
+
+interface Options {
+  file: File;
+  container: HTMLElement;
+  video?: HTMLVideoElement;
+  frame(): { time: number; width: number; height: number };
+  signal: AbortSignal;
+  onError(message: string): void;
+}
+
+function cueAt(starts: Float64Array, milliseconds: number) {
+  let low = 0, high = starts.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (starts[middle]! <= milliseconds) low = middle + 1;
+    else high = middle;
+  }
+  return low - 1;
+}
+
+/** Own one parser worker for the selected file. Transfer cropped pixels only when the cue changes. */
+export async function createBitmapOverlay({ file, container, video, frame, signal, onError }: Options) {
+  signal.throwIfAborted();
+  const layer = container.ownerDocument.createElement('div'), canvas = container.ownerDocument.createElement('canvas');
+  layer.className = 'bitmap-subtitles';
+  layer.setAttribute('aria-hidden', 'true');
+  canvas.hidden = true;
+  layer.append(canvas);
+  const context = canvas.getContext('2d');
+  if (!context) throw Error('The bitmap subtitle canvas is unavailable.');
+  const worker = new Worker(new URL('./bitmap-subtitle-worker.ts', import.meta.url), { type: 'module' });
+  let starts: Float64Array | undefined;
+  let renderedIndex = -1, cueEnd = 0, hasPixels = false, inFlight = false, delayMs = 0;
+  let boxWidth = container.clientWidth, boxHeight = container.clientHeight, lastWidth = 0, lastHeight = 0;
+  let animation = 0, videoCallback: number | undefined, closed = false, cancelLoad: (() => void) | undefined;
+  const resize = new ResizeObserver(([entry]) => {
+    if (!entry || closed) return;
+    boxWidth = entry.contentRect.width; boxHeight = entry.contentRect.height;
+    update();
+  });
+  function update(presented?: number) {
+    if (!starts || closed) return;
+    const picture = video ? { time: video.currentTime, width: video.videoWidth, height: video.videoHeight } : frame();
+    const time = (presented ?? picture.time) * 1000 - delayMs, index = cueAt(starts, time);
+    const scale = picture.width && picture.height ? Math.min(boxWidth / picture.width, boxHeight / picture.height) : 0;
+    const width = picture.width * scale, height = picture.height * scale;
+    if (width !== lastWidth || height !== lastHeight) {
+      layer.style.width = width + 'px'; layer.style.height = height + 'px';
+      lastWidth = width; lastHeight = height;
+    }
+    const hidden = !hasPixels || !scale || video?.seeking === true || index !== renderedIndex || time >= cueEnd;
+    if (canvas.hidden !== hidden) canvas.hidden = hidden;
+    if (index >= 0 && index !== renderedIndex && !inFlight) {
+      inFlight = true;
+      worker.postMessage({ index } satisfies BitmapRequest);
+    }
+  }
+  const sync = () => update();
+  const events = ['loadeddata', 'seeked', 'seeking', 'pause', 'resize'];
+  function tick() {
+    if (closed) return;
+    if (video?.requestVideoFrameCallback) {
+      videoCallback = video.requestVideoFrameCallback((_, metadata) => { update(metadata.mediaTime); tick(); });
+    } else animation = requestAnimationFrame(() => { update(); tick(); });
+  }
+  function destroy() {
+    if (closed) return;
+    closed = true;
+    cancelLoad?.();
+    signal.removeEventListener('abort', destroy);
+    for (const event of events) video?.removeEventListener(event, sync);
+    if (videoCallback !== undefined) video?.cancelVideoFrameCallback(videoCallback);
+    cancelAnimationFrame(animation);
+    resize.disconnect(); worker.terminate(); layer.remove();
+  }
+  signal.addEventListener('abort', destroy, { once: true });
+  try {
+    starts = await new Promise<Float64Array>((resolve, reject) => {
+      cancelLoad = () => reject(signal.reason);
+      worker.onerror = event => reject(Error(event.message));
+      worker.onmessage = ({ data }: MessageEvent<BitmapReply>) => {
+        if (data.type === 'ready') resolve(data.starts);
+        if (data.type === 'error') reject(Error(data.message));
+      };
+      worker.postMessage({ file } satisfies BitmapRequest);
+    });
+    cancelLoad = undefined;
+    signal.throwIfAborted();
+    const fail = (message: string) => {
+      if (closed) return;
+      destroy();
+      onError(message);
+    };
+    worker.onerror = event => fail(event.message);
+    worker.onmessage = ({ data }: MessageEvent<BitmapReply>) => {
+      if (closed) return;
+      if (data.type === 'error') { fail(data.message); return; }
+      if (data.type !== 'frame') return;
+      inFlight = false;
+      renderedIndex = data.index;
+      cueEnd = data.end;
+      hasPixels = !!data.image;
+      const image = data.image;
+      if (image) {
+        canvas.width = image.width; canvas.height = image.height;
+        context.putImageData(new ImageData(image.pixels, image.width, image.height), 0, 0);
+        canvas.style.left = 100 * image.x / image.screenWidth + '%';
+        canvas.style.top = 100 * image.y / image.screenHeight + '%';
+        canvas.style.width = 100 * image.width / image.screenWidth + '%';
+        canvas.style.height = 100 * image.height / image.screenHeight + '%';
+      }
+      update();
+    };
+    container.append(layer);
+    resize.observe(container);
+    for (const event of events) video?.addEventListener(event, sync);
+    update(); tick();
+    return { destroy, delay(milliseconds: number) { delayMs = milliseconds; update(); } };
+  } catch (error) { destroy(); throw error; }
+}

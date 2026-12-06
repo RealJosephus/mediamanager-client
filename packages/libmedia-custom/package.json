@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./ass-overlay": "./src/ass-overlay.ts",
+    "./bitmap-overlay": "./src/bitmap-overlay.ts",
     "./chapters": "./src/chapters.ts",
     "./companion-audio": "./src/companion-audio.ts",
     "./hybrid-playback": "./src/hybrid-playback.ts",
@@ -16,6 +17,7 @@
   },
   "license": "GPL-3.0-or-later",
   "dependencies": {
-    "jassub": "2.5.38"
+    "jassub": "2.5.38",
+    "libbitsub": "1.13.3"
   }
 }

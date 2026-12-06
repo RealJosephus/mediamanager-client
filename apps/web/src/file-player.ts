@@ -8,7 +8,7 @@ import type { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-medi
 import { playerAudioTracks, type AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
 import { openHybridPlayback } from '@mediamanager/libmedia-custom/hybrid-playback';
 import type { PlaybackStatistics } from './playback-statistics';
-import { readSubtitleFonts, withStyledCaptions } from './styled-captions';
+import { readSubtitleFonts, withSubtitleOverlays } from './subtitle-overlays';
 import type { AssDialogueUpdate } from '@mediamanager/libmedia-custom/ass-overlay';
 
 type Probe = Awaited<ReturnType<typeof inspectLocalMedia>>;
@@ -163,8 +163,8 @@ function engineCaptions(player: EnginePlayer): FilePlayback['captions'] {
 export async function playFile(surface: HTMLDivElement, stage: HTMLElement, file: File, probe: Probe, signal: AbortSignal,
   onError: (message: string) => void, companion?: AssociatedAudioFile<File>, captions: readonly LocalCaption[] = [],
   allAudioTracks = false): Promise<FilePlayback> {
-  const styled = captions.filter(c => /\.(?:ass|ssa)$/i.test(c.input.name));
-  const plain = captions.filter(c => !styled.includes(c));
+  const overlays = captions.filter(c => /\.(?:ass|ssa|sup|mks)$/i.test(c.input.name));
+  const plain = captions.filter(c => !overlays.includes(c));
   const open = (descriptor: Probe) => openFile(surface, stage, file, descriptor, signal, onError, companion, plain);
   let session: FilePlayback;
   if (allAudioTracks && probe) {
@@ -180,7 +180,7 @@ export async function playFile(surface: HTMLDivElement, stage: HTMLElement, file
       session = await open(probe);
     }
   } else session = await open(probe);
-  const playback = await withStyledCaptions(session, surface, styled, signal, onError);
+  const playback = await withSubtitleOverlays(session, surface, overlays, signal, onError);
   let latest = 0, pending = Promise.resolve(), closing = false;
   return { ...playback, chapters: playback.chapters?.length ? playback.chapters : probe?.chapters, seek(time) {
     const request = ++latest;

@@ -1,5 +1,4 @@
 import { message as t } from '@mediamanager/i18n';
-import type { createAssOverlay } from '@mediamanager/libmedia-custom/ass-overlay';
 import type { LocalCaption } from '@mediamanager/libmedia-custom/local-library';
 import type { FilePlayback } from './file-player';
 
@@ -17,14 +16,15 @@ export async function readSubtitleFonts(file: Blob, streams: readonly { mediaTyp
   return fonts;
 }
 
-export async function withStyledCaptions(session: FilePlayback, container: HTMLElement, files: readonly LocalCaption[],
+export async function withSubtitleOverlays(session: FilePlayback, container: HTMLElement, files: readonly LocalCaption[],
   signal: AbortSignal, onError: (message: string) => void): Promise<FilePlayback> {
   const original = session.captions;
   const embedded = original?.tracks.filter(track => track.styled) ?? [];
   if (!files.length && !embedded.length) return session;
   const first = Math.max(-1, ...(original?.tracks.map(track => track.id) ?? [])) + 1;
   const tracks = files.map((file, i) => ({ id: first + i, label: file.label }));
-  let active: AbortController | undefined, overlay: Awaited<ReturnType<typeof createAssOverlay>> | undefined;
+  let active: AbortController | undefined;
+  let overlay: { destroy(): void | Promise<void>; delay(milliseconds: number): void | Promise<void> } | undefined;
   let selected = -1, milliseconds = 0, pending = Promise.resolve();
   function abort() { active?.abort(); }
   signal.addEventListener('abort', abort, { once: true });
@@ -44,18 +44,25 @@ export async function withStyledCaptions(session: FilePlayback, container: HTMLE
         const feed = embedded.some(track => track.id === id) ? original?.ass : undefined;
         if (!file && !feed) { await original?.select(id); return; }
         await original?.select(feed ? id : -1);
-        const [{ createAssOverlay }, subtitles] = await Promise.all([
-          import('@mediamanager/libmedia-custom/ass-overlay'), file ? file.input.text() : feed?.read(-1, 0)?.header,
-        ]);
-        if (request.signal.aborted || signal.aborted) return;
-        if (!subtitles) throw Error(t('player:invalidSubtitleHeader'));
         const video = container.querySelector('video');
-        const target = video ? { video } : { surface: { container, frame() {
+        const surface = { container, frame() {
           const stats = session.statistics();
           return { time: session.state().time, width: stats.width ?? 0, height: stats.height ?? 0 };
-        } } };
+        } };
         try {
-          overlay = await createAssOverlay({ ...target, subtitles, readDialogues: feed?.read, loadFontAttachments: session.loadSubtitleFonts, signal: request.signal });
+          if (file && /\.(?:sup|mks)$/i.test(file.input.name)) {
+            const { createBitmapOverlay } = await import('@mediamanager/libmedia-custom/bitmap-overlay');
+            overlay = await createBitmapOverlay({ ...surface, video: video ?? undefined, file: file.input, signal: request.signal,
+              onError: message => { if (!request.signal.aborted) { selected = -1; onError(message); } } });
+          } else {
+            const [{ createAssOverlay }, subtitles] = await Promise.all([
+              import('@mediamanager/libmedia-custom/ass-overlay'), file ? file.input.text() : feed?.read(-1, 0)?.header,
+            ]);
+            if (request.signal.aborted || signal.aborted) return;
+            if (!subtitles) throw Error(t('player:invalidSubtitleHeader'));
+            overlay = await createAssOverlay({ ...(video ? { video } : { surface }), subtitles, readDialogues: feed?.read,
+              loadFontAttachments: session.loadSubtitleFonts, signal: request.signal });
+          }
           if (milliseconds) await overlay.delay(milliseconds);
           if (!request.signal.aborted) { selected = id; feed?.delegate(true); }
         } catch (error) {
