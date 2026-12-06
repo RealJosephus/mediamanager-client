@@ -10,15 +10,27 @@ final class SafariTests: XCTestCase {
         let url = try XCTUnwrap(URL(string: "https://127.0.0.1:17853/scenario?device=\(family)"))
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         safari.activate()
+        let playback = safari.buttons["Play twenty titles"].firstMatch
         let launch = safari.links["Open playback test"].firstMatch
-        if launch.waitForExistence(timeout: 12) && launch.isHittable {
-            launch.tap()
-        }
-        if !safari.buttons["Play twenty titles"].firstMatch.waitForExistence(timeout: 6) {
-            // Safari can stay on the launch page with its link focused after the tap.
+        let deadline = Date().addingTimeInterval(18)
+        var lastTap = Date.distantPast
+        repeat {
+            dismissSafariTip(in: safari)
+            if playback.exists { break }
+            if launch.exists && launch.isHittable && Date().timeIntervalSince(lastTap) >= 3 {
+                launch.tap()
+                lastTap = Date()
+            }
+        } while !playback.waitForExistence(timeout: 1) && Date() < deadline
+        if !playback.exists {
             let address = safari.textFields["Address"].firstMatch
             XCTAssertTrue(address.waitForExistence(timeout: 10), safari.debugDescription)
-            address.tap()
+            dismissSafariTip(in: safari)
+            // The compact tab bar exposes a visible address label that cannot be scrolled via AX.
+            let area = address.frame.intersection(safari.frame)
+            XCTAssertFalse(area.isNull || area.isEmpty || area.isInfinite, safari.debugDescription)
+            safari.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+                dx: area.midX - safari.frame.minX, dy: area.midY - safari.frame.minY)).tap()
             dismissKeyboardTutorial(in: safari)
             let clear = safari.buttons.matching(NSPredicate(format: "label MATCHES[c] 'Clear( text)?'")).firstMatch
             if clear.exists && clear.isHittable { clear.tap() }
@@ -140,13 +152,18 @@ final class SafariTests: XCTestCase {
     }
 
     @MainActor
+    private func dismissSafariTip(in app: XCUIApplication) {
+        let closeTip = app.buttons.matching(NSPredicate(format: "identifier == 'xmark.circle.fill' AND label == 'Close'")).firstMatch
+        if closeTip.exists && closeTip.isHittable { closeTip.tap() }
+    }
+
+    @MainActor
     private func startPlayback(_ title: String, in app: XCUIApplication) {
         let button = app.buttons[title].firstMatch
-        let closeTip = app.buttons.matching(NSPredicate(format: "identifier == 'xmark.circle.fill' AND label == 'Close'")).firstMatch
         let deadline = Date().addingTimeInterval(60)
         var started = false
         repeat {
-            if closeTip.exists && closeTip.isHittable { closeTip.tap() }
+            dismissSafariTip(in: app)
             if button.waitForExistence(timeout: 1) && button.isEnabled && button.isHittable {
                 button.tap()
                 let disabled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
