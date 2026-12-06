@@ -35,6 +35,8 @@ test('previews played video frames without seeking or opening another media sour
   });
   await page.addInitScript(() => {
     window.previewUrls = new Set();
+    const publish = navigator.mediaSession.setPositionState.bind(navigator.mediaSession);
+    navigator.mediaSession.setPositionState = state => { publish(state); window.systemPosition = state ?? null; };
     const create = URL.createObjectURL.bind(URL), revoke = URL.revokeObjectURL.bind(URL);
     URL.createObjectURL = blob => {
       const url = create(blob);
@@ -111,10 +113,15 @@ test('previews played video frames without seeking or opening another media sour
     const title = page.locator('.seek-preview .chapter');
     await title.filter({ hasText: 'Après la pluie' }).waitFor();
     assert.match(await slider.getAttribute('aria-valuetext'), /Opening$/);
-    await slider.press('End');
+    await page.mouse.click(bounds.x + bounds.width * 0.8, bounds.y + bounds.height / 2);
+    await page.waitForFunction(() => window.systemPosition?.position > 11.5 && window.systemPosition.position < 13.5
+      && Math.abs(window.systemPosition.duration - 16) < 0.25 && navigator.mediaSession.playbackState === 'paused');
     await slider.press('Home');
     await title.filter({ hasText: 'Opening' }).waitFor();
+    await page.waitForFunction(() => window.systemPosition?.position < 0.5);
+    await slider.press('End');
     await page.getByRole('button', { name: 'Stop playback' }).click();
+    await page.waitForFunction(() => window.systemPosition === null);
     await title.waitFor({ state: 'detached' });
   }
 });

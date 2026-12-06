@@ -4,6 +4,7 @@ interface Controls {
   seek(seconds: number): void | Promise<void>;
   position(): number;
   duration(): number;
+  playbackRate?(): number;
 }
 
 const owners = new WeakMap<Navigator, () => void>();
@@ -20,6 +21,7 @@ export function createPlaybackPresentation(container: HTMLElement, controls: Con
   const handlers: MediaSessionAction[] = [];
   let sentinel: WakeLockSentinel | undefined;
   let requesting = false, playing = false, closed = false;
+  let positionPublished = false;
   let previousType: string | undefined, previousMetadata: MediaMetadata | null = null;
   let previousState: MediaSessionPlaybackState = 'none';
 
@@ -52,6 +54,23 @@ export function createPlaybackPresentation(container: HTMLElement, controls: Con
     }
     updateLock();
   }
+  function clearPosition() {
+    if (positionPublished) {
+      navigator.mediaSession.setPositionState();
+      positionPublished = false;
+    }
+  }
+  function updatePosition() {
+    const system = navigator.mediaSession;
+    if (closed || owners.get(navigator) !== relinquish || !system?.setPositionState) return;
+    const duration = controls.duration(), position = controls.position(), playbackRate = controls.playbackRate?.() ?? 1;
+    if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(position) || !Number.isFinite(playbackRate) || playbackRate === 0) {
+      clearPosition();
+      return;
+    }
+    system.setPositionState({ duration, position: Math.max(0, Math.min(duration, position)), playbackRate });
+    positionPublished = true;
+  }
   function relinquish() {
     if (owners.get(navigator) !== relinquish) return;
     owners.delete(navigator);
@@ -59,6 +78,7 @@ export function createPlaybackPresentation(container: HTMLElement, controls: Con
     setImmersive(false);
     if (navigator.audioSession && previousType !== undefined) navigator.audioSession.type = previousType;
     if (navigator.mediaSession) {
+      clearPosition();
       for (const action of handlers) navigator.mediaSession.setActionHandler(action, null);
       handlers.length = 0;
       navigator.mediaSession.metadata = previousMetadata;
@@ -78,6 +98,7 @@ export function createPlaybackPresentation(container: HTMLElement, controls: Con
     previousMetadata = system.metadata;
     previousState = system.playbackState;
     system.metadata = metadata && view.MediaMetadata ? new view.MediaMetadata(metadata) : null;
+    updatePosition();
     const actions = {
       play: () => controls.play(), pause: () => controls.pause(),
       seekto: (detail: MediaSessionActionDetails) => detail.seekTime,
@@ -105,11 +126,12 @@ export function createPlaybackPresentation(container: HTMLElement, controls: Con
   document.addEventListener('visibilitychange', updateLock, { signal: listeners.signal });
   document.addEventListener('keydown', event => { if (event.key === 'Escape') setImmersive(false); }, { signal: listeners.signal });
   return {
-    activate, setImmersive,
+    activate, setImmersive, updatePosition,
     setPlaying(value: boolean) {
       if (closed || owners.get(navigator) !== relinquish) return;
       playing = value;
       if (navigator.mediaSession) navigator.mediaSession.playbackState = value ? 'playing' : 'paused';
+      updatePosition();
       updateLock();
     },
     destroy() {

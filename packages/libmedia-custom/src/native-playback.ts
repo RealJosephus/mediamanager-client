@@ -195,7 +195,7 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
       const events = new AbortController();
       const presentation = createPlaybackPresentation(presentationContainer, {
         play: () => video.play(), pause: () => video.pause(), seek: time => { video.currentTime = time; },
-        position: () => video.currentTime, duration: () => video.duration,
+        position: () => video.currentTime, duration: () => video.duration, playbackRate: () => video.playbackRate,
       }, native.metadata);
       const destroy = () => {
         if (closed) return;
@@ -220,6 +220,7 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
         presentation.activate();
         video.addEventListener('playing', () => presentation.setPlaying(true), { signal: events.signal });
         for (const name of ['pause', 'ended']) video.addEventListener(name, () => presentation.setPlaying(false), { signal: events.signal });
+        for (const name of ['durationchange', 'seeked', 'ratechange']) video.addEventListener(name, presentation.updatePosition, { signal: events.signal });
         await startVideo(video, native.contentType, signal);
         signal?.throwIfAborted();
         signal?.addEventListener('abort', destroy, { once: true });

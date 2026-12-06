@@ -66,6 +66,9 @@ test('keeps native video aligned to independently decoded audio across pause, se
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   const result = await page.evaluate(async ({ video, audio }) => {
     const { openHybridPlayback } = await import('/modules/hybrid-playback.ts');
+    let systemPosition;
+    const publish = navigator.mediaSession.setPositionState.bind(navigator.mediaSession);
+    navigator.mediaSession.setPositionState = state => { publish(state); systemPosition = state; };
     const file = (encoded, name) => new File([Uint8Array.from(atob(encoded), c => c.charCodeAt(0))], name);
     const players = [], samples = [], audible = [], container = document.querySelector('#player');
     let analyser, spectrum, phase = 'start';
@@ -124,6 +127,11 @@ test('keeps native video aligned to independently decoded audio across pause, se
       await session.pause();
       const pausedClock = players[1].getAudioOutputTimestamp();
       await session.seek(5);
+      const seekDeadline = performance.now() + 2000;
+      while (performance.now() < seekDeadline && Math.abs((systemPosition?.position ?? 0) - 5) > 0.25) await sleep(20);
+      if (!systemPosition || Math.abs(systemPosition.position - 5) > 0.25 || Math.abs(systemPosition.duration - 12) > 0.25
+        || systemPosition.playbackRate !== 1 || navigator.mediaSession.playbackState !== 'paused')
+        throw new Error('Incorrect paused hybrid media session position: ' + JSON.stringify(systemPosition));
       await session.play(id);
       session.setAudioDelay(250);
       await measure('delayed', 1500);

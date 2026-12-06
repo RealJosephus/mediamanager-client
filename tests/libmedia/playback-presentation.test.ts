@@ -20,14 +20,44 @@ function harness() {
     setProperty(key: string, value: string) { if (value) style.set(key, value); else style.delete(key); },
   } });
   const actions: (string | number)[] = [];
+  const clock = { time: 12, duration: 20, rate: 1 };
   const create = () => createPlaybackPresentation(container as unknown as HTMLElement, {
     play() { actions.push('play'); }, pause() { actions.push('pause'); },
-    seek(time) { actions.push(time); }, position: () => 12, duration: () => 20,
+    seek(time) { actions.push(time); }, position: () => clock.time, duration: () => clock.duration, playbackRate: () => clock.rate,
   });
   const dispatch = (details: MediaSessionActionDetails) => handlers.get(details.action)?.(details);
-  return { create, handlers, dispatch, navigator, requests, document, actions, style };
+  return { create, handlers, dispatch, navigator, requests, document, actions, style, clock };
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test('only the active player publishes a finite system timeline and clears it on release', () => {
+  const h = harness(), first = h.create(), second = h.create();
+  const positions: (MediaPositionState | undefined)[] = [];
+  Object.assign(h.navigator.mediaSession, { setPositionState(state?: MediaPositionState) { positions.push(state); } });
+  first.updatePosition();
+  assert.deepEqual(positions, []);
+  first.activate();
+  assert.deepEqual(positions.at(-1), { position: 12, duration: 20, playbackRate: 1 });
+  h.clock.time = 35; h.clock.rate = 1.5;
+  first.setPlaying(false);
+  assert.deepEqual(positions.at(-1), { position: 20, duration: 20, playbackRate: 1.5 });
+  h.clock.time = -1;
+  first.updatePosition();
+  assert.deepEqual(positions.at(-1), { position: 0, duration: 20, playbackRate: 1.5 });
+  h.clock.duration = Infinity;
+  first.updatePosition(); first.updatePosition();
+  assert.equal(positions.length, 4);
+  assert.equal(positions.at(-1), undefined);
+  Object.assign(h.clock, { duration: 60, time: 8, rate: 1 });
+  first.updatePosition();
+  second.activate();
+  assert.deepEqual(positions.slice(-2), [undefined, { position: 8, duration: 60, playbackRate: 1 }]);
+  const published = positions.length;
+  first.destroy(); first.updatePosition();
+  assert.equal(positions.length, published);
+  second.destroy(); second.destroy();
+  assert.deepEqual(positions.slice(published), [undefined]);
+});
 
 test('the last player owns system controls and restores audio, media, and viewport state on disposal', async () => {
   const h = harness();

@@ -22,6 +22,7 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
   seek(time: bigint): Promise<void>;
   destroy(): Promise<void>;
   getDuration(): bigint;
+  getPlaybackRate(): number;
   getSelectedVideoStreamId(): number;
   getStats(): { width: number; height: number; videocodec: string; videoFrameRenderCount: bigint; videoFrameDropCount: number };
   getHybridAudioStreamId(): number;
@@ -37,7 +38,7 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
 }
 interface EngineConstructor {
   new(options: { container: HTMLElement; wasmBaseUrl: string } & Partial<Omit<Parameters<HybridFactory>[0], 'container'>>): EnginePlayer;
-  Events: { ENDED: string; ERROR: string; PLAYED: string; PAUSED: string };
+  Events: { ENDED: string; ERROR: string; PLAYED: string; PAUSED: string; SEEKED: string };
 }
 declare global { interface Window { AVPlayer?: EngineConstructor } }
 
@@ -314,6 +315,7 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
         const presentation = createPlaybackPresentation(stage, {
           play: () => player.play(), pause: () => player.pause(), seek: t => player.seek(BigInt(Math.round(t * 1000))),
           position: () => Number(player.currentTime) / 1000, duration: () => Number(player.getDuration()) / 1000,
+          playbackRate: () => player.getPlaybackRate(),
         }, { title: file.name });
         const destroy = () => closing ??= (async () => {
           presentation.destroy();
@@ -322,6 +324,7 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
         try {
           player.on(Engine.Events.PLAYED, () => { ended = false; paused = false; presentation.setPlaying(true); });
           player.on(Engine.Events.PAUSED, () => { paused = true; presentation.setPlaying(false); });
+          player.on(Engine.Events.SEEKED, presentation.updatePosition);
           player.on(Engine.Events.ENDED, () => { ended = true; paused = true; presentation.setPlaying(false); });
           player.on(Engine.Events.ERROR, () => { if (!signal.aborted) onError(t('player:decoderFailed')); });
           presentation.activate();

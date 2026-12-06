@@ -317,6 +317,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
       sync.setAudioDelay(delayMs);
       surface.addEventListener('waiting', onBuffering, { signal: mediaEvents.signal });
       surface.addEventListener('playing', onBuffering, { signal: mediaEvents.signal });
+      for (const name of ['durationchange', 'seeked']) surface.addEventListener(name, presentation!.updatePosition, { signal: mediaEvents.signal });
       surface.addEventListener('ended', () => {
         if (closing) return;
         void enqueue(async () => {
