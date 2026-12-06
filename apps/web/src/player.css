@@ -44,6 +44,21 @@ button svg { width: 20px; height: 20px; flex: none; }
 h1 { font-weight: 600; line-height: 1.08; letter-spacing: -.045em; overflow-wrap: anywhere; }
 .empty h1 { font-size: clamp(2.4rem, 5vw, 4.6rem); }
 .empty p { margin: 18px 0 32px; font-size: 17px; color: var(--color-secondary-ink); line-height: 1.6; }
+.server-library { max-width: 48rem; margin: clamp(32px, 7vh, 84px) auto; }
+.server-library h1 { margin-block: 1rem 1.5rem; font-size: clamp(26px, 4vw, 48px); }
+.server-library label { display: grid; gap: .35rem; font-size: .9rem; }
+.server-library input { width: 100%; min-width: 0; min-height: 44px; padding: .5rem .75rem; border: 1px solid #494949; border-radius: 6px; }
+.server-login { display: grid; max-width: 26rem; gap: 1rem; }
+.server-login button { justify-self: start; }
+.library-account, .library-search { display: flex; align-items: end; gap: .75rem; }
+.library-account { align-items: center; justify-content: space-between; color: var(--color-secondary-ink); }
+.library-search label { flex: 1; min-width: 0; }
+.library-movies { margin-block: 1rem; }
+.library-movies button { display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: 100%; padding: .6rem .5rem; min-height: 44px; border-bottom: 1px solid var(--color-line); text-align: start; overflow-wrap: anywhere; }
+.library-movies button:hover { background: #1d1d1f; }
+.library-movies button span + span, .library-detail dt { color: var(--color-secondary-ink); }
+.library-detail p, .library-detail dl, .server-library [role=status] { margin-block: 1rem; }
+.library-detail dl { display: grid; grid-template-columns: max-content auto; gap: .35rem 1rem; font-variant-numeric: tabular-nums; }
 .content { display: grid; grid-template-columns: minmax(0, 1fr) minmax(190px, 23%); gap: clamp(20px, 3.5vw, 56px); padding-top: clamp(32px, 7vh, 84px); }
 .now h1 { margin: 0 0 22px; font-size: clamp(24px, 3.6vw, 48px); }
 .stage { isolation: isolate; position: relative; aspect-ratio: 16 / 9; background: #000; color: #e5e5ea; }

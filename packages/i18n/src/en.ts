@@ -1,8 +1,9 @@
 import common from './en-US/common.json' with { type: 'json' };
+import library from './en-US/library.json' with { type: 'json' };
 import player from './en-US/player.json' with { type: 'json' };
 import vr from './en-US/vr.json' with { type: 'json' };
 
-export const english = { common, player, vr };
+export const english = { common, library, player, vr };
 type Namespace = keyof typeof english;
 export type MessageKey = { [N in Namespace]: `${N}:${keyof typeof english[N] & string}` }[Namespace];
 

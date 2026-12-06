@@ -1,0 +1,101 @@
+import { formatPlaybackTime, type MessageKey } from '@mediamanager/i18n';
+import { useMessages } from '@mediamanager/i18n/react';
+import { useEffect, useRef, useState } from 'react';
+import { openLibrarySource, tabDeviceId, type LibraryMovie, type LibraryPage } from './library-source';
+
+type Source = ReturnType<typeof openLibrarySource>;
+type LibraryMessage = Extract<MessageKey, `library:${string}`>;
+
+export function ServerLibrary() {
+  const t = useMessages();
+  const source = useRef<Source | null>(null);
+  const [address, setAddress] = useState(''), [username, setUsername] = useState(''), [password, setPassword] = useState('');
+  const [account, setAccount] = useState<string | null>(null);
+  const [draft, setDraft] = useState(''), [search, setSearch] = useState('');
+  const [page, setPage] = useState<LibraryPage>(), [movie, setMovie] = useState<LibraryMovie>();
+  const [busy, setBusy] = useState(false), [error, setError] = useState<LibraryMessage>();
+  const title = useRef<HTMLHeadingElement>(null), selected = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => () => { source.current?.close(); source.current = null; }, []);
+  useEffect(() => {
+    if (movie) title.current?.focus();
+    else selected.current?.focus();
+  }, [movie]);
+
+  function reset() {
+    setAccount(null); setPage(undefined); setMovie(undefined); setPassword(''); setDraft(''); setSearch('');
+    selected.current = null;
+  }
+  async function run<T>(work: (active: Source) => Promise<T>, apply: (result: T) => void) {
+    if (busy) return;
+    setError(undefined); setBusy(true);
+    let active = source.current;
+    try {
+      active = source.current ??= openLibrarySource();
+      const result = await work(active);
+      if (source.current === active) apply(result);
+    } catch (reason) {
+      if (source.current !== active) return;
+      const code = reason instanceof Error ? reason.message : '';
+      if (code === 'unauthorized' && account !== null) {
+        active?.close(); source.current = null;
+        reset(); setError('library:expired'); setBusy(false);
+      } else {
+        setError(code === 'address' ? 'library:addressError' : code === 'unauthorized' ? 'library:loginError'
+          : code === 'forbidden' ? 'library:forbidden' : code === 'response' ? 'library:responseError' : 'library:requestError');
+      }
+    } finally { if (source.current === active) setBusy(false); }
+  }
+  function signIn() {
+    void run(active => active.call('connect', { address: address.trim(), username, password, deviceId: tabDeviceId() }),
+      name => { setPassword(''); setAccount(name); });
+  }
+  function browse(query: string, offset = 0) {
+    void run(active => active.call('browse', query, offset), result => {
+      setSearch(query);
+      setPage(current => offset && current ? { ...result, entries: current.entries.concat(result.entries) } : result);
+    });
+  }
+  useEffect(() => { if (account !== null) browse(''); }, [account]);
+  return <section className="server-library" aria-busy={busy}>
+    {account === null ? <>
+      <h1>{t('library:connect')}</h1>
+      <form className="server-login" onSubmit={event => { event.preventDefault(); signIn(); }}>
+        <label>{t('library:address')}<input type="url" required autoCapitalize="none" spellCheck={false}
+          value={address} onChange={event => setAddress(event.target.value)} /></label>
+        <label>{t('library:username')}<input required autoComplete="username" autoCapitalize="none" spellCheck={false}
+          value={username} onChange={event => setUsername(event.target.value)} /></label>
+        <label>{t('library:password')}<input type="password" autoComplete="current-password"
+          value={password} onChange={event => setPassword(event.target.value)} /></label>
+        <button className="primary" disabled={busy}>{t('library:signIn')}</button>
+      </form>
+    </> : <>
+      <div className="library-account"><span>{account}</span><button className="secondary" disabled={busy}
+        onClick={() => void run(active => active.call('signOut'), reset)}>{t('library:signOut')}</button></div>
+      <div hidden={!!movie}>
+        <h1>{t('library:movies')}</h1>
+        <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); browse(draft.trim()); }}>
+          <label>{t('library:searchMovies')}<input type="search" value={draft} onChange={event => setDraft(event.target.value)} /></label>
+          <button className="secondary" disabled={busy}>{t('library:search')}</button>
+        </form>
+        {page && (page.entries.length ? <ul className="library-movies">{page.entries.map(entry => <li key={entry.id}>
+          <button disabled={busy} onClick={event => {
+            selected.current = event.currentTarget;
+            void run(active => active.call('details', entry.id), setMovie);
+          }}><span dir="auto">{entry.title}</span><span>{entry.year}</span></button>
+        </li>)}</ul> : <p>{t('library:empty')}</p>)}
+        {page?.next != null && <button className="secondary" disabled={busy}
+          onClick={() => browse(search, page.next!)}>{t('library:loadMore')}</button>}
+      </div>
+      {movie && <article className="library-detail">
+        <button className="secondary" onClick={() => { setError(undefined); setMovie(undefined); }}>{t('library:back')}</button>
+        <h1 ref={title} tabIndex={-1} dir="auto">{movie.title}</h1>
+        {movie.year && <p>{movie.year}</p>}
+        {movie.overview && <p dir="auto">{movie.overview}</p>}
+        <dl>{movie.duration > 0 && <><dt>{t('library:duration')}</dt><dd>{formatPlaybackTime(movie.duration)}</dd></>}
+          {movie.position > 0 && <><dt>{t('library:resumePosition')}</dt><dd>{formatPlaybackTime(movie.position)}</dd></>}</dl>
+      </article>}
+    </>}
+    {busy && <p role="status">{t('library:loading')}</p>}
+    {error && <p role="alert" className="error">{t(error)}</p>}
+  </section>;
+}

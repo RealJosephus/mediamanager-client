@@ -9,6 +9,7 @@ import { audioTrackLabel, loadPlaybackDecoder, playFile, type FilePlayback } fro
 import { Icon, Transport, useIdleControls } from './transport';
 import { StatisticsPanel } from './playback-statistics';
 import { ChoiceMenu } from './selection-controls';
+import { ServerLibrary } from './server-library';
 import './player.css';
 
 type Probe = Awaited<ReturnType<typeof inspectLocalMedia>>;
@@ -30,6 +31,7 @@ function PlayerApp() {
   const folder = useRef<HTMLInputElement>(null);
   const session = useRef<FilePlayback | null>(null), operation = useRef<AbortController | null>(null);
   const selection = useRef(0);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [titles, setTitles] = useState<ReturnType<typeof groupLocalMedia>>([]), [index, setIndex] = useState(0);
   const [audioIndex, setAudioIndex] = useState(0), [delay, setDelay] = useState(0);
   const [loadingAudioTracks, setLoadingAudioTracks] = useState(false);
@@ -57,7 +59,7 @@ function PlayerApp() {
       if (directory || items.length) setError(t(directory ? 'player:emptyFolder' : 'player:subtitlesWithoutVideo'));
       return;
     }
-    void stop(); setPrepared(undefined); setError(''); setTitles(selected); setIndex(0); setAudioIndex(0); setDelay(0); setSubtitleDelay(0);
+    void stop(); setLibraryOpen(false); setPrepared(undefined); setError(''); setTitles(selected); setIndex(0); setAudioIndex(0); setDelay(0); setSubtitleDelay(0);
   }
   function select(next: number) {
     if (next === index) return;
@@ -185,14 +187,19 @@ function PlayerApp() {
     onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
     onDrop={e => { e.preventDefault(); setDragging(false); choose(e.dataTransfer.files); }}>
     <header className="top"><div className="brand"><img src="./app-icon.svg" alt="" />MediaManager</div>
-      {file && <div className="file-actions"><button className="secondary" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
-        <button className="secondary" onClick={() => picker.current?.click()}><Icon name="folder" />{t('player:openFiles')}</button></div>}</header>
+      <div className="file-actions"><button className="secondary" onClick={() => {
+        if (!libraryOpen) void stop();
+        setLibraryOpen(!libraryOpen);
+      }}>{t(libraryOpen ? 'player:localPlayback' : 'library:library')}</button>
+        {file && !libraryOpen && <><button className="secondary" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
+          <button className="secondary" onClick={() => picker.current?.click()}><Icon name="folder" />{t('player:openFiles')}</button></>}</div></header>
     <input ref={picker} type="file" multiple accept="video/*,audio/*,.mkv,.mka,.avi,.flv,.m2ts,.ts,.dts,.truehd,.aac,.m4b,.oga,.ogg,.opus,.vtt,.srt,.ass,.ssa,.sup,.mks,.idx,.sub" className="hidden"
       aria-label={t('player:mediaFiles')} onChange={e => { if (e.target.files) choose(e.target.files); e.target.value = ''; }} />
     <input type="file" ref={folder} multiple {...{ webkitdirectory: '' }} className="hidden" aria-label={t('player:mediaFolder')}
       onChange={e => { if (e.target.files) choose(e.target.files, true); e.target.value = ''; }} />
     <main>
-      {!file && <section className="empty">
+      {libraryOpen && <ServerLibrary />}
+      {!libraryOpen && !file && <section className="empty">
         <div className="empty-symbol"><Icon name="film" /></div>
         <h1>{t('player:localPlayback')}</h1>
         <p>{t('player:dropMedia')}</p>
@@ -200,7 +207,7 @@ function PlayerApp() {
         <button className="secondary folder-action" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
         {error && <p role="alert" className="error">{error}</p>}
       </section>}
-      {file && <div className="content"><section className="now"><h1>{file.name}</h1>
+      {!libraryOpen && file && <div className="content"><section className="now"><h1>{file.name}</h1>
         <section className={'stage' + (inactive ? ' inactive' : '')} ref={stage} aria-label={t('player:mediaPlayer')}>
           <div className="surface" ref={surface} />
           {phase !== 'playing' && <button className="start" disabled={phase === 'opening' || prepared?.file !== file}

@@ -9,6 +9,7 @@ on:
       - '.github/workflows/browser.yml'
       - 'apps/web/**'
       - 'packages/libmedia-custom/**'
+      - 'packages/plugins/source-mediamanager/**'
       - 'tests/browser/**'
       - 'pnpm-lock.yaml'
   workflow_dispatch:
@@ -109,6 +110,7 @@ jobs:
           .test-input/font-tools/bin/python tests/browser/subtitle-font-fixture.py "$TTC_FIXTURE"
           pnpm --filter @mediamanager/web build
           cmp LICENSE apps/web/dist/LICENSE
+          node --test tests/browser/server-library.test.mjs
           node --test tests/browser/web-app.test.mjs
       - name: Verify the browser heap limit and worker imports
         env:
