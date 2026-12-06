@@ -130,9 +130,19 @@ let restored: Window = try wait("exit fullscreen") {
     }
     return nil
 }
-click(restored.frame, x: restored.frame.width - 40)
-let _: Window = try wait("stop") { guard let w = current(), w.title == "MediaManager" else { return nil }; return w }
-let closeButton = CGPoint(x: restored.frame.minX + 14, y: restored.frame.minY + 14)
+var lastStopClick = Date.distantPast
+let stopped: Window = try wait("stop") {
+    guard let w = current() else { return nil }
+    if w.title == "MediaManager" { return w }
+    // AppKit can restore the frame before the Space transition starts accepting clicks.
+    if w.frame.size == restored.frame.size && w.title.contains("(Paused)") && Date().timeIntervalSince(lastStopClick) > 1 {
+        if application.isActive { click(w.frame, x: w.frame.width - 40) }
+        else { _ = application.activate(options: []) }
+        lastStopClick = Date()
+    }
+    return nil
+}
+let closeButton = CGPoint(x: stopped.frame.minX + 14, y: stopped.frame.minY + 14)
 send(.leftMouseDown, closeButton)
 send(.leftMouseUp, closeButton)
 let closeDeadline = Date().addingTimeInterval(5)
