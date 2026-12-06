@@ -317,6 +317,41 @@ test('reads PCM and floating-point WAVE formats past padded metadata without loa
   assert.equal(await inspectLocalMedia(wave(1, 16).slice(0, -1)), undefined);
 });
 
+test('reads RF64 and BW64 lengths beyond 4 GiB without reading metadata payloads or audio', async () => {
+  const metadataSize = 0x1_0000_0001, dataSize = 0x1_0000_0004;
+  const prefix = Buffer.alloc(92), data = Buffer.alloc(8);
+  const dataOffset = prefix.length + metadataSize + 1, total = dataOffset + data.length + dataSize;
+  prefix.writeUInt32LE(0xffffffff, 4); prefix.write('WAVEds64', 8);
+  prefix.writeUInt32LE(40, 16); prefix.writeBigUInt64LE(BigInt(total - 8), 20);
+  prefix.writeBigUInt64LE(BigInt(dataSize), 28); prefix.writeUInt32LE(1, 44);
+  prefix.write('JUNK', 48); prefix.writeBigUInt64LE(BigInt(metadataSize), 52);
+  prefix.write('fmt ', 60); prefix.writeUInt32LE(16, 64);
+  prefix.writeUInt16LE(1, 68); prefix.writeUInt16LE(1, 70);
+  prefix.writeUInt32LE(48000, 72); prefix.writeUInt32LE(96000, 76);
+  prefix.writeUInt16LE(2, 80); prefix.writeUInt16LE(16, 82);
+  prefix.write('JUNK', 84); prefix.writeUInt32LE(0xffffffff, 88);
+  data.write('data'); data.writeUInt32LE(0xffffffff, 4);
+  let bytesRead = 0;
+  const file = { size: total, slice(start: number, end: number) {
+    bytesRead += end - start;
+    if (start >= 0 && end <= prefix.length) return new Blob([prefix.subarray(start, end)]);
+    if (start === dataOffset && end === dataOffset + 8) return new Blob([data]);
+    throw Error('Read outside a header at ' + start);
+  } } as Blob;
+  for (const magic of ['RF64', 'BW64']) {
+    prefix.write(magic, 0); bytesRead = 0;
+    assert.deepEqual(await inspectLocalMedia(file), { hasAudio: true, audioTrackCount: 1, contentType: 'audio/wav' });
+    assert.ok(bytesRead <= 104);
+  }
+  assert.equal(await inspectLocalMedia(new Blob([prefix])), undefined);
+  prefix.writeUInt32LE(2, 44); // Truncated ds64 table.
+  assert.equal(await inspectLocalMedia(file), undefined);
+  prefix.writeUInt32LE(1, 44); prefix.write('bext', 48); // The oversized JUNK chunk has no length.
+  assert.equal(await inspectLocalMedia(file), undefined);
+  prefix.write('JUNK', 48); prefix.writeBigUInt64LE(1n << 54n, 28);
+  assert.equal(await inspectLocalMedia(file), undefined);
+});
+
 test('checks two aligned MP3 frames past ID3 artwork without reading the tag payload', async () => {
   // MPEG-1 Layer III at 44.1 kHz, first 128 kb/s without padding, then 160 kb/s with padding.
   const audio = Buffer.alloc(417 + 523);

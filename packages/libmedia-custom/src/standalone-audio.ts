@@ -5,6 +5,7 @@ const mpeg2Bitrates = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 
 const sampleRates = [44100, 48000, 32000];
 const ascii = new TextDecoder('ascii');
 const waveSubtypeSuffix = [0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71];
+const waveChunkLimit = 128, extendedSize = 0xffffffff;
 
 function waveBlockAlign(bytes: Uint8Array, size: number) {
   if (bytes.length < 16) return;
@@ -24,15 +25,49 @@ function waveBlockAlign(bytes: Uint8Array, size: number) {
       format.getUint32(8, true) === rate * align) return align;
 }
 
-async function waveAudioType(file: Blob, header: Uint8Array) {
+async function wave64Lengths(file: Blob, declaredSize: number) {
+  const bytes = new Uint8Array(await file.slice(12, 48).arrayBuffer());
+  if (bytes.length !== 36 || ascii.decode(bytes.subarray(0, 4)) !== 'ds64') return;
+  const view = new DataView(bytes.buffer);
+  const size = view.getUint32(4, true), count = view.getUint32(32, true);
+  if (size < 28 + count * 12) return;
+  const end = 8 + (declaredSize === extendedSize ? Number(view.getBigUint64(8, true)) : declaredSize);
+  const offset = 20 + size + size % 2;
+  if (!Number.isSafeInteger(end) || offset > end || end > file.size) return;
+  const chunks = new Map<string, number[]>();
+  if (count) {
+    // At most this many chunks can precede the audio in our metadata probe.
+    const table = new Uint8Array(await file.slice(48, 48 + Math.min(count, waveChunkLimit) * 12).arrayBuffer());
+    const lengths = new DataView(table.buffer);
+    for (let at = 0; at < table.length; at += 12) {
+      const name = ascii.decode(table.subarray(at, at + 4));
+      const length = Number(lengths.getBigUint64(at + 4, true));
+      const existing = chunks.get(name);
+      if (existing) existing.push(length);
+      else chunks.set(name, [length]);
+    }
+  }
+  return { end, offset, dataSize: Number(view.getBigUint64(16, true)), chunks };
+}
+
+async function waveAudioType(file: Blob, header: Uint8Array, extended: boolean) {
   if (ascii.decode(header.subarray(8, 12)) !== 'WAVE') return;
-  const end = 8 + new DataView(header.buffer, header.byteOffset, header.byteLength).getUint32(4, true);
+  const declared = new DataView(header.buffer, header.byteOffset, header.byteLength).getUint32(4, true);
+  const lengths = extended ? await wave64Lengths(file, declared) : undefined;
+  if (extended && !lengths) return;
+  const end = lengths?.end ?? 8 + declared;
   if (end > file.size) return;
-  let offset = 12, align: number | undefined;
+  let offset = lengths?.offset ?? 12, align: number | undefined;
   // Read only chunk headers and the format. LIST metadata and sample payloads can be large.
-  for (let count = 0; count < 128 && offset + 8 <= end; count++) {
+  for (let count = 0; count < waveChunkLimit && offset + 8 <= end; count++) {
     const chunk = new Uint8Array(await file.slice(offset, offset + 8).arrayBuffer());
-    const name = ascii.decode(chunk.subarray(0, 4)), size = new DataView(chunk.buffer).getUint32(4, true);
+    const name = ascii.decode(chunk.subarray(0, 4));
+    let size = new DataView(chunk.buffer).getUint32(4, true);
+    if (lengths && size === extendedSize) {
+      const full = name === 'data' ? lengths.dataSize : lengths.chunks.get(name)?.shift();
+      if (full === undefined || !Number.isSafeInteger(full)) return;
+      size = full;
+    }
     offset += 8;
     if (size > end - offset) return;
     if (name === 'fmt ') {
@@ -76,7 +111,7 @@ function adtsFrame(header: Uint8Array) {
 export async function standaloneAudioType(file: Blob, header: Uint8Array) {
   const magic = ascii.decode(header.subarray(0, 4));
   if (magic === 'OggS') return oggAudioType(file);
-  if (magic === 'RIFF') return waveAudioType(file, header);
+  if (magic === 'RIFF' || magic === 'RF64' || magic === 'BW64') return waveAudioType(file, header, magic !== 'RIFF');
   let start = 0;
   if (ascii.decode(header.subarray(0, 3)) === 'ID3') {
     const version = header[3]!, flags = header[5]!;

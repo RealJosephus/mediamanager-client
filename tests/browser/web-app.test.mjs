@@ -1052,12 +1052,21 @@ test('opens local media online and offline and loads the pinned engine only for 
     assert.equal(await page.locator('video').count(), 0);
   }
   for (const [name, codec, tone, options = []] of [['Tagged.mp3', 'libmp3lame', 720], ['Lossless.flac', 'flac', 960],
-    ['Recording.wav', 'pcm_s24le', 840], ['Mix.wav', 'pcm_f32le', 640], ['Album.mp4', 'flac', 880, ['-strict', 'experimental']],
+    ['Recording.wav', 'pcm_s24le', 840], ['Mix.wav', 'pcm_f32le', 640], ['Broadcast.wav', 'pcm_s16le', 920, ['-rf64', 'always']],
+    ['Production.wav', 'pcm_s16le', 760, ['-rf64', 'always']], ['Album.mp4', 'flac', 880, ['-strict', 'experimental']],
     ['Voice.opus', 'libopus', 720], ['Album.oga', 'libvorbis', 960], ['Recording.aac', 'aac', 800, ['-write_id3v2', '1']]]) {
     const sound = join(work, name);
     execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=' + tone + ':duration=6',
       '-metadata', 'title=Sound fixture', '-c:a', codec, ...options, sound]);
-    await select({ name, mimeType: 'application/octet-stream', buffer: await readFile(sound) });
+    const bytes = await readFile(sound);
+    if (options.includes('-rf64')) {
+      assert.equal(bytes.toString('ascii', 0, 4), 'RF64');
+      if (name === 'Production.wav') {
+        bytes.write('BW64', 0);
+        bytes.writeBigUInt64LE(0n, 36); // BW64 reserves the RF64 sample-count field.
+      }
+    }
+    await select({ name, mimeType: 'application/octet-stream', buffer: bytes });
     await start();
     await page.waitForFunction(() => document.querySelector('.surface > video')?.currentTime > 0.1);
     await outputTone(page, tone);
