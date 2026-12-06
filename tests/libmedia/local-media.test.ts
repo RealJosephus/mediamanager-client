@@ -65,6 +65,56 @@ test('reads both Nero chapter list versions without making direct playback depen
   }
 });
 
+test('follows local QuickTime text references across chunks and applies the chapter track edit list', async () => {
+  function words(...values: number[]) {
+    const data = Buffer.alloc(values.length * 4);
+    values.forEach((value, i) => data.writeUInt32BE(value, i * 4));
+    return data;
+  }
+  const intro = Buffer.from([0, 5, ...Buffer.from('Intro'), 0, 0]);
+  const snow = Buffer.from([0, 4, 0xfe, 0xff, 0x96, 0xea]);
+  const gap = Buffer.alloc(65536), last = Buffer.from([0, 0]);
+  const payload = box('mdat', intro, snow, gap, last);
+  const first = ftyp.length + 8, second = first + intro.length + snow.length + gap.length;
+  const expectedType = 'audio/mp4; codecs="mp4a.40.2"';
+  function book({ wide = false, edited = false, reference = 2, local = true, chunkOffset = second,
+    sampleSize = intro.length, timedSamples = 3 } = {}) {
+    const sampleEntry = Buffer.alloc(8); sampleEntry.writeUInt16BE(1, 6);
+    const offsets = wide ? Buffer.alloc(16) : words(first, chunkOffset);
+    if (wide) { offsets.writeBigUInt64BE(BigInt(first)); offsets.writeBigUInt64BE(BigInt(chunkOffset), 8); }
+    const stbl = box('stbl', box('stsd', words(0, 1), box('text', sampleEntry)),
+      box('stsz', words(0, 0, 3, sampleSize, snow.length, last.length)), box('stts', words(0, 1, timedSamples, 2000)),
+      box('stsc', words(0, 2, 1, 2, 1, 2, 1, 1)), box(wide ? 'co64' : 'stco', words(0, 2), offsets));
+    const dinf = box('dinf', box('dref', words(0, 1), box('url ', words(local ? 1 : 0))));
+    const id = (value: number) => words(0x01000000, 0, 0, 0, 0, value);
+    const edits = edited ? box('edts', box('elst', words(0, 2, 1000, 0xffffffff, 0x10000, 4000, 1000, 0x10000))) : Buffer.alloc(0);
+    const text = box('trak', box('tkhd', id(2)), edits, box('mdia', box('mdhd', id(1000)),
+      box('hdlr', words(0, 0), Buffer.from('text')), box('minf', dinf, stbl)));
+    const sound = box('trak', track('soun', aac).subarray(8), box('tref', box('chap', words(reference))));
+    const blob = new Blob([ftyp, payload, box('moov', box('mvhd', words(0, 0, 0, 1000)), text, sound)]);
+    const reads: [number, number][] = [];
+    const file = { size: blob.size, slice(start: number, end: number) {
+      reads.push([start, end]);
+      return blob.slice(start, end);
+    } } as Blob;
+    return { file, reads };
+  }
+  const source = book();
+  assert.deepEqual((await inspectLocalMedia(source.file))?.chapters, [
+    { start: 0, end: 2, title: 'Intro' }, { start: 2, end: 4, title: '\u96ea' }, { start: 4, end: 6, title: '' },
+  ]);
+  assert.ok(source.reads.every(([start, end]) => end <= first + intro.length + snow.length || start >= second));
+  assert.deepEqual((await inspectLocalMedia(book({ wide: true, edited: true }).file))?.chapters, [
+    { start: 1, end: 2, title: 'Intro' }, { start: 2, end: 4, title: '\u96ea' }, { start: 4, end: 5, title: '' },
+  ]);
+  for (const options of [{ reference: 3 }, { local: false }, { chunkOffset: 4 }, { wide: true, chunkOffset: 2 ** 32 + second },
+    { sampleSize: 2 }, { sampleSize: 2 ** 30 }, { timedSamples: 4 }]) {
+    const result = await inspectLocalMedia(book(options).file);
+    assert.equal(result?.contentType, expectedType);
+    assert.equal(result?.chapters, undefined);
+  }
+});
+
 test('respects chapter time bases, gaps and missing timestamps from the decoder', () => {
   const timeBase = { num: 1, den: 1_000_000_000 };
   const chapter = (start: bigint, end: bigint, title: string) => ({ start, end, timeBase, metadata: { title } });

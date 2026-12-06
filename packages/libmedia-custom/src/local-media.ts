@@ -1,9 +1,9 @@
 import { av1ContentCodec, hevcContentCodec, vp9ContentCodec } from './mp4-video-codec.ts';
+import { quickTimeChapters, type Mp4Box as Box } from './quicktime-chapters.ts';
 import { standaloneAudioType } from './standalone-audio.ts';
 import { webmTracks } from './webm-tracks.ts';
 import type { PlaybackChapter } from './chapters.ts';
 
-interface Box { type: string; data: number; end: number }
 interface Tracks { codecs: string[]; video: boolean; audioTrackCount: number; chapters?: PlaybackChapter[] }
 const ascii = new TextDecoder('ascii');
 const hex = (n: number) => n.toString(16).padStart(2, '0');
@@ -28,7 +28,7 @@ function mp4Chapters(data: Uint8Array): PlaybackChapter[] | undefined {
   return chapters.sort((a, b) => a.start - b.start);
 }
 
-/** Skip media payloads and sample tables, including when moov follows a multi-gigabyte mdat. */
+/** Probe codecs without loading their samples, including when moov follows a multi-gigabyte mdat. */
 async function mp4Tracks(file: Blob): Promise<Tracks | undefined> {
   let remaining = 512;
   const bytes = async (start: number, end: number) => new Uint8Array(await file.slice(start, end).arrayBuffer());
@@ -56,17 +56,20 @@ async function mp4Tracks(file: Blob): Promise<Tracks | undefined> {
   const moov = await find({ type: '', data: 0, end: file.size }, 'moov');
   if (!moov) return;
   const tracks: Tracks = { codecs: [], video: false, audioTrackCount: 0 };
+  const playable: Box[] = [], text: { track: Box; media: Box }[] = [];
   let userData: Box | undefined;
   for await (const track of boxes(moov.data, moov.end)) {
     if (track.type === 'udta') userData = track;
     if (track.type !== 'trak') continue;
     const mdia = await find(track, 'mdia');
     const hdlr = mdia && await find(mdia, 'hdlr');
-    if (!hdlr || hdlr.data + 12 > hdlr.end) return;
+    if (!mdia || !hdlr || hdlr.data + 12 > hdlr.end) return;
     const kind = ascii.decode(await bytes(hdlr.data + 8, hdlr.data + 12));
+    if (kind === 'text' || kind === 'sbtl' || kind === 'subt') text.push({ track, media: mdia });
     if (kind !== 'soun' && kind !== 'vide') continue;
+    playable.push(track);
     const video = kind === 'vide';
-    const minf = await find(mdia!, 'minf'), stbl = minf && await find(minf, 'stbl'), stsd = stbl && await find(stbl, 'stsd');
+    const minf = await find(mdia, 'minf'), stbl = minf && await find(minf, 'stbl'), stsd = stbl && await find(stbl, 'stsd');
     if (!stsd || stsd.data + 8 > stsd.end) return;
     let entries = 0;
     for await (const entry of boxes(stsd.data + 8, stsd.end)) {
@@ -129,6 +132,10 @@ async function mp4Tracks(file: Blob): Promise<Tracks | undefined> {
   // Both the chapter count and each UTF-8 title length fit in a single byte.
   if (chpl && chpl.end - chpl.data <= 9 + 255 * (9 + 255)) {
     tracks.chapters = mp4Chapters(await bytes(chpl.data, chpl.end));
+  }
+  if (!tracks.chapters && text.length) {
+    const chapters = await quickTimeChapters({ bytes, boxes, find }, file.size, moov, playable, text).catch(() => undefined);
+    if (remaining > 0) tracks.chapters = chapters;
   }
   return tracks;
 }
