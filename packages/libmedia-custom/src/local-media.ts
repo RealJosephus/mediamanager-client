@@ -68,6 +68,17 @@ async function mp4Tracks(file: Blob): Promise<Tracks | undefined> {
         const aac = aacObjectType(await bytes(esds.data + 4, esds.end));
         if (!aac) return;
         codec = 'mp4a.40.' + aac;
+      } else if (codec === 'fLaC' || codec === 'alac') {
+        if (video) return;
+        const flac = codec === 'fLaC';
+        const config = await prefix({ ...entry, data: entry.data + 28 }, flac ? 'dfLa' : 'alac', flac ? 42 : 28);
+        if (!config) return;
+        const fields = new DataView(config.buffer);
+        if (fields.getUint32(0) !== 0) return;
+        if (flac) {
+          // A dfLa full box starts with a 34-byte STREAMINFO block.
+          if ((fields.getUint32(4) & 0x7fffffff) !== 34) return;
+        } else if (!fields.getUint32(4) || config[8] !== 0 || !config[13] || !fields.getUint32(24)) return;
       } else if (codec === 'hvc1' || codec === 'hev1' || codec === 'vp09' || codec === 'av01') {
         const children = { ...entry, data: entry.data + 78 };
         let specified: string | undefined;

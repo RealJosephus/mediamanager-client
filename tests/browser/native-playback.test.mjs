@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { chromium, firefox, webkit } from 'playwright';
+import { inspectLocalMedia } from '../../packages/libmedia-custom/src/local-media.ts';
 
 const apple = process.platform === 'darwin';
 const engines = apple ? [webkit] : [chromium, firefox];
@@ -30,7 +31,15 @@ for (const engine of engines) {
     const media = await readFile(join(dir, file));
     const audioFile = apple ? 'sound.m4a' : 'sound.webm';
     execFileSync('ffmpeg', ['-loglevel', 'error', '-i', file, '-vn', '-c:a', 'copy', audioFile], { cwd: dir });
-    const audio = await readFile(join(dir, audioFile));
+    const files = new Map([['/movie', { bytes: media, contentType: type }],
+      ['/audio', { bytes: await readFile(join(dir, audioFile)), contentType: audioType }]]);
+    if (apple) {
+      execFileSync('ffmpeg', ['-loglevel', 'error', '-i', file, '-map', '0:a:0', '-c:a', 'alac', 'album.m4a'], { cwd: dir });
+      const bytes = await readFile(join(dir, 'album.m4a'));
+      const probe = await inspectLocalMedia(new Blob([bytes]));
+      assert.equal(probe?.contentType, 'audio/mp4; codecs="alac"');
+      files.set('/lossless', { bytes, contentType: probe.contentType });
+    }
     const module = stripTypeScriptTypes(await readFile(new URL('../../packages/libmedia-custom/src/native-playback.ts', import.meta.url), 'utf8'));
     const presentation = stripTypeScriptTypes(await readFile(new URL('../../packages/libmedia-custom/src/playback-presentation.ts', import.meta.url), 'utf8'));
     const requests = [];
@@ -43,9 +52,11 @@ for (const engine of engines) {
         case '/playback-presentation.ts': return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(presentation);
         case '/captions.vtt': return res.writeHead(200, { 'Content-Type': 'text/vtt' }).end('WEBVTT\n\n00:00:00.000 --> 00:00:03.000\nOpening\n');
         case '/movie':
-        case '/audio': {
-          const bytes = req.url === '/audio' ? audio : media;
-          const contentType = req.url === '/audio' ? audioType : type;
+        case '/audio':
+        case '/lossless': {
+          const resource = files.get(req.url);
+          if (!resource) return res.writeHead(404).end();
+          const { bytes, contentType } = resource;
           const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
           const start = range ? Number(range[1]) : 0;
           const end = range?.[2] ? Math.min(Number(range[2]), bytes.length - 1) : bytes.length - 1;
@@ -151,14 +162,21 @@ for (const engine of engines) {
     });
     assert.deepEqual(fallback, { routes: [{ route: 'engine', session: 1 }, { route: 'engine', session: 2 }],
       reason: 'switch title', nodes: 0, calls: 2, allocations: 0 });
-    const music = await page.evaluate(async contentType => {
-      const session = await window.open({ url: '/audio', contentType, textTracks: [] });
-      if (session.route !== 'native') return { route: session.route, calls, failure: window.directFailure };
-      try {
-        return { route: session.route, width: session.video.videoWidth, playing: !session.video.paused, calls };
-      } finally { session.destroy(); }
-    }, audioType);
-    assert.deepEqual(music, { route: 'native', width: 0, playing: true, calls: 2 });
+    for (const [url, { contentType }] of files) {
+      if (!contentType.startsWith('audio/')) continue;
+      await page.evaluate(options => {
+        document.querySelector('button').onclick = () => { window.opening = window.open({ ...options, textTracks: [] }); };
+      }, { url, contentType });
+      await page.click('button');
+      await page.evaluate(async () => { window.direct = await opening; });
+      await page.waitForFunction(() => direct.route !== 'native' || direct.video.currentTime > 0.1);
+      const music = await page.evaluate(() => {
+        if (direct.route !== 'native') return { route: direct.route, failure: window.directFailure };
+        try { return { route: direct.route, width: direct.video.videoWidth, playing: !direct.video.paused, calls, allocations }; }
+        finally { direct.destroy(); }
+      });
+      assert.deepEqual(music, { route: 'native', width: 0, playing: true, calls: 2, allocations: 0 }, contentType);
+    }
     await page.evaluate(() => {
       Object.defineProperty(HTMLVideoElement.prototype, 'requestVideoFrameCallback', { value: undefined });
       document.querySelector('button').onclick = () => { window.opening = window.open({ textTracks: [] }); };

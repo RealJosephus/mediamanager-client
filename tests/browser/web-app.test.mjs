@@ -741,10 +741,11 @@ test('opens local media online and offline and loads the pinned engine only for 
     await stop();
     assert.equal(await page.locator('video').count(), 0);
   }
-  for (const [name, codec, tone] of [['Tagged.mp3', 'libmp3lame', 720], ['Lossless.flac', 'flac', 960]]) {
+  for (const [name, codec, tone, options = []] of [['Tagged.mp3', 'libmp3lame', 720], ['Lossless.flac', 'flac', 960],
+    ['Recording.wav', 'pcm_s24le', 840], ['Mix.wav', 'pcm_f32le', 640], ['Album.mp4', 'flac', 880, ['-strict', 'experimental']]]) {
     const sound = join(work, name);
     execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=' + tone + ':duration=6',
-      '-metadata', 'title=Sound fixture', '-c:a', codec, sound]);
+      '-metadata', 'title=Sound fixture', '-c:a', codec, ...options, sound]);
     await select({ name, mimeType: 'application/octet-stream', buffer: await readFile(sound) });
     await start();
     await page.waitForFunction(() => document.querySelector('.surface > video')?.currentTime > 0.1);

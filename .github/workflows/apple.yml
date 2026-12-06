@@ -10,6 +10,7 @@ on:
       - 'apps/web/public/manifest.webmanifest'
       - 'apps/web/src/offline-worker.js'
       - 'packages/libmedia-custom/engine.json'
+      - 'packages/libmedia-custom/src/local-media.ts'
       - 'packages/libmedia-custom/src/native-playback.ts'
       - 'packages/libmedia-custom/src/playback-presentation.ts'
       - 'tests/browser/engine-server.mjs'

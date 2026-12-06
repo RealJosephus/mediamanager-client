@@ -2,6 +2,48 @@ const mpeg1Bitrates = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 2
 const mpeg2Bitrates = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
 const sampleRates = [44100, 48000, 32000];
 const ascii = new TextDecoder('ascii');
+const waveSubtypeSuffix = [0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71];
+
+function waveBlockAlign(bytes: Uint8Array, size: number) {
+  if (bytes.length < 16) return;
+  const format = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let tag = format.getUint16(0, true);
+  const channels = format.getUint16(2, true), rate = format.getUint32(4, true);
+  const align = format.getUint16(12, true), bits = format.getUint16(14, true);
+  if (tag === 0xfffe) {
+    if (bytes.length < 40 || !waveSubtypeSuffix.every((byte, i) => byte === bytes[26 + i])) return;
+    const extra = format.getUint16(16, true);
+    if (extra < 22 || extra > size - 18 || format.getUint16(18, true) > bits) return;
+    tag = format.getUint16(24, true);
+  }
+  const pcm = tag === 1 && [8, 16, 24, 32].includes(bits);
+  const floating = tag === 3 && (bits === 32 || bits === 64);
+  if ((pcm || floating) && channels && rate && align === channels * bits / 8 &&
+      format.getUint32(8, true) === rate * align) return align;
+}
+
+async function waveAudioType(file: Blob, header: Uint8Array) {
+  if (ascii.decode(header.subarray(8, 12)) !== 'WAVE') return;
+  const end = 8 + new DataView(header.buffer, header.byteOffset, header.byteLength).getUint32(4, true);
+  if (end > file.size) return;
+  let offset = 12, align: number | undefined;
+  // Read only chunk headers and the format. LIST metadata and sample payloads can be large.
+  for (let count = 0; count < 128 && offset + 8 <= end; count++) {
+    const chunk = new Uint8Array(await file.slice(offset, offset + 8).arrayBuffer());
+    const name = ascii.decode(chunk.subarray(0, 4)), size = new DataView(chunk.buffer).getUint32(4, true);
+    offset += 8;
+    if (size > end - offset) return;
+    if (name === 'fmt ') {
+      if (align) return;
+      align = waveBlockAlign(new Uint8Array(await file.slice(offset, offset + Math.min(40, size)).arrayBuffer()), size);
+      if (!align) return;
+    } else if (name === 'data') {
+      if (align && size >= align && size % align === 0) return 'audio/wav';
+      return;
+    }
+    offset += size + (size % 2);
+  }
+}
 
 function layer3FrameSize(header: Uint8Array) {
   if (header.length < 4 || header[0] !== 0xff || (header[1]! & 0xe6) !== 0xe2) return;
@@ -16,6 +58,7 @@ function layer3FrameSize(header: Uint8Array) {
 
 /** Skip ID3 artwork and confirm the audio framing without reading the full track. */
 export async function standaloneAudioType(file: Blob, header: Uint8Array) {
+  if (ascii.decode(header.subarray(0, 4)) === 'RIFF') return waveAudioType(file, header);
   let start = 0;
   if (ascii.decode(header.subarray(0, 3)) === 'ID3') {
     const version = header[3]!, flags = header[5]!;

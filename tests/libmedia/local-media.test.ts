@@ -39,6 +39,20 @@ test('reads actual AVC profile and AAC object type past an extended media payloa
   assert.equal(await inspectLocalMedia(new Blob([ftyp, box('moov', track('soun', box('mp4a', Buffer.alloc(28))))])), undefined);
 });
 
+test('reads FLAC and Apple Lossless tracks from their MP4 configuration boxes', async () => {
+  const flac = Buffer.alloc(42); flac.writeUInt32BE(0x80000022, 4);
+  const alac = Buffer.alloc(28); alac.writeUInt32BE(4096, 4); alac[9] = 24; alac[13] = 2; alac.writeUInt32BE(48000, 24);
+  const entry = (name: string, tag: string, record: Buffer) => box(name, Buffer.alloc(28), box(tag, record));
+  const movie = (...entries: Buffer[]) => new Blob([ftyp, box('moov', ...entries.map(value => track('soun', value)))]);
+  assert.deepEqual(await inspectLocalMedia(movie(entry('fLaC', 'dfLa', flac), entry('alac', 'alac', alac))),
+    { hasAudio: true, audioTrackCount: 2, contentType: 'audio/mp4; codecs="fLaC,alac"' });
+  assert.equal(await inspectLocalMedia(movie(entry('alac', 'alac', alac.subarray(0, -1)))), undefined);
+  alac[13] = 0;
+  assert.equal(await inspectLocalMedia(movie(entry('alac', 'alac', alac))), undefined);
+  flac[4] = 0x84;
+  assert.equal(await inspectLocalMedia(movie(entry('fLaC', 'dfLa', flac))), undefined);
+});
+
 test('probes the Dolby Vision profile and level signalled in the actual sample entry', async () => {
   for (const [entry, atom, profile, level] of [['dvh1', 'dvcC', 5, 5], ['dvhe', 'dvvC', 8, 12]] as const) {
     const config = box(atom, Buffer.from([1, 0, profile << 1, (level << 3) | 5, 0]));
@@ -101,6 +115,38 @@ test('identifies standalone FLAC from STREAMINFO independently of the filename a
   assert.equal(await inspectLocalMedia(file.slice(0, 42)), undefined);
   header[4] = 4;
   assert.equal(await inspectLocalMedia(new Blob([header, Buffer.alloc(64)])), undefined);
+});
+
+test('reads PCM and floating-point WAVE formats past padded metadata without loading the samples', async () => {
+  function chunk(name: string, value: Buffer) {
+    const header = Buffer.alloc(8);
+    header.write(name); header.writeUInt32LE(value.length, 4);
+    return Buffer.concat([header, value, Buffer.alloc(value.length % 2)]);
+  }
+  function wave(tag: number, bits: number, extended = false, change?: (format: Buffer) => void) {
+    const format = Buffer.alloc(extended ? 40 : 16);
+    format.writeUInt16LE(extended ? 0xfffe : tag); format.writeUInt16LE(2, 2);
+    format.writeUInt32LE(48000, 4); format.writeUInt32LE(48000 * 2 * bits / 8, 8);
+    format.writeUInt16LE(2 * bits / 8, 12); format.writeUInt16LE(bits, 14);
+    if (extended) {
+      format.writeUInt16LE(22, 16); format.writeUInt16LE(bits, 18);
+      format.writeUInt32LE(tag, 24); Buffer.from('00001000800000aa00389b71', 'hex').copy(format, 28);
+    }
+    change?.(format);
+    return new Blob([chunk('RIFF', Buffer.concat([Buffer.from('WAVE'), chunk('JUNK', Buffer.alloc(65537)),
+      chunk('fmt ', format), chunk('data', Buffer.alloc(9600))]))]);
+  }
+  for (const [tag, bits, extended] of [[1, 16, false], [1, 24, true], [3, 32, false], [3, 64, true]] as const) {
+    const file = wave(tag, bits, extended);
+    let read = 0;
+    const counted = { size: file.size, slice(start: number, end: number) { read += end - start; return file.slice(start, end); } } as Blob;
+    assert.deepEqual(await inspectLocalMedia(counted), { hasAudio: true, audioTrackCount: 1, contentType: 'audio/wav' });
+    assert.ok(read <= 80);
+  }
+  assert.equal(await inspectLocalMedia(wave(2, 16)), undefined);
+  assert.equal(await inspectLocalMedia(wave(1, 24, true, format => { format[39] = 0; })), undefined);
+  assert.equal(await inspectLocalMedia(wave(1, 16, false, format => { format.writeUInt16LE(1, 12); })), undefined);
+  assert.equal(await inspectLocalMedia(wave(1, 16).slice(0, -1)), undefined);
 });
 
 test('checks two aligned MP3 frames past ID3 artwork without reading the tag payload', async () => {
