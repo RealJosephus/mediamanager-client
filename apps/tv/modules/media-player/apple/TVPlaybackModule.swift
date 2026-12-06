@@ -142,6 +142,9 @@ final class TVPlaybackView: ExpoView {
 public final class TVPlaybackModule: Module {
     public func definition() -> ModuleDefinition {
         Name("TVPlayback")
+        Function("displayLanguage") { (tag: String, locale: String) in
+            Locale(identifier: locale).localizedString(forIdentifier: Locale.canonicalLanguageIdentifier(from: tag))
+        }
         View(TVPlaybackView.self) {
             Prop("source") { (view: TVPlaybackView, value: String?) in view.setSource(value) }
             AsyncFunction("playbackState") { (view: TVPlaybackView, includeStatistics: Bool) in

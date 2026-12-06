@@ -1,9 +1,12 @@
-import { mediaTrackLabel } from '@mediamanager/i18n';
+import { i18n, mediaLanguageName, mediaTrackLabel } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { requireOptionalNativeModule } from 'expo';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Modal, ScrollView, Text, View, type PressableInstance } from 'react-native';
 import type { PlaybackTrack, PlaybackTracks, TrackKind } from '../tauri/playback/tracks';
 import { Action } from './Action';
+
+const systemNames = requireOptionalNativeModule<{ displayLanguage(tag: string, locale: string): string | null }>('TVPlayback');
 
 export interface TrackControls {
   playbackTracks(): Promise<string>;
@@ -40,11 +43,17 @@ export function TrackMenu({ surface, revision, insets }: {
     return () => { mounted.current = false; };
   }, [load]);
 
-  const audio = tracks.filter(track => track.kind === 'audio');
-  const subtitles = tracks.filter(track => track.kind === 'subtitle');
+  const locale = i18n.resolvedLanguage ?? i18n.language;
+  const labelled = useMemo(() => tracks.map(track => {
+    let language = mediaLanguageName(track.language);
+    if (language && language === track.language?.trim()) language = systemNames?.displayLanguage(language, locale) || language;
+    return { ...track, label: mediaTrackLabel(track, track.id, language) };
+  }), [tracks, locale]);
+  const audio = labelled.filter(track => track.kind === 'audio');
+  const subtitles = labelled.filter(track => track.kind === 'subtitle');
   if (audio.length < 2 && !subtitles.length && !error) return null;
-  const option = (track: PlaybackTrack) => <Action key={track.kind + track.id} overlay
-    label={mediaTrackLabel(track, track.id)} checked={track.selected} press={() => void load(track)} />;
+  const option = (track: PlaybackTrack & { label: string }) => <Action key={track.kind + track.id} overlay
+    label={track.label} checked={track.selected} press={() => void load(track)} />;
   return <>
     <Action ref={trigger} overlay label={t('player:audioAndSubtitles')} press={() => setOpen(true)} />
     <Modal visible={open} transparent onRequestClose={() => setOpen(false)} onDismiss={() => trigger.current?.requestTVFocus?.()}>

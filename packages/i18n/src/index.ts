@@ -58,8 +58,8 @@ export function mediaLanguageName(value: unknown): string | undefined {
   } catch { return tag; }
 }
 
-export function mediaTrackLabel(track: { title?: string | null; language?: string | null }, number: number): string {
+export function mediaTrackLabel(track: { title?: string | null; language?: string | null }, number: number,
+  language = mediaLanguageName(track.language)): string {
   const title = track.title?.trim() || message('player:numberedTrack', { number });
-  const language = mediaLanguageName(track.language);
   return language && title.toLowerCase() !== language.toLowerCase() ? title + ' · ' + language : title;
 }

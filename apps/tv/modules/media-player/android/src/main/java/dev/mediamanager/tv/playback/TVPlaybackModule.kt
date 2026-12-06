@@ -1,6 +1,7 @@
 package dev.mediamanager.tv.playback
 
 import android.content.Context
+import android.icu.util.ULocale
 import android.net.Uri
 import android.os.Build
 import android.widget.FrameLayout
@@ -59,6 +60,10 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
 class TVPlaybackModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("TVPlayback")
+        Function("displayLanguage") { tag: String, locale: String ->
+            val language = ULocale.createCanonical(ULocale.forLanguageTag(tag).name)
+            if (language.language.isEmpty()) null else language.getDisplayName(ULocale.forLanguageTag(locale))
+        }
         View(TVPlaybackView::class) {
             Prop("source") { view: TVPlaybackView, uri: String? -> view.open(uri) }
             AsyncFunction("playbackState") { view: TVPlaybackView, includeStatistics: Boolean -> view.state(includeStatistics) }
