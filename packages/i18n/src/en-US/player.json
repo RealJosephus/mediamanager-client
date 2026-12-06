@@ -18,6 +18,8 @@
   "seekChapterPosition": "{position} of {duration}, {chapter}",
   "seekChapterKeys": "Page Up moves to the next chapter. Page Down returns to an earlier chapter start.",
   "seekTimeKeys": "Page Up seeks forward 30 seconds. Page Down seeks back 30 seconds.",
+  "chapters": "Chapters",
+  "numberedChapter": "Chapter {number}",
   "queue": "Play queue",
   "emptyFolder": "This folder contains no supported media files.",
   "subtitlesWithoutVideo": "Choose a video together with its matching subtitle files.",

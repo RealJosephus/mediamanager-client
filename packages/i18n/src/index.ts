@@ -63,3 +63,9 @@ export function mediaTrackLabel(track: { title?: string | null; language?: strin
   const title = track.title?.trim() || message('player:numberedTrack', { number });
   return language && title.toLowerCase() !== language.toLowerCase() ? title + ' · ' + language : title;
 }
+
+export function formatPlaybackTime(seconds: number) {
+  if (!Number.isFinite(seconds)) return '–:––';
+  const value = Math.max(0, Math.floor(seconds)), hours = Math.floor(value / 3600);
+  return (hours ? hours + ':' : '') + String(Math.floor(value / 60) % 60).padStart(hours ? 2 : 1, '0') + ':' + String(value % 60).padStart(2, '0');
+}

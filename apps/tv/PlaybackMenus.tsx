@@ -1,8 +1,8 @@
-import { i18n, mediaLanguageName, mediaTrackLabel } from '@mediamanager/i18n';
+import { formatPlaybackTime, i18n, mediaLanguageName, mediaTrackLabel } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { requireOptionalNativeModule } from 'expo';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { Modal, ScrollView, Text, View, type PressableInstance } from 'react-native';
+import { FlatList, Modal, ScrollView, Text, View, type PressableInstance } from 'react-native';
 import type { PlaybackTrack, PlaybackTracks, TrackKind } from '../tauri/playback/tracks';
 import { Action } from './Action';
 
@@ -13,15 +13,18 @@ export interface TrackControls {
   selectPlaybackTrack(revision: number, subtitle: boolean, id: number): Promise<void>;
 }
 
-export function TrackMenu({ surface, revision, insets }: {
+export function PlaybackMenus({ surface, revision, insets, chapterTime, seek }: {
   surface: RefObject<TrackControls | null>; revision: number;
   insets: { paddingHorizontal: number; paddingVertical: number };
+  chapterTime?: number; seek: (seconds: number) => void;
 }) {
   const t = useMessages();
   const [list, setList] = useState<PlaybackTracks>();
   const [error, setError] = useState('');
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
+  const [open, setOpen] = useState<'tracks' | 'chapters' | null>(null);
+  type FocusButton = PressableInstance & { requestTVFocus?(): void };
+  const tracksButton = useRef<FocusButton>(null), chaptersButton = useRef<FocusButton>(null);
+  const returnFocus = useRef<FocusButton | null>(null);
   const pending = useRef<symbol | null>(null);
   const load = useCallback(async (choice?: { kind: TrackKind; id: number }) => {
     const handle = surface.current;
@@ -54,24 +57,40 @@ export function TrackMenu({ surface, revision, insets }: {
   const subtitles = labelled.filter(track => track.kind === 'subtitle');
   // Keep the focusable trigger when the decoder reopens this title. Only the new track IDs can be selected.
   const current = list?.revision === revision;
-  if (audio.length < 2 && !subtitles.length && !error) return null;
+  const showTracks = audio.length > 1 || subtitles.length > 0 || Boolean(error);
+  const chapters = list?.chapters ?? [];
+  const showChapters = chapterTime !== undefined && chapters.length > 0;
+  if (!showTracks && !showChapters && !open) return null;
+  const next = open === 'chapters' && chapterTime !== undefined ? chapters.findIndex(c => c.start > chapterTime) : -1;
+  const active = (next < 0 ? chapters.length : next) - 1;
+  const menuTitle = t(open === 'chapters' ? 'player:chapters' : 'player:audioAndSubtitles');
   const option = (track: PlaybackTrack & { label: string }) => <Action key={track.kind + track.id} overlay
     label={track.label} checked={track.selected} press={() => void load(track)} />;
-  return <>
-    <Action ref={trigger} overlay label={t('player:audioAndSubtitles')} press={() => setOpen(true)} />
-    <Modal visible={open} transparent onRequestClose={() => setOpen(false)} onDismiss={() => trigger.current?.requestTVFocus?.()}>
+  return <View className="flex-row gap-3">
+    {showTracks && <Action ref={tracksButton} overlay label={t('player:audioAndSubtitles')} press={() => {
+      returnFocus.current = tracksButton.current; setOpen('tracks');
+    }} />}
+    {showChapters && <Action ref={chaptersButton} overlay label={t('player:chapters')} press={() => {
+      returnFocus.current = chaptersButton.current; setOpen('chapters');
+    }} />}
+    <Modal visible={open !== null} transparent onRequestClose={() => setOpen(null)} onDismiss={() => returnFocus.current?.requestTVFocus?.()}>
       <View className="flex-1 items-end">
         <View className="h-full w-1/2 gap-3 bg-canvas" style={insets}>
           <View className="flex-row items-center justify-between gap-2">
-            <Text accessibilityRole="header" className="flex-1 text-osd text-xl font-semibold">{t('player:audioAndSubtitles')}</Text>
-            <Action overlay preferred label={t('common:close')} press={() => setOpen(false)} />
+            <Text accessibilityRole="header" className="flex-1 text-osd text-xl font-semibold">{menuTitle}</Text>
+            <Action overlay preferred label={t('common:close')} press={() => setOpen(null)} />
           </View>
-          <ScrollView contentContainerStyle={{ gap: 8, padding: 2 }}>
+          {!current && !error && <Text className="text-osd text-lg">{t('player:opening')}</Text>}
+          {open === 'chapters' && current && showChapters && <FlatList data={chapters} extraData={active}
+            contentContainerStyle={{ gap: 8, padding: 2 }} keyExtractor={(_, index) => String(index)}
+            renderItem={({ item, index }) => <Action overlay checked={index === active}
+              label={formatPlaybackTime(item.start) + ' · ' + (item.title.trim() || t('player:numberedChapter', { number: index + 1 }))}
+              press={() => { seek(item.start); setOpen(null); }} />} />}
+          {open === 'tracks' && <ScrollView contentContainerStyle={{ gap: 8, padding: 2 }}>
             {error ? <>
               <Text accessibilityRole="alert" className="text-osd text-lg">{error}</Text>
               <Action overlay label={t('common:retry')} press={() => void load()} />
             </> : null}
-            {!current && !error && <Text className="text-osd text-lg">{t('player:opening')}</Text>}
             {current && audio.length > 1 && <>
               <Text accessibilityRole="header" className="text-osd text-lg">{t('player:audioTrack')}</Text>
               {audio.map(option)}
@@ -82,9 +101,9 @@ export function TrackMenu({ surface, revision, insets }: {
                 press={() => void load({ kind: 'subtitle', id: 0 })} />
               {subtitles.map(option)}
             </>}
-          </ScrollView>
+          </ScrollView>}
         </View>
       </View>
     </Modal>
-  </>;
+  </View>;
 }

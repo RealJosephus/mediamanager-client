@@ -1,3 +1,4 @@
+import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { chapterTitleAt, type PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
@@ -39,11 +40,6 @@ export function Icon({ name }: { name: IconName }) {
     check: 'm5 12 4 4 10-10', down: 'm6 9 6 6 6-6',
     film: 'M3 5h18v14H3zM7 5v14M17 5v14M3 9h4m-4 6h4m10-6h4m-4 6h4' };
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;
-}
-function clock(seconds: number) {
-  if (!Number.isFinite(seconds)) return '–:––';
-  const value = Math.max(0, Math.floor(seconds)), hours = Math.floor(value / 3600);
-  return (hours ? hours + ':' : '') + String(Math.floor(value / 60) % 60).padStart(hours ? 2 : 1, '0') + ':' + String(value % 60).padStart(2, '0');
 }
 export interface TransportState {
   time: number;
@@ -106,7 +102,7 @@ function SeekBar({ state, mediaId, video, chapters, onSeek }: Pick<Props, 'state
   const hide = () => setPreview(undefined);
   const currentChapter = chapterTitleAt(chapters, state.time);
   const previewChapter = preview && chapterTitleAt(chapters, preview.seconds);
-  const times = { position: clock(state.time), duration: clock(duration) };
+  const times = { position: formatPlaybackTime(state.time), duration: formatPlaybackTime(duration) };
   const valueText = currentChapter ? t('player:seekChapterPosition', { ...times, chapter: currentChapter }) : t('player:seekPosition', times);
   return <><input aria-label={t('player:seek')} type="range" min="0" max={duration} step="0.05" value={state.time} disabled={!canSeek}
     aria-valuetext={duration > 0 ? valueText : undefined}
@@ -139,7 +135,7 @@ function SeekBar({ state, mediaId, video, chapters, onSeek }: Pick<Props, 'state
     {preview && preview.source === source && canSeek && <div className="seek-preview" aria-hidden="true" style={{ '--preview-x': preview.x + 'px' } as CSSProperties}>
       {preview.url && <img src={preview.url} alt="" />}
       {previewChapter && <span className="chapter" dir="auto">{previewChapter}</span>}
-      <span className="time">{clock(preview.seconds)}</span>
+      <span className="time">{formatPlaybackTime(preview.seconds)}</span>
     </div>}</>;
 }
 
@@ -148,9 +144,9 @@ export function Transport({ state, mediaId, video, chapters, immersive, onToggle
   const playLabel = state.ended ? t('common:replay') : state.paused ? t('common:play') : t('common:pause');
   return <div className="controls">
     <button aria-label={playLabel} onClick={onToggle}><Icon name={state.paused || state.ended ? 'play' : 'pause'} /></button>
-    <span className="time">{clock(state.time)}</span>
+    <span className="time">{formatPlaybackTime(state.time)}</span>
     <SeekBar state={state} mediaId={mediaId} video={video} chapters={chapters} onSeek={onSeek} />
-    <span className="time">{clock(state.duration > 0 ? state.duration : NaN)}</span>
+    <span className="time">{formatPlaybackTime(state.duration > 0 ? state.duration : NaN)}</span>
     <button aria-label={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} onClick={onFull}><Icon name="expand" /></button>
     <button aria-label={t('player:stop')} onClick={onStop}><Icon name="close" /></button>
   </div>;

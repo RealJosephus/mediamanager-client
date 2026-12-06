@@ -1,9 +1,10 @@
+import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { useCallback, useEffect, useRef, useState, type Ref } from "react";
 import { StyleSheet, Text, useTVEventHandler, View, type ViewProps } from "react-native";
 import { Action } from "./Action";
-import { TrackMenu, type TrackControls } from "./TrackMenu";
+import { PlaybackMenus, type TrackControls } from "./PlaybackMenus";
 import type { CachedMedia } from "./media-files";
 
 const outputs = { auto: "common:automatic", gpu: "player:gpu", direct: "player:decoderSurface" } as const;
@@ -28,11 +29,6 @@ interface PlaybackState {
 }
 export const supportsVideo = requireOptionalNativeModule("TVPlayback") !== null;
 const Surface = supportsVideo ? requireNativeView<ViewProps & { ref?: Ref<PlaybackHandle>; source: string }>("TVPlayback") : null;
-
-function timecode(seconds: number) {
-  const whole = Math.max(0, Math.floor(seconds));
-  return Math.floor(whole / 60) + ":" + String(whole % 60).padStart(2, "0");
-}
 
 export function VideoPlayer({ item, close, insets }: {
   item: CachedMedia; close: () => void; insets: { paddingHorizontal: number; paddingVertical: number };
@@ -89,7 +85,8 @@ export function VideoPlayer({ item, close, insets }: {
           {[state.statistics.output, state.statistics.hardwareDecoder, state.statistics.videoCodec].filter(Boolean).join(" · ")}
         </Text> : null}
         {statistics && state?.outputNotice ? <Text className="text-osd bg-canvas text-lg">{state.outputNotice}</Text> : null}
-        <TrackMenu key={item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets} />
+        <PlaybackMenus key={item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
+          chapterTime={canSeek ? state.time : undefined} seek={seconds => command(handle => handle.seek(seconds))} />
         <View className="flex-row gap-3 items-center">
           <Action overlay label={t(playLabel)} preferred={preferTransport} onFocus={() => setPreferTransport(false)}
             press={() => command(handle => handle.setPaused(null))} />
@@ -98,7 +95,7 @@ export function VideoPlayer({ item, close, insets }: {
             <Action overlay label={t('player:forwardThirty')} press={() => seek(30)} />
           </>}
           <Action overlay label={t('common:statistics')} press={() => setStatistics(value => !value)} />
-          <Text style={{ fontVariant: ["tabular-nums"] }} className="text-osd bg-canvas text-lg px-2">{timecode(state?.time ?? 0)} / {timecode(state?.duration ?? 0)}</Text>
+          <Text style={{ fontVariant: ["tabular-nums"] }} className="text-osd bg-canvas text-lg px-2">{formatPlaybackTime(state?.time ?? 0)} / {formatPlaybackTime(state?.duration || NaN)}</Text>
         </View>
         {statistics && output ? <Action overlay label={t('player:outputMode', { mode: t(outputs[output]) })} press={() =>
           command(handle => handle.setVideoOutputMode(output === "auto" ? "gpu" : output === "gpu" ? "direct" : "auto"))} /> : null}

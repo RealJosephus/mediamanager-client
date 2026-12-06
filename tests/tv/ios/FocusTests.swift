@@ -96,15 +96,15 @@ final class FocusTests: XCTestCase {
         remote.press(.playPause)
         XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(focused("Audio and subtitles").exists, app.debugDescription)
-        func openTracks() {
+        func openMenu(first: String, second: String) {
             remote.press(.select)
             let entry = app.descendants(matching: .any).matching(NSPredicate(
-                format: "hasFocus == YES AND label IN %@", ["Close", "Main · English", "Commentary · French"])).firstMatch
+                format: "hasFocus == YES AND label IN %@", ["Close", first, second])).firstMatch
             XCTAssertTrue(entry.waitForExistence(timeout: 5), app.debugDescription)
             if entry.label != "Close" {
-                if entry.label == "Commentary · French" {
+                if entry.label == second {
                     remote.press(.up)
-                    XCTAssertTrue(focused("Main · English").waitForExistence(timeout: 5))
+                    XCTAssertTrue(focused(first).waitForExistence(timeout: 5))
                 }
                 remote.press(.up)
             }
@@ -123,7 +123,20 @@ final class FocusTests: XCTestCase {
             }, object: choice)
             XCTAssertEqual(XCTWaiter.wait(for: [checked], timeout: 5), .completed, app.debugDescription)
         }
-        openTracks()
+        remote.press(.right)
+        XCTAssertTrue(focused("Chapters").waitForExistence(timeout: 5), app.debugDescription)
+        for (chapter, color) in [("Finale", [255, 0, 254]), ("Opening", [0, 255, 0])] {
+            openMenu(first: "0:00 · Opening", second: "0:30 · Finale")
+            _ = below("0:00 · Opening")
+            if chapter == "Finale" { _ = below("0:30 · Finale") }
+            remote.press(.select)
+            XCTAssertTrue(focused("Chapters").waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(app.buttons["Play"].exists, app.debugDescription)
+            _ = try pixel(color, name: chapter)
+        }
+        remote.press(.left)
+        XCTAssertTrue(focused("Audio and subtitles").waitForExistence(timeout: 5), app.debugDescription)
+        openMenu(first: "Main · English", second: "Commentary · French")
         _ = below("Main · English")
         selectTrack(below("Commentary · French"))
         _ = below("Off")
@@ -132,7 +145,7 @@ final class FocusTests: XCTestCase {
         remote.press(.menu)
         XCTAssertTrue(focused("Audio and subtitles").waitForExistence(timeout: 5), app.debugDescription)
         _ = try pixel([0, 0, 255], name: "French subtitles", x: 240 / 320, y: 32 / 180)
-        openTracks()
+        openMenu(first: "Main · English", second: "Commentary · French")
         _ = below("Main · English")
         _ = below("Commentary · French")
         selectTrack(below("Off"))

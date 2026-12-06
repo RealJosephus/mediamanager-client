@@ -10,6 +10,7 @@ export const messageFields = {
   'player:seekPosition': ["duration", "position"],
   'player:seekChapterPosition': ["chapter", "duration", "position"],
   'player:numberedTrack': ["number"],
+  'player:numberedChapter': ["number"],
   'player:audioSourceOpenFailed': ["name"],
   'player:subtitleReadFailed': ["name"],
   'player:milliseconds': ["value"],
