@@ -10,16 +10,18 @@ final class SafariTests: XCTestCase {
         let url = try XCTUnwrap(URL(string: "https://127.0.0.1:17853/scenario?device=\(family)"))
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         safari.activate()
-        let playback = safari.buttons["Play twenty titles"].firstMatch
+        let playback = safari.buttons.matching(NSPredicate(
+            format: "label IN %@", ["Loading player", "Play twenty titles"])).firstMatch
         let launch = safari.links["Open playback test"].firstMatch
         let deadline = Date().addingTimeInterval(18)
-        var lastTap = Date.distantPast
+        var tappedLaunch = false
         repeat {
             dismissSafariTip(in: safari)
             if playback.exists { break }
-            if launch.exists && launch.isHittable && Date().timeIntervalSince(lastTap) >= 3 {
+            // WebKit can expose the outgoing link until the next page's accessibility tree arrives.
+            if !tappedLaunch && launch.exists && launch.isHittable {
                 launch.tap()
-                lastTap = Date()
+                tappedLaunch = true
             }
         } while !playback.waitForExistence(timeout: 1) && Date() < deadline
         if !playback.exists {
