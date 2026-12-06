@@ -1,3 +1,5 @@
+import { readSubtitleText } from './subtitle-text.ts';
+
 function timestamp(value: string) {
   const parts = /^(\d+):([0-5]\d):([0-5]\d)[,.](\d{1,3})$/.exec(value);
   if (!parts) return;
@@ -10,11 +12,7 @@ function timestamp(value: string) {
 
 /** Give browser text tracks and the software player the same cues and UTF-8 encoding. */
 export async function subRipToWebVtt(input: File): Promise<File> {
-  const bytes = new Uint8Array(await input.arrayBuffer());
-  let encoding = 'utf-8';
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) encoding = 'utf-16le';
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) encoding = 'utf-16be';
-  const text = new TextDecoder(encoding).decode(bytes).replace(/\r\n?/g, '\n');
+  const text = (await readSubtitleText(input)).replace(/\r\n?/g, '\n');
   const cues = ['WEBVTT\n\n'];
   for (const block of text.trim().split(/\n(?:[ \t]*\n)+/)) {
     const lines = block.split('\n');

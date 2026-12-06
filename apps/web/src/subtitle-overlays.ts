@@ -1,5 +1,6 @@
 import { mediaTrackLabel, message as t } from '@mediamanager/i18n';
 import { maxVobSubBytes, readVobSubTracks, type LocalCaption } from '@mediamanager/libmedia-custom/local-library';
+import { readSubtitleText } from '@mediamanager/libmedia-custom/subtitle-text';
 import type { FilePlayback } from './file-player';
 
 export async function prepareSubtitleFiles(captions: readonly LocalCaption[], signal: AbortSignal) {
@@ -76,7 +77,7 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
               onError: () => { if (!request.signal.aborted) reportUnreadable(file); } });
           } else {
             const [{ createAssOverlay }, subtitles] = await Promise.all([
-              import('@mediamanager/libmedia-custom/ass-overlay'), file ? file.input.text() : feed?.read(-1, 0)?.header,
+              import('@mediamanager/libmedia-custom/ass-overlay'), file ? readSubtitleText(file.input) : feed?.read(-1, 0)?.header,
             ]);
             if (request.signal.aborted || signal.aborted) return;
             if (!subtitles) throw Error(t('player:invalidSubtitleHeader'));

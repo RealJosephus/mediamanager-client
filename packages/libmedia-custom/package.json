@@ -13,6 +13,7 @@
     "./native-playback": "./src/native-playback.ts",
     "./playback-presentation": "./src/playback-presentation.ts",
     "./subrip": "./src/subrip.ts",
+    "./subtitle-text": "./src/subtitle-text.ts",
     "./subtitle-fonts": "./src/subtitle-fonts.ts"
   },
   "license": "GPL-3.0-or-later",

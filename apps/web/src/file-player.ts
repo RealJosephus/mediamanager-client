@@ -2,6 +2,7 @@ import { mediaLanguageName, mediaTrackLabel, message as t } from '@mediamanager/
 import { attachVideoTextTracks, openWebPlayback } from '@mediamanager/libmedia-custom/native-playback';
 import type { LocalCaption } from '@mediamanager/libmedia-custom/local-library';
 import { subRipToWebVtt } from '@mediamanager/libmedia-custom/subrip';
+import { utf8WebVtt } from '@mediamanager/libmedia-custom/subtitle-text';
 import { createPlaybackPresentation } from '@mediamanager/libmedia-custom/playback-presentation';
 import { engineChapters, type PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
 import type { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
@@ -221,15 +222,14 @@ export async function playFile(surface: HTMLDivElement, stage: HTMLElement, file
 async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File, probe: Probe, signal: AbortSignal,
   onError: (message: string) => void, companion: AssociatedAudioFile<File> | undefined, captions: readonly LocalCaption[]): Promise<FilePlayback> {
   const textTracks = captions.map(({ input, label, language }) => {
-    const url = /\.srt$/i.test(input.name) ? () => subRipToWebVtt(input)
-      : new File([input], input.name.replace(/\.vtt$/i, '.vtt'), { type: 'text/vtt' });
+    const url = () => /\.srt$/i.test(input.name) ? subRipToWebVtt(input) : utf8WebVtt(input);
     const readFailed = () => { if (!signal.aborted) onError(t('player:subtitleReadFailed', { name: label })); };
     return { url, label, language, onError: readFailed };
   });
   async function loadPlayer(Engine: EngineConstructor, checkUseMSE?: () => boolean) {
     const externalSubtitles = [];
     for (const { url, label, language, onError: readFailed } of textTracks) {
-      const source = typeof url === 'function' ? await url().catch(readFailed) : url;
+      const source = await url().catch(readFailed);
       signal.throwIfAborted();
       if (source) externalSubtitles.push({ source, title: label, lang: language });
     }

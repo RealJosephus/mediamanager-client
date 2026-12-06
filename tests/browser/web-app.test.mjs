@@ -646,6 +646,8 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
   const idx = join(root, 'sample.idx'), sub = join(root, 'sample.sub'), french = join(root, 'french.sup');
   await writeFile(french, presentationGraphics({ x: 120 }));
   await writeBilingualVobSub(sup, french, idx, sub);
+  const opening = 'Ouverture \u00e0 Tokyo';
+  const vtt = 'WEBVTT\n\n00:00:00.000 --> 00:00:15.000\n' + opening + '\n';
   for (const route of ['direct', 'hybrid', 'software']) {
     const folder = join(root, route);
     await mkdir(folder);
@@ -655,12 +657,18 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
     execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=black:s=320x180:r=12:d=20',
       '-an', '-c:v', route === 'software' ? 'libvpx' : 'libx264', '-g', '12', '-threads', '1', '-fflags', '+bitexact', ...attachment, movie]);
     if (route === 'hybrid') execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=d=20', '-c:a', 'flac', join(folder, 'Film.en.mka')]);
-    await writeFile(join(folder, 'Film.en.ass'), route === 'software' ? script.replace('Liberation Sans', 'Caption Fixture').replace(',,Playback', ',,AAAAA') : script);
+    const styled = route === 'software' ? script.replace('Liberation Sans', 'Caption Fixture').replace(',,Playback', ',,AAAAA') : script;
+    const encode = text => {
+      if (route === 'hybrid') return Buffer.from(text);
+      const bytes = Buffer.from('\ufeff' + text, 'utf16le');
+      return route === 'software' ? bytes.swap16() : bytes;
+    };
+    await writeFile(join(folder, 'Film.en.ass'), encode(styled));
     await copyFile(sup, join(folder, 'Film.en.sup'));
     await copyFile(mks, join(folder, 'Film.ja.mks'));
     await copyFile(idx, join(folder, 'Film.dvd.idx'));
     await copyFile(sub, join(folder, 'Film.dvd.sub'));
-    await writeFile(join(folder, 'Film.fr.vtt'), 'WEBVTT\n\n00:00:00.000 --> 00:00:15.000\nOpening\n');
+    await writeFile(join(folder, 'Film.fr.vtt'), encode(vtt));
     await writeFile(join(folder, 'Film.it.SRT'), Buffer.from('\ufeff1\r\n00:00:00,000 --> 00:00:15,125\r\nSubRip opening', 'utf16le'));
     if (route === 'direct') {
       await writeFile(join(folder, 'Film.de.srt'), '1\n00:00:05,000 --> 00:00:02,000\nReversed timestamps\n');
@@ -741,7 +749,7 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
       await error.waitFor();
       await group.getByRole('button', { name: 'Subtitle track Off', exact: true }).waitFor();
       await chooseTrack(group, 'Film.fr.vtt');
-      await page.waitForFunction(() => document.querySelector('track[label="Film.fr.vtt"]').track.activeCues?.[0]?.text === 'Opening');
+      await page.waitForFunction(text => document.querySelector('track[label="Film.fr.vtt"]').track.activeCues?.[0]?.text === text, opening);
       await error.waitFor({ state: 'detached' });
       await chooseTrack(group, 'Off');
     }
@@ -813,6 +821,8 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
     assert.equal(await page.locator('canvas.ass-surface').count(), route === 'software' ? 1 : 0);
     await chooseTrack(group, 'Film.fr.vtt');
     await page.locator('canvas.JASSUB').waitFor({ state: 'detached' });
+    if (route === 'software') await page.locator('.ASS-dialogue').filter({ hasText: opening }).first().waitFor();
+    else await page.waitForFunction(text => document.querySelector('track[label="Film.fr.vtt"]').track.activeCues?.[0]?.text === text, opening);
     assert.equal(await page.evaluate(() => [...document.fonts].filter(f => f.family.includes('Caption')).length), 0);
     const subRip = page.locator('track[label="Film.it.SRT"]');
     if (route !== 'software') assert.equal(await subRip.getAttribute('src'), null);
