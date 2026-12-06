@@ -1,5 +1,7 @@
 import { oggAudioType } from './ogg-audio.ts';
-import { synchsafeSize } from './id3-chapters.ts';
+import { id3Chapters, synchsafeSize } from './id3-chapters.ts';
+import { flacChapters } from './flac-chapters.ts';
+import type { PlaybackChapter } from './chapters.ts';
 
 const mpeg1Bitrates = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
 const mpeg2Bitrates = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
@@ -108,11 +110,14 @@ function adtsFrame(header: Uint8Array) {
   return { size, mpeg2, profile, rateIndex, channelConfig };
 }
 
-/** Skip ID3 artwork and confirm the audio framing without reading the full track. */
-export async function standaloneAudioType(file: Blob, header: Uint8Array) {
-  const magic = ascii.decode(header.subarray(0, 4));
-  if (magic === 'OggS') return oggAudioType(file);
-  if (magic === 'RIFF' || magic === 'RF64' || magic === 'BW64') return waveAudioType(file, header, magic !== 'RIFF');
+/** Confirm the audio framing and collect optional chapters without reading the sample payload. */
+export async function inspectStandaloneAudio(file: Blob, head: Uint8Array) {
+  let header = head;
+  const magic = ascii.decode(head.subarray(0, 4));
+  if (['OggS', 'RIFF', 'RF64', 'BW64'].includes(magic)) {
+    const contentType = magic === 'OggS' ? await oggAudioType(file) : await waveAudioType(file, head, magic !== 'RIFF');
+    return contentType ? { contentType } : undefined;
+  }
   let start = 0;
   if (ascii.decode(header.subarray(0, 3)) === 'ID3') {
     const version = header[3]!, flags = header[5]!;
@@ -124,12 +129,19 @@ export async function standaloneAudioType(file: Blob, header: Uint8Array) {
     if (start + 4 > file.size) return;
     header = new Uint8Array(await file.slice(start, start + 8).arrayBuffer());
   }
+  let contentType: string | undefined, chapters: PlaybackChapter[] | undefined;
   if (ascii.decode(header.subarray(0, 4)) === 'fLaC') {
     // FLAC starts with a 34-byte STREAMINFO block.
-    if ((header[4]! & 0x7f) === 0 && header[5] === 0 && header[6] === 0 && header[7] === 34 &&
-        file.size > start + 42) return 'audio/flac';
-    return;
-  }
+    if ((header[4]! & 0x7f) !== 0 || header[5] !== 0 || header[6] !== 0 || header[7] !== 34 || file.size <= start + 42) return;
+    contentType = 'audio/flac';
+    if (!(header[4]! & 0x80)) chapters = await flacChapters(file, start + 42).catch(() => undefined);
+  } else contentType = await framedAudioType(file, start, header);
+  if (!contentType) return;
+  if (!chapters && start) chapters = await id3Chapters(file, head).catch(() => undefined);
+  return { contentType, ...(chapters && { chapters }) };
+}
+
+async function framedAudioType(file: Blob, start: number, header: Uint8Array) {
   const adts = adtsFrame(header);
   if (adts) {
     const offset = start + adts.size;

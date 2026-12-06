@@ -1,7 +1,6 @@
 import { av1ContentCodec, hevcContentCodec, vp9ContentCodec } from './mp4-video-codec.ts';
 import { quickTimeChapters, type Mp4Box as Box } from './quicktime-chapters.ts';
-import { standaloneAudioType } from './standalone-audio.ts';
-import { id3Chapters } from './id3-chapters.ts';
+import { inspectStandaloneAudio } from './standalone-audio.ts';
 import { webmTracks } from './webm-tracks.ts';
 import type { PlaybackChapter } from './chapters.ts';
 
@@ -177,10 +176,9 @@ export async function inspectLocalMedia(file: Blob): Promise<{
   const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
   const webm = head.length >= 4 && new DataView(head.buffer).getUint32(0) === 0x1a45dfa3;
   if (!webm && ascii.decode(head.subarray(4, 8)) !== 'ftyp') {
-    const contentType = await standaloneAudioType(file, head);
-    if (!contentType) return;
-    const chapters = contentType === 'audio/mpeg' ? await id3Chapters(file, head).catch(() => undefined) : undefined;
-    return { hasAudio: true, audioTrackCount: 1, contentType, ...(chapters && { chapters }) };
+    const audio = await inspectStandaloneAudio(file, head);
+    if (audio) return { hasAudio: true, audioTrackCount: 1, ...audio };
+    return;
   }
   const tracks = webm ? await webmTracks(file) : await mp4Tracks(file);
   if (tracks) return { hasAudio: tracks.audioTrackCount > 0, audioTrackCount: tracks.audioTrackCount,

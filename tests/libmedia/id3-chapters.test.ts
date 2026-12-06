@@ -38,6 +38,17 @@ function unsynchronised(bytes: Buffer) {
   return Buffer.from(result);
 }
 
+test('leading ID3 chapters follow the verified ADTS or FLAC audio payload', async () => {
+  const body = frame(3, 'CHAP', chapter('one', 250, 2000, frame(3, 'TIT2', Buffer.from('\x03Opening'))));
+  const tag = recording(3, 0, body).slice(0, 10 + body.length);
+  const aac = Buffer.from([0xff, 0xf1, 0x50, 0x80, 1, 0x1f, 0xfc, 0]);
+  const flac = Buffer.concat([Buffer.from('fLaC'), Buffer.from([0x80, 0, 0, 34]), Buffer.alloc(34), Buffer.from([0xff, 0xf8])]);
+  for (const [contentType, audio] of [['audio/aac', Buffer.concat([aac, aac])], ['audio/flac', flac]] as const) {
+    assert.deepEqual(await inspectLocalMedia(new Blob([tag, audio])), { contentType, hasAudio: true, audioTrackCount: 1,
+      chapters: [{ start: 0.25, end: 2, title: 'Opening' }] });
+  }
+});
+
 test('reads nested and overlapping ID3 chapters while seeking past cover art in both tag versions', async () => {
   for (const version of [3, 4]) {
     const cover = frame(version, 'APIC', Buffer.alloc(2 * 1024 * 1024));
