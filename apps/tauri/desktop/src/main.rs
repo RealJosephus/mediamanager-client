@@ -52,6 +52,7 @@ struct Status {
     track_revision: u64,
     time: f64,
     duration: f64,
+    seekable: bool,
     paused: bool,
     ended: bool,
 }
@@ -83,6 +84,7 @@ fn playback_status(window: WebviewWindow) -> Result<Status, String> {
             track_revision: status.track_revision,
             time: status.position.unwrap_or_default(),
             duration: status.duration.unwrap_or_default(),
+            seekable: status.seekable,
             paused: status.paused,
             ended: status.ended,
         })

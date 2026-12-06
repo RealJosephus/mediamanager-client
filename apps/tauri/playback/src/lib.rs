@@ -20,6 +20,7 @@ pub struct PlaybackStatus {
     pub video_output: Option<String>,
     pub position: Option<f64>,
     pub duration: Option<f64>,
+    pub seekable: bool,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub paused: bool,
@@ -473,7 +474,7 @@ impl<S> NativePlayer<S> {
         if kind == TrackKind::Subtitle
             && !track.selected
             && self.property(c"pause").as_deref() == Some("yes")
-            && self.property(c"seekable").as_deref() == Some("yes")
+            && self.seekable() == Some(true)
             && self.property(c"eof-reached").as_deref() != Some("yes")
         {
             // A newly selected stream may have no packets for the already displayed frame.
@@ -534,7 +535,7 @@ impl<S> NativePlayer<S> {
             dropped: self
                 .property(c"frame-drop-count")
                 .and_then(|v| v.parse().ok()),
-            seekable: self.property(c"seekable").map(|value| value == "yes"),
+            seekable: self.seekable(),
         }
     }
 
@@ -564,12 +565,17 @@ impl<S> NativePlayer<S> {
         }
     }
 
+    fn seekable(&self) -> Option<bool> {
+        self.property(c"seekable").map(|value| value == "yes")
+    }
+
     pub fn status(&self) -> PlaybackStatus {
         PlaybackStatus {
             track_revision: self.track_revision.get(),
             video_output: self.property(c"current-vo"),
             position: self.property(c"time-pos").and_then(|v| v.parse().ok()),
             duration: self.property(c"duration").and_then(|v| v.parse().ok()),
+            seekable: self.seekable().unwrap_or(false),
             width: self.property(c"width").and_then(|v| v.parse().ok()),
             height: self.property(c"height").and_then(|v| v.parse().ok()),
             paused: self.property(c"pause").as_deref() == Some("yes"),

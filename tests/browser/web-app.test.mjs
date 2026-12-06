@@ -127,11 +127,77 @@ test('previews played video frames without seeking or opening another media sour
     await slider.press('Home');
     await title.filter({ hasText: 'Opening' }).waitFor();
     await page.waitForFunction(() => window.systemPosition?.position < 0.5);
+    if (extension === 'mp3' || extension === 'mkv') {
+      await slider.press('PageUp');
+      await title.filter({ hasText: 'Après la pluie' }).waitFor();
+      await page.waitForFunction(() => Math.abs(window.systemPosition?.position - 8) < 0.15);
+      await slider.press('PageDown');
+      await title.filter({ hasText: 'Opening' }).waitFor();
+      await page.waitForFunction(() => window.systemPosition?.position < 0.5);
+    }
     await slider.press('End');
     await page.getByRole('button', { name: 'Stop playback' }).click();
     await page.waitForFunction(() => window.systemPosition === null);
     await title.waitFor({ state: 'detached' });
   }
+});
+
+test('navigates chapters and unchaptered recordings from the native seek bar', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript(() => {
+    window.clockState = { time: 12, duration: 96, trackRevision: 1 };
+    window.seeks = [];
+    window.__TAURI_INTERNALS__ = { invoke: async (name, args) => {
+      const { trackRevision } = window.clockState;
+      if (name === 'playback_status') return { title: 'Book.mka', paused: true, ended: false, ...window.clockState };
+      if (name === 'playback_tracks') return { revision: trackRevision, tracks: [], chapters: trackRevision === 2
+        ? [{ start: 0, title: 'Introduction' }, { start: 30.125, title: 'Part One' }, { start: 66.25, title: 'Part Two' }] : [] };
+      // The decoder retains its previous time while consecutive seek commands are in flight.
+      if (name === 'seek') { window.seeks.push(args.seconds); return; }
+      throw Error('Unexpected native command ' + name);
+    } };
+  });
+  await page.goto('http://127.0.0.1:' + server.address().port + '/?native');
+  const slider = page.getByRole('slider', { name: 'Seek' });
+  await slider.press('PageUp');
+  await slider.press('PageUp');
+  await slider.press('PageUp');
+  await slider.press('PageDown');
+  await slider.press('Home');
+  await slider.press('PageDown');
+  assert.deepEqual(await page.evaluate(() => window.seeks), [42, 72, 96, 66, 0, 0]);
+  await page.evaluate(() => {
+    window.clockState = { time: 40, duration: 96, trackRevision: 2 };
+    document.documentElement.dir = 'rtl';
+  });
+  await page.waitForFunction(() => document.querySelector('input[type=range]')?.getAttribute('aria-valuetext')?.endsWith('Part One'));
+  await slider.press('PageUp');
+  await page.locator('.seek-preview .chapter').filter({ hasText: 'Part Two' }).waitFor();
+  await slider.press('PageDown');
+  await slider.press('PageDown');
+  assert.deepEqual(await page.evaluate(() => window.seeks.slice(-3)), [66.25, 30.125, 0]);
+  const sent = await page.evaluate(() => window.seeks.length);
+  for (const [duration, seekable] of [[96, false], [0, true]]) {
+    await page.evaluate(([duration, seekable]) => Object.assign(window.clockState, { duration, seekable }), [duration, seekable]);
+    await page.waitForFunction(duration => {
+      const input = document.querySelector('input[type=range]');
+      return input?.disabled && input.max === String(duration);
+    }, duration);
+    await page.locator('.seek-preview').waitFor({ state: 'detached' });
+    const box = await slider.boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.keyboard.press('PageUp');
+    assert.equal(await page.evaluate(() => window.seeks.length), sent);
+  }
+  await page.evaluate(() => Object.assign(window.clockState, { duration: 96, seekable: true }));
+  await page.waitForFunction(() => !document.querySelector('input[type=range]').disabled);
+  await slider.press('PageUp');
+  assert.equal(await page.evaluate(() => window.seeks.at(-1)), 66.25);
 });
 
 test('touching hidden web and native controls reveals them before a second tap pauses the movie', async t => {

@@ -66,6 +66,7 @@ h1 { font-weight: 600; line-height: 1.08; letter-spacing: -.045em; overflow-wrap
 .stage.inactive { cursor: none; }
 .stage.inactive .controls:not(:focus-within) { opacity: 0; pointer-events: none; }
 .controls input { min-width: 16px; flex: 1; accent-color: white; cursor: pointer; }
+.controls input:disabled { cursor: default; }
 .seek-preview {
   --half-width: min(72px, 15vw, 50%);
   position: absolute; bottom: calc(100% + 4px); left: clamp(var(--half-width), var(--preview-x), calc(100% - var(--half-width)));

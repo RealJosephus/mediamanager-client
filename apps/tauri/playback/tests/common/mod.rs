@@ -15,6 +15,7 @@ pub fn paused_track_frame<S>(
     let blue = [0, 0, 255];
     let magenta = [255, 0, 255];
     state.track_revision != 0
+        && state.seekable
         && state.paused
         && state.position.is_some_and(|t| (t - seconds).abs() < 0.1)
         && matches(240, 32, if enabled { blue } else { green })

@@ -118,6 +118,12 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         }
     }
 
+    private func seekableDuration(_ state: [String: Any]) -> Double? {
+        guard state["seekable"] as? Bool == true, let duration = state["duration"] as? Double,
+              duration.isFinite, duration > 0 else { return nil }
+        return duration
+    }
+
     func snapshot(statistics: Bool = false) throws -> [String: Any] {
         guard let player else {
             if statistics { return [:] }
@@ -127,6 +133,10 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         if let message = result["error"] as? String { stop(); throw NativePlaybackError(message) }
         if !statistics {
             result["title"] = file?.url.lastPathComponent
+            if let pip {
+                let linear = seekableDuration(result) == nil
+                if pip.requiresLinearPlayback != linear { pip.requiresLinearPlayback = linear }
+            }
             if AVPictureInPictureController.isPictureInPictureSupported() {
                 result["pictureInPictureAvailable"] = pip == nil && mm_ios_player_uses_videotoolbox(player)
             }
@@ -200,11 +210,13 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
 extension NativePlaybackSession: AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate {
     func startPictureInPicture(_ completion: @escaping (Result<Void, Error>) -> Void) {
         do {
-            guard try snapshot()["pictureInPictureAvailable"] as? Bool == true else {
+            let state = try snapshot()
+            guard state["pictureInPictureAvailable"] as? Bool == true else {
                 throw NativePlaybackError("Picture in Picture is unavailable for this movie")
             }
             try setMovieSamples(true)
             let controller = AVPictureInPictureController(contentSource: surface.pictureInPictureSource(delegate: self))
+            controller.requiresLinearPlayback = seekableDuration(state) == nil
             pip = controller
             controller.delegate = self
             pipStart = completion
@@ -276,7 +288,7 @@ extension NativePlaybackSession: AVPictureInPictureControllerDelegate, AVPicture
                                     completion completionHandler: @escaping () -> Void) {
         defer { completionHandler() }
         guard controller === pip, let state = try? snapshot(), let position = state["time"] as? Double,
-              let duration = state["duration"] as? Double, interval.seconds.isFinite else { return }
+              let duration = seekableDuration(state), interval.seconds.isFinite else { return }
         try? seek(max(0, min(duration, position + interval.seconds)))
     }
 

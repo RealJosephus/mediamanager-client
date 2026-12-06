@@ -19,6 +19,7 @@ interface PlaybackState {
   trackRevision?: number;
   time: number;
   duration: number;
+  seekable?: boolean;
   paused: boolean;
   ended: boolean;
   outputMode?: OutputMode;
@@ -70,8 +71,9 @@ export function VideoPlayer({ item, close, insets }: {
     }
   }, [command]));
   const playLabel = state?.ended ? 'common:replay' : state && !state.paused ? 'common:pause' : 'common:play';
+  const canSeek = state && state.seekable !== false && Number.isFinite(state.duration) && state.duration > 0;
   const seek = (delta: number) => {
-    if (state && state.duration > 0) command(handle => handle.seek(Math.min(state.duration, Math.max(0, state.time + delta))));
+    if (canSeek) command(handle => handle.seek(Math.min(state.duration, Math.max(0, state.time + delta))));
   };
   const output = state?.outputMode;
   return <View className="flex-1 bg-black">
@@ -91,8 +93,10 @@ export function VideoPlayer({ item, close, insets }: {
         <View className="flex-row gap-3 items-center">
           <Action overlay label={t(playLabel)} preferred={preferTransport} onFocus={() => setPreferTransport(false)}
             press={() => command(handle => handle.setPaused(null))} />
-          <Action overlay label={t('player:backThirty')} press={() => seek(-30)} />
-          <Action overlay label={t('player:forwardThirty')} press={() => seek(30)} />
+          {canSeek && <>
+            <Action overlay label={t('player:backThirty')} press={() => seek(-30)} />
+            <Action overlay label={t('player:forwardThirty')} press={() => seek(30)} />
+          </>}
           <Action overlay label={t('common:statistics')} press={() => setStatistics(value => !value)} />
           <Text style={{ fontVariant: ["tabular-nums"] }} className="text-osd bg-canvas text-lg px-2">{timecode(state?.time ?? 0)} / {timecode(state?.duration ?? 0)}</Text>
         </View>

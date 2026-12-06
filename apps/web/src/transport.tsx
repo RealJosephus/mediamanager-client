@@ -48,6 +48,7 @@ function clock(seconds: number) {
 export interface TransportState {
   time: number;
   duration: number;
+  seekable?: boolean;
   paused: boolean;
   ended: boolean;
 }
@@ -64,23 +65,35 @@ interface Props {
   onStop(): void;
 }
 
+function pageSeek(chapters: readonly PlaybackChapter[] | undefined, time: number, duration: number, forward: boolean) {
+  if (!chapters?.length) return Math.max(0, Math.min(duration, time + (forward ? 30 : -30)));
+  if (forward) return Math.min(duration, chapters.find(chapter => chapter.start > time)?.start ?? duration);
+  for (let i = chapters.length - 1; i >= 0; i--) {
+    if (chapters[i]!.start < time) return chapters[i]!.start;
+  }
+  return 0;
+}
+
 function SeekBar({ state, mediaId, video, chapters, onSeek }: Pick<Props, 'state' | 'mediaId' | 'video' | 'chapters' | 'onSeek'>) {
   const t = useMessages();
   const frames = useRef<ReturnType<typeof watchPlayedFrames> | null>(null);
   const source = video ?? mediaId;
+  const keyboard = useRef<{ source: typeof source; from: number; to: number } | null>(null);
   const [preview, setPreview] = useState<{ source: typeof source; seconds: number; x: number; url?: string }>();
-  const duration = Number.isFinite(state.duration) ? state.duration : 0;
+  const duration = Number.isFinite(state.duration) && state.duration > 0 ? state.duration : 0;
+  const canSeek = duration > 0 && state.seekable !== false;
   useEffect(() => {
     setPreview(undefined);
-    if (!video) return;
+    keyboard.current = null;
+    if (!video || !canSeek) return;
     const cache = watchPlayedFrames(video, (start, end, url) => {
       setPreview(p => p?.source === video && p.seconds >= start && p.seconds < end ? { ...p, url } : p);
     });
     frames.current = cache;
     return () => { frames.current = null; cache.close(); };
-  }, [source, video]);
+  }, [source, video, canSeek]);
   function show(input: HTMLInputElement, clientX?: number, time = input.valueAsNumber) {
-    if (duration <= 0) return;
+    if (!canSeek) return;
     const bounds = input.getBoundingClientRect();
     if (!bounds.width) return;
     const rtl = getComputedStyle(input).direction === 'rtl';
@@ -95,24 +108,35 @@ function SeekBar({ state, mediaId, video, chapters, onSeek }: Pick<Props, 'state
   const previewChapter = preview && chapterTitleAt(chapters, preview.seconds);
   const times = { position: clock(state.time), duration: clock(duration) };
   const valueText = currentChapter ? t('player:seekChapterPosition', { ...times, chapter: currentChapter }) : t('player:seekPosition', times);
-  return <><input aria-label={t('player:seek')} type="range" min="0" max={duration} step="0.05" value={state.time}
+  return <><input aria-label={t('player:seek')} type="range" min="0" max={duration} step="0.05" value={state.time} disabled={!canSeek}
     aria-valuetext={duration > 0 ? valueText : undefined}
+    aria-description={canSeek ? t(chapters?.length ? 'player:seekChapterKeys' : 'player:seekTimeKeys') : undefined}
     onKeyDown={e => {
-      if (e.key !== 'Home' && e.key !== 'End') return;
+      if (e.altKey || e.ctrlKey || e.metaKey || !['Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) {
+        keyboard.current = null;
+        return;
+      }
       e.preventDefault();
-      const time = e.key === 'Home' ? 0 : duration;
+      if (!canSeek) return;
+      // Repeated keys can arrive before libmpv reports a seek, or while its clock is rounded to a frame.
+      const last = keyboard.current;
+      const current = last && last.source === source && (state.time === last.from || Math.abs(state.time - last.to) < 0.1)
+        ? last.to : state.time;
+      const time = e.key === 'Home' ? 0 : e.key === 'End' ? duration : pageSeek(chapters, current, duration, e.key === 'PageUp');
+      keyboard.current = { source, from: state.time, to: time };
       show(e.currentTarget, undefined, time);
       onSeek(time);
     }}
     onPointerMove={e => { if (e.pointerType !== 'touch' || e.buttons) show(e.currentTarget, e.clientX); }}
-    onPointerDown={e => show(e.currentTarget, e.clientX)} onPointerLeave={hide} onPointerCancel={hide}
+    onPointerDown={e => { keyboard.current = null; show(e.currentTarget, e.clientX); }} onPointerLeave={hide} onPointerCancel={hide}
     onPointerUp={e => { if (e.pointerType === 'touch') hide(); }}
-    onBlur={hide} onFocus={e => { if (e.currentTarget.matches(':focus-visible')) show(e.currentTarget); }}
+    onBlur={() => { keyboard.current = null; hide(); }} onFocus={e => { if (e.currentTarget.matches(':focus-visible')) show(e.currentTarget); }}
     onChange={e => {
+      keyboard.current = null;
       if (e.currentTarget.matches(':focus-visible')) show(e.currentTarget);
       onSeek(e.currentTarget.valueAsNumber);
     }} />
-    {preview && preview.source === source && duration > 0 && <div className="seek-preview" aria-hidden="true" style={{ '--preview-x': preview.x + 'px' } as CSSProperties}>
+    {preview && preview.source === source && canSeek && <div className="seek-preview" aria-hidden="true" style={{ '--preview-x': preview.x + 'px' } as CSSProperties}>
       {preview.url && <img src={preview.url} alt="" />}
       {previewChapter && <span className="chapter" dir="auto">{previewChapter}</span>}
       <span className="time">{clock(preview.seconds)}</span>
@@ -126,7 +150,7 @@ export function Transport({ state, mediaId, video, chapters, immersive, onToggle
     <button aria-label={playLabel} onClick={onToggle}><Icon name={state.paused || state.ended ? 'play' : 'pause'} /></button>
     <span className="time">{clock(state.time)}</span>
     <SeekBar state={state} mediaId={mediaId} video={video} chapters={chapters} onSeek={onSeek} />
-    <span className="time">{clock(state.duration)}</span>
+    <span className="time">{clock(state.duration > 0 ? state.duration : NaN)}</span>
     <button aria-label={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} onClick={onFull}><Icon name="expand" /></button>
     <button aria-label={t('player:stop')} onClick={onStop}><Icon name="close" /></button>
   </div>;

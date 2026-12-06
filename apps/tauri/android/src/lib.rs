@@ -256,6 +256,7 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_snapshot(
             "trackRevision": state.track_revision,
             "time": state.position.unwrap_or_default(),
             "duration": state.duration.unwrap_or_default(),
+            "seekable": state.seekable,
             "paused": state.paused,
             "ended": state.ended,
         }))

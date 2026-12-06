@@ -162,6 +162,7 @@ pub unsafe extern "C" fn mm_ios_player_snapshot(
         json!({
             "trackRevision": state.track_revision,
             "time": state.position.unwrap_or_default(), "duration": state.duration.unwrap_or_default(),
+            "seekable": state.seekable,
             "paused": state.paused, "ended": state.ended,
         })
     };
