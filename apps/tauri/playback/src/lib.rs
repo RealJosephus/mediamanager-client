@@ -230,23 +230,40 @@ impl<S> NativePlayer<S> {
     }
 
     pub fn open(&self, source: &str) -> Result<(), String> {
-        self.command(&["loadfile", source, "replace"])?;
+        self.command(&["loadfile", source, "replace", "-1", "aid=auto,sid=auto"])?;
         self.track_revision.set(0);
         Ok(())
     }
 
     pub fn open_at(&self, source: &str, seconds: f64, paused: bool) -> Result<(), String> {
+        self.open_at_with_tracks(source, seconds, paused, None, None)
+    }
+
+    pub fn open_at_with_tracks(
+        &self,
+        source: &str,
+        seconds: f64,
+        paused: bool,
+        audio: Option<u32>,
+        subtitle: Option<u32>,
+    ) -> Result<(), String> {
         if !seconds.is_finite() || seconds < 0.0 {
             return Err("Invalid playback position".into());
         }
+        let mut options = format!("start={seconds:.6}");
+        if let Some(id) = audio {
+            if id == 0 {
+                return Err("Invalid audio track".into());
+            }
+            options.push_str(&format!(",aid={id}"));
+        }
+        match subtitle {
+            Some(0) => options.push_str(",sid=no"),
+            Some(id) => options.push_str(&format!(",sid={id}")),
+            None => {}
+        }
         self.set_paused(paused)?;
-        self.command(&[
-            "loadfile",
-            source,
-            "replace",
-            "-1",
-            &format!("start={seconds:.6}"),
-        ])?;
+        self.command(&["loadfile", source, "replace", "-1", &options])?;
         self.track_revision.set(0);
         Ok(())
     }

@@ -36,8 +36,7 @@ public final class QuestActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         position = getIntent().getDoubleExtra("position", 0);
         paused = getIntent().getBooleanExtra("paused", false);
-        setResult(RESULT_CANCELED, new Intent().setData(getIntent().getData())
-            .putExtra("position", position).putExtra("paused", paused));
+        setResult(RESULT_CANCELED, playbackResult());
     }
 
     @Override public void onResume() {
@@ -70,11 +69,17 @@ public final class QuestActivity extends Activity {
         } catch (Exception | UnsatisfiedLinkError error) {
             if (!closing) failure = error.toString();
         }
-        Intent response = new Intent().setData(uri)
-            .putExtra("position", position).putExtra("paused", paused || ended).putExtra("error", failure);
+        Intent response = playbackResult().putExtra("error", failure);
         runOnUiThread(() -> {
             if (!isDestroyed()) { setResult(RESULT_OK, response); finish(); }
         });
+    }
+
+    private Intent playbackResult() {
+        Intent request = getIntent();
+        return new Intent().setData(request.getData()).putExtra("position", position).putExtra("paused", paused || ended)
+            .putExtra("audioTrack", request.getIntExtra("audioTrack", -1))
+            .putExtra("flatSubtitleTrack", request.getIntExtra("flatSubtitleTrack", -1));
     }
 
     // JNI calls these methods on the thread that owns the EGL context and the libmpv handle.
@@ -90,7 +95,8 @@ public final class QuestActivity extends Activity {
             if (subtitles != null) PlaybackSurface.spatialSubtitles(player, getIntent().getIntExtra("subtitleTrack", 0), subtitleWidth, subtitleHeight);
             configureVideo(player, request.getIntExtra("width", 0), request.getIntExtra("height", 0),
                 request.getBooleanExtra("hevcStereo", false), request.getBooleanExtra("toneMap", false));
-            PlaybackSurface.load(player, "fd://" + fileDescriptor, position, paused);
+            int subtitle = subtitles == null ? request.getIntExtra("flatSubtitleTrack", -1) : request.getIntExtra("subtitleTrack", 0);
+            PlaybackSurface.loadTracks(player, "fd://" + fileDescriptor, position, paused, request.getIntExtra("audioTrack", -1), subtitle);
             return true;
         } catch (RuntimeException error) {
             failure = error.toString();

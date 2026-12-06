@@ -10,6 +10,7 @@ on:
       - 'tests/native/build-multiview-fixture.sh'
       - 'tests/native/multiview-fixture.py'
       - 'tests/native/hdr-fixtures.py'
+      - 'tests/native/track-fixture.py'
       - '.github/actions/android-player/action.yml'
       - 'apps/tauri/native-sources.json'
       - 'apps/tauri/codec-dependencies.json'
@@ -173,7 +174,8 @@ jobs:
           bash tests/native/android-surface.sh ".test-input/android/install/$ABI" .test-output || status=1
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard
-          /usr/bin/python3 tests/native/android-tauri.py "$MM_ANDROID_APK" .test-output/surface-apk/assets/colors.mkv .test-output/tauri-android || status=1
+          python3 tests/native/track-fixture.py ffmpeg .test-output/tauri-tracks.mkv .test-output/surface-apk/assets/colors.mkv
+          /usr/bin/python3 tests/native/android-tauri.py "$MM_ANDROID_APK" .test-output/tauri-tracks.mkv .test-output/tauri-android || status=1
           exit "$status"
       - name: Switch a low-memory television between GPU and direct MediaCodec output
         if: ${{ !cancelled() && matrix.abi == 'x86_64' && steps.bridge.outcome == 'success' }}

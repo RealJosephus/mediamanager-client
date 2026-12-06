@@ -83,19 +83,31 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_attach(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_load(
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_loadTracks(
     mut env: JNIEnv,
     _: JClass,
     id: jlong,
     path: JString,
     position: jdouble,
     paused: jboolean,
+    audio: jint,
+    subtitle: jint,
 ) {
     let result = env
         .get_string(&path)
         .map(String::from)
         .map_err(|e| e.to_string())
-        .and_then(|path| with_player(id, |p| p.open_at(&path, position, paused == JNI_TRUE)));
+        .and_then(|path| {
+            with_player(id, |p| {
+                p.open_at_with_tracks(
+                    &path,
+                    position,
+                    paused == JNI_TRUE,
+                    u32::try_from(audio).ok(),
+                    u32::try_from(subtitle).ok(),
+                )
+            })
+        });
     checked(&mut env, result);
 }
 

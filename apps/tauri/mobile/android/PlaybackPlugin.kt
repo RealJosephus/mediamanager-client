@@ -88,7 +88,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             val restored = registry.consumeRestoredStateForKey(savedDocumentKey)
             restored?.getString("uri")?.let { document ->
                 val uri = Uri.parse(document)
-                surface.openDocument(uri)
+                surface.openDocument(uri, restored.getInt("audioTrack", -1), restored.getInt("flatSubtitleTrack", -1))
                 surface.seek(restored.getDouble("time"))
                 surface.setPaused(restored.getBoolean("paused"))
                 documentRevision++
@@ -112,6 +112,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                         putString("uri", document.toString())
                         putDouble("time", surface.currentTime())
                         putBoolean("paused", surface.status().getBoolean("paused"))
+                        putInt("audioTrack", surface.preferredAudioTrack())
+                        putInt("flatSubtitleTrack", surface.preferredSubtitleTrack())
                     }
                 }
             }
@@ -148,7 +150,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                     try {
                         data?.data?.let { uri ->
                             val changed = uri != surface.currentDocument()
-                            surface.openDocument(uri)
+                            surface.openDocument(uri, data.getIntExtra("audioTrack", if (changed) -1 else surface.preferredAudioTrack()),
+                                data.getIntExtra("flatSubtitleTrack", if (changed) -1 else surface.preferredSubtitleTrack()))
                             if (changed) {
                                 documentRevision++
                                 stereoMode = null
@@ -318,6 +321,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         val request = Intent(host, QuestActivity::class.java).setData(uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             .putExtra("position", surface.currentTime()).putExtra("paused", paused)
+            .putExtra("audioTrack", surface.preferredAudioTrack()).putExtra("flatSubtitleTrack", surface.preferredSubtitleTrack())
             .putExtra("width", width).putExtra("height", info.getInt("height")).putExtra("hevcStereo", multiview)
             .putExtra("toneMap", toneMap)
             .putExtra("projection", projection).putExtra("packing", packing).putExtra("swapEyes", args.getBoolean("swapEyes"))

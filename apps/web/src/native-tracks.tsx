@@ -40,10 +40,10 @@ export function NativeTrackMenus({ revision }: { revision: number }) {
   const choice = (track: Track) => ({ value: track.id, label: mediaTrackLabel(track, track.id) });
   return <details className="native-tracks">
     <summary>{t('player:audioAndSubtitles')}</summary>
-    <fieldset disabled={busy} aria-busy={busy} aria-label={t('player:audioAndSubtitles')}>
-      {audio.length > 1 && <ChoiceMenu label={t('player:audioTrack')} choices={audio.map(choice)}
+    <fieldset aria-busy={busy} aria-label={t('player:audioAndSubtitles')}>
+      {audio.length > 1 && <ChoiceMenu label={t('player:audioTrack')} choices={audio.map(choice)} disabled={busy}
         value={audio.find(track => track.selected)?.id} onChange={id => void select('audio', id)} />}
-      {subtitles.length > 0 && <ChoiceMenu label={t('player:subtitleTrack')}
+      {subtitles.length > 0 && <ChoiceMenu label={t('player:subtitleTrack')} disabled={busy}
         choices={[{ value: 0, label: t('common:off') }, ...subtitles.map(choice)]}
         value={subtitles.find(track => track.selected)?.id ?? 0} onChange={id => void select('subtitle', id)} />}
       {error && <div><p role="alert">{error}</p><button type="button" className="secondary"

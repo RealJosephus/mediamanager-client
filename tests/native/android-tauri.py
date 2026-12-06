@@ -166,6 +166,7 @@ def verify_renderer_recovery():
         else:
             raise AssertionError("The player did not acquire a new WebView renderer")
         color((255, 0, 255))
+        color((0, 0, 255), point=(240, 32))
         # Observe which DOM element receives the system action without sending input to the WebView.
         port = adb("forward", "tcp:0", "localabstract:webview_devtools_remote_" + player.decode()).decode().strip()
         def trace(mode):
@@ -287,13 +288,15 @@ def choose(reclaim_process=False):
     raise AssertionError(f"Document item {rectangle(item)} is outside the visible picker area {top_edge}..{bottom_edge}")
 
 
-def color(expected):
+def color(expected, point=(160, 90)):
     deadline = time.monotonic() + 22
     while True:
         data = adb("exec-out", "screencap", "-p")
         (output / "screen.png").write_bytes(data)
         image = Image.open(io.BytesIO(data)).convert("RGB")
-        pixel = image.getpixel((image.width // 2, image.height // 2))
+        scale = min(image.width / 320, image.height / 180)
+        pixel = image.getpixel((round(image.width / 2 + (point[0] - 160) * scale),
+                                round(image.height / 2 + (point[1] - 90) * scale)))
         if all(abs(a - b) < 30 for a, b in zip(pixel, expected)):
             print("Tauri Android screen", image.size, pixel, flush=True)
             return
@@ -331,6 +334,17 @@ try:
     find("Play")
     find(filename)
     color((0, 255, 0))
+    tap(find("Audio and subtitles"))
+    tap(find("Audio track Main · English"))
+    tap(find("Commentary · French"))
+    find("Audio track Commentary · French")
+    # A container's preferred subtitle depends on the system language. Pick the other track explicitly.
+    initial = next(n for n in screen() if label(n).startswith("Subtitle track ") and n.get("clickable") == "true")
+    tap(initial)
+    tap(find("Right · French"))
+    find("Subtitle track Right · French")
+    tap(find("Audio and subtitles"))
+    color((0, 0, 255), point=(240, 32))
     tap(find("Seek"), 0.72)
     color((255, 0, 255))
     verify_renderer_recovery()

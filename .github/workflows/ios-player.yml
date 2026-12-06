@@ -36,6 +36,7 @@ on:
       - 'tools/patches/ffmpeg-ios-rubberband-libcxx.patch'
       - 'tools/patches/rubberband-apple-size-type.patch'
       - 'tests/native/mpv-playback.c'
+      - 'tests/native/track-fixture.py'
       - 'tests/native/ios/**'
   workflow_dispatch:
 

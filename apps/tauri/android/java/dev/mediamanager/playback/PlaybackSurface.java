@@ -44,6 +44,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     private String documentError;
     private String title;
     private double resumeTime;
+    private int audioTrack = -1, subtitleTrack = -1;
     private boolean paused, closed, surfaceReady, directVideo;
     private boolean pictureReady, subtitlesReady;
 
@@ -78,7 +79,8 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         if (path == null || path.isEmpty()) throw new IllegalArgumentException("Select a media file");
         setVisibility(VISIBLE);
         cancelOpening();
-        if (descriptor != null || directVideo || colorCheck != null) releasePlayer();
+        if (descriptor != null || directVideo || colorCheck != null || audioTrack != -1 || subtitleTrack != -1) releasePlayer();
+        audioTrack = subtitleTrack = -1;
         directVideo = false;
         if (tvOutput != null) tvOutput.startTitle();
         document = null;
@@ -95,6 +97,10 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
 
     /** Opens the URI granted by Android's document picker. A provider can supply a file or a pipe. */
     public void openDocument(Uri uri) {
+        openDocument(uri, -1, -1);
+    }
+
+    public void openDocument(Uri uri, int audio, int subtitle) {
         requireOpen();
         if (uri == null || !"content".equals(uri.getScheme())) throw new IllegalArgumentException("Select an Android document");
         setVisibility(VISIBLE);
@@ -103,6 +109,8 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         directVideo = false;
         if (tvOutput != null) tvOutput.startTitle();
         document = uri;
+        audioTrack = audio;
+        subtitleTrack = subtitle;
         title = "Local media";
         source = null;
         documentError = null;
@@ -129,7 +137,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
                     title = name;
                     try {
                         attachPlayer();
-                        load(player, "fd://" + opened.getFd(), resumeTime, paused || colorCheck != null);
+                        loadTracks(player, "fd://" + opened.getFd(), resumeTime, paused || colorCheck != null, audioTrack, subtitleTrack);
                         scheduleTvCheck();
                     } catch (RuntimeException error) { openFailed(error); }
                 });
@@ -210,6 +218,8 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
 
     public double currentTime() { requireOpen(); return player == 0 ? resumeTime : position(player); }
     public Uri currentDocument() { requireOpen(); return document; }
+    public int preferredAudioTrack() { requireOpen(); return audioTrack; }
+    public int preferredSubtitleTrack() { requireOpen(); return subtitleTrack; }
     private void setDirectVideoOutput(boolean direct) {
         if (directVideo == direct) return;
         if (player != 0) videoOutput(player, direct);
@@ -402,6 +412,8 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     public void selectTrack(long revision, boolean subtitle, int id) {
         requireOpen();
         chooseTrack(player, revision, subtitle, id);
+        if (subtitle) subtitleTrack = id;
+        else audioTrack = id;
     }
 
     @Override public void surfaceCreated(SurfaceHolder holder) {
@@ -414,7 +426,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
             if (document != null) readDocument();
             else if (source != null) {
                 attachPlayer();
-                load(player, source, resumeTime, paused || colorCheck != null);
+                loadTracks(player, source, resumeTime, paused || colorCheck != null, audioTrack, subtitleTrack);
                 scheduleTvCheck();
             }
         } catch (RuntimeException error) { openFailed(error); }
@@ -446,6 +458,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         outputNotice = null;
         source = null;
         directVideo = false;
+        audioTrack = subtitleTrack = -1;
         resumeTime = 0;
         paused = true;
         setVisibility(INVISIBLE);
@@ -463,7 +476,10 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
 
     static native long attach(Surface surface, Surface subtitles, boolean software);
     static native void spatialSubtitles(long player, int track, int width, int height);
-    static native void load(long player, String source, double position, boolean paused);
+    static void load(long player, String source, double position, boolean paused) {
+        loadTracks(player, source, position, paused, -1, -1);
+    }
+    static native void loadTracks(long player, String source, double position, boolean paused, int audio, int subtitle);
     static native void pause(long player, boolean paused);
     static native void seekTo(long player, double seconds);
     static native double position(long player);

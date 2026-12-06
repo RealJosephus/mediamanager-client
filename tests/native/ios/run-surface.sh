@@ -14,7 +14,8 @@ case "$suite" in
     container=$(xcrun simctl get_app_container "$simulator" dev.mediamanager.client data)
     mkdir -p "$container/Documents"
     ffmpeg -loglevel error -y -f lavfi -i 'color=lime:s=128x72:r=4:d=30' -f lavfi -i 'color=magenta:s=128x72:r=4:d=30' \
-      -filter_complex 'concat=n=2:v=1:a=0' -threads 1 -c:v ffv1 -fflags +bitexact -map_metadata -1 "$container/Documents/MediaManager Colors.mkv"
+      -filter_complex 'concat=n=2:v=1:a=0' -threads 1 -c:v ffv1 -fflags +bitexact -map_metadata -1 "$work/tauri-video.mkv"
+    python3 tests/native/track-fixture.py ffmpeg "$container/Documents/MediaManager Colors.mkv" "$work/tauri-video.mkv"
     shasum -a 256 "$container/Documents/MediaManager Colors.mkv"
     SIMCTL_CHILD_MEDIAMANAGER_MPV_LOG="$container/Library/Caches/movie.log" xcrun simctl launch "$simulator" "$bundle"
     ;;

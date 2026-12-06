@@ -25,13 +25,15 @@ extension XCTestCase {
     }
 
     @MainActor
-    func waitForPixel(_ label: String, timeout: TimeInterval = 10, matching: ([UInt8]) -> Bool) throws {
+    func waitForPixel(_ label: String, timeout: TimeInterval = 10, at point: CGPoint = CGPoint(x: 0.5, y: 0.5),
+                      matching: ([UInt8]) -> Bool) throws {
         let deadline = Date().addingTimeInterval(timeout)
         let colors = CIContext()
         var pixel = [UInt8](repeating: 0, count: 4)
         repeat {
             let screen = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
-            let bounds = CGRect(x: CGFloat(screen.width / 2), y: CGFloat(screen.height / 2), width: 1, height: 1)
+            let bounds = CGRect(x: floor(CGFloat(screen.width) * point.x), y: floor(CGFloat(screen.height) * (1 - point.y)),
+                                width: 1, height: 1)
             pixel.withUnsafeMutableBytes {
                 colors.render(CIImage(cgImage: screen), toBitmap: $0.baseAddress!, rowBytes: 4, bounds: bounds,
                               format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
@@ -39,7 +41,7 @@ extension XCTestCase {
             if matching(pixel) { print("\(label): \(pixel)"); return }
             RunLoop.current.run(until: Date().addingTimeInterval(0.15))
         } while Date() < deadline
-        XCTFail("\(label): expected frame not visible, last center pixel \(pixel)")
+        XCTFail("\(label): expected frame not visible at \(point), last pixel \(pixel)")
     }
 }
 

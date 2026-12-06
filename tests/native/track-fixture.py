@@ -6,7 +6,9 @@ import tempfile
 from pathlib import Path
 
 
-def build(ffmpeg, output):
+def build(ffmpeg, output, video=None):
+    duration = 60 if video else 20
+    picture = ["-i", video] if video else ["-f", "lavfi", "-i", f"color=lime:s=320x180:r=12:d={duration}"]
     with tempfile.TemporaryDirectory() as work:
         captions = []
         for name, x, color in [("Left", 16, "0000FF"), ("Right", 216, "FF0000")]:
@@ -20,17 +22,17 @@ def build(ffmpeg, output):
                 "Style: Default,sans-serif,20,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,"
                 "0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n"
                 "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
-                f"Dialogue: 0,0:00:00.00,0:00:20.00,Default,,0,0,0,,"
+                f"Dialogue: 0,0:00:00.00,0:{duration // 60:02}:{duration % 60:02}.00,Default,,0,0,0,,"
                 f"{{\\an7\\pos({x},16)\\bord0\\shad0\\1c&H{color}&\\p1}}m 0 0 l 48 0 48 32 0 32\n",
                 encoding="utf-8",
             )
             captions.extend(["-i", str(path)])
         subprocess.run([
-            ffmpeg, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=lime:s=320x180:r=12:d=20",
-            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20",
-            "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=20", *captions,
+            ffmpeg, "-y", "-loglevel", "error", *picture,
+            "-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=48000:duration={duration}",
+            "-f", "lavfi", "-i", f"sine=frequency=880:sample_rate=48000:duration={duration}", *captions,
             "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:s", "-map", "4:s",
-            "-c:v", "ffv1", "-threads", "1", "-c:a", "flac", "-c:s", "ass",
+            "-c:v", "copy" if video else "ffv1", "-threads", "1", "-c:a", "flac", "-c:s", "ass",
             "-metadata:s:a:0", "title=Main", "-metadata:s:a:0", "language=eng",
             "-metadata:s:a:1", "title=Commentary", "-metadata:s:a:1", "language=fra",
             "-metadata:s:s:0", "title=Left", "-metadata:s:s:0", "language=eng",

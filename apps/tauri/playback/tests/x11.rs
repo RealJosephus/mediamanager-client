@@ -44,21 +44,19 @@ fn until(description: &str, mut condition: impl FnMut() -> bool) {
 fn check_tone(frequency: usize) -> Result<(), Box<dyn Error>> {
     let output = std::process::Command::new("timeout")
         .args([
-            "2",
-            "parec",
-            "--device=tracks.monitor",
-            "--rate=48000",
-            "--channels=1",
-            "--format=s16le",
-            "--latency-msec=50",
-            "--raw",
+            "10", "sh", "-c",
+            "parec --device=tracks.monitor --rate=48000 --channels=1 --format=s16le --latency-msec=50 --raw | head -c 96000",
         ])
         .output()?;
-    assert_eq!(
-        output.status.code(),
-        Some(124),
+    assert!(
+        output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        output.stdout.len(),
+        96000,
+        "expected one full second from the output monitor"
     );
     let pcm: Vec<_> = output
         .stdout
@@ -167,7 +165,7 @@ fn check_tracks(surface: &Surface) -> Result<(), Box<dyn Error>> {
             .select_track(revision, TrackKind::Subtitle, 3)
             .is_err()
     );
-    player.open_at(&movie, 2.0, true)?;
+    player.open_at_with_tracks(&movie, 2.0, true, Some(2), Some(0))?;
     assert!(player.select_track(revision, TrackKind::Audio, 1).is_err());
     until("reopening the same file did not publish new tracks", || {
         assert!(player.take_error().is_none());
@@ -178,6 +176,26 @@ fn check_tracks(surface: &Surface) -> Result<(), Box<dyn Error>> {
         player
             .select_track(revision, TrackKind::Subtitle, 0)
             .is_err()
+    );
+    let restored = player.tracks();
+    let selected: Vec<_> = restored
+        .tracks
+        .iter()
+        .filter(|t| t.selected)
+        .map(|t| (t.kind, t.id))
+        .collect();
+    assert_eq!(selected, [(TrackKind::Audio, 2)]);
+    player.open(&movie)?;
+    until(
+        "a freshly opened file did not select its own default audio",
+        || {
+            assert!(player.take_error().is_none());
+            player
+                .tracks()
+                .tracks
+                .iter()
+                .any(|t| t.kind == TrackKind::Audio && t.id == 1 && t.selected)
+        },
     );
     player.stop()?;
     assert!(player.tracks().tracks.is_empty());

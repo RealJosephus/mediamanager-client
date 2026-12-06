@@ -122,6 +122,11 @@ test('switches native tracks by kind and discards late results after reopening t
   await page.getByRole('button', { name: 'Subtitle track Off' }).click();
   await page.getByRole('option', { name: 'Track 1 · English' }).click();
   await page.waitForFunction(() => !!window.releaseTracks);
+  const pending = page.getByRole('button', { name: 'Subtitle track Off' });
+  assert.equal(await pending.evaluate(button => button === document.activeElement), true);
+  assert.equal(await pending.getAttribute('aria-disabled'), 'true');
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await page.getByRole('listbox').count(), 0);
   await page.evaluate(() => { window.trackRevision = 2; });
   await page.waitForFunction(() => window.trackReads === 5);
   await panel.click();

@@ -2,11 +2,12 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Icon } from './transport';
 
-export function ChoiceMenu<T extends string | number>({ label, hideLabel, choices, value, onChange }: {
+export function ChoiceMenu<T extends string | number>({ label, hideLabel, choices, value, disabled, onChange }: {
   label: string;
   hideLabel?: boolean;
   choices: readonly { value: T; label: string }[];
   value: T | undefined;
+  disabled?: boolean;
   onChange(next: T): void;
 }) {
   const t = useMessages();
@@ -15,6 +16,7 @@ export function ChoiceMenu<T extends string | number>({ label, hideLabel, choice
   const [open, setOpen] = useState(false);
   const selected = choices.findIndex(item => item.value === value);
   function show(fallback: number) {
+    if (disabled) return;
     start.current = selected >= 0 ? selected : fallback;
     search.current.text = '';
     setOpen(true);
@@ -63,7 +65,8 @@ export function ChoiceMenu<T extends string | number>({ label, hideLabel, choice
   }}>
     <span className={hideLabel ? 'sr-only' : undefined} id={id + '-label'}>{label}</span>
     <button ref={trigger} type="button" className="choice-trigger" aria-haspopup="listbox" aria-expanded={open}
-      aria-controls={open ? id : undefined} aria-labelledby={id + '-label ' + id + '-value'} disabled={!choices.length}
+      aria-controls={open ? id : undefined} aria-labelledby={id + '-label ' + id + '-value'}
+      aria-disabled={disabled || undefined} disabled={!choices.length}
       onClick={() => open ? close() : show(0)} onKeyDown={event => {
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault(); show(event.key === 'ArrowUp' ? choices.length - 1 : 0);
