@@ -16,8 +16,8 @@ const keyForItem = (item: CachedMedia) => item.uri;
 const AndroidThumbnail = Platform.OS === "android" ? requireNativeView<ViewProps & { source?: string }>("TVThumbnail") : null;
 const styles = StyleSheet.create({
   libraryHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingBottom: 16 },
-  tile: { margin: 6, padding: 4, borderWidth: 2, borderRadius: 12, borderColor: "transparent" },
-  focusedTile: { borderColor: "#ffffff", transform: [{ scale: 1.035 }] },
+  tile: { margin: 6, padding: 6 },
+  focusedTile: { outlineColor: "#ffffff", outlineWidth: 2, outlineOffset: -2, borderRadius: 12, transform: [{ scale: 1.035 }] },
   posterSize: { width: "100%", aspectRatio: 16 / 9 },
   posterSurface: { backgroundColor: "#121212", borderRadius: 12 },
   lightbox: { position: "absolute", width: "100%", height: "100%" },
