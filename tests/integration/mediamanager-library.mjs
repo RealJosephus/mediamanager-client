@@ -39,7 +39,8 @@ test('streams a scanned MediaManager movie and reads back the account resume pos
   const mkvFile = join(mkvDir, mkvTitle + ' (2026).mkv');
   execFileSync('ffmpeg', ['-loglevel', 'error', '-i', filename, '-f', 'lavfi', '-i', 'sine=frequency=480',
     '-f', 'lavfi', '-i', 'sine=frequency=960', '-f', 'srt', '-i', 'pipe:0', '-map', '0:v:0', '-map', '1:a:0', '-map', '2:a:0',
-    '-map', '3:s:0', '-c:v', 'copy', '-c:a', 'aac', '-c:s', 'srt', '-t', '60', mkvFile],
+    '-map', '3:s:0', '-c:v', 'copy', '-c:a', 'aac', '-c:s', 'srt', '-metadata:s:a:0', 'language=eng', '-disposition:a:0', 'default',
+    '-metadata:s:a:1', 'language=fra', '-disposition:a:1', '0', '-t', '60', mkvFile],
   { input: '1\n00:00:00,000 --> 00:01:00,000\nLibrary dialogue\n' });
   await writeFile(join(mkvDir, 'movie.nfo'), '<movie><title>Container playback</title><year>2026</year></movie>');
   const storageConfiguration = await writeLocalFixtureStorage(join(root, 'storage.json'), media);
@@ -55,6 +56,7 @@ test('streams a scanned MediaManager movie and reads back the account resume pos
       Authorization: 'MediaBrowser Token="' + admin + '"', 'Content-Type': 'application/json',
     }, body: JSON.stringify(body) });
     assert.ok(response.ok, path + ' returned HTTP ' + response.status);
+    return response;
   }
   await provision('/Plugins/tmdb/Enabled', { enabled: false });
   await provision('/Library/VirtualFolders?name=Movies&collectionType=movies&refreshLibrary=false', {
@@ -65,12 +67,13 @@ test('streams a scanned MediaManager movie and reads back the account resume pos
   const [{ Result }] = await scan;
   assert.equal(Result.Status, 'Completed', Result.ErrorMessage);
   await runtime.metadata.drain();
-  async function createViewer(username) {
+  async function createViewer(username, audioLanguage) {
     const password = randomUUID();
-    await provision('/Users/New', { Name: username, Password: password });
+    const user = await (await provision('/Users/New', { Name: username, Password: password })).json();
+    await provision('/Users/' + user.Id + '/Configuration', { ...user.Configuration, AudioLanguagePreference: audioLanguage, PlayDefaultAudioTrack: false });
     return connectCatalog({ address, username, password, deviceId: randomUUID(), version: '1' });
   }
-  const catalog = await createViewer('Movie viewer');
+  const catalog = await createViewer('Movie viewer', 'fra');
   try {
     const [mkv] = (await catalog.browse(mkvTitle, 0)).entries;
     assert.equal(mkv.title, mkvTitle);
@@ -81,15 +84,16 @@ test('streams a scanned MediaManager movie and reads back the account resume pos
     assert.equal(original.hasAudio, true);
     assert.deepEqual(original.audioIndices, [1, 2]);
     assert.deepEqual(original.subtitleIndices, [3]);
+    assert.equal(original.audioIndex, 2);
     const ranged = await fetch(original.url, { headers: { Range: 'bytes=64-127' } });
     assert.equal(ranged.status, 206);
     assert.deepEqual(Buffer.from(await ranged.arrayBuffer()), (await readFile(mkvFile)).subarray(64, 128));
-    await catalog.update(original.id, 'start', 0, false, { audio: 1, subtitle: -1 });
-    await catalog.update(original.id, 'progress', 12.5, true, { audio: 2, subtitle: 3 });
+    await catalog.update(original.id, 'start', 0, false, { audio: original.audioIndex, subtitle: -1 });
+    await catalog.update(original.id, 'progress', 12.5, true, { audio: 1, subtitle: 3 });
     const sessions = await fetch(address + '/Sessions', { headers: { Authorization: 'MediaBrowser Token="' + admin + '"' } });
     assert.equal(sessions.status, 200);
     const playing = (await sessions.json()).find(session => session.NowPlayingItem?.Id === mkv.id);
-    assert.equal(playing.PlayState.AudioStreamIndex, 2);
+    assert.equal(playing.PlayState.AudioStreamIndex, 1);
     assert.equal(playing.PlayState.SubtitleStreamIndex, 3);
     await catalog.update(original.id, 'stop', 0, true);
     const { entries } = await catalog.browse(title, 0);
@@ -114,8 +118,9 @@ test('streams a scanned MediaManager movie and reads back the account resume pos
     assert.notEqual(resumed.id, stream.id);
     await catalog.update(resumed.id, 'start', saved.position, false);
     await catalog.update(resumed.id, 'stop', 24, true);
-    const other = await createViewer('Second viewer');
+    const other = await createViewer('Second viewer', 'eng');
     try {
+      assert.equal((await other.prepare(mkv.id, 0, playbackTypes, true)).audioIndex, 1);
       assert.equal((await other.details(movie.id)).position, 0);
       assert.deepEqual((await other.browse('', 0, true)).entries, []);
       const separate = await other.prepare(movie.id, 0, playbackTypes);
