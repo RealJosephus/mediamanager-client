@@ -10,6 +10,7 @@ on:
       - 'packages/libmedia-custom/src/native-playback.ts'
       - 'packages/libmedia-custom/src/playback-presentation.ts'
       - 'tests/mobile/android-*.mjs'
+      - 'tests/mobile/enable-emulator-kvm.sh'
       - 'tests/mobile/mobile-fixture.mjs'
       - 'tests/mobile/playback-page.mjs'
       - 'apps/web/public/app-icon-*.png'
@@ -55,10 +56,9 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y ffmpeg
-          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           export ANDROID_USER_HOME="$HOME/.android" ANDROID_AVD_HOME="$RUNNER_TEMP/android-avds"
-          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" .test-output
           system_image='system-images;android-35;google_apis_playstore;x86_64'
           sdkmanager 'emulator' 'platform-tools' "$system_image"
           avdmanager create avd --name playback --package "$system_image" --device pixel_6 --path "$ANDROID_AVD_HOME/playback.avd" <<<no
@@ -66,18 +66,21 @@ jobs:
           emulator -list-avds | grep -Fx playback
           if [ ! -f "$ANDROID_USER_HOME/adbkey" ]; then adb keygen "$ANDROID_USER_HOME/adbkey"; fi
           adb start-server
+          bash tests/mobile/enable-emulator-kvm.sh
           emulator @playback -no-window -no-snapshot -no-boot-anim -no-audio -gpu software -cores 2 \
-            -skin 720x1280 -dpi-device 320 -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+            -skin 720x1280 -dpi-device 320 -memory 4096 > .test-output/android-emulator.log 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
-          timeout 160 adb wait-for-device || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
+          timeout 160 adb wait-for-device || { cat .test-output/android-emulator.log; exit 1; }
           timeout 280 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
-          adb shell input keyevent 82
-          adb shell settings put system screen_off_timeout 600000
+          # A new Play Store image can report boot completion before its input and settings services are ready.
+          timeout 90 bash -c '
+            until adb shell input keyevent KEYCODE_WAKEUP && adb shell wm dismiss-keyguard &&
+              adb shell settings put system screen_off_timeout 600000 &&
+              [ "$(adb shell settings get system screen_off_timeout | tr -d "\r")" = 600000 ]; do sleep 2; done'
           adb shell wm size
           adb shell head -n 8 /proc/meminfo
           node tests/mobile/android-chrome.mjs || {
-            mkdir -p .test-output
             adb exec-out screencap -p > .test-output/android-launcher.png
             exit 1
           }
@@ -85,5 +88,7 @@ jobs:
         if: failure()
         with:
           name: android-launcher-screen
-          path: .test-output/android-launcher.png
+          path: |
+            .test-output/android-launcher.png
+            .test-output/android-emulator.log
           if-no-files-found: ignore
