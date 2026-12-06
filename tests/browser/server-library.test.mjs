@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { chromium } from 'playwright';
+import { chromium, firefox, webkit } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 
 async function listen(t, server) {
@@ -14,13 +14,21 @@ async function listen(t, server) {
   return 'http://127.0.0.1:' + server.address().port;
 }
 
-test('browses, plays and resumes a movie under an authenticated server base path', async t => {
+const webm = { extension: 'webm', container: 'matroska,webm', codec: 'vp8', encode: ['-c:v', 'libvpx'] };
+const mp4 = { extension: 'mp4', container: 'mov,mp4,m4a,3gp,3g2,mj2', codec: 'h264',
+  encode: ['-c:v', 'libx264', '-profile:v', 'baseline', '-movflags', '+faststart'] };
+for (const [engine, format] of [[chromium, webm], [firefox, webm], [webkit, mp4]]) {
+  test(engine.name() + ' browses, plays and resumes a movie under an authenticated server base path',
+    t => playFromLibrary(t, engine, format));
+}
+
+async function playFromLibrary(t, engine, format) {
   const player = await listen(t, await createPlayerServer());
   const directory = await mkdtemp(join(tmpdir(), 'mm-library-playback-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const filename = join(directory, 'film.webm');
+  const filename = join(directory, 'film.' + format.extension);
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=4',
-    '-t', '30', '-an', '-c:v', 'libvpx', '-threads', '1', '-g', '4', filename]);
+    '-t', '30', '-an', ...format.encode, '-threads', '1', '-g', '4', filename]);
   const media = await readFile(filename);
   const user = 'a'.repeat(32), token = 'b'.repeat(32);
   const movies = Array.from({ length: 41 }, (_, index) => ({
@@ -31,7 +39,7 @@ test('browses, plays and resumes a movie under an authenticated server base path
   const itemId = movies[40].Id;
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
-    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, range');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     if (req.method === 'OPTIONS') { res.writeHead(204).end(); return; }
     const url = new URL(req.url, 'http://localhost');
@@ -46,7 +54,7 @@ test('browses, plays and resumes a movie under an authenticated server base path
       const start = Number(range?.[1] ?? 0), end = Math.min(Number(range?.[2] || media.length - 1), media.length - 1);
       if (start > end) { res.writeHead(416, { 'Content-Range': 'bytes */' + media.length }).end(); return; }
       if (range) res.setHeader('Content-Range', `bytes ${start}-${end}/${media.length}`);
-      res.writeHead(range ? 206 : 200, { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1 })
+      res.writeHead(range ? 206 : 200, { 'Content-Type': 'video/' + format.extension, 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1 })
         .end(media.subarray(start, end + 1));
       return;
     }
@@ -66,7 +74,7 @@ test('browses, plays and resumes a movie under an authenticated server base path
     } else if (url.pathname === '/media/Items/' + itemId + '/PlaybackInfo') {
       negotiations++;
       json(200, { PlaySessionId: negotiations.toString().padStart(32, 'f'), MediaSources: [{
-        Id: itemId, Container: 'matroska,webm', SupportsDirectPlay: true, MediaStreams: [{ Type: 'Video', Codec: 'vp8' }],
+        Id: itemId, Container: format.container, SupportsDirectPlay: true, MediaStreams: [{ Type: 'Video', Codec: format.codec }],
       }] });
     } else if (url.pathname.startsWith('/media/Sessions/Playing')) {
       if (url.pathname.endsWith('/Stopped')) saved = body.PositionTicks;
@@ -75,7 +83,7 @@ test('browses, plays and resumes a movie under an authenticated server base path
     else json(404, {});
   }));
 
-  const browser = await chromium.launch();
+  const browser = await engine.launch();
   t.after(() => browser.close());
   const page = await browser.newPage();
   await page.goto(player);
@@ -107,8 +115,16 @@ test('browses, plays and resumes a movie under an authenticated server base path
   assert.deepEqual(await page.locator('.library-detail dd').allTextContents(), ['0:30', '0:12']);
   assert.equal(negotiations, 0);
   const resume = page.getByRole('button', { name: 'Resume playback' });
-  await resume.click();
-  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  const pause = page.getByRole('button', { name: 'Pause', exact: true });
+  async function resumeMovie() {
+    await resume.click();
+    const gesture = page.getByText('Press play to start the movie.');
+    await pause.or(gesture).first().waitFor();
+    if (await gesture.isVisible()) await resume.click();
+    await pause.waitFor();
+  }
+  await resumeMovie();
+  await pause.click();
   await page.waitForFunction(() => {
     const video = document.querySelector('video');
     return video?.paused && video.videoWidth === 128 && video.currentTime >= 12.5;
@@ -119,8 +135,7 @@ test('browses, plays and resumes a movie under an authenticated server base path
   await page.waitForFunction(() => document.querySelector('video')?.currentTime > 18);
   await page.getByRole('button', { name: 'Stop playback' }).click();
   await resume.waitFor();
-  await resume.click();
-  await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+  await resumeMovie();
   await page.getByRole('button', { name: 'Back to movies' }).click();
   assert.equal(await last.evaluate(button => button === document.activeElement), true);
   await page.getByRole('searchbox').fill('no match & more');
@@ -132,7 +147,8 @@ test('browses, plays and resumes a movie under an authenticated server base path
   assert.equal(searches.at(-1).url.searchParams.get('StartIndex'), '0');
   const info = byPath('/PlaybackInfo'), starts = byPath('/Sessions/Playing'), stops = byPath('/Stopped');
   assert.equal(info.length, 2);
-  assert.ok(info[0].body.DeviceProfile.DirectPlayProfiles.some(profile => profile.Container === 'webm' && profile.VideoCodec === 'vp8'));
+  assert.ok(info[0].body.DeviceProfile.DirectPlayProfiles.some(profile =>
+    profile.Container.split(',').includes(format.extension) && profile.VideoCodec === format.codec));
   assert.equal(info[0].body.StartTimeTicks, 125000000);
   assert.equal(starts.length, 2); assert.equal(stops.length, 2);
   assert.ok(stops[0].body.PositionTicks > 180000000 && stops[0].body.IsPaused);
@@ -156,4 +172,4 @@ test('browses, plays and resumes a movie under an authenticated server base path
   assert.equal(await page.getByLabel('Password').inputValue(), '');
   await page.getByRole('button', { name: 'Local playback' }).click();
   await page.getByRole('button', { name: 'Choose files' }).waitFor();
-});
+}
