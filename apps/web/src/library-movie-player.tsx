@@ -5,10 +5,10 @@ import { playNetworkMovie, type FilePlayback } from './file-player';
 import type { openLibrarySource, LibraryMovie, LibraryStream } from './library-source';
 import { StatisticsPanel } from './playback-statistics';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
-import { Icon, Transport, useIdleControls } from './transport';
+import { Icon, PlaybackOutput, Transport, useIdleControls } from './transport';
 
 interface Attempt { controller: AbortController; stream?: LibraryStream; player?: FilePlayback; sample?: () => void }
-type PlayerError = 'library:unsupported' | 'library:playError' | 'library:reportError' | 'library:tapToPlay' | 'library:trackError';
+type PlayerError = 'library:unsupported' | 'library:playError' | 'library:reportError' | 'library:tapToPlay' | 'library:trackError' | 'library:outputError';
 const idle = { time: 0, duration: 0, paused: true, ended: false };
 
 function selectedStream(tracks: { tracks: readonly { id: number; index?: number }[]; selected(): number }, indices: readonly number[]) {
@@ -180,6 +180,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       {phase === 'playing' && player && <StatisticsPanel read={player.statistics} source={t('library:library')} />}
     </section>
     {phase === 'playing' && player && <>
+      <PlaybackOutput player={player} onError={() => { if (active === attempt.current) setError('library:outputError'); }} />
       {player.captions && <SubtitleTracks captions={player.captions} select={changeTrack} delay={subtitleDelay}
         onDelay={setSubtitleDelay} onError={trackError} />}
       <AudioTracks audio={player.audio} select={changeTrack} delay={audioDelay} onDelay={setAudioDelay} />

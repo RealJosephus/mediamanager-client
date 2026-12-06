@@ -15,12 +15,12 @@ async function listen(t, server) {
   return 'http://127.0.0.1:' + server.address().port;
 }
 
-const webm = { extension: 'webm', container: 'matroska,webm', codec: 'vp8', encode: ['-c:v', 'libvpx'] };
+const webm = { extension: 'webm', container: 'matroska,webm', codec: 'vp8', audio: 'opus', encode: ['-c:v', 'libvpx', '-c:a', 'libopus'] };
 const mp4 = { extension: 'mp4', container: 'mov,mp4,m4a,3gp,3g2,mj2', codec: 'h264',
   encode: ['-c:v', 'libx264', '-profile:v', 'baseline', '-movflags', '+faststart'] };
-const mkv = { extension: 'mkv', container: 'matroska,webm', codec: 'h264', audio: 'aac',
+const mkv = { extension: 'mkv', container: 'matroska,webm', codec: 'h264', audio: 'aac', multipleTracks: true,
   encode: ['-c:v', 'libx264', '-profile:v', 'baseline', '-c:a', 'aac'] };
-const multiMp4 = { ...mp4, audio: 'aac', encode: [...mp4.encode, '-c:a', 'aac'] };
+const multiMp4 = { ...mp4, audio: 'aac', multipleTracks: true, encode: [...mp4.encode, '-c:a', 'aac'] };
 for (const [engine, format] of [[chromium, webm], [firefox, webm], [webkit, mp4]]) {
   test(engine.name() + ' browses, plays and resumes a movie under an authenticated server base path',
     t => playFromLibrary(t, engine, format));
@@ -38,17 +38,18 @@ async function playFromLibrary(t, engine, format) {
   t.after(() => rm(directory, { recursive: true, force: true }));
   const filename = join(directory, 'film.' + format.extension);
   const caption = join(directory, 'dialogue.srt');
-  if (format.audio) {
+  if (format.multipleTracks) {
     const time = seconds => '00:00:' + String(seconds).padStart(2, '0') + ',000';
     await writeFile(caption, Array.from({ length: 15 }, (_, i) =>
       (i + 1) + '\n' + time(i * 2) + ' --> ' + time(i * 2 + 2) + '\nLibrary dialogue\n').join('\n'));
   }
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=4',
-    ...(format.audio ? ['-f', 'lavfi', '-i', 'sine=frequency=480:sample_rate=48000', '-f', 'lavfi', '-i', 'sine=frequency=960:sample_rate=48000',
+    ...(format.multipleTracks ? ['-f', 'lavfi', '-i', 'sine=frequency=480:sample_rate=48000', '-f', 'lavfi', '-i', 'sine=frequency=960:sample_rate=48000',
       '-i', caption, '-map', '0:v', '-map', '1:a', '-map', '2:a', '-map', '3:s', '-c:s', format === mkv ? 'srt' : 'mov_text',
       '-metadata:s:a:0', 'language=eng', '-metadata:s:a:0', 'title=Main', '-disposition:a:0', 'default',
       '-metadata:s:a:1', 'language=fra', '-metadata:s:a:1', 'title=Commentary', '-disposition:a:1', '0',
-      '-metadata:s:s:0', 'language=eng', '-metadata:s:s:0', 'title=Dialogue'] : ['-an']),
+      '-metadata:s:s:0', 'language=eng', '-metadata:s:s:0', 'title=Dialogue']
+      : format.audio ? ['-f', 'lavfi', '-i', 'sine=frequency=480:sample_rate=48000'] : ['-an']),
     '-t', '30', ...format.encode, '-threads', '1', '-g', '4', filename]);
   const media = await readFile(filename);
   const user = 'a'.repeat(32), token = 'b'.repeat(32);
@@ -111,11 +112,11 @@ async function playFromLibrary(t, engine, format) {
       negotiations++;
       json(200, { PlaySessionId: negotiations.toString().padStart(32, 'f'), MediaSources: [{
         Id: itemId, Container: format.container, SupportsDirectPlay: allowOriginal,
-        DefaultAudioStreamIndex: format.audio ? (format === multiMp4 || negotiations === 2 ? 2 : 1) : undefined,
-        MediaStreams: [{ Type: 'Video', Index: 0, Codec: format.codec }, ...(format.audio ? [
+        DefaultAudioStreamIndex: format.audio ? (format.multipleTracks && (format === multiMp4 || negotiations === 2) ? 2 : 1) : undefined,
+        MediaStreams: [{ Type: 'Video', Index: 0, Codec: format.codec }, ...(format.multipleTracks ? [
           { Type: 'Audio', Index: 2, Codec: format.audio }, { Type: 'Audio', Index: 1, IsDefault: true, Codec: format.audio },
           { Type: 'Subtitle', Index: 4, IsExternal: true }, { Type: 'Subtitle', Index: 3, Codec: format === mkv ? 'subrip' : 'mov_text' },
-        ] : [])],
+        ] : format.audio ? [{ Type: 'Audio', Index: 1, Codec: format.audio }] : [])],
       }] });
     } else if (url.pathname.startsWith('/media/Sessions/Playing')) {
       if (url.pathname.endsWith('/Stopped')) saved = body.PositionTicks >= 290000000 ? 0 : body.PositionTicks;
@@ -187,6 +188,8 @@ async function playFromLibrary(t, engine, format) {
     return;
   }
   if (format === mkv) {
+    assert.equal(await page.getByRole('button', { name: 'System fullscreen' }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Picture in picture' }).count(), 0);
     await page.waitForFunction(() => window.AVPlayer?.Instances.some(player => Number(player.currentTime) >= 12500 &&
       (Number(player.getStats().videoFrameRenderCount) > 0 || document.querySelector('.surface video')?.videoWidth === 128)));
     const slider = page.getByRole('slider', { name: 'Seek' });
@@ -269,6 +272,18 @@ async function playFromLibrary(t, engine, format) {
     const video = document.querySelector('video');
     return video?.paused && video.videoWidth === 128 && video.currentTime >= 12.5;
   });
+  if (engine === chromium && format === webm) {
+    await page.getByRole('button', { name: 'System fullscreen' }).click();
+    await page.waitForFunction(() => document.fullscreenElement === document.querySelector('.surface video'));
+    await page.evaluate(() => document.exitFullscreen());
+    const pip = page.getByRole('button', { name: 'Picture in picture' });
+    if (await page.evaluate(() => document.pictureInPictureEnabled && !!HTMLVideoElement.prototype.requestPictureInPicture)) {
+      await pip.click();
+      await page.waitForFunction(() => document.pictureInPictureElement === document.querySelector('.surface video'));
+      await page.evaluate(() => document.exitPictureInPicture());
+    } else assert.equal(await pip.count(), 0);
+    assert.equal(negotiations, 1);
+  }
   const slider = page.getByRole('slider', { name: 'Seek' });
   assert.match(await slider.getAttribute('aria-valuetext'), /Opening/);
   await slider.press('PageUp');

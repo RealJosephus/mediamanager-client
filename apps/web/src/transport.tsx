@@ -2,6 +2,7 @@ import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { chapterTitleAt, type PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import type { FilePlayback } from './file-player';
 import { watchPlayedFrames } from './played-frames';
 
 export function useIdleControls(playingTitle: string | null | undefined) {
@@ -137,6 +138,19 @@ function SeekBar({ state, mediaId, video, chapters, onSeek }: Pick<Props, 'state
       {previewChapter && <span className="chapter" dir="auto">{previewChapter}</span>}
       <span className="time">{formatPlaybackTime(preview.seconds)}</span>
     </div>}</>;
+}
+
+export function PlaybackOutput({ player, onError }: {
+  player: Pick<FilePlayback, 'systemFullscreen' | 'pictureInPicture'>;
+  onError(reason: unknown): void;
+}) {
+  const t = useMessages();
+  const { systemFullscreen, pictureInPicture } = player;
+  if (!systemFullscreen && !pictureInPicture) return null;
+  return <fieldset className="audio-options"><legend>{t('player:output')}</legend>
+    {systemFullscreen && <button onClick={() => void systemFullscreen().catch(onError)}>{t('player:systemFullscreen')}</button>}
+    {pictureInPicture && <button onClick={() => void pictureInPicture().catch(onError)}>{t('player:pictureInPicture')}</button>}
+  </fieldset>;
 }
 
 export function Transport({ state, mediaId, video, chapters, immersive, onToggle, onSeek, onFull, onStop }: Props) {

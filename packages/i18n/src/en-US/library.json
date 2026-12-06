@@ -22,6 +22,7 @@
   "unsupported": "This movie has no version that this browser can play directly.",
   "playError": "The movie could not be played.",
   "trackError": "The selected track could not be updated.",
+  "outputError": "The browser could not open the selected video output.",
   "reportError": "The server could not save the playback position.",
   "tapToPlay": "Press play to start the movie.",
   "addressError": "Enter an HTTP or HTTPS server URL, including its base path.",

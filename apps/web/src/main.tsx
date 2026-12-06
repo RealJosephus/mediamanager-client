@@ -6,7 +6,7 @@ import { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
 import { groupLocalMedia } from '@mediamanager/libmedia-custom/local-library';
 import type { AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
 import { loadPlaybackDecoder, playFile, type FilePlayback } from './file-player';
-import { Icon, Transport, useIdleControls } from './transport';
+import { Icon, PlaybackOutput, Transport, useIdleControls } from './transport';
 import { StatisticsPanel } from './playback-statistics';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
 import { ChoiceMenu } from './selection-controls';
@@ -219,11 +219,7 @@ function PlayerApp() {
             }} />}
           {session.current && <StatisticsPanel read={session.current.statistics} />}
         </section>
-        {(session.current?.systemFullscreen || session.current?.pictureInPicture) && <fieldset className="audio-options"><legend>{t('player:output')}</legend>
-          {session.current?.systemFullscreen && <button onClick={() => void session.current?.systemFullscreen?.().catch(reason => setError(String(reason)))}>
-            {t('player:systemFullscreen')}</button>}
-          {session.current?.pictureInPicture && <button onClick={() => void session.current?.pictureInPicture?.().catch(reason => setError(String(reason)))}>
-            {t('player:pictureInPicture')}</button>}</fieldset>}
+        {session.current && <PlaybackOutput player={session.current} onError={reason => setError(String(reason))} />}
         {!!title.companions.length && <fieldset className="audio-options" disabled={phase === 'opening' || loadingAudioTracks}
           aria-busy={loadingAudioTracks}><legend>{t('player:audioSource')}</legend>
           <ChoiceMenu<number> label={t('player:audioSource')} hideLabel value={audioIndex}
