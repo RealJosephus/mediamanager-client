@@ -1,4 +1,5 @@
 import { oggAudioType } from './ogg-audio.ts';
+import { synchsafeSize } from './id3-chapters.ts';
 
 const mpeg1Bitrates = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
 const mpeg2Bitrates = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
@@ -116,9 +117,9 @@ export async function standaloneAudioType(file: Blob, header: Uint8Array) {
   if (ascii.decode(header.subarray(0, 3)) === 'ID3') {
     const version = header[3]!, flags = header[5]!;
     if (header.length < 10 || version < 2 || version > 4 || header[4] === 0xff) return;
-    const size = header.subarray(6, 10);
-    if (size.some(byte => byte >= 128)) return;
-    start = 10 + size.reduce((length, byte) => length * 128 + byte, 0);
+    const size = synchsafeSize(header.subarray(6, 10));
+    if (size === undefined) return;
+    start = 10 + size;
     if (version === 4 && (flags & 0x10)) start += 10;
     if (start + 4 > file.size) return;
     header = new Uint8Array(await file.slice(start, start + 8).arrayBuffer());

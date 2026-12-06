@@ -90,11 +90,13 @@ test('previews played video frames without seeking or opening another media sour
   const metadata = join(work, 'chapters.ffmeta');
   await writeFile(metadata, [';FFMETADATA1', '[CHAPTER]', 'TIMEBASE=1/1000', 'START=0', 'END=8000', 'title=Opening',
     '[CHAPTER]', 'TIMEBASE=1/1000', 'START=8000', 'END=16000', 'title=Après la pluie'].join('\n'));
-  for (const extension of ['mp4', 'webm', 'm4b', 'mkv']) {
+  for (const extension of ['mp4', 'webm', 'm4b', 'mp3', 'mkv']) {
     const chaptered = join(work, 'Chapters.' + extension);
-    if (extension === 'm4b') execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=d=16',
-      '-f', 'ffmetadata', '-i', metadata, '-map', '0:a', '-map_chapters', '1', '-c:a', 'aac', '-movflags', 'disable_chpl', chaptered]);
-    else execFileSync('ffmpeg', ['-loglevel', 'error', '-i', movie, '-f', 'ffmetadata', '-i', metadata,
+    if (extension === 'm4b' || extension === 'mp3') {
+      const options = extension === 'mp3' ? ['-c:a', 'libmp3lame', '-id3v2_version', '3'] : ['-c:a', 'aac', '-movflags', 'disable_chpl'];
+      execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=d=16',
+        '-f', 'ffmetadata', '-i', metadata, '-map', '0:a', '-map_chapters', '1', ...options, chaptered]);
+    } else execFileSync('ffmpeg', ['-loglevel', 'error', '-i', movie, '-f', 'ffmetadata', '-i', metadata,
       '-map', '0:v:0', '-map_chapters', '1', '-c:v', extension === 'mp4' ? 'libvpx-vp9' : 'copy', '-threads', '1', chaptered]);
     await page.getByLabel('Media files').setInputFiles(chaptered);
     await page.getByRole('button', { name: 'Start playback' }).click();
