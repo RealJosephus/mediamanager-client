@@ -40,9 +40,9 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
         }
     }
 
-    fun state(): String {
+    fun state(includeStatistics: Boolean): String {
         val state = playback.status()
-        state.put("statistics", org.json.JSONObject(playback.statistics()))
+        if (includeStatistics) state.put("statistics", org.json.JSONObject(playback.statistics()))
         openError?.let { state.put("error", it) }
         return state.toString()
     }
@@ -53,7 +53,7 @@ class TVPlaybackModule : Module() {
         Name("TVPlayback")
         View(TVPlaybackView::class) {
             Prop("source") { view: TVPlaybackView, uri: String? -> view.open(uri) }
-            AsyncFunction("playbackState") { view: TVPlaybackView -> view.state() }
+            AsyncFunction("playbackState") { view: TVPlaybackView, includeStatistics: Boolean -> view.state(includeStatistics) }
             AsyncFunction("setPaused") { view: TVPlaybackView, paused: Boolean -> view.playback.setPaused(paused) }
             AsyncFunction("seek") { view: TVPlaybackView, seconds: Double -> view.playback.seek(seconds) }
             AsyncFunction("setVideoOutputMode") { view: TVPlaybackView, mode: String -> view.playback.setVideoOutputMode(mode) }

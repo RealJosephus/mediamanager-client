@@ -8,7 +8,7 @@ import type { CachedMedia } from "./media-files";
 const outputs = { auto: "common:automatic", gpu: "player:gpu", direct: "player:decoderSurface" } as const;
 type OutputMode = keyof typeof outputs;
 interface PlaybackHandle {
-  playbackState(): Promise<string>;
+  playbackState(includeStatistics: boolean): Promise<string>;
   setPaused(value: boolean): Promise<void>;
   seek(seconds: number): Promise<void>;
   setVideoOutputMode(mode: OutputMode): Promise<void>;
@@ -20,7 +20,7 @@ interface PlaybackState {
   paused: boolean;
   outputMode?: OutputMode;
   outputNotice?: string;
-  statistics: { output?: string; hardwareDecoder?: string; videoCodec?: string };
+  statistics?: { output?: string; hardwareDecoder?: string; videoCodec?: string };
 }
 export const supportsVideo = requireOptionalNativeModule("TVPlayback") !== null;
 const Surface = supportsVideo ? requireNativeView<ViewProps & { ref?: Ref<PlaybackHandle>; source: string }>("TVPlayback") : null;
@@ -45,7 +45,7 @@ export function VideoPlayer({ item, close, insets }: {
       try {
         const handle = surface.current;
         if (handle) {
-          const value: PlaybackState = JSON.parse(await handle.playbackState());
+          const value: PlaybackState = JSON.parse(await handle.playbackState(statistics));
           if (active) { setState(value); setError(value.error ?? ""); }
         }
       } catch (reason) { if (active) setError(reason instanceof Error ? reason.message : t('player:stateUnavailable')); }
@@ -53,7 +53,7 @@ export function VideoPlayer({ item, close, insets }: {
     }
     void read();
     return () => { active = false; clearTimeout(timer); };
-  }, [item.uri]);
+  }, [item.uri, statistics]);
   function command(run: (handle: PlaybackHandle) => Promise<void>) {
     if (surface.current) void run(surface.current).catch(reason => setError(String(reason)));
   }
@@ -71,7 +71,7 @@ export function VideoPlayer({ item, close, insets }: {
       </View>
       <View className="gap-2 items-start">
         {error ? <Text accessibilityRole="alert" className="text-osd bg-canvas text-lg">{error}</Text> : null}
-        {statistics && state ? <Text className="text-osd bg-canvas text-lg">
+        {statistics && state?.statistics ? <Text className="text-osd bg-canvas text-lg">
           {[state.statistics.output, state.statistics.hardwareDecoder, state.statistics.videoCodec].filter(Boolean).join(" · ")}
         </Text> : null}
         {statistics && state?.outputNotice ? <Text className="text-osd bg-canvas text-lg">{state.outputNotice}</Text> : null}

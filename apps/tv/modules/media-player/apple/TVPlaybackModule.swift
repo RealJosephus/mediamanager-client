@@ -102,12 +102,12 @@ final class TVPlaybackView: ExpoView {
         return state
     }
 
-    func state() throws -> String {
+    func state(includeStatistics: Bool) throws -> String {
         if let failure { throw playbackError(failure) }
-        var state: [String: Any] = ["time": 0.0, "duration": 0.0, "paused": true, "statistics": [String: Any]()]
+        var state: [String: Any] = ["time": 0.0, "duration": 0.0, "paused": true]
         if let player {
             state = try snapshot(player, statistics: false)
-            state["statistics"] = try snapshot(player, statistics: true)
+            if includeStatistics { state["statistics"] = try snapshot(player, statistics: true) }
         }
         return String(decoding: try JSONSerialization.data(withJSONObject: state), as: UTF8.self)
     }
@@ -126,7 +126,9 @@ public final class TVPlaybackModule: Module {
         Name("TVPlayback")
         View(TVPlaybackView.self) {
             Prop("source") { (view: TVPlaybackView, value: String?) in view.setSource(value) }
-            AsyncFunction("playbackState") { (view: TVPlaybackView) in try view.state() }
+            AsyncFunction("playbackState") { (view: TVPlaybackView, includeStatistics: Bool) in
+                try view.state(includeStatistics: includeStatistics)
+            }
             AsyncFunction("setPaused") { (view: TVPlaybackView, value: Bool) in try view.setPaused(value) }
             AsyncFunction("seek") { (view: TVPlaybackView, seconds: Double) in try view.seek(seconds) }
         }
