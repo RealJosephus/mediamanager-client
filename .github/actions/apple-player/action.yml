@@ -16,7 +16,7 @@ runs:
       id: player
       with:
         path: .test-input/ios-player/install/${{ inputs.sdk }}
-        key: ios-player-${{ inputs.sdk }}-${{ steps.sdk.outputs.build }}-${{ hashFiles('apps/tauri/*sources.json', 'apps/tauri/codec-dependencies.json', 'apps/tauri/ios/vo_avsamplebuffer.m', 'apps/tauri/ios/ImageSample.h', 'tools/build-ios-ffmpeg.sh', 'tools/build-ios-player.sh', 'tools/apple-player-target.sh', 'tools/fetch-codec-sources.sh', 'tools/patch-mpv-moltenvk.sh', 'tools/patches/*moltenvk*.patch', 'tools/patches/mpv-ios-audio-session.patch', 'tools/patches/mpv-apple-sample-output.patch', 'tools/patches/mpv-mkv-subtitle-seek.patch', 'tools/patches/rubberband-apple-size-type.patch', 'tools/patches/ffmpeg-ios-*.patch') }}
+        key: ios-player-${{ inputs.sdk }}-${{ steps.sdk.outputs.build }}-${{ hashFiles('apps/tauri/*sources.json', 'apps/tauri/codec-dependencies.json', 'apps/tauri/ios/vo_avsamplebuffer.m', 'apps/tauri/ios/ImageSample.h', 'tools/build-ios-ffmpeg.sh', 'tools/build-ios-player.sh', 'tools/apple-player-target.sh', 'tools/fetch-codec-sources.sh', 'tools/patch-mpv-moltenvk.sh', 'tools/patches/*moltenvk*.patch', 'tools/patches/mpv-ios-audio-session.patch', 'tools/patches/mpv-apple-sample-output.patch', 'tools/patches/mpv-mkv-subtitle-seek.patch', 'tools/patches/mpv-file-track-selection.patch', 'tools/patches/rubberband-apple-size-type.patch', 'tools/patches/ffmpeg-ios-*.patch') }}
     - name: Compile libmpv and its codec and Vulkan dependencies
       if: steps.player.outputs.cache-hit != 'true'
       shell: bash

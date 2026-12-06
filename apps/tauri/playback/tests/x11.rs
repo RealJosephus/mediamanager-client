@@ -252,6 +252,14 @@ fn check_tracks(surface: &Surface) -> Result<(), Box<dyn Error>> {
     let unindexed = std::env::var("NATIVE_UNINDEXED_TRACK_FIXTURE")?;
     player.open_at_with_tracks(&unindexed, 18.0, true, Some(2), Some(2))?;
     check_cues(&mut player, 18.0, true, "opening without on-disk cues");
+    let selected: Vec<_> = player
+        .tracks()
+        .tracks
+        .into_iter()
+        .filter(|track| track.selected)
+        .map(|track| (track.kind, track.id))
+        .collect();
+    assert_eq!(selected, [(TrackKind::Audio, 2), (TrackKind::Subtitle, 2)]);
     player.seek(2.0)?;
     check_cues(&mut player, 2.0, true, "seeking back without on-disk cues");
     Ok(())

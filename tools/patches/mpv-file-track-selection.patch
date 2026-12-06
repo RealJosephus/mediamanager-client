@@ -1,0 +1,32 @@
+diff --git a/player/loadfile.c b/player/loadfile.c
+--- a/player/loadfile.c
++++ b/player/loadfile.c
+@@ -762,6 +762,18 @@
+     return h;
+ }
+ 
++// A loadfile or playlist entry can explicitly request tracks for the new file.
++static bool entry_sets_track(struct MPContext *mpctx, int *track_option)
++{
++    struct playlist_entry *entry = mpctx->playing;
++    for (int n = 0; n < entry->num_params; n++) {
++        struct m_config_option *co = m_config_get_co(mpctx->mconfig, entry->params[n].name);
++        if (co && co->data == track_option)
++            return true;
++    }
++    return false;
++}
++
+ // Normally, video/audio/sub track selection is persistent across files. This
+ // code resets track selection if the new file has a different track layout.
+ static void check_previous_track_selection(struct MPContext *mpctx)
+@@ -777,7 +789,8 @@
+         // defaults are -1 (default selection), or -2 (off) for secondary tracks.
+         for (int t = 0; t < STREAM_TYPE_COUNT; t++) {
+             for (int i = 0; i < num_ptracks[t]; i++) {
+-                if (opts->stream_id[i][t] >= 0)
++                int *id = &opts->stream_id[i][t];
++                if (*id >= 0 && !entry_sets_track(mpctx, id))
+                     mark_track_selection(mpctx, i, t, i == 0 ? -1 : -2);
+             }
+         }

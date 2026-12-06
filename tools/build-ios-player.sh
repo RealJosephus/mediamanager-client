@@ -123,6 +123,7 @@ bash "$tools_dir/patch-mpv-moltenvk.sh" "$work"
 git -C "$work/mpv" apply "$tools_dir/patches/mpv-ios-audio-session.patch"
 git -C "$work/mpv" apply "$tools_dir/patches/mpv-apple-sample-output.patch"
 git -C "$work/mpv" apply "$tools_dir/patches/mpv-mkv-subtitle-seek.patch"
+git -C "$work/mpv" apply "$tools_dir/patches/mpv-file-track-selection.patch"
 cp "$root/apps/tauri/ios/"{vo_avsamplebuffer.m,ImageSample.h} "$work/mpv/video/out/"
 build_meson mpv -Dauto_features=disabled -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dgl=disabled \
   -Dvulkan=enabled -Dmoltenvk=enabled -Dvideotoolbox-pl=enabled -Daudiounit=enabled -Drubberband=enabled

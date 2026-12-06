@@ -41,6 +41,7 @@ on:
       - 'tools/patches/mpv-spherical-projection.patch'
       - 'tools/patches/mpv-multiview.patch'
       - 'tools/patches/mpv-mkv-subtitle-seek.patch'
+      - 'tools/patches/mpv-file-track-selection.patch'
       - 'tests/tv/**'
       - 'tests/native/android_install.py'
       - 'tests/native/track-fixture.py'

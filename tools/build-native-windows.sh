@@ -16,6 +16,7 @@ export PATH="$prefix/bin:$PATH"
   make install
 )
 git -C "$work/mpv" apply "$patches/mpv-mkv-subtitle-seek.patch"
+git -C "$work/mpv" apply "$patches/mpv-file-track-selection.patch"
 meson setup "$work/build-mpv" "$work/mpv" --prefix "$(cygpath -m "$prefix")" --buildtype release --libdir lib \
   --wrap-mode nodownload -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dd3d11=enabled -Drubberband=enabled
 meson compile -C "$work/build-mpv" -j 4

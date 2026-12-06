@@ -13,6 +13,7 @@ jobs=$(sysctl -n hw.logicalcpu)
 
 bash "$(dirname "$patches")/patch-mpv-moltenvk.sh" "$work"
 git -C "$work/mpv" apply "$patches/mpv-mkv-subtitle-seek.patch"
+git -C "$work/mpv" apply "$patches/mpv-file-track-selection.patch"
 git -C "$work/libplacebo" apply "$patches/libplacebo-moltenvk-image-copy.patch"
 
 cargo cinstall --release --locked --manifest-path "$work/libdovi/dolby_vision/Cargo.toml" \

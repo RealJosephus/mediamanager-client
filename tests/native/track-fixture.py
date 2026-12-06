@@ -52,7 +52,8 @@ def build(ffmpeg, output, video=None):
             "-metadata:s:a:1", "title=Commentary", "-metadata:s:a:1", "language=fra",
             "-metadata:s:s:0", "title=Left", "-metadata:s:s:0", "language=eng",
             "-metadata:s:s:1", "title=Right", "-metadata:s:s:1", "language=fra",
-            "-disposition:a:0", "default", "-disposition:a:1", "0", str(output),
+            "-disposition:a:0", "default", "-disposition:a:1", "0",
+            "-disposition:s:0", "0", "-disposition:s:1", "0", str(output),
         ], check=True)
 
 
@@ -65,5 +66,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     build(args.ffmpeg, args.output, args.video)
     if args.without_cues:
+        # A different default also exercises explicit track IDs across a layout change.
         subprocess.run([args.ffmpeg, "-y", "-loglevel", "error", "-i", args.output, "-map", "0", "-c", "copy",
-                        "-max_interleave_delta", "0", "-live", "1", args.without_cues], check=True)
+                        "-disposition:s:0", "default", "-max_interleave_delta", "0", "-live", "1",
+                        args.without_cues], check=True)
