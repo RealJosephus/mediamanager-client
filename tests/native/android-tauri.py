@@ -58,7 +58,9 @@ def find(name, seconds=25, reveal_controls=False, foreground_player=False):
     deadline = time.monotonic() + seconds
     while True:
         nodes = screen()
-        target = next((node for node in nodes if label(node) == name), None)
+        # WebView can expose the range's spoken value and accessible name together.
+        target = next((n for n in nodes if name in (n.get("text"), n.get("content-desc"))
+                       or (n.get("class") == "android.widget.SeekBar" and label(n).endswith(", " + name))), None)
         if target is not None and not reveal_controls:
             return target
         if foreground_player and any(n.get("resource-id") == "android:id/alertTitle"
@@ -102,6 +104,15 @@ def current_renderer():
 reader_package = "dev.mediamanager.surfacetest"
 
 
+def wait_for_touch_exploration(enabled):
+    marker = b"touchExplorationEnabled=" + (b"true" if enabled else b"false")
+    deadline = time.monotonic() + 15
+    while marker not in adb("shell", "dumpsys", "accessibility"):
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"Android did not report {marker.decode()}")
+        time.sleep(0.25)
+
+
 @contextmanager
 def playback_screen_reader():
     settings = {key: adb("shell", "settings", "get", "secure", key).decode().strip()
@@ -113,6 +124,7 @@ def playback_screen_reader():
         if component not in enabled:
             adb("shell", "settings", "put", "secure", "enabled_accessibility_services", ":".join([*enabled, component]))
         adb("shell", "settings", "put", "secure", "accessibility_enabled", "1")
+        wait_for_touch_exploration(True)
         yield
     except Exception:
         (output / "accessibility-services.txt").write_bytes(adb("shell", "dumpsys", "accessibility"))
@@ -148,21 +160,57 @@ def check_controls(activate, may_reopen=False, reference=None):
     raise AssertionError("The playback accessibility service did not report its result")
 
 
+def start_running_player():
+    adb("shell", "am", "start", "-W", "-n", package + "/.MainActivity")
+    pid = adb("shell", "pidof", "-s", package).decode().strip()
+    deadline = time.monotonic() + 20
+    while b"pluginId: playback, command: status" not in adb("logcat", "-d", "--pid=" + pid, "-s", "Tauri/Plugin:V", "-v", "raw"):
+        if time.monotonic() >= deadline:
+            raise AssertionError("The new player's WebView did not begin polling playback status")
+        time.sleep(0.25)
+    return pid
+
+
+def reclaim_background_player(pid):
+    # Keep DocumentsUI and its pending result alive while Android reclaims our background player.
+    current = subprocess.run(["adb", "shell", "pidof", "-s", package], capture_output=True)
+    if current.stdout.decode().strip() == pid:
+        adb("shell", "run-as", package, "kill", "-9", pid)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        active = subprocess.run(["adb", "shell", "pidof", "-s", package], capture_output=True)
+        if active.stdout.decode().strip() != pid:
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"Original player process {pid} is still running")
+
+
 def compare_reader_buttons():
-    component = reader_package + "/.ReaderReferenceActivity"
-    adb("shell", "am", "start", "-W", "-n", component)
-    try:
-        with playback_screen_reader(), (output / "reader-references.txt").open("w", encoding="utf-8") as record:
-            for name in ("Native button", "WebView button"):
-                result = check_controls(activate=True, reference=name)
-                print(f"{name}: {result}", file=record, flush=True)
-                print(f"Screen reader reference {name}: {result}", flush=True)
-    finally:
-        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    player = package + "/.MainActivity"
+    adb("shell", "am", "start", "-W", "--activity-reorder-to-front", "-n", player)
+    with (output / "reader-references.txt").open("w", encoding="utf-8") as record:
+        def check_button(name, case):
+            result = check_controls(activate=True, reference=name)
+            print(f"{case}: {result}", file=record, flush=True)
+            print(f"Screen reader reference {case}: {result}", flush=True)
+            return result
+
+        def check_picker(case):
+            if check_button("Open file", case) == "OK":
+                adb("shell", "input", "keyevent", "KEYCODE_BACK")
+
+        with playback_screen_reader():
+            check_picker("Running player Open file")
+            adb("shell", "am", "start", "-W", "-n", reader_package + "/.ReaderReferenceActivity")
+            try:
+                for name in ("Native button", "WebView button"):
+                    check_button(name, name)
+            finally:
+                adb("shell", "input", "keyevent", "KEYCODE_BACK")
 
 
-def activate_reader_stop(stage, player):
-    # Observe the real system action. The debugger only records DOM events.
+def trace_failed_stop(stage, player):
+    # Attach the debugger only after a real reader action has failed.
     port = adb("forward", "tcp:0", "localabstract:webview_devtools_remote_" + player).decode().strip()
 
     def trace(mode):
@@ -172,53 +220,75 @@ def activate_reader_stop(stage, player):
 
     try:
         trace("arm")
-        result = check_controls(activate=True)
+        check_controls(activate=True)
         trace("read")
     finally:
         adb("forward", "--remove", "tcp:" + port)
-    print(f"{stage} screen reader Stop: {result}", flush=True)
-    if result != "OK":
-        (output / f"{stage}-accessibility.txt").write_text(result, encoding="utf-8")
-        (output / f"{stage}-services.txt").write_bytes(adb("shell", "dumpsys", "accessibility"))
-        (output / f"{stage}-before-touch.png").write_bytes(adb("exec-out", "screencap", "-p"))
-    return result
 
 
-def verify_stopped(stage, result):
-    if result != "OK":
-        point = re.search(r"\bstopPoint=(\d+),(\d+)\b", result)
-        assert point, f"{stage} did not expose a Stop button for the touch comparison: {result}"
-        print(f"Comparing {stage} Stop through touchscreen input at {point.groups()}", flush=True)
-        adb("shell", "input", "tap", *point.groups())
+def stop_by_touch(stage):
+    tap(find("Stop playback", reveal_controls=True))
     color((0, 0, 0))
     find("Open file")
     assert not any(label(n) == filename for n in screen()), f"{stage} still shows the document"
 
 
-def verify_renderer_recovery():
+def replace_renderer(touch=False):
     original = current_renderer()
     player = adb("shell", "pidof", "-s", package).decode().strip()
     assert original and player, "The active player must own a live renderer"
-    previous_loss = b"Replacing the closed WebView renderer" in adb("logcat", "-d", "-s", "MMPlayback:W", "-v", "raw")
-    with playback_screen_reader():
-        before = check_controls(activate=False, may_reopen=previous_loss)
-        assert before == "OK", f"The screen reader could not focus Stop before renderer loss: {before}"
-        print("The screen reader focused Stop on the original paused document", flush=True)
-        adb("shell", "su", "0", "kill", "-TERM", original)
-        deadline = time.monotonic() + 40
-        while time.monotonic() < deadline:
-            replacement = current_renderer()
-            if replacement and replacement != original:
-                break
-            time.sleep(0.25)
-        else:
-            raise AssertionError("The player did not acquire a new WebView renderer")
-        color((255, 0, 255))
-        color((0, 0, 255), point=(240, 32))
-        result = activate_reader_stop("restored", player)
+    previous_loss = b"Replacing the closed WebView renderer" in adb("logcat", "-d", "--pid=" + player, "-s", "MMPlayback:W", "-v", "raw")
+    adb("shell", "su", "0", "kill", "-TERM", original)
+    deadline = time.monotonic() + 40
+    while time.monotonic() < deadline:
+        replacement = current_renderer()
+        if replacement and replacement != original:
+            break
+        if touch and previous_loss:
+            reopen = next((node for node in screen() if label(node) == "Reopen player" and node.get("clickable") == "true"), None)
+            if reopen is not None:
+                tap(reopen)
+                previous_loss = False
+        time.sleep(0.25)
+    else:
+        raise AssertionError("The player did not acquire a new WebView renderer")
     assert adb("shell", "pidof", "-s", package).decode().strip() == player, "The native player process restarted"
-    print("A replacement WebView retained the paused document and the native process", flush=True)
-    return result
+    print(f"Replaced WebView renderer {original} with {replacement} inside player {player}", flush=True)
+
+
+def verify_reader_playback(stage, record):
+    # UIAutomator suppresses other accessibility services when it inspects a window. Start a
+    # separate player for each reader scenario and leave its virtual node tree to that service.
+    adb("shell", "am", "force-stop", package)
+    if stage == "restored":
+        wait_for_touch_exploration(False)
+        player = start_running_player()
+    with playback_screen_reader():
+        if stage == "fresh":
+            player = start_running_player()
+        for action in ("Open file", filename, "Pause"):
+            result = check_controls(activate=True, reference=action)
+            print(f"{stage} {action}: {result}", file=record, flush=True)
+            assert result == "OK", f"{stage} screen reader {action}: {result}"
+            if stage == "fresh" and action == "Open file":
+                reclaim_background_player(player)
+            if stage == "fresh" and action == filename:
+                replacement = adb("shell", "pidof", "-s", package).decode().strip()
+                assert replacement.isdecimal() and replacement != player, "The document did not reopen in a new player process"
+                player = replacement
+        color((0, 255, 0))
+        if stage == "restored":
+            result = check_controls(activate=False, may_reopen=True)
+            assert result == "OK", f"Could not focus Stop before renderer replacement: {result}"
+            replace_renderer()
+            color((0, 255, 0))
+        result = check_controls(activate=True)
+        print(f"{stage} Stop playback: {result}", file=record, flush=True)
+        if result != "OK":
+            (output / f"{stage}-before-stop.png").write_bytes(adb("exec-out", "screencap", "-p"))
+            trace_failed_stop(stage, player)
+            raise AssertionError(f"{stage} screen reader Stop: {result}")
+        color((0, 0, 0))
 
 
 def choose(reclaim_process=False):
@@ -253,18 +323,7 @@ def choose(reclaim_process=False):
             tap(button)
             next_tap = time.monotonic() + 4
     if reclaim_process:
-        # Terminate only our background debug process. The real system picker and its grant stay alive.
-        current = subprocess.run(["adb", "shell", "pidof", "-s", package], capture_output=True, check=False)
-        if current.stdout.decode().strip() == original_pid:
-            adb("shell", "run-as", package, "kill", "-9", original_pid)
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            active = subprocess.run(["adb", "shell", "pidof", "-s", package], capture_output=True, check=False)
-            if active.stdout.decode().strip() != original_pid:
-                break
-            time.sleep(0.1)
-        else:
-            raise AssertionError(f"Original player process {original_pid} is still running")
+        reclaim_background_player(original_pid)
         nodes = screen()
         assert any(n.get("package", "").endswith("documentsui") for n in nodes)
     item = document(nodes)
@@ -333,8 +392,10 @@ logger = subprocess.Popen(["adb", "logcat", "-T", "1", "-b", "all", "-s", "Activ
                            "ActivityTaskManager:I", "AndroidRuntime:E", "lowmemorykiller:I", "am_kill:I",
                            "am_proc_died:I", "libc:F", "DEBUG:F", "chromium:W", "cr_AccessibilityState:I", "Tauri:V", "Tauri/Plugin:V",
                            "MMPlayback:I", "MMControls:I"], stdout=log)
+checking_reader = False
 try:
     install_apk(apk, package)
+    (output / "webview-provider.txt").write_bytes(adb("shell", "dumpsys", "webviewupdate"))
     (output / "memory-before-launch.txt").write_bytes(adb("shell", "cat", "/proc/meminfo"))
     adb("push", fixture, "/sdcard/Download/" + filename)
     adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
@@ -361,11 +422,9 @@ try:
     find("Play")
     find(filename)
     color((0, 255, 0))
-    with playback_screen_reader():
-        fresh = activate_reader_stop("fresh", player_pid)
-    verify_stopped("fresh", fresh)
+    stop_by_touch("fresh")
 
-    assert choose() == player_pid, "The player process changed between screen reader checks"
+    assert choose() == player_pid, "The player process changed between documents"
     tap(find("Pause", reveal_controls=True))
     find("Play")
     find(filename)
@@ -383,15 +442,15 @@ try:
     color((0, 0, 255), point=(240, 32))
     tap(find("Seek"), 0.72)
     color((255, 0, 255))
-    restored = verify_renderer_recovery()
-    verify_stopped("restored", restored)
-    if fresh != "OK" or restored != "OK":
-        try:
-            compare_reader_buttons()
-        except (AssertionError, OSError, subprocess.SubprocessError) as error:
-            print(f"Could not complete the screen reader comparison: {error}", flush=True)
-    assert fresh == restored == "OK", (f"Screen reader Stop failed (fresh: {fresh}, restored: {restored}). "
-                                       "Touch cleared the video in each failed case.")
+    replace_renderer(touch=True)
+    color((255, 0, 255))
+    color((0, 0, 255), point=(240, 32))
+    stop_by_touch("restored")
+
+    checking_reader = True
+    with (output / "reader-playback.txt").open("w", encoding="utf-8") as record:
+        for stage in ("fresh", "restored"):
+            verify_reader_playback(stage, record)
     print("The system screen reader stopped playback on both fresh and restored WebViews", flush=True)
 except Exception:
     (output / "memory-after-failure.txt").write_bytes(adb("shell", "cat", "/proc/meminfo"))
@@ -414,6 +473,11 @@ except Exception:
                 main = re.search(r'(?ms)^"main"[^\n]*\n.*?(?=\n\s*\n)', entry)
                 if main:
                     print(main[0][:6000], flush=True)
+    if checking_reader:
+        try:
+            compare_reader_buttons()
+        except (AssertionError, OSError, subprocess.SubprocessError) as error:
+            print(f"Could not complete the screen reader comparison: {error}", flush=True)
     raise
 finally:
     logger.terminate()

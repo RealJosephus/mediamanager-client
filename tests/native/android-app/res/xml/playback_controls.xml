@@ -1,8 +1,8 @@
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:packageNames="dev.mediamanager.client,dev.mediamanager.surfacetest"
+    android:packageNames="dev.mediamanager.client,dev.mediamanager.surfacetest,com.android.documentsui,com.google.android.documentsui"
     android:accessibilityEventTypes="typeAllMask"
     android:accessibilityFeedbackType="feedbackSpoken"
-    android:accessibilityFlags="flagRequestTouchExplorationMode|flagRetrieveInteractiveWindows"
+    android:accessibilityFlags="flagRequestTouchExplorationMode|flagRetrieveInteractiveWindows|flagReportViewIds"
     android:canRequestTouchExplorationMode="true"
     android:canRetrieveWindowContent="true"
     android:isAccessibilityTool="true" />

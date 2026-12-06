@@ -86,6 +86,17 @@ public final class RestoredControls extends AccessibilityService {
         }
     }
 
+    private static AccessibilityNodeInfo pickerItem(Map<String, AccessibilityNodeInfo> labels, String document) {
+        AccessibilityNodeInfo item = labels.get(document);
+        if (item == null) item = labels.get("Preview the file " + document);
+        while (item != null) {
+            String id = item.getViewIdResourceName();
+            if (id != null && id.endsWith(":id/item_root") && item.isClickable()) return item;
+            item = item.getParent();
+        }
+        return null;
+    }
+
     private static void describe(AccessibilityNodeInfo node, StringBuilder tree, int depth) {
         Rect bounds = new Rect();
         node.getBoundsInScreen(bounds);
@@ -117,10 +128,26 @@ public final class RestoredControls extends AccessibilityService {
             Map<String, AccessibilityNodeInfo> labels = new LinkedHashMap<>();
             AccessibilityNodeInfo window = getRootInActiveWindow();
             AccessibilityNodeInfo focused = findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY);
-            String targetPackage = reference == null ? "dev.mediamanager.client" : getPackageName();
-            if (window != null && targetPackage.equals(String.valueOf(window.getPackageName()))) {
+            boolean opensPicker = "Open file".equals(reference);
+            boolean selectsDocument = document.equals(reference), pauses = "Pause".equals(reference);
+            String windowPackage = window == null ? "" : String.valueOf(window.getPackageName());
+            if (opensPicker && clicked && windowPackage.endsWith(".documentsui")) {
+                Log.i("MMControls", request + " OK");
+                return;
+            }
+            if (selectsDocument && clicked && "dev.mediamanager.client".equals(windowPackage)) {
                 collectLabels(window, labels);
-                AccessibilityNodeInfo target = labels.get(reference == null ? "Stop playback" : reference), play = labels.get("Play");
+                if (labels.containsKey(document) && (labels.containsKey("Pause") || labels.containsKey("Play"))) {
+                    Log.i("MMControls", request + " OK");
+                    return;
+                }
+            }
+            String targetPackage = reference == null || opensPicker || pauses ? "dev.mediamanager.client" : getPackageName();
+            if (window != null && (selectsDocument ? windowPackage.endsWith(".documentsui") : targetPackage.equals(windowPackage))) {
+                collectLabels(window, labels);
+                AccessibilityNodeInfo target = selectsDocument ? pickerItem(labels, document)
+                    : labels.get(reference == null ? "Stop playback" : reference);
+                AccessibilityNodeInfo play = labels.get("Play");
                 boolean ready = reference != null || (play != null && play.isEnabled() && labels.containsKey(document));
                 if (!clicked && ready && target != null && target.refresh() && target.isEnabled() && target.isClickable()) {
                     boolean hasFocus = target.equals(focused) && focused.getWindowId() == window.getWindowId();
@@ -142,8 +169,8 @@ public final class RestoredControls extends AccessibilityService {
                         focusRequested |= target.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS);
                         nextFocusRequest = SystemClock.uptimeMillis() + 1000;
                     }
-                } else if (clicked && target == null && (reference == null
-                        ? !labels.containsKey(document) && labels.containsKey("Open file") : labels.containsKey(reference + " activated"))) {
+                } else if (clicked && target == null && (reference == null ? !labels.containsKey(document) && labels.containsKey("Open file")
+                        : pauses ? play != null && labels.containsKey(document) : labels.containsKey(reference + " activated"))) {
                     Log.i("MMControls", request + " OK");
                     return;
                 }
