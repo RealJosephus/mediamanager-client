@@ -15,6 +15,78 @@ async function chooseTrack(group, name) {
   await group.getByRole('option', { name, exact: true }).click();
 }
 
+test('previews played video frames without seeking or opening another media source', async t => {
+  const work = await mkdtemp(join(tmpdir(), 'mediamanager-preview-'));
+  t.after(() => rm(work, { recursive: true, force: true }));
+  const movie = join(work, 'Colors.webm');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i',
+    "color=lime:s=192x108:r=4:d=16,drawbox=w=iw:h=ih:color=blue:t=fill:enable='gte(t,10)'",
+    '-an', '-c:v', 'libvpx', '-threads', '1', '-g', '4', movie]);
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const requests = [];
+  page.on('request', r => {
+    if (r.resourceType() === 'media' || new URL(r.url()).pathname.startsWith('/engine/')) requests.push(r.url());
+  });
+  await page.addInitScript(() => {
+    window.previewUrls = new Set();
+    const create = URL.createObjectURL.bind(URL), revoke = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = blob => {
+      const url = create(blob);
+      if (blob.type === 'image/jpeg') window.previewUrls.add(url);
+      return url;
+    };
+    URL.revokeObjectURL = url => { window.previewUrls.delete(url); revoke(url); };
+  });
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  await page.getByLabel('Media files').setInputFiles(movie);
+  await page.getByRole('button', { name: 'Start playback' }).click();
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  const video = page.locator('.surface > video');
+  const pausedAt = await video.evaluate(v => {
+    window.previewSeeks = 0;
+    v.addEventListener('seeking', () => window.previewSeeks++);
+    return v.currentTime;
+  });
+  const originalRequests = [...requests];
+  const slider = page.getByRole('slider', { name: 'Seek' });
+  const box = await slider.boundingBox();
+  const x = fraction => box.x + box.width * fraction, y = box.y + box.height / 2;
+  const image = page.locator('.seek-preview img');
+  async function checkFrame(channel) {
+    await page.waitForFunction(channel => {
+      const img = document.querySelector('.seek-preview img');
+      if (!img?.complete || !img.naturalWidth) return false;
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, 1, 1);
+      const rgb = [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
+      return rgb[channel] > 220 && rgb.every((value, i) => i === channel || value < 30);
+    }, channel);
+  }
+  await page.mouse.move(x(0.1), y);
+  await checkFrame(1);
+  await page.mouse.move(x(0.8), y);
+  await image.waitFor({ state: 'detached' });
+  assert.equal(await page.locator('.seek-preview .time').innerText(), '0:12');
+  assert.equal(await video.evaluate(v => v.currentTime), pausedAt);
+  assert.equal(await page.evaluate(() => window.previewSeeks), 0);
+  assert.deepEqual(requests, originalRequests);
+  assert.equal(await page.locator('video').count(), 1);
+
+  await page.mouse.click(x(0.8), y);
+  await checkFrame(2);
+  await page.mouse.move(x(0.1), y);
+  await checkFrame(1);
+  await page.getByRole('button', { name: 'Stop playback' }).click();
+  await page.waitForFunction(() => window.previewUrls.size === 0);
+  assert.equal(await image.count(), 0);
+});
+
 test('touching hidden web and native controls reveals them before a second tap pauses the movie', async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

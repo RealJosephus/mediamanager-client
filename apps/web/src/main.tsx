@@ -205,7 +205,7 @@ function PlayerApp() {
           <div className="surface" ref={surface} />
           {phase !== 'playing' && <button className="start" disabled={phase === 'opening' || prepared?.file !== file}
             aria-label={phase === 'opening' ? t('player:opening') : t('player:start')} onClick={() => void toggle()}><Icon name="play" /></button>}
-          {phase === 'playing' && <Transport state={state} immersive={immersive} onToggle={() => void toggle()} onFull={full} onStop={stop}
+          {phase === 'playing' && <Transport state={state} video={session.current?.video} immersive={immersive} onToggle={() => void toggle()} onFull={full} onStop={stop}
             onSeek={time => {
               setState(previous => ({ ...previous, time }));
               void session.current?.seek(time).catch(reason => setError(String(reason)));

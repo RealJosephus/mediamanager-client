@@ -59,6 +59,7 @@ export function audioTrackLabel(track: AudioTrack) {
 }
 
 export interface FilePlayback {
+  video?: HTMLVideoElement;
   statistics(): PlaybackStatistics;
   hasUnlistedAudioTracks?(): boolean;
   loadSubtitleFonts?(signal: AbortSignal): Promise<Uint8Array[]>;
@@ -242,7 +243,7 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
       if (!choices) releaseText = attachVideoTextTracks(video, textTracks);
       const audioTracks = { tracks: hybrid.tracks, selected: () => selected,
         async select(id: number) { await hybrid.selectAudio(id); selected = id; }, delay: hybrid.setAudioDelay };
-      return { destroy, loadSubtitleFonts: signal => readSubtitleFonts(file, hybrid.getVideoStreams(), signal), statistics() {
+      return { video, destroy, loadSubtitleFonts: signal => readSubtitleFonts(file, hybrid.getVideoStreams(), signal), statistics() {
         return { ...surfaceStatistics(video, t('player:companionAudio')), syncErrorMs: hybrid.getSyncErrorMs(),
           audioTrack: selectedAudioLabel(audioTracks) };
       }, captions: choices ?? videoCaptions(video, signal), audio: audioTracks,
@@ -303,7 +304,8 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
           signal.throwIfAborted();
           const audio = playerAudioTracks(player);
           destroyPlayer = audio.destroy;
-          return { destroy, loadSubtitleFonts: signal => readSubtitleFonts(file, player.getStreams(), signal), statistics() {
+          return { video: player.isMSE() ? host.querySelector('video') ?? undefined : undefined,
+            destroy, loadSubtitleFonts: signal => readSubtitleFonts(file, player.getStreams(), signal), statistics() {
             const audioTrack = selectedAudioLabel(audio);
             const video = host.querySelector('video');
             if (player.isMSE() && video) return { ...surfaceStatistics(video, t('player:mediaSource')), audioTrack };
@@ -318,6 +320,7 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
         } catch (error) { await destroy(); throw error; }
       } });
     const session: FilePlayback = selected.route === 'engine' ? selected.session : {
+      video: probe?.contentType.startsWith('video/') ? selected.video : undefined,
       statistics: () => ({ ...surfaceStatistics(selected.video, t('player:browserElement')), mediaType: probe?.contentType,
         audioTrack: selectedAudioLabel(selected.audio) }),
       hasUnlistedAudioTracks: () => (probe?.audioTrackCount ?? 0) > Math.max(1, selected.audio?.tracks.length ?? 0),

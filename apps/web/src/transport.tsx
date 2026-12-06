@@ -1,5 +1,6 @@
 import { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useRef, useState } from 'react';
+import { watchPlayedFrames } from './played-frames';
 
 export function useIdleControls(playingTitle: string | null | undefined) {
   const stage = useRef<HTMLElement>(null);
@@ -52,6 +53,7 @@ export interface TransportState {
 
 interface Props {
   state: TransportState;
+  video?: HTMLVideoElement;
   immersive: boolean;
   onToggle(): void;
   onSeek(seconds: number): void;
@@ -59,14 +61,54 @@ interface Props {
   onStop(): void;
 }
 
-export function Transport({ state, immersive, onToggle, onSeek, onFull, onStop }: Props) {
+function SeekBar({ state, video, onSeek }: Pick<Props, 'state' | 'video' | 'onSeek'>) {
+  const t = useMessages();
+  const frames = useRef<ReturnType<typeof watchPlayedFrames> | null>(null);
+  const [preview, setPreview] = useState<{ video: HTMLVideoElement; seconds: number; x: number; url?: string }>();
+  const duration = Number.isFinite(state.duration) ? state.duration : 0;
+  useEffect(() => {
+    setPreview(undefined);
+    if (!video) return;
+    const cache = watchPlayedFrames(video, (start, end, url) => {
+      setPreview(p => p?.video === video && p.seconds >= start && p.seconds < end ? { ...p, url } : p);
+    });
+    frames.current = cache;
+    return () => { frames.current = null; cache.close(); };
+  }, [video]);
+  function show(input: HTMLInputElement, clientX?: number) {
+    if (!video?.videoWidth || duration <= 0) return;
+    const bounds = input.getBoundingClientRect();
+    if (!bounds.width) return;
+    const rtl = getComputedStyle(input).direction === 'rtl';
+    const progress = input.valueAsNumber / duration;
+    const position = clientX === undefined ? (rtl ? 1 - progress : progress)
+      : Math.max(0, Math.min(1, (clientX - bounds.left) / bounds.width));
+    const seconds = clientX === undefined ? input.valueAsNumber : (rtl ? 1 - position : position) * duration;
+    setPreview({ video, seconds, x: input.offsetLeft + position * input.offsetWidth, url: frames.current?.at(seconds) });
+  }
+  const hide = () => setPreview(undefined);
+  return <><input aria-label={t('player:seek')} type="range" min="0" max={duration} step="0.05" value={state.time}
+    onPointerMove={e => { if (e.pointerType !== 'touch' || e.buttons) show(e.currentTarget, e.clientX); }}
+    onPointerDown={e => show(e.currentTarget, e.clientX)} onPointerLeave={hide} onPointerCancel={hide}
+    onPointerUp={e => { if (e.pointerType === 'touch') hide(); }}
+    onBlur={hide} onFocus={e => { if (e.currentTarget.matches(':focus-visible')) show(e.currentTarget); }}
+    onChange={e => {
+      if (e.currentTarget.matches(':focus-visible')) show(e.currentTarget);
+      onSeek(e.currentTarget.valueAsNumber);
+    }} />
+    {preview && preview.video === video && <div className="seek-preview" aria-hidden="true" style={{ left: preview.x }}>
+      {preview.url && <img src={preview.url} alt="" />}
+      <span className="time">{clock(preview.seconds)}</span>
+    </div>}</>;
+}
+
+export function Transport({ state, video, immersive, onToggle, onSeek, onFull, onStop }: Props) {
   const t = useMessages();
   const playLabel = state.ended ? t('common:replay') : state.paused ? t('common:play') : t('common:pause');
   return <div className="controls">
     <button aria-label={playLabel} onClick={onToggle}><Icon name={state.paused || state.ended ? 'play' : 'pause'} /></button>
     <span className="time">{clock(state.time)}</span>
-    <input aria-label={t('player:seek')} type="range" min="0" max={Number.isFinite(state.duration) ? state.duration : 0} step="0.05"
-      value={state.time} onChange={e => onSeek(e.currentTarget.valueAsNumber)} />
+    <SeekBar state={state} video={video} onSeek={onSeek} />
     <span className="time">{clock(state.duration)}</span>
     <button aria-label={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} onClick={onFull}><Icon name="expand" /></button>
     <button aria-label={t('player:stop')} onClick={onStop}><Icon name="close" /></button>
