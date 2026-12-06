@@ -21,6 +21,7 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
   seek(time: bigint): Promise<void>;
   destroy(): Promise<void>;
   getDuration(): bigint;
+  getSelectedVideoStreamId(): number;
   getStats(): { width: number; height: number; videocodec: string; videoFrameRenderCount: bigint; videoFrameDropCount: number };
   getHybridAudioStreamId(): number;
   readonly currentTime: bigint;
@@ -61,6 +62,7 @@ export function audioTrackLabel(track: AudioTrack) {
 
 export interface FilePlayback {
   video?: HTMLVideoElement;
+  subtitleFrame?(): { time: number; width: number; height: number };
   chapters?: readonly PlaybackChapter[];
   statistics(): PlaybackStatistics;
   hasUnlistedAudioTracks?(): boolean;
@@ -86,6 +88,21 @@ export interface FilePlayback {
   setImmersive(value: boolean): void;
   state(): { time: number; duration: number; paused: boolean; ended: boolean };
   destroy(): Promise<void>;
+}
+
+function softwareSubtitleFrame(player: EnginePlayer) {
+  const id = player.getSelectedVideoStreamId();
+  const params = player.getStreams().find(stream => stream.id === id)?.codecparProxy;
+  const sar = params?.sampleAspectRatio;
+  const pixelAspect = sar && sar.num > 0 && sar.den > 0 ? sar.num / sar.den : 1;
+  const displayAspect = params?.width && params.height ? params.width * pixelAspect / params.height : 0;
+  return () => {
+    const { width, height } = player.getStats();
+    // WebCodecs may already report display dimensions. WASM reports decoded pixels.
+    const presented = Math.abs(width - height * displayAspect) <= 1;
+    return { time: Number(player.currentTime) / 1000, height,
+      width: presented ? width : Math.floor(width * pixelAspect) };
+  };
 }
 
 function surfaceStatistics(video: HTMLVideoElement, pipeline: string): PlaybackStatistics {
@@ -306,7 +323,8 @@ async function openFile(surface: HTMLDivElement, stage: HTMLElement, file: File,
           signal.throwIfAborted();
           const audio = playerAudioTracks(player);
           destroyPlayer = audio.destroy;
-          return { video: player.isMSE() ? host.querySelector('video') ?? undefined : undefined, chapters: engineChapters(player.getChapters?.()),
+          return { video: player.isMSE() ? host.querySelector('video') ?? undefined : undefined,
+            subtitleFrame: player.isMSE() ? undefined : softwareSubtitleFrame(player), chapters: engineChapters(player.getChapters?.()),
             destroy, loadSubtitleFonts: signal => readSubtitleFonts(file, player.getStreams(), signal), statistics() {
             const audioTrack = selectedAudioLabel(audio);
             const video = host.querySelector('video');

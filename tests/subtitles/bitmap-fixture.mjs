@@ -1,5 +1,5 @@
 // A Blu-ray presentation graphics stream with two white rectangles separated by a clear display.
-export function presentationGraphics() {
+export function presentationGraphics({ x = 300, y = 216 } = {}) {
   const u16 = value => [value >> 8, value & 255];
   const segments = [];
   function segment(time, type, body = []) {
@@ -11,7 +11,7 @@ export function presentationGraphics() {
     header.writeUInt16BE(body.length, 11);
     segments.push(header, Buffer.from(body));
   }
-  const width = 120, height = 48, x = 300, y = 216;
+  const width = 120, height = 48;
   const rle = Array.from({ length: height }, () => [...Array(width).fill(1), 0, 0]).flat();
   for (const [number, time] of [0, 6000, 9000, 15000].entries()) {
     const visible = number % 2 === 0;

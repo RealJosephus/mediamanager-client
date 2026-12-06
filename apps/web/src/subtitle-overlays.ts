@@ -48,11 +48,8 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
         const feed = embedded.some(track => track.id === id) ? original?.ass : undefined;
         if (!file && !feed) { await original?.select(id); return; }
         await original?.select(feed ? id : -1);
-        const video = container.querySelector('video');
-        const surface = { container, frame() {
-          const stats = session.statistics();
-          return { time: session.state().time, width: stats.width ?? 0, height: stats.height ?? 0 };
-        } };
+        const video = session.video;
+        const surface = { container, frame: session.subtitleFrame ?? (() => ({ time: session.state().time, width: 0, height: 0 })) };
         try {
           if (file && /\.(?:sup|mks)$/i.test(file.input.name)) {
             const { createBitmapOverlay } = await import('@mediamanager/libmedia-custom/bitmap-overlay');

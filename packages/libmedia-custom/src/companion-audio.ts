@@ -28,7 +28,10 @@ interface EngineStream {
   mediaType: string;
   styledSubtitle?: boolean;
   metadata: Record<string, unknown>;
-  codecparProxy: { codecId: number; sampleRate: number; chLayout: { nbChannels: number } };
+  codecparProxy: {
+    codecId: number; sampleRate: number; chLayout: { nbChannels: number };
+    width?: number; height?: number; sampleAspectRatio?: { num: number; den: number };
+  };
 }
 
 export interface CompanionPlayer<T> {

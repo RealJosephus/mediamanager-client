@@ -566,6 +566,59 @@ test('probes real Main 10, VP9 and AV1 files and plays 10-bit HDR MP4 through th
   assert.deepEqual(errors, []);
 });
 
+test('positions bitmap and styled subtitles inside an anamorphic software picture after resize', { timeout: 60000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'mediamanager-anamorphic-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=160x120:r=8:d=18,setsar=2/1',
+    '-an', '-c:v', 'mpeg4', '-threads', '1', '-movflags', '+faststart', join(directory, 'Film.mp4')]);
+  await writeFile(join(directory, 'Film.en.sup'), presentationGraphics({ y: 96 }));
+  await writeFile(join(directory, 'Film.en.ass'), [
+    '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 720', 'PlayResY: 480', '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    'Style: Box,Liberation Sans,20,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,8,0,0,0,1',
+    '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    String.raw`Dialogue: 0,0:00:00.00,0:00:18.00,Box,,0,0,0,,{\an8\pos(360,96)\p1}m 0 0 l 120 0 120 48 0 48`, '',
+  ].join('\n'));
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  await page.getByLabel('Media folder').setInputFiles(directory);
+  await page.getByRole('button', { name: 'Start playback' }).click();
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  assert.equal(await page.evaluate(() => AVPlayer.Instances[0].isMSE()), false);
+  const group = page.getByRole('group', { name: 'Subtitles' });
+  for (const track of ['Film.en.sup', 'Film.en.ass']) {
+    await chooseTrack(group, track);
+    for (const viewport of [1120, 800]) {
+      await page.setViewportSize({ width: viewport, height: 800 });
+      const deadline = Date.now() + 7000;
+      let geometry;
+      do {
+        const { data, width, height } = PNG.sync.read(await page.locator('.surface').screenshot());
+        const blue = [], white = [];
+        for (let y = 0; y < height; y++) {
+          const edge = (y * width + 2) * 4;
+          if (data[edge + 2] > 170 && data[edge] < 70 && data[edge + 1] < 70) blue.push(y);
+          const center = (y * width + Math.floor(width / 2)) * 4;
+          if (y < height * 0.45 && Math.min(data[center], data[center + 1], data[center + 2]) > 220) white.push(y);
+        }
+        const top = blue[0], pictureHeight = blue.at(-1) - top + 1;
+        geometry = { track, width, height, top, pictureHeight, firstWhite: white[0], lastWhite: white.at(-1) };
+        if (Math.abs(pictureHeight - width * 3 / 8) <= 3 && Math.abs(white[0] - (top + pictureHeight * 0.2)) <= 3
+          && Math.abs(white.at(-1) + 1 - (top + pictureHeight * 0.3)) <= 3) break;
+        assert.ok(Date.now() < deadline, JSON.stringify(geometry));
+        await new Promise(resolve => setTimeout(resolve, 75));
+      } while (true);
+      t.diagnostic(JSON.stringify(geometry));
+    }
+  }
+  await page.getByRole('button', { name: 'Stop playback' }).click();
+});
+
 test('renders text, styled and bitmap captions on native, hybrid and software video', { timeout: 180000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'mediamanager-ass-'));
   t.after(() => rm(root, { recursive: true, force: true }));
