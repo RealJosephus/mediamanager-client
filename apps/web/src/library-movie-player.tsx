@@ -25,12 +25,12 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
   const [error, setError] = useState<PlayerError>();
   const { stage, inactive } = useIdleControls(phase === 'playing' && !state.paused ? movie.title : null);
 
-  function stop() {
+  function stop(completedAt?: number) {
     const active = attempt.current;
     attempt.current = null;
     const video = active?.direct?.video;
     // Aborting releases the media element and resets its clock. Take the final sample first.
-    const position = video?.currentTime ?? movie.position, paused = video?.paused ?? true;
+    const position = completedAt ?? video?.currentTime ?? movie.position, paused = video?.paused ?? true;
     active?.controller.abort();
     return active?.stream ? source.call('update', active.stream.id, 'stop', position, paused) : Promise.resolve();
   }
@@ -53,9 +53,9 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     };
   }, [movie.id, source, release]);
 
-  async function finish() {
+  async function finish(completedAt?: number) {
     setPhase('stopping'); setImmersive(false);
-    try { await stop(); if (mounted.current) onStopped(); }
+    try { await stop(completedAt); if (mounted.current) onStopped(); }
     catch { if (mounted.current) setError('library:reportError'); }
     finally { if (mounted.current) setPhase('idle'); }
   }
@@ -96,7 +96,11 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       for (const event of ['timeupdate', 'durationchange', 'play', 'pause', 'seeked']) {
         video.addEventListener(event, () => { update(); progress(event === 'pause' || event === 'play' || event === 'seeked'); }, options);
       }
-      video.addEventListener('ended', () => void finish(), options);
+      video.addEventListener('ended', () => {
+        // A completed stream can already have rewound its clock when WebKit dispatches ended.
+        const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : movie.duration;
+        void finish(duration > 0 ? duration : undefined);
+      }, options);
       video.addEventListener('error', () => { setError('library:playError'); void finish(); }, options);
       await started;
       if (!signal.aborted) { update(); setPhase('playing'); }

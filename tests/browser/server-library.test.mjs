@@ -155,6 +155,7 @@ async function playFromLibrary(t, engine, format) {
   await resumeMovie();
   await slider.press('End');
   await page.getByRole('button', { name: 'Start playback', exact: true }).waitFor();
+  assert.deepEqual(await page.getByRole('alert').allTextContents(), []);
   await page.getByRole('button', { name: 'Back to movies' }).click();
   await page.getByText('No movies to resume.').waitFor();
   assert.equal(await page.getByRole('heading', { name: 'Continue watching' }).evaluate(node => node === document.activeElement), true);
@@ -173,7 +174,7 @@ async function playFromLibrary(t, engine, format) {
   assert.ok(stops[0].body.PositionTicks > 180000000 && stops[0].body.IsPaused);
   assert.equal(info[1].body.StartTimeTicks, stops[0].body.PositionTicks);
   assert.equal(info[2].body.StartTimeTicks, stops[1].body.PositionTicks);
-  assert.ok(stops[2].body.PositionTicks >= 290000000);
+  assert.ok(stops[2].body.PositionTicks >= 290000000, 'Reported completion at ' + stops[2].body.PositionTicks + ' ticks');
   for (const [i, start] of starts.entries()) {
     const sessionId = (i + 1).toString().padStart(32, 'f');
     assert.equal(start.body.PlaySessionId, sessionId);
