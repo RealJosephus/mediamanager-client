@@ -89,6 +89,13 @@ try {
       console.error(JSON.stringify({ requests: fixture.requests(), receipts: Object.fromEntries(fixture.receipts) }));
       await mkdir('.test-output', { recursive: true });
       simctl('io', id, 'screenshot', '.test-output/safari-failure.png');
+      try {
+        const { stdout } = await promisify(execFile)('xcrun', ['simctl', 'spawn', id, 'log', 'show', '--style', 'compact',
+          '--last', '10m', '--info', '--predicate',
+          'subsystem BEGINSWITH[c] "com.apple.WebKit" AND (category CONTAINS[c] "ServiceWorker" OR eventMessage CONTAINS[c] "ServiceWorker")'],
+          { timeout: 30000, maxBuffer: 8 * 1024 * 1024 });
+        await writeFile('.test-output/safari-worker.log', stdout);
+      } catch (logError) { console.warn('Cannot collect the WebKit service worker log:', logError.message); }
       throw error;
     } finally { simctl('delete', id); }
   }

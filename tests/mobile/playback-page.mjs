@@ -8,14 +8,28 @@ const result = window.mobilePlayback = { device, userAgent: navigator.userAgent,
   completed: 0, errors: window.mobileErrors, done: false };
 
 async function waitForOfflineWorker() {
-  const states = result.workerStates = ['registering'];
+  const states = result.workerStates = ['registering (' + document.visibilityState + ')'];
+  const listeners = new AbortController();
   let timeout;
   try {
     return await Promise.race([(async () => {
       const expected = new URL('/sw.js', location.href).href;
       const workers = navigator.serviceWorker;
-      const registration = await Promise.race([workers.register(expected), workers.ready]);
-      const current = registration.active ?? registration.waiting ?? registration.installing;
+      const controlled = new Promise(resolve => {
+        function check() {
+          if (workers.controller?.scriptURL === expected) resolve(workers.controller);
+        }
+        workers.addEventListener('controllerchange', check, { signal: listeners.signal });
+        check();
+      });
+      function matching(registration) {
+        return registration.active ?? registration.waiting ?? registration.installing;
+      }
+      const current = await Promise.race([
+        workers.register(expected).then(registration => { states.push('registered'); return matching(registration); }),
+        workers.ready.then(registration => { states.push('ready'); return matching(registration); }),
+        controlled.then(worker => { states.push('controlled'); return worker; }),
+      ]);
       if (!current || current.scriptURL !== expected) throw Error('The player has no matching offline worker');
       states.push(current.state);
       if (current.state !== 'activated') await new Promise((resolve, reject) => {
@@ -26,7 +40,7 @@ async function waitForOfflineWorker() {
             if (current.state === 'activated') resolve(); else reject(Error('The offline worker installation was discarded'));
           }
         }
-        current.addEventListener('statechange', changed);
+        current.addEventListener('statechange', changed, { signal: listeners.signal });
         changed();
       });
       const icon = await caches.match(new URL('/app-icon-192.png', location.href));
@@ -39,7 +53,7 @@ async function waitForOfflineWorker() {
     })(), new Promise((_, reject) => {
       timeout = setTimeout(() => reject(Error('The offline worker did not activate: ' + states.join(', '))), 120000);
     })]);
-  } finally { clearTimeout(timeout); }
+  } finally { listeners.abort(); clearTimeout(timeout); }
 }
 
 async function immersiveFrame(session) {
