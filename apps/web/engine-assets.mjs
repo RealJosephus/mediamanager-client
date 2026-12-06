@@ -2,13 +2,13 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import pin from '../../packages/libmedia-custom/engine.json' with { type: 'json' };
+import { playerRevision } from '../../packages/libmedia-custom/player-build.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const build = resolve(root, '.test-input/web-engine', pin.revision);
+const build = resolve(root, '.test-input/web-engine', playerRevision);
 const dist = process.env.LIBMEDIA_DIST ? resolve(process.env.LIBMEDIA_DIST) : resolve(build, 'libmedia/dist');
 const codecs = process.env.WASM_DIST ? resolve(process.env.WASM_DIST) : resolve(build, 'wasm');
-export const enginePath = 'engine/' + pin.revision + '/';
+export const enginePath = 'engine/' + playerRevision + '/';
 
 export async function sendFile(file, type, request, response) {
   let info;

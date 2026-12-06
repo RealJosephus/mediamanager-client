@@ -41,7 +41,9 @@ jobs:
           persist-credentials: false
       - name: Run engine regressions
         working-directory: .test-input/libmedia
-        run: node --test test/*.test.mjs
+        run: |
+          git apply --index "$GITHUB_WORKSPACE/packages/libmedia-custom/fetch-abort.patch"
+          node --test test/*.test.mjs
       - name: Build AVPlayer from source
         working-directory: .test-input/libmedia
         run: |

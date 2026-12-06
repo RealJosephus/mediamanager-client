@@ -10,6 +10,7 @@ on:
       - 'apps/web/public/manifest.webmanifest'
       - 'apps/web/src/offline-worker.js'
       - 'packages/libmedia-custom/engine.json'
+      - 'packages/libmedia-custom/fetch-abort.patch'
       - 'packages/libmedia-custom/src/local-media.ts'
       - 'packages/libmedia-custom/src/native-playback.ts'
       - 'packages/libmedia-custom/src/playback-presentation.ts'
@@ -51,6 +52,7 @@ jobs:
       - name: Build AVPlayer
         working-directory: .test-input/libmedia
         run: |
+          git apply --index "$GITHUB_WORKSPACE/packages/libmedia-custom/fetch-abort.patch"
           npm ci --ignore-scripts --legacy-peer-deps
           pnpm --dir packages/cheap --ignore-workspace install --frozen-lockfile --ignore-scripts
           npm run build-avplayer
@@ -59,7 +61,8 @@ jobs:
           mkdir -p .test-input/simulator-player
           cp -R .test-input/libmedia/dist/avplayer .test-input/simulator-player/
           cp .test-input/libmedia/COPYING.LGPLv3 LICENSE .test-input/simulator-player/
-          git -C .test-input/libmedia archive --format=tar.gz -o "$PWD/.test-input/simulator-player/avplayer-source.tar.gz" HEAD -- \
+          tree=$(git -C .test-input/libmedia write-tree)
+          git -C .test-input/libmedia archive --format=tar.gz -o "$PWD/.test-input/simulator-player/avplayer-source.tar.gz" "$tree" -- \
             @types build packages scripts ':(top)*.json' ':(top)*.ts' pnpm-lock.yaml babel.config.json COPYING.LGPLv3
           echo "https://github.com/RealJosephus/libmedia/tree/${{ steps.engine.outputs.revision }}" > .test-input/simulator-player/SOURCE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

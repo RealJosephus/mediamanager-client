@@ -1,0 +1,60 @@
+--- a/packages/avnetwork/src/ioLoader/FetchIOLoader.ts
++++ b/packages/avnetwork/src/ioLoader/FetchIOLoader.ts
+@@ -160,10 +160,13 @@
+ 
+     if (!this.options.isLive && !this.options.disableSegment) {
+       let totalSize = await this.getTotalSize('HEAD')
+-      if (!totalSize) {
++      if (!totalSize && !this.aborted) {
+         totalSize = await this.getTotalSize('Get', {
+           range: 'bytes=0-1'
+         })
++      }
++      if (this.aborted) {
++        return IOError.ABORT
+       }
+       if (totalSize <= 2) {
+         totalSize = 0
+@@ -291,6 +294,9 @@
+       }
+     }
+     catch (error) {
++      if (this.aborted || params.signal?.aborted) {
++        return
++      }
+       if (this.retryCount < this.options.retryCount && (!this.options.isLive || !this.receivedLength)) {
+         this.retryCount++
+         this.status = IOLoaderStatus.CONNECTING
+@@ -311,6 +317,9 @@
+ 
+   private async readInterval(buffer: Uint8ArrayInterface, preLen: int32 = 0): Promise<number> {
+ 
++    if (this.aborted) {
++      return IOError.END
++    }
+     let pos = 0
+ 
+     while (this.buffers.length && pos < buffer.length) {
+@@ -437,15 +446,14 @@
+ 
+   public async abort() {
+     this.abortSleep()
+-    if (!this.reader) {
+-      return
+-    }
+-    await this.reader.cancel()
+-    if (this.abortController) {
+-      this.abortController.abort()
++    try {
++      await this.reader?.cancel()
++    }
++    finally {
++      this.abortController?.abort()
+       this.abortController = null
+-    }
+-    this.reader = null
++      this.reader = null
++    }
+   }
+ 
+   public async stop() {
