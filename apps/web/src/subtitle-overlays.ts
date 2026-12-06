@@ -27,6 +27,10 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
   let overlay: { destroy(): void | Promise<void>; delay(milliseconds: number): void | Promise<void> } | undefined;
   let selected = -1, milliseconds = 0, pending = Promise.resolve();
   function abort() { active?.abort(); }
+  function reportUnreadable(file: LocalCaption) {
+    selected = -1;
+    onError(t('player:subtitleReadFailed', { name: file.label }));
+  }
   signal.addEventListener('abort', abort, { once: true });
 
   const result: FilePlayback = { ...session, captions: {
@@ -53,7 +57,7 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
           if (file && /\.(?:sup|mks)$/i.test(file.input.name)) {
             const { createBitmapOverlay } = await import('@mediamanager/libmedia-custom/bitmap-overlay');
             overlay = await createBitmapOverlay({ ...surface, video: video ?? undefined, file: file.input, signal: request.signal,
-              onError: message => { if (!request.signal.aborted) { selected = -1; onError(message); } } });
+              onError: () => { if (!request.signal.aborted) reportUnreadable(file); } });
           } else {
             const [{ createAssOverlay }, subtitles] = await Promise.all([
               import('@mediamanager/libmedia-custom/ass-overlay'), file ? file.input.text() : feed?.read(-1, 0)?.header,
@@ -66,7 +70,11 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
           if (milliseconds) await overlay.delay(milliseconds);
           if (!request.signal.aborted) { selected = id; feed?.delegate(true); }
         } catch (error) {
-          if (!request.signal.aborted) throw error;
+          if (request.signal.aborted) return;
+          await overlay?.destroy();
+          overlay = undefined;
+          if (file) reportUnreadable(file);
+          else throw error;
         }
       });
       return pending;

@@ -78,7 +78,7 @@ export async function createBitmapOverlay({ file, container, video, frame, signa
   try {
     starts = await new Promise<Float64Array>((resolve, reject) => {
       cancelLoad = () => reject(signal.reason);
-      worker.onerror = event => reject(Error(event.message));
+      worker.onerror = event => { event.preventDefault(); reject(Error(event.message)); };
       worker.onmessage = ({ data }: MessageEvent<BitmapReply>) => {
         if (data.type === 'ready') resolve(data.starts);
         if (data.type === 'error') reject(Error(data.message));
@@ -92,7 +92,7 @@ export async function createBitmapOverlay({ file, container, video, frame, signa
       destroy();
       onError(message);
     };
-    worker.onerror = event => fail(event.message);
+    worker.onerror = event => { event.preventDefault(); fail(event.message); };
     worker.onmessage = ({ data }: MessageEvent<BitmapReply>) => {
       if (closed) return;
       if (data.type === 'error') { fail(data.message); return; }
@@ -103,8 +103,10 @@ export async function createBitmapOverlay({ file, container, video, frame, signa
       hasPixels = !!data.image;
       const image = data.image;
       if (image) {
-        canvas.width = image.width; canvas.height = image.height;
-        context.putImageData(new ImageData(image.pixels, image.width, image.height), 0, 0);
+        try {
+          canvas.width = image.width; canvas.height = image.height;
+          context.putImageData(new ImageData(image.pixels, image.width, image.height), 0, 0);
+        } catch (error) { fail(error instanceof Error ? error.message : String(error)); return; }
         canvas.style.left = 100 * image.x / image.screenWidth + '%';
         canvas.style.top = 100 * image.y / image.screenHeight + '%';
         canvas.style.width = 100 * image.width / image.screenWidth + '%';
