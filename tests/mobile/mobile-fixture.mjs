@@ -8,6 +8,9 @@ export async function serveMobileFixture(engine, port = 0, tls) {
   const media = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=12', '-t', '3', '-an',
     '-c:v', 'libx264', '-profile:v', 'baseline', '-threads', '1', '-pix_fmt', 'yuv420p',
     '-flags:v', '+bitexact', '-fflags', '+bitexact', '-movflags', '+empty_moov+default_base_moof+frag_keyframe', '-f', 'mp4', 'pipe:1']);
+  const receiver = execFileSync('ffmpeg', ['-loglevel', 'error', '-i', 'pipe:0', '-vf', 'scale=96:54', '-an',
+    '-c:v', 'libx264', '-profile:v', 'baseline', '-threads', '1', '-flags:v', '+bitexact', '-fflags', '+bitexact',
+    '-f', 'mpegts', 'pipe:1'], { input: media });
   const modules = new Map(), requests = new Map(), receipts = new Map();
   for (const name of ['native-playback', 'playback-presentation']) {
     const code = await readFile(new URL(`../../packages/libmedia-custom/src/${name}.ts`, import.meta.url), 'utf8');
@@ -49,15 +52,19 @@ export async function serveMobileFixture(engine, port = 0, tls) {
     else if (path === '/sw.js') res.writeHead(200, { 'Content-Type': 'text/javascript' })
       .end("const files=['app-icon-192.png','app-icon-512.png'],lazyFiles=[],revision='mobile',enginePath='engine/';\n" + worker);
     else if (modules.has(path)) res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(modules.get(path));
-    else if (path === '/movie.mp4') {
+    else if (path === '/receiver/movie.m3u8') {
+      res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' })
+        .end('#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:3\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:3.000,\nsegment.ts\n#EXT-X-ENDLIST\n');
+    } else if (path === '/movie.mp4' || path === '/receiver/segment.ts') {
+      const segment = path === '/receiver/segment.ts', bytes = segment ? receiver : media;
       const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
       const start = range ? Number(range[1]) : 0;
-      const end = range?.[2] ? Math.min(Number(range[2]), media.length - 1) : media.length - 1;
-      if (start > end) res.writeHead(416, { 'Content-Range': `bytes */${media.length}` }).end();
+      const end = range?.[2] ? Math.min(Number(range[2]), bytes.length - 1) : bytes.length - 1;
+      if (start > end) res.writeHead(416, { 'Content-Range': `bytes */${bytes.length}` }).end();
       else {
-        if (range) res.setHeader('Content-Range', `bytes ${start}-${end}/${media.length}`);
-        res.writeHead(range ? 206 : 200, { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1 })
-          .end(req.method === 'HEAD' ? undefined : media.subarray(start, end + 1));
+        if (range) res.setHeader('Content-Range', `bytes ${start}-${end}/${bytes.length}`);
+        res.writeHead(range ? 206 : 200, { 'Content-Type': segment ? 'video/mp2t' : 'video/mp4',
+          'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1 }).end(req.method === 'HEAD' ? undefined : bytes.subarray(start, end + 1));
       }
     } else if (path === '/receipt' && req.method === 'POST') {
       const parts = [];

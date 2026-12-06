@@ -1,4 +1,4 @@
-export async function measureManagedPlayback(container, button, report) {
+export async function measureManagedPlayback(container, button, report, receiverUrl) {
   const player = new AVPlayer({ container, checkUseMSE: () => true, wasmBaseUrl: location.origin });
   const create = URL.createObjectURL, revoke = URL.revokeObjectURL;
   const events = report.events = [];
@@ -36,16 +36,21 @@ export async function measureManagedPlayback(container, button, report) {
       timeout = setTimeout(() => reject(Error('Timed out during ' + label)), 20000);
     })]).finally(() => clearTimeout(timeout));
   }
+  function playOnTap(title, play) {
+    const started = new Promise((resolve, reject) => button.addEventListener('click', async () => {
+      button.disabled = true;
+      try { await play(); resolve(); } catch (error) { reject(error); }
+    }, { once: true }));
+    button.textContent = title;
+    button.disabled = false;
+    return started;
+  }
   try {
     const response = await fetch('/movie.mp4?managed');
     if (!response.ok) throw Error('Cannot read the managed playback fixture: ' + response.status);
-    await bounded(player.load(new File([await response.blob()], 'movie.mp4', { type: 'video/mp4' })), 'local file loading');
-    const started = new Promise((resolve, reject) => button.addEventListener('click', () => {
-      button.disabled = true;
-      bounded(player.play({ video: true, audio: false, subtitle: false }), 'managed playback startup').then(resolve, reject);
-    }, { once: true }));
-    button.textContent = 'Play managed video'; button.disabled = false;
-    await started;
+    const file = new File([await response.blob()], 'movie.mp4', { type: 'video/mp4' });
+    await bounded(player.load(file, { nativeHlsUrl: receiverUrl }), 'local file loading');
+    await playOnTap('Play managed video', () => bounded(player.play({ video: true, audio: false, subtitle: false }), 'managed playback startup'));
     const until = performance.now() + 12000;
     while ((!report.frame || !(video?.currentTime > 0.1) || !events.includes('bufferedchange')) && performance.now() < until) {
       await new Promise(resolve => setTimeout(resolve, 25));
@@ -53,6 +58,7 @@ export async function measureManagedPlayback(container, button, report) {
     report.managed = player.isMSE() && source instanceof ManagedMediaSource;
     report.localSource = !!url && video?.currentSrc === url;
     report.remoteDisabled = video?.disableRemotePlayback;
+    report.hlsPath = video?.querySelector('source[type="application/x-mpegURL"]')?.getAttribute('src') ?? null;
   } finally {
     video ??= container.querySelector('video');
     report.time = video?.currentTime; report.ready = video?.readyState; report.visible = document.visibilityState;
@@ -66,5 +72,30 @@ export async function measureManagedPlayback(container, button, report) {
       // Let WebKit deliver any unhandled rejection from an in-flight packet read during disposal.
       await new Promise(resolve => setTimeout(resolve, 100));
     }
+  }
+  if (!receiverUrl) return;
+  if (report.hlsPath !== receiverUrl) throw Error('The managed video did not advertise its HLS alternative');
+  const receiver = document.createElement('video');
+  receiver.muted = true; receiver.playsInline = true; receiver.preload = 'none';
+  receiver.src = report.hlsPath;
+  container.append(receiver);
+  let callback;
+  try {
+    await playOnTap('Play HLS alternative', () => {
+      const presented = new Promise(resolve => {
+        function sample(_, frame) {
+          if (frame.mediaTime <= 0.1) { callback = receiver.requestVideoFrameCallback(sample); return; }
+          report.hlsFrame = [frame.width, frame.height];
+          report.hlsTime = frame.mediaTime;
+          resolve();
+        }
+        callback = receiver.requestVideoFrameCallback(sample);
+      });
+      return bounded(Promise.all([receiver.play(), presented]), 'native HLS playback');
+    });
+  } finally {
+    if (callback !== undefined) receiver.cancelVideoFrameCallback(callback);
+    receiver.pause(); receiver.removeAttribute('src'); receiver.load(); receiver.remove();
+    report.hlsReleased = !container.querySelector('video');
   }
 }

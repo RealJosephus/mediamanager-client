@@ -124,7 +124,8 @@ button.addEventListener('click', () => {
       result.managedPlayback = {};
       try {
         const { measureManagedPlayback } = await import('./safari-managed-playback.mjs');
-        await measureManagedPlayback(document.querySelector('main'), next, result.managedPlayback);
+        const receiverUrl = result.displayStandalone ? '/receiver/movie.m3u8' : undefined;
+        await measureManagedPlayback(document.querySelector('main'), next, result.managedPlayback, receiverUrl);
       } catch (error) { result.managedPlayback.error = String(error); }
       await worker;
       await publish();
