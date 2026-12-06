@@ -40,7 +40,7 @@ async function playFromLibrary(t, engine, format) {
     Id: (index + 1).toString(16).padStart(32, '0'), Type: 'Movie', Name: 'Film ' + (index + 1), ProductionYear: 2026,
   }));
   const requests = [];
-  let saved = 125000000, negotiations = 0, allowOriginal = true;
+  let saved = 125000000, negotiations = 0, allowOriginal = true, stalledRead;
   const itemId = movies[40].Id;
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
@@ -60,6 +60,15 @@ async function playFromLibrary(t, engine, format) {
       const start = Number(range?.[1] ?? 0), end = Math.min(Number(range?.[2] || media.length - 1), media.length - 1);
       if (start > end) { res.writeHead(416, { 'Content-Range': 'bytes */' + media.length }).end(); return; }
       if (range) res.setHeader('Content-Range', `bytes ${start}-${end}/${media.length}`);
+      if (stalledRead && req.method === 'GET') {
+        res.once('close', stalledRead.closed.resolve);
+        if (stalledRead.sendHeaders) {
+          res.writeHead(206, { 'Content-Type': 'video/x-matroska', 'Content-Length': end - start + 1 });
+          res.write(media.subarray(start, start + 1));
+        }
+        stalledRead.opened.resolve();
+        return;
+      }
       res.writeHead(range ? 206 : 200, { 'Content-Type': format === mkv ? 'video/x-matroska' : 'video/' + format.extension,
         'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1 }).end(req.method === 'HEAD' ? undefined : media.subarray(start, end + 1));
       return;
@@ -168,6 +177,22 @@ async function playFromLibrary(t, engine, format) {
     await page.getByRole('alert').filter({ hasText: 'no version' }).waitFor();
     assert.equal(byPath('/stream').length, reads);
     assert.equal(byPath('/Sessions/Playing').length, 2);
+    await page.getByRole('button', { name: 'Back to movies' }).click();
+    allowOriginal = true;
+    for (const sendHeaders of [true, false]) {
+      stalledRead = { sendHeaders, opened: Promise.withResolvers(), closed: Promise.withResolvers() };
+      await last.click();
+      await resume.click();
+      await stalledRead.opened.promise;
+      await page.getByRole('button', { name: 'Back to movies' }).click();
+      await last.waitFor();
+      const closed = await Promise.race([stalledRead.closed.promise.then(() => true),
+        new Promise(resolve => setTimeout(() => resolve(false), 5000).unref())]);
+      assert.ok(closed, 'Cancelled the media request ' + (sendHeaders ? 'during the body' : 'before headers'));
+      await page.waitForFunction(() => AVPlayer.Instances.length === 0);
+    }
+    assert.equal(byPath('/Sessions/Playing').length, 2);
+    assert.equal(byPath('/Stopped').length, 2);
     return;
   }
   assert.equal(await page.evaluate(() => typeof window.AVPlayer), 'undefined');

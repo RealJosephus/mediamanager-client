@@ -39,6 +39,17 @@ export interface MediaLoadOptions {
   http?: { credentials: RequestCredentials; referrerPolicy: ReferrerPolicy };
   formatOptions?: { deferFontAttachments: boolean };
 }
+
+/** Return control to the owner so it can destroy a decoder still opening its input. */
+export function waitForMedia<T>(operation: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return operation;
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    operation.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+    if (signal.aborted) { signal.removeEventListener('abort', abort); abort(); }
+  });
+}
 export interface CompanionPlayer<T> {
   load(input: T, options?: MediaLoadOptions): Promise<unknown>;
   getStreams(): readonly EngineStream[];
@@ -83,9 +94,9 @@ export function playerAudioTracks<T>(player: CompanionPlayer<T>, startAudio?: (i
 }
 
 /** Owns one audio-only player for the lifetime of an associated file, including track changes. */
-export async function openCompanionAudio<T>(file: AssociatedAudioFile<T>, player: CompanionPlayer<T>, options?: MediaLoadOptions) {
+export async function openCompanionAudio<T>(file: AssociatedAudioFile<T>, player: CompanionPlayer<T>, options?: MediaLoadOptions, signal?: AbortSignal) {
   try {
-    await player.load(file.input, { ...options, formatOptions: { deferFontAttachments: true } });
+    await waitForMedia(player.load(file.input, { ...options, formatOptions: { deferFontAttachments: true } }), signal);
     const audio = playerAudioTracks(player, id => player.play({ audio: true, video: false, subtitle: false, audioStreamId: id }));
     if (!audio.tracks.length) throw new RangeError('The companion file contains no audio tracks');
     return audio;

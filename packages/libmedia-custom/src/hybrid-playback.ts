@@ -1,4 +1,4 @@
-import { openCompanionAudio, type AssociatedAudioFile, type CompanionPlayer, type MediaLoadOptions } from './companion-audio.ts';
+import { openCompanionAudio, waitForMedia, type AssociatedAudioFile, type CompanionPlayer, type MediaLoadOptions } from './companion-audio.ts';
 import { createPlaybackPresentation } from './playback-presentation.ts';
 import { engineChapters, type EngineChapter } from './chapters.ts';
 
@@ -218,6 +218,7 @@ interface HybridOptions<T> {
   preparedVideo?: { host: HTMLDivElement; player: HybridPlayer<T>; subtitles: boolean };
   audio: AssociatedAudioFile<T>;
   loadOptions?: MediaLoadOptions;
+  signal?: AbortSignal;
   createPlayer(options: { container: HTMLDivElement; checkUseMSE: () => boolean;
     enableAudioOutputClock?: boolean; enableAudioWorklet?: boolean; enableWebCodecs?: boolean }): HybridPlayer<T>;
   observe?: (sample: PresentationSample) => void;
@@ -230,7 +231,7 @@ async function both(first: Promise<unknown>, second: Promise<unknown>) {
 }
 
 /** Owns the video-only native pipeline and a separately selectable audio-only pipeline. */
-export async function openHybridPlayback<T>({ container, presentationContainer = container, video, preparedVideo, audio, loadOptions, createPlayer, observe, metadata }: HybridOptions<T>) {
+export async function openHybridPlayback<T>({ container, presentationContainer = container, video, preparedVideo, audio, loadOptions, signal, createPlayer, observe, metadata }: HybridOptions<T>) {
   const videoHost = preparedVideo?.host ?? container.ownerDocument.createElement('div');
   videoHost.style.cssText = 'width:100%;height:100%';
   const audioHost = container.ownerDocument.createElement('div');
@@ -262,8 +263,8 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
     const native = videoPlayer = preparedVideo?.player ?? createPlayer({ container: videoHost, checkUseMSE: () => true });
     const software = createPlayer({ container: audioHost, checkUseMSE: () => false,
       enableAudioWorklet: true, enableAudioOutputClock: true, enableWebCodecs: false });
-    await both(preparedVideo ? Promise.resolve() : native.load(video, { ...loadOptions, formatOptions: { deferFontAttachments: true } }),
-      openCompanionAudio(audio, software, loadOptions).then(session => { audioSession = session; }));
+    await both(preparedVideo ? Promise.resolve() : waitForMedia(native.load(video, { ...loadOptions, formatOptions: { deferFontAttachments: true } }), signal),
+      openCompanionAudio(audio, software, loadOptions, signal).then(session => { audioSession = session; }));
     const session = audioSession!;
     let playing = false, audioHeld = false;
     let surface: HTMLVideoElement | undefined;

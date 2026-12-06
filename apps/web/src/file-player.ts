@@ -6,7 +6,7 @@ import { utf8WebVtt } from '@mediamanager/libmedia-custom/subtitle-text';
 import { createPlaybackPresentation } from '@mediamanager/libmedia-custom/playback-presentation';
 import { engineChapters, type PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
 import type { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
-import { playerAudioTracks, type AssociatedAudioFile, type MediaLoadOptions } from '@mediamanager/libmedia-custom/companion-audio';
+import { playerAudioTracks, waitForMedia, type AssociatedAudioFile, type MediaLoadOptions } from '@mediamanager/libmedia-custom/companion-audio';
 import { openHybridPlayback } from '@mediamanager/libmedia-custom/hybrid-playback';
 import type { PlaybackStatistics } from './playback-statistics';
 import { prepareSubtitleFiles, readSubtitleFonts, withSubtitleOverlays } from './subtitle-overlays';
@@ -264,7 +264,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     surface.append(host);
     const player = new Engine({ container: host, wasmBaseUrl: engineBase.href.replace(/\/$/, ''), checkUseMSE });
     try {
-      await player.load(input, { ...loadOptions, formatOptions: { deferFontAttachments: true }, externalSubtitles });
+      await waitForMedia(player.load(input, { ...loadOptions, formatOptions: { deferFontAttachments: true }, externalSubtitles }), signal);
       signal.throwIfAborted();
       return { host, player };
     } catch (error) {
@@ -275,7 +275,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
   async function playHybrid(Engine: EngineConstructor, audio: AssociatedAudioFile<File | string>,
     prepared?: { host: HTMLDivElement; player: EnginePlayer; audioIndex?: number }): Promise<FilePlayback> {
     const choices = prepared && engineCaptions(prepared.player);
-    const hybrid = await openHybridPlayback({ container: surface, presentationContainer: stage, video: input, audio, loadOptions,
+    const hybrid = await openHybridPlayback({ container: surface, presentationContainer: stage, video: input, audio, loadOptions, signal,
       preparedVideo: prepared && { ...prepared, subtitles: Boolean(choices) },
       metadata: { title }, createPlayer: options => new Engine({ ...options, wasmBaseUrl: engineBase.href.replace(/\/$/, '') }) });
     let releaseText: (() => void) | undefined;
@@ -355,7 +355,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           player.on(Engine.Events.ENDED, () => { ended = true; paused = true; presentation.setPlaying(false); });
           player.on(Engine.Events.ERROR, () => { if (!signal.aborted) onError(t('player:decoderFailed')); });
           presentation.activate();
-          await player.play();
+          await waitForMedia(player.play(), signal);
           signal.throwIfAborted();
           const audio = playerAudioTracks(player);
           destroyPlayer = audio.destroy;
@@ -390,7 +390,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     };
     try {
       signal.throwIfAborted();
-      if (selected.route === 'engine' && media.startTime && media.startTime > 0) await session.seek(media.startTime);
+      if (selected.route === 'engine' && media.startTime && media.startTime > 0) await waitForMedia(session.seek(media.startTime), signal);
       signal.throwIfAborted();
     } catch (error) { await session.destroy(); throw error; }
     if (!file) return session;
