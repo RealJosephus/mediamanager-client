@@ -226,18 +226,23 @@ function withOrderedSeeks(playback: FilePlayback, signal: AbortSignal, chapters 
 
 interface NetworkMovie {
   url: string; title: string; hasAudio: boolean; contentType?: string; extension?: string; startTime: number;
+  audioIndex?: number; audioIndices: readonly number[];
 }
 
 export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLElement, movie: NetworkMovie, signal: AbortSignal,
   onError: (message: string) => void) {
-  const session = await openMedia(surface, stage, { input: movie.url, title: movie.title, extension: movie.extension, startTime: movie.startTime,
-    native: movie.contentType ? { contentType: movie.contentType, hasAudio: movie.hasAudio, startTime: movie.startTime, crossOrigin: 'anonymous' } : undefined,
+  const ordinal = movie.audioIndex === undefined ? -1 : movie.audioIndices.indexOf(movie.audioIndex);
+  const preferredAudio = ordinal >= 0 && movie.audioIndices.length > 1
+    ? { ordinal, count: movie.audioIndices.length, decoderAvailable: Boolean(movie.extension) } : undefined;
+  const session = await openMedia(surface, stage, { input: movie.url, title: movie.title, extension: movie.extension,
+    startTime: movie.startTime, audioIndex: movie.audioIndex,
+    native: movie.contentType ? { contentType: movie.contentType, hasAudio: movie.hasAudio, startTime: movie.startTime, crossOrigin: 'anonymous', preferredAudio } : undefined,
   }, signal, onError, undefined, []);
   return withOrderedSeeks(session, signal);
 }
 
 interface MediaInput {
-  input: File | string; title: string; startTime?: number; extension?: string; audioTrackCount?: number;
+  input: File | string; title: string; startTime?: number; extension?: string; audioTrackCount?: number; audioIndex?: number;
   native?: Omit<NativePlaybackSource, 'url' | 'metadata' | 'textTracks'>;
 }
 
@@ -318,11 +323,14 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
         const Engine = await loadPlaybackDecoder();
         signal.throwIfAborted();
         const { host, player } = await loadPlayer(Engine, failure === undefined ? undefined : () => false);
-        let embeddedIndex: number | undefined;
+        let embeddedIndex: number | undefined, initialAudioId: number | undefined;
         try {
+          if (media.audioIndex !== undefined) {
+            initialAudioId = player.getStreams().find(stream => stream.mediaType === 'Audio' && stream.index === media.audioIndex)?.id;
+          }
           if (failure === undefined && typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function') {
             const id = player.getHybridAudioStreamId();
-            if (id !== -1) embeddedIndex = player.getStreams().find(stream => stream.id === id)?.index;
+            if (id !== -1) embeddedIndex = initialAudioId !== undefined ? media.audioIndex : player.getStreams().find(stream => stream.id === id)?.index;
           }
         } catch (error) {
           try { await player.destroy(); } finally { host.remove(); }
@@ -355,7 +363,8 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           player.on(Engine.Events.ENDED, () => { ended = true; paused = true; presentation.setPlaying(false); });
           player.on(Engine.Events.ERROR, () => { if (!signal.aborted) onError(t('player:decoderFailed')); });
           presentation.activate();
-          await waitForMedia(player.play(), signal);
+          await waitForMedia(player.play(initialAudioId === undefined ? undefined
+            : { video: true, audio: true, subtitle: true, audioStreamId: initialAudioId }), signal);
           signal.throwIfAborted();
           const audio = playerAudioTracks(player);
           destroyPlayer = audio.destroy;

@@ -199,9 +199,11 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       const url = new URL('Videos/' + itemId + '/stream', root);
       url.search = new URLSearchParams({ Static: 'true', MediaSourceId: source.Id, DeviceId: deviceId,
         PlaySessionId: playback.id, ApiKey: token }).toString();
+      const audioIndices = embeddedIndices('Audio');
       // The capability probe uses a baseline AVC sample. The actual AVC configuration is in the MP4.
       return { id: playback.id, url: url.href, contentType: format?.codec === 'h264' ? 'video/mp4' : format?.mime,
-        extension: decoder?.extension, hasAudio: Boolean(audio), audioIndices: embeddedIndices('Audio'), subtitleIndices: embeddedIndices('Subtitle') };
+        extension: decoder?.extension, hasAudio: Boolean(audio), audioIndices, subtitleIndices: embeddedIndices('Subtitle'),
+        audioIndex: audio?.Index !== undefined && audioIndices.includes(audio.Index) ? audio.Index : undefined };
     },
     /** @param {string} id @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {TrackSelection} [tracks] */
     async update(id, event, position, paused, tracks) {

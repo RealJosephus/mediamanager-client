@@ -20,12 +20,17 @@ const mp4 = { extension: 'mp4', container: 'mov,mp4,m4a,3gp,3g2,mj2', codec: 'h2
   encode: ['-c:v', 'libx264', '-profile:v', 'baseline', '-movflags', '+faststart'] };
 const mkv = { extension: 'mkv', container: 'matroska,webm', codec: 'h264', audio: 'aac',
   encode: ['-c:v', 'libx264', '-profile:v', 'baseline', '-c:a', 'aac'] };
+const multiMp4 = { ...mp4, audio: 'aac', encode: [...mp4.encode, '-c:a', 'aac'] };
 for (const [engine, format] of [[chromium, webm], [firefox, webm], [webkit, mp4]]) {
   test(engine.name() + ' browses, plays and resumes a movie under an authenticated server base path',
     t => playFromLibrary(t, engine, format));
 }
 test('plays, switches tracks and resumes the original Matroska stream with the bundled decoder', { timeout: 90000 },
   t => playFromLibrary(t, chromium, mkv));
+for (const engine of [chromium, webkit]) {
+  test(engine.name() + ' plays the account-selected MP4 audio track before switching back to the file default',
+    { timeout: 90000 }, t => playFromLibrary(t, engine, multiMp4));
+}
 
 async function playFromLibrary(t, engine, format) {
   const player = await listen(t, await createPlayerServer());
@@ -40,7 +45,7 @@ async function playFromLibrary(t, engine, format) {
   }
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=4',
     ...(format.audio ? ['-f', 'lavfi', '-i', 'sine=frequency=480:sample_rate=48000', '-f', 'lavfi', '-i', 'sine=frequency=960:sample_rate=48000',
-      '-i', caption, '-map', '0:v', '-map', '1:a', '-map', '2:a', '-map', '3:s', '-c:s', 'srt',
+      '-i', caption, '-map', '0:v', '-map', '1:a', '-map', '2:a', '-map', '3:s', '-c:s', format === mkv ? 'srt' : 'mov_text',
       '-metadata:s:a:0', 'language=eng', '-metadata:s:a:0', 'title=Main', '-disposition:a:0', 'default',
       '-metadata:s:a:1', 'language=fra', '-metadata:s:a:1', 'title=Commentary', '-disposition:a:1', '0',
       '-metadata:s:s:0', 'language=eng', '-metadata:s:s:0', 'title=Dialogue'] : ['-an']),
@@ -106,9 +111,10 @@ async function playFromLibrary(t, engine, format) {
       negotiations++;
       json(200, { PlaySessionId: negotiations.toString().padStart(32, 'f'), MediaSources: [{
         Id: itemId, Container: format.container, SupportsDirectPlay: allowOriginal,
+        DefaultAudioStreamIndex: format.audio ? (format === multiMp4 || negotiations === 2 ? 2 : 1) : undefined,
         MediaStreams: [{ Type: 'Video', Index: 0, Codec: format.codec }, ...(format.audio ? [
           { Type: 'Audio', Index: 2, Codec: format.audio }, { Type: 'Audio', Index: 1, IsDefault: true, Codec: format.audio },
-          { Type: 'Subtitle', Index: 4, IsExternal: true }, { Type: 'Subtitle', Index: 3, Codec: 'subrip' },
+          { Type: 'Subtitle', Index: 4, IsExternal: true }, { Type: 'Subtitle', Index: 3, Codec: format === mkv ? 'subrip' : 'mov_text' },
         ] : [])],
       }] });
     } else if (url.pathname.startsWith('/media/Sessions/Playing')) {
@@ -161,6 +167,25 @@ async function playFromLibrary(t, engine, format) {
   }
   await resumeMovie();
   const byPath = suffix => requests.filter(({ url }) => url.pathname.endsWith(suffix));
+  if (format === multiMp4) {
+    const audio = page.getByRole('group', { name: 'Audio tracks' });
+    await audio.waitFor();
+    await outputTone(page, 960);
+    await audio.getByRole('button', { expanded: false }).click();
+    const tracks = audio.getByRole('option');
+    assert.equal(await tracks.count(), 2);
+    assert.equal(await tracks.nth(1).getAttribute('aria-selected'), 'true');
+    await tracks.first().click();
+    await outputTone(page, 480);
+    await page.getByRole('button', { name: 'Back to movies' }).click();
+    await last.waitFor();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.getByRole('button', { name: 'Sign in' }).waitFor();
+    assert.equal(byPath('/Sessions/Playing')[0].body.AudioStreamIndex, 2);
+    assert.equal(byPath('/Stopped')[0].body.AudioStreamIndex, 1);
+    assert.equal(negotiations, 1);
+    return;
+  }
   if (format === mkv) {
     await page.waitForFunction(() => window.AVPlayer?.Instances.some(player => Number(player.currentTime) >= 12500 &&
       (Number(player.getStats().videoFrameRenderCount) > 0 || document.querySelector('.surface video')?.videoWidth === 128)));
@@ -201,6 +226,7 @@ async function playFromLibrary(t, engine, format) {
     assert.equal(byPath('/Stopped')[0].body.SubtitleStreamIndex, -1);
     const savedAfterSeek = saved;
     await resumeMovie();
+    await outputTone(page, 960);
     await page.getByRole('button', { name: 'Back to movies' }).click();
     await page.waitForFunction(() => AVPlayer.Instances.length === 0);
     const plans = byPath('/PlaybackInfo');
@@ -210,6 +236,7 @@ async function playFromLibrary(t, engine, format) {
     assert.ok(plans.every(({ body }) => body.EnableTranscoding === false));
     assert.ok(byPath('/stream').some(request => request.range?.startsWith('bytes=')));
     assert.deepEqual(byPath('/Sessions/Playing').map(request => request.body.PlayMethod), ['DirectPlay', 'DirectPlay']);
+    assert.equal(byPath('/Sessions/Playing')[1].body.AudioStreamIndex, 2);
     assert.equal(byPath('/Stopped').length, 2);
     const reads = byPath('/stream').length;
     allowOriginal = false;

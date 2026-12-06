@@ -6,6 +6,7 @@ export interface NativePlaybackSource {
   contentType: string;
   hasAudio: boolean;
   crossOrigin?: 'anonymous';
+  preferredAudio?: { ordinal: number; count: number; decoderAvailable: boolean };
   startTime?: number;
   metadata?: MediaMetadataInit;
   textTracks?: readonly { url: string | Blob | (() => Promise<Blob>); language: string; label: string; default?: boolean; onError?(): void }[];
@@ -29,6 +30,13 @@ interface SystemVideo extends HTMLVideoElement {
   webkitSetPresentationMode?: (mode: string) => void;
 }
 
+function enableNativeAudio(list: readonly NativeAudioTrack[], selected: NativeAudioTrack) {
+  if (!selected.enabled) selected.enabled = true;
+  if (!selected.enabled) return false;
+  for (const track of list) if (track !== selected && track.enabled) track.enabled = false;
+  return true;
+}
+
 function nativeAudioTracks(video: SystemVideo) {
   const list = video.audioTracks;
   if (!list) return;
@@ -49,9 +57,7 @@ function nativeAudioTracks(video: SystemVideo) {
       const current = Array.from(list);
       const selected = current.find(track => idOf(track) === id);
       if (!selected) throw new RangeError('Unknown audio track');
-      selected.enabled = true;
-      if (!selected.enabled) throw new Error('The browser did not enable the requested audio track');
-      for (const track of current) if (track !== selected && track.enabled) track.enabled = false;
+      if (!enableNativeAudio(current, selected)) throw new Error('The browser did not enable the requested audio track');
     },
   };
 }
@@ -190,7 +196,8 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
   if (native) {
     const document = container.ownerDocument;
     const video: SystemVideo = document.createElement('video');
-    if (supportsNative(video, native.contentType)) {
+    const preference = native.preferredAudio;
+    if (supportsNative(video, native.contentType) && (!preference?.decoderAvailable || video.audioTracks)) {
       const systemVideo = native.hasAudio && /^video\//i.test(native.contentType);
       let closed = false;
       let releaseText: (() => void) | undefined;
@@ -215,6 +222,12 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
       try {
         video.playsInline = true;
         if (native.crossOrigin) video.crossOrigin = native.crossOrigin;
+        const selectAudio = () => {
+          if (!preference) return true;
+          const list = Array.from(video.audioTracks ?? []), track = list[preference.ordinal];
+          return list.length === preference.count && track !== undefined && enableNativeAudio(list, track);
+        };
+        if (preference) video.addEventListener('loadedmetadata', selectAudio, { once: true, signal: events.signal });
         const start = native.startTime;
         if (start !== undefined && start > 0) video.addEventListener('loadedmetadata', () => {
           if (start < video.duration) video.currentTime = start;
@@ -230,6 +243,9 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
         for (const name of ['durationchange', 'seeked', 'ratechange']) video.addEventListener(name, presentation.updatePosition, { signal: events.signal });
         await startVideo(video, native.contentType, signal);
         signal?.throwIfAborted();
+        if (preference && !selectAudio() && preference.decoderAvailable) {
+          throw new DOMException('The browser did not expose the requested audio track', 'NotSupportedError');
+        }
         signal?.addEventListener('abort', destroy, { once: true });
         return {
           route: 'native' as const, video, audio: nativeAudioTracks(video), destroy, setImmersive: presentation.setImmersive,
