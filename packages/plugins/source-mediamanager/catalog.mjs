@@ -33,6 +33,21 @@ function seconds(ticks) {
   return Number.isFinite(value) && value > 0 ? value / 10000000 : 0;
 }
 
+/** @param {unknown} entries @param {number} duration */
+function movieChapters(entries, duration) {
+  const chapters = [];
+  for (const chapter of Array.isArray(entries) ? entries : []) {
+    const raw = chapter?.StartPositionTicks;
+    if (typeof raw !== 'number' && !(typeof raw === 'string' && /^\d+$/.test(raw))) continue;
+    const ticks = Number(raw);
+    if (!Number.isSafeInteger(ticks) || ticks < 0) continue;
+    const start = seconds(ticks);
+    if (duration > 0 && start >= duration) continue;
+    chapters.push({ start, title: typeof chapter.Name === 'string' ? chapter.Name.trim() : '' });
+  }
+  return chapters.sort((a, b) => a.start - b.start);
+}
+
 /**
  * @typedef {{ Id?: string, Name?: string, Type?: string, ProductionYear?: number,
  *   Overview?: string, RunTimeTicks?: number | string, UserData?: { PlaybackPositionTicks?: number | string } }} MovieDto
@@ -116,7 +131,9 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     /** @param {string} id */
     async details(id) {
       if (!guid.test(id)) throw new Error('response');
-      return movie(await (await request(items + '/' + id)).json());
+      const item = await (await request(items + '/' + id)).json();
+      const detail = movie(item);
+      return { ...detail, chapters: movieChapters(item.Chapters, detail.duration) };
     },
     /** @param {string} itemId @param {number} position @param {string[]} supported */
     async prepare(itemId, position, supported) {

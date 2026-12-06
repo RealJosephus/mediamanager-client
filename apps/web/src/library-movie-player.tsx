@@ -121,7 +121,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       <div className="surface" ref={surface} />
       {phase !== 'playing' ? <button className="start" disabled={disabled || phase !== 'idle'} onClick={() => void start()}
         aria-label={t(movie.position > 0 ? 'library:resume' : 'player:start')}><Icon name="play" /></button> :
-        direct && <Transport state={state} video={direct.video} immersive={immersive}
+        direct && <Transport state={state} video={direct.video} chapters={movie.chapters} immersive={immersive}
           onToggle={() => {
             if (direct.video.paused) void direct.video.play().catch(() => setError('library:playError'));
             else direct.video.pause();

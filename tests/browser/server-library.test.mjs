@@ -73,6 +73,8 @@ async function playFromLibrary(t, engine, format) {
       json(200, { Items: entries, TotalRecordCount: entries.length });
     } else if (url.pathname === '/media/Users/' + user + '/Items/' + itemId) {
       json(200, { ...movies[40], Overview: 'The final film in the library.', RunTimeTicks: 300000000,
+        Chapters: [{ StartPositionTicks: '200000000', Name: 'Finale' }, { StartPositionTicks: 0, Name: 'Opening' },
+          { Name: 'No start' }, { StartPositionTicks: -1 }, { StartPositionTicks: 310000000 }],
         UserData: { PlaybackPositionTicks: saved } });
     } else if (url.pathname === '/media/Items/' + itemId + '/PlaybackInfo') {
       negotiations++;
@@ -133,6 +135,12 @@ async function playFromLibrary(t, engine, format) {
     return video?.paused && video.videoWidth === 128 && video.currentTime >= 12.5;
   });
   const slider = page.getByRole('slider', { name: 'Seek' });
+  assert.match(await slider.getAttribute('aria-valuetext'), /Opening/);
+  await slider.press('PageUp');
+  await page.waitForFunction(() => document.querySelector('input[type=range]')?.getAttribute('aria-valuetext')?.includes('Finale'));
+  assert.ok(Math.abs(await page.locator('video').evaluate(video => video.currentTime) - 20) < 0.15);
+  await slider.press('PageDown');
+  await page.waitForFunction(() => document.querySelector('video')?.currentTime < 0.15);
   const box = await slider.boundingBox();
   await slider.click({ position: { x: box.width * .65, y: box.height / 2 } });
   await page.waitForFunction(() => document.querySelector('video')?.currentTime > 18);

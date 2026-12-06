@@ -28,7 +28,11 @@ test('streams a scanned MediaManager movie and reads back the account resume pos
   await mkdir(dir, { recursive: true });
   const filename = join(dir, title + ' (2026).mp4');
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=4',
-    '-t', '60', '-an', '-c:v', 'libx264', '-profile:v', 'baseline', '-threads', '1', '-movflags', '+faststart', filename]);
+    '-f', 'ffmetadata', '-i', 'pipe:0', '-map', '0:v', '-map_chapters', '1', '-t', '60', '-an',
+    '-c:v', 'libx264', '-profile:v', 'baseline', '-threads', '1', '-movflags', '+faststart', filename], {
+    input: [';FFMETADATA1', '[CHAPTER]', 'TIMEBASE=1/1', 'START=0', 'END=30', 'title=Opening',
+      '[CHAPTER]', 'TIMEBASE=1/1', 'START=30', 'END=60', 'title=Finale'].join('\n'),
+  });
   await writeFile(join(dir, 'movie.nfo'), '<movie><title>Library playback</title><year>2026</year><plot>A library integration fixture.</plot></movie>');
   const storageConfiguration = await writeLocalFixtureStorage(join(root, 'storage.json'), media);
   database = await createPostgresTestDatabase(null, 'client_library');
@@ -65,6 +69,7 @@ test('streams a scanned MediaManager movie and reads back the account resume pos
     const movie = await catalog.details(entries[0].id);
     assert.equal(movie.position, 0);
     assert.equal(movie.duration, 60);
+    assert.deepEqual(movie.chapters, [{ start: 0, title: 'Opening' }, { start: 30, title: 'Finale' }]);
     assert.deepEqual((await catalog.browse('', 0, true)).entries, []);
     const stream = await catalog.prepare(movie.id, 0, playbackTypes);
     const response = await fetch(stream.url, { headers: { Range: 'bytes=8-47' } });
