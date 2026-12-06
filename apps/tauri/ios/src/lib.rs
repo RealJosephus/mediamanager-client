@@ -114,6 +114,16 @@ pub unsafe extern "C" fn mm_ios_player_tracks(player: *mut IosPlayer) -> *mut c_
 }
 
 /// # Safety
+/// The caller owns a live handle and serializes access on the playback thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mm_ios_player_uses_videotoolbox(player: *mut IosPlayer) -> bool {
+    let Some(player) = (unsafe { player.as_ref() }) else {
+        return false;
+    };
+    player.0.hardware_decoder().as_deref() == Some("videotoolbox")
+}
+
+/// # Safety
 /// The caller must own a live handle and serialize playback commands.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mm_ios_player_select_track(

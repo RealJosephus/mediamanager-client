@@ -128,8 +128,7 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         if !statistics {
             result["title"] = file?.url.lastPathComponent
             if AVPictureInPictureController.isPictureInPictureSupported() {
-                let decoder = try snapshot(statistics: true)["hardwareDecoder"] as? String
-                result["pictureInPictureAvailable"] = decoder == "videotoolbox" && pip == nil
+                result["pictureInPictureAvailable"] = pip == nil && mm_ios_player_uses_videotoolbox(player)
             }
         }
         return result

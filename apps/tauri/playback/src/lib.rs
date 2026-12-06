@@ -385,6 +385,10 @@ impl<S> NativePlayer<S> {
         self.property(c"mpv-version")
     }
 
+    pub fn hardware_decoder(&self) -> Option<String> {
+        self.property(c"hwdec-current")
+    }
+
     pub fn tracks(&self) -> PlaybackTracks {
         let revision = self.track_revision.get();
         let mut tracks = Vec::new();
@@ -464,7 +468,7 @@ impl<S> NativePlayer<S> {
         PlaybackStatistics {
             output: self.property(c"current-vo"),
             context: self.property(c"current-gpu-context"),
-            hardware_decoder: self.property(c"hwdec-current"),
+            hardware_decoder: self.hardware_decoder(),
             media_type: self.property(c"file-format"),
             video_codec: self.property(c"current-tracks/video/codec"),
             stereo_mode: self.property(c"video-params/stereo-in"),
