@@ -37,6 +37,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private val headTracking by lazy { host.packageManager.hasSystemFeature("android.hardware.vr.headtracking") }
     private var pendingChoice: Invoke? = null
     private var selectionError: String? = null
+    private var safeAreaPixels: JSONObject? = null
     private var documentRevision = 0L
     private var stereoMode: String? = null
     private var projectionMode: String? = null
@@ -162,23 +163,23 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                     } catch (error: Exception) { headsetNotice = error.message }
                 }
             }
-            // Android 15 lays the video underneath the system bars. Keep the interactive WebView inside them.
+            // Keep the WebView, accessibility nodes and video in the same window coordinate space.
+            // Older WebViews do not expose system bars or cutouts through CSS safe-area insets.
             ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
                 val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
                 val origin = IntArray(2)
-                parent.getLocationInWindow(origin)
-                val root = parent.rootView
-                val left = (bars.left - origin[0]).coerceAtLeast(0)
-                val top = (bars.top - origin[1]).coerceAtLeast(0)
-                val right = (bars.right - (root.width - origin[0] - parent.width)).coerceAtLeast(0)
-                val bottom = (bars.bottom - (root.height - origin[1] - parent.height)).coerceAtLeast(0)
-                val layout = view.layoutParams as? ViewGroup.MarginLayoutParams
-                if (layout != null && (layout.leftMargin != left || layout.topMargin != top ||
-                        layout.rightMargin != right || layout.bottomMargin != bottom)) {
-                    layout.setMargins(left, top, right, bottom)
-                    view.layoutParams = layout
+                view.getLocationInWindow(origin)
+                val root = view.rootView
+                safeAreaPixels = JSONObject().apply {
+                    put("left", (bars.left - origin[0]).coerceAtLeast(0))
+                    put("top", (bars.top - origin[1]).coerceAtLeast(0))
+                    put("right", (bars.right - (root.width - origin[0] - view.width)).coerceAtLeast(0))
+                    put("bottom", (bars.bottom - (root.height - origin[1] - view.height)).coerceAtLeast(0))
                 }
-                insets
+                ViewCompat.onApplyWindowInsets(view, insets)
+            }
+            webView.addOnLayoutChangeListener { view, l, t, r, b, oldL, oldT, oldR, oldB ->
+                if (l != oldL || t != oldT || r != oldR || b != oldB) ViewCompat.requestApplyInsets(view)
             }
             ViewCompat.requestApplyInsets(webView)
         }
@@ -228,6 +229,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         selectionError?.let { message -> throw IllegalStateException(message) }
         JSObject(it.status().toString()).apply {
             val available = headset != null && it.currentDocument() != null
+            safeAreaPixels?.let { area -> put("safeAreaPixels", area) }
             put("immersiveAvailable", available)
             if (available) {
                 put("documentRevision", documentRevision)

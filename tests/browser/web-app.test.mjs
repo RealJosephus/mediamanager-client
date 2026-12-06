@@ -86,7 +86,7 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 390, height: 720 }, hasTouch: true });
+  const page = await browser.newPage({ viewport: { width: 390, height: 720 }, hasTouch: true, deviceScaleFactor: 2 });
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 54, left: 8, right: 12, bottom: 30 } });
   await page.addInitScript(() => {
@@ -95,7 +95,7 @@ test('operates the headset panel with keyboard and touch and sends the selected 
     const saved = new Map();
     window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
       if (command === 'playback_status') return { ...window.nativeMovie, savedLayout: saved.get(window.nativeMovie.title),
-        time: 12, duration: 60, paused: true, ended: false, immersiveAvailable: true };
+        time: 12, duration: 60, paused: true, ended: false, immersiveAvailable: true, safeAreaPixels: window.hostInsets };
       if (command === 'playback_statistics') {
         window.statsReads++;
         return { output: 'gpu-next', headsetCompute: window.statsReads > 1 ? 'Example GPU, FP16 arithmetic yes' : undefined };
@@ -113,10 +113,20 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   const openButton = page.getByRole('button', { name: 'Open file' });
   const openBounds = await openButton.boundingBox();
   assert.ok(openBounds.y >= 54 && openBounds.x + openBounds.width <= 390 - 12, JSON.stringify(openBounds));
-  assert.equal(await openButton.evaluate(button => {
-    const r = button.getBoundingClientRect();
-    return button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-  }), true);
+  // Older WebViews can omit an edge, while newer ones may already expose it through CSS.
+  await page.evaluate(() => { window.hostInsets = { top: 108, left: 36, right: 12, bottom: 76 }; });
+  await page.waitForFunction(() => {
+    const header = document.querySelector('.native-header').getBoundingClientRect();
+    const controls = document.querySelector('.controls')?.getBoundingClientRect();
+    return header.top === 66 && header.left === 30 && header.right === innerWidth - 24
+      && controls?.left === 18 && controls.right === innerWidth - 12 && controls.bottom === innerHeight - 38;
+  });
+  for (const button of [openButton, page.getByRole('button', { name: 'Stop playback' })]) {
+    assert.equal(await button.evaluate(element => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }), true);
+  }
   const statistics = page.getByText('Playback statistics', { exact: true });
   assert.equal(await page.evaluate(() => window.statsReads), 0);
   await statistics.tap();

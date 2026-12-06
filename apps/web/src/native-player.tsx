@@ -1,5 +1,5 @@
 import { useMessages } from '@mediamanager/i18n/react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type CSSProperties } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Icon, Transport, useIdleControls, type TransportState } from './transport';
 import { StatisticsPanel, type PlaybackStatistics } from './playback-statistics';
@@ -9,6 +9,7 @@ import type { SavedHeadsetLayout } from './headset-layout';
 interface Status extends TransportState {
   title: string | null; immersiveAvailable?: boolean; pictureInPictureAvailable?: boolean; notice?: string; documentRevision?: number;
   stereoMode?: string; projectionMode?: string; displayAspect?: number; hasSubtitles?: boolean; savedLayout?: SavedHeadsetLayout; layoutPending?: boolean;
+  safeAreaPixels?: { top: number; right: number; bottom: number; left: number };
 }
 
 async function readStatistics(): Promise<PlaybackStatistics> {
@@ -51,7 +52,13 @@ export function NativePlayerApp() {
     window.addEventListener('keydown', escape, true);
     return () => window.removeEventListener('keydown', escape, true);
   }, [immersive, full]);
-  return <main className={'native-stage' + (inactive ? ' inactive' : '')} ref={stage} aria-label={t('player:mediaPlayer')}>
+  const insets = state.safeAreaPixels;
+  const scale = window.devicePixelRatio;
+  const safeArea = insets && {
+    '--host-top': (insets.top / scale) + 'px', '--host-right': (insets.right / scale) + 'px',
+    '--host-bottom': (insets.bottom / scale) + 'px', '--host-left': (insets.left / scale) + 'px',
+  } as CSSProperties;
+  return <main className={'native-stage' + (inactive ? ' inactive' : '')} style={safeArea} ref={stage} aria-label={t('player:mediaPlayer')}>
     <header className="native-header">
       {state.title && <h1>{state.title}</h1>}
       <button className="secondary" onClick={() => void command('choose_file')}><Icon name="folder" />{t('player:openFile')}</button>
