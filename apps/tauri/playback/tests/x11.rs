@@ -221,20 +221,33 @@ fn check_tracks(surface: &Surface) -> Result<(), Box<dyn Error>> {
     let mut player = NativePlayer::attach(surface.handle(), true)?;
     player.open_at_with_tracks(&movie, 18.0, true, Some(2), Some(2))?;
     check_cues(&mut player, 18.0, true, "opening with indexed subtitles");
-    player.open_at_with_tracks(&movie, 18.0, true, Some(2), Some(0))?;
-    check_cues(
-        &mut player,
-        18.0,
-        false,
-        "reopening with subtitles disabled",
-    );
-    player.select_track(player.status().track_revision, TrackKind::Subtitle, 2)?;
-    check_cues(
-        &mut player,
-        18.0,
-        true,
-        "enabling indexed subtitles after reopening",
-    );
+    let unindexed = std::env::var("NATIVE_UNINDEXED_TRACK_FIXTURE")?;
+    for (file, index) in [
+        (&movie, "with on-disk cues"),
+        (&unindexed, "without on-disk cues"),
+    ] {
+        player.open_at_with_tracks(file, 18.0, true, Some(2), Some(0))?;
+        check_cues(
+            &mut player,
+            18.0,
+            false,
+            &format!("disabling subtitles {index}"),
+        );
+        let tracks = player.tracks();
+        assert!(
+            tracks
+                .tracks
+                .iter()
+                .all(|track| track.kind != TrackKind::Subtitle || !track.selected)
+        );
+        player.select_track(tracks.revision, TrackKind::Subtitle, 2)?;
+        check_cues(
+            &mut player,
+            18.0,
+            true,
+            &format!("enabling subtitles {index}"),
+        );
+    }
     player.open(&movie)?;
     until(
         "a freshly opened file did not select its own default audio",
@@ -249,7 +262,6 @@ fn check_tracks(surface: &Surface) -> Result<(), Box<dyn Error>> {
     );
     player.stop()?;
     assert!(player.tracks().tracks.is_empty());
-    let unindexed = std::env::var("NATIVE_UNINDEXED_TRACK_FIXTURE")?;
     player.open_at_with_tracks(&unindexed, 18.0, true, Some(2), Some(2))?;
     check_cues(&mut player, 18.0, true, "opening without on-disk cues");
     let selected: Vec<_> = player

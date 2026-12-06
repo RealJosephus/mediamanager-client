@@ -1,6 +1,6 @@
 use mediamanager_native_playback::NativePlayer;
 
-// RGB markers drawn by the French track in tests/native/track-fixture.py.
+// The English track draws on the left and the French track draws three other markers.
 pub fn paused_track_frame<S>(
     player: &mut NativePlayer<S>,
     seconds: f64,
@@ -18,6 +18,7 @@ pub fn paused_track_frame<S>(
         && state.seekable
         && state.paused
         && state.position.is_some_and(|t| (t - seconds).abs() < 0.1)
+        && matches(40, 32, green)
         && matches(240, 32, if enabled { blue } else { green })
         && matches(
             240,
