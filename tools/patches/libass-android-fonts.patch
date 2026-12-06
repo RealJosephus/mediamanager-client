@@ -1,0 +1,151 @@
+--- a/libass/ass_fontselect.c
++++ b/libass/ass_fontselect.c
+@@ -17,8 +17,14 @@
+  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+  */
+ 
++// Use the platform font matcher when it is present on the device.
++#define __ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__ 1
+ #include "config.h"
+ #include "ass_compat.h"
++
++#include <android/font.h>
++#include <android/font_matcher.h>
++#include <unistd.h>
+ 
+ #include <stdlib.h>
+ #include <stdio.h>
+@@ -82,7 +88,15 @@
+     bool is_postscript;
+ };
+ 
++struct android_font_face {
++    struct android_font_face *next;
++    int index, uid;
++    char path[];
++};
++
+ struct font_selector {
++    bool match_android_fonts;
++    struct android_font_face *android_faces;
+     ASS_Library *library;
+     FT_Library ftlibrary;
+ 
+@@ -871,6 +885,68 @@
+ }
+ 
+ 
++// libass uses the face UID to avoid opening the same fallback twice. Keep
++// TTC faces distinct and own each path after releasing the Android handle.
++static char *remember_android_font(ASS_FontSelector *priv, const char *path,
++                                   int index, int *uid)
++{
++    struct android_font_face *face = priv->android_faces;
++    while (face && (face->index != index || strcmp(face->path, path)))
++        face = face->next;
++    if (!face) {
++        size_t size = strlen(path) + 1;
++        face = malloc(sizeof(*face) + size);
++        if (!face)
++            return NULL;
++        memcpy(face->path, path, size);
++        face->index = index;
++        face->uid = priv->uid++;
++        face->next = priv->android_faces;
++        priv->android_faces = face;
++    }
++    *uid = face->uid;
++    return face->path;
++}
++
++static char *select_android_font(ASS_FontSelector *priv, const char *family,
++                                 unsigned weight, unsigned italic, uint32_t code,
++                                 int *index, int *uid)
++{
++    if (__builtin_available(android 29, *)) {
++        // A zero code asks for the first face, before libass has a glyph.
++        uint16_t text[2] = {code ? (uint16_t)code : ' '};
++        uint32_t length = 1;
++        if (code > 0xffff && code <= 0x10ffff) {
++            uint32_t value = code - 0x10000;
++            text[0] = 0xd800 + (value >> 10);
++            text[1] = 0xdc00 + (value & 0x3ff);
++            length = 2;
++        }
++        AFontMatcher *matcher = AFontMatcher_create();
++        if (matcher) {
++            AFontMatcher_setStyle(matcher, weight > 1000 ? 1000 : weight, italic != 0);
++            AFont *font = AFontMatcher_match(matcher, family && *family ? family : "sans-serif",
++                                             text, length, NULL);
++            char *path = NULL;
++            if (font) {
++                size_t face = AFont_getCollectionIndex(font);
++                if (face <= INT_MAX) {
++                    *index = (int)face;
++                    path = remember_android_font(priv, AFont_getFontFilePath(font), *index, uid);
++                }
++                AFont_close(font);
++            }
++            AFontMatcher_destroy(matcher);
++            if (path)
++                return path;
++        }
++    }
++
++    const char *legacy_font = "/system/fonts/Roboto-Regular.ttf";
++    *index = 0;
++    return access(legacy_font, R_OK) == 0 ? remember_android_font(priv, legacy_font, 0, uid) : NULL;
++}
++
+ /**
+  * \brief Find a font. Use default family or path if necessary.
+  * \param family font family
+@@ -918,6 +994,9 @@
+             free(fallback_family);
+         }
+     }
++
++    if (!res && !priv->path_default && priv->match_android_fonts)
++        res = select_android_font(priv, family, bold, italic, code, index, uid);
+ 
+     if (!res && priv->path_default) {
+         res = priv->path_default;
+@@ -1079,6 +1158,7 @@
+     priv->library = library;
+     priv->ftlibrary = ftlibrary;
+     priv->uid = 1;
++    priv->match_android_fonts = dfp == ASS_FONTPROVIDER_AUTODETECT;
+     priv->family_default = family ? strdup(family) : NULL;
+     priv->path_default = path ? strdup(path) : NULL;
+     priv->index_default = 0;
+@@ -1109,7 +1189,7 @@
+                 }
+             }
+ 
+-        if (!priv->default_provider)
++        if (!priv->default_provider && !priv->match_android_fonts)
+             ass_msg(library, MSGL_WARN, "can't find selected font provider");
+ 
+     }
+@@ -1165,6 +1245,11 @@
+     if (priv->embedded_provider)
+         ass_font_provider_free(priv->embedded_provider);
+ 
++    while (priv->android_faces) {
++        struct android_font_face *face = priv->android_faces;
++        priv->android_faces = face->next;
++        free(face);
++    }
+     free(priv->font_infos);
+     free(priv->path_default);
+     free(priv->family_default);
+--- a/meson.build
++++ b/meson.build
+@@ -86,6 +86,7 @@
+ # Dependencies
+ 
+ deps += cc.find_library('m', required: false)
++deps += cc.find_library('android')
+ 
+ iconv_dep = dependency('iconv', required: false)
+ if iconv_dep.found()

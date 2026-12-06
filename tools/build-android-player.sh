@@ -57,6 +57,10 @@ build_meson fribidi -Ddocs=false -Dbin=false -Dtests=false
 build_meson harfbuzz -Dauto_features=disabled -Dfreetype=enabled -Dtests=disabled -Dutilities=disabled
 asm=enabled
 if [[ "$arch" == arm ]]; then asm=disabled; fi
+font_patch="$tools_dir/patches/libass-android-fonts.patch"
+if ! git -C "$work/libass" apply --reverse --check "$font_patch" 2>/dev/null; then
+  git -C "$work/libass" apply "$font_patch"
+fi
 build_meson libass -Dauto_features=disabled -Drequire-system-font-provider=false -Dasm="$asm"
 build_meson dav1d -Denable_tools=false -Denable_tests=false
 build_meson rubberband -Dauto_features=disabled -Dfft=builtin -Dresampler=builtin

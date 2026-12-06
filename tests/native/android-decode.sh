@@ -17,6 +17,26 @@ adb push android.mkv "$remote/sample.mkv"
 ffmpeg -v error -i android.mkv -map 0:v:0 -pix_fmt yuv420p -f rawvideo -y reference.yuv
 ffmpeg -v error -i android.mkv -map 0:a:0 -f s16le -y reference.pcm
 decode() { adb shell env "LD_LIBRARY_PATH=$remote" "$remote/ffmpeg" -nostdin -v info -y "$@"; }
+python3 - <<'PY'
+from pathlib import Path
+letters = ["A", "\u6f22", "\u5b57"]
+Path("font-fallback.srt").write_text("".join(
+    f"{i + 1}\n00:00:0{i},000 --> 00:00:0{i},999\n{letter}\n\n"
+    for i, letter in enumerate(letters)), encoding="utf-8")
+PY
+adb push font-fallback.srt "$remote/font-fallback.srt"
+decode -f lavfi -i color=black:s=320x180:r=1:d=3 -vf "subtitles=$remote/font-fallback.srt" \
+  -pix_fmt gray -f rawvideo "$remote/font-fallback.gray"
+adb pull "$remote/font-fallback.gray" font-fallback.gray
+python3 - <<'PY'
+from pathlib import Path
+data = Path("font-fallback.gray").read_bytes()
+size = 320 * 180
+assert len(data) == 3 * size
+glyphs = [data[i:i + size] for i in range(0, len(data), size)]
+assert all(max(glyph) > 160 for glyph in glyphs), "A subtitle glyph was not drawn"
+assert len(set(glyphs)) == 3, "Distinct characters rendered the same glyph"
+PY
 decode -c:v h264 -i "$remote/sample.mkv" -map 0:v:0 -pix_fmt yuv420p -f rawvideo "$remote/software.yuv"
 decode -i "$remote/sample.mkv" -map 0:a:0 -f s16le "$remote/decoded.pcm"
 adb pull "$remote/software.yuv" software.yuv
