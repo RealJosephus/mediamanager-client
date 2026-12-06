@@ -25,13 +25,15 @@ test('touching hidden web and native controls reveals them before a second tap p
   await page.addInitScript(() => {
     let paused = false;
     window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
-      if (command === 'playback_status') return { title: 'Movie.mkv', time: 4, duration: 60, paused, ended: false };
+      if (command === 'playback_status') return { title: 'Movie.mkv', time: 4, duration: 60, paused, ended: false,
+        keepControlsVisible: window.keepControlsVisible };
       if (command === 'set_paused') { paused = args.paused; return; }
       throw Error('Unexpected native command ' + command);
     } };
   });
-  for (const mode of ['native', 'web']) {
+  for (const mode of ['web', 'native']) {
     const native = mode === 'native';
+    if (native) await page.clock.install();
     await page.goto(`http://127.0.0.1:${server.address().port}/${native ? '?native' : ''}`);
     const video = page.locator('.surface > video');
     if (!native) {
@@ -50,6 +52,19 @@ test('touching hidden web and native controls reveals them before a second tap p
     await pause.tap();
     await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
     if (!native) assert.equal(await video.evaluate(element => element.paused), true);
+    if (native) {
+      await page.evaluate(() => { window.keepControlsVisible = true; });
+      await page.getByRole('button', { name: 'Play', exact: true }).tap();
+      await pause.waitFor();
+      await page.clock.fastForward(6000);
+      assert.equal(await page.locator(stage + '.inactive').count(), 0);
+      assert.equal(await pause.evaluate(button => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      }), true);
+      await page.evaluate(() => { window.keepControlsVisible = false; });
+      await page.locator(stage + '.inactive').waitFor();
+    }
   }
 });
 

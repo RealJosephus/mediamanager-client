@@ -72,7 +72,13 @@ final class PlaybackPlugin: Plugin {
         }
     }
 
-    @objc func status(_ invoke: Invoke) { withPlayback(invoke) { try $0.snapshot() } }
+    @objc func status(_ invoke: Invoke) {
+        withPlayback(invoke) { player in
+            var status = try player.snapshot()
+            status["keepControlsVisible"] = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+            return status
+        }
+    }
     @objc func statistics(_ invoke: Invoke) { withPlayback(invoke) { try $0.snapshot(statistics: true) } }
     @objc func setPaused(_ invoke: Invoke) {
         withPlayback(invoke) { try $0.setPaused(invoke.parseArgs(PauseArgs.self).paused); return nil }

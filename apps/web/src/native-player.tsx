@@ -10,6 +10,7 @@ interface Status extends TransportState {
   title: string | null; immersiveAvailable?: boolean; pictureInPictureAvailable?: boolean; notice?: string; documentRevision?: number;
   stereoMode?: string; projectionMode?: string; displayAspect?: number; hasSubtitles?: boolean; savedLayout?: SavedHeadsetLayout; layoutPending?: boolean;
   safeAreaPixels?: { top: number; right: number; bottom: number; left: number };
+  keepControlsVisible?: boolean;
 }
 
 async function readStatistics(): Promise<PlaybackStatistics> {
@@ -21,7 +22,7 @@ export function NativePlayerApp() {
   const t = useMessages();
   const [state, setState] = useState<Status>({ title: null, time: 0, duration: 0, paused: true, ended: false });
   const [error, setError] = useState(''), [immersive, setImmersive] = useState(false);
-  const { stage, inactive } = useIdleControls(!state.paused && !state.ended ? state.title : null);
+  const { stage, inactive } = useIdleControls(!state.paused && !state.ended && !state.keepControlsVisible ? state.title : null);
   useEffect(() => {
     let active = true;
     let timer: number;

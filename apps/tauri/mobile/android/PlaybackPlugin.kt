@@ -39,6 +39,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private var selectionError: String? = null
     private var safeAreaPixels: JSONObject? = null
     private var documentRevision = 0L
+    private val accessibility by lazy { host.getSystemService(AccessibilityManager::class.java) }
     private var stereoMode: String? = null
     private var projectionMode: String? = null
     private var displayAspect: Double? = null
@@ -92,11 +93,11 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 surface.setPaused(restored.getBoolean("paused"))
                 documentRevision++
                 readLayout(uri)
-                val accessibility = host.getSystemService(AccessibilityManager::class.java)
-                if (accessibility?.isTouchExplorationEnabled == true) {
+                val reader = accessibility
+                if (reader?.isTouchExplorationEnabled == true) {
                     webView.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
                         override fun onComplete(requestId: Long) {
-                            if (!webView.isAttachedToWindow || host.isDestroyed || !accessibility.isEnabled) return
+                            if (!webView.isAttachedToWindow || host.isDestroyed || !reader.isEnabled) return
                             webView.requestFocus()
                             // The replacement renderer initializes its virtual nodes on the first provider request.
                             webView.accessibilityNodeProvider
@@ -230,6 +231,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         JSObject(it.status().toString()).apply {
             val available = headset != null && it.currentDocument() != null
             safeAreaPixels?.let { area -> put("safeAreaPixels", area) }
+            put("keepControlsVisible", accessibility?.isTouchExplorationEnabled == true)
             put("immersiveAvailable", available)
             if (available) {
                 put("documentRevision", documentRevision)

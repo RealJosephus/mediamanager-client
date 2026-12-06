@@ -39,6 +39,12 @@ public final class RestoredControls extends AccessibilityService {
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+        int type = event.getEventType();
+        if (type == AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED || type == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+            AccessibilityNodeInfo source = event.getSource();
+            Log.i("MMControls", AccessibilityEvent.eventTypeToString(type) + " window=" + event.getWindowId()
+                + " text=" + event.getText() + " source=" + (source == null ? null : source.getText()));
+        }
         if (!mayReopen || (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                 && event.getEventType() != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)) return;
         AccessibilityNodeInfo window = getRootInActiveWindow();
@@ -104,15 +110,16 @@ public final class RestoredControls extends AccessibilityService {
         @Override public void run() {
             Map<String, AccessibilityNodeInfo> labels = new LinkedHashMap<>();
             AccessibilityNodeInfo window = getRootInActiveWindow();
+            AccessibilityNodeInfo focused = findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY);
             if (window != null && "dev.mediamanager.client".equals(String.valueOf(window.getPackageName()))) {
                 collectLabels(window, labels);
                 AccessibilityNodeInfo stop = labels.get("Stop playback"), play = labels.get("Play");
                 if (!clicked && stop != null && play != null && play.isEnabled() && labels.containsKey(document)
                         && stop.refresh() && stop.isEnabled() && stop.isClickable()) {
-                    if (stop.isAccessibilityFocused()) {
+                    if (stop.equals(focused)) {
                         focusObserved = true;
                         if (!activate) { Log.i("MMControls", request + " OK"); return; }
-                        clicked = stop.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                        clicked = focused.performAction(AccessibilityNodeInfo.ACTION_CLICK);
                     } else if (!focusRequested) {
                         focusRequested = stop.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS);
                     }
@@ -136,6 +143,7 @@ public final class RestoredControls extends AccessibilityService {
             AccessibilityNodeInfo stop = labels.get("Stop playback");
             if (labels.containsKey(document) && stop != null && stop.isClickable() && stop.isEnabled()) stop.getBoundsInScreen(bounds);
             Log.i("MMControls", request + " Focus requested=" + focusRequested + ", focused=" + focusObserved
+                + ", focusedWindow=" + (focused == null ? null : focused.getWindowId())
                 + ", click accepted=" + clicked + ", labels=" + labels.keySet()
                 + (bounds.isEmpty() ? "" : ", stopPoint=" + bounds.centerX() + "," + bounds.centerY()));
         }
