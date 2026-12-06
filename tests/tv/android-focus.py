@@ -46,17 +46,32 @@ def remote(key):
     adb("shell", "input", "keyevent", "KEYCODE_" + key)
 
 
-def wait_pixel(name, expected):
+def wait_pixel(name, expected, point=(0.5, 0.5)):
     finish = time.monotonic() + 15
     while time.monotonic() < finish:
         data = adb("exec-out", "screencap", "-p")
         (out / (name + ".png")).write_bytes(data)
         with Image.open(io.BytesIO(data)).convert("RGB") as image:
-            pixel = image.getpixel((image.width // 2, image.height // 2))
+            pixel = image.getpixel((int(image.width * point[0]), int(image.height * point[1])))
         if max(abs(a - b) for a, b in zip(pixel, expected)) <= 8:
             return pixel
         time.sleep(0.25)
     raise AssertionError(f"{name} expected {expected}, found {pixel}")
+
+
+def press_track(name):
+    remote("DPAD_CENTER")
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if any(node.get("content-desc") == name and node.get("checked") == "true" for node in window()):
+            return
+    raise AssertionError(f"{name} was not selected")
+
+
+def track_below(pattern):
+    remote("DPAD_DOWN")
+    return wait_focus(pattern)
+
 
 def check_thumbnail(index, centered=False):
     label = f"Photo {index:03d}.png"
@@ -151,8 +166,22 @@ try:
     remote("DPAD_CENTER")
     wait_focus("Play")
     green = wait_pixel("video-paused", (0, 255, 0))
-    remote("DPAD_RIGHT")
-    wait_focus("Back 30 s")
+    remote("DPAD_UP")
+    wait_focus("Audio and subtitles")
+    remote("DPAD_CENTER")
+    wait_focus("Close")
+    track_below(r"Main · .+")
+    press_track(track_below(r"Commentary · .+"))
+    track_below("Off")
+    track_below(r"Left · .+")
+    press_track(track_below(r"Right · .+"))
+    remote("BACK")
+    wait_focus("Audio and subtitles")
+    caption = (240 / 320, 32 / 180)
+    wait_pixel("paused-subtitle", (0, 0, 255), caption)
+    if track_below("Play|Back 30 s") == "Play":
+        remote("DPAD_RIGHT")
+        wait_focus("Back 30 s")
     remote("DPAD_RIGHT")
     wait_focus("Forward 30 s")
     remote("DPAD_CENTER")
@@ -175,6 +204,20 @@ try:
         else:
             raise AssertionError(f"{mode} did not select {output}")
         wait_pixel("video-" + output, (255, 0, 254))
+        wait_pixel("subtitle-" + output, (0, 0, 255), caption)
+    remote("DPAD_UP")
+    wait_focus("Play|Back 30 s")
+    remote("DPAD_UP")
+    wait_focus("Audio and subtitles")
+    remote("DPAD_CENTER")
+    wait_focus("Close")
+    track_below(r"Main · .+")
+    commentary = track_below(r"Commentary · .+")
+    assert any(node.get("content-desc") == commentary and node.get("checked") == "true" for node in window())
+    press_track(track_below("Off"))
+    remote("BACK")
+    wait_focus("Audio and subtitles")
+    wait_pixel("paused-subtitle-off", (255, 0, 254), caption)
     remote("BACK")
     wait_focus(r"Television colors\.mkv")
     print(json.dumps({"video": "Television colors.mkv", "paused": green, "seek": magenta, "statistics": stats}), flush=True)

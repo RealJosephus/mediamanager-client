@@ -42,6 +42,7 @@ on:
       - 'tools/patches/mpv-multiview.patch'
       - 'tests/tv/**'
       - 'tests/native/android_install.py'
+      - 'tests/native/track-fixture.py'
       - 'tests/mobile/ios/TestHost.swift'
       - 'tests/mobile/enable-emulator-kvm.sh'
   workflow_dispatch:

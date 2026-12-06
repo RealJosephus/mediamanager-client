@@ -3,11 +3,12 @@ import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { useEffect, useRef, useState, type Ref } from "react";
 import { StyleSheet, Text, View, type ViewProps } from "react-native";
 import { Action } from "./Action";
+import { TrackMenu, type TrackControls } from "./TrackMenu";
 import type { CachedMedia } from "./media-files";
 
 const outputs = { auto: "common:automatic", gpu: "player:gpu", direct: "player:decoderSurface" } as const;
 type OutputMode = keyof typeof outputs;
-interface PlaybackHandle {
+interface PlaybackHandle extends TrackControls {
   playbackState(includeStatistics: boolean): Promise<string>;
   setPaused(value: boolean): Promise<void>;
   seek(seconds: number): Promise<void>;
@@ -15,6 +16,7 @@ interface PlaybackHandle {
 }
 interface PlaybackState {
   error?: string;
+  trackRevision?: number;
   time: number;
   duration: number;
   paused: boolean;
@@ -75,6 +77,8 @@ export function VideoPlayer({ item, close, insets }: {
           {[state.statistics.output, state.statistics.hardwareDecoder, state.statistics.videoCodec].filter(Boolean).join(" · ")}
         </Text> : null}
         {statistics && state?.outputNotice ? <Text className="text-osd bg-canvas text-lg">{state.outputNotice}</Text> : null}
+        {state?.trackRevision ? <TrackMenu key={state.trackRevision} revision={state.trackRevision}
+          surface={surface} insets={insets} /> : null}
         <View className="flex-row gap-3 items-center">
           <Action overlay label={playing ? t('common:pause') : t('common:play')} preferred press={() => command(handle => handle.setPaused(Boolean(playing)))} />
           <Action overlay label={t('player:backThirty')} press={() => seek(-30)} />

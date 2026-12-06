@@ -2,24 +2,19 @@ import { mediaTrackLabel } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useRef, useState } from 'react';
+import type { PlaybackTrack, PlaybackTracks, TrackKind } from '../../tauri/playback/tracks';
 import { ChoiceMenu } from './selection-controls';
-
-type TrackKind = 'audio' | 'subtitle';
-interface Track {
-  kind: TrackKind; id: number; title: string | null; language: string | null; selected: boolean;
-}
-interface TrackList { revision: number; tracks: Track[] }
 
 export function NativeTrackMenus({ revision }: { revision: number }) {
   const t = useMessages();
-  const [tracks, setTracks] = useState<Track[]>([]), [error, setError] = useState('');
+  const [tracks, setTracks] = useState<PlaybackTrack[]>([]), [error, setError] = useState('');
   const [busy, setBusy] = useState(false), [attempt, setAttempt] = useState(0);
   const active = useRef(false);
   useEffect(() => {
     let current = true;
     active.current = true;
     setError('');
-    void invoke<TrackList>('playback_tracks').then(list => {
+    void invoke<PlaybackTracks>('playback_tracks').then(list => {
       if (current && list.revision === revision) setTracks(list.tracks);
     }).catch(reason => { if (current) setError(String(reason)); });
     return () => { current = false; active.current = false; };
@@ -30,14 +25,14 @@ export function NativeTrackMenus({ revision }: { revision: number }) {
     setError('');
     try {
       await invoke('select_playback_track', { revision, kind, id });
-      const list = await invoke<TrackList>('playback_tracks');
+      const list = await invoke<PlaybackTracks>('playback_tracks');
       if (active.current && list.revision === revision) setTracks(list.tracks);
     } catch (reason) { if (active.current) setError(String(reason)); }
     finally { if (active.current) setBusy(false); }
   }
   const audio = tracks.filter(track => track.kind === 'audio'), subtitles = tracks.filter(track => track.kind === 'subtitle');
   if (audio.length < 2 && !subtitles.length && !error) return null;
-  const choice = (track: Track) => ({ value: track.id, label: mediaTrackLabel(track, track.id) });
+  const choice = (track: PlaybackTrack) => ({ value: track.id, label: mediaTrackLabel(track, track.id) });
   return <details className="native-tracks">
     <summary>{t('player:audioAndSubtitles')}</summary>
     <fieldset aria-busy={busy} aria-label={t('player:audioAndSubtitles')}>

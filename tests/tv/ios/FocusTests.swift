@@ -10,16 +10,17 @@ final class FocusTests: XCTestCase {
     @MainActor private lazy var app = XCUIApplication(bundleIdentifier: "dev.mediamanager.tv")
 
     @MainActor
-    private func centerPixel(_ expected: [Int], name: String) throws -> [UInt8] {
+    private func pixel(_ expected: [Int], name: String, x: CGFloat = 0.5, y: CGFloat = 0.5) throws -> [UInt8] {
         let deadline = Date().addingTimeInterval(12)
         let context = CIContext()
         var pixel = [UInt8](repeating: 0, count: 4)
         repeat {
             let image = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
-            let center = CGRect(x: CGFloat(image.width / 2), y: CGFloat(image.height / 2), width: 1, height: 1)
+            let sample = CGRect(x: floor(CGFloat(image.width) * x), y: CGFloat(image.height - 1) - floor(CGFloat(image.height) * y),
+                                width: 1, height: 1)
             pixel.withUnsafeMutableBytes {
                 context.render(CIImage(cgImage: image), toBitmap: $0.baseAddress!, rowBytes: 4,
-                               bounds: center, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+                               bounds: sample, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
             }
             if zip(pixel, expected).allSatisfy({ abs(Int($0.0) - $0.1) <= 8 }) { break }
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
@@ -46,7 +47,7 @@ final class FocusTests: XCTestCase {
         remote.press(.select)
         XCTAssertTrue(focused("Back to photos").waitForExistence(timeout: 10), app.debugDescription)
         let expected = [17, 29, 47].map { 35 + (index * $0) % 181 }
-        let pixel = try centerPixel(expected, name: name)
+        let photoPixel = try pixel(expected, name: name)
         remote.press(.menu)
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
         XCTAssertTrue(focused(name).waitForExistence(timeout: 10), app.debugDescription)
@@ -54,7 +55,7 @@ final class FocusTests: XCTestCase {
         XCTAssertTrue(focused(String(format: "Photo %03d.png", index - 1)).waitForExistence(timeout: 5))
         remote.press(.up)
         XCTAssertTrue(focused(String(format: "Photo %03d.png", index - 5)).waitForExistence(timeout: 5))
-        print("Restored \(name) after reading the center pixel \(pixel)")
+        print("Restored \(name) after reading the center pixel \(photoPixel)")
         remote.press(.menu)
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5)
                       || app.wait(for: .runningBackgroundSuspended, timeout: 5))
@@ -78,13 +79,52 @@ final class FocusTests: XCTestCase {
         XCTAssertTrue(focused("Pause").waitForExistence(timeout: 15), app.debugDescription)
         remote.press(.select)
         XCTAssertTrue(focused("Play").waitForExistence(timeout: 5))
-        let green = try centerPixel([0, 255, 0], name: "Paused video")
-        remote.press(.right)
+        let green = try pixel([0, 255, 0], name: "Paused video")
+        remote.press(.up)
+        XCTAssertTrue(focused("Audio and subtitles").waitForExistence(timeout: 5), app.debugDescription)
+        func openTracks() {
+            remote.press(.select)
+            XCTAssertTrue(focused("Close").waitForExistence(timeout: 5), app.debugDescription)
+        }
+        func below(_ prefix: String) -> XCUIElement {
+            remote.press(.down)
+            let choice = app.descendants(matching: .any).matching(NSPredicate(
+                format: "label BEGINSWITH %@ AND hasFocus == YES", prefix)).firstMatch
+            XCTAssertTrue(choice.waitForExistence(timeout: 5), app.debugDescription)
+            return choice
+        }
+        func selectTrack(_ choice: XCUIElement) {
+            remote.press(.select)
+            let checked = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                (choice.value as? String)?.components(separatedBy: ", ").contains("checked") == true
+            }, object: choice)
+            XCTAssertEqual(XCTWaiter.wait(for: [checked], timeout: 5), .completed, app.debugDescription)
+        }
+        openTracks()
+        _ = below("Main · ")
+        selectTrack(below("Commentary · "))
+        _ = below("Off")
+        _ = below("Left · ")
+        selectTrack(below("Right · "))
+        remote.press(.menu)
+        XCTAssertTrue(focused("Audio and subtitles").waitForExistence(timeout: 5), app.debugDescription)
+        _ = try pixel([0, 0, 255], name: "French subtitles", x: 240 / 320, y: 32 / 180)
+        openTracks()
+        _ = below("Main · ")
+        _ = below("Commentary · ")
+        selectTrack(below("Off"))
+        remote.press(.menu)
+        XCTAssertTrue(focused("Audio and subtitles").waitForExistence(timeout: 5), app.debugDescription)
+        _ = try pixel([0, 255, 0], name: "Subtitles off", x: 240 / 320, y: 32 / 180)
+        remote.press(.down)
+        let transport = app.buttons.matching(NSPredicate(format: "hasFocus == YES AND label IN %@", ["Play", "Back 30 s"])).firstMatch
+        XCTAssertTrue(transport.waitForExistence(timeout: 5), app.debugDescription)
+        if transport.label == "Play" { remote.press(.right) }
         XCTAssertTrue(focused("Back 30 s").waitForExistence(timeout: 5))
         remote.press(.right)
         XCTAssertTrue(focused("Forward 30 s").waitForExistence(timeout: 5))
         remote.press(.select)
-        let magenta = try centerPixel([255, 0, 254], name: "Paused seek")
+        let magenta = try pixel([255, 0, 254], name: "Paused seek")
         remote.press(.right)
         XCTAssertTrue(focused("Statistics").waitForExistence(timeout: 5))
         remote.press(.select)
