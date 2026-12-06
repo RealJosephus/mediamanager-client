@@ -544,6 +544,7 @@ test('preserves direct playback while opening companion audio and unlisted track
     '-c:a', 'aac', '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=jpn',
     '-disposition:a:0', 'default', '-disposition:a:1', '0', '-t', '18', '-movflags', '+faststart', movie]);
   execFileSync('ffmpeg', ['-loglevel', 'error', '-i', movie, '-map', '0:a:1', '-c:a', 'flac', join(work, 'Languages.ja.flac')]);
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-i', movie, '-map', '0:v:0', '-c', 'copy', '-f', 'matroska', join(work, 'Languages.silent.mka')]);
   const browser = await chromium.launch(); t.after(() => browser.close());
   const context = await browser.newContext({ serviceWorkers: 'block' });
   const page = await context.newPage();
@@ -592,6 +593,12 @@ test('preserves direct playback while opening companion audio and unlisted track
   await page.waitForFunction(at => Math.abs(Number(AVPlayer.Instances[0]?.currentTime) / 1000 - at) < 0.2, at);
   await captions.getByRole('button', { name: /Languages\.en\.vtt/ }).waitFor();
   await chooseTrack(audio, /Japanese/);
+  await chooseTrack(source, 'Languages.silent.mka');
+  await page.getByRole('alert').filter({ hasText: 'Could not open the audio source Languages.silent.mka.' }).waitFor();
+  await source.getByRole('button', { name: 'Audio source Original audio', exact: true }).waitFor();
+  await audio.getByRole('button', { name: /Japanese/ }).waitFor();
+  await captions.getByRole('button', { name: /Languages\.en\.vtt/ }).waitFor();
+  await page.waitForFunction(at => AVPlayer.Instances.length === 1 && Math.abs(Number(AVPlayer.Instances[0].currentTime) / 1000 - at) < 0.2, at);
   await page.getByRole('button', { name: 'Play', exact: true }).click();
   await outputTone(page, 960);
   await page.getByRole('button', { name: 'Stop playback' }).click();

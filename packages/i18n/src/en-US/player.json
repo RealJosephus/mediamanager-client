@@ -55,6 +55,7 @@
   "firstFrameTimeout": "The browser did not display the first video frame in time.",
   "decoderUnavailable": "The decoder package could not be loaded.",
   "audioUnavailable": "The default audio stream could not be opened.",
+  "audioSourceOpenFailed": "Could not open the audio source {name}.",
   "invalidSubtitleHeader": "The styled subtitle track has no script header.",
   "subtitleReadFailed": "Could not read subtitles from {name}.",
   "photos": "Photos",

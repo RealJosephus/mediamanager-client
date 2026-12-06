@@ -12,6 +12,7 @@ import { ChoiceMenu } from './selection-controls';
 import './player.css';
 
 type Probe = Awaited<ReturnType<typeof inspectLocalMedia>>;
+type PreviousAudioSource = { index: number; trackIndex: number; allTracks: boolean };
 const empty = { time: 0, duration: 0, paused: true, ended: false };
 
 function resumeState(player: FilePlayback) {
@@ -82,20 +83,35 @@ function PlayerApp() {
     return () => { removeEventListener('keydown', escape); operation.current?.abort(); void session.current?.destroy(); };
   }, []);
 
-  async function start(source?: AssociatedAudioFile<File>, resume?: ReturnType<typeof resumeState>, allAudioTracks = false) {
-    if (!file || prepared?.file !== file || !surface.current || !stage.current) return;
+  async function start(source?: AssociatedAudioFile<File>, resume?: ReturnType<typeof resumeState>, allAudioTracks = false,
+    previous?: PreviousAudioSource) {
+    const container = surface.current, frame = stage.current;
+    if (!file || prepared?.file !== file || !container || !frame) return;
     if (operation.current) return;
     const controller = new AbortController();
     operation.current = controller; setError(''); setPhase('opening');
     try {
-      const player = await playFile(surface.current, stage.current, file, prepared.probe, controller.signal,
-        message => { if (!controller.signal.aborted) setError(message); }, source, title?.captions, allAudioTracks);
+      const open = (audio: AssociatedAudioFile<File> | undefined, allTracks: boolean) =>
+        playFile(container, frame, file, prepared.probe, controller.signal,
+          message => { if (!controller.signal.aborted) setError(message); }, audio, title?.captions, allTracks);
+      let player: FilePlayback, restoreTrack = -1;
+      try { player = await open(source, allAudioTracks); }
+      catch (reason) {
+        if (!previous || controller.signal.aborted) throw reason;
+        const name = source?.input.name ?? t('player:originalAudio');
+        setError(t('player:audioSourceOpenFailed', { name }));
+        setAudioIndex(previous.index);
+        restoreTrack = previous.trackIndex;
+        player = await open(title?.companions[previous.index], previous.allTracks);
+      }
       if (controller.signal.aborted) { await player.destroy(); return; }
       session.current = player;
       player.audio?.delay?.(delay);
       await player.captions?.delay(subtitleDelay);
       if (resume) {
         if (resume.paused) await player.pause();
+        const audio = player.audio, track = audio?.tracks[restoreTrack];
+        if (audio && track && track.id !== audio.selected()) await audio.select(track.id);
         if (resume.time > 0) await player.seek(resume.time);
         const captions = player.captions, subtitle = resume.subtitle;
         if (captions && !controller.signal.aborted) {
@@ -138,10 +154,16 @@ function PlayerApp() {
       if (session.current !== player || operation.current?.signal.aborted) return;
     }
     const current = resumeState(player);
+    const audio = player.audio;
+    const previous = next === audioIndex ? undefined : {
+      index: audioIndex, trackIndex: audio?.tracks.findIndex(item => item.id === audio.selected()) ?? -1,
+      // Reopen the decoder when it supplied embedded tracks that the browser could not list.
+      allTracks: !companion && !player.hasUnlistedAudioTracks && (audio?.tracks.length ?? 0) > 1,
+    };
     const released = stop(), requested = selection.current;
     setPhase('opening'); setAudioIndex(next);
     await released;
-    if (requested === selection.current) await start(source, current, allAudioTracks);
+    if (requested === selection.current) await start(source, current, allAudioTracks, previous);
   }
   function changeSource(next: number) {
     if (audioIndex === next || !title) return;
