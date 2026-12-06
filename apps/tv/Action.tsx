@@ -6,12 +6,13 @@ const styles = StyleSheet.create({
   focused: { borderColor: "#ffffff" },
 });
 
-export function Action({ ref, label, press, preferred = false, overlay = false, checked }: {
+export function Action({ ref, label, press, onFocus, preferred = false, overlay = false, checked }: {
   ref?: Ref<PressableInstance>; label: string; press: () => void; preferred?: boolean; overlay?: boolean; checked?: boolean;
+  onFocus?: () => void;
 }) {
   return <Pressable ref={ref} accessibilityRole={checked === undefined ? "button" : "radio"} accessibilityLabel={label}
     accessibilityState={checked === undefined ? undefined : { checked }} hasTVPreferredFocus={preferred}
-    onPress={press} style={({ focused }) => [styles.button, focused && styles.focused]}>
+    onFocus={onFocus} onPress={press} style={({ focused }) => [styles.button, focused && styles.focused]}>
     <Text numberOfLines={checked === undefined ? undefined : 1} className={overlay ? "text-osd text-lg font-semibold" : "text-ink text-lg font-semibold"}>
       {checked ? "✓ " : ""}{label}
     </Text>

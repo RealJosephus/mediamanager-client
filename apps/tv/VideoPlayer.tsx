@@ -41,6 +41,7 @@ export function VideoPlayer({ item, close, insets }: {
   const [state, setState] = useState<PlaybackState>();
   const [error, setError] = useState("");
   const [statistics, setStatistics] = useState(false);
+  const [preferTransport, setPreferTransport] = useState(true);
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -86,10 +87,10 @@ export function VideoPlayer({ item, close, insets }: {
           {[state.statistics.output, state.statistics.hardwareDecoder, state.statistics.videoCodec].filter(Boolean).join(" · ")}
         </Text> : null}
         {statistics && state?.outputNotice ? <Text className="text-osd bg-canvas text-lg">{state.outputNotice}</Text> : null}
-        {state?.trackRevision ? <TrackMenu key={state.trackRevision} revision={state.trackRevision}
-          surface={surface} insets={insets} /> : null}
+        <TrackMenu key={item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets} />
         <View className="flex-row gap-3 items-center">
-          <Action overlay label={t(playLabel)} preferred press={() => command(handle => handle.setPaused(null))} />
+          <Action overlay label={t(playLabel)} preferred={preferTransport} onFocus={() => setPreferTransport(false)}
+            press={() => command(handle => handle.setPaused(null))} />
           <Action overlay label={t('player:backThirty')} press={() => seek(-30)} />
           <Action overlay label={t('player:forwardThirty')} press={() => seek(30)} />
           <Action overlay label={t('common:statistics')} press={() => setStatistics(value => !value)} />

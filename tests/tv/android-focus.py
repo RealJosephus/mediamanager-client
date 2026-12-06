@@ -81,12 +81,14 @@ def focus_forward_from_tracks():
     wait_focus("Forward 30 s")
 
 
-def wait_transport(label):
+def wait_transport(label, focus):
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        if any(node.get("content-desc") == label for node in window()):
+        nodes = window()
+        active = next((node.get("content-desc") for node in nodes if node.get("focused") == "true"), None)
+        if active == focus and any(node.get("content-desc") == label for node in nodes):
             return
-    raise AssertionError(f"The transport did not show {label}")
+    raise AssertionError(f"Expected {label} with focus on {focus}, found focus on {active}")
 
 
 def check_thumbnail(index, centered=False):
@@ -185,12 +187,11 @@ try:
     remote("DPAD_UP")
     wait_focus("Audio and subtitles")
     remote("MEDIA_PLAY")
-    wait_transport("Pause")
+    wait_transport("Pause", "Audio and subtitles")
     remote("MEDIA_PLAY")
-    wait_transport("Pause")
+    wait_transport("Pause", "Audio and subtitles")
     remote("MEDIA_PAUSE")
-    wait_transport("Play")
-    wait_focus("Audio and subtitles")
+    wait_transport("Play", "Audio and subtitles")
     remote("DPAD_CENTER")
     wait_focus("Close")
     track_below("Main · English")
@@ -239,11 +240,11 @@ try:
     wait_pixel("paused-subtitle-off", (255, 0, 254), caption)
     focus_forward_from_tracks()
     remote("MEDIA_PLAY_PAUSE")
-    wait_transport("Pause")
+    wait_transport("Pause", "Forward 30 s")
     remote("DPAD_CENTER")
-    wait_transport("Replay")
+    wait_transport("Replay", "Forward 30 s")
     remote("MEDIA_PLAY_PAUSE")
-    wait_transport("Pause")
+    wait_transport("Pause", "Forward 30 s")
     wait_pixel("replayed-video", (0, 255, 0))
     wait_focus("Forward 30 s")
     remote("BACK")

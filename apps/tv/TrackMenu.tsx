@@ -18,39 +18,42 @@ export function TrackMenu({ surface, revision, insets }: {
   insets: { paddingHorizontal: number; paddingVertical: number };
 }) {
   const t = useMessages();
-  const [tracks, setTracks] = useState<PlaybackTrack[]>([]);
+  const [list, setList] = useState<PlaybackTracks>();
   const [error, setError] = useState('');
   const [open, setOpen] = useState(false);
   const trigger = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
-  const mounted = useRef(false), pending = useRef(false);
+  const pending = useRef<symbol | null>(null);
   const load = useCallback(async (choice?: { kind: TrackKind; id: number }) => {
     const handle = surface.current;
-    if (!handle || pending.current) return;
-    pending.current = true;
+    if (!handle || !revision || pending.current) return;
+    const request = Symbol();
+    pending.current = request;
     try {
       if (choice) await handle.selectPlaybackTrack(revision, choice.kind === 'subtitle', choice.id);
-      const list: PlaybackTracks = JSON.parse(await handle.playbackTracks());
-      if (mounted.current && list.revision === revision) {
-        setTracks(list.tracks);
+      const result: PlaybackTracks = JSON.parse(await handle.playbackTracks());
+      if (pending.current === request && result.revision === revision) {
+        setList(result);
         setError('');
       }
-    } catch (reason) { if (mounted.current) setError(String(reason)); }
-    finally { pending.current = false; }
+    } catch (reason) { if (pending.current === request) setError(String(reason)); }
+    finally { if (pending.current === request) pending.current = null; }
   }, [revision, surface]);
   useEffect(() => {
-    mounted.current = true;
+    setError('');
     void load();
-    return () => { mounted.current = false; };
+    return () => { pending.current = null; };
   }, [load]);
 
   const locale = i18n.resolvedLanguage ?? i18n.language;
-  const labelled = useMemo(() => tracks.map(track => {
+  const labelled = useMemo(() => (list?.tracks ?? []).map(track => {
     let language = mediaLanguageName(track.language);
     if (language && language === track.language?.trim()) language = systemNames?.displayLanguage(language, locale) || language;
     return { ...track, label: mediaTrackLabel(track, track.id, language) };
-  }), [tracks, locale]);
+  }), [list, locale]);
   const audio = labelled.filter(track => track.kind === 'audio');
   const subtitles = labelled.filter(track => track.kind === 'subtitle');
+  // Keep the focusable trigger when the decoder reopens this title. Only the new track IDs can be selected.
+  const current = list?.revision === revision;
   if (audio.length < 2 && !subtitles.length && !error) return null;
   const option = (track: PlaybackTrack & { label: string }) => <Action key={track.kind + track.id} overlay
     label={track.label} checked={track.selected} press={() => void load(track)} />;
@@ -68,11 +71,12 @@ export function TrackMenu({ surface, revision, insets }: {
               <Text accessibilityRole="alert" className="text-osd text-lg">{error}</Text>
               <Action overlay label={t('common:retry')} press={() => void load()} />
             </> : null}
-            {audio.length > 1 && <>
+            {!current && !error && <Text className="text-osd text-lg">{t('player:opening')}</Text>}
+            {current && audio.length > 1 && <>
               <Text accessibilityRole="header" className="text-osd text-lg">{t('player:audioTrack')}</Text>
               {audio.map(option)}
             </>}
-            {subtitles.length > 0 && <>
+            {current && subtitles.length > 0 && <>
               <Text accessibilityRole="header" className="text-osd text-lg">{t('player:subtitleTrack')}</Text>
               <Action overlay label={t('common:off')} checked={!subtitles.some(track => track.selected)}
                 press={() => void load({ kind: 'subtitle', id: 0 })} />
