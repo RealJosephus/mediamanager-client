@@ -69,7 +69,8 @@ async function playFromLibrary(t, engine, format) {
       const titles = url.searchParams.has('SearchTerm') ? [] : movies;
       json(200, { Items: titles.slice(start, start + limit), TotalRecordCount: titles.length, StartIndex: start });
     } else if (url.pathname === '/media/Users/' + user + '/Items/Resume') {
-      json(200, { Items: [{ ...movies[40], UserData: { PlaybackPositionTicks: saved } }], TotalRecordCount: 1 });
+      const entries = saved ? [{ ...movies[40], UserData: { PlaybackPositionTicks: saved } }] : [];
+      json(200, { Items: entries, TotalRecordCount: entries.length });
     } else if (url.pathname === '/media/Users/' + user + '/Items/' + itemId) {
       json(200, { ...movies[40], Overview: 'The final film in the library.', RunTimeTicks: 300000000,
         UserData: { PlaybackPositionTicks: saved } });
@@ -79,7 +80,7 @@ async function playFromLibrary(t, engine, format) {
         Id: itemId, Container: format.container, SupportsDirectPlay: true, MediaStreams: [{ Type: 'Video', Codec: format.codec }],
       }] });
     } else if (url.pathname.startsWith('/media/Sessions/Playing')) {
-      if (url.pathname.endsWith('/Stopped')) saved = body.PositionTicks;
+      if (url.pathname.endsWith('/Stopped')) saved = body.PositionTicks >= 290000000 ? 0 : body.PositionTicks;
       res.writeHead(204).end();
     } else if (url.pathname === '/media/Sessions/Logout') res.writeHead(204).end();
     else json(404, {});
@@ -151,9 +152,12 @@ async function playFromLibrary(t, engine, format) {
   await page.getByRole('heading', { name: 'Continue watching' }).waitFor();
   const continuing = page.getByRole('button', { name: /^Film 41 0:/ });
   await continuing.click();
-  await resume.waitFor();
+  await resumeMovie();
+  await slider.press('End');
+  await page.getByRole('button', { name: 'Start playback', exact: true }).waitFor();
   await page.getByRole('button', { name: 'Back to movies' }).click();
-  await continuing.waitFor();
+  await page.getByText('No movies to resume.').waitFor();
+  assert.equal(await page.getByRole('heading', { name: 'Continue watching' }).evaluate(node => node === document.activeElement), true);
   assert.equal(byPath('/Items/Resume').length, 2);
   assert.ok(byPath('/Items/Resume').every(({ url }) =>
     url.searchParams.get('IncludeItemTypes') === 'Movie' && !url.searchParams.has('SearchTerm')));
@@ -161,13 +165,15 @@ async function playFromLibrary(t, engine, format) {
   await page.getByText('No movies found.').waitFor();
   assert.equal(await page.getByRole('searchbox').inputValue(), 'no match & more');
   const info = byPath('/PlaybackInfo'), starts = byPath('/Sessions/Playing'), stops = byPath('/Stopped');
-  assert.equal(info.length, 2);
+  assert.equal(info.length, 3);
   assert.ok(info[0].body.DeviceProfile.DirectPlayProfiles.some(profile =>
     profile.Container.split(',').includes(format.extension) && profile.VideoCodec === format.codec));
   assert.equal(info[0].body.StartTimeTicks, 125000000);
-  assert.equal(starts.length, 2); assert.equal(stops.length, 2);
+  assert.equal(starts.length, 3); assert.equal(stops.length, 3);
   assert.ok(stops[0].body.PositionTicks > 180000000 && stops[0].body.IsPaused);
   assert.equal(info[1].body.StartTimeTicks, stops[0].body.PositionTicks);
+  assert.equal(info[2].body.StartTimeTicks, stops[1].body.PositionTicks);
+  assert.ok(stops[2].body.PositionTicks >= 290000000);
   for (const [i, start] of starts.entries()) {
     const sessionId = (i + 1).toString().padStart(32, 'f');
     assert.equal(start.body.PlaySessionId, sessionId);

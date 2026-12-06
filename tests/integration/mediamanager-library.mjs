@@ -53,9 +53,12 @@ test('streams a scanned MediaManager movie and reads back the account resume pos
   const [{ Result }] = await scan;
   assert.equal(Result.Status, 'Completed', Result.ErrorMessage);
   await runtime.metadata.drain();
-  const username = 'Movie viewer', password = randomUUID();
-  await provision('/Users/New', { Name: username, Password: password });
-  const catalog = await connectCatalog({ address, username, password, deviceId: randomUUID(), version: '1' });
+  async function createViewer(username) {
+    const password = randomUUID();
+    await provision('/Users/New', { Name: username, Password: password });
+    return connectCatalog({ address, username, password, deviceId: randomUUID(), version: '1' });
+  }
+  const catalog = await createViewer('Movie viewer');
   try {
     const { entries } = await catalog.browse(title, 0);
     assert.deepEqual(entries.map(item => item.title), [title]);
@@ -78,6 +81,20 @@ test('streams a scanned MediaManager movie and reads back the account resume pos
     assert.notEqual(resumed.id, stream.id);
     await catalog.update(resumed.id, 'start', saved.position, false);
     await catalog.update(resumed.id, 'stop', 24, true);
+    const other = await createViewer('Second viewer');
+    try {
+      assert.equal((await other.details(movie.id)).position, 0);
+      assert.deepEqual((await other.browse('', 0, true)).entries, []);
+      const separate = await other.prepare(movie.id, 0, playbackTypes);
+      await other.update(separate.id, 'start', 0, false);
+      await other.update(separate.id, 'stop', 15, true);
+      assert.equal((await other.details(movie.id)).position, 15);
+    } finally { await other.signOut(); }
     assert.equal((await catalog.details(movie.id)).position, 24);
+    const final = await catalog.prepare(movie.id, 24, playbackTypes);
+    await catalog.update(final.id, 'start', 24, false);
+    await catalog.update(final.id, 'stop', movie.duration, true);
+    assert.equal((await catalog.details(movie.id)).position, 0);
+    assert.deepEqual((await catalog.browse('', 0, true)).entries, []);
   } finally { await catalog.signOut(); }
 });
