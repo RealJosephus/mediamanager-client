@@ -73,6 +73,22 @@ def track_below(pattern):
     return wait_focus(pattern)
 
 
+def focus_forward_from_tracks():
+    if track_below("Play|Back 30 s") == "Play":
+        remote("DPAD_RIGHT")
+        wait_focus("Back 30 s")
+    remote("DPAD_RIGHT")
+    wait_focus("Forward 30 s")
+
+
+def wait_transport(label):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if any(node.get("content-desc") == label for node in window()):
+            return
+    raise AssertionError(f"The transport did not show {label}")
+
+
 def check_thumbnail(index, centered=False):
     label = f"Photo {index:03d}.png"
     nodes = window()
@@ -168,6 +184,13 @@ try:
     green = wait_pixel("video-paused", (0, 255, 0))
     remote("DPAD_UP")
     wait_focus("Audio and subtitles")
+    remote("MEDIA_PLAY")
+    wait_transport("Pause")
+    remote("MEDIA_PLAY")
+    wait_transport("Pause")
+    remote("MEDIA_PAUSE")
+    wait_transport("Play")
+    wait_focus("Audio and subtitles")
     remote("DPAD_CENTER")
     wait_focus("Close")
     track_below(r"Main · .+")
@@ -179,11 +202,7 @@ try:
     wait_focus("Audio and subtitles")
     caption = (240 / 320, 32 / 180)
     wait_pixel("paused-subtitle", (0, 0, 255), caption)
-    if track_below("Play|Back 30 s") == "Play":
-        remote("DPAD_RIGHT")
-        wait_focus("Back 30 s")
-    remote("DPAD_RIGHT")
-    wait_focus("Forward 30 s")
+    focus_forward_from_tracks()
     remote("DPAD_CENTER")
     magenta = wait_pixel("video-seek", (255, 0, 254))
     remote("DPAD_RIGHT")
@@ -218,6 +237,15 @@ try:
     remote("BACK")
     wait_focus("Audio and subtitles")
     wait_pixel("paused-subtitle-off", (255, 0, 254), caption)
+    focus_forward_from_tracks()
+    remote("MEDIA_PLAY_PAUSE")
+    wait_transport("Pause")
+    remote("DPAD_CENTER")
+    wait_transport("Replay")
+    remote("MEDIA_PLAY_PAUSE")
+    wait_transport("Pause")
+    wait_pixel("replayed-video", (0, 255, 0))
+    wait_focus("Forward 30 s")
     remote("BACK")
     wait_focus(r"Television colors\.mkv")
     print(json.dumps({"video": "Television colors.mkv", "paused": green, "seek": magenta, "statistics": stats}), flush=True)

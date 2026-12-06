@@ -46,6 +46,14 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
         openError?.let { state.put("error", it) }
         return state.toString()
     }
+
+    fun setPaused(value: Boolean?) {
+        val state = playback.status()
+        val ended = state.getBoolean("ended")
+        val pause = value ?: (!ended && !state.getBoolean("paused"))
+        if (ended && !pause) playback.seek(0.0)
+        playback.setPaused(pause)
+    }
 }
 
 class TVPlaybackModule : Module() {
@@ -54,7 +62,7 @@ class TVPlaybackModule : Module() {
         View(TVPlaybackView::class) {
             Prop("source") { view: TVPlaybackView, uri: String? -> view.open(uri) }
             AsyncFunction("playbackState") { view: TVPlaybackView, includeStatistics: Boolean -> view.state(includeStatistics) }
-            AsyncFunction("setPaused") { view: TVPlaybackView, paused: Boolean -> view.playback.setPaused(paused) }
+            AsyncFunction("setPaused") { view: TVPlaybackView, paused: Boolean? -> view.setPaused(paused) }
             AsyncFunction("seek") { view: TVPlaybackView, seconds: Double -> view.playback.seek(seconds) }
             AsyncFunction("playbackTracks") { view: TVPlaybackView -> view.playback.tracks() }
             AsyncFunction("selectPlaybackTrack") { view: TVPlaybackView, revision: Long, subtitle: Boolean, id: Int ->

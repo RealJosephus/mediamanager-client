@@ -1,7 +1,7 @@
 import { useMessages } from '@mediamanager/i18n/react';
 import { requireNativeView, requireOptionalNativeModule } from "expo";
-import { useEffect, useRef, useState, type Ref } from "react";
-import { StyleSheet, Text, View, type ViewProps } from "react-native";
+import { useCallback, useEffect, useRef, useState, type Ref } from "react";
+import { StyleSheet, Text, useTVEventHandler, View, type ViewProps } from "react-native";
 import { Action } from "./Action";
 import { TrackMenu, type TrackControls } from "./TrackMenu";
 import type { CachedMedia } from "./media-files";
@@ -10,7 +10,7 @@ const outputs = { auto: "common:automatic", gpu: "player:gpu", direct: "player:d
 type OutputMode = keyof typeof outputs;
 interface PlaybackHandle extends TrackControls {
   playbackState(includeStatistics: boolean): Promise<string>;
-  setPaused(value: boolean): Promise<void>;
+  setPaused(value: boolean | null): Promise<void>;
   seek(seconds: number): Promise<void>;
   setVideoOutputMode(mode: OutputMode): Promise<void>;
 }
@@ -20,6 +20,7 @@ interface PlaybackState {
   time: number;
   duration: number;
   paused: boolean;
+  ended: boolean;
   outputMode?: OutputMode;
   outputNotice?: string;
   statistics?: { output?: string; hardwareDecoder?: string; videoCodec?: string };
@@ -56,10 +57,18 @@ export function VideoPlayer({ item, close, insets }: {
     void read();
     return () => { active = false; clearTimeout(timer); };
   }, [item.uri, statistics]);
-  function command(run: (handle: PlaybackHandle) => Promise<void>) {
+  const command = useCallback((run: (handle: PlaybackHandle) => Promise<void>) => {
     if (surface.current) void run(surface.current).catch(reason => setError(String(reason)));
-  }
-  const playing = state && !state.paused;
+  }, []);
+  useTVEventHandler(useCallback<Parameters<typeof useTVEventHandler>[0]>(event => {
+    if (Number(event.eventKeyAction) !== 1) return;
+    switch (event.eventType) {
+      case "playPause": command(handle => handle.setPaused(null)); break;
+      case "play": command(handle => handle.setPaused(false)); break;
+      case "pause": command(handle => handle.setPaused(true)); break;
+    }
+  }, [command]));
+  const playLabel = state?.ended ? 'common:replay' : state && !state.paused ? 'common:pause' : 'common:play';
   const seek = (delta: number) => {
     if (state && state.duration > 0) command(handle => handle.seek(Math.min(state.duration, Math.max(0, state.time + delta))));
   };
@@ -80,7 +89,7 @@ export function VideoPlayer({ item, close, insets }: {
         {state?.trackRevision ? <TrackMenu key={state.trackRevision} revision={state.trackRevision}
           surface={surface} insets={insets} /> : null}
         <View className="flex-row gap-3 items-center">
-          <Action overlay label={playing ? t('common:pause') : t('common:play')} preferred press={() => command(handle => handle.setPaused(Boolean(playing)))} />
+          <Action overlay label={t(playLabel)} preferred press={() => command(handle => handle.setPaused(null))} />
           <Action overlay label={t('player:backThirty')} press={() => seek(-30)} />
           <Action overlay label={t('player:forwardThirty')} press={() => seek(30)} />
           <Action overlay label={t('common:statistics')} press={() => setStatistics(value => !value)} />

@@ -112,8 +112,13 @@ final class TVPlaybackView: ExpoView {
         return String(decoding: try JSONSerialization.data(withJSONObject: state), as: UTF8.self)
     }
 
-    func setPaused(_ value: Bool) throws {
-        guard let player, mm_ios_player_set_paused(player, value) else { throw playbackError("Cannot change playback state") }
+    func setPaused(_ value: Bool?) throws {
+        guard let player else { throw playbackError("Open a video first") }
+        let state = try snapshot(player, statistics: false)
+        let ended = state["ended"] as? Bool == true
+        let pause = value ?? (!ended && state["paused"] as? Bool == false)
+        if ended && !pause { try seek(0) }
+        guard mm_ios_player_set_paused(player, pause) else { throw playbackError("Cannot change playback state") }
     }
 
     func seek(_ seconds: Double) throws {
@@ -142,7 +147,7 @@ public final class TVPlaybackModule: Module {
             AsyncFunction("playbackState") { (view: TVPlaybackView, includeStatistics: Bool) in
                 try view.state(includeStatistics: includeStatistics)
             }
-            AsyncFunction("setPaused") { (view: TVPlaybackView, value: Bool) in try view.setPaused(value) }
+            AsyncFunction("setPaused") { (view: TVPlaybackView, value: Bool?) in try view.setPaused(value) }
             AsyncFunction("seek") { (view: TVPlaybackView, seconds: Double) in try view.seek(seconds) }
             AsyncFunction("playbackTracks") { (view: TVPlaybackView) in try view.tracks() }
             AsyncFunction("selectPlaybackTrack") { (view: TVPlaybackView, revision: Int, subtitle: Bool, id: Int) in
