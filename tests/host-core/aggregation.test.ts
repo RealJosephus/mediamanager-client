@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  canReportPlaybackToSlot, canSyncCrossSourceStateToSlot, createConnectionSlot, isPersonalMediaSlot,
+  mergeCatalogEntries, resolveCardPresentation, resolveDetailTarget, resolveStreamDeliveryRoute, sortByLatestRelease,
+} from '../../packages/host-core/src/index.ts';
+
+test('enforces third-party stealth defaults, single-stream reporting, and admin API-key isolation', () => {
+  const mm = createConnectionSlot({
+    slotId: 'mm-1', pluginId: 'source-mediamanager', serverKind: 'mediamanager',
+    serverId: 'srv-mm', serverName: 'Home MM', userId: '1'.repeat(32), deviceId: 'd1', playable: true,
+  });
+  const jf = createConnectionSlot({
+    slotId: 'jf-1', pluginId: 'source-jellyfin', serverKind: 'jellyfin',
+    serverId: 'srv-jf', serverName: 'Friend JF', userId: '2'.repeat(32), deviceId: 'd2', playable: true,
+  });
+  const emby = createConnectionSlot({
+    slotId: 'emby-1', pluginId: 'source-emby', serverKind: 'emby',
+    serverId: 'srv-emby', serverName: 'Emby', userId: '3'.repeat(32), deviceId: 'd3', playable: true,
+  });
+  const adminKey = createConnectionSlot({
+    slotId: 'mm-admin', pluginId: 'source-mediamanager', serverKind: 'mediamanager',
+    serverId: 'srv-mm', serverName: 'Home MM Admin', userId: '0'.repeat(32), deviceId: 'd4', playable: true,
+  });
+
+  // Third-party proxy and /api/danmu probing default strictly to OFF.
+  assert.equal(jf.externalProxyEnabled, false);
+  assert.equal(jf.danmuPluginProbeEnabled, false);
+  assert.equal(emby.externalProxyEnabled, false);
+  assert.equal(emby.danmuPluginProbeEnabled, false);
+
+  // Admin API-key slots (all-zero UserId) never enter personal views or playback reporting.
+  assert.equal(adminKey.isApiKeyAdmin, true);
+  assert.equal(adminKey.playable, false);
+  assert.equal(isPersonalMediaSlot(adminKey), false);
+  assert.equal(isPersonalMediaSlot(jf), true);
+
+  // Playback events ONLY go to the single slot serving the active stream.
+  assert.equal(canReportPlaybackToSlot('jf-1', jf), true);
+  assert.equal(canReportPlaybackToSlot('jf-1', emby), false);
+  assert.equal(canReportPlaybackToSlot('jf-1', mm), false);
+
+  // Cross-source state sync is ONLY allowed toward self-hosted MediaManager, NEVER to third-party JF/Emby.
+  assert.equal(canSyncCrossSourceStateToSlot('jf-1', mm), true);
+  assert.equal(canSyncCrossSourceStateToSlot('mm-1', jf), false);
+  assert.equal(canSyncCrossSourceStateToSlot('jf-1', emby), false);
+  assert.equal(canSyncCrossSourceStateToSlot('jf-1', adminKey), false);
+});
+
+test('merges ProviderIds conservatively within the same domain without transitive conflicts', () => {
+  const merged = mergeCatalogEntries([
+    { slotId: 's1', itemId: 'm1', domain: 'movie', playable: true, title: 'Film A', providerIds: { tmdb: '100', imdb: 'TT0001' } },
+    { slotId: 's2', itemId: 'm2', domain: 'movie', playable: true, title: 'Film A (TMDB only)', providerIds: { tmdb: '100' } },
+    // Conflicting IMDb ID must NEVER merge transitively via s2!
+    { slotId: 's3', itemId: 'm3', domain: 'movie', playable: true, title: 'Wrong Film', providerIds: { tmdb: '100', imdb: 'tt9999' } },
+    // Different domain (series with same TMDB numeric ID) must NEVER merge with movie!
+    { slotId: 's1', itemId: 'tv1', domain: 'series', playable: true, title: 'Series 100', providerIds: { tmdb: '100' } },
+  ]);
+
+  assert.equal(merged.totalCountKnown, false);
+  assert.equal(merged.groups.length, 3);
+  assert.deepEqual(merged.groups[0]?.sources.map(s => s.itemId), ['m1', 'm2']);
+  assert.deepEqual(merged.groups[1]?.sources.map(s => s.itemId), ['m3']);
+  assert.deepEqual(merged.groups[2]?.sources.map(s => s.itemId), ['tv1']);
+});
+
+test('applies two-level source priority: card layer honors TMDB rank while detail layer binds playable server', () => {
+  const { groups } = mergeCatalogEntries([
+    { slotId: 'curated-mm', itemId: 'a', domain: 'series', playable: true, title: 'Curated Title', providerIds: { tmdb: '55' } },
+    { slotId: 'tmdb', itemId: '55', domain: 'series', playable: false, title: 'TMDB Title', providerIds: { tmdb: '55' } },
+    { slotId: 'rough-jf', itemId: 'b', domain: 'series', playable: true, title: 'Rough Scrape Title', providerIds: { tmdb: '55' } },
+  ]);
+  const group = groups[0]!;
+
+  // Priority: curated-mm > tmdb > rough-jf -> curated server overrides TMDB on card too.
+  assert.equal(resolveCardPresentation(group, ['curated-mm', 'tmdb', 'rough-jf']).slotId, 'curated-mm');
+
+  // Priority: tmdb > rough-jf > curated-mm -> TMDB overrides card, but detail MUST bind highest playable server (rough-jf).
+  assert.equal(resolveCardPresentation(group, ['tmdb', 'rough-jf', 'curated-mm']).slotId, 'tmdb');
+  const detail = resolveDetailTarget(group, ['tmdb', 'rough-jf', 'curated-mm']);
+  assert.equal(detail.metadataOnlyFallback, false);
+  assert.equal(detail.target.slotId, 'rough-jf');
+  assert.deepEqual(detail.playableAlternatives.map(s => s.slotId), ['rough-jf', 'curated-mm']);
+
+  // Switching edition/server switches detail target to the chosen playable server.
+  const switched = resolveDetailTarget(group, ['tmdb', 'rough-jf', 'curated-mm'], 'curated-mm');
+  assert.equal(switched.target.slotId, 'curated-mm');
+
+  // Metadata-only fallback when no playable server owns the title.
+  const tmdbOnly = mergeCatalogEntries([
+    { slotId: 'tmdb', itemId: '999', domain: 'movie', playable: false, title: 'Unowned Film', providerIds: { tmdb: '999' } },
+  ]).groups[0]!;
+  const fallback = resolveDetailTarget(tmdbOnly, ['curated-mm', 'tmdb']);
+  assert.equal(fallback.metadataOnlyFallback, true);
+  assert.equal(fallback.target.slotId, 'tmdb');
+});
+
+test('sorts movies and series by latest release or aired episode date descending and filters unreleased', () => {
+  const now = Date.parse('2026-12-08T00:00:00Z');
+  const sorted = sortByLatestRelease([
+    { domain: 'movie' as const, title: 'Future Film', premiereDate: '2027-05-01' },
+    { domain: 'movie' as const, title: 'Episode 2', premiereDate: '2026-06-01' },
+    { domain: 'movie' as const, title: 'Episode 10', premiereDate: '2026-06-01' },
+    { domain: 'series' as const, title: 'Ongoing Show', premiereDate: '2020-01-01', latestEpisodeAiredAt: '2026-12-01' },
+    { domain: 'movie' as const, title: 'Classic', year: 1999 },
+  ], { nowMs: now, excludeUnreleased: true });
+
+  assert.deepEqual(sorted.map(i => i.title), ['Ongoing Show', 'Episode 2', 'Episode 10', 'Classic']);
+});
+
+test('resolves four-tier VFS delivery by longest path prefix with static-credential and CORS safeguards', () => {
+  const rules = [
+    { pathPrefix: '/media', mode: 'server' as const },
+    { pathPrefix: '/media/cloud', mode: 'redirect-302' as const, proxyConfigured: true },
+    { pathPrefix: '/media/cloud/locked', mode: 'proxy-via-server' as const, proxyConfigured: true },
+  ];
+
+  // Longest prefix matches /media/cloud/locked over /media/cloud.
+  assert.deepEqual(resolveStreamDeliveryRoute({
+    virtualPath: '/media/cloud/locked/film.mkv', rules, requireCors: true,
+  }), { mode: 'proxy-via-server', matchedPrefix: '/media/cloud/locked' });
+
+  // Direct 302 succeeds when short-lived URL has no embedded credentials and supports CORS.
+  assert.deepEqual(resolveStreamDeliveryRoute({
+    virtualPath: '/media/cloud/open.mp4', rules, upstreamUrl: 'https://cdn.example/signed?exp=999',
+    requireCors: true, corsSupported: true,
+  }), { mode: 'redirect-302', matchedPrefix: '/media/cloud' });
+
+  // NEVER expose static credentials in a 302 redirect; downgrade to redirect-proxy (or server if no proxy).
+  assert.deepEqual(resolveStreamDeliveryRoute({
+    virtualPath: '/media/cloud/dav.mkv', rules, upstreamUrl: 'https://user:pass@dav.example/dav.mkv',
+    requireCors: false,
+  }), { mode: 'redirect-proxy', matchedPrefix: '/media/cloud', downgradedReason: 'static-credentials' });
+
+  // Browser lacking CORS on 302 target downgrades cleanly to redirect-proxy or server.
+  assert.deepEqual(resolveStreamDeliveryRoute({
+    virtualPath: '/media/cloud/nocors.mp4', rules: [{ pathPrefix: '/media/cloud', mode: 'redirect-302' }],
+    requireCors: true, corsSupported: false, proxyConfigured: false,
+  }), { mode: 'server', matchedPrefix: '/media/cloud', downgradedReason: 'missing-cors' });
+});

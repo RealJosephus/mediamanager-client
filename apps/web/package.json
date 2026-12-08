@@ -10,8 +10,10 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@mediamanager/host-core": "workspace:*",
     "@mediamanager/i18n": "workspace:*",
     "@mediamanager/libmedia-custom": "workspace:*",
+    "@mediamanager/plugin-sdk": "workspace:*",
     "@tauri-apps/api": "^2.13.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
