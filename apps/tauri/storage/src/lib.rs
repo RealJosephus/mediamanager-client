@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, Result, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Result, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -15,12 +15,7 @@ pub struct HeadsetLayout {
 
 pub struct MediaStore(Connection);
 
-const INITIAL_SCHEMA: &str =
-    include_str!("../../../../packages/sqlite-engine/schema/headset-layout.sql");
-const VERTICAL_CUBEMAP: &str =
-    include_str!("../../../../packages/sqlite-engine/schema/001-vertical-cubemap.sql");
-const MULTI_SOURCE_STORE: &str =
-    include_str!("../../../../packages/sqlite-engine/schema/002-multi-source-store.sql");
+const SCHEMA: &str = include_str!("../../../../packages/sqlite-engine/schema/schema.sql");
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -37,21 +32,8 @@ pub struct WatchProgress {
 
 impl MediaStore {
     pub fn open(path: &Path) -> Result<Self> {
-        let mut connection = Connection::open(path)?;
-        let version = |db: &Connection| {
-            db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-        };
-        if version(&connection)? < 2 {
-            let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if version(&tx)? < 1 {
-                tx.execute_batch(INITIAL_SCHEMA)?;
-                tx.execute_batch(VERTICAL_CUBEMAP)?;
-            }
-            if version(&tx)? < 2 {
-                tx.execute_batch(MULTI_SOURCE_STORE)?;
-            }
-            tx.commit()?;
-        }
+        let connection = Connection::open(path)?;
+        connection.execute_batch(SCHEMA)?;
         Ok(Self(connection))
     }
 
@@ -180,22 +162,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn upgrades_existing_layouts_and_reopens_a_saved_vertical_strip() {
+    fn reopens_a_saved_vertical_strip_alongside_cubemap_layouts() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("media.sqlite3");
-        let legacy = Connection::open(&file).unwrap();
-        legacy.execute_batch(INITIAL_SCHEMA).unwrap();
-        legacy
-            .execute_batch(
-                "INSERT INTO headset_layout VALUES ('movie', 'cubemap', 'full-tab', 1, NULL, 0.5)",
-            )
-            .unwrap();
-        assert!(
-            legacy
-                .execute("UPDATE headset_layout SET projection = 'cubemap-1x6'", [])
-                .is_err()
-        );
-        drop(legacy);
         let db = MediaStore::open(&file).unwrap();
         let mut layout = HeadsetLayout {
             projection: "cubemap".into(),
@@ -204,7 +173,7 @@ mod tests {
             lens_degrees: None,
             convergence_degrees: 0.5,
         };
-        assert_eq!(db.headset_layout("movie").unwrap().as_ref(), Some(&layout));
+        db.set_headset_layout("movie", Some(&layout)).unwrap();
         layout.projection = "cubemap-1x6".into();
         db.set_headset_layout("strip", Some(&layout)).unwrap();
         drop(db);

@@ -55,27 +55,8 @@ export interface CachedMediaRecord {
   ttlMs: number;
 }
 
-export const SCHEMA_VERSION = 2;
-
-export async function applyMigrations(
-  db: SqlExecutor,
-  scripts: { initial: string; v1: string; v2: string },
-): Promise<number> {
-  const readVersion = async () => {
-    const rows = await db.query('PRAGMA user_version');
-    return Number(rows[0]?.user_version ?? 0);
-  };
-  let version = await readVersion();
-  if (version < 1) {
-    await db.exec(scripts.initial);
-    await db.exec(scripts.v1);
-    version = await readVersion();
-  }
-  if (version < 2) {
-    await db.exec(scripts.v2);
-    version = await readVersion();
-  }
-  return version;
+export async function initializeSchema(db: SqlExecutor, schemaSql: string): Promise<void> {
+  await db.exec(schemaSql);
 }
 
 export class ClientMediaStore {

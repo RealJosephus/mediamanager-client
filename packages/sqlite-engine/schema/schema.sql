@@ -1,0 +1,67 @@
+CREATE TABLE IF NOT EXISTS headset_layout (
+    document TEXT PRIMARY KEY NOT NULL CHECK (length(document) > 0),
+    projection TEXT NOT NULL CHECK (projection IN ('flat', 'cylinder', '180', '360', 'fisheye', 'cubemap', 'eac', 'cubemap-1x6')),
+    packing TEXT NOT NULL CHECK (packing IN ('mono', 'full-sbs', 'half-sbs', 'full-tab', 'half-tab')),
+    swap_eyes INTEGER NOT NULL CHECK (swap_eyes IN (0, 1)),
+    lens_degrees INTEGER CHECK (lens_degrees BETWEEN 180 AND 220),
+    convergence_degrees REAL NOT NULL CHECK (convergence_degrees BETWEEN -2 AND 2)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS connection_slot (
+    slot_id TEXT PRIMARY KEY NOT NULL CHECK (length(slot_id) > 0),
+    plugin_id TEXT NOT NULL CHECK (length(plugin_id) > 0),
+    server_kind TEXT NOT NULL CHECK (server_kind IN ('mediamanager', 'jellyfin', 'emby', 'metadata-only', 'custom')),
+    server_id TEXT NOT NULL,
+    server_name TEXT NOT NULL,
+    address TEXT,
+    user_id TEXT,
+    username TEXT,
+    device_id TEXT NOT NULL CHECK (length(device_id) > 0),
+    playable INTEGER NOT NULL CHECK (playable IN (0, 1)),
+    is_api_key_admin INTEGER NOT NULL CHECK (is_api_key_admin IN (0, 1)),
+    external_proxy_enabled INTEGER NOT NULL DEFAULT 0 CHECK (external_proxy_enabled IN (0, 1)),
+    danmu_plugin_probe_enabled INTEGER NOT NULL DEFAULT 0 CHECK (danmu_plugin_probe_enabled IN (0, 1)),
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    priority_rank INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS plugin_storage (
+    plugin_id TEXT NOT NULL CHECK (length(plugin_id) > 0),
+    instance_slot_id TEXT NOT NULL CHECK (length(instance_slot_id) > 0),
+    storage_key TEXT NOT NULL CHECK (length(storage_key) > 0),
+    value TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (plugin_id, instance_slot_id, storage_key)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS media_cache (
+    slot_id TEXT NOT NULL CHECK (length(slot_id) > 0),
+    domain TEXT NOT NULL CHECK (domain IN ('movie', 'series', 'episode', 'album', 'track', 'book', 'photo', 'channel')),
+    item_id TEXT NOT NULL CHECK (length(item_id) > 0),
+    title TEXT NOT NULL,
+    premiere_date TEXT,
+    latest_episode_aired_at TEXT,
+    provider_ids_json TEXT NOT NULL DEFAULT '{}',
+    payload_json TEXT NOT NULL,
+    cached_at INTEGER NOT NULL,
+    ttl_ms INTEGER NOT NULL CHECK (ttl_ms >= 0),
+    PRIMARY KEY (slot_id, domain, item_id)
+) WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_media_cache_domain_release
+    ON media_cache (domain, COALESCE(latest_episode_aired_at, premiere_date) DESC);
+
+CREATE TABLE IF NOT EXISTS watch_progress (
+    slot_id TEXT NOT NULL CHECK (length(slot_id) > 0),
+    item_id TEXT NOT NULL CHECK (length(item_id) > 0),
+    media_source_id TEXT NOT NULL CHECK (length(media_source_id) > 0),
+    position_seconds REAL NOT NULL CHECK (position_seconds >= 0),
+    duration_seconds REAL NOT NULL CHECK (duration_seconds >= 0),
+    played INTEGER NOT NULL DEFAULT 0 CHECK (played IN (0, 1)),
+    updated_at INTEGER NOT NULL,
+    synced INTEGER NOT NULL DEFAULT 1 CHECK (synced IN (0, 1)),
+    PRIMARY KEY (slot_id, item_id, media_source_id)
+) WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_watch_progress_unsynced
+    ON watch_progress (synced, updated_at) WHERE synced = 0;

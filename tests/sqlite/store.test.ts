@@ -5,7 +5,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createConnectionSlot } from '../../packages/host-core/src/index.ts';
 import {
-  applyMigrations, ClientMediaStore, SCHEMA_VERSION, selectWebSqliteVfs,
+  ClientMediaStore, initializeSchema, selectWebSqliteVfs,
   type SqlExecutor, type SqlRow, type SqlValue,
 } from '../../packages/sqlite-engine/src/index.ts';
 
@@ -23,14 +23,8 @@ function nodeSqliteAdapter(db: DatabaseSync): SqlExecutor {
   };
 }
 
-async function loadSchemaScripts() {
-  const read = (name: string) => readFile(fileURLToPath(new URL(`../../packages/sqlite-engine/schema/${name}`, import.meta.url)), 'utf8');
-  const [initial, v1, v2] = await Promise.all([
-    read('headset-layout.sql'),
-    read('001-vertical-cubemap.sql'),
-    read('002-multi-source-store.sql'),
-  ]);
-  return { initial, v1, v2 };
+function loadSchema() {
+  return readFile(fileURLToPath(new URL('../../packages/sqlite-engine/schema/schema.sql', import.meta.url)), 'utf8');
 }
 
 test('selects OPFSCoopSyncVFS on secure contexts with sync handles and falls back to IDBBatchAtomicVFS on plain HTTP', () => {
@@ -48,15 +42,15 @@ test('selects OPFSCoopSyncVFS on secure contexts with sync handles and falls bac
   );
 });
 
-test('applies shared SQLite schema migrations and persists connections, scoped plugin storage, cache and watch progress', async t => {
+test('initializes the shared SQLite schema and persists connections, scoped plugin storage, cache and watch progress', async t => {
   const raw = new DatabaseSync(':memory:');
   t.after(() => raw.close());
   const db = nodeSqliteAdapter(raw);
-  const scripts = await loadSchemaScripts();
+  const schema = await loadSchema();
 
-  assert.equal(await applyMigrations(db, scripts), SCHEMA_VERSION);
-  // Re-applying migrations on an already-upgraded database is a no-op.
-  assert.equal(await applyMigrations(db, scripts), SCHEMA_VERSION);
+  await initializeSchema(db, schema);
+  // Initializing on an existing database is idempotent.
+  await initializeSchema(db, schema);
 
   let clock = 1000;
   const store = new ClientMediaStore(db, () => clock);
