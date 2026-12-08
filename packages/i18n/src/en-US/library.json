@@ -18,6 +18,8 @@
   "back": "Back to movies",
   "version": "Version",
   "versionResume": "{name} · {position}",
+  "quality": "Quality",
+  "originalQuality": "Original",
   "duration": "Duration",
   "resumePosition": "Resume position",
   "resume": "Resume playback",

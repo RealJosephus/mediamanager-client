@@ -138,3 +138,117 @@ test('loads multi-version details with independent resume positions and negotiat
     await catalog.signOut();
   }
 });
+
+test('negotiates controlled HLS DirectStream and Transcode under a base path and deletes active encodings', async t => {
+  const userId = '3'.repeat(32);
+  const token = '4'.repeat(32);
+  const itemId = '5'.repeat(32);
+  const deviceId = '6'.repeat(32);
+  const requests: RecordedRequest[] = [];
+  let sessionCount = 0;
+  let transcodeMode: 'directstream' | 'transcode' | 'cross-origin' = 'directstream';
+
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const body = await readJson(req);
+    requests.push({ method: req.method ?? 'GET', url, auth: req.headers.authorization, body });
+    const json = (status: number, value: unknown) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (url.pathname === '/sub/Users/AuthenticateByName') {
+      json(200, { User: { Id: userId, Name: 'HLS Viewer' }, AccessToken: token });
+      return;
+    }
+    if (!req.headers.authorization?.includes('Token="' + token + '"')) { json(401, {}); return; }
+    if (url.pathname === `/sub/Items/${itemId}/PlaybackInfo`) {
+      const sessionId = String(++sessionCount).padStart(32, 'a');
+      const allowDirect = body?.EnableDirectPlay !== false;
+      const reasons = transcodeMode === 'directstream' ? 'ContainerNotSupported,AudioCodecNotSupported' : 'ContainerBitrateExceedsLimit';
+      const transcodeUrl = transcodeMode === 'cross-origin'
+        ? 'https://untrusted.example/videos/' + itemId + '/master.m3u8?PlaySessionId=' + sessionId
+        : `/videos/${itemId}/master.m3u8?MediaSourceId=${itemId}&PlaySessionId=${sessionId}&TranscodeReasons=${reasons}&ApiKey=${token}`;
+      json(200, {
+        PlaySessionId: sessionId,
+        MediaSources: [{
+          Id: itemId, Container: 'mkv', Bitrate: 12000000,
+          SupportsDirectPlay: allowDirect && transcodeMode !== 'directstream',
+          SupportsTranscoding: true, TranscodingSubProtocol: 'hls', TranscodingContainer: 'mp4',
+          TranscodingUrl: transcodeUrl,
+          MediaStreams: [
+            { Type: 'Video', Index: 0, Codec: 'h264' },
+            { Type: 'Audio', Index: 1, Codec: 'dts', Language: 'eng', Title: 'Main', IsDefault: true },
+            { Type: 'Audio', Index: 2, Codec: 'aac', Language: 'jpn', Title: 'Japanese' },
+          ],
+        }],
+      });
+      return;
+    }
+    if (url.pathname.startsWith('/sub/Sessions/Playing') || url.pathname === '/sub/Videos/ActiveEncodings' || url.pathname === '/sub/Sessions/Logout') {
+      res.writeHead(204).end();
+      return;
+    }
+    json(404, {});
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise<void>(resolve => server.close(() => resolve())); });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+
+  const catalog = await connectCatalog({
+    address: `http://127.0.0.1:${address.port}/sub`,
+    username: 'HLS Viewer', password: '', deviceId, version: '1',
+  });
+  try {
+    // DirectStream (video stream copy, container/audio remux only) with leading slash resolved under /sub/.
+    const directStream = await catalog.prepare(itemId, 10, playbackTypes, true);
+    assert.equal(directStream.playMethod, 'DirectStream');
+    assert.equal(directStream.isHls, true);
+    assert.equal(directStream.extension, 'm3u8');
+    assert.ok(directStream.url.startsWith(`http://127.0.0.1:${address.port}/sub/videos/${itemId}/master.m3u8?`));
+    assert.equal(directStream.audioTracks.length, 2);
+
+    const firstPlan = requests.find(r => r.url.pathname.endsWith('/PlaybackInfo'))?.body;
+    const transcodingProfiles = (firstPlan?.DeviceProfile as { TranscodingProfiles?: Record<string, unknown>[] })?.TranscodingProfiles;
+    assert.equal(transcodingProfiles?.[0]?.Protocol, 'hls');
+    assert.equal(transcodingProfiles?.[0]?.Container, 'mp4');
+    assert.equal(transcodingProfiles?.[0]?.VideoCodec, 'h264');
+    assert.equal(transcodingProfiles?.[0]?.AudioCodec, 'aac');
+
+    // Stopping BEFORE 'start' was reported still deletes the active server encoding.
+    await catalog.update(directStream.id, 'stop', 10, true);
+    assert.equal(requests.filter(r => r.url.pathname.endsWith('/Stopped')).length, 0);
+    const firstDelete = requests.filter(r => r.method === 'DELETE' && r.url.pathname === '/sub/Videos/ActiveEncodings');
+    assert.equal(firstDelete.length, 1);
+    assert.equal(firstDelete[0]?.url.searchParams.get('deviceId'), deviceId);
+    assert.equal(firstDelete[0]?.url.searchParams.get('playSessionId'), directStream.id);
+
+    // Bitrate-capped transcode request disables DirectPlay and includes quality options below source bitrate.
+    transcodeMode = 'transcode';
+    const capped = await catalog.prepare(itemId, 20, playbackTypes, true, { maxBitrate: 4000000, audioStreamIndex: 2 });
+    assert.equal(capped.playMethod, 'Transcode');
+    assert.equal(capped.selectedQualityId, 'bitrate:4000000');
+    assert.equal(capped.audioIndex, 2);
+    assert.deepEqual(capped.qualities.map(q => q.id), ['original', 'bitrate:10000000', 'bitrate:4000000', 'bitrate:1500000', 'bitrate:720000']);
+    const cappedPlan = requests.filter(r => r.url.pathname.endsWith('/PlaybackInfo'))[1]?.body;
+    assert.equal(cappedPlan?.EnableDirectPlay, false);
+    assert.equal(cappedPlan?.MaxStreamingBitrate, 4000000);
+    assert.equal(cappedPlan?.AudioStreamIndex, 2);
+    await catalog.update(capped.id, 'start', 20, false, { audio: 2, subtitle: -1 });
+
+    // Switching back to Original stops the active transcode session and deletes ActiveEncodings first.
+    const original = await catalog.prepare(itemId, 25, playbackTypes, true);
+    assert.equal(original.playMethod, 'DirectPlay');
+    assert.equal(original.selectedQualityId, 'original');
+    const stops = requests.filter(r => r.url.pathname.endsWith('/Stopped'));
+    assert.equal(stops.length, 1);
+    assert.equal(stops[0]?.body?.PlayMethod, 'Transcode');
+    assert.equal(stops[0]?.body?.PlaySessionId, capped.id);
+    const deletes = requests.filter(r => r.method === 'DELETE' && r.url.pathname === '/sub/Videos/ActiveEncodings');
+    assert.equal(deletes.length, 2);
+    assert.equal(deletes[1]?.url.searchParams.get('playSessionId'), capped.id);
+
+    // Reject cross-origin TranscodingUrl responses.
+    transcodeMode = 'cross-origin';
+    await assert.rejects(catalog.prepare(itemId, 0, playbackTypes, true, { maxBitrate: 720000 }), /response/);
+  } finally {
+    await catalog.signOut();
+  }
+});

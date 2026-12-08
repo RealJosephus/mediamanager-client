@@ -77,7 +77,13 @@ test('streams a scanned MediaManager movie and reads back the account resume pos
   try {
     const [mkv] = (await catalog.browse(mkvTitle, 0)).entries;
     assert.equal(mkv.title, mkvTitle);
-    await assert.rejects(catalog.prepare(mkv.id, 0, playbackTypes), /unsupported/);
+    const transcoded = await catalog.prepare(mkv.id, 0, playbackTypes, false);
+    assert.equal(transcoded.isHls, true);
+    assert.equal(transcoded.extension, 'm3u8');
+    const master = await fetch(transcoded.url);
+    assert.equal(master.status, 200);
+    assert.match(await master.text(), /#EXTM3U/);
+    await catalog.update(transcoded.id, 'stop', 0, true);
     const original = await catalog.prepare(mkv.id, 0, playbackTypes, true);
     assert.equal(original.extension, 'mkv');
     assert.equal(original.contentType, undefined);

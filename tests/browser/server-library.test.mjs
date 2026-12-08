@@ -162,6 +162,142 @@ test('switches between movie versions with independent resume positions and chap
   await page.getByRole('button', { name: 'Sign in' }).waitFor();
 });
 
+test('switches between original playback and server HLS transcoding and clears active encodings', { timeout: 90000 }, async t => {
+  const player = await listen(t, await createPlayerServer());
+  const directory = await mkdtemp(join(tmpdir(), 'mm-library-hls-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directFile = join(directory, 'original.webm');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=8',
+    '-f', 'lavfi', '-i', 'sine=frequency=480:sample_rate=48000', '-t', '12',
+    '-c:v', 'libvpx', '-c:a', 'libopus', '-threads', '1', '-g', '8', directFile]);
+  const directBytes = await readFile(directFile);
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=8',
+    '-f', 'lavfi', '-i', 'sine=frequency=960:sample_rate=48000', '-t', '12',
+    '-c:v', 'libx264', '-profile:v', 'baseline', '-c:a', 'aac', '-threads', '1',
+    '-g', '8', '-keyint_min', '8', '-sc_threshold', '0', '-bf', '0',
+    '-f', 'hls', '-hls_time', '3', '-hls_playlist_type', 'vod', '-hls_segment_type', 'fmp4',
+    '-hls_fmp4_init_filename', 'init.mp4', '-hls_segment_filename', join(directory, 'seg%d.m4s'),
+    join(directory, 'transcode.m3u8')]);
+  const initBytes = await readFile(join(directory, 'init.mp4'));
+  const segmentBytes = await Promise.all([0, 1, 2, 3].map(i => readFile(join(directory, `seg${i}.m4s`))));
+
+  const user = 'a'.repeat(32), token = 'b'.repeat(32), itemId = '7'.repeat(32);
+  const requests = [];
+  let negotiations = 0;
+  const api = await listen(t, createServer(async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', player);
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, range');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Range');
+    if (req.method === 'OPTIONS') { res.writeHead(204).end(); return; }
+    const url = new URL(req.url, 'http://localhost');
+    const parts = [];
+    for await (const part of req) parts.push(part);
+    const body = parts.length ? JSON.parse(Buffer.concat(parts)) : undefined;
+    requests.push({ url, method: req.method, body });
+    const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (url.pathname === '/media/Videos/' + itemId + '/stream' && url.searchParams.get('ApiKey') === token) {
+      const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+      const start = Number(range?.[1] ?? 0), end = Math.min(Number(range?.[2] || directBytes.length - 1), directBytes.length - 1);
+      if (range) res.setHeader('Content-Range', `bytes ${start}-${end}/${directBytes.length}`);
+      res.writeHead(range ? 206 : 200, { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1 })
+        .end(req.method === 'HEAD' ? undefined : directBytes.subarray(start, end + 1));
+      return;
+    }
+    if (url.pathname === `/media/videos/${itemId}/master.m3u8` && url.searchParams.get('ApiKey') === token) {
+      const playlist = ['#EXTM3U', '#EXT-X-VERSION:7',
+        '#EXT-X-STREAM-INF:BANDWIDTH=720000,RESOLUTION=128x72,CODECS="avc1.42e01e,mp4a.40.2"',
+        `main.m3u8?ApiKey=${token}`].join('\r\n') + '\r\n';
+      res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' }).end(playlist);
+      return;
+    }
+    if (url.pathname === `/media/videos/${itemId}/main.m3u8` && url.searchParams.get('ApiKey') === token) {
+      const lines = ['#EXTM3U', '#EXT-X-PLAYLIST-TYPE:VOD', '#EXT-X-VERSION:7', '#EXT-X-TARGETDURATION:3', '#EXT-X-MEDIA-SEQUENCE:0',
+        `#EXT-X-MAP:URI="hls1/main/-1.mp4?ApiKey=${token}"`];
+      for (let i = 0; i < segmentBytes.length; i++) {
+        lines.push('#EXTINF:3.000000, nodesc', `hls1/main/${i}.mp4?ApiKey=${token}`);
+      }
+      lines.push('#EXT-X-ENDLIST', '');
+      res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' }).end(lines.join('\r\n'));
+      return;
+    }
+    const segMatch = /^\/media\/videos\/[^/]+\/hls1\/main\/(-?\d+)\.mp4$/.exec(url.pathname);
+    if (segMatch && url.searchParams.get('ApiKey') === token) {
+      const index = Number(segMatch[1]);
+      const payload = index === -1 ? initBytes : segmentBytes[index];
+      if (!payload) { json(404, {}); return; }
+      res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': payload.length }).end(payload);
+      return;
+    }
+    if (url.pathname === '/media/Users/AuthenticateByName') {
+      json(200, { User: { Id: user, Name: 'HLS viewer' }, AccessToken: token });
+      return;
+    }
+    if (!req.headers.authorization?.includes('Token="' + token + '"')) { json(401, {}); return; }
+    if (url.pathname === '/media/Users/' + user + '/Items') {
+      json(200, { Items: [{ Id: itemId, Type: 'Movie', Name: 'Adaptive Film', ProductionYear: 2026 }], TotalRecordCount: 1, StartIndex: 0 });
+    } else if (url.pathname === '/media/Users/' + user + '/Items/' + itemId) {
+      json(200, { Id: itemId, Type: 'Movie', Name: 'Adaptive Film', ProductionYear: 2026, RunTimeTicks: 120000000, UserData: { PlaybackPositionTicks: 0 } });
+    } else if (url.pathname === '/media/Items/' + itemId + '/PlaybackInfo') {
+      const sessionId = String(++negotiations).padStart(32, 'c');
+      const allowDirect = body.EnableDirectPlay !== false;
+      json(200, {
+        PlaySessionId: sessionId,
+        MediaSources: [{
+          Id: itemId, Container: 'webm', Bitrate: 5000000,
+          SupportsDirectPlay: allowDirect, SupportsTranscoding: true,
+          TranscodingSubProtocol: 'hls', TranscodingContainer: 'mp4',
+          TranscodingUrl: `/videos/${itemId}/master.m3u8?PlaySessionId=${sessionId}&TranscodeReasons=ContainerBitrateExceedsLimit&ApiKey=${token}`,
+          MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'vp8' }, { Type: 'Audio', Index: 1, Codec: 'opus', IsDefault: true }],
+        }],
+      });
+    } else if (url.pathname.startsWith('/media/Sessions/Playing') || url.pathname === '/media/Videos/ActiveEncodings' || url.pathname === '/media/Sessions/Logout') {
+      res.writeHead(204).end();
+    } else json(404, {});
+  }));
+
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(player);
+  await page.getByRole('button', { name: 'Media library' }).click();
+  await page.getByLabel('Server URL').fill(api + '/media');
+  await page.getByLabel('Username').fill('HLS viewer');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Adaptive Film 2026', exact: true }).click();
+  await page.getByRole('button', { name: 'Start playback', exact: true }).click();
+  const pause = page.getByRole('button', { name: 'Pause', exact: true });
+  await pause.waitFor();
+  await outputTone(page, 480);
+
+  const quality = page.getByRole('group', { name: 'Quality' });
+  await chooseTrack(quality, '360p · 720 kbps');
+  await pause.waitFor();
+  await outputTone(page, 960);
+  await page.waitForFunction(() => document.querySelector('.surface video')?.videoWidth === 128
+    || window.AVPlayer?.Instances.some(instance => Number(instance.getStats().videoFrameRenderCount) > 0));
+  const stats = page.locator('.playback-stats');
+  await stats.locator('summary').click();
+  await stats.getByText('Tier 4 · Server HLS transcode', { exact: true }).waitFor();
+  await stats.locator('summary').click();
+
+  await page.getByRole('button', { name: 'Stop playback' }).click();
+  await page.getByRole('button', { name: 'Start playback', exact: true }).or(page.getByRole('button', { name: 'Resume playback' })).first().waitFor();
+  await page.waitForFunction(() => !window.AVPlayer || window.AVPlayer.Instances.length === 0);
+
+  const plans = requests.filter(({ url }) => url.pathname.endsWith('/PlaybackInfo'));
+  assert.equal(plans.length, 2);
+  assert.equal(plans[1].body.EnableDirectPlay, false);
+  assert.equal(plans[1].body.MaxStreamingBitrate, 720000);
+  const stops = requests.filter(({ url }) => url.pathname.endsWith('/Stopped'));
+  assert.deepEqual(stops.map(({ body }) => body.PlayMethod), ['DirectPlay', 'Transcode']);
+  const deletes = requests.filter(({ method, url }) => method === 'DELETE' && url.pathname === '/media/Videos/ActiveEncodings');
+  assert.equal(deletes.length, 1);
+  assert.equal(deletes[0].url.searchParams.get('playSessionId'), stops[1].body.PlaySessionId);
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByRole('button', { name: 'Sign in' }).waitFor();
+});
+
 async function playFromLibrary(t, engine, format) {
   const player = await listen(t, await createPlayerServer());
   const directory = await mkdtemp(join(tmpdir(), 'mm-library-playback-'));
@@ -366,7 +502,8 @@ async function playFromLibrary(t, engine, format) {
     assert.equal(plans[1].body.StartTimeTicks, savedAfterSeek);
     assert.ok(plans[0].body.DeviceProfile.DirectPlayProfiles.some(profile => profile.Container.split(',').includes('mkv')
       && profile.VideoCodec.split(',').includes('h264') && profile.AudioCodec.split(',').includes('aac')));
-    assert.ok(plans.every(({ body }) => body.EnableTranscoding === false));
+    assert.ok(plans.every(({ body }) => body.DeviceProfile.TranscodingProfiles.some(profile =>
+      profile.Protocol === 'hls' && profile.Container === 'mp4' && profile.VideoCodec === 'h264' && profile.AudioCodec === 'aac')));
     assert.ok(byPath('/stream').some(request => request.range?.startsWith('bytes=')));
     assert.deepEqual(byPath('/Sessions/Playing').map(request => request.body.PlayMethod), ['DirectPlay', 'DirectPlay']);
     assert.equal(byPath('/Sessions/Playing')[1].body.AudioStreamIndex, 2);

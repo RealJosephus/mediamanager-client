@@ -5,9 +5,11 @@ import { playNetworkMovie, type FilePlayback } from './file-player';
 import type { openLibrarySource, LibraryMovie, LibraryStream } from './library-source';
 import { StatisticsPanel } from './playback-statistics';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
+import { ChoiceMenu } from './selection-controls';
 import { Icon, PlaybackOutput, Transport, useIdleControls } from './transport';
 
 interface Attempt { controller: AbortController; stream?: LibraryStream; player?: FilePlayback; sample?: () => void }
+interface StartOptions { position?: number; paused?: boolean; maxBitrate?: number; audioStreamIndex?: number }
 type PlayerError = 'library:unsupported' | 'library:playError' | 'library:reportError' | 'library:tapToPlay' | 'library:trackError' | 'library:outputError';
 const idle = { time: 0, duration: 0, paused: true, ended: false };
 
@@ -23,7 +25,9 @@ function selectedStream(tracks: { tracks: readonly { id: number; index?: number 
 
 function trackSelection(player: FilePlayback, stream: LibraryStream) {
   return {
-    audio: player.audio ? selectedStream(player.audio, stream.audioIndices) : stream.audioIndices.length === 1 ? stream.audioIndices[0] : undefined,
+    audio: stream.playMethod !== 'DirectPlay'
+      ? stream.audioIndex
+      : (player.audio ? selectedStream(player.audio, stream.audioIndices) : stream.audioIndices.length === 1 ? stream.audioIndices[0] : undefined),
     subtitle: player.captions && player.captions.selected() !== -1 ? selectedStream(player.captions, stream.subtitleIndices) : -1,
   };
 }
@@ -81,18 +85,21 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     catch { if (mounted.current) setError('library:reportError'); }
     finally { if (mounted.current) setPhase('idle'); }
   }
-  async function start() {
+  async function start(options: StartOptions = {}, allowBusy = false) {
     const container = surface.current, frame = stage.current;
-    if (!container || !frame || phase !== 'idle') return;
+    if (!container || !frame || (!allowBusy && phase !== 'idle')) return;
     const active: Attempt = attempt.current ?? { controller: new AbortController() };
     attempt.current = active;
     const signal = active.controller.signal;
+    const startPosition = options.position ?? movie.position;
     setPhase('opening'); setError(undefined); setAudioDelay(0); setSubtitleDelay(0);
     try {
       if (!active.stream) {
         const probe = document.createElement('video');
-        active.stream = await source.call('prepare', movie.id, movie.position, playbackTypes.filter(type => probe.canPlayType(type) !== ''),
-          typeof WebAssembly === 'object', { mediaSourceId: movie.versionId });
+        active.stream = await source.call('prepare', movie.id, startPosition, playbackTypes.filter(type => probe.canPlayType(type) !== ''),
+          typeof WebAssembly === 'object', {
+            mediaSourceId: movie.versionId, maxBitrate: options.maxBitrate, audioStreamIndex: options.audioStreamIndex,
+          });
       }
       if (signal.aborted) return;
       const stream = active.stream;
@@ -102,10 +109,12 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
         failed = true; setError('library:playError');
         if (active.player) void finish();
       };
-      const player = await playNetworkMovie(container, frame, { ...active.stream, title: movie.title, startTime: movie.position }, signal, playbackFailed);
+      const player = await playNetworkMovie(container, frame, { ...active.stream, title: movie.title, startTime: startPosition }, signal, playbackFailed);
       if (signal.aborted) { await player.destroy(); return; }
       active.player = player;
       if (failed) throw new Error('playback');
+      if (options.paused) await player.pause();
+      if (signal.aborted) return;
       let previous = player.state();
       setState(previous);
       const started = source.call('update', stream.id, 'start', previous.time, previous.paused, trackSelection(player, stream));
@@ -156,7 +165,19 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       if (mounted.current) setPhase('idle');
     }
   }
-  const active = attempt.current, player = active?.player;
+  async function switchStream(next: Pick<StartOptions, 'maxBitrate' | 'audioStreamIndex'>) {
+    const active = attempt.current;
+    const currentPlayer = active?.player;
+    const currentStream = active?.stream;
+    if (!currentPlayer || !currentStream || phase !== 'playing') return;
+    const snapshot = currentPlayer.state();
+    const audioIndex = next.audioStreamIndex ?? trackSelection(currentPlayer, currentStream).audio;
+    setPhase('opening'); setImmersive(false);
+    try { await stop(snapshot.time); } catch { /* Tear down before starting the next stream. */ }
+    if (!mounted.current) return;
+    await start({ position: snapshot.time, paused: snapshot.paused, maxBitrate: next.maxBitrate, audioStreamIndex: audioIndex }, true);
+  }
+  const active = attempt.current, player = active?.player, stream = active?.stream;
   function control(operation: Promise<void>) {
     void operation.then(() => active?.sample?.()).catch(() => { if (active === attempt.current) setError('library:playError'); });
   }
@@ -170,6 +191,14 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       active?.sample?.();
     }).catch(trackError);
   }
+  const serverAudio = stream && stream.playMethod !== 'DirectPlay' && stream.audioTracks.length > 1 ? {
+    tracks: stream.audioTracks.map(track => ({ id: track.index, index: track.index, title: track.title, language: track.language })),
+    selected: () => stream.audioIndex ?? stream.audioTracks[0]!.index,
+    select: (index: number) => {
+      const currentQuality = stream.qualities.find(entry => entry.id === stream.selectedQualityId);
+      return switchStream({ maxBitrate: currentQuality?.bitrate, audioStreamIndex: index });
+    },
+  } : undefined;
   return <>
     <section className={'stage' + (inactive ? ' inactive' : '')} ref={stage} aria-label={t('player:mediaPlayer')}>
       <div className="surface" ref={surface} />
@@ -182,9 +211,22 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     </section>
     {phase === 'playing' && player && <>
       <PlaybackOutput player={player} onError={() => { if (active === attempt.current) setError('library:outputError'); }} />
+      {stream && stream.qualities.length > 1 && <fieldset className="audio-options" disabled={disabled}>
+        <legend>{t('library:quality')}</legend>
+        <ChoiceMenu<string> label={t('library:quality')} hideLabel value={stream.selectedQualityId} disabled={disabled}
+          choices={stream.qualities.map(entry => ({
+            value: entry.id,
+            label: entry.original ? t('library:originalQuality') : entry.auto ? t('common:automatic') : entry.label,
+          }))}
+          onChange={nextId => {
+            if (nextId === stream.selectedQualityId) return;
+            const chosen = stream.qualities.find(entry => entry.id === nextId);
+            if (chosen) void switchStream({ maxBitrate: chosen.bitrate });
+          }} />
+      </fieldset>}
       {player.captions && <SubtitleTracks captions={player.captions} select={changeTrack} delay={subtitleDelay}
         onDelay={setSubtitleDelay} onError={trackError} />}
-      <AudioTracks audio={player.audio} select={changeTrack} delay={audioDelay} onDelay={setAudioDelay} />
+      <AudioTracks audio={serverAudio ?? player.audio} select={changeTrack} delay={audioDelay} onDelay={setAudioDelay} />
     </>}
     {error && <p role="alert" className="error">{t(error)}</p>}
   </>;
