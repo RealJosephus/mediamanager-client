@@ -32,6 +32,136 @@ for (const engine of [chromium, webkit]) {
     { timeout: 90000 }, t => playFromLibrary(t, engine, multiMp4));
 }
 
+test('switches between movie versions with independent resume positions and chapters', { timeout: 90000 }, async t => {
+  const player = await listen(t, await createPlayerServer());
+  const directory = await mkdtemp(join(tmpdir(), 'mm-library-versions-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const encodeVersion = (name, frequency, duration) => {
+    const file = join(directory, name);
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=4',
+      '-f', 'lavfi', '-i', `sine=frequency=${frequency}:sample_rate=48000`,
+      '-t', String(duration), '-c:v', 'libvpx', '-c:a', 'libopus', '-threads', '1', '-g', '4', file]);
+    return readFile(file);
+  };
+  const [theatricalBytes, extendedBytes] = await Promise.all([
+    encodeVersion('theatrical.webm', 480, 25),
+    encodeVersion('extended.webm', 960, 35),
+  ]);
+  const user = 'a'.repeat(32), token = 'b'.repeat(32);
+  const primaryId = '1'.repeat(32), extendedId = '2'.repeat(32);
+  const saved = new Map([[primaryId, 0], [extendedId, 150000000]]);
+  const requests = [];
+  let negotiations = 0;
+  const api = await listen(t, createServer(async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', player);
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, range');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, OPTIONS');
+    res.setHeader('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Range');
+    if (req.method === 'OPTIONS') { res.writeHead(204).end(); return; }
+    const url = new URL(req.url, 'http://localhost');
+    const parts = [];
+    for await (const part of req) parts.push(part);
+    const body = parts.length ? JSON.parse(Buffer.concat(parts)) : undefined;
+    requests.push({ url, method: req.method, body });
+    const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (url.pathname === '/media/Videos/' + primaryId + '/stream' && url.searchParams.get('ApiKey') === token) {
+      const media = url.searchParams.get('MediaSourceId') === extendedId ? extendedBytes : theatricalBytes;
+      const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+      const start = Number(range?.[1] ?? 0), end = Math.min(Number(range?.[2] || media.length - 1), media.length - 1);
+      if (range) res.setHeader('Content-Range', `bytes ${start}-${end}/${media.length}`);
+      res.writeHead(range ? 206 : 200, { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1 })
+        .end(req.method === 'HEAD' ? undefined : media.subarray(start, end + 1));
+      return;
+    }
+    if (url.pathname === '/media/Users/AuthenticateByName') {
+      json(200, { User: { Id: user, Name: 'Version viewer' }, AccessToken: token });
+      return;
+    }
+    if (!req.headers.authorization?.includes('Token="' + token + '"')) { json(401, {}); return; }
+    if (url.pathname === '/media/Users/' + user + '/Items') {
+      json(200, { Items: [{ Id: primaryId, Type: 'Movie', Name: 'Dual Cut', ProductionYear: 2026 }], TotalRecordCount: 1, StartIndex: 0 });
+    } else if (url.pathname === '/media/Users/' + user + '/Items/' + primaryId) {
+      json(200, {
+        Id: primaryId, Type: 'Movie', Name: 'Dual Cut', ProductionYear: 2026, Overview: 'Two cuts.',
+        RunTimeTicks: 250000000,
+        Chapters: [{ StartPositionTicks: 0, Name: 'Prologue' }, { StartPositionTicks: 150000000, Name: 'Intermission' }],
+        UserData: { PlaybackPositionTicks: saved.get(primaryId) ?? 0 },
+        MediaSources: [
+          { Id: extendedId, Name: 'Extended Cut', RunTimeTicks: 350000000, Container: 'webm' },
+          { Id: primaryId, Name: 'Theatrical', RunTimeTicks: 250000000, Container: 'webm' },
+        ],
+      });
+    } else if (url.pathname === '/media/Users/' + user + '/Items/' + extendedId) {
+      json(200, {
+        Id: extendedId, Type: 'Movie', Name: 'Dual Cut', RunTimeTicks: 350000000,
+        Chapters: [{ StartPositionTicks: 0, Name: 'Overture' }, { StartPositionTicks: 250000000, Name: 'Epilogue' }],
+        UserData: { PlaybackPositionTicks: saved.get(extendedId) ?? 0 },
+      });
+    } else if (url.pathname === '/media/Items/' + primaryId + '/PlaybackInfo') {
+      const requested = body.MediaSourceId;
+      json(200, {
+        PlaySessionId: String(++negotiations).padStart(32, 'f'),
+        MediaSources: [{
+          Id: requested, Container: 'webm', SupportsDirectPlay: true,
+          MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'vp8' }, { Type: 'Audio', Index: 1, Codec: 'opus', IsDefault: true }],
+        }],
+      });
+    } else if (url.pathname.startsWith('/media/Sessions/Playing')) {
+      if (url.pathname.endsWith('/Stopped')) saved.set(body.MediaSourceId, body.PositionTicks);
+      res.writeHead(204).end();
+    } else if (url.pathname === '/media/Sessions/Logout') res.writeHead(204).end();
+    else json(404, {});
+  }));
+
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(player);
+  await page.getByRole('button', { name: 'Media library' }).click();
+  await page.getByLabel('Server URL').fill(api + '/media');
+  await page.getByLabel('Username').fill('Version viewer');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Dual Cut 2026', exact: true }).click();
+  await page.getByText('Two cuts.').waitFor();
+  assert.equal(await page.locator('select').count(), 0);
+  const versionGroup = page.getByRole('group', { name: 'Version' });
+  await versionGroup.getByRole('button', { name: 'Version Extended Cut · 0:15' }).waitFor();
+  assert.deepEqual(await page.locator('.library-detail dd').allTextContents(), ['0:35', '0:15']);
+
+  await page.getByRole('button', { name: 'Resume playback' }).click();
+  const pause = page.getByRole('button', { name: 'Pause', exact: true });
+  await pause.waitFor();
+  await outputTone(page, 960);
+  const slider = page.getByRole('slider', { name: 'Seek' });
+  await slider.press('PageUp');
+  await page.waitForFunction(() => document.querySelector('input[type=range]')?.getAttribute('aria-valuetext')?.includes('Epilogue'));
+  await pause.click();
+  await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
+
+  await chooseTrack(versionGroup, 'Theatrical');
+  await page.getByRole('button', { name: 'Start playback', exact: true }).waitFor();
+  assert.deepEqual(await page.locator('.library-detail dd').allTextContents(), ['0:25']);
+  await page.getByRole('button', { name: 'Start playback', exact: true }).click();
+  await pause.waitFor();
+  await outputTone(page, 480);
+  await slider.press('PageUp');
+  await page.waitForFunction(() => document.querySelector('input[type=range]')?.getAttribute('aria-valuetext')?.includes('Intermission'));
+  await page.getByRole('button', { name: 'Stop playback' }).click();
+  await page.getByRole('button', { name: 'Resume playback' }).waitFor();
+
+  await versionGroup.getByRole('button', { expanded: false }).click();
+  const options = await versionGroup.getByRole('option').allTextContents();
+  assert.match(options[0], /^Extended Cut · 0:2[567]$/);
+  assert.match(options[1], /^Theatrical · 0:1[567]$/);
+  const stops = requests.filter(({ url }) => url.pathname.endsWith('/Stopped'));
+  assert.deepEqual(stops.map(({ body }) => [body.ItemId, body.MediaSourceId]), [
+    [primaryId, extendedId],
+    [primaryId, primaryId],
+  ]);
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByRole('button', { name: 'Sign in' }).waitFor();
+});
+
 async function playFromLibrary(t, engine, format) {
   const player = await listen(t, await createPlayerServer());
   const directory = await mkdtemp(join(tmpdir(), 'mm-library-playback-'));

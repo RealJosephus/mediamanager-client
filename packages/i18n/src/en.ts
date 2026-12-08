@@ -8,6 +8,7 @@ type Namespace = keyof typeof english;
 export type MessageKey = { [N in Namespace]: `${N}:${keyof typeof english[N] & string}` }[Namespace];
 
 export const messageFields = {
+  'library:versionResume': ["name", "position"],
   'player:seekPosition': ["duration", "position"],
   'player:seekChapterPosition': ["chapter", "duration", "position"],
   'player:numberedTrack': ["number"],

@@ -31,7 +31,7 @@ function trackSelection(player: FilePlayback, stream: LibraryStream) {
 export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped }: {
   movie: LibraryMovie;
   source: ReturnType<typeof openLibrarySource>;
-  release: RefObject<(() => Promise<void>) | null>;
+  release: RefObject<(() => Promise<boolean>) | null>;
   disabled: boolean;
   onStopped(): void;
 }) {
@@ -47,13 +47,14 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
   function stop(completedAt?: number) {
     const active = attempt.current;
     attempt.current = null;
-    const snapshot = active?.player?.state();
+    if (!active) return Promise.resolve(false);
+    const snapshot = active.player?.state();
     // Both the media element and the decoder release their clocks during teardown.
     const position = completedAt ?? snapshot?.time ?? movie.position, paused = snapshot?.paused ?? true;
-    const tracks = active?.stream && active.player && trackSelection(active.player, active.stream);
-    active?.controller.abort();
-    const report = active?.stream && source.call('update', active.stream.id, 'stop', position, paused, tracks);
-    return Promise.all([report, active?.player?.destroy()]).then(() => {});
+    const tracks = active.stream && active.player && trackSelection(active.player, active.stream);
+    active.controller.abort();
+    const report = active.stream && source.call('update', active.stream.id, 'stop', position, paused, tracks);
+    return Promise.all([report, active.player?.destroy()]).then(() => true);
   }
   useLayoutEffect(() => {
     mounted.current = true;
@@ -72,7 +73,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       window.removeEventListener('keydown', escape);
       void stop().catch(() => {});
     };
-  }, [movie.id, source, release]);
+  }, [movie.id, movie.versionId, source, release]);
 
   async function finish(completedAt?: number) {
     setPhase('stopping'); setImmersive(false);
@@ -91,7 +92,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       if (!active.stream) {
         const probe = document.createElement('video');
         active.stream = await source.call('prepare', movie.id, movie.position, playbackTypes.filter(type => probe.canPlayType(type) !== ''),
-          typeof WebAssembly === 'object');
+          typeof WebAssembly === 'object', { mediaSourceId: movie.versionId });
       }
       if (signal.aborted) return;
       const stream = active.stream;

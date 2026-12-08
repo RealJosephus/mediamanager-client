@@ -53,9 +53,18 @@ function movieChapters(entries, duration) {
   return chapters.sort((a, b) => a.start - b.start);
 }
 
+/** @param {string} left @param {string} right */
+function sameId(left, right) {
+  return left.replaceAll('-', '').toLowerCase() === right.replaceAll('-', '').toLowerCase();
+}
+
 /**
+ * @typedef {{ Id?: string, Name?: string, RunTimeTicks?: number | string, Container?: string, Bitrate?: number }} MediaSourceDto
  * @typedef {{ Id?: string, Name?: string, Type?: string, ProductionYear?: number,
- *   Overview?: string, RunTimeTicks?: number | string, UserData?: { PlaybackPositionTicks?: number | string } }} MovieDto
+ *   Overview?: string, RunTimeTicks?: number | string, Chapters?: unknown,
+ *   MediaSources?: MediaSourceDto[], UserData?: { PlaybackPositionTicks?: number | string } }} MovieDto
+ * @typedef {{ id: string, name: string, duration: number, position: number,
+ *   chapters: { start: number, title: string }[], container?: string, bitrate?: number }} MediaVersion
  * @param {MovieDto} item
  */
 function movie(item) {
@@ -135,16 +144,53 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       const next = offset + entries.length;
       return { entries, next: entries.length && next < result.TotalRecordCount ? next : null };
     },
-    /** @param {string} id */
-    async details(id) {
+    /** @param {string} id @param {string} [selectedVersionId] */
+    async details(id, selectedVersionId) {
       if (!guid.test(id)) throw new Error('response');
+      /** @type {MovieDto} */
       const item = await (await request(items + '/' + id)).json();
       const detail = movie(item);
-      return { ...detail, chapters: movieChapters(item.Chapters, detail.duration) };
+      const baseChapters = movieChapters(item.Chapters, detail.duration);
+      /** @type {MediaSourceDto[]} */
+      const rawSources = [];
+      for (const candidate of Array.isArray(item.MediaSources) ? item.MediaSources : []) {
+        if (typeof candidate?.Id !== 'string' || !guid.test(candidate.Id)) continue;
+        if (rawSources.some(existing => sameId(String(existing.Id), String(candidate.Id)))) continue;
+        rawSources.push(candidate);
+      }
+      const fallbackVersion = { id: detail.id, name: detail.title, duration: detail.duration, position: detail.position, chapters: baseChapters };
+      /** @type {MediaVersion[]} */
+      const versions = rawSources.length ? await Promise.all(rawSources.map(async source => {
+        const sourceId = String(source.Id);
+        const name = typeof source.Name === 'string' && source.Name.trim() ? source.Name.trim() : detail.title;
+        const container = typeof source.Container === 'string' && source.Container.trim() ? source.Container.trim() : undefined;
+        const bitrate = typeof source.Bitrate === 'number' && Number.isFinite(source.Bitrate) && source.Bitrate > 0 ? source.Bitrate : undefined;
+        let duration = seconds(source.RunTimeTicks) || detail.duration;
+        if (sameId(sourceId, detail.id)) {
+          return { id: sourceId, name, duration, position: detail.position, chapters: baseChapters, container, bitrate };
+        }
+        let position = 0, chapters = /** @type {{ start: number, title: string }[]} */ ([]);
+        if (rawSources.length > 1) {
+          try {
+            /** @type {MovieDto} */
+            const versionItem = await (await request(items + '/' + sourceId)).json();
+            const versionDuration = seconds(versionItem?.RunTimeTicks);
+            if (versionDuration > 0) duration = versionDuration;
+            position = seconds(versionItem?.UserData?.PlaybackPositionTicks);
+            chapters = movieChapters(versionItem?.Chapters, duration);
+          } catch (reason) {
+            if (reason instanceof Error && reason.message === 'unauthorized') throw reason;
+          }
+        }
+        return { id: sourceId, name, duration, position, chapters, container, bitrate };
+      })) : [fallbackVersion];
+      const active = (selectedVersionId ? versions.find(entry => sameId(entry.id, selectedVersionId)) : undefined) ?? versions[0] ?? fallbackVersion;
+      return { ...detail, versionId: active.id, duration: active.duration, position: active.position, chapters: active.chapters, versions };
     },
-    /** @param {string} itemId @param {number} position @param {string[]} supported @param {boolean} [useDecoder] */
-    async prepare(itemId, position, supported, useDecoder = false) {
-      if (!guid.test(itemId)) throw new Error('response');
+    /** @param {string} itemId @param {number} position @param {string[]} supported @param {boolean} [useDecoder] @param {{ mediaSourceId?: string }} [options] */
+    async prepare(itemId, position, supported, useDecoder = false, options = {}) {
+      const requestedSourceId = typeof options?.mediaSourceId === 'string' ? options.mediaSourceId : itemId;
+      if (!guid.test(itemId) || !guid.test(requestedSourceId)) throw new Error('response');
       await finish();
       const formats = directFormats.filter(format => supported.includes(format.mime));
       const DirectPlayProfiles = formats.map(format => ({
@@ -157,13 +203,13 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       }
       if (!DirectPlayProfiles.length) throw new Error('unsupported');
       const result = await (await request('Items/' + itemId + '/PlaybackInfo', { method: 'POST', body: JSON.stringify({
-        UserId: login.User.Id, MediaSourceId: itemId, StartTimeTicks: ticks(position), SubtitleStreamIndex: -1,
+        UserId: login.User.Id, MediaSourceId: requestedSourceId, StartTimeTicks: ticks(position), SubtitleStreamIndex: -1,
         EnableDirectPlay: true, EnableDirectStream: false, EnableTranscoding: false,
         DeviceProfile: { MaxStreamingBitrate: 2147483647, DirectPlayProfiles },
       }) })).json();
       const source = Array.isArray(result.MediaSources) && result.MediaSources.find(
         /** @param {{Id?: string, SupportsDirectPlay?: boolean}} candidate */ candidate =>
-          candidate?.Id?.toLowerCase() === itemId.toLowerCase() && candidate.SupportsDirectPlay);
+          typeof candidate?.Id === 'string' && sameId(candidate.Id, requestedSourceId) && candidate.SupportsDirectPlay);
       if (!source || source.RequiresOpening || !Array.isArray(source.MediaStreams)) throw new Error('unsupported');
       /** @typedef {{ Type: string, Index?: number, Codec?: string, IsDefault?: boolean, IsExternal?: boolean, IsAttachedPic?: boolean, BitDepth?: number, Profile?: string }} Stream */
       const streams = /** @type {Stream[]} */ (source.MediaStreams);

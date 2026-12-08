@@ -3,6 +3,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useRef, useState } from 'react';
 import { openLibrarySource, tabDeviceId, type LibraryMovie, type LibraryPage } from './library-source';
 import { LibraryMoviePlayer } from './library-movie-player';
+import { ChoiceMenu } from './selection-controls';
 
 type Source = ReturnType<typeof openLibrarySource>;
 type LibraryMessage = Extract<MessageKey, `library:${string}`>;
@@ -10,7 +11,7 @@ type LibraryMessage = Extract<MessageKey, `library:${string}`>;
 export function ServerLibrary() {
   const t = useMessages();
   const source = useRef<Source | null>(null);
-  const release = useRef<(() => Promise<void>) | null>(null);
+  const release = useRef<(() => Promise<boolean>) | null>(null);
   const [address, setAddress] = useState(''), [username, setUsername] = useState(''), [password, setPassword] = useState('');
   const [account, setAccount] = useState<string | null>(null);
   const [draft, setDraft] = useState(''), [search, setSearch] = useState('');
@@ -109,8 +110,26 @@ export function ServerLibrary() {
           }, result => { setPage(result); setMovie(undefined); });
         }}>{t('library:back')}</button>
         <h1 ref={title} tabIndex={-1} dir="auto">{movie.title}</h1>
-        {source.current && <LibraryMoviePlayer key={movie.id} movie={movie} source={source.current} release={release} disabled={busy}
-          onStopped={() => void run(active => active.call('details', movie.id), setMovie)} />}
+        {movie.versions.length > 1 && <fieldset className="audio-options library-version" disabled={busy}>
+          <legend>{t('library:version')}</legend>
+          <ChoiceMenu<string> label={t('library:version')} hideLabel value={movie.versionId} disabled={busy}
+            choices={movie.versions.map(entry => ({
+              value: entry.id,
+              label: entry.position > 0 ? t('library:versionResume', { name: entry.name, position: formatPlaybackTime(entry.position) }) : entry.name,
+            }))}
+            onChange={nextVersionId => {
+              if (nextVersionId === movie.versionId) return;
+              void run(async active => {
+                const stopped = await release.current?.();
+                if (stopped) return active.call('details', movie.id, nextVersionId);
+                const selectedVersion = movie.versions.find(entry => entry.id === nextVersionId);
+                return selectedVersion ? { ...movie, versionId: selectedVersion.id, duration: selectedVersion.duration,
+                  position: selectedVersion.position, chapters: selectedVersion.chapters } : movie;
+              }, setMovie);
+            }} />
+        </fieldset>}
+        {source.current && <LibraryMoviePlayer key={movie.id + ':' + movie.versionId} movie={movie} source={source.current} release={release} disabled={busy}
+          onStopped={() => void run(active => active.call('details', movie.id, movie.versionId), setMovie)} />}
         {movie.year && <p>{movie.year}</p>}
         {movie.overview && <p dir="auto">{movie.overview}</p>}
         <dl>{movie.duration > 0 && <><dt>{t('library:duration')}</dt><dd>{formatPlaybackTime(movie.duration)}</dd></>}

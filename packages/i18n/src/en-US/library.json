@@ -16,6 +16,8 @@
   "loading": "Loading…",
   "empty": "No movies found.",
   "back": "Back to movies",
+  "version": "Version",
+  "versionResume": "{name} · {position}",
   "duration": "Duration",
   "resumePosition": "Resume position",
   "resume": "Resume playback",
