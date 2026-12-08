@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { chromium, firefox, webkit } from 'playwright';
+import { PNG } from 'pngjs';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { chooseTrack, outputTone } from './playback-controls.mjs';
 
@@ -294,6 +295,129 @@ test('switches between original playback and server HLS transcoding and clears a
   const deletes = requests.filter(({ method, url }) => method === 'DELETE' && url.pathname === '/media/Videos/ActiveEncodings');
   assert.equal(deletes.length, 1);
   assert.equal(deletes[0].url.searchParams.get('playSessionId'), stops[1].body.PlaySessionId);
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByRole('button', { name: 'Sign in' }).waitFor();
+});
+
+test('loads external SRT and ASS server subtitles lazily and reports their stream index', { timeout: 90000 }, async t => {
+  const player = await listen(t, await createPlayerServer());
+  const directory = await mkdtemp(join(tmpdir(), 'mm-library-subs-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const videoFile = join(directory, 'movie.webm');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=128x72:r=8',
+    '-f', 'lavfi', '-i', 'sine=frequency=480:sample_rate=48000', '-t', '10',
+    '-c:v', 'libvpx', '-c:a', 'libopus', '-threads', '1', '-g', '8', videoFile]);
+  const videoBytes = await readFile(videoFile);
+  const srtBody = '1\n00:00:00,000 --> 00:00:10,000\nExternal SRT line\n';
+  const assBody = [
+    '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 128', 'PlayResY: 72', '',
+    '[V4+ Styles]', 'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    'Style: Default,DejaVu Sans,28,&H0000FF00,&H000000FF,&H00000000,&H00000000,1,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1', '',
+    '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    'Dialogue: 0,0:00:00.00,0:00:10.00,Default,,0,0,0,,Styled ASS',
+  ].join('\n');
+
+  const user = 'a'.repeat(32), token = 'b'.repeat(32), itemId = '8'.repeat(32);
+  const requests = [], subtitleFetches = [];
+  const api = await listen(t, createServer(async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', player);
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, range');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, OPTIONS');
+    res.setHeader('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Range');
+    if (req.method === 'OPTIONS') { res.writeHead(204).end(); return; }
+    const url = new URL(req.url, 'http://localhost');
+    const parts = [];
+    for await (const part of req) parts.push(part);
+    const body = parts.length ? JSON.parse(Buffer.concat(parts)) : undefined;
+    requests.push({ url, method: req.method, body });
+    const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (url.pathname === '/media/Videos/' + itemId + '/stream' && url.searchParams.get('ApiKey') === token) {
+      const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+      const start = Number(range?.[1] ?? 0), end = Math.min(Number(range?.[2] || videoBytes.length - 1), videoBytes.length - 1);
+      if (range) res.setHeader('Content-Range', `bytes ${start}-${end}/${videoBytes.length}`);
+      res.writeHead(range ? 206 : 200, { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1 })
+        .end(req.method === 'HEAD' ? undefined : videoBytes.subarray(start, end + 1));
+      return;
+    }
+    if (url.pathname === `/media/Videos/${itemId}/${itemId}/Subtitles/4/0/Stream.srt` && url.searchParams.get('ApiKey') === token) {
+      subtitleFetches.push('srt');
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }).end(srtBody);
+      return;
+    }
+    if (url.pathname === `/media/Videos/${itemId}/${itemId}/Subtitles/5/0/Stream.ass` && url.searchParams.get('ApiKey') === token) {
+      subtitleFetches.push('ass');
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }).end(assBody);
+      return;
+    }
+    if (url.pathname === '/media/Users/AuthenticateByName') {
+      json(200, { User: { Id: user, Name: 'Caption viewer' }, AccessToken: token });
+      return;
+    }
+    if (!req.headers.authorization?.includes('Token="' + token + '"')) { json(401, {}); return; }
+    if (url.pathname === '/media/Users/' + user + '/Items') {
+      json(200, { Items: [{ Id: itemId, Type: 'Movie', Name: 'Captioned Film', ProductionYear: 2026 }], TotalRecordCount: 1, StartIndex: 0 });
+    } else if (url.pathname === '/media/Users/' + user + '/Items/' + itemId) {
+      json(200, { Id: itemId, Type: 'Movie', Name: 'Captioned Film', ProductionYear: 2026, RunTimeTicks: 100000000, UserData: { PlaybackPositionTicks: 0 } });
+    } else if (url.pathname === '/media/Items/' + itemId + '/PlaybackInfo') {
+      json(200, {
+        PlaySessionId: 'd'.repeat(32),
+        MediaSources: [{
+          Id: itemId, Container: 'webm', SupportsDirectPlay: true,
+          MediaStreams: [
+            { Type: 'Video', Index: 0, Codec: 'vp8' },
+            { Type: 'Audio', Index: 1, Codec: 'opus', IsDefault: true },
+            { Type: 'Subtitle', Index: 4, Codec: 'srt', IsExternal: true, Language: 'eng', Title: 'Plain', DeliveryMethod: 'External',
+              DeliveryUrl: `/Videos/${itemId}/${itemId}/Subtitles/4/0/Stream.srt?ApiKey=${token}` },
+            { Type: 'Subtitle', Index: 5, Codec: 'ass', IsExternal: true, Language: 'jpn', Title: 'Styled', DeliveryMethod: 'External',
+              DeliveryUrl: `/Videos/${itemId}/${itemId}/Subtitles/5/0/Stream.ass?ApiKey=${token}` },
+          ],
+        }],
+      });
+    } else if (url.pathname.startsWith('/media/Sessions/')) res.writeHead(204).end();
+    else json(404, {});
+  }));
+
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(player);
+  await page.getByRole('button', { name: 'Media library' }).click();
+  await page.getByLabel('Server URL').fill(api + '/media');
+  await page.getByLabel('Username').fill('Caption viewer');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Captioned Film 2026', exact: true }).click();
+  await page.getByRole('button', { name: 'Start playback', exact: true }).click();
+  await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+  assert.deepEqual(subtitleFetches, []);
+
+  const subtitles = page.getByRole('group', { name: 'Subtitles' });
+  await chooseTrack(subtitles, 'Plain · English');
+  await page.waitForFunction(() => Array.from(document.querySelector('.surface video')?.textTracks ?? [])
+    .some(track => track.mode === 'showing' && Array.from(track.activeCues ?? []).some(cue => cue.text === 'External SRT line')));
+  assert.deepEqual(subtitleFetches, ['srt']);
+
+  await chooseTrack(subtitles, 'Styled · Japanese');
+  let greenPixels = 0;
+  const deadline = Date.now() + 10000;
+  while (greenPixels < 20 && Date.now() < deadline) {
+    const { data } = PNG.sync.read(await page.locator('.surface').screenshot());
+    greenPixels = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] < 60 && data[i + 1] > 180 && data[i + 2] < 60) greenPixels++;
+    }
+    if (greenPixels < 20) await new Promise(resolve => setTimeout(resolve, 120));
+  }
+  assert.ok(greenPixels >= 20, 'External ASS subtitle should render visible green glyphs over the black video');
+  assert.deepEqual(subtitleFetches, ['srt', 'ass']);
+
+  await chooseTrack(subtitles, 'Off');
+  await page.getByRole('button', { name: 'Stop playback' }).click();
+  await page.getByRole('button', { name: 'Start playback', exact: true }).or(page.getByRole('button', { name: 'Resume playback' })).first().waitFor();
+  const progress = requests.filter(({ url }) => url.pathname.endsWith('/Progress'));
+  assert.ok(progress.some(({ body }) => body.SubtitleStreamIndex === 4));
+  assert.ok(progress.some(({ body }) => body.SubtitleStreamIndex === 5));
+  const stopped = requests.find(({ url }) => url.pathname.endsWith('/Stopped'));
+  assert.equal(stopped.body.SubtitleStreamIndex, -1);
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByRole('button', { name: 'Sign in' }).waitFor();
 });

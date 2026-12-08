@@ -252,3 +252,68 @@ test('negotiates controlled HLS DirectStream and Transcode under a base path and
     await catalog.signOut();
   }
 });
+
+test('collects external subtitle deliveries under base paths and skips untrusted URLs or MKV duplicates', async t => {
+  const userId = '7'.repeat(32);
+  const token = '8'.repeat(32);
+  const itemId = '9'.repeat(32);
+  let lastProfile: Record<string, unknown> | undefined;
+
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const body = await readJson(req);
+    const json = (status: number, value: unknown) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (url.pathname === '/sub/Users/AuthenticateByName') {
+      json(200, { User: { Id: userId, Name: 'Sub Viewer' }, AccessToken: token });
+      return;
+    }
+    if (!req.headers.authorization?.includes('Token="' + token + '"')) { json(401, {}); return; }
+    if (url.pathname === `/sub/Items/${itemId}/PlaybackInfo`) {
+      lastProfile = body?.DeviceProfile as Record<string, unknown>;
+      json(200, {
+        PlaySessionId: 'f'.repeat(32),
+        MediaSources: [{
+          Id: itemId, Container: 'mkv', SupportsDirectPlay: true, SupportsTranscoding: false,
+          MediaStreams: [
+            { Type: 'Video', Index: 0, Codec: 'h264' },
+            { Type: 'Audio', Index: 1, Codec: 'aac', IsDefault: true },
+            { Type: 'Subtitle', Index: 2, Codec: 'ass', IsExternal: false, DeliveryMethod: 'External', DeliveryUrl: `/Videos/${itemId}/${itemId}/Subtitles/2/0/Stream.ass` },
+            { Type: 'Subtitle', Index: 3, Codec: 'srt', IsExternal: true, Language: 'eng', Title: 'English SRT', DeliveryMethod: 'External', DeliveryUrl: `/Videos/${itemId}/${itemId}/Subtitles/3/0/Stream.srt?ApiKey=${token}` },
+            { Type: 'Subtitle', Index: 4, Codec: 'ass', IsExternal: true, Language: 'jpn', DisplayTitle: 'Japanese ASS', DeliveryMethod: 'External', DeliveryUrl: `/Videos/${itemId}/${itemId}/Subtitles/4/0/Stream.ass?ApiKey=${token}` },
+            { Type: 'Subtitle', Index: 5, Codec: 'vtt', IsExternal: true, DeliveryMethod: 'External', DeliveryUrl: 'https://evil.example/track.vtt' },
+            { Type: 'Subtitle', Index: 6, Codec: 'dvdsub', IsExternal: true, Language: 'fra', DeliveryMethod: 'External', DeliveryUrl: `/Videos/${itemId}/${itemId}/Subtitles/6/0/Stream.mks?ApiKey=${token}` },
+          ],
+        }],
+      });
+      return;
+    }
+    if (url.pathname.startsWith('/sub/Sessions/')) { res.writeHead(204).end(); return; }
+    json(404, {});
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise<void>(resolve => server.close(() => resolve())); });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+
+  const catalog = await connectCatalog({
+    address: `http://127.0.0.1:${address.port}/sub`,
+    username: 'Sub Viewer', password: '', deviceId: 'e'.repeat(32), version: '1',
+  });
+  try {
+    const stream = await catalog.prepare(itemId, 0, playbackTypes, true);
+    const profiles = lastProfile?.SubtitleProfiles as Record<string, unknown>[];
+    assert.ok(profiles.some(p => p.Method === 'Embed' && p.Format === 'ass'));
+    assert.ok(profiles.some(p => p.Method === 'External' && p.Format === 'vtt'));
+    assert.ok(profiles.some(p => p.Method === 'External' && p.Format === 'dvdsub' && p.Container === 'mks'));
+    // Embedded MKV index 2 is handled by AVPlayer (not duplicated); cross-origin index 5 is rejected.
+    assert.deepEqual(stream.externalSubtitles.map(s => [s.index, s.format, s.title, s.language]), [
+      [3, 'srt', 'English SRT', 'eng'],
+      [4, 'ass', 'Japanese ASS', 'jpn'],
+      [6, 'mks', undefined, 'fra'],
+    ]);
+    assert.ok(stream.externalSubtitles[0]?.url.startsWith(`http://127.0.0.1:${address.port}/sub/Videos/${itemId}/`));
+    assert.deepEqual(stream.subtitleIndices, [2, 3, 4, 6]);
+  } finally {
+    await catalog.signOut();
+  }
+});

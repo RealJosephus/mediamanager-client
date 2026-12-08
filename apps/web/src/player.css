@@ -77,6 +77,7 @@ h1 { font-weight: 600; line-height: 1.08; letter-spacing: -.045em; overflow-wrap
 .ass-surface { position: absolute; inset: 0; margin: auto; pointer-events: none; }
 .bitmap-subtitles { position: absolute; inset: 0; margin: auto; overflow: hidden; pointer-events: none; }
 .bitmap-subtitles canvas { position: absolute; }
+.text-subtitle-overlay { position: absolute; inset-inline: 6%; inset-block-end: 10%; margin-inline: auto; width: fit-content; max-width: 88%; padding: .25rem .65rem; border-radius: 6px; background: #0a0a0ab8; color: #e5e5ea; text-align: center; white-space: pre-line; pointer-events: none; }
 .engine-surface > svg { position: absolute; inset: 0; pointer-events: none; }
 .start, .controls button { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; }
 .start { position: absolute; inset: 0; margin: auto; width: 64px; height: 64px; background: #242426; }

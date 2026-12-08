@@ -1,7 +1,97 @@
 import { mediaTrackLabel, message as t } from '@mediamanager/i18n';
 import { maxVobSubBytes, readVobSubTracks, type LocalCaption } from '@mediamanager/libmedia-custom/local-library';
-import { readSubtitleText } from '@mediamanager/libmedia-custom/subtitle-text';
+import { subRipToWebVtt } from '@mediamanager/libmedia-custom/subrip';
+import { readSubtitleText, utf8WebVtt } from '@mediamanager/libmedia-custom/subtitle-text';
 import type { FilePlayback } from './file-player';
+
+export interface RemoteCaption {
+  index: number;
+  label: string;
+  language?: string;
+  format: 'vtt' | 'srt' | 'ass' | 'ssa' | 'sup' | 'mks';
+  url: string;
+}
+
+interface TextCue { start: number; end: number; text: string }
+
+function vttSeconds(value: string) {
+  const parts = /^(?:(\d+):)?([0-5]\d):([0-5]\d)\.(\d{1,3})$/.exec(value.trim());
+  if (!parts) return;
+  return Number(parts[1] ?? 0) * 3600 + Number(parts[2]) * 60 + Number(parts[3]) + Number(parts[4]!.padEnd(3, '0')) / 1000;
+}
+
+function parseWebVttCues(text: string): TextCue[] {
+  const cues: TextCue[] = [];
+  for (const block of text.replace(/\r\n?/g, '\n').trim().split(/\n(?:[ \t]*\n)+/)) {
+    const lines = block.split('\n');
+    const timingIndex = lines.findIndex(line => line.includes('-->'));
+    if (timingIndex < 0) continue;
+    const match = /^(\S+)[ \t]*-->[ \t]*(\S+)/.exec(lines[timingIndex]!.trim());
+    if (!match) continue;
+    const start = vttSeconds(match[1]!), end = vttSeconds(match[2]!);
+    const body = lines.slice(timingIndex + 1).join('\n').replace(/<\/?[^>]+>/g, '').trim();
+    if (start !== undefined && end !== undefined && end > start && body) cues.push({ start, end, text: body });
+  }
+  return cues;
+}
+
+function createVideoTextOverlay(video: HTMLVideoElement, file: File, label: string, language: string) {
+  const element = video.ownerDocument.createElement('track');
+  const url = URL.createObjectURL(file);
+  const original = new WeakMap<TextTrackCue, [number, number]>();
+  const events = new AbortController();
+  let seconds = 0;
+  function apply() {
+    for (const cue of Array.from(element.track.cues ?? [])) {
+      let base = original.get(cue);
+      if (!base) { base = [cue.startTime, cue.endTime]; original.set(cue, base); }
+      const start = base[0] + seconds, end = base[1] + seconds;
+      if (cue.endTime !== end) cue.endTime = end;
+      if (cue.startTime !== start) cue.startTime = start;
+    }
+  }
+  element.kind = 'subtitles';
+  element.label = label;
+  element.srclang = language;
+  element.src = url;
+  element.addEventListener('load', () => { if (seconds) apply(); }, { signal: events.signal });
+  video.append(element);
+  element.track.mode = 'showing';
+  return {
+    delay(milliseconds: number) { seconds = milliseconds / 1000; apply(); },
+    destroy() {
+      events.abort();
+      element.track.mode = 'disabled';
+      element.remove();
+      URL.revokeObjectURL(url);
+    },
+  };
+}
+
+function createCanvasTextOverlay(container: HTMLElement, frame: () => { time: number }, cues: readonly TextCue[]) {
+  const node = container.ownerDocument.createElement('div');
+  node.className = 'text-subtitle-overlay';
+  node.setAttribute('aria-hidden', 'true');
+  container.append(node);
+  let delaySeconds = 0, lastText = '', raf = 0, closed = false;
+  function render() {
+    if (closed) return;
+    const now = frame().time - delaySeconds;
+    const active = cues.filter(cue => now >= cue.start && now < cue.end).map(cue => cue.text).join('\n');
+    if (active !== lastText) {
+      lastText = active;
+      node.textContent = active;
+      node.hidden = !active;
+    }
+    raf = requestAnimationFrame(render);
+  }
+  node.hidden = true;
+  raf = requestAnimationFrame(render);
+  return {
+    delay(milliseconds: number) { delaySeconds = milliseconds / 1000; },
+    destroy() { closed = true; cancelAnimationFrame(raf); node.remove(); },
+  };
+}
 
 export async function prepareSubtitleFiles(captions: readonly LocalCaption[], signal: AbortSignal) {
   const plain: LocalCaption[] = [], overlays: LocalCaption[] = [];
@@ -37,24 +127,27 @@ export async function readSubtitleFonts(file: Blob, streams: readonly { mediaTyp
 }
 
 export async function withSubtitleOverlays(session: FilePlayback, container: HTMLElement, files: readonly LocalCaption[],
-  signal: AbortSignal, onError: (message: string) => void): Promise<FilePlayback> {
+  signal: AbortSignal, onError: (message: string) => void, remote: readonly RemoteCaption[] = []): Promise<FilePlayback> {
   const original = session.captions;
   const embedded = original?.tracks.filter(track => track.styled) ?? [];
-  if (!files.length && !embedded.length) return session;
+  if (!files.length && !embedded.length && !remote.length) return session;
   const first = Math.max(-1, ...(original?.tracks.map(track => track.id) ?? [])) + 1;
-  const tracks = files.map((file, i) => ({ id: first + i, label: file.label }));
+  const fileTracks = files.map((file, i) => ({ id: first + i, label: file.label }));
+  const remoteFirst = first + files.length;
+  const remoteTracks = remote.map((entry, i) => ({ id: remoteFirst + i, index: entry.index, label: entry.label }));
+  const cachedRemote = new Map<number, File>();
   let active: AbortController | undefined;
   let overlay: { destroy(): void | Promise<void>; delay(milliseconds: number): void | Promise<void> } | undefined;
   let selected = -1, milliseconds = 0, pending = Promise.resolve();
   function abort() { active?.abort(); }
-  function reportUnreadable(file: LocalCaption) {
+  function reportUnreadable(label: string) {
     selected = -1;
-    onError(t('player:subtitleReadFailed', { name: file.label }));
+    onError(t('player:subtitleReadFailed', { name: label }));
   }
   signal.addEventListener('abort', abort, { once: true });
 
   const result: FilePlayback = { ...session, captions: {
-    tracks: [...(original?.tracks ?? []), ...tracks],
+    tracks: [...(original?.tracks ?? []), ...fileTracks, ...remoteTracks],
     selected: () => selected !== -1 ? selected : original?.selected() ?? -1,
     select(id) {
       abort();
@@ -64,17 +157,44 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
         if (embedded.some(track => track.id === selected)) original?.ass?.delegate(false);
         overlay = undefined; selected = -1;
         if (request.signal.aborted || signal.aborted) return;
-        const file = files[id - first];
+        const file = id >= first && id < remoteFirst ? files[id - first] : undefined;
+        const remoteEntry = id >= remoteFirst ? remote[id - remoteFirst] : undefined;
         const feed = embedded.some(track => track.id === id) ? original?.ass : undefined;
-        if (!file && !feed) { await original?.select(id); return; }
+        if (!file && !remoteEntry && !feed) { await original?.select(id); return; }
         await original?.select(feed ? id : -1);
         const video = session.video;
         const surface = { container, frame: session.subtitleFrame ?? (() => ({ time: session.state().time, width: 0, height: 0 })) };
         try {
-          if (file && /\.(?:sup|mks|idx)$/i.test(file.input.name)) {
+          if (remoteEntry) {
+            let remoteFile = cachedRemote.get(remoteEntry.index);
+            if (!remoteFile) {
+              const response = await fetch(remoteEntry.url, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: request.signal });
+              if (!response.ok) throw Error('HTTP ' + response.status);
+              remoteFile = new File([await response.blob()], 'subtitle.' + remoteEntry.format);
+              if (request.signal.aborted || signal.aborted) return;
+              cachedRemote.set(remoteEntry.index, remoteFile);
+            }
+            if (remoteEntry.format === 'vtt' || remoteEntry.format === 'srt') {
+              const vttFile = remoteEntry.format === 'srt' ? await subRipToWebVtt(remoteFile) : await utf8WebVtt(remoteFile);
+              if (request.signal.aborted || signal.aborted) return;
+              if (video) overlay = createVideoTextOverlay(video, vttFile, remoteEntry.label, remoteEntry.language ?? '');
+              else overlay = createCanvasTextOverlay(container, surface.frame, parseWebVttCues(await readSubtitleText(vttFile)));
+            } else if (remoteEntry.format === 'sup' || remoteEntry.format === 'mks') {
+              const { createBitmapOverlay } = await import('@mediamanager/libmedia-custom/bitmap-overlay');
+              overlay = await createBitmapOverlay({ ...surface, video, file: remoteFile, signal: request.signal,
+                onError: () => { if (!request.signal.aborted) reportUnreadable(remoteEntry.label); } });
+            } else {
+              const [{ createAssOverlay }, subtitles] = await Promise.all([
+                import('@mediamanager/libmedia-custom/ass-overlay'), readSubtitleText(remoteFile),
+              ]);
+              if (request.signal.aborted || signal.aborted) return;
+              if (!subtitles) throw Error(t('player:invalidSubtitleHeader'));
+              overlay = await createAssOverlay({ ...(video ? { video } : { surface }), subtitles, signal: request.signal });
+            }
+          } else if (file && /\.(?:sup|mks|idx)$/i.test(file.input.name)) {
             const { createBitmapOverlay } = await import('@mediamanager/libmedia-custom/bitmap-overlay');
             overlay = await createBitmapOverlay({ ...surface, video, file: file.input, vobSubData: file.vobSubData, signal: request.signal,
-              onError: () => { if (!request.signal.aborted) reportUnreadable(file); } });
+              onError: () => { if (!request.signal.aborted) reportUnreadable(file.label); } });
           } else {
             const [{ createAssOverlay }, subtitles] = await Promise.all([
               import('@mediamanager/libmedia-custom/ass-overlay'), file ? readSubtitleText(file.input) : feed?.read(-1, 0)?.header,
@@ -90,7 +210,8 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
           if (request.signal.aborted) return;
           await overlay?.destroy();
           overlay = undefined;
-          if (file) reportUnreadable(file);
+          if (file) reportUnreadable(file.label);
+          else if (remoteEntry) reportUnreadable(remoteEntry.label);
           else throw error;
         }
       });

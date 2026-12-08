@@ -9,7 +9,7 @@ import type { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-medi
 import { playerAudioTracks, waitForMedia, type AssociatedAudioFile, type MediaLoadOptions } from '@mediamanager/libmedia-custom/companion-audio';
 import { openHybridPlayback } from '@mediamanager/libmedia-custom/hybrid-playback';
 import type { PlaybackStatistics } from './playback-statistics';
-import { prepareSubtitleFiles, readSubtitleFonts, withSubtitleOverlays } from './subtitle-overlays';
+import { prepareSubtitleFiles, readSubtitleFonts, withSubtitleOverlays, type RemoteCaption } from './subtitle-overlays';
 import type { AssDialogueUpdate } from '@mediamanager/libmedia-custom/ass-overlay';
 
 type Probe = Awaited<ReturnType<typeof inspectLocalMedia>>;
@@ -227,10 +227,11 @@ function withOrderedSeeks(playback: FilePlayback, signal: AbortSignal, chapters 
 interface NetworkMovie {
   url: string; title: string; hasAudio: boolean; contentType?: string; extension?: string; startTime: number;
   audioIndex?: number; audioIndices: readonly number[]; isHls?: boolean; playMethod?: 'DirectPlay' | 'DirectStream' | 'Transcode';
+  externalSubtitles?: readonly { index: number; url: string; format: RemoteCaption['format']; title?: string; language?: string }[];
 }
 
 export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLElement, movie: NetworkMovie, signal: AbortSignal,
-  onError: (message: string) => void) {
+  onError: (message: string) => void, onSubtitleError: (message: string) => void = onError) {
   const ordinal = movie.audioIndex === undefined ? -1 : movie.audioIndices.indexOf(movie.audioIndex);
   const preferredAudio = !movie.isHls && ordinal >= 0 && movie.audioIndices.length > 1
     ? { ordinal, count: movie.audioIndices.length, decoderAvailable: Boolean(movie.extension) } : undefined;
@@ -238,7 +239,12 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
     startTime: movie.startTime, audioIndex: movie.isHls ? undefined : movie.audioIndex, isHls: movie.isHls, playMethod: movie.playMethod,
     native: movie.contentType ? { contentType: movie.contentType, hasAudio: movie.hasAudio, startTime: movie.startTime, crossOrigin: 'anonymous', preferredAudio } : undefined,
   }, signal, onError, undefined, []);
-  return withOrderedSeeks(session, signal);
+  const remoteCaptions: RemoteCaption[] = (movie.externalSubtitles ?? []).map((entry, position) => ({
+    index: entry.index, url: entry.url, format: entry.format, language: entry.language,
+    label: mediaTrackLabel({ title: entry.title, language: entry.language }, position + 1),
+  }));
+  const playback = await withSubtitleOverlays(session, surface, [], signal, onSubtitleError, remoteCaptions);
+  return withOrderedSeeks(playback, signal);
 }
 
 interface MediaInput {

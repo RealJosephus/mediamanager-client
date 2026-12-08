@@ -109,7 +109,8 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
         failed = true; setError('library:playError');
         if (active.player) void finish();
       };
-      const player = await playNetworkMovie(container, frame, { ...active.stream, title: movie.title, startTime: startPosition }, signal, playbackFailed);
+      const player = await playNetworkMovie(container, frame, { ...active.stream, title: movie.title, startTime: startPosition },
+        signal, playbackFailed, () => { if (!signal.aborted) setError('library:trackError'); });
       if (signal.aborted) { await player.destroy(); return; }
       active.player = player;
       if (failed) throw new Error('playback');
