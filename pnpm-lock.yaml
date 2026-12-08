@@ -81,6 +81,9 @@ importers:
       '@mediamanager/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
+      '@mediamanager/sqlite-engine':
+        specifier: workspace:*
+        version: link:../../packages/sqlite-engine
       '@tauri-apps/api':
         specifier: ^2.13.0
         version: 2.13.0
@@ -148,6 +151,15 @@ importers:
         version: 1.13.3(react@19.3.1)
 
   packages/plugin-sdk: {}
+
+  packages/sqlite-engine:
+    dependencies:
+      '@mediamanager/host-core':
+        specifier: workspace:*
+        version: link:../host-core
+      '@mediamanager/plugin-sdk':
+        specifier: workspace:*
+        version: link:../plugin-sdk
 
 packages:
 

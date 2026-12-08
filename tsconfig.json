@@ -11,5 +11,5 @@
     "noUncheckedIndexedAccess": true,
     "types": ["node"]
   },
-  "include": ["tests/**/*.ts", "tools/**/*.ts", "packages/plugin-sdk/src/**/*.ts", "packages/host-core/src/**/*.ts"]
+  "include": ["tests/**/*.ts", "tools/**/*.ts", "packages/plugin-sdk/src/**/*.ts", "packages/host-core/src/**/*.ts", "packages/sqlite-engine/src/**/*.ts"]
 }
