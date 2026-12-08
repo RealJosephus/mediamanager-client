@@ -33,7 +33,7 @@ void write_floats(std::ostream& out, const ncnn::Mat& result, int channels) {
 }
 
 void observe(AImageReader* reader, int64_t pts, AMediaFormat* output, AMediaFormat* track,
-             const ncnn::VulkanDevice& gpu, const zipdepth::VulkanModel& model,
+             const ncnn::VulkanDevice& gpu, const zipdepth::VulkanModel& model, zipdepth::AndroidInput& frame,
              zipdepth::DepthHistory& history, std::ostream& depths, std::ostream& tensors) {
     AImage* raw = nullptr;
     const auto deadline = Clock::now() + std::chrono::seconds(10);
@@ -50,7 +50,6 @@ void observe(AImageReader* reader, int64_t pts, AMediaFormat* output, AMediaForm
     check(AImage_getTimestamp(image.get(), &stamp) == AMEDIA_OK && stamp == pts * 1000, "Unexpected decoder image timestamp");
     check(AImage_getHardwareBuffer(image.get(), &buffer) == AMEDIA_OK && buffer, "Missing decoder hardware buffer");
 
-    zipdepth::AndroidInput frame(gpu);
     const auto request = history.request(pts);
     ncnn::VkCompute inference(&gpu);
     using GetDataSpace = media_status_t (*)(const AImage*, int32_t*);
@@ -58,7 +57,8 @@ void observe(AImageReader* reader, int64_t pts, AMediaFormat* output, AMediaForm
     int32_t dataspace = 0;
     check(get_dataspace && get_dataspace(image.get(), &dataspace) == AMEDIA_OK, "Cannot read the decoded image dataspace");
     const auto& options = model.options();
-    VkResult converted = frame.record(buffer, dataspace, output, track, *options.blob_vkallocator, inference);
+    VkResult converted = frame.record(buffer, dataspace, output, track, *options.blob_vkallocator, inference,
+                                      model.inputWidth(), model.inputHeight());
     if (converted != VK_SUCCESS) throw std::runtime_error("Recording the decoder input failed: " + std::to_string(converted));
     ncnn::VkMat depth;
     check(model.record(frame.tensor(), inference, depth), "The graph did not produce a Vulkan depth buffer");
@@ -73,6 +73,7 @@ void observe(AImageReader* reader, int64_t pts, AMediaFormat* output, AMediaForm
     download.record_download(frame.tensor(), observed_rgb, options);
     download.record_download(presented.map, observed_depth, options);
     check(download.submit_and_wait() == 0, "Could not read the test observations");
+    frame.resetFrame();
     write_floats(tensors, observed_rgb, 3);
     write_floats(depths, observed_depth, 1);
     std::cout << "Decoded opaque image at " << pts << " us with dataspace " << dataspace << " into a Vulkan depth map" << std::endl;
@@ -110,6 +111,7 @@ void run_decoded_frames(const ncnn::VulkanDevice& gpu, const zipdepth::VulkanMod
           AMediaCodec_start(codec.get()) == AMEDIA_OK, "Cannot start MediaCodec");
 
     zipdepth::DepthHistory history;
+    zipdepth::AndroidInput frameInput(gpu);
     bool end_input = false, end_output = false;
     std::unique_ptr<AMediaFormat, decltype(&AMediaFormat_delete)> outputFormat(nullptr, AMediaFormat_delete);
     int count = 0;
@@ -143,7 +145,7 @@ void run_decoded_frames(const ncnn::VulkanDevice& gpu, const zipdepth::VulkanMod
             last_pts = info.presentationTimeUs;
             check(AMediaCodec_releaseOutputBufferAtTime(codec.get(), index, last_pts * 1000) == AMEDIA_OK, "Cannot render decoder output");
             if (count >= 2) history.reset(); // The fixture changes shot on its third and fourth frames.
-            observe(reader.get(), last_pts, outputFormat.get(), format.get(), gpu, model, history, depths, tensors);
+            observe(reader.get(), last_pts, outputFormat.get(), format.get(), gpu, model, frameInput, history, depths, tensors);
             count++;
             deadline = Clock::now() + std::chrono::seconds(20);
         } else check(AMediaCodec_releaseOutputBuffer(codec.get(), index, false) == AMEDIA_OK, "Cannot release decoder output");

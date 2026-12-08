@@ -27,6 +27,7 @@ struct movie {
     EGLDisplay display;
     EGLContext context;
     EGLSurface pbuffer;
+    bool egl_initialized;
     XrInstance instance;
     XrSession session;
     XrSpace local, head, screen;
@@ -57,6 +58,15 @@ static bool checked(struct movie *m, XrResult result, const char *operation)
 static bool fail(struct movie *m, const char *message)
 {
     snprintf(m->error, sizeof(m->error), "%s", message);
+    return false;
+}
+
+static bool check_jni(struct movie *m, const char *operation)
+{
+    if (!(*m->env)->ExceptionCheck(m->env)) return true;
+    (*m->env)->ExceptionDescribe(m->env);
+    (*m->env)->ExceptionClear(m->env);
+    if (!m->error[0]) snprintf(m->error, sizeof(m->error), "%s raised a Java exception", operation);
     return false;
 }
 
@@ -122,8 +132,10 @@ static bool open_session(struct movie *m, XrSystemId system)
         EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_NONE};
     EGLint found = 0;
     EGLConfig config = NULL;
-    if (m->display == EGL_NO_DISPLAY || !eglInitialize(m->display, NULL, NULL) ||
-        !eglChooseConfig(m->display, attributes, &config, 1, &found) || !found)
+    if (m->display == EGL_NO_DISPLAY || !eglInitialize(m->display, NULL, NULL))
+        return fail(m, "Cannot select an OpenGL ES display for the headset");
+    m->egl_initialized = true;
+    if (!eglChooseConfig(m->display, attributes, &config, 1, &found) || !found)
         return fail(m, "Cannot select an OpenGL ES display for the headset");
     const EGLint es3[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
     const EGLint size[] = {EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE};
@@ -220,6 +232,7 @@ static void stop_feeding(struct movie *m)
 {
     if (!m->feeding) return;
     (*m->env)->CallVoidMethod(m->env, m->activity, m->stop_video);
+    check_jni(m, "Video stop");
     m->feeding = false;
 }
 
@@ -308,15 +321,23 @@ static bool play(struct movie *m)
                      "Controller input")) return false;
         if (command == MM_MOVIE_CENTER) m->recenter = true;
         if (command == MM_MOVIE_BACKGROUND) {
-            if (!m->room_supported) return fail(m, "This headset cannot show color passthrough with this movie");
-            m->room_requested = !m->room_requested;
-            if (!m->room_requested) {
-                mm_stop_passthrough(&m->room);
-                m->room_interrupted = false;
+            if (!m->room_supported) {
+                __android_log_print(ANDROID_LOG_INFO, "MMOpenXR", "Ignoring background toggle: color passthrough unavailable");
+            } else {
+                m->room_requested = !m->room_requested;
+                if (!m->room_requested) {
+                    mm_stop_passthrough(&m->room);
+                    m->room_interrupted = false;
+                }
             }
         }
-        if (command == MM_MOVIE_LEAVE ||
-            (*m->env)->CallBooleanMethod(m->env, m->activity, m->should_exit, (jboolean)(command == MM_MOVIE_TOGGLE))) {
+        bool leave = command == MM_MOVIE_LEAVE;
+        if (!leave) {
+            jboolean java_exit = (*m->env)->CallBooleanMethod(m->env, m->activity, m->should_exit, (jboolean)(command == MM_MOVIE_TOGGLE));
+            if (!check_jni(m, "Playback status check")) return false;
+            leave = java_exit != JNI_FALSE;
+        }
+        if (leave) {
             stop_feeding(m);
             if (!m->running) break;
             if (!m->requested_exit && !checked(m, xrRequestExitSession(m->session), "Exit request")) return false;
@@ -334,12 +355,23 @@ static bool play(struct movie *m)
                            center_screen(m, frame.predictedDisplayTime);
         if (position_ok && m->screen && m->visible && frame.shouldRender && !m->feeding && !m->requested_exit) {
             position_ok = clear_subtitles(m);
-            if (position_ok) m->feeding = (*m->env)->CallBooleanMethod(m->env, m->activity, m->start_video,
-                m->surface, m->subtitle_surface, (jint)m->subtitle_width, (jint)m->subtitle_height);
+            if (position_ok) {
+                jboolean started = (*m->env)->CallBooleanMethod(m->env, m->activity, m->start_video,
+                    m->surface, m->subtitle_surface, (jint)m->subtitle_width, (jint)m->subtitle_height);
+                if (!check_jni(m, "Video start")) position_ok = false;
+                else m->feeding = started != JNI_FALSE;
+            }
         }
         bool show = position_ok && frame.shouldRender && m->feeding;
-        if (show && m->layout.projection >= MM_FISHEYE)
-            show = (*m->env)->CallBooleanMethod(m->env, m->activity, m->present_panorama);
+        if (show && m->layout.projection >= MM_FISHEYE) {
+            jboolean presented = (*m->env)->CallBooleanMethod(m->env, m->activity, m->present_panorama);
+            if (!check_jni(m, "Panorama presentation")) {
+                position_ok = false;
+                show = false;
+            } else {
+                show = presented != JNI_FALSE;
+            }
+        }
         const XrCompositionLayerBaseHeader *layers[4];
         uint32_t layer_count = mm_frame_layers(&m->layers, m->room_interrupted ? NULL : &m->room.layer,
             m->subtitle_chain ? &m->subtitle_layer : NULL, show, layers);
@@ -376,8 +408,15 @@ JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_probeComp
             from_java_fn from_java = (from_java_fn)dlsym(RTLD_DEFAULT, "AHardwareBuffer_fromHardwareBuffer");
             struct mm_buffer_import report = {.operation = "read Java hardware buffer"};
             int family = device.compute_family >= 0 ? device.compute_family : device.general_compute_family;
-            VkResult bound = from_java ? mm_check_buffer_import(instance, gpu, family, from_java(env, buffer),
-                (uint32_t)width, (uint32_t)height, &report) : VK_ERROR_EXTENSION_NOT_PRESENT;
+            struct AHardwareBuffer *native_buffer = from_java ? from_java(env, buffer) : NULL;
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionDescribe(env);
+                (*env)->ExceptionClear(env);
+                native_buffer = NULL;
+            }
+            VkResult bound = !from_java ? VK_ERROR_EXTENSION_NOT_PRESENT
+                : native_buffer ? mm_check_buffer_import(instance, gpu, family, native_buffer,
+                    (uint32_t)width, (uint32_t)height, &report) : VK_ERROR_INVALID_EXTERNAL_HANDLE;
             size_t offset = strlen(text);
             if (bound == VK_SUCCESS)
                 snprintf(text + offset, sizeof(text) - offset, ", sampled buffer %dx%d bound (Vulkan format %d, external 0x%llx, %llu bytes), %s compute sampler",
@@ -426,7 +465,7 @@ JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_runMovie(
     if (m.session) xrDestroySession(m.session);
     if (m.actions.set) xrDestroyActionSet(m.actions.set);
     if (m.instance) xrDestroyInstance(m.instance);
-    if (m.display != EGL_NO_DISPLAY) {
+    if (m.egl_initialized) {
         eglMakeCurrent(m.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         if (m.pbuffer != EGL_NO_SURFACE) eglDestroySurface(m.display, m.pbuffer);
         if (m.context != EGL_NO_CONTEXT) eglDestroyContext(m.display, m.context);

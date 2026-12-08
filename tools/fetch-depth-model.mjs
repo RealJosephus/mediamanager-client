@@ -1,13 +1,21 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
-import model from '../packages/plugins/zipdepth/model.json' with { type: 'json' };
 
-const licensePath = new URL('../packages/plugins/zipdepth/LICENSE', import.meta.url);
+const defaultModelPath = new URL('../packages/plugins/zipdepth/model.json', import.meta.url);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+
+async function loadModelDescriptor(manifestPath) {
+  const location = manifestPath ? resolve(manifestPath) : defaultModelPath;
+  const raw = JSON.parse(await readFile(location, 'utf8'));
+  const license = manifestPath
+    ? join(dirname(location), raw.licenseFile ?? 'LICENSE')
+    : new URL(raw.licenseFile ?? '../packages/plugins/zipdepth/LICENSE', import.meta.url);
+  return { model: raw, licensePath: license };
+}
 
 async function matches(path, bytes, sha256) {
   try {
@@ -31,7 +39,7 @@ async function installVerified(temp, path, bytes, sha256) {
   }
 }
 
-async function fetchModelFile(dir, asset, fetcher) {
+async function fetchModelFile(dir, model, asset, fetcher) {
   const path = join(dir, asset.file);
   if (await matches(path, asset.bytes, asset.sha256)) return path;
   const partial = join(dir, randomUUID() + '.part');
@@ -58,7 +66,7 @@ async function fetchModelFile(dir, asset, fetcher) {
 }
 
 // The two deflated model files are adjacent in Nightfall's portable ZIP.
-async function readArchiveRange(start, end, fetcher) {
+async function readArchiveRange(model, start, end, fetcher) {
   const { archiveUrl, archiveBytes } = model.ncnn;
   const response = await fetcher(archiveUrl, {
     headers: { Range: `bytes=${start}-${end}`, 'Accept-Encoding': 'identity' },
@@ -85,14 +93,14 @@ async function readArchiveRange(start, end, fetcher) {
   throw new Error('Model archive ended before the requested files');
 }
 
-async function fetchNcnn(dir, fetcher) {
+async function fetchNcnn(dir, model, fetcher) {
   const { graph, weights } = model.ncnn;
   const files = [graph, weights];
   const cached = await Promise.all(files.map(file => matches(join(dir, file.file), file.bytes, file.sha256)));
   if (cached.every(Boolean)) return join(dir, graph.file);
   const start = Math.min(...files.map(file => file.offset));
   const end = Math.max(...files.map(file => file.offset + file.deflateBytes)) - 1;
-  const packed = await readArchiveRange(start, end, fetcher);
+  const packed = await readArchiveRange(model, start, end, fetcher);
   const temporary = [];
   try {
     for (const file of files) {
@@ -112,7 +120,8 @@ async function fetchNcnn(dir, fetcher) {
   }
 }
 
-export async function fetchDepthModel(format, root, fetcher = fetch) {
+export async function fetchDepthModel(format, root, fetcher = fetch, manifestPath) {
+  const { model, licensePath } = await loadModelDescriptor(manifestPath);
   if (format !== 'ncnn' && !Object.hasOwn(model.artifacts, format)) throw new Error('Choose tflite, onnx or ncnn');
   const dir = join(root, model.id);
   const license = await readFile(licensePath);
@@ -125,10 +134,17 @@ export async function fetchDepthModel(format, root, fetcher = fetch) {
       await installVerified(temp, join(dir, 'LICENSE'), license.byteLength, model.licenseSha256);
     } finally { await rm(temp, { force: true }); }
   }
-  return format === 'ncnn' ? fetchNcnn(dir, fetcher) : fetchModelFile(dir, model.artifacts[format], fetcher);
+  return format === 'ncnn' ? fetchNcnn(dir, model, fetcher) : fetchModelFile(dir, model, model.artifacts[format], fetcher);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const [, , format, dir = '.test-input/models'] = process.argv;
-  console.log(await fetchDepthModel(format, dir));
+  const args = process.argv.slice(2);
+  let manifestPath;
+  const manifestFlag = args.indexOf('--manifest');
+  if (manifestFlag >= 0) {
+    manifestPath = args[manifestFlag + 1];
+    args.splice(manifestFlag, 2);
+  }
+  const [format, dir = '.test-input/models'] = args;
+  console.log(await fetchDepthModel(format, dir, fetch, manifestPath));
 }

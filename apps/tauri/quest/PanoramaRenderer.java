@@ -16,7 +16,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import static android.opengl.EGL14.*;
 import static android.opengl.GLES20.*;
 
@@ -26,7 +26,7 @@ final class PanoramaRenderer implements AutoCloseable {
     private final EGLContext context = eglGetCurrentContext();
     private final EGLSurface previousDraw = eglGetCurrentSurface(EGL_DRAW), previousRead = eglGetCurrentSurface(EGL_READ);
     private EGLSurface window = EGL_NO_SURFACE;
-    private final AtomicBoolean available = new AtomicBoolean();
+    private final AtomicInteger pendingFrames = new AtomicInteger();
     private final float[] matrix = new float[16];
     private final int[] buffers = new int[2], texture = new int[1];
     private final int width, height, columns, rows;
@@ -97,7 +97,8 @@ final class PanoramaRenderer implements AutoCloseable {
             if (glGetError() != GL_NO_ERROR) throw new IllegalStateException("Cannot initialize the panorama texture or mesh");
             decoder = new SurfaceTexture(texture[0]);
             decoder.setDefaultBufferSize(width, height);
-            decoder.setOnFrameAvailableListener(ignored -> available.set(true), new Handler(Looper.getMainLooper()));
+            // Count queued notifications (bounded to queue depth) so a final frame before pause is not coalesced away.
+            decoder.setOnFrameAvailableListener(ignored -> pendingFrames.updateAndGet(n -> Math.min(n + 1, 8)), new Handler(Looper.getMainLooper()));
             input = new Surface(decoder);
         } catch (RuntimeException error) { close(); throw error; }
     }
@@ -127,7 +128,8 @@ final class PanoramaRenderer implements AutoCloseable {
     Surface input() { return input; }
 
     boolean present() {
-        if (!available.getAndSet(false)) return presented;
+        if (pendingFrames.get() <= 0) return presented;
+        pendingFrames.decrementAndGet();
         if (!eglMakeCurrent(display, window, window, context)) throw new IllegalStateException("Cannot bind the panorama output");
         try {
             glActiveTexture(GL_TEXTURE0);
@@ -165,10 +167,14 @@ final class PanoramaRenderer implements AutoCloseable {
         closed = true;
         if (input != null) { input.release(); input = null; }
         if (decoder != null) { decoder.setOnFrameAvailableListener(null); decoder.release(); decoder = null; }
-        if (context != EGL_NO_CONTEXT) {
-            glDeleteBuffers(2, buffers, 0);
-            glDeleteTextures(1, texture, 0);
-            if (program != 0) { glUseProgram(0); glDeleteProgram(program); }
+        if (context != EGL_NO_CONTEXT && display != EGL_NO_DISPLAY) {
+            boolean hasContext = context.equals(eglGetCurrentContext())
+                || eglMakeCurrent(display, previousDraw, previousRead, context);
+            if (hasContext) {
+                glDeleteBuffers(2, buffers, 0);
+                glDeleteTextures(1, texture, 0);
+                if (program != 0) { glUseProgram(0); glDeleteProgram(program); program = 0; }
+            }
         }
         if (window != EGL_NO_SURFACE) { eglDestroySurface(display, window); window = EGL_NO_SURFACE; }
     }

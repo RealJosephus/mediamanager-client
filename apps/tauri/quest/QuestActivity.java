@@ -19,9 +19,11 @@ import org.json.JSONObject;
 
 /** Owns the OpenXR session, decoder and document grant in the immersive process. */
 public final class QuestActivity extends Activity {
+    // OpenXR allows only one active session per process; serialize re-entry until prior teardown finishes.
+    private static final Object SESSION_LOCK = new Object();
     private final CancellationSignal opening = new CancellationSignal();
     private final AtomicBoolean toggle = new AtomicBoolean();
-    private volatile boolean closing;
+    private volatile boolean closing, finished;
     private boolean started;
     // The following fields belong to the OpenXR worker until its result reaches the UI thread.
     private long player, lastPoll;
@@ -41,6 +43,10 @@ public final class QuestActivity extends Activity {
 
     @Override public void onResume() {
         super.onResume();
+        if (closing) {
+            if (finished && !isFinishing()) finish();
+            return;
+        }
         if (started) return;
         started = true;
         new Thread(this::play, "OpenXR movie").start();
@@ -49,26 +55,31 @@ public final class QuestActivity extends Activity {
     private void play() {
         Intent request = getIntent();
         Uri uri = request.getData();
-        try {
-            if (uri == null || !"content".equals(uri.getScheme())) throw new IOException("Select a local document");
-            try (ParcelFileDescriptor file = getContentResolver().openFileDescriptor(uri, "r", opening)) {
-                if (file == null) throw new IOException("The document provider did not return a file");
-                fileDescriptor = file.getFd();
-                System.loadLibrary("mediamanager_quest");
-                int projection = request.getIntExtra("projection", 0), packing = request.getIntExtra("packing", 0);
-                int[] output = ProjectionMesh.outputSize(request.getIntExtra("width", 0), request.getIntExtra("height", 0), packing, projection);
-                String result = runMovie(output[0], output[1], projection, packing,
-                    request.getBooleanExtra("swapEyes", false), request.getFloatExtra("widthMetres", 2.4f),
-                    request.getFloatExtra("distanceMetres", 2.0f), request.getFloatExtra("arcDegrees", 70.0f),
-                    request.getFloatExtra("convergenceDegrees", 0.0f), request.getFloatExtra("subtitleDistanceMetres", 0.0f),
-                    request.getFloatExtra("poseYaw", 0.0f), request.getFloatExtra("posePitch", 0.0f), request.getFloatExtra("poseRoll", 0.0f),
-                    request.getFloatExtra("lensDegrees", 180.0f),
-                    request.getBooleanExtra("surroundings", false), request.getBooleanExtra("toneMap", false));
-                if (result != null && failure == null) failure = result;
-            } finally { fileDescriptor = -1; }
-        } catch (Exception | UnsatisfiedLinkError error) {
-            if (!closing) failure = error.toString();
+        synchronized (SESSION_LOCK) {
+            if (!closing) {
+                try {
+                    if (uri == null || !"content".equals(uri.getScheme())) throw new IOException("Select a local document");
+                    try (ParcelFileDescriptor file = getContentResolver().openFileDescriptor(uri, "r", opening)) {
+                        if (file == null) throw new IOException("The document provider did not return a file");
+                        fileDescriptor = file.getFd();
+                        System.loadLibrary("mediamanager_quest");
+                        int projection = request.getIntExtra("projection", 0), packing = request.getIntExtra("packing", 0);
+                        int[] output = ProjectionMesh.outputSize(request.getIntExtra("width", 0), request.getIntExtra("height", 0), packing, projection);
+                        String result = runMovie(output[0], output[1], projection, packing,
+                            request.getBooleanExtra("swapEyes", false), request.getFloatExtra("widthMetres", 2.4f),
+                            request.getFloatExtra("distanceMetres", 2.0f), request.getFloatExtra("arcDegrees", 70.0f),
+                            request.getFloatExtra("convergenceDegrees", 0.0f), request.getFloatExtra("subtitleDistanceMetres", 0.0f),
+                            request.getFloatExtra("poseYaw", 0.0f), request.getFloatExtra("posePitch", 0.0f), request.getFloatExtra("poseRoll", 0.0f),
+                            request.getFloatExtra("lensDegrees", 180.0f),
+                            request.getBooleanExtra("surroundings", false), request.getBooleanExtra("toneMap", false));
+                        if (result != null && failure == null) failure = result;
+                    } finally { fileDescriptor = -1; }
+                } catch (Exception | UnsatisfiedLinkError error) {
+                    if (!closing) failure = error.toString();
+                }
+            }
         }
+        finished = true;
         Intent response = playbackResult().putExtra("error", failure);
         runOnUiThread(() -> {
             if (!isDestroyed()) { setResult(RESULT_OK, response); finish(); }

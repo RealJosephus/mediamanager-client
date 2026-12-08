@@ -21,12 +21,15 @@ public:
 
     // The producer fence must already be signaled. Records the conversion before the graph on the same queue.
     VkResult record(AHardwareBuffer* buffer, int32_t dataspace, AMediaFormat* decodedFormat, AMediaFormat* trackFormat,
-                    ncnn::VkAllocator& allocator, ncnn::VkCompute& inference);
+                    ncnn::VkAllocator& allocator, ncnn::VkCompute& inference, int targetWidth = 512, int targetHeight = 288);
+    // Releases per-frame buffer/descriptor bindings after GPU completion while retaining reusable shader/cache/pool state.
+    void resetFrame();
     const ncnn::VkMat& tensor() const { return rgb; }
 
 private:
     const ncnn::VulkanDevice& gpu;
     ncnn::VkMat rgb;
+    mm_rgb_context rgbContext{};
     mm_sampled_buffer source{};
     mm_rgb_input conversion{};
     VkCommandPool pool = VK_NULL_HANDLE;

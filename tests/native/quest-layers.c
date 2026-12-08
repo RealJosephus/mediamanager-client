@@ -56,7 +56,12 @@ int main(void)
     assert(compose(&view, space, chain, 1920, 1080, MM_CYLINDER, MM_HALF_SBS, false, false));
     assert(fabsf(view.eyes[0].cylinder.aspectRatio - 16.0f / 9) < 0.0001f);
     assert(compose(&view, space, chain, 8192, 8192, MM_360, MM_FULL_TAB, false, false));
+    assert(view.eyes[0].sphere.subImage.imageRect.offset.y == 4096);
+    assert(view.eyes[1].sphere.subImage.imageRect.offset.y == 0);
+    assert(compose(&view, space, chain, 8192, 8192, MM_360, MM_FULL_TAB, true, false));
+    assert(view.eyes[0].sphere.subImage.imageRect.offset.y == 0);
     assert(view.eyes[1].sphere.subImage.imageRect.offset.y == 4096);
+    assert(compose(&view, space, chain, 8192, 8192, MM_360, MM_FULL_TAB, false, false));
     assert(view.eyes[0].sphere.radius == 0 && view.eyes[0].sphere.centralHorizontalAngle > 6.28f);
     assert(compose(&view, space, chain, 1920, 1080, MM_180, MM_HALF_TAB, false, false));
     assert(view.eyes[1].sphere.centralHorizontalAngle > 3.14f && view.eyes[1].sphere.centralHorizontalAngle < 3.15f);

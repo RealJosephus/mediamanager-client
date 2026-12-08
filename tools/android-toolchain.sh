@@ -6,7 +6,15 @@ case "$abi" in
   *) echo "Unsupported Android ABI: $abi" >&2; exit 2 ;;
 esac
 ndk=${ANDROID_NDK_ROOT:?Set ANDROID_NDK_ROOT to the Android NDK directory}
-toolchain="$ndk/toolchains/llvm/prebuilt/linux-x86_64"
+case "$(uname -s)" in
+  Linux) host_tag=linux-x86_64 ;;
+  Darwin)
+    if [[ -d "$ndk/toolchains/llvm/prebuilt/darwin-arm64" ]]; then host_tag=darwin-arm64
+    else host_tag=darwin-x86_64; fi ;;
+  MINGW*|MSYS*|CYGWIN*) host_tag=windows-x86_64 ;;
+  *) echo "Unsupported Android NDK host: $(uname -s)" >&2; exit 2 ;;
+esac
+toolchain="$ndk/toolchains/llvm/prebuilt/$host_tag"
 export PATH="$toolchain/bin:$PATH"
 compiler="$triple${ANDROID_API:-23}-clang"
 prefix="$work/install/$abi"

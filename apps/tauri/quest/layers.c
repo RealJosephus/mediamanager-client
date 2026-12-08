@@ -67,8 +67,9 @@ bool mm_movie_layers(struct mm_movie_layers *out, XrSpace space, XrSwapchain cha
         int source_eye = layout->swap_eyes ? 1 - (int)i : (int)i;
         XrEyeVisibility eye = out->count == 1 ? XR_EYE_VISIBILITY_BOTH :
                               (i == 0 ? XR_EYE_VISIBILITY_LEFT : XR_EYE_VISIBILITY_RIGHT);
+        // OpenGL ES swapchain imageRect origin is lower-left, so top-and-bottom left eye (top half) starts at y = eye_height.
         XrSwapchainSubImage image = {.swapchain = chain, .imageRect = {
-            .offset = {sbs ? source_eye * eye_width : 0, tab ? source_eye * eye_height : 0},
+            .offset = {sbs ? source_eye * eye_width : 0, tab ? (1 - source_eye) * eye_height : 0},
             .extent = {eye_width, eye_height},
         }};
         XrPosef pose = {.orientation.w = 1.0f};

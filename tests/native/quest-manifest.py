@@ -34,6 +34,15 @@ with tempfile.TemporaryDirectory() as work:
     assert root.find(meta + "uses-metavr-sdk") is not None
     assert sorted(names(root, "uses-permission")) == [
         "org.khronos.openxr.permission.OPENXR", "org.khronos.openxr.permission.OPENXR_SYSTEM"]
+    # Verify non-name permission attributes from a loader manifest are preserved verbatim.
+    loader_with_attr = Path(work) / "loader-attr.xml"
+    loader_with_attr.write_text("""<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+      <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
+    </manifest>""", encoding="utf-8")
+    subprocess.run([sys.executable, "tools/configure-quest-app.py", manifest, loader_with_attr], check=True)
+    attr_root = ET.fromstring(manifest.read_bytes())
+    bt = next(p for p in attr_root.findall("uses-permission") if p.get(android + "name") == "android.permission.BLUETOOTH")
+    assert bt.get(android + "maxSdkVersion") == "30"
     assert sorted(names(root, "queries/intent/action")) == [
         "android.intent.action.VIEW", "org.khronos.openxr.OpenXRApiLayerService", "org.khronos.openxr.OpenXRRuntimeService"]
     assert [p.attrib[android + "authorities"] for p in root.findall("queries/provider")] == [

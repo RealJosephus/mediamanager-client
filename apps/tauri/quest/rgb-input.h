@@ -2,14 +2,47 @@
 
 #include "buffer-import.h"
 
+enum mm_rgb_transfer {
+    MM_RGB_TRANSFER_SDR = 0,
+    MM_RGB_TRANSFER_PQ = 1,
+};
+
+struct mm_rgb_crop {
+    uint32_t left;
+    uint32_t top;
+    uint32_t width;
+    uint32_t height;
+};
+
+struct mm_rgb_push {
+    uint32_t width;
+    uint32_t height;
+    float crop_offset[2];
+    float crop_scale[2];
+    uint32_t transfer;
+};
+
+struct mm_rgb_context {
+    VkShaderModule module;
+    VkPipelineCache cache;
+};
+
 struct mm_rgb_input {
     VkDescriptorPool pool;
     VkDescriptorSet set;
     VkPipelineLayout layout;
     VkPipeline pipeline;
-    uint32_t size[2];
+    struct mm_rgb_push params;
 };
 
+VkResult mm_create_rgb_context(VkDevice device, struct mm_rgb_context *context);
+void mm_destroy_rgb_context(VkDevice device, struct mm_rgb_context *context);
+
+VkResult mm_create_rgb_input_ex(VkDevice device, const struct mm_rgb_context *context,
+                                const struct mm_sampled_buffer *source, VkDescriptorBufferInfo output,
+                                uint32_t width, uint32_t height, const struct mm_rgb_crop *crop,
+                                uint32_t source_width, uint32_t source_height, enum mm_rgb_transfer transfer,
+                                struct mm_rgb_input *input);
 VkResult mm_create_rgb_input(VkDevice device, const struct mm_sampled_buffer *source, VkDescriptorBufferInfo output,
                              uint32_t width, uint32_t height, struct mm_rgb_input *input);
 // The caller waits for the producer before submission and retains both resources until completion.

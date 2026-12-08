@@ -4,13 +4,32 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform sampler2D frame;
 layout(std430, set = 0, binding = 1) writeonly buffer Tensor { float rgb[]; };
-layout(push_constant) uniform Size { uvec2 size; };
+layout(push_constant) uniform Params {
+    uvec2 size;
+    vec2 cropOffset;
+    vec2 cropScale;
+    uint transfer;
+};
+
+vec3 pqToSdr(vec3 pq) {
+    const float m1 = 0.1593017578125;
+    const float m2 = 78.84375;
+    const float c1 = 0.8359375;
+    const float c2 = 18.8515625;
+    const float c3 = 18.6875;
+    vec3 p = pow(clamp(pq, 0.0, 1.0), vec3(1.0 / m2));
+    vec3 linear = pow(max(p - c1, 0.0) / max(c2 - c3 * p, 1e-6), vec3(1.0 / m1));
+    vec3 scaled = linear * (10000.0 / 203.0);
+    vec3 mapped = scaled / (1.0 + scaled);
+    return pow(clamp(mapped, 0.0, 1.0), vec3(1.0 / 2.2));
+}
 
 void main() {
     uvec2 at = gl_GlobalInvocationID.xy;
     if (any(greaterThanEqual(at, size))) return;
-    vec2 uv = (vec2(at) + 0.5) / vec2(size);
+    vec2 uv = cropOffset + ((vec2(at) + 0.5) / vec2(size)) * cropScale;
     vec3 color = clamp(textureLod(frame, uv, 0.0).rgb, 0.0, 1.0);
+    if (transfer == 1u) color = pqToSdr(color);
     uint offset = at.y * size.x + at.x;
     uint plane = size.x * size.y;
     rgb[offset] = color.r;

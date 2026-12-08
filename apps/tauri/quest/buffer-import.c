@@ -42,6 +42,8 @@ int32_t mm_decoder_dataspace(int32_t space, int32_t standard, int32_t range)
 
 static void apply_decoder_dataspace(int32_t space, VkSamplerYcbcrConversionCreateInfo *conversion)
 {
+    // Never apply a YCbCr matrix/range to an explicit RGB hardware buffer (e.g. ADATASPACE_SRGB carries BT.709 primaries).
+    if (conversion->ycbcrModel == VK_SAMPLER_YCBCR_MODEL_CONVERSION_RGB_IDENTITY) return;
     space = mm_decoder_dataspace(space, 0, 0);
     switch (space & ADATASPACE_STANDARD_MASK) {
     case ADATASPACE_STANDARD_BT709: conversion->ycbcrModel = VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709; break;
@@ -164,8 +166,12 @@ VkResult mm_import_sampled_buffer(VkInstance instance, VkPhysicalDevice gpu, VkD
         VkPhysicalDeviceProperties2 info = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &maintenance};
         get_properties(gpu, &info);
         // Drivers predating maintenance6 have no per-format descriptor query for opaque images.
+        // Cap the fallback well above multi-planar YCbCr (<= 3 planes) to avoid huge descriptor pool allocations.
+        uint32_t fallback = info.properties.limits.maxPerStageDescriptorSamplers;
+        if (fallback == 0) fallback = 1;
+        if (fallback > 16) fallback = 16;
         sampled->sampler_descriptors = maintenance.maxCombinedImageSamplerDescriptorCount ?
-            maintenance.maxCombinedImageSamplerDescriptorCount : info.properties.limits.maxPerStageDescriptorSamplers;
+            maintenance.maxCombinedImageSamplerDescriptorCount : fallback;
     }
     report->operation = "select external memory";
     // An AHardwareBuffer import must use the exact allocation size reported by the driver, including zero.

@@ -17,7 +17,9 @@ include="$sdk/prefab/modules/headers/include"
 dest="$work/$abi"
 mkdir -p "$dest"
 cp "$sdk/jni/$abi/libopenxr_loader.so" "$dest/"
-"$ndk/shader-tools/linux-x86_64/glslc" --target-env=vulkan1.1 -mfmt=num "$root/packages/plugins/zipdepth/rgb.comp" -o "$dest/zipdepth-rgb.inc"
+shader_tools="$ndk/shader-tools/$host_tag"
+if [[ ! -x "$shader_tools/glslc" && -x "$ndk/shader-tools/darwin-x86_64/glslc" ]]; then shader_tools="$ndk/shader-tools/darwin-x86_64"; fi
+"$shader_tools/glslc" --target-env=vulkan1.1 -mfmt=num "$root/packages/plugins/zipdepth/rgb.comp" -o "$dest/zipdepth-rgb.inc"
 "$compiler" -std=c17 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -fPIC -shared -O2 \
   -I"$include" -I"$dest" "$src/session.c" "$src/layers.c" "$src/actions.c" "$src/space.c" "$src/passthrough.c" "$src/color-space.c" \
   "$src/compute.c" "$src/buffer-import.c" "$src/rgb-input.c" -L"$dest" -lopenxr_loader -lvulkan -lEGL -lGLESv3 -landroid -ldl -llog -lm \

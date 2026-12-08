@@ -31,19 +31,26 @@ named(root, "uses-feature", "android.hardware.vr.headtracking", required="false"
 named(root, "uses-feature", "com.oculus.feature.PASSTHROUGH", required="false")
 if root.find(meta + "uses-metavr-sdk") is None:
     ET.SubElement(root, meta + "uses-metavr-sdk", {meta + "minSdkVersion": "69", meta + "targetSdkVersion": "207"})
-for item in ET.parse(loader).getroot().findall("uses-permission"):
-    named(root, "uses-permission", item.get(android + "name"))
+loader_root = ET.parse(loader).getroot()
+for item in loader_root.findall("uses-permission"):
+    name = item.get(android + "name")
+    if not name:
+        continue
+    permission = named(root, "uses-permission", name)
+    for attr_key, attr_value in item.attrib.items():
+        if attr_key != android + "name":
+            permission.set(attr_key, attr_value)
 queries = root.find("queries")
 if queries is None:
     queries = ET.SubElement(root, "queries")
-for item in ET.parse(loader).getroot().findall("queries/*"):
+for item in loader_root.findall("queries/*"):
     if not any(child.tag == item.tag and child.attrib == item.attrib and
                [a.attrib for a in child] == [a.attrib for a in item] for child in queries):
         queries.append(copy.deepcopy(item))
 
 immersive = named(app, "activity", "dev.mediamanager.playback.QuestActivity", exported="false",
                   process=":immersive", screenOrientation="landscape",
-                  configChanges="orientation|screenSize|keyboardHidden|screenLayout|density|uiMode")
+                  configChanges="orientation|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|screenLayout|density|uiMode")
 intent = immersive.find("intent-filter")
 if intent is None:
     intent = ET.SubElement(immersive, "intent-filter")

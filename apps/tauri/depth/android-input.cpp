@@ -6,9 +6,17 @@ namespace zipdepth {
 
 AndroidInput::~AndroidInput() {
     VkDevice device = gpu.vkdevice();
-    vkDestroyCommandPool(device, pool, nullptr);
+    resetFrame();
+    if (pool != VK_NULL_HANDLE) vkDestroyCommandPool(device, pool, nullptr);
+    mm_destroy_rgb_context(device, &rgbContext);
+}
+
+void AndroidInput::resetFrame() {
+    VkDevice device = gpu.vkdevice();
+    rgb.release();
     mm_destroy_rgb_input(device, &conversion);
     mm_release_sampled_buffer(device, &source);
+    if (pool != VK_NULL_HANDLE) vkResetCommandPool(device, pool, 0);
 }
 
 static int32_t colorAspect(AMediaFormat* output, AMediaFormat* track, const char* key) {
@@ -17,9 +25,46 @@ static int32_t colorAspect(AMediaFormat* output, AMediaFormat* track, const char
     return track && AMediaFormat_getInt32(track, key, &value) ? value : 0;
 }
 
+static bool readFormatInt(AMediaFormat* output, AMediaFormat* track, const char* key, int32_t* out) {
+    if (output && AMediaFormat_getInt32(output, key, out)) return true;
+    return track && AMediaFormat_getInt32(track, key, out);
+}
+
+static mm_rgb_crop resolveVisibleCrop(AMediaFormat* output, AMediaFormat* track, uint32_t bufferWidth, uint32_t bufferHeight) {
+    int32_t left = 0, top = 0, right = 0, bottom = 0;
+    if (readFormatInt(output, track, "crop-left", &left) &&
+        readFormatInt(output, track, "crop-top", &top) &&
+        readFormatInt(output, track, "crop-right", &right) &&
+        readFormatInt(output, track, "crop-bottom", &bottom) &&
+        left >= 0 && top >= 0 && right >= left && bottom >= top) {
+        const uint32_t cropW = static_cast<uint32_t>(right - left) + 1u;
+        const uint32_t cropH = static_cast<uint32_t>(bottom - top) + 1u;
+        if (static_cast<uint32_t>(left) + cropW <= bufferWidth && static_cast<uint32_t>(top) + cropH <= bufferHeight) {
+            return {static_cast<uint32_t>(left), static_cast<uint32_t>(top), cropW, cropH};
+        }
+    }
+    int32_t width = 0, height = 0;
+    if (readFormatInt(output, track, AMEDIAFORMAT_KEY_WIDTH, &width) &&
+        readFormatInt(output, track, AMEDIAFORMAT_KEY_HEIGHT, &height) &&
+        width > 0 && height > 0 &&
+        static_cast<uint32_t>(width) <= bufferWidth && static_cast<uint32_t>(height) <= bufferHeight) {
+        return {0u, 0u, static_cast<uint32_t>(width), static_cast<uint32_t>(height)};
+    }
+    return {0u, 0u, bufferWidth, bufferHeight};
+}
+
+static mm_rgb_transfer resolveTransfer(int32_t dataspace, AMediaFormat* output, AMediaFormat* track) {
+    constexpr int32_t kDataspaceTransferMask = 31 << 22;
+    constexpr int32_t kDataspaceTransferSt2084 = 7 << 22;
+    const int32_t transferBits = dataspace & kDataspaceTransferMask;
+    if (transferBits == kDataspaceTransferSt2084) return MM_RGB_TRANSFER_PQ;
+    if (transferBits == 0 && colorAspect(output, track, "color-transfer") == 6) return MM_RGB_TRANSFER_PQ;
+    return MM_RGB_TRANSFER_SDR;
+}
+
 VkResult AndroidInput::record(AHardwareBuffer* buffer, int32_t dataspace, AMediaFormat* decodedFormat, AMediaFormat* trackFormat,
-                              ncnn::VkAllocator& allocator, ncnn::VkCompute& inference) {
-    if (!rgb.empty() || !buffer) return VK_ERROR_INITIALIZATION_FAILED;
+                              ncnn::VkAllocator& allocator, ncnn::VkCompute& inference, int targetWidth, int targetHeight) {
+    if (!rgb.empty() || !buffer || targetWidth <= 0 || targetHeight <= 0) return VK_ERROR_INITIALIZATION_FAILED;
     if (!gpu.info.support_VK_ANDROID_external_memory_android_hardware_buffer() || !gpu.info.support_VK_EXT_queue_family_foreign())
         return VK_ERROR_EXTENSION_NOT_PRESENT;
     AHardwareBuffer_Desc desc{};
@@ -27,28 +72,37 @@ VkResult AndroidInput::record(AHardwareBuffer* buffer, int32_t dataspace, AMedia
     if (desc.layers != 1 || !(desc.usage & AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE) || (desc.usage & AHARDWAREBUFFER_USAGE_PROTECTED_CONTENT))
         return VK_ERROR_FORMAT_NOT_SUPPORTED;
 
-    constexpr int width = 512, height = 288;
+    const int width = targetWidth, height = targetHeight;
     rgb.create(width, height, 3, sizeof(float), 1, &allocator);
     if (rgb.empty()) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
-    if (rgb.cstep != width * height) return VK_ERROR_INITIALIZATION_FAILED;
+    if (rgb.cstep != static_cast<size_t>(width) * static_cast<size_t>(height)) return VK_ERROR_INITIALIZATION_FAILED;
     const VkDevice device = gpu.vkdevice();
     const uint32_t family = gpu.info.compute_queue_family_index();
+    if (rgbContext.module == VK_NULL_HANDLE) {
+        VkResult ctxResult = mm_create_rgb_context(device, &rgbContext);
+        if (ctxResult != VK_SUCCESS) return ctxResult;
+    }
     mm_buffer_import report{};
     const int32_t standard = colorAspect(decodedFormat, trackFormat, "color-standard");
     const int32_t range = colorAspect(decodedFormat, trackFormat, "color-range");
     VkResult result = mm_import_sampled_buffer(ncnn::get_gpu_instance(), gpu.info.physicalDevice(), device, gpu.info.support_ycbcr_conversion(),
                                                 buffer, desc.width, desc.height, mm_decoder_dataspace(dataspace, standard, range), &source, &report);
     if (result != VK_SUCCESS) return result;
-    VkDescriptorBufferInfo target{rgb.buffer(), rgb.buffer_offset(), 3 * width * height * sizeof(float)};
-    result = mm_create_rgb_input(device, &source, target, width, height, &conversion);
+    const mm_rgb_crop crop = resolveVisibleCrop(decodedFormat, trackFormat, desc.width, desc.height);
+    const mm_rgb_transfer transfer = resolveTransfer(dataspace, decodedFormat, trackFormat);
+    VkDescriptorBufferInfo target{rgb.buffer(), rgb.buffer_offset(), 3u * static_cast<size_t>(width) * static_cast<size_t>(height) * sizeof(float)};
+    result = mm_create_rgb_input_ex(device, &rgbContext, &source, target, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+                                    &crop, desc.width, desc.height, transfer, &conversion);
     if (result != VK_SUCCESS) return result;
 
-    VkCommandPoolCreateInfo poolInfo{};
-    poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-    poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
-    poolInfo.queueFamilyIndex = family;
-    result = vkCreateCommandPool(device, &poolInfo, nullptr, &pool);
-    if (result != VK_SUCCESS) return result;
+    if (pool == VK_NULL_HANDLE) {
+        VkCommandPoolCreateInfo poolInfo{};
+        poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+        poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+        poolInfo.queueFamilyIndex = family;
+        result = vkCreateCommandPool(device, &poolInfo, nullptr, &pool);
+        if (result != VK_SUCCESS) return result;
+    }
     VkCommandBufferAllocateInfo allocate{};
     allocate.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     allocate.commandPool = pool;
