@@ -1,6 +1,6 @@
 import { useMessages } from '@mediamanager/i18n/react';
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { playbackTypes } from '../../../packages/plugins/source-mediamanager/catalog.mjs';
+import { probeBrowserPlaybackTypes } from './playback-probe';
 import { playNetworkMovie, type FilePlayback } from './file-player';
 import type { openLibrarySource, LibraryMovie, LibraryStream } from './library-source';
 import { StatisticsPanel } from './playback-statistics';
@@ -95,10 +95,10 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     setPhase('opening'); setError(undefined); setAudioDelay(0); setSubtitleDelay(0);
     try {
       if (!active.stream) {
-        const probe = document.createElement('video');
-        active.stream = await source.call('prepare', movie.id, startPosition, playbackTypes.filter(type => probe.canPlayType(type) !== ''),
+        active.stream = await source.call('prepare', movie.id, startPosition, probeBrowserPlaybackTypes(),
           typeof WebAssembly === 'object', {
             mediaSourceId: movie.versionId, maxBitrate: options.maxBitrate, audioStreamIndex: options.audioStreamIndex,
+            slotId: movie.slotId,
           });
       }
       if (signal.aborted) return;

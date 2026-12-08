@@ -145,3 +145,43 @@ export function createTmdbSource(config) {
     },
   };
 }
+
+/**
+ * Uniform plugin entry matching the protocol-neutral SourcePlugin contract (metadata-only, non-playable).
+ * @param {Record<string, string | number | boolean | undefined>} values
+ * @param {{ deviceId: string, appVersion: string, locale: string, storage: { get(k: string): Promise<string | null>, set(k: string, v: string): Promise<void> } }} context
+ */
+export async function connectSource(values, context) {
+  const apiToken = String(values.apiToken ?? '').trim();
+  if (!apiToken) throw new Error('unauthorized');
+  const baseUrl = typeof values.baseUrl === 'string' && values.baseUrl.trim() ? values.baseUrl.trim() : undefined;
+  const locale = typeof values.locale === 'string' && values.locale.trim() ? values.locale.trim() : context.locale;
+  const ttlSeconds = Number(values.ttlSeconds);
+  const ttlMs = Number.isFinite(ttlSeconds) && ttlSeconds >= 60 ? ttlSeconds * 1000 : DEFAULT_TTL_MS;
+  const client = createTmdbSource({ apiToken, baseUrl, locale, ttlMs, storage: context.storage });
+  // Validate credentials immediately on connect.
+  await client.discover('movie', 1);
+  /** @param {'movie' | 'series'} domain @param {string} search */
+  async function query(domain, search) {
+    const result = search.trim() ? await client.search(domain, search.trim(), 1) : await client.discover(domain, 1);
+    return {
+      entries: result.data.entries.map((/** @type {TmdbEntry} */ entry) => ({
+        id: entry.id, title: entry.title, year: entry.year, premiereDate: entry.premiereDate,
+        latestEpisodeAiredAt: entry.latestEpisodeAiredAt, overview: entry.overview,
+        posterUrl: entry.posterUrl, duration: 0, position: 0, providerIds: entry.providerIds,
+      })),
+      next: null,
+    };
+  }
+  return {
+    serverId: 'tmdb',
+    serverName: 'TMDB',
+    address: baseUrl ?? DEFAULT_API_BASE,
+    playable: false,
+    /** @param {string} search */
+    browseMovies: search => query('movie', search),
+    /** @param {string} search */
+    browseSeries: search => query('series', search),
+    signOut: () => client.flushRevalidations(),
+  };
+}

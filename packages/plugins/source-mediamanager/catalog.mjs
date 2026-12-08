@@ -144,11 +144,26 @@ function sameId(left, right) {
   return left.replaceAll('-', '').toLowerCase() === right.replaceAll('-', '').toLowerCase();
 }
 
+/** @param {Record<string, unknown> | undefined} raw */
+function extractProviderIds(raw) {
+  /** @type {{ tmdb?: string, imdb?: string, tvdb?: string }} */
+  const ids = {};
+  if (!raw || typeof raw !== 'object') return ids;
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value !== 'string' || !value.trim()) continue;
+    const lower = key.toLowerCase();
+    if (lower === 'tmdb') ids.tmdb = value.trim();
+    else if (lower === 'imdb') ids.imdb = value.trim().toLowerCase();
+    else if (lower === 'tvdb') ids.tvdb = value.trim();
+  }
+  return ids;
+}
+
 /**
  * @typedef {{ Id?: string, Name?: string, RunTimeTicks?: number | string, Container?: string, Bitrate?: number }} MediaSourceDto
  * @typedef {{ PlaybackPositionTicks?: number | string, Played?: boolean, UnplayedItemCount?: number }} UserDataDto
- * @typedef {{ Id?: string, Name?: string, Type?: string, ProductionYear?: number,
- *   Overview?: string, RunTimeTicks?: number | string, Chapters?: unknown,
+ * @typedef {{ Id?: string, Name?: string, Type?: string, ProductionYear?: number, PremiereDate?: string,
+ *   Overview?: string, RunTimeTicks?: number | string, Chapters?: unknown, ProviderIds?: Record<string, unknown>,
  *   SeriesId?: string, SeriesName?: string, SeasonId?: string,
  *   ParentIndexNumber?: number, IndexNumber?: number, IndexNumberEnd?: number,
  *   MediaSources?: MediaSourceDto[], UserData?: UserDataDto }} ItemDto
@@ -162,8 +177,10 @@ function movie(item) {
   }
   return {
     id: String(item.Id), title: item.Name, year: Number.isInteger(item.ProductionYear) ? item.ProductionYear : undefined,
+    premiereDate: typeof item.PremiereDate === 'string' && item.PremiereDate ? item.PremiereDate : undefined,
     overview: typeof item.Overview === 'string' ? item.Overview : '',
     duration: seconds(item.RunTimeTicks), position: seconds(item.UserData?.PlaybackPositionTicks),
+    providerIds: extractProviderIds(item.ProviderIds),
   };
 }
 
@@ -174,8 +191,10 @@ function seriesEntry(item) {
   }
   return {
     id: String(item.Id), title: item.Name, year: Number.isInteger(item.ProductionYear) ? item.ProductionYear : undefined,
+    premiereDate: typeof item.PremiereDate === 'string' && item.PremiereDate ? item.PremiereDate : undefined,
     overview: typeof item.Overview === 'string' ? item.Overview : '',
     unplayedCount: Number.isInteger(item.UserData?.UnplayedItemCount) ? item.UserData?.UnplayedItemCount : undefined,
+    providerIds: extractProviderIds(item.ProviderIds),
   };
 }
 
@@ -286,12 +305,14 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     await Promise.all(tasks);
   }
   return {
+    serverId: typeof login.ServerId === 'string' ? login.ServerId : '',
+    userId: String(login.User.Id),
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
     /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
     async browse(search, offset, resumeOnly = false) {
       const query = new URLSearchParams({
-        IncludeItemTypes: 'Movie', EnableUserData: 'true', EnableImages: 'false', EnableTotalRecordCount: 'true',
-        StartIndex: String(offset), Limit: String(pageSize),
+        IncludeItemTypes: 'Movie', Fields: 'ProviderIds,PremiereDate', EnableUserData: 'true', EnableImages: 'false',
+        EnableTotalRecordCount: 'true', StartIndex: String(offset), Limit: String(pageSize),
       });
       if (!resumeOnly) {
         query.set('Recursive', 'true');
@@ -310,8 +331,8 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     /** @param {string} search @param {number} offset */
     async browseSeries(search, offset) {
       const query = new URLSearchParams({
-        IncludeItemTypes: 'Series', Recursive: 'true', EnableUserData: 'true', EnableImages: 'false',
-        EnableTotalRecordCount: 'true', SortBy: 'PremiereDate,SortName', SortOrder: 'Descending,Ascending',
+        IncludeItemTypes: 'Series', Recursive: 'true', Fields: 'ProviderIds,PremiereDate', EnableUserData: 'true',
+        EnableImages: 'false', EnableTotalRecordCount: 'true', SortBy: 'PremiereDate,SortName', SortOrder: 'Descending,Ascending',
         StartIndex: String(offset), Limit: String(pageSize),
       });
       if (search.trim()) query.set('SearchTerm', search.trim());
@@ -571,5 +592,46 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       catch (reason) { if (!(reason instanceof Error && reason.message === 'unauthorized')) throw reason; }
       token = '';
     },
+  };
+}
+
+/**
+ * Uniform plugin entry matching the protocol-neutral SourcePlugin contract.
+ * @param {Record<string, string | number | boolean | undefined>} values
+ * @param {{ deviceId: string, appVersion: string, locale: string, storage: { get(k: string): Promise<string | null>, set(k: string, v: string): Promise<void> } }} context
+ */
+export async function connectSource(values, context) {
+  const address = String(values.address ?? '').trim();
+  const username = String(values.username ?? '');
+  const password = String(values.password ?? '');
+  const client = await connectCatalog({ address, username, password, deviceId: context.deviceId, version: context.appVersion });
+  const host = (() => { try { return new URL(address).host; } catch { return ''; } })();
+  return {
+    serverId: client.serverId || address,
+    serverName: host ? `MediaManager (${host})` : 'MediaManager',
+    address,
+    userId: client.userId,
+    username: client.name,
+    playable: true,
+    /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
+    browseMovies: (search, offset, resumeOnly = false) => client.browse(search, offset, resumeOnly),
+    /** @param {string} search @param {number} offset */
+    browseSeries: async (search, offset) => {
+      const page = await client.browseSeries(search, offset);
+      return { next: page.next, entries: page.entries.map(entry => ({ ...entry, duration: 0, position: 0 })) };
+    },
+    /** @param {string} seriesId */
+    seriesSeasons: seriesId => client.seriesSeasons(seriesId),
+    /** @param {string} seriesId @param {string} [seasonId] */
+    seasonEpisodes: (seriesId, seasonId) => client.seasonEpisodes(seriesId, seasonId),
+    /** @param {number} offset */
+    nextUp: offset => client.nextUp(offset),
+    /** @param {string} itemId @param {string} [selectedVersionId] */
+    details: (itemId, selectedVersionId) => client.details(itemId, selectedVersionId),
+    /** @param {string} itemId @param {number} position @param {readonly string[]} supported @param {boolean} [useDecoder] @param {{ mediaSourceId?: string, maxBitrate?: number, audioStreamIndex?: number }} [options] */
+    prepare: (itemId, position, supported, useDecoder, options) => client.prepare(itemId, position, [...supported], useDecoder, options),
+    /** @param {string} sessionId @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {{ audio?: number, subtitle?: number }} [tracks] */
+    update: (sessionId, event, position, paused, tracks) => client.update(sessionId, event, position, paused, tracks),
+    signOut: () => client.signOut(),
   };
 }

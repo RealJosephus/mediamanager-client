@@ -1,28 +1,30 @@
-import { connectCatalog } from '../../../packages/plugins/source-mediamanager/catalog.mjs';
 import { version } from '../package.json';
+import { discoverSourcePlugins } from './plugin-loader';
+import { createLibraryHub } from './library-hub';
 import type { LibraryRequest } from './library-source';
 
-let catalog: Awaited<ReturnType<typeof connectCatalog>> | undefined;
+const hub = createLibraryHub(discoverSourcePlugins(), version);
+
 async function execute(command: LibraryRequest) {
-  if (command.method === 'connect') {
-    catalog = await connectCatalog({ ...command.args[0], version });
-    return catalog.name;
-  }
-  if (command.method === 'signOut') {
-    await catalog?.signOut();
-    catalog = undefined;
-    return;
-  }
-  if (!catalog) throw new Error('unauthorized');
   switch (command.method) {
-    case 'browse': return catalog.browse(...command.args);
-    case 'browseSeries': return catalog.browseSeries(...command.args);
-    case 'seriesSeasons': return catalog.seriesSeasons(...command.args);
-    case 'seasonEpisodes': return catalog.seasonEpisodes(...command.args);
-    case 'nextUp': return catalog.nextUp(...command.args);
-    case 'details': return catalog.details(...command.args);
-    case 'prepare': return catalog.prepare(...command.args);
-    case 'update': return catalog.update(...command.args);
+    case 'listPlugins': return hub.listPlugins();
+    case 'setPluginEnabled': return hub.setPluginEnabled(...command.args);
+    case 'connectSlot': return hub.connectSlot(...command.args);
+    case 'listSlots': return hub.listSlots();
+    case 'selectSlot': return hub.selectSlot(...command.args);
+    case 'moveSlot': return hub.moveSlot(...command.args);
+    case 'removeSlot': return hub.removeSlot(...command.args);
+    case 'signOut': return hub.signOut();
+    case 'browse': return hub.browse(...command.args);
+    case 'browseSeries': return hub.browseSeries(...command.args);
+    case 'seriesSeasons': return hub.seriesSeasons(...command.args);
+    case 'seasonEpisodes': return hub.seasonEpisodes(...command.args);
+    case 'nextUp': return hub.nextUp(...command.args);
+    case 'details': return hub.details(...command.args);
+    case 'prepare': return hub.prepare(...command.args);
+    case 'update': return hub.update(...command.args);
+    case 'browseMerged': return hub.browseMerged(...command.args);
+    case 'resolvePlayableSources': return hub.resolvePlayableSources(...command.args);
   }
 }
 

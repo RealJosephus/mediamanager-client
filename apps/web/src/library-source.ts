@@ -1,16 +1,19 @@
-import type { connectCatalog } from '../../../packages/plugins/source-mediamanager/catalog.mjs';
+import type { ConnectionSlot } from '@mediamanager/host-core';
+import type {
+  ConnectSlotRequest, createLibraryHub, LibraryEpisode, LibraryMovie, LibraryNextUpPage,
+  LibraryPage, LibrarySeries, LibrarySeriesPage, LibraryStream, MergedBrowseResult, MergedCatalogEntry,
+  MergedSourceRef, RegisteredSourcePluginInfo,
+} from './library-hub';
 
-type Catalog = Awaited<ReturnType<typeof connectCatalog>>;
-type Commands = Pick<Catalog, 'browse' | 'browseSeries' | 'seriesSeasons' | 'seasonEpisodes' | 'nextUp' | 'details' | 'signOut' | 'prepare' | 'update'> & {
-  connect(input: Omit<Parameters<typeof connectCatalog>[0], 'version'>): Promise<string>;
+type Hub = ReturnType<typeof createLibraryHub>;
+type Commands = Hub;
+
+export type {
+  ConnectionSlot, ConnectSlotRequest, LibraryEpisode, LibraryMovie, LibraryNextUpPage,
+  LibraryPage, LibrarySeries, LibrarySeriesPage, LibraryStream, MergedBrowseResult, MergedCatalogEntry,
+  MergedSourceRef, RegisteredSourcePluginInfo,
 };
-export type LibraryPage = Awaited<ReturnType<Catalog['browse']>>;
-export type LibrarySeriesPage = Awaited<ReturnType<Catalog['browseSeries']>>;
-export type LibrarySeries = Awaited<ReturnType<Catalog['seriesSeasons']>>;
-export type LibraryEpisode = Awaited<ReturnType<Catalog['seasonEpisodes']>>[number];
-export type LibraryNextUpPage = Awaited<ReturnType<Catalog['nextUp']>>;
-export type LibraryMovie = Awaited<ReturnType<Catalog['details']>>;
-export type LibraryStream = Awaited<ReturnType<Catalog['prepare']>>;
+
 export type LibraryRequest = {
   [K in keyof Commands]: { id: number; method: K; args: Parameters<Commands[K]> }
 }[keyof Commands];

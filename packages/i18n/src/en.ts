@@ -11,6 +11,7 @@ export const messageFields = {
   'library:episodeCode': ["episode", "season"],
   'library:episodeNumber': ["episode"],
   'library:episodeRange': ["end", "episode", "season"],
+  'library:sourceUnavailable': ["names"],
   'library:versionResume': ["name", "position"],
   'player:seekPosition': ["duration", "position"],
   'player:seekChapterPosition': ["chapter", "duration", "position"],

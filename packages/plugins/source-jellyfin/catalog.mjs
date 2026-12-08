@@ -69,6 +69,21 @@ function seconds(raw) {
   return Number.isFinite(value) && value > 0 ? value / 10000000 : 0;
 }
 
+/** @param {unknown} entries @param {number} duration */
+function extractChapters(entries, duration) {
+  const chapters = [];
+  for (const chapter of Array.isArray(entries) ? entries : []) {
+    const raw = chapter?.StartPositionTicks;
+    if (typeof raw !== 'number' && !(typeof raw === 'string' && /^\d+$/.test(raw))) continue;
+    const t = Number(raw);
+    if (!Number.isSafeInteger(t) || t < 0) continue;
+    const start = seconds(t);
+    if (duration > 0 && start >= duration) continue;
+    chapters.push({ start, title: typeof chapter.Name === 'string' ? chapter.Name.trim() : '' });
+  }
+  return chapters.sort((a, b) => a.start - b.start);
+}
+
 /** @param {Record<string, unknown> | undefined} raw */
 function extractProviderIds(raw) {
   /** @type {{ tmdb?: string, imdb?: string, tvdb?: string }} */
@@ -118,7 +133,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
   const serverId = typeof login.ServerId === 'string' ? login.ServerId : '';
   const itemsPath = 'Users/' + userId + '/Items';
 
-  /** @type {{ id: string, itemId: string, sourceId: string, playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode', activeEncoding: boolean, started: boolean, position: number, paused: boolean } | undefined} */
+  /** @type {{ id: string, itemId: string, sourceId: string, playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode', activeEncoding: boolean, started: boolean, position: number, paused: boolean, tracks?: { audio?: number, subtitle?: number } } | undefined} */
   let playback;
 
   /** @param {NonNullable<typeof playback>} session @param {'start' | 'progress' | 'stop'} event */
@@ -129,6 +144,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
       body: JSON.stringify({
         ItemId: session.itemId, MediaSourceId: session.sourceId, PlaySessionId: session.id,
         PositionTicks: ticks(session.position), IsPaused: session.paused, PlayMethod: session.playMethod, CanSeek: true,
+        AudioStreamIndex: session.tracks?.audio, SubtitleStreamIndex: session.tracks?.subtitle,
       }),
     });
   }
@@ -167,7 +183,6 @@ export async function connectJellyfin({ address, username, password, deviceId, c
   }
 
   return {
-    serverKind: /** @type {const} */ ('jellyfin'),
     serverId,
     userId,
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
@@ -186,7 +201,125 @@ export async function connectJellyfin({ address, username, password, deviceId, c
       const next = offset + entries.length;
       return { entries, next: entries.length && next < result.TotalRecordCount ? next : null };
     },
-    /** @param {string} itemId @param {number} position @param {string[]} supported @param {boolean} [useDecoder] @param {{ mediaSourceId?: string, maxBitrate?: number }} [options] */
+    /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
+    async browseMovies(search, offset, resumeOnly = false) {
+      const query = new URLSearchParams({
+        IncludeItemTypes: 'Movie', Fields: 'ProviderIds,PremiereDate,Overview',
+        EnableUserData: 'true', EnableImages: 'false', EnableTotalRecordCount: 'true',
+        StartIndex: String(offset), Limit: String(pageSize),
+      });
+      if (!resumeOnly) {
+        query.set('Recursive', 'true');
+        query.set('SortBy', 'PremiereDate,SortName');
+        query.set('SortOrder', 'Descending,Ascending');
+        if (search.trim()) query.set('SearchTerm', search.trim());
+      }
+      const result = await (await request(itemsPath + (resumeOnly ? '/Resume?' : '?') + query)).json();
+      if (!Array.isArray(result.Items) || !Number.isSafeInteger(result.TotalRecordCount)) throw new Error('response');
+      const entries = result.Items.map(mapEntry);
+      const next = offset + entries.length;
+      return { entries, next: entries.length && next < result.TotalRecordCount ? next : null };
+    },
+    /** @param {string} search @param {number} offset */
+    async browseSeries(search, offset) {
+      return this.browse('Series', search, offset);
+    },
+    /** @param {string} seriesId */
+    async seriesSeasons(seriesId) {
+      if (!guid.test(seriesId)) throw new Error('response');
+      const query = new URLSearchParams({ UserId: userId, EnableUserData: 'true', EnableImages: 'false' });
+      const [item, result] = await Promise.all([
+        request(itemsPath + '/' + seriesId).then(r => r.json()),
+        request('Shows/' + seriesId + '/Seasons?' + query).then(r => r.json()),
+      ]);
+      const show = mapEntry(item);
+      if (!Array.isArray(result.Items)) throw new Error('response');
+      const seasons = result.Items.map(/** @param {Record<string, unknown>} s */ s => ({
+        id: String(s.Id), name: String(s.Name ?? ''),
+        number: Number.isInteger(s.IndexNumber) ? /** @type {number} */ (s.IndexNumber) : undefined,
+        unplayedCount: undefined,
+      }));
+      return { ...show, unplayedCount: undefined, seasons };
+    },
+    /** @param {string} seriesId @param {string} [seasonId] */
+    async seasonEpisodes(seriesId, seasonId) {
+      if (!guid.test(seriesId) || (seasonId !== undefined && !guid.test(seasonId))) throw new Error('response');
+      const query = new URLSearchParams({ UserId: userId, Fields: 'Overview', EnableUserData: 'true', EnableImages: 'false' });
+      if (seasonId) query.set('SeasonId', seasonId);
+      const result = await (await request('Shows/' + seriesId + '/Episodes?' + query)).json();
+      if (!Array.isArray(result.Items)) throw new Error('response');
+      return result.Items.map(/** @param {Record<string, unknown>} ep */ ep => {
+        const mapped = mapEntry(ep);
+        const userData = /** @type {Record<string, unknown> | undefined} */ (ep.UserData);
+        return {
+          ...mapped,
+          seriesId: typeof ep.SeriesId === 'string' ? ep.SeriesId : seriesId,
+          seriesName: typeof ep.SeriesName === 'string' ? ep.SeriesName : '',
+          seasonId: typeof ep.SeasonId === 'string' ? ep.SeasonId : seasonId,
+          seasonNumber: Number.isInteger(ep.ParentIndexNumber) ? /** @type {number} */ (ep.ParentIndexNumber) : undefined,
+          episodeNumber: Number.isInteger(ep.IndexNumber) ? /** @type {number} */ (ep.IndexNumber) : undefined,
+          episodeNumberEnd: Number.isInteger(ep.IndexNumberEnd) ? /** @type {number} */ (ep.IndexNumberEnd) : undefined,
+          played: userData?.Played === true,
+        };
+      });
+    },
+    /** @param {number} offset */
+    async nextUp(offset) {
+      const query = new URLSearchParams({
+        UserId: userId, EnableUserData: 'true', EnableImages: 'false', EnableTotalRecordCount: 'true',
+        StartIndex: String(offset), Limit: String(pageSize),
+      });
+      const result = await (await request('Shows/NextUp?' + query)).json();
+      if (!Array.isArray(result.Items) || !Number.isSafeInteger(result.TotalRecordCount)) throw new Error('response');
+      const entries = result.Items.map(/** @param {Record<string, unknown>} ep */ ep => {
+        const mapped = mapEntry(ep);
+        const userData = /** @type {Record<string, unknown> | undefined} */ (ep.UserData);
+        return {
+          ...mapped,
+          seriesId: typeof ep.SeriesId === 'string' ? ep.SeriesId : undefined,
+          seriesName: typeof ep.SeriesName === 'string' ? ep.SeriesName : '',
+          seasonId: typeof ep.SeasonId === 'string' ? ep.SeasonId : undefined,
+          seasonNumber: Number.isInteger(ep.ParentIndexNumber) ? /** @type {number} */ (ep.ParentIndexNumber) : undefined,
+          episodeNumber: Number.isInteger(ep.IndexNumber) ? /** @type {number} */ (ep.IndexNumber) : undefined,
+          episodeNumberEnd: Number.isInteger(ep.IndexNumberEnd) ? /** @type {number} */ (ep.IndexNumberEnd) : undefined,
+          played: userData?.Played === true,
+        };
+      });
+      const next = offset + entries.length;
+      return { entries, next: entries.length && next < result.TotalRecordCount ? next : null };
+    },
+    /** @param {string} itemId @param {string} [selectedVersionId] */
+    async details(itemId, selectedVersionId) {
+      if (!guid.test(itemId)) throw new Error('response');
+      const item = await (await request(itemsPath + '/' + itemId)).json();
+      const mapped = mapEntry(item);
+      const baseChapters = extractChapters(item.Chapters, mapped.duration);
+      const rawSources = Array.isArray(item.MediaSources) ? item.MediaSources.filter(/** @param {{ Id?: string }} s */ s => typeof s?.Id === 'string' && guid.test(s.Id)) : [];
+      const fallback = { id: mapped.id, name: mapped.title, duration: mapped.duration, position: mapped.position, chapters: baseChapters };
+      const versions = rawSources.length ? rawSources.map(/** @param {Record<string, unknown>} s */ s => ({
+        id: String(s.Id),
+        name: typeof s.Name === 'string' && s.Name.trim() ? s.Name.trim() : mapped.title,
+        duration: seconds(s.RunTimeTicks) || mapped.duration,
+        position: sameId(String(s.Id), mapped.id) ? mapped.position : 0,
+        chapters: sameId(String(s.Id), mapped.id) ? baseChapters : [],
+        container: typeof s.Container === 'string' ? s.Container : undefined,
+        bitrate: typeof s.Bitrate === 'number' && s.Bitrate > 0 ? s.Bitrate : undefined,
+      })) : [fallback];
+      const active = (selectedVersionId ? versions.find(/** @param {{ id: string }} v */ v => sameId(v.id, selectedVersionId)) : undefined) ?? versions[0] ?? fallback;
+      return {
+        id: mapped.id,
+        type: /** @type {'movie' | 'episode'} */ (mapped.type === 'episode' ? 'episode' : 'movie'),
+        title: mapped.title, year: mapped.year, overview: mapped.overview,
+        duration: active.duration, position: active.position,
+        seriesId: typeof item.SeriesId === 'string' ? item.SeriesId : undefined,
+        seriesName: typeof item.SeriesName === 'string' ? item.SeriesName : undefined,
+        seasonNumber: Number.isInteger(item.ParentIndexNumber) ? /** @type {number} */ (item.ParentIndexNumber) : undefined,
+        episodeNumber: Number.isInteger(item.IndexNumber) ? /** @type {number} */ (item.IndexNumber) : undefined,
+        episodeNumberEnd: Number.isInteger(item.IndexNumberEnd) ? /** @type {number} */ (item.IndexNumberEnd) : undefined,
+        versionId: active.id, chapters: active.chapters, versions,
+      };
+    },
+    /** @param {string} itemId @param {number} position @param {string[]} supported @param {boolean} [useDecoder] @param {{ mediaSourceId?: string, maxBitrate?: number, audioStreamIndex?: number }} [options] */
     async prepare(itemId, position, supported, useDecoder = false, options = {}) {
       const requestedSourceId = typeof options?.mediaSourceId === 'string' ? options.mediaSourceId : itemId;
       if (!guid.test(itemId) || !guid.test(requestedSourceId)) throw new Error('response');
@@ -206,6 +339,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
         method: 'POST',
         body: JSON.stringify({
           UserId: userId, MediaSourceId: requestedSourceId, StartTimeTicks: ticks(position),
+          AudioStreamIndex: typeof options?.audioStreamIndex === 'number' ? options.audioStreamIndex : undefined,
           MaxStreamingBitrate: maxBitrate, EnableDirectPlay: allowDirectPlay,
           EnableDirectStream: canPlayHls, EnableTranscoding: canPlayHls,
           DeviceProfile: {
@@ -219,21 +353,52 @@ export async function connectJellyfin({ address, username, password, deviceId, c
         ? result.MediaSources.find(/** @param {{ Id?: string }} c */ c => typeof c?.Id === 'string' && sameId(c.Id, requestedSourceId))
         : undefined;
       if (!source || typeof result.PlaySessionId !== 'string' || !guid.test(result.PlaySessionId)) throw new Error('unsupported');
+      const streams = Array.isArray(source.MediaStreams) ? source.MediaStreams : [];
+      const audioStreams = streams.filter(/** @param {{ Type?: string }} s */ s => s?.Type === 'Audio');
+      const audioIndices = audioStreams.filter(/** @param {{ IsExternal?: boolean, Index?: unknown }} s */ s => !s.IsExternal && typeof s.Index === 'number')
+        .map(/** @param {{ Index: number }} s */ s => s.Index).sort((/** @type {number} */ a, /** @type {number} */ b) => a - b);
+      const audioTracks = audioStreams.filter(/** @param {{ IsExternal?: boolean, Index?: unknown }} s */ s => !s.IsExternal && typeof s.Index === 'number')
+        .map(/** @param {{ Index: number, Title?: string, Language?: string }} s */ s => ({
+          index: s.Index, title: typeof s.Title === 'string' ? s.Title : undefined, language: typeof s.Language === 'string' ? s.Language : undefined,
+        })).sort((/** @type {{ index: number }} */ a, /** @type {{ index: number }} */ b) => a.index - b.index);
+      const containers = String(source.Container ?? '').toLowerCase().split(',').map(c => c.trim());
+      const videoStream = streams.find(/** @param {{ Type?: string }} s */ s => s?.Type === 'Video');
+      const videoCodec = String(videoStream?.Codec ?? '').toLowerCase();
+      const matchedFormat = formats.find(f => f.codec === videoCodec && f.container.split(',').some(c => containers.includes(c)));
+      const matchedDecoder = useDecoder ? decoderProfiles.find(d => d.Container.split(',').some(c => containers.includes(c))) : undefined;
       if (allowDirectPlay && source.SupportsDirectPlay) {
         playback = { id: result.PlaySessionId, itemId, sourceId: source.Id, playMethod: 'DirectPlay', activeEncoding: false, started: false, position, paused: false };
         const url = new URL('Videos/' + itemId + '/stream', root);
         url.search = new URLSearchParams({ Static: 'true', MediaSourceId: source.Id, DeviceId: deviceId, PlaySessionId: playback.id, ApiKey: token }).toString();
-        return { id: playback.id, url: url.href, playMethod: playback.playMethod, isHls: false };
+        return {
+          id: playback.id, url: url.href,
+          contentType: matchedFormat?.codec === 'h264' ? 'video/mp4' : matchedFormat?.mime,
+          extension: matchedDecoder?.extension,
+          hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices: [],
+          audioIndex: audioIndices[0], audioTracks, externalSubtitles: [],
+          playMethod: playback.playMethod, isHls: false,
+          qualities: [{ id: 'original', label: '', original: true }], selectedQualityId: 'original',
+        };
       }
       if (!source.SupportsTranscoding || typeof source.TranscodingUrl !== 'string') throw new Error('unsupported');
       const url = resolveServerUrl(source.TranscodingUrl, root);
+      const isHls = /\.m3u8$/i.test(url.pathname) || source.TranscodingSubProtocol === 'hls';
       playback = { id: result.PlaySessionId, itemId, sourceId: source.Id, playMethod: 'Transcode', activeEncoding: true, started: false, position, paused: false };
-      return { id: playback.id, url: url.href, playMethod: playback.playMethod, isHls: /\.m3u8$/i.test(url.pathname) || source.TranscodingSubProtocol === 'hls' };
+      return {
+        id: playback.id, url: url.href,
+        contentType: isHls && supported.includes(hlsMime) ? hlsMime : undefined,
+        extension: isHls ? 'm3u8' : undefined,
+        hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices: [],
+        audioIndex: options?.audioStreamIndex ?? audioIndices[0], audioTracks, externalSubtitles: [],
+        playMethod: playback.playMethod, isHls,
+        qualities: [{ id: 'auto', label: '', original: false, auto: true }], selectedQualityId: 'auto',
+      };
     },
-    /** @param {string} id @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused */
-    async update(id, event, position, paused) {
+    /** @param {string} id @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {{ audio?: number, subtitle?: number }} [tracks] */
+    async update(id, event, position, paused, tracks) {
       if (!playback || playback.id !== id) return;
       playback.position = position; playback.paused = paused;
+      if (tracks) playback.tracks = tracks;
       if (event === 'stop') { await finish(); return; }
       if (event === 'start') playback.started = true;
       if (playback.started) await report(playback, event);
@@ -245,5 +410,48 @@ export async function connectJellyfin({ address, username, password, deviceId, c
       catch (reason) { if (!(reason instanceof Error && reason.message === 'unauthorized')) throw reason; }
       token = '';
     },
+  };
+}
+
+/**
+ * Uniform plugin entry matching the protocol-neutral SourcePlugin contract.
+ * Plugin-specific switches (externalProxy, danmuProbe) default strictly to false and live in scoped storage.
+ * @param {Record<string, string | number | boolean | undefined>} values
+ * @param {{ deviceId: string, appVersion: string, locale: string, storage: { get(k: string): Promise<string | null>, set(k: string, v: string): Promise<void> } }} context
+ */
+export async function connectSource(values, context) {
+  const address = String(values.address ?? '').trim();
+  const username = String(values.username ?? '');
+  const password = String(values.password ?? '');
+  const externalProxy = values.externalProxy === true;
+  const danmuProbe = values.danmuProbe === true;
+  const client = await connectJellyfin({ address, username, password, deviceId: context.deviceId });
+  await context.storage.set('externalProxy', String(externalProxy));
+  await context.storage.set('danmuProbe', String(danmuProbe));
+  const host = (() => { try { return new URL(address).host; } catch { return ''; } })();
+  return {
+    serverId: client.serverId || address,
+    serverName: host ? `Jellyfin (${host})` : 'Jellyfin',
+    address,
+    userId: client.userId,
+    username: client.name,
+    playable: true,
+    /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
+    browseMovies: (search, offset, resumeOnly = false) => client.browseMovies(search, offset, resumeOnly),
+    /** @param {string} search @param {number} offset */
+    browseSeries: (search, offset) => client.browseSeries(search, offset),
+    /** @param {string} seriesId */
+    seriesSeasons: seriesId => client.seriesSeasons(seriesId),
+    /** @param {string} seriesId @param {string} [seasonId] */
+    seasonEpisodes: (seriesId, seasonId) => client.seasonEpisodes(seriesId, seasonId),
+    /** @param {number} offset */
+    nextUp: offset => client.nextUp(offset),
+    /** @param {string} itemId @param {string} [selectedVersionId] */
+    details: (itemId, selectedVersionId) => client.details(itemId, selectedVersionId),
+    /** @param {string} itemId @param {number} position @param {readonly string[]} supported @param {boolean} [useDecoder] @param {{ mediaSourceId?: string, maxBitrate?: number, audioStreamIndex?: number }} [options] */
+    prepare: (itemId, position, supported, useDecoder, options) => client.prepare(itemId, position, [...supported], useDecoder, options),
+    /** @param {string} sessionId @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {{ audio?: number, subtitle?: number }} [tracks] */
+    update: (sessionId, event, position, paused, tracks) => client.update(sessionId, event, position, paused, tracks),
+    signOut: () => client.signOut(),
   };
 }

@@ -9,6 +9,7 @@
     "catalog",
     "metadata",
     "search",
+    "playback",
     "qualitySelection",
     "userState"
   ],
@@ -19,9 +20,9 @@
         "id": "connection",
         "title": "Jellyfin Connection",
         "fields": [
-          { "id": "address", "kind": "text", "label": "Server URL", "required": true },
-          { "id": "username", "kind": "text", "label": "Username", "required": true },
-          { "id": "password", "kind": "secret", "label": "Password" },
+          { "id": "address", "kind": "text", "format": "url", "label": "Server URL", "required": true },
+          { "id": "username", "kind": "text", "autocomplete": "username", "label": "Username", "required": true },
+          { "id": "password", "kind": "secret", "autocomplete": "current-password", "label": "Password" },
           { "id": "externalProxy", "kind": "switch", "label": "Enable external MKV stripping proxy", "defaultValue": false },
           { "id": "danmuProbe", "kind": "switch", "label": "Enable jellyfin-plugin-danmu lookup", "defaultValue": false }
         ]
