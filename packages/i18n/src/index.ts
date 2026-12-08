@@ -21,11 +21,26 @@ export function textDirection(tag: string): 'rtl' | 'ltr' {
 
 function fallbackLanguages(tag: string) {
   const language = localeTag(tag);
-  if (/^zh(?:-|$)/i.test(language)) {
-    const traditional = new Intl.Locale(language).maximize().script === 'Hant';
-    return [...(traditional ? ['zh-TW', 'zh-CN'] : ['zh-CN', 'zh-TW']), 'en-US'];
+  const chain: string[] = [];
+  const push = (candidate: string | undefined) => {
+    if (candidate && candidate !== language && !chain.includes(candidate)) chain.push(candidate);
+  };
+  try {
+    const parsed = new Intl.Locale(language);
+    if (parsed.language === 'zh') {
+      const traditional = parsed.maximize().script === 'Hant';
+      for (const item of traditional ? ['zh-Hant', 'zh-TW', 'zh-HK', 'zh-Hans', 'zh-CN', 'zh'] : ['zh-Hans', 'zh-CN', 'zh-Hant', 'zh-TW', 'zh']) {
+        push(item);
+      }
+    } else {
+      if (parsed.script) push(`${parsed.language}-${parsed.script}`);
+      if (parsed.region || parsed.script) push(parsed.language);
+    }
+  } catch {
+    // Fall back to en-US below.
   }
-  return ['en-US'];
+  push('en-US');
+  return chain;
 }
 
 export const i18n = createInstance();

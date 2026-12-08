@@ -53,6 +53,33 @@ export interface CachedMediaRecord {
   payload: Record<string, unknown>;
   cachedAt: number;
   ttlMs: number;
+  stale?: boolean;
+}
+
+export interface ListCachedMediaOptions {
+  includeExpired?: boolean;
+  nowMs?: number;
+}
+
+const SCOPE_PLUGIN_ID_RE = /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/;
+
+function parseJsonColumn<T>(raw: SqlValue | undefined, column: string, check: (value: unknown) => boolean): T {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(String(raw ?? ''));
+  } catch {
+    throw new Error(`Invalid JSON in SQLite column ${column}.`);
+  }
+  if (!check(parsed)) {
+    throw new Error(`Unexpected JSON shape in SQLite column ${column}.`);
+  }
+  return parsed as T;
+}
+
+function assertFiniteNonNegative(value: number, field: string): void {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new Error(`Invalid ${field}: expected a finite non-negative number.`);
+  }
 }
 
 export async function initializeSchema(db: SqlExecutor, schemaSql: string): Promise<void> {
@@ -105,7 +132,7 @@ export class ClientMediaStore {
       userId: row.user_id == null ? undefined : String(row.user_id),
       username: row.username == null ? undefined : String(row.username),
       deviceId: String(row.device_id),
-      capabilities: JSON.parse(String(row.capabilities_json)) as SourceDomainCapability[],
+      capabilities: parseJsonColumn<SourceDomainCapability[]>(row.capabilities_json, 'capabilities_json', Array.isArray),
       playable: Number(row.playable) === 1,
       isApiKeyAdmin: Number(row.is_api_key_admin) === 1,
       enabled: Number(row.enabled) === 1,
@@ -114,17 +141,36 @@ export class ClientMediaStore {
   }
 
   async deleteConnectionSlot(slotId: string): Promise<void> {
-    await this.#db.run('DELETE FROM connection_slot WHERE slot_id = ?1', [slotId]);
-    await this.#db.run('DELETE FROM media_cache WHERE slot_id = ?1', [slotId]);
-    await this.#db.run('DELETE FROM watch_progress WHERE slot_id = ?1', [slotId]);
+    if (!slotId || /[:\s]/.test(slotId)) throw new Error('Invalid slotId for deleteConnectionSlot.');
+    await this.#db.exec('SAVEPOINT delete_connection_slot');
+    try {
+      await this.#db.run('DELETE FROM connection_slot WHERE slot_id = ?1', [slotId]);
+      await this.#db.run('DELETE FROM media_cache WHERE slot_id = ?1', [slotId]);
+      await this.#db.run('DELETE FROM watch_progress WHERE slot_id = ?1', [slotId]);
+      await this.#db.run('DELETE FROM plugin_storage WHERE instance_slot_id = ?1', [slotId]);
+      await this.#db.exec('RELEASE SAVEPOINT delete_connection_slot');
+    } catch (error) {
+      try {
+        await this.#db.exec('ROLLBACK TO SAVEPOINT delete_connection_slot; RELEASE SAVEPOINT delete_connection_slot');
+      } catch {
+        // Preserve original failure.
+      }
+      throw error;
+    }
   }
 
   scopedPluginStorage(pluginId: string, instanceSlotId: string): ScopedStorage {
+    if (!SCOPE_PLUGIN_ID_RE.test(pluginId)) throw new Error('Invalid pluginId for scoped storage.');
+    if (!instanceSlotId || /[:\s]/.test(instanceSlotId)) throw new Error('Invalid instanceSlotId for scoped storage.');
+    const validateKey = (key: string) => {
+      if (!key || key.includes('::')) throw new Error('Invalid storage key.');
+      return key;
+    };
     return {
       get: async key => {
         const rows = await this.#db.query(
           'SELECT value FROM plugin_storage WHERE plugin_id = ?1 AND instance_slot_id = ?2 AND storage_key = ?3',
-          [pluginId, instanceSlotId, key],
+          [pluginId, instanceSlotId, validateKey(key)],
         );
         return rows[0]?.value == null ? null : String(rows[0].value);
       },
@@ -134,13 +180,13 @@ export class ClientMediaStore {
            VALUES (?1, ?2, ?3, ?4, ?5)
            ON CONFLICT(plugin_id, instance_slot_id, storage_key) DO UPDATE SET
              value = excluded.value, updated_at = excluded.updated_at`,
-          [pluginId, instanceSlotId, key, value, this.#now()],
+          [pluginId, instanceSlotId, validateKey(key), value, this.#now()],
         );
       },
       delete: async key => {
         await this.#db.run(
           'DELETE FROM plugin_storage WHERE plugin_id = ?1 AND instance_slot_id = ?2 AND storage_key = ?3',
-          [pluginId, instanceSlotId, key],
+          [pluginId, instanceSlotId, validateKey(key)],
         );
       },
       listKeys: async () => {
@@ -154,16 +200,21 @@ export class ClientMediaStore {
   }
 
   async upsertWatchProgress(record: Omit<WatchProgressRecord, 'updatedAt'> & { updatedAt?: number }): Promise<void> {
+    assertFiniteNonNegative(record.positionSeconds, 'positionSeconds');
+    assertFiniteNonNegative(record.durationSeconds, 'durationSeconds');
     const updatedAt = record.updatedAt ?? this.#now();
+    if (!Number.isFinite(updatedAt)) throw new Error('Invalid updatedAt: expected a finite timestamp.');
     await this.#db.run(
       `INSERT INTO watch_progress (slot_id, item_id, media_source_id, position_seconds, duration_seconds, played, updated_at, synced)
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
        ON CONFLICT(slot_id, item_id, media_source_id) DO UPDATE SET
-         position_seconds = CASE WHEN excluded.updated_at >= watch_progress.updated_at THEN excluded.position_seconds ELSE watch_progress.position_seconds END,
-         duration_seconds = CASE WHEN excluded.updated_at >= watch_progress.updated_at THEN excluded.duration_seconds ELSE watch_progress.duration_seconds END,
-         played = CASE WHEN excluded.updated_at >= watch_progress.updated_at THEN excluded.played ELSE watch_progress.played END,
-         synced = CASE WHEN excluded.updated_at >= watch_progress.updated_at THEN excluded.synced ELSE watch_progress.synced END,
-         updated_at = MAX(watch_progress.updated_at, excluded.updated_at)`,
+         position_seconds = excluded.position_seconds,
+         duration_seconds = excluded.duration_seconds,
+         played = excluded.played,
+         synced = excluded.synced,
+         updated_at = excluded.updated_at
+       WHERE excluded.updated_at > watch_progress.updated_at
+          OR (excluded.updated_at = watch_progress.updated_at AND (watch_progress.synced = 1 OR excluded.synced = 0))`,
       [
         record.slotId, record.itemId, record.mediaSourceId,
         record.positionSeconds, record.durationSeconds, record.played ? 1 : 0, updatedAt, record.synced ? 1 : 0,
@@ -217,6 +268,8 @@ export class ClientMediaStore {
   }
 
   async upsertCachedMedia(record: CachedMediaRecord): Promise<void> {
+    assertFiniteNonNegative(record.ttlMs, 'ttlMs');
+    if (!Number.isFinite(record.cachedAt)) throw new Error('Invalid cachedAt: expected a finite timestamp.');
     await this.#db.run(
       `INSERT INTO media_cache (
         slot_id, domain, item_id, title, premiere_date, latest_episode_aired_at,
@@ -236,25 +289,42 @@ export class ClientMediaStore {
     );
   }
 
-  async listCachedMedia(domain: MediaDomain): Promise<CachedMediaRecord[]> {
-    const rows = await this.#db.query(
-      `SELECT slot_id, domain, item_id, title, premiere_date, latest_episode_aired_at,
-              provider_ids_json, payload_json, cached_at, ttl_ms
-       FROM media_cache WHERE domain = ?1
-       ORDER BY COALESCE(latest_episode_aired_at, premiere_date) DESC, title ASC`,
-      [domain],
-    );
-    return rows.map(row => ({
-      slotId: String(row.slot_id),
-      domain: String(row.domain) as MediaDomain,
-      itemId: String(row.item_id),
-      title: String(row.title),
-      premiereDate: row.premiere_date == null ? undefined : String(row.premiere_date),
-      latestEpisodeAiredAt: row.latest_episode_aired_at == null ? undefined : String(row.latest_episode_aired_at),
-      providerIds: JSON.parse(String(row.provider_ids_json)) as ProviderIds,
-      payload: JSON.parse(String(row.payload_json)) as Record<string, unknown>,
-      cachedAt: Number(row.cached_at),
-      ttlMs: Number(row.ttl_ms),
-    }));
+  async listCachedMedia(domain: MediaDomain, options: ListCachedMediaOptions = {}): Promise<CachedMediaRecord[]> {
+    const now = options.nowMs ?? this.#now();
+    const includeExpired = options.includeExpired === true;
+    const rows = includeExpired
+      ? await this.#db.query(
+          `SELECT slot_id, domain, item_id, title, premiere_date, latest_episode_aired_at,
+                  provider_ids_json, payload_json, cached_at, ttl_ms
+           FROM media_cache WHERE domain = ?1
+           ORDER BY COALESCE(latest_episode_aired_at, premiere_date) DESC, title ASC`,
+          [domain],
+        )
+      : await this.#db.query(
+          `SELECT slot_id, domain, item_id, title, premiere_date, latest_episode_aired_at,
+                  provider_ids_json, payload_json, cached_at, ttl_ms
+           FROM media_cache WHERE domain = ?1 AND (cached_at + ttl_ms) > ?2
+           ORDER BY COALESCE(latest_episode_aired_at, premiere_date) DESC, title ASC`,
+          [domain, now],
+        );
+    const isPlainObj = (v: unknown) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+    return rows.map(row => {
+      const cachedAt = Number(row.cached_at);
+      const ttlMs = Number(row.ttl_ms);
+      const record: CachedMediaRecord = {
+        slotId: String(row.slot_id),
+        domain: String(row.domain) as MediaDomain,
+        itemId: String(row.item_id),
+        title: String(row.title),
+        premiereDate: row.premiere_date == null ? undefined : String(row.premiere_date),
+        latestEpisodeAiredAt: row.latest_episode_aired_at == null ? undefined : String(row.latest_episode_aired_at),
+        providerIds: parseJsonColumn<ProviderIds>(row.provider_ids_json, 'provider_ids_json', isPlainObj),
+        payload: parseJsonColumn<Record<string, unknown>>(row.payload_json, 'payload_json', isPlainObj),
+        cachedAt,
+        ttlMs,
+      };
+      if (includeExpired) record.stale = cachedAt + ttlMs <= now;
+      return record;
+    });
   }
 }

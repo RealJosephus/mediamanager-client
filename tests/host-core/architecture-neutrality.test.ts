@@ -52,6 +52,12 @@ test('host packages and web app remain strictly protocol-neutral with zero hardc
   }
 });
 
+const FORBIDDEN_PLUGIN_HOST_IMPORT = /(?:^|['"`(])(?:\.\.\/)*(?:apps\/|packages\/(?:host-core|sqlite-engine|i18n|libmedia-custom)\b|@mediamanager\/(?:host-core|sqlite-engine|i18n|libmedia-custom)\b)/i;
+
+function checkPluginCodeIsolation(code: string): boolean {
+  return !FORBIDDEN_PLUGIN_HOST_IMPORT.test(code) && !/\bapps\//.test(code);
+}
+
 test('all plugins under packages/plugins respect strict portability, isolation, and default-OFF safety boundaries', async () => {
   const pluginsRoot = join(repoRoot, 'packages', 'plugins');
   const dirs = await readdir(pluginsRoot, { withFileTypes: true });
@@ -60,17 +66,17 @@ test('all plugins under packages/plugins respect strict portability, isolation, 
     const pluginDir = join(pluginsRoot, dir.name);
     const files = await collectFiles(pluginDir);
 
-    // Plugins must NEVER import host app internals.
+    // Plugins must NEVER import host app or core runtime internals.
     for (const file of files) {
-      if (!/\.(js|mjs)$/.test(file)) continue;
+      if (!/\.(js|mjs|ts)$/.test(file)) continue;
       const code = await readFile(file, 'utf8');
-      assert.equal(/\bapps\//.test(code), false, `Plugin ${dir.name} must not depend on apps/ internals`);
+      assert.equal(checkPluginCodeIsolation(code), true, `Plugin ${dir.name} must not depend on host internals (${file})`);
     }
 
+    // Every plugin package directory MUST carry a readable, valid manifest.json (no silent catch/skip).
     const manifestPath = join(pluginDir, 'manifest.json');
-    let raw: Record<string, unknown>;
-    try { raw = JSON.parse(await readFile(manifestPath, 'utf8')); }
-    catch { continue; }
+    const rawText = await readFile(manifestPath, 'utf8');
+    const raw = JSON.parse(rawText) as Record<string, unknown>;
 
     const checked = validatePluginManifest(raw);
     assert.equal(checked.valid, true, `Plugin ${dir.name} manifest invalid: ${checked.valid ? '' : checked.errors.join('; ')}`);
@@ -90,6 +96,24 @@ test('all plugins under packages/plugins respect strict portability, isolation, 
           }
         }
       }
+    } else if (manifest.slot === 'spatial-depth' || manifest.slot === 'video-shader') {
+      assert.equal(manifest.defaultEnabled, false, `GPU plugin ${manifest.id} must default to OFF`);
     }
   }
+});
+
+test('architecture guard rejects malformed manifests, unsafe schemes, and host-internal imports in synthetic plugins', () => {
+  assert.equal(checkPluginCodeIsolation("import { x } from '../../host-core/src/index.ts';"), true);
+  assert.equal(checkPluginCodeIsolation("import { x } from '@mediamanager/host-core';"), false);
+  assert.equal(checkPluginCodeIsolation("import { x } from '../../apps/web/src/library-hub.ts';"), false);
+  assert.equal(checkPluginCodeIsolation("import { x } from 'packages/sqlite-engine/src/index.ts';"), false);
+
+  const badScheme = validatePluginManifest({
+    id: 'bad-scheme', name: 'Bad', version: '1.0.0', slot: 'source', entry: 'https://evil.example/a.mjs',
+  });
+  assert.equal(badScheme.valid, false);
+  const badDefault = validatePluginManifest({
+    id: 'bad-flag', name: 'Bad', version: '1.0.0', slot: 'source', entry: 'catalog.mjs', defaultEnabled: 'yes',
+  });
+  assert.equal(badDefault.valid, false);
 });

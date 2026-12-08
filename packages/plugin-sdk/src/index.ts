@@ -122,6 +122,7 @@ export interface SourceVideoDetail {
   seasonNumber?: number;
   episodeNumber?: number;
   episodeNumberEnd?: number;
+  providerIds?: ProviderIds;
   versionId: string;
   chapters: readonly SourceChapter[];
   versions: readonly SourceMediaVersion[];
@@ -166,6 +167,34 @@ export interface SourcePrepareOptions {
   audioStreamIndex?: number;
 }
 
+export type SourceAccountKind = 'user' | 'admin-api-key' | 'anonymous';
+
+export interface SourceVfsEntry {
+  path: string;
+  name: string;
+  kind: 'directory' | 'file';
+  size?: number;
+  mimeType?: string;
+  modifiedAt?: string;
+}
+
+export interface SourceBookManifest {
+  id: string;
+  title: string;
+  format: 'epub' | 'cbz' | 'cbr' | 'pdf';
+  url: string;
+  pageCount?: number;
+}
+
+export interface SourceChannelEntry {
+  id: string;
+  number?: string;
+  name: string;
+  streamUrl?: string;
+  logoUrl?: string;
+  currentProgramTitle?: string;
+}
+
 export interface SourceSession {
   readonly serverId: string;
   readonly serverName: string;
@@ -173,6 +202,9 @@ export interface SourceSession {
   readonly userId?: string;
   readonly username?: string;
   readonly playable: boolean;
+  readonly accountKind?: SourceAccountKind;
+  readonly isApiKeyAdmin?: boolean;
+  readonly deliveryModes?: readonly StreamDeliveryMode[];
   browseMovies?(search: string, offset: number, resumeOnly?: boolean): Promise<SourceCatalogPage>;
   browseSeries?(search: string, offset: number): Promise<SourceCatalogPage>;
   seriesSeasons?(seriesId: string): Promise<SourceSeriesDetail>;
@@ -186,6 +218,10 @@ export interface SourceSession {
     useDecoder?: boolean,
     options?: SourcePrepareOptions,
   ): Promise<SourcePreparedStream>;
+  refreshStream?(sessionId: string): Promise<SourcePreparedStream>;
+  listDirectory?(virtualPath: string): Promise<readonly SourceVfsEntry[]>;
+  bookManifest?(itemId: string): Promise<SourceBookManifest>;
+  listChannels?(offset?: number): Promise<readonly SourceChannelEntry[]>;
   update?(
     sessionId: string,
     event: 'start' | 'progress' | 'stop',
@@ -199,6 +235,30 @@ export interface SourceSession {
 export interface SourcePlugin {
   readonly manifest: PluginManifest;
   connect(values: SourcePluginFieldValues, context: SourcePluginConnectContext): Promise<SourceSession>;
+}
+
+export interface DanmakuComment {
+  timeSeconds: number;
+  text: string;
+  mode?: 'scroll' | 'top' | 'bottom';
+  color?: string;
+}
+
+export interface DanmakuPlugin {
+  readonly manifest: PluginManifest;
+  fetchComments(fingerprint: {
+    title: string;
+    durationSeconds?: number;
+    prefixMd5?: string;
+    seasonNumber?: number;
+    episodeNumber?: number;
+  }, context: SourcePluginConnectContext): Promise<readonly DanmakuComment[]>;
+}
+
+export interface DeclarativeGpuPlugin {
+  readonly manifest: PluginManifest;
+  readonly modelAsset?: string;
+  readonly shaderAssets?: readonly string[];
 }
 
 export type MediaDomain = 'movie' | 'series' | 'episode' | 'album' | 'track' | 'book' | 'photo' | 'channel';
@@ -315,15 +375,20 @@ const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/;
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?$/i;
 
 function isSafeRelativePath(path: string): boolean {
-  if (!path || path.startsWith('/') || path.startsWith('\\') || /^[a-z]:/i.test(path)) return false;
-  const parts = path.split(/[\\/]/);
-  return parts.every(part => part !== '' && part !== '.' && part !== '..');
+  if (!path || /[\x00-\x1f\x7f?#\\]/.test(path)) return false;
+  if (path.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(path)) return false;
+  const parts = path.split('/');
+  return parts.every(part => part !== '' && part.trim() === part && part !== '.' && part !== '..');
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 export function validateUiSchema(input: unknown): { valid: true; schema: UiSchemaDocument } | { valid: false; errors: string[] } {
   const errors: string[] = [];
-  if (!input || typeof input !== 'object') return { valid: false, errors: ['UI schema must be an object.'] };
-  const doc = input as Record<string, unknown>;
+  if (!isPlainRecord(input)) return { valid: false, errors: ['UI schema must be an object.'] };
+  const doc = input;
   if (doc.version !== 1) errors.push('UI schema version must be 1.');
   if (!Array.isArray(doc.sections) || !doc.sections.length) {
     errors.push('UI schema must contain at least one section.');
@@ -331,16 +396,16 @@ export function validateUiSchema(input: unknown): { valid: true; schema: UiSchem
     const sectionIds = new Set<string>();
     const fieldIds = new Set<string>();
     for (const rawSection of doc.sections) {
-      if (!rawSection || typeof rawSection !== 'object') { errors.push('Section must be an object.'); continue; }
-      const section = rawSection as Record<string, unknown>;
+      if (!isPlainRecord(rawSection)) { errors.push('Section must be an object.'); continue; }
+      const section = rawSection;
       if (typeof section.id !== 'string' || !section.id.trim()) errors.push('Section requires a non-empty id.');
       else if (sectionIds.has(section.id)) errors.push(`Duplicate section id: ${section.id}`);
       else sectionIds.add(section.id);
       if (typeof section.title !== 'string' || !section.title.trim()) errors.push(`Section ${String(section.id)} requires a title.`);
       if (!Array.isArray(section.fields)) { errors.push(`Section ${String(section.id)} requires a fields array.`); continue; }
       for (const rawField of section.fields) {
-        if (!rawField || typeof rawField !== 'object') { errors.push('Field must be an object.'); continue; }
-        const field = rawField as Record<string, unknown>;
+        if (!isPlainRecord(rawField)) { errors.push('Field must be an object.'); continue; }
+        const field = rawField;
         if (typeof field.id !== 'string' || !field.id.trim()) errors.push('Field requires a non-empty id.');
         else if (fieldIds.has(field.id)) errors.push(`Duplicate field id: ${field.id}`);
         else fieldIds.add(field.id);
@@ -348,8 +413,27 @@ export function validateUiSchema(input: unknown): { valid: true; schema: UiSchem
           errors.push(`Unsupported UI field kind: ${String(field.kind)}`);
         }
         if (typeof field.label !== 'string' || !field.label.trim()) errors.push(`Field ${String(field.id)} requires a label.`);
-        if ((field.kind === 'select' || field.kind === 'multiselect') && (!Array.isArray(field.options) || !field.options.length)) {
-          errors.push(`Field ${String(field.id)} requires non-empty options.`);
+        if (field.kind === 'select' || field.kind === 'multiselect' || field.options !== undefined) {
+          if (!Array.isArray(field.options) || ((field.kind === 'select' || field.kind === 'multiselect') && !field.options.length)) {
+            errors.push(`Field ${String(field.id)} requires non-empty options.`);
+          } else {
+            const optionValues = new Set<string>();
+            for (const rawOption of field.options) {
+              if (!isPlainRecord(rawOption) || typeof rawOption.value !== 'string' || !rawOption.value.trim()
+                || typeof rawOption.label !== 'string' || !rawOption.label.trim()) {
+                errors.push(`Field ${String(field.id)} contains an invalid option entry.`);
+                continue;
+              }
+              if (rawOption.labelKey !== undefined && (typeof rawOption.labelKey !== 'string' || !rawOption.labelKey.trim())) {
+                errors.push(`Field ${String(field.id)} option ${rawOption.value} has an invalid labelKey.`);
+              }
+              if (optionValues.has(rawOption.value)) {
+                errors.push(`Field ${String(field.id)} contains duplicate option value: ${rawOption.value}`);
+              } else {
+                optionValues.add(rawOption.value);
+              }
+            }
+          }
         }
         if (field.format !== undefined && field.format !== 'url') {
           errors.push(`Unsupported field format: ${String(field.format)}`);
@@ -363,17 +447,37 @@ export function validateUiSchema(input: unknown): { valid: true; schema: UiSchem
       }
     }
   }
+  if (doc.i18n !== undefined) {
+    if (!isPlainRecord(doc.i18n)) {
+      errors.push('UI schema i18n must be an object mapping locale tags to message maps.');
+    } else {
+      for (const [locale, table] of Object.entries(doc.i18n)) {
+        if (!locale.trim() || !isPlainRecord(table)) {
+          errors.push(`UI schema i18n entry for ${locale} must be a string map.`);
+          continue;
+        }
+        for (const [msgKey, msgVal] of Object.entries(table)) {
+          if (!msgKey.trim() || typeof msgVal !== 'string') {
+            errors.push(`UI schema i18n entry ${locale}.${msgKey} must be a string.`);
+          }
+        }
+      }
+    }
+  }
   return errors.length ? { valid: false, errors } : { valid: true, schema: doc as unknown as UiSchemaDocument };
 }
 
 export function validatePluginManifest(input: unknown): { valid: true; manifest: PluginManifest } | { valid: false; errors: string[] } {
   const errors: string[] = [];
-  if (!input || typeof input !== 'object') return { valid: false, errors: ['Manifest must be an object.'] };
-  const raw = input as Record<string, unknown>;
+  if (!isPlainRecord(input)) return { valid: false, errors: ['Manifest must be an object.'] };
+  const raw = input;
   if (typeof raw.id !== 'string' || !PLUGIN_ID_RE.test(raw.id)) errors.push('Manifest id must be lowercase kebab-case (3–64 chars).');
   if (typeof raw.name !== 'string' || !raw.name.trim()) errors.push('Manifest requires a non-empty name.');
   if (typeof raw.version !== 'string' || !SEMVER_RE.test(raw.version)) errors.push('Manifest version must follow semver.');
   if (typeof raw.slot !== 'string' || !VALID_SLOTS.has(raw.slot)) errors.push(`Unsupported plugin slot: ${String(raw.slot)}`);
+  if (raw.defaultEnabled !== undefined && typeof raw.defaultEnabled !== 'boolean') {
+    errors.push('Manifest defaultEnabled must be a boolean.');
+  }
   if (raw.entry !== undefined) {
     if (typeof raw.entry !== 'string' || !isSafeRelativePath(raw.entry) || !PORTABLE_ENTRY_EXT.test(raw.entry)) {
       errors.push('Manifest entry must be a safe relative .mjs or .js path.');
@@ -407,6 +511,47 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
   return errors.length ? { valid: false, errors } : { valid: true, manifest: raw as unknown as PluginManifest };
 }
 
+function buildLocaleFallbacks(locale: string): string[] {
+  const candidates: string[] = [];
+  const push = (tag: string | undefined) => {
+    if (tag && !candidates.includes(tag)) candidates.push(tag);
+  };
+  let canonical = locale.trim().replaceAll('_', '-');
+  let parsed: Intl.Locale | undefined;
+  try {
+    parsed = new Intl.Locale(canonical);
+    canonical = parsed.toString();
+  } catch {
+    // Keep raw normalized tag.
+  }
+  push(canonical);
+  // Progressive BCP-47 subtag stripping (e.g. zh-Hans-CN -> zh-Hans -> zh, sr-Cyrl-RS -> sr-Cyrl -> sr).
+  const parts = canonical.split('-').filter(Boolean);
+  for (let len = parts.length - 1; len >= 1; len--) {
+    push(parts.slice(0, len).join('-'));
+  }
+  if (parsed) {
+    try {
+      const max = parsed.maximize();
+      if (max.language === 'zh') {
+        if (max.script === 'Hant') {
+          push('zh-Hant'); push('zh-TW'); push('zh-HK'); push('zh-Hans'); push('zh-CN');
+        } else {
+          push('zh-Hans'); push('zh-CN'); push('zh-Hant'); push('zh-TW');
+        }
+      } else if (parsed.script) {
+        push(`${parsed.language}-${parsed.script}`);
+      }
+      push(parsed.language);
+    } catch {
+      // Ignore maximize failures on exotic subtags.
+    }
+  }
+  push('en-US');
+  push('en');
+  return candidates;
+}
+
 export function resolveSchemaText(
   schema: UiSchemaDocument | undefined,
   key: string | undefined,
@@ -414,15 +559,15 @@ export function resolveSchemaText(
   locale = 'en-US',
 ): string {
   if (!schema?.i18n || !key) return fallback;
-  const exact = schema.i18n[locale]?.[key];
-  if (typeof exact === 'string' && exact) return exact;
-  const language = locale.split('-')[0];
-  if (language) {
-    const base = schema.i18n[language]?.[key];
-    if (typeof base === 'string' && base) return base;
+  const byLower = new Map<string, Readonly<Record<string, string>>>();
+  for (const [tag, table] of Object.entries(schema.i18n)) {
+    byLower.set(tag.toLowerCase(), table);
   }
-  const en = schema.i18n['en-US']?.[key] ?? schema.i18n.en?.[key];
-  return typeof en === 'string' && en ? en : fallback;
+  for (const candidate of buildLocaleFallbacks(locale)) {
+    const value = schema.i18n[candidate]?.[key] ?? byLower.get(candidate.toLowerCase())?.[key];
+    if (typeof value === 'string' && value) return value;
+  }
+  return fallback;
 }
 
 export function checkHostCapabilities(

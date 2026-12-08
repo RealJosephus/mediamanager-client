@@ -33,8 +33,20 @@ pub struct WatchProgress {
 impl MediaStore {
     pub fn open(path: &Path) -> Result<Self> {
         let connection = Connection::open(path)?;
+        connection.execute_batch(
+            "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
+        )?;
         connection.execute_batch(SCHEMA)?;
         Ok(Self(connection))
+    }
+
+    pub fn delete_connection_slot(&mut self, slot_id: &str) -> Result<()> {
+        let tx = self.0.transaction()?;
+        tx.execute("DELETE FROM connection_slot WHERE slot_id = ?1", [slot_id])?;
+        tx.execute("DELETE FROM media_cache WHERE slot_id = ?1", [slot_id])?;
+        tx.execute("DELETE FROM watch_progress WHERE slot_id = ?1", [slot_id])?;
+        tx.execute("DELETE FROM plugin_storage WHERE instance_slot_id = ?1", [slot_id])?;
+        tx.commit()
     }
 
     pub fn plugin_storage_get(
@@ -71,15 +83,26 @@ impl MediaStore {
     }
 
     pub fn upsert_watch_progress(&self, progress: &WatchProgress) -> Result<()> {
+        if !progress.position_seconds.is_finite()
+            || progress.position_seconds < 0.0
+            || !progress.duration_seconds.is_finite()
+            || progress.duration_seconds < 0.0
+        {
+            return Err(rusqlite::Error::InvalidParameterName(
+                "progress seconds must be finite and non-negative".into(),
+            ));
+        }
         self.0.execute(
             "INSERT INTO watch_progress (slot_id, item_id, media_source_id, position_seconds, duration_seconds, played, updated_at, synced)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT(slot_id, item_id, media_source_id) DO UPDATE SET
-             position_seconds = CASE WHEN excluded.updated_at >= watch_progress.updated_at THEN excluded.position_seconds ELSE watch_progress.position_seconds END,
-             duration_seconds = CASE WHEN excluded.updated_at >= watch_progress.updated_at THEN excluded.duration_seconds ELSE watch_progress.duration_seconds END,
-             played = CASE WHEN excluded.updated_at >= watch_progress.updated_at THEN excluded.played ELSE watch_progress.played END,
-             synced = CASE WHEN excluded.updated_at >= watch_progress.updated_at THEN excluded.synced ELSE watch_progress.synced END,
-             updated_at = MAX(watch_progress.updated_at, excluded.updated_at)",
+             position_seconds = excluded.position_seconds,
+             duration_seconds = excluded.duration_seconds,
+             played = excluded.played,
+             synced = excluded.synced,
+             updated_at = excluded.updated_at
+             WHERE excluded.updated_at > watch_progress.updated_at
+                OR (excluded.updated_at = watch_progress.updated_at AND (watch_progress.synced = 1 OR excluded.synced = 0))",
             params![
                 progress.slot_id,
                 progress.item_id,
@@ -142,6 +165,11 @@ impl MediaStore {
 
     pub fn set_headset_layout(&self, document: &str, layout: Option<&HeadsetLayout>) -> Result<()> {
         if let Some(layout) = layout {
+            if !layout.convergence_degrees.is_finite() {
+                return Err(rusqlite::Error::InvalidParameterName(
+                    "convergence_degrees must be finite".into(),
+                ));
+            }
             self.0.execute(
                 "INSERT INTO headset_layout (document, projection, packing, swap_eyes, lens_degrees, convergence_degrees)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(document) DO UPDATE SET
@@ -283,9 +311,45 @@ mod tests {
             ..newer.clone()
         };
         db.upsert_watch_progress(&older).unwrap();
+        // Same-timestamp synced replay must not overwrite local unsynced progress.
+        let same_ts_synced = WatchProgress {
+            position_seconds: 10.0,
+            synced: true,
+            ..newer.clone()
+        };
+        db.upsert_watch_progress(&same_ts_synced).unwrap();
         assert_eq!(
             db.watch_progress("mm-1", "movie-1", "cut-a").unwrap(),
-            Some(newer)
+            Some(newer.clone())
+        );
+
+        // Non-finite or negative progress must be rejected cleanly.
+        assert!(db
+            .upsert_watch_progress(&WatchProgress {
+                position_seconds: f64::NAN,
+                ..newer.clone()
+            })
+            .is_err());
+        assert!(db
+            .upsert_watch_progress(&WatchProgress {
+                duration_seconds: f64::INFINITY,
+                ..newer.clone()
+            })
+            .is_err());
+
+        // Deleting a slot atomically cleans up connection, cache, progress and plugin_storage.
+        let mut db = db;
+        db.delete_connection_slot("slot-a").unwrap();
+        assert_eq!(
+            db.plugin_storage_get("source-plugin-a", "slot-a", "token")
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            db.plugin_storage_get("source-plugin-a", "slot-b", "token")
+                .unwrap()
+                .as_deref(),
+            Some("tok-b")
         );
     }
 }

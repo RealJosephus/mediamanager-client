@@ -1,6 +1,6 @@
 import {
-  validatePluginManifest, type MediaDomain, type ProviderIds, type SourceDomainCapability,
-  type SourcePlugin, type StreamDeliveryMode,
+  checkHostCapabilities, validatePluginManifest, type HostCapability, type MediaDomain, type ProviderIds,
+  type SourceAccountKind, type SourceDomainCapability, type SourcePlugin, type StreamDeliveryMode,
 } from '@mediamanager/plugin-sdk';
 
 export interface ConnectionSlot {
@@ -30,17 +30,20 @@ export function createConnectionSlot(input: Omit<ConnectionSlot, 'capabilities' 
   capabilities?: readonly SourceDomainCapability[];
   playable?: boolean;
   isApiKeyAdmin?: boolean;
+  accountKind?: SourceAccountKind;
   enabled?: boolean;
 }): ConnectionSlot {
-  const capabilities = [...new Set(input.capabilities ?? [])];
-  const isApiKeyAdmin = input.isApiKeyAdmin ?? isAdminApiKeyUserId(input.userId);
-  const declaredPlayable = input.playable ?? capabilities.includes('playback');
+  const { accountKind, ...rest } = input;
+  const capabilities = [...new Set(rest.capabilities ?? [])];
+  const isApiKeyAdmin = rest.isApiKeyAdmin
+    ?? (accountKind !== undefined ? accountKind === 'admin-api-key' : isAdminApiKeyUserId(rest.userId));
+  const declaredPlayable = rest.playable ?? capabilities.includes('playback');
   return {
-    ...input,
+    ...rest,
     capabilities,
     playable: isApiKeyAdmin ? false : declaredPlayable,
     isApiKeyAdmin,
-    enabled: input.enabled ?? true,
+    enabled: rest.enabled ?? true,
   };
 }
 
@@ -51,10 +54,10 @@ export function isPersonalMediaSlot(slot: ConnectionSlot): boolean {
 
 /**
  * Enforce the single-stream reporting boundary: playback events may ONLY be reported to the
- * single server slot currently serving the active media stream.
+ * single playable server slot currently serving the active media stream.
  */
 export function canReportPlaybackToSlot(activeStreamSlotId: string, targetSlot: ConnectionSlot): boolean {
-  return targetSlot.enabled && !targetSlot.isApiKeyAdmin && activeStreamSlotId === targetSlot.slotId;
+  return targetSlot.enabled && targetSlot.playable && !targetSlot.isApiKeyAdmin && activeStreamSlotId === targetSlot.slotId;
 }
 
 /**
@@ -120,44 +123,196 @@ export function providerIdsCompatible(left: ProviderIds, right: ProviderIds): bo
   return matched;
 }
 
+export interface MergeCatalogOptions {
+  participatingSlotCount?: number;
+  hasPartialFailure?: boolean;
+  hasMorePages?: boolean;
+}
+
+function canonicalProviderKey(domain: MediaDomain, ids: ProviderIds): string {
+  return `${domain}:${AUTHORITATIVE_KEYS.filter(k => ids[k]).map(k => `${k}=${ids[k]}`).join(',')}`;
+}
+
+function providerIdCount(ids: ProviderIds): number {
+  let count = 0;
+  for (const key of AUTHORITATIVE_KEYS) {
+    if (ids[key]) count++;
+  }
+  return count;
+}
+
+function mergeProviderIdSets(items: readonly { ids: ProviderIds }[]): ProviderIds | null {
+  const merged: ProviderIds = {};
+  for (const item of items) {
+    for (const key of AUTHORITATIVE_KEYS) {
+      const value = item.ids[key];
+      if (!value) continue;
+      if (merged[key] && merged[key] !== value) return null;
+      merged[key] = value;
+    }
+  }
+  return merged;
+}
+
 /**
- * Conservative, conflict-free ProviderIds merging within identical entity domains.
- * Prevents unconstrained transitive closure by checking every new member against
- * the group's entire accumulated authoritative ID set.
+ * Order-independent, conflict-free ProviderIds merging within identical entity domains.
+ * Deduplicates repeated (domain, slotId, itemId) candidates, clusters conflict-free
+ * connected components identically regardless of input permutation, and splits conflicting
+ * components deterministically so no two conflicting IDs ever share a group.
  */
-export function mergeCatalogEntries(candidates: readonly CatalogCandidate[]): {
+export function mergeCatalogEntries(
+  candidates: readonly CatalogCandidate[],
+  options?: MergeCatalogOptions,
+): {
   groups: MergedMediaGroup[];
   totalCountKnown: boolean;
 } {
-  const groups: MergedMediaGroup[] = [];
+  interface IndexedCandidate {
+    index: number;
+    candidate: CatalogCandidate;
+    ids: ProviderIds;
+    hasAuthority: boolean;
+  }
+
   const distinctSlots = new Set<string>();
-  for (const candidate of candidates) {
-    distinctSlots.add(candidate.slotId);
-    const ids = normalizeProviderIds(candidate.providerIds);
+  const seenKey = new Set<string>();
+  const normalized: IndexedCandidate[] = [];
+
+  for (let i = 0; i < candidates.length; i++) {
+    const raw = candidates[i]!;
+    distinctSlots.add(raw.slotId);
+    const dedupKey = `${raw.domain}\0${raw.slotId}\0${raw.itemId}`;
+    if (seenKey.has(dedupKey)) continue;
+    seenKey.add(dedupKey);
+    const ids = normalizeProviderIds(raw.providerIds);
     const hasAuthority = AUTHORITATIVE_KEYS.some(key => Boolean(ids[key]));
-    let target: MergedMediaGroup | undefined;
-    if (hasAuthority) {
-      target = groups.find(group => group.domain === candidate.domain
-        && providerIdsCompatible(group.providerIds, ids)
-        // Guard against any individual member conflict inside the group.
-        && group.sources.every(existing => {
-          const existingIds = normalizeProviderIds(existing.providerIds);
-          return AUTHORITATIVE_KEYS.every(key => !existingIds[key] || !ids[key] || existingIds[key] === ids[key]);
-        }));
+    normalized.push({ index: i, candidate: { ...raw, providerIds: ids }, ids, hasAuthority });
+  }
+
+  const grouped: { firstIndex: number; group: MergedMediaGroup }[] = [];
+  const byDomain = new Map<MediaDomain, IndexedCandidate[]>();
+
+  for (const entry of normalized) {
+    if (!entry.hasAuthority) {
+      grouped.push({
+        firstIndex: entry.index,
+        group: {
+          key: `${entry.candidate.domain}:${entry.candidate.slotId}:${entry.candidate.itemId}`,
+          domain: entry.candidate.domain,
+          providerIds: {},
+          sources: [entry.candidate],
+        },
+      });
+      continue;
     }
-    if (target) {
-      target.sources.push({ ...candidate, providerIds: ids });
+    const list = byDomain.get(entry.candidate.domain) ?? [];
+    list.push(entry);
+    byDomain.set(entry.candidate.domain, list);
+  }
+
+  for (const [domain, items] of byDomain) {
+    // Build compatibility adjacency via inverted index of (providerKey, value).
+    const buckets = new Map<string, number[]>();
+    for (let i = 0; i < items.length; i++) {
+      const ids = items[i]!.ids;
       for (const key of AUTHORITATIVE_KEYS) {
-        if (!target.providerIds[key] && ids[key]) target.providerIds[key] = ids[key];
+        const value = ids[key];
+        if (!value) continue;
+        const token = `${key}=${value}`;
+        const bucket = buckets.get(token) ?? [];
+        bucket.push(i);
+        buckets.set(token, bucket);
       }
-    } else {
-      const key = hasAuthority
-        ? `${candidate.domain}:${AUTHORITATIVE_KEYS.filter(k => ids[k]).map(k => `${k}=${ids[k]}`).join(',')}`
-        : `${candidate.domain}:${candidate.slotId}:${candidate.itemId}`;
-      groups.push({ key, domain: candidate.domain, providerIds: { ...ids }, sources: [{ ...candidate, providerIds: ids }] });
+    }
+
+    const visited = new Uint8Array(items.length);
+    for (let start = 0; start < items.length; start++) {
+      if (visited[start]) continue;
+      const component: IndexedCandidate[] = [];
+      const queue = [start];
+      visited[start] = 1;
+      while (queue.length) {
+        const idx = queue.pop()!;
+        const current = items[idx]!;
+        component.push(current);
+        for (const key of AUTHORITATIVE_KEYS) {
+          const value = current.ids[key];
+          if (!value) continue;
+          const neighbors = buckets.get(`${key}=${value}`);
+          if (!neighbors) continue;
+          for (const nextIdx of neighbors) {
+            if (visited[nextIdx]) continue;
+            if (providerIdsCompatible(current.ids, items[nextIdx]!.ids)) {
+              visited[nextIdx] = 1;
+              queue.push(nextIdx);
+            }
+          }
+        }
+      }
+
+      const unifiedIds = mergeProviderIdSets(component);
+      if (unifiedIds) {
+        // Conflict-free connected component: order-independent single merged group!
+        component.sort((a, b) => a.index - b.index);
+        grouped.push({
+          firstIndex: component[0]!.index,
+          group: {
+            key: canonicalProviderKey(domain, unifiedIds),
+            domain,
+            providerIds: unifiedIds,
+            sources: component.map(entry => entry.candidate),
+          },
+        });
+        continue;
+      }
+
+      // Component contains an internal ID conflict: sort canonically so partitioning
+      // is invariant to input order, then assign each member to the first compatible subgroup.
+      const canonical = [...component].sort((a, b) => {
+        const countDiff = providerIdCount(b.ids) - providerIdCount(a.ids);
+        if (countDiff !== 0) return countDiff;
+        const keyDiff = canonicalProviderKey(domain, a.ids).localeCompare(canonicalProviderKey(domain, b.ids));
+        if (keyDiff !== 0) return keyDiff;
+        const slotDiff = a.candidate.slotId.localeCompare(b.candidate.slotId);
+        if (slotDiff !== 0) return slotDiff;
+        return a.candidate.itemId.localeCompare(b.candidate.itemId);
+      });
+
+      const subGroups: { entries: IndexedCandidate[]; providerIds: ProviderIds }[] = [];
+      for (const entry of canonical) {
+        const target = subGroups.find(sub =>
+          providerIdsCompatible(sub.providerIds, entry.ids)
+          && sub.entries.every(existing =>
+            AUTHORITATIVE_KEYS.every(key => !existing.ids[key] || !entry.ids[key] || existing.ids[key] === entry.ids[key])));
+        if (target) {
+          target.entries.push(entry);
+          for (const key of AUTHORITATIVE_KEYS) {
+            if (!target.providerIds[key] && entry.ids[key]) target.providerIds[key] = entry.ids[key];
+          }
+        } else {
+          subGroups.push({ entries: [entry], providerIds: { ...entry.ids } });
+        }
+      }
+
+      for (const sub of subGroups) {
+        sub.entries.sort((a, b) => a.index - b.index);
+        grouped.push({
+          firstIndex: sub.entries[0]!.index,
+          group: {
+            key: canonicalProviderKey(domain, sub.providerIds),
+            domain,
+            providerIds: sub.providerIds,
+            sources: sub.entries.map(entry => entry.candidate),
+          },
+        });
+      }
     }
   }
-  return { groups, totalCountKnown: distinctSlots.size <= 1 };
+
+  grouped.sort((a, b) => a.firstIndex - b.firstIndex);
+  const slotCount = Math.max(distinctSlots.size, options?.participatingSlotCount ?? 0);
+  const totalCountKnown = !options?.hasPartialFailure && !options?.hasMorePages && slotCount <= 1;
+  return { groups: grouped.map(item => item.group), totalCountKnown };
 }
 
 function priorityRank(slotId: string, priorityOrder: readonly string[]): number {
@@ -222,10 +377,24 @@ export function sortByLatestRelease<T extends Pick<CatalogCandidate, 'domain' | 
   options: ReleaseSortOptions = {},
 ): T[] {
   const now = options.nowMs ?? Date.now();
-  const collator = new Intl.Collator(options.locale ?? 'en-US', { numeric: true, sensitivity: 'base' });
-  const releaseTime = (item: T) => item.domain === 'series'
-    ? parseTimestamp(item.latestEpisodeAiredAt ?? item.premiereDate, item.year)
-    : parseTimestamp(item.premiereDate, item.year);
+  let collator: Intl.Collator;
+  try {
+    collator = new Intl.Collator(options.locale ?? 'en-US', { numeric: true, sensitivity: 'base' });
+  } catch {
+    collator = new Intl.Collator('en-US', { numeric: true, sensitivity: 'base' });
+  }
+  const releaseTime = (item: T) => {
+    if (item.domain === 'series') {
+      const aired = parseTimestamp(item.latestEpisodeAiredAt, undefined);
+      const premiered = parseTimestamp(item.premiereDate, item.year);
+      // If a future scheduled episode date exists on an already-premiered series, fall back to premiereDate.
+      if (options.excludeUnreleased && aired > now && premiered !== -Infinity && premiered <= now) {
+        return premiered;
+      }
+      return aired !== -Infinity ? aired : premiered;
+    }
+    return parseTimestamp(item.premiereDate, item.year);
+  };
   const filtered = options.excludeUnreleased
     ? items.filter(item => {
         const ts = releaseTime(item);
@@ -233,10 +402,12 @@ export function sortByLatestRelease<T extends Pick<CatalogCandidate, 'domain' | 
       })
     : [...items];
   return filtered.sort((left, right) => {
-    const diff = releaseTime(right) - releaseTime(left);
+    const leftTs = releaseTime(left);
+    const rightTs = releaseTime(right);
+    const diff = rightTs - leftTs;
     if (diff !== 0 && Number.isFinite(diff)) return diff;
-    if (!Number.isFinite(releaseTime(left)) && Number.isFinite(releaseTime(right))) return 1;
-    if (Number.isFinite(releaseTime(left)) && !Number.isFinite(releaseTime(right))) return -1;
+    if (!Number.isFinite(leftTs) && Number.isFinite(rightTs)) return 1;
+    if (Number.isFinite(leftTs) && !Number.isFinite(rightTs)) return -1;
     return collator.compare(left.title, right.title);
   });
 }
@@ -258,18 +429,28 @@ export interface StreamRouteContext {
 }
 
 function normalizeVirtualPath(path: string): string {
-  const cleaned = path.replaceAll('\\', '/').replace(/\/+/g, '/').trim();
-  const prefixed = cleaned.startsWith('/') ? cleaned : '/' + cleaned;
-  return prefixed.length > 1 ? prefixed.replace(/\/+$/, '') : prefixed;
+  const cleaned = path.replaceAll('\0', '').replaceAll('\\', '/').trim();
+  const segments: string[] = [];
+  for (const part of cleaned.split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      segments.pop();
+    } else {
+      segments.push(part);
+    }
+  }
+  return '/' + segments.join('/');
 }
 
-function urlHasEmbeddedCredentials(rawUrl?: string): boolean {
-  if (!rawUrl) return false;
+function inspectUpstreamUrl(rawUrl?: string): 'none' | 'clean' | 'credentials' | 'invalid' {
+  if (!rawUrl || !rawUrl.trim()) return 'none';
   try {
     const parsed = new URL(rawUrl);
-    return Boolean(parsed.username || parsed.password);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return 'invalid';
+    if (parsed.username || parsed.password) return 'credentials';
+    return 'clean';
   } catch {
-    return false;
+    return 'invalid';
   }
 }
 
@@ -280,7 +461,7 @@ function urlHasEmbeddedCredentials(rawUrl?: string): boolean {
 export function resolveStreamDeliveryRoute(context: StreamRouteContext): {
   mode: StreamDeliveryMode;
   matchedPrefix: string | null;
-  downgradedReason?: 'static-credentials' | 'missing-cors' | 'missing-proxy';
+  downgradedReason?: 'static-credentials' | 'missing-cors' | 'missing-proxy' | 'invalid-url';
 } {
   const target = normalizeVirtualPath(context.virtualPath);
   let matched: VfsDeliveryRule | undefined;
@@ -297,7 +478,11 @@ export function resolveStreamDeliveryRoute(context: StreamRouteContext): {
   const requested: StreamDeliveryMode = matched?.mode ?? 'server';
 
   if (requested === 'redirect-302') {
-    if (context.hasStaticCredentials || urlHasEmbeddedCredentials(context.upstreamUrl)) {
+    const urlCheck = inspectUpstreamUrl(context.upstreamUrl);
+    if (urlCheck === 'invalid') {
+      return { mode: 'server', matchedPrefix: matched?.pathPrefix ?? null, downgradedReason: 'invalid-url' };
+    }
+    if (context.hasStaticCredentials || urlCheck === 'credentials') {
       return { mode: hasProxy ? 'redirect-proxy' : 'server', matchedPrefix: matched?.pathPrefix ?? null, downgradedReason: 'static-credentials' };
     }
     if (context.requireCors && context.corsSupported === false) {
@@ -315,17 +500,31 @@ export interface RawDiscoveredPlugin {
   loadModule(): Promise<{ connectSource?: SourcePlugin['connect'] }>;
 }
 
+export interface DiscoverSourcePluginsOptions {
+  availableHostCapabilities?: ReadonlySet<HostCapability>;
+}
+
 /**
  * Validate and wrap raw discovered plugin packages into lazy-loaded SourcePlugin descriptors.
  * Ordering is strictly capability-driven (defaultEnabled -> playback -> crossSourceSyncHub -> id)
- * without hardcoding any specific plugin name or protocol.
+ * without hardcoding any specific plugin name or protocol. Rejects duplicate plugin IDs and
+ * enforces requiredHostCapabilities when host capabilities are provided.
  */
-export function buildDiscoveredSourcePlugins(rawEntries: readonly RawDiscoveredPlugin[]): SourcePlugin[] {
+export function buildDiscoveredSourcePlugins(
+  rawEntries: readonly RawDiscoveredPlugin[],
+  options?: DiscoverSourcePluginsOptions,
+): SourcePlugin[] {
   const plugins: SourcePlugin[] = [];
+  const seenIds = new Set<string>();
   for (const raw of rawEntries) {
     const checked = validatePluginManifest(raw.manifest);
     if (!checked.valid || checked.manifest.slot !== 'source' || !checked.manifest.entry) continue;
     const manifest = checked.manifest;
+    if (seenIds.has(manifest.id)) continue;
+    if (options?.availableHostCapabilities && !checkHostCapabilities(manifest, options.availableHostCapabilities).eligible) {
+      continue;
+    }
+    seenIds.add(manifest.id);
     plugins.push({
       manifest,
       async connect(values, context) {
