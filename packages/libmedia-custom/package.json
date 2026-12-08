@@ -10,6 +10,7 @@
     "./hybrid-playback": "./src/hybrid-playback.ts",
     "./local-media": "./src/local-media.ts",
     "./local-library": "./src/local-library.ts",
+    "./matroska-cues": "./src/matroska-cues.ts",
     "./native-playback": "./src/native-playback.ts",
     "./playback-presentation": "./src/playback-presentation.ts",
     "./subrip": "./src/subrip.ts",
