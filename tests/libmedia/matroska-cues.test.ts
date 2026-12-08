@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 import {
   createCuesThumbnailScheduler, lookupCueByteRange, parseMatroskaCues, parseMatroskaHeaderIndex,
 } from '../../packages/libmedia-custom/src/matroska-cues.ts';
@@ -87,34 +86,65 @@ test('debounces hovers, skips buffered intervals, aborts superseded ranges and s
   ];
   const aborted: number[] = [];
   const delivered: [number, string][] = [];
-  let simulatedLatencyMs = 50;
   let clock = 0;
+  let nextTimerId = 1;
+  const timers = new Map<number, { due: number; fn: () => void }>();
+  const pendingFetches: { start: number; timeSeconds: number; signal: AbortSignal; resolve: (value: { status: number; frame: string | null }) => void }[] = [];
+
+  async function flushMicrotasks() {
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+  }
+  async function advance(ms: number) {
+    clock += ms;
+    while (true) {
+      let nextId: number | undefined;
+      let nextDue = Infinity;
+      for (const [id, entry] of timers) {
+        if (entry.due <= clock && entry.due < nextDue) { nextDue = entry.due; nextId = id; }
+      }
+      if (nextId === undefined) break;
+      const entry = timers.get(nextId)!;
+      timers.delete(nextId);
+      entry.fn();
+      await flushMicrotasks();
+    }
+  }
 
   const scheduler = createCuesThumbnailScheduler<string>({
     cues, fileSize: 2_000_000, debounceMs: 25, maxLatencyMs: 800,
     isBuffered: seconds => seconds < 8,
     now: () => clock,
-    fetchRange: async (range, signal) => {
-      signal.addEventListener('abort', () => aborted.push(range.start), { once: true });
-      await delay(30);
-      clock += simulatedLatencyMs;
-      if (signal.aborted) return { status: 0, frame: null };
-      return { status: 206, frame: `thumb@${range.timeSeconds}` };
+    schedule: (fn, ms) => {
+      const id = nextTimerId++;
+      timers.set(id, { due: clock + ms, fn });
+      return id;
     },
+    cancelSchedule: handle => { timers.delete(handle as number); },
+    fetchRange: (range, signal) => new Promise(resolve => {
+      signal.addEventListener('abort', () => {
+        aborted.push(range.start);
+        resolve({ status: 0, frame: null });
+      }, { once: true });
+      pendingFetches.push({ start: range.start, timeSeconds: range.timeSeconds, signal, resolve });
+    }),
     onFrame: (t, frame) => delivered.push([t, frame]),
   });
 
   // Buffered range issues zero HTTP requests.
   scheduler.hover(4);
-  await delay(50);
+  await advance(50);
   assert.equal(scheduler.getRequestCount(), 0);
 
   // Rapid hover move before debounce finishes issues zero requests for the skipped target.
   scheduler.hover(12);
-  await delay(10);
+  await advance(10);
   scheduler.hover(22);
-  await delay(80);
+  await advance(25);
   assert.equal(scheduler.getRequestCount(), 1);
+  assert.equal(pendingFetches.length, 1);
+  clock += 50;
+  pendingFetches.shift()!.resolve({ status: 206, frame: 'thumb@20' });
+  await flushMicrotasks();
   assert.deepEqual(delivered, [[20, 'thumb@20']]);
 
   // Cached hit returns immediately with zero new requests.
@@ -123,18 +153,24 @@ test('debounces hovers, skips buffered intervals, aborts superseded ranges and s
 
   // Moving during an in-flight request aborts the old request (single concurrency).
   scheduler.hover(12);
-  await delay(35);
+  await advance(25);
+  assert.equal(pendingFetches.length, 1);
   scheduler.cancel();
+  pendingFetches.shift();
+  await flushMicrotasks();
   assert.deepEqual(aborted, [400_000]);
 
   // Slow response (> 800 ms) silently trips the circuit breaker; further hovers make zero requests.
-  simulatedLatencyMs = 950;
   scheduler.hover(12);
-  await delay(80);
+  await advance(25);
+  assert.equal(pendingFetches.length, 1);
+  clock += 950;
+  pendingFetches.shift()!.resolve({ status: 206, frame: 'thumb@10' });
+  await flushMicrotasks();
   assert.equal(scheduler.isCircuitBroken(), true);
   const countBefore = scheduler.getRequestCount();
   scheduler.hover(15);
-  await delay(50);
+  await advance(50);
   assert.equal(scheduler.getRequestCount(), countBefore);
   scheduler.close();
 });

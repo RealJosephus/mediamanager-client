@@ -5,6 +5,11 @@ on:
     branches: [main]
     paths:
       - 'packages/i18n/**'
+      - 'packages/host-core/**'
+      - 'packages/plugin-sdk/**'
+      - 'packages/sqlite-engine/**'
+      - 'packages/libmedia-custom/**'
+      - 'packages/plugins/**'
       - '.github/workflows/ios-player.yml'
       - '.github/actions/apple-player/action.yml'
       - 'tools/build-apple-bridge.sh'
@@ -104,7 +109,8 @@ jobs:
           xcrun simctl bootstatus "$simulator" -b
           xcrun simctl spawn "$simulator" "$PWD/stretch-audio"
           xcrun simctl spawn "$simulator" "$PWD/playback" "$PWD/sample.mkv"
-          xcrun simctl shutdown "$simulator"
+          xcrun simctl shutdown "$simulator" || true
+          xcrun simctl delete "$simulator" || true
       - name: Compile the shared Rust playback core for the Apple target
         id: core
         if: ${{ !cancelled() && steps.linked.outcome == 'success' }}

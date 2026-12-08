@@ -34,8 +34,11 @@ if (process.argv.includes('--full')) {
   checkout('FFmpeg', pin.ffmpeg.repository, pin.ffmpeg.revision);
   const out = join(work, 'wasm');
   await mkdir(out, { recursive: true });
+  const userArgs = typeof process.getuid === 'function' && typeof process.getgid === 'function'
+    ? ['--user', `${process.getuid()}:${process.getgid()}`]
+    : [];
   for (const variant of ['baseline', 'atomic', 'simd', '64']) {
-    execFileSync('docker', ['run', '--rm', '-v', resolve(work) + ':/work', '-w', '/work/libmedia',
+    execFileSync('docker', ['run', '--rm', ...userArgs, '-v', resolve(work) + ':/work', '-w', '/work/libmedia',
       '-e', 'EMSDK=/emsdk', '-e', 'LIBMEDIA_DIST=/work/wasm', '-e', 'BUILD_JOBS=4', pin.toolchain,
       'bash', 'build/build-wasm-all.sh', variant], { stdio: 'inherit' });
     const manifest = execFileSync(process.execPath, [join(root, 'tools/inspect-decoders.ts'), engine, out, variant], { cwd: root });

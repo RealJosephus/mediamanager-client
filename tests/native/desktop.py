@@ -104,7 +104,11 @@ finally:
     if process.poll() is None:
         subprocess.run(["xdotool", "key", "alt+F4"], check=False)
         try:
-            process.wait(timeout=3)
+            exit_code = process.wait(timeout=5)
         except subprocess.TimeoutExpired:
             process.terminate()
-            process.wait(timeout=5)
+            exit_code = process.wait(timeout=5)
+            if not sys.exc_info()[0]:
+                raise AssertionError(f"Desktop player did not exit cleanly after Alt+F4 (code {exit_code})")
+        if not sys.exc_info()[0] and exit_code != 0:
+            raise AssertionError(f"Desktop player exited with non-zero status {exit_code}")

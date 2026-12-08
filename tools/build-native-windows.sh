@@ -15,8 +15,14 @@ export PATH="$prefix/bin:$PATH"
   make -j4
   make install
 )
-git -C "$work/mpv" apply "$patches/mpv-mkv-subtitle-seek.patch"
-git -C "$work/mpv" apply "$patches/mpv-file-track-selection.patch"
+apply_patch() {
+  local repo=$1 patch=$2
+  if ! git -C "$repo" apply --reverse --check "$patch" 2>/dev/null; then
+    git -C "$repo" apply "$patch"
+  fi
+}
+apply_patch "$work/mpv" "$patches/mpv-mkv-subtitle-seek.patch"
+apply_patch "$work/mpv" "$patches/mpv-file-track-selection.patch"
 meson setup "$work/build-mpv" "$work/mpv" --prefix "$(cygpath -m "$prefix")" --buildtype release --libdir lib \
   --wrap-mode nodownload -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dd3d11=enabled -Drubberband=enabled
 meson compile -C "$work/build-mpv" -j 4

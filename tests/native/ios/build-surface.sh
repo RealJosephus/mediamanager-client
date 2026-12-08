@@ -20,7 +20,7 @@ settings=()
 extra=
 if [[ -f "$prefix/lib/libmediamanager_ios.a" ]]; then
   packages=(mpv "${packages[@]}")
-  extra="-L$prefix/lib -lmediamanager_ios -lobjc"
+  extra="-L\"$prefix/lib\" -lmediamanager_ios -lobjc"
   settings=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) MM_LIBMPV' 'GCC_PREPROCESSOR_DEFINITIONS=$(inherited) MM_LIBMPV=1')
 fi
 printf 'HEADER_SEARCH_PATHS = $(inherited) "%s/include" "%s/apps/tauri/mobile/ios/Bridge"\nOTHER_LDFLAGS = $(inherited) %s %s\n' \

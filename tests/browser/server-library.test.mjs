@@ -16,6 +16,14 @@ async function listen(t, server) {
   return 'http://127.0.0.1:' + server.address().port;
 }
 
+async function openTrackedPage(t, browser) {
+  const page = await browser.newPage();
+  const pageErrors = [];
+  page.on('pageerror', error => pageErrors.push(error));
+  t.after(() => assert.deepEqual(pageErrors, []));
+  return page;
+}
+
 const webm = { extension: 'webm', container: 'matroska,webm', codec: 'vp8', audio: 'opus', encode: ['-c:v', 'libvpx', '-c:a', 'libopus'] };
 const mp4 = { extension: 'mp4', container: 'mov,mp4,m4a,3gp,3g2,mj2', codec: 'h264',
   encode: ['-c:v', 'libx264', '-profile:v', 'baseline', '-movflags', '+faststart'] };
@@ -116,7 +124,7 @@ test('switches between movie versions with independent resume positions and chap
 
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await openTrackedPage(t, browser);
   await page.goto(player);
   await page.getByRole('button', { name: 'Media library' }).click();
   await page.getByLabel('Server URL').fill(api + '/media');
@@ -259,7 +267,7 @@ test('switches between original playback and server HLS transcoding and clears a
 
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await openTrackedPage(t, browser);
   await page.goto(player);
   await page.getByRole('button', { name: 'Media library' }).click();
   await page.getByLabel('Server URL').fill(api + '/media');
@@ -379,7 +387,7 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
 
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await openTrackedPage(t, browser);
   await page.goto(player);
   await page.getByRole('button', { name: 'Media library' }).click();
   await page.getByLabel('Server URL').fill(api + '/media');
@@ -516,7 +524,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
 
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await openTrackedPage(t, browser);
   await page.goto(player);
   await page.getByRole('button', { name: 'Media library' }).click();
   await page.getByLabel('Server URL').fill(api + '/media');
@@ -647,7 +655,7 @@ async function playFromLibrary(t, engine, format) {
 
   const browser = await engine.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await openTrackedPage(t, browser);
   await page.goto(player);
   await page.getByRole('button', { name: 'Media library' }).click();
   assert.equal(requests.length, 0);

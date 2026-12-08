@@ -6,10 +6,13 @@ on:
     paths:
       - 'LICENSE'
       - 'packages/i18n/**'
+      - 'packages/host-core/**'
+      - 'packages/plugin-sdk/**'
+      - 'packages/sqlite-engine/**'
       - '.github/workflows/browser.yml'
       - 'apps/web/**'
       - 'packages/libmedia-custom/**'
-      - 'packages/plugins/source-mediamanager/**'
+      - 'packages/plugins/**'
       - 'tests/browser/**'
       - 'pnpm-lock.yaml'
   workflow_dispatch:

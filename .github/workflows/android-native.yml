@@ -5,6 +5,11 @@ on:
     branches: [main]
     paths:
       - 'packages/i18n/**'
+      - 'packages/host-core/**'
+      - 'packages/plugin-sdk/**'
+      - 'packages/sqlite-engine/**'
+      - 'packages/libmedia-custom/**'
+      - 'packages/plugins/**'
       - '.github/workflows/android-native.yml'
       - '.github/workflows/spatial-fixture.yml'
       - 'tests/native/build-multiview-fixture.sh'

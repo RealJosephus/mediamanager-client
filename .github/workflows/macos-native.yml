@@ -5,6 +5,11 @@ on:
     branches: [main]
     paths:
       - 'packages/i18n/**'
+      - 'packages/host-core/**'
+      - 'packages/plugin-sdk/**'
+      - 'packages/sqlite-engine/**'
+      - 'packages/libmedia-custom/**'
+      - 'packages/plugins/**'
       - '.github/workflows/macos-native.yml'
       - 'apps/tauri/Cargo.*'
       - 'apps/tauri/native-sources.json'
@@ -122,6 +127,7 @@ jobs:
         env:
           METAL: ${{ steps.surface.outputs.metal }}
           REQUIRE_METAL: ${{ inputs.require_metal }}
+          MEDIAMANAGER_MPV_LOG: ${{ github.workspace }}/.test-output/native-player.log
           RUST_BACKTRACE: '1'
         run: |
           if [[ "$METAL" == true ]]; then
@@ -172,6 +178,7 @@ jobs:
         with:
           name: macos-desktop-screen
           path: |
+            .test-output/native-player.log
             .test-output/macos-desktop.png
             .test-output/macos-reports/*.ips
           if-no-files-found: ignore

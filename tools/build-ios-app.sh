@@ -21,7 +21,7 @@ export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" PKG_CONFIG_PATH=
 rustup target add "$rust_target"
 pnpm --filter @mediamanager/web build
 cd "$root/apps/tauri/mobile"
-cli=(pnpm dlx @tauri-apps/cli@2.13.0)
+cli=("$root/node_modules/.bin/tauri")
 if [[ ! -f gen/apple/project.yml ]]; then "${cli[@]}" ios init --ci --skip-targets-install; fi
 licenses=gen/apple/PlaybackLicenses
 mkdir -p "$licenses"

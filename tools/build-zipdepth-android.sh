@@ -8,12 +8,20 @@ abi=$2
 ANDROID_API=26
 source "$root/tools/android-toolchain.sh"
 archive="$work/ncnn-20261020-full-source.zip"
+archive_sha=699d9acc67489eee0993a551ca1ebc247bbf0f4e33babe1dec810e6a9a52b988
 url=https://github.com/Tencent/ncnn/releases/download/20261020/ncnn-20261020-full-source.zip
-if [[ ! -s "$archive" ]]; then curl -fsSL --retry 3 "$url" -o "$archive"; fi
-echo "699d9acc67489eee0993a551ca1ebc247bbf0f4e33babe1dec810e6a9a52b988  $archive" | sha256sum --check
+if [[ ! -s "$archive" ]] || ! echo "$archive_sha  $archive" | sha256sum --check >/dev/null 2>&1; then
+  rm -f "$archive.part"
+  curl -fsSL --retry 3 "$url" -o "$archive.part"
+  echo "$archive_sha  $archive.part" | sha256sum --check
+  mv -f "$archive.part" "$archive"
+fi
+echo "$archive_sha  $archive" | sha256sum --check
 src="$work/ncnn-20261020"
 unzip -o -q "$archive" -d "$src"
-patch -s -d "$src" -p1 < "$root/tools/patches/ncnn-vulkan-secondary.patch"
+if ! patch -s -R -p1 --dry-run -d "$src" < "$root/tools/patches/ncnn-vulkan-secondary.patch" >/dev/null 2>&1; then
+  patch -s -d "$src" -p1 < "$root/tools/patches/ncnn-vulkan-secondary.patch"
+fi
 cpu_flags=()
 case "$abi" in
   x86_64) cpu_flags=(-DNCNN_AVX=OFF) ;;

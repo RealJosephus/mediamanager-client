@@ -12,11 +12,18 @@ esac
 export PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 export LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
-git -C "$work/mpv" apply "$root/tools/patches/mpv-wayland-embed.patch"
-git -C "$work/mpv" apply "$root/tools/patches/mpv-spherical-projection.patch"
-git -C "$work/mpv" apply "$root/tools/patches/mpv-multiview.patch"
-git -C "$work/mpv" apply "$root/tools/patches/mpv-mkv-subtitle-seek.patch"
-git -C "$work/mpv" apply "$root/tools/patches/mpv-file-track-selection.patch"
+apply_patch() {
+  local repo=$1 patch=$2
+  if ! git -C "$repo" apply --reverse --check "$patch" 2>/dev/null; then
+    git -C "$repo" apply "$patch"
+  fi
+}
+
+apply_patch "$work/mpv" "$root/tools/patches/mpv-wayland-embed.patch"
+apply_patch "$work/mpv" "$root/tools/patches/mpv-spherical-projection.patch"
+apply_patch "$work/mpv" "$root/tools/patches/mpv-multiview.patch"
+apply_patch "$work/mpv" "$root/tools/patches/mpv-mkv-subtitle-seek.patch"
+apply_patch "$work/mpv" "$root/tools/patches/mpv-file-track-selection.patch"
 cp "$root/apps/tauri/playback/multiview/"stereo_pair.{c,h} "$work/mpv/video/decode/"
 cp "$root/apps/tauri/playback/wayland/"{context_embedded.c,surface.h} "$work/mpv/video/out/vulkan/"
 meson setup "$work/build-mpv" "$work/mpv" --prefix "$prefix" --libdir lib --buildtype release \

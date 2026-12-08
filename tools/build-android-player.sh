@@ -55,25 +55,29 @@ build_meson() {
 build_meson freetype -Dharfbuzz=disabled -Dauto_features=disabled -Dzlib=internal
 build_meson fribidi -Ddocs=false -Dbin=false -Dtests=false
 build_meson harfbuzz -Dauto_features=disabled -Dfreetype=enabled -Dtests=disabled -Dutilities=disabled
+apply_patch() {
+  local repo=$1 patch=$2
+  if ! git -C "$repo" apply --reverse --check "$patch" 2>/dev/null; then
+    git -C "$repo" apply "$patch"
+  fi
+}
+
 asm=enabled
 if [[ "$arch" == arm ]]; then asm=disabled; fi
-font_patch="$tools_dir/patches/libass-android-fonts.patch"
-if ! git -C "$work/libass" apply --reverse --check "$font_patch" 2>/dev/null; then
-  git -C "$work/libass" apply "$font_patch"
-fi
+apply_patch "$work/libass" "$tools_dir/patches/libass-android-fonts.patch"
 build_meson libass -Dauto_features=disabled -Drequire-system-font-provider=false -Dasm="$asm"
 build_meson dav1d -Denable_tools=false -Denable_tests=false
 build_meson rubberband -Dauto_features=disabled -Dfft=builtin -Dresampler=builtin
-git -C "$work/libplacebo" apply "$tools_dir/patches/libplacebo-android-gamut-lut.patch"
+apply_patch "$work/libplacebo" "$tools_dir/patches/libplacebo-android-gamut-lut.patch"
 build_meson libplacebo -Ddemos=false -Dauto_features=disabled -Dopengl=enabled -Dgl-proc-addr=enabled -Ddovi=enabled -Dlibdovi=enabled
 bash "$tools_dir/build-android-ffmpeg.sh" "$work" "$abi" --with-player-libraries
-git -C "$work/mpv" apply "$tools_dir/patches/mpv-android-resize.patch"
-git -C "$work/mpv" apply "$tools_dir/patches/mpv-android-subtitle-overlay.patch"
-git -C "$work/mpv" apply "$tools_dir/patches/mpv-android-spatial-gpu.patch"
-git -C "$work/mpv" apply "$tools_dir/patches/mpv-spherical-projection.patch"
-git -C "$work/mpv" apply "$tools_dir/patches/mpv-multiview.patch"
-git -C "$work/mpv" apply "$tools_dir/patches/mpv-mkv-subtitle-seek.patch"
-git -C "$work/mpv" apply "$tools_dir/patches/mpv-file-track-selection.patch"
+apply_patch "$work/mpv" "$tools_dir/patches/mpv-android-resize.patch"
+apply_patch "$work/mpv" "$tools_dir/patches/mpv-android-subtitle-overlay.patch"
+apply_patch "$work/mpv" "$tools_dir/patches/mpv-android-spatial-gpu.patch"
+apply_patch "$work/mpv" "$tools_dir/patches/mpv-spherical-projection.patch"
+apply_patch "$work/mpv" "$tools_dir/patches/mpv-multiview.patch"
+apply_patch "$work/mpv" "$tools_dir/patches/mpv-mkv-subtitle-seek.patch"
+apply_patch "$work/mpv" "$tools_dir/patches/mpv-file-track-selection.patch"
 cp "$root/apps/tauri/playback/multiview/"stereo_pair.{c,h} "$work/mpv/video/decode/"
 cp "$root/apps/tauri/android/native/subtitle_overlay."{c,h} "$work/mpv/video/out/"
 build_meson mpv -Dauto_features=disabled -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dgl=enabled -Degl-android=enabled \

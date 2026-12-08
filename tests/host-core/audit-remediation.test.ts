@@ -484,3 +484,64 @@ test('H-36, H-38, M-35, M-38, L-02: font byte budgets, remote MKV Range fonts, W
   const probedWebm = await inspectLocalMedia(new Blob([webmAv1]));
   assert.equal(probedWebm?.contentType, 'video/webm; codecs="av01.0.04M.08"');
 });
+
+test('M-43: Emby HLS transcode negotiation, quality ladder and ActiveEncodings teardown under reverse-proxy subpath', async t => {
+  const { connectSource: connectEmby } = await import('../../packages/plugins/source-emby/catalog.mjs');
+  let deletedSession: string | null = null;
+  let lastMaxBitrate: number | undefined;
+  const server = await listen(t, createServer(async (req, res) => {
+    const url = new URL(req.url!, 'http://localhost');
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : undefined;
+    const json = (status: number, data: unknown) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (url.pathname === '/proxy/emby/Users/AuthenticateByName') {
+      json(200, { User: { Id: 'u1', Name: 'EmbyUser' }, AccessToken: 'emby-tok', ServerId: 'emby-srv' });
+      return;
+    }
+    if (url.pathname === '/proxy/emby/Items/vid1/PlaybackInfo') {
+      lastMaxBitrate = body?.MaxStreamingBitrate;
+      const directAllowed = body?.EnableDirectPlay !== false;
+      json(200, {
+        PlaySessionId: 'emby-ps-42',
+        MediaSources: [{
+          Id: 'src-emby-1', Container: 'mkv', Bitrate: 10_000_000,
+          SupportsDirectPlay: directAllowed, SupportsTranscoding: true,
+          TranscodingSubProtocol: 'hls',
+          TranscodingUrl: '/emby/videos/vid1/master.m3u8?PlaySessionId=emby-ps-42&TranscodeReasons=ContainerBitrateExceedsLimit&api_key=emby-tok',
+          MediaStreams: [
+            { Type: 'Video', Index: 0, Codec: 'hevc', Profile: 'Main 10' },
+            { Type: 'Audio', Index: 1, Codec: 'dts', IsDefault: true },
+          ],
+        }],
+      });
+      return;
+    }
+    if (req.method === 'DELETE' && url.pathname === '/proxy/emby/Videos/ActiveEncodings') {
+      deletedSession = url.searchParams.get('PlaySessionId') ?? url.searchParams.get('playSessionId');
+      res.writeHead(204).end();
+      return;
+    }
+    if (url.pathname.startsWith('/proxy/emby/Sessions/')) {
+      res.writeHead(204).end();
+      return;
+    }
+    json(404, {});
+  }));
+
+  const session = await connectEmby(
+    { address: server + '/proxy', username: 'EmbyUser', password: '' },
+    { deviceId: 'emby-dev', appVersion: '1.0.0', locale: 'en-US', storage: createScopedStorage(createMemoryBackend(), 'source-emby', 'slot-emby-tc') },
+  );
+  const plan = await session.prepare!('vid1', 0, embyTypes, false, {
+    mediaSourceId: 'src-emby-1',
+    maxBitrate: 4_000_000,
+  });
+  assert.equal(lastMaxBitrate, 4_000_000);
+  assert.equal(plan.playMethod, 'Transcode');
+  assert.equal(plan.url, server + '/proxy/emby/videos/vid1/master.m3u8?PlaySessionId=emby-ps-42&TranscodeReasons=ContainerBitrateExceedsLimit&api_key=emby-tok');
+  assert.ok(plan.qualities.length >= 3);
+  await session.update!(plan.id, 'stop', 12, true);
+  assert.equal(deletedSession, 'emby-ps-42');
+  await session.signOut();
+});

@@ -195,6 +195,8 @@ export interface CuesThumbnailSchedulerOptions<TFrame> {
   fetchRange: (range: CueByteRange, signal: AbortSignal) => Promise<{ status: number; frame: TFrame | null }>;
   onFrame: (timeSeconds: number, frame: TFrame) => void;
   now?: () => number;
+  schedule?: (fn: () => void, ms: number) => unknown;
+  cancelSchedule?: (handle: unknown) => void;
 }
 
 /**
@@ -209,15 +211,17 @@ export function createCuesThumbnailScheduler<TFrame>(options: CuesThumbnailSched
   const maxLatencyMs = options.maxLatencyMs ?? 800;
   const maxCache = options.maxCacheEntries ?? 64;
   const now = options.now ?? (() => performance.now());
+  const schedule = options.schedule ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
+  const cancelSchedule = options.cancelSchedule ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>));
   const cache = new Map<number, TFrame>();
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timer: unknown;
   let active: AbortController | undefined;
   let tripped = options.cues.length === 0;
   let closed = false;
   let requestCount = 0;
 
   function cancelPending() {
-    if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+    if (timer !== undefined) { cancelSchedule(timer); timer = undefined; }
     if (active) { active.abort(); active = undefined; }
   }
 
@@ -236,7 +240,7 @@ export function createCuesThumbnailScheduler<TFrame>(options: CuesThumbnailSched
     }
     if (options.isBuffered?.(targetSeconds)) return;
 
-    timer = setTimeout(() => {
+    timer = schedule(() => {
       timer = undefined;
       if (closed || tripped) return;
       const controller = active = new AbortController();

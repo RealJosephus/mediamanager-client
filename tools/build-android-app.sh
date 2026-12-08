@@ -20,7 +20,7 @@ export NDK_HOME="${ANDROID_NDK_ROOT:?Set ANDROID_NDK_ROOT to the native player t
 cd "$root"
 pnpm --filter @mediamanager/web build
 cd "$root/apps/tauri/mobile"
-cli=(pnpm dlx @tauri-apps/cli@2.13.0)
+cli=("$root/node_modules/.bin/tauri")
 if [ ! -f gen/android/settings.gradle.kts ]; then
   "${cli[@]}" android init --ci --skip-targets-install
 fi

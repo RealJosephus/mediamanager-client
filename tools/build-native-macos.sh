@@ -11,10 +11,17 @@ export CFLAGS="-I$(brew --prefix vulkan-headers)/include ${CFLAGS:-}"
 export OBJCFLAGS="$CFLAGS ${OBJCFLAGS:-}"
 jobs=$(sysctl -n hw.logicalcpu)
 
+apply_patch() {
+  local repo=$1 patch=$2
+  if ! git -C "$repo" apply --reverse --check "$patch" 2>/dev/null; then
+    git -C "$repo" apply "$patch"
+  fi
+}
+
 bash "$(dirname "$patches")/patch-mpv-moltenvk.sh" "$work"
-git -C "$work/mpv" apply "$patches/mpv-mkv-subtitle-seek.patch"
-git -C "$work/mpv" apply "$patches/mpv-file-track-selection.patch"
-git -C "$work/libplacebo" apply "$patches/libplacebo-moltenvk-image-copy.patch"
+apply_patch "$work/mpv" "$patches/mpv-mkv-subtitle-seek.patch"
+apply_patch "$work/mpv" "$patches/mpv-file-track-selection.patch"
+apply_patch "$work/libplacebo" "$patches/libplacebo-moltenvk-image-copy.patch"
 
 cargo cinstall --release --locked --manifest-path "$work/libdovi/dolby_vision/Cargo.toml" \
   --features capi --prefix "$prefix" --libdir "$prefix/lib"

@@ -20,10 +20,15 @@ jq 'del(.moltenvk)' "$manifest" > "$build/git-sources.json"
 bash "$tools_dir/fetch-codec-sources.sh" "$work" "$build/git-sources.json" "$prefix/share/licenses"
 
 archive="$work/MoltenVK-all.tar"
-if [[ ! -f "$archive" ]]; then
-  curl --fail --location --retry 3 "$(jq -r '.moltenvk.archive' "$apple")" -o "$archive"
+moltenvk_sha=$(jq -r '.moltenvk.sha256' "$apple")
+if [[ ! -f "$archive" ]] || ! echo "$moltenvk_sha  $archive" | shasum -a 256 -c - >/dev/null 2>&1; then
+  partial="$archive.part"
+  rm -f "$partial"
+  curl --fail --location --retry 3 "$(jq -r '.moltenvk.archive' "$apple")" -o "$partial"
+  echo "$moltenvk_sha  $partial" | shasum -a 256 -c -
+  mv -f "$partial" "$archive"
 fi
-echo "$(jq -r '.moltenvk.sha256' "$apple")  $archive" | shasum -a 256 -c -
+echo "$moltenvk_sha  $archive" | shasum -a 256 -c -
 library="MoltenVK/MoltenVK/static/MoltenVK.xcframework/$slice/libMoltenVK.a"
 tar -xf "$archive" -C "$build" "$library" MoltenVK/MoltenVK/include MoltenVK/LICENSE
 if [[ "$slice" == *_* ]]; then
@@ -112,18 +117,25 @@ build_meson freetype -Dharfbuzz=disabled -Dauto_features=disabled -Dzlib=interna
 build_meson fribidi -Ddocs=false -Dbin=false -Dtests=false
 build_meson harfbuzz -Dauto_features=disabled -Dfreetype=enabled -Dtests=disabled -Dutilities=disabled
 build_meson libass -Dauto_features=disabled -Dcoretext=enabled -Dasm=enabled
+apply_patch() {
+  local repo=$1 patch=$2
+  if ! git -C "$repo" apply --reverse --check "$patch" 2>/dev/null; then
+    git -C "$repo" apply "$patch"
+  fi
+}
+
 build_meson dav1d -Denable_tools=false -Denable_tests=false
-git -C "$work/rubberband" apply "$tools_dir/patches/rubberband-apple-size-type.patch"
+apply_patch "$work/rubberband" "$tools_dir/patches/rubberband-apple-size-type.patch"
 build_meson rubberband -Dauto_features=disabled -Dfft=builtin -Dresampler=builtin
-git -C "$work/libplacebo" apply "$tools_dir/patches/libplacebo-moltenvk-image-copy.patch"
+apply_patch "$work/libplacebo" "$tools_dir/patches/libplacebo-moltenvk-image-copy.patch"
 build_meson libplacebo -Ddemos=false -Dauto_features=disabled -Dvulkan=enabled -Dvk-proc-addr=enabled \
   -Dshaderc=enabled -Ddovi=enabled -Dlibdovi=enabled
 bash "$tools_dir/build-ios-ffmpeg.sh" "$work" "$sdk" --with-player-libraries
 bash "$tools_dir/patch-mpv-moltenvk.sh" "$work"
-git -C "$work/mpv" apply "$tools_dir/patches/mpv-ios-audio-session.patch"
-git -C "$work/mpv" apply "$tools_dir/patches/mpv-apple-sample-output.patch"
-git -C "$work/mpv" apply "$tools_dir/patches/mpv-mkv-subtitle-seek.patch"
-git -C "$work/mpv" apply "$tools_dir/patches/mpv-file-track-selection.patch"
+apply_patch "$work/mpv" "$tools_dir/patches/mpv-ios-audio-session.patch"
+apply_patch "$work/mpv" "$tools_dir/patches/mpv-apple-sample-output.patch"
+apply_patch "$work/mpv" "$tools_dir/patches/mpv-mkv-subtitle-seek.patch"
+apply_patch "$work/mpv" "$tools_dir/patches/mpv-file-track-selection.patch"
 cp "$root/apps/tauri/ios/"{vo_avsamplebuffer.m,ImageSample.h} "$work/mpv/video/out/"
 build_meson mpv -Dauto_features=disabled -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dgl=disabled \
   -Dvulkan=enabled -Dmoltenvk=enabled -Dvideotoolbox-pl=enabled -Daudiounit=enabled -Drubberband=enabled

@@ -37,10 +37,7 @@ fn with_player<T>(
     let mut players = players_map()
         .lock()
         .map_err(|_| "The playback table is poisoned".to_owned())?;
-    op(&mut players
-        .get_mut(&id)
-        .ok_or("The video surface is closed")?
-        .0)
+    op(&mut players.get_mut(&id).ok_or("The video surface is closed")?.0)
 }
 
 fn checked<T: Default>(env: &mut JNIEnv, result: Result<T, String>) -> T {
@@ -262,7 +259,8 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_chooseTrac
         &mut env,
         (|| {
             let rev = u64::try_from(revision).map_err(|_| "Invalid track revision".to_owned())?;
-            let track_id = u32::try_from(track).map_err(|_| "Invalid track identifier".to_owned())?;
+            let track_id =
+                u32::try_from(track).map_err(|_| "Invalid track identifier".to_owned())?;
             with_player(id, |p| p.select_track(rev, kind, track_id))
         })(),
     );
@@ -315,6 +313,9 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_release(
     _: JClass,
     id: jlong,
 ) {
-    let removed = players_map().lock().ok().and_then(|mut players| players.remove(&id));
+    let removed = players_map()
+        .lock()
+        .ok()
+        .and_then(|mut players| players.remove(&id));
     drop(removed);
 }

@@ -45,7 +45,10 @@ impl MediaStore {
         tx.execute("DELETE FROM connection_slot WHERE slot_id = ?1", [slot_id])?;
         tx.execute("DELETE FROM media_cache WHERE slot_id = ?1", [slot_id])?;
         tx.execute("DELETE FROM watch_progress WHERE slot_id = ?1", [slot_id])?;
-        tx.execute("DELETE FROM plugin_storage WHERE instance_slot_id = ?1", [slot_id])?;
+        tx.execute(
+            "DELETE FROM plugin_storage WHERE instance_slot_id = ?1",
+            [slot_id],
+        )?;
         tx.commit()
     }
 
@@ -324,18 +327,20 @@ mod tests {
         );
 
         // Non-finite or negative progress must be rejected cleanly.
-        assert!(db
-            .upsert_watch_progress(&WatchProgress {
+        assert!(
+            db.upsert_watch_progress(&WatchProgress {
                 position_seconds: f64::NAN,
                 ..newer.clone()
             })
-            .is_err());
-        assert!(db
-            .upsert_watch_progress(&WatchProgress {
+            .is_err()
+        );
+        assert!(
+            db.upsert_watch_progress(&WatchProgress {
                 duration_seconds: f64::INFINITY,
                 ..newer.clone()
             })
-            .is_err());
+            .is_err()
+        );
 
         // Deleting a slot atomically cleans up connection, cache, progress and plugin_storage.
         let mut db = db;

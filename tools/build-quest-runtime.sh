@@ -10,8 +10,14 @@ src="$root/apps/tauri/quest"
 version=$(jq -er .version "$src/sources.json")
 sdk="$work/openxr-$version"
 archive="$sdk.aar"
-if [[ ! -s "$archive" ]]; then curl -fsSL --retry 3 "$(jq -er .archive "$src/sources.json")" -o "$archive"; fi
-echo "$(jq -er .sha256 "$src/sources.json")  $archive" | sha256sum -c -
+archive_sha=$(jq -er .sha256 "$src/sources.json")
+if [[ ! -s "$archive" ]] || ! echo "$archive_sha  $archive" | sha256sum -c - >/dev/null 2>&1; then
+  rm -f "$archive.part"
+  curl -fsSL --retry 3 "$(jq -er .archive "$src/sources.json")" -o "$archive.part"
+  echo "$archive_sha  $archive.part" | sha256sum -c -
+  mv -f "$archive.part" "$archive"
+fi
+echo "$archive_sha  $archive" | sha256sum -c -
 unzip -o -q "$archive" -d "$sdk"
 include="$sdk/prefab/modules/headers/include"
 dest="$work/$abi"

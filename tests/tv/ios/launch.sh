@@ -7,7 +7,7 @@ runtime=$(xcrun simctl list runtimes -j | jq -er '[.runtimes[] | select(.isAvail
 type=$(xcrun simctl list devicetypes -j | jq -er '[.devicetypes[] | select(.name | contains("Apple TV 4K") and contains("1080p"))] | last.identifier')
 device=$(xcrun simctl create "MediaManager Television" "$type" "$runtime")
 xcrun simctl bootstatus "$device" -b
-trap 'xcrun simctl shutdown "$device" || true' EXIT
+trap 'xcrun simctl shutdown "$device" || true; xcrun simctl delete "$device" || true' EXIT
 test -s apps/tv/ios/MediaManager-Licenses.txt
 (cd apps/tv/ios && pod install)
 xcodebuild -workspace apps/tv/ios/MediaManager.xcworkspace -scheme MediaManager -configuration Release \

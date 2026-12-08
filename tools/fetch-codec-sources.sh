@@ -19,6 +19,10 @@ while read -r name repository revision; do
     git -C "$source_dir" submodule update --init --recursive --depth 1
   fi
   mkdir -p "$licenses/$name"
-  find "$source_dir" -maxdepth 1 -type f \( -iname 'copying*' -o -iname 'license*' -o -iname 'copyright*' -o -iname 'notice*' \) \
-    -exec cp {} "$licenses/$name/" \;
+  while IFS= read -r -d '' license_file; do
+    rel="${license_file#"$source_dir"/}"
+    dest_name="${rel//\//-}"
+    cp "$license_file" "$licenses/$name/$dest_name"
+  done < <(find "$source_dir" -maxdepth 2 \( -name .git -o -name test -o -name tests \) -prune -o \
+    -type f \( -iname 'copying*' -o -iname 'license*' -o -iname 'copyright*' -o -iname 'notice*' \) -print0)
 done < <(jq -r 'to_entries[] | [.key,.value.repository,.value.commit] | @tsv' "$manifest")

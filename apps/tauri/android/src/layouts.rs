@@ -37,7 +37,11 @@ fn with_store<T>(
     action(&guard.as_ref().unwrap().store)
 }
 
-fn read_args(env: &mut JNIEnv, path: JString, document: JString) -> Result<(String, String), String> {
+fn read_args(
+    env: &mut JNIEnv,
+    path: JString,
+    document: JString,
+) -> Result<(String, String), String> {
     let path: String = env.get_string(&path).map_err(|e| e.to_string())?.into();
     let document: String = env.get_string(&document).map_err(|e| e.to_string())?.into();
     Ok((path, document))
