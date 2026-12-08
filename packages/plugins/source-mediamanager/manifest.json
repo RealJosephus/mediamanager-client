@@ -1,0 +1,31 @@
+{
+  "id": "source-mediamanager",
+  "name": "MediaManager Server",
+  "version": "1.0.0",
+  "slot": "source",
+  "entry": "catalog.mjs",
+  "defaultEnabled": true,
+  "sourceCapabilities": [
+    "catalog",
+    "metadata",
+    "search",
+    "qualitySelection",
+    "userState",
+    "crossSourceSyncHub",
+    "declarativeAdmin"
+  ],
+  "uiSchema": {
+    "version": 1,
+    "sections": [
+      {
+        "id": "connection",
+        "title": "MediaManager Connection",
+        "fields": [
+          { "id": "address", "kind": "text", "label": "Server URL", "required": true },
+          { "id": "username", "kind": "text", "label": "Username", "required": true },
+          { "id": "password", "kind": "secret", "label": "Password" }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "id": "source-tmdb",
+  "name": "TMDB Metadata Discovery",
+  "version": "1.0.0",
+  "slot": "source",
+  "entry": "catalog.mjs",
+  "defaultEnabled": false,
+  "sourceCapabilities": [
+    "catalog",
+    "metadata",
+    "search"
+  ],
+  "uiSchema": {
+    "version": 1,
+    "sections": [
+      {
+        "id": "tmdb",
+        "title": "TMDB Discovery Settings",
+        "fields": [
+          { "id": "apiToken", "kind": "secret", "label": "TMDB Read Access Token", "required": true },
+          { "id": "locale", "kind": "text", "label": "Metadata language", "defaultValue": "en-US" },
+          { "id": "ttlSeconds", "kind": "number", "label": "Cache TTL (seconds)", "min": 60, "max": 86400, "defaultValue": 3600 }
+        ]
+      }
+    ]
+  }
+}

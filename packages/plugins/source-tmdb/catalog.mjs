@@ -1,0 +1,147 @@
+// @ts-check
+// Portable optional pure metadata discovery source (default OFF) with stale-while-revalidate caching.
+
+const DEFAULT_API_BASE = 'https://api.themoviedb.org/3/';
+const DEFAULT_IMAGE_BASE = 'https://image.tmdb.org/t/p/w500';
+const DEFAULT_TTL_MS = 3600_000;
+
+/**
+ * @typedef {{ get(key: string): Promise<string | null>, set(key: string, value: string): Promise<void> }} CacheStorage
+ * @typedef {{ id: string, domain: 'movie' | 'series', playable: false, title: string, year?: number,
+ *   premiereDate?: string, latestEpisodeAiredAt?: string, overview: string, posterUrl?: string,
+ *   providerIds: { tmdb: string, imdb?: string, tvdb?: string } }} TmdbEntry
+ */
+
+/** @param {string | undefined} date */
+function yearOf(date) {
+  const match = /^(\d{4})-/.exec(date ?? '');
+  return match ? Number(match[1]) : undefined;
+}
+
+/** @param {Record<string, unknown>} raw @param {'movie' | 'series'} domain @param {string} imageBase @returns {TmdbEntry} */
+function normalizeEntry(raw, domain, imageBase) {
+  const id = String(raw.id ?? '');
+  if (!/^\d+$/.test(id)) throw new Error('response');
+  const title = domain === 'movie' ? String(raw.title ?? raw.original_title ?? '') : String(raw.name ?? raw.original_name ?? '');
+  const premiereDate = domain === 'movie'
+    ? (typeof raw.release_date === 'string' && raw.release_date ? raw.release_date : undefined)
+    : (typeof raw.first_air_date === 'string' && raw.first_air_date ? raw.first_air_date : undefined);
+  const latestEpisodeAiredAt = domain === 'series' && typeof raw.last_air_date === 'string' && raw.last_air_date
+    ? raw.last_air_date : undefined;
+  const posterPath = typeof raw.poster_path === 'string' && raw.poster_path.startsWith('/') ? raw.poster_path : undefined;
+  const external = /** @type {Record<string, unknown> | undefined} */ (raw.external_ids);
+  const imdb = typeof external?.imdb_id === 'string' && external.imdb_id.trim()
+    ? external.imdb_id.trim().toLowerCase()
+    : typeof raw.imdb_id === 'string' && raw.imdb_id.trim() ? raw.imdb_id.trim().toLowerCase() : undefined;
+  const tvdb = typeof external?.tvdb_id === 'number' && Number.isSafeInteger(external.tvdb_id)
+    ? String(external.tvdb_id) : undefined;
+  return {
+    id, domain, playable: false, title, year: yearOf(premiereDate), premiereDate, latestEpisodeAiredAt,
+    overview: typeof raw.overview === 'string' ? raw.overview : '',
+    posterUrl: posterPath ? imageBase.replace(/\/*$/, '') + posterPath : undefined,
+    providerIds: { tmdb: id, ...(imdb ? { imdb } : {}), ...(tvdb ? { tvdb } : {}) },
+  };
+}
+
+/**
+ * @param {{ apiToken: string, locale?: string, baseUrl?: string, imageBaseUrl?: string, ttlMs?: number, storage?: CacheStorage, now?: () => number }} config
+ */
+export function createTmdbSource(config) {
+  const base = (config.baseUrl ?? DEFAULT_API_BASE).replace(/\/*$/, '/');
+  const imageBase = config.imageBaseUrl ?? DEFAULT_IMAGE_BASE;
+  const locale = config.locale ?? 'en-US';
+  const ttlMs = config.ttlMs ?? DEFAULT_TTL_MS;
+  const now = config.now ?? (() => Date.now());
+  const pendingRevalidations = new Map();
+
+  /** @param {string} path @param {Record<string, string>} [params] */
+  async function fetchJson(path, params = {}) {
+    const url = new URL(path.replace(/^\/+/, ''), base);
+    url.searchParams.set('language', locale);
+    for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+    const response = await fetch(url, {
+      headers: { Authorization: 'Bearer ' + config.apiToken, Accept: 'application/json' },
+      credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw new Error(response.status === 401 ? 'unauthorized' : 'request');
+    return response.json();
+  }
+
+  /**
+   * Stale-while-revalidate query cache keyed by (locale, queryKey).
+   * @template T
+   * @param {string} queryKey
+   * @param {() => Promise<T>} loader
+   * @returns {Promise<{ data: T, cache: 'fresh' | 'stale' | 'miss' }>}
+   */
+  async function cached(queryKey, loader) {
+    const storageKey = `${locale}|${queryKey}`;
+    const raw = config.storage ? await config.storage.get(storageKey) : null;
+    /** @type {{ savedAt: number, data: T } | undefined} */
+    let entry;
+    if (raw) {
+      try { entry = JSON.parse(raw); } catch { entry = undefined; }
+    }
+    const refresh = async () => {
+      const data = await loader();
+      if (config.storage) await config.storage.set(storageKey, JSON.stringify({ savedAt: now(), data }));
+      return data;
+    };
+    if (entry && typeof entry.savedAt === 'number') {
+      if (now() - entry.savedAt < ttlMs) return { data: entry.data, cache: 'fresh' };
+      // Stale hit: return cached data immediately and trigger a deduplicated background refresh.
+      if (!pendingRevalidations.has(storageKey)) {
+        const work = refresh().catch(() => entry?.data).finally(() => pendingRevalidations.delete(storageKey));
+        pendingRevalidations.set(storageKey, work);
+      }
+      return { data: entry.data, cache: 'stale' };
+    }
+    return { data: await refresh(), cache: 'miss' };
+  }
+
+  return {
+    playable: /** @type {const} */ (false),
+    /** Wait for any in-flight stale-while-revalidate background refreshes (useful for tests/shutdown). */
+    async flushRevalidations() {
+      await Promise.allSettled([...pendingRevalidations.values()]);
+    },
+    /** @param {'movie' | 'series'} domain @param {number} [page] */
+    async discover(domain, page = 1) {
+      const endpoint = domain === 'movie' ? 'discover/movie' : 'tv/on_the_air';
+      /** @type {Record<string, string>} */
+      const params = domain === 'movie'
+        ? { sort_by: 'primary_release_date.desc', page: String(page) }
+        : { page: String(page) };
+      return cached(`${endpoint}:${page}`, async () => {
+        const payload = await fetchJson(endpoint, params);
+        const results = Array.isArray(payload.results) ? payload.results : [];
+        return {
+          entries: results.map(/** @param {Record<string, unknown>} item */ item => normalizeEntry(item, domain, imageBase)),
+          totalPages: Number.isInteger(payload.total_pages) ? payload.total_pages : 1,
+        };
+      });
+    },
+    /** @param {'movie' | 'series'} domain @param {string} query @param {number} [page] */
+    async search(domain, query, page = 1) {
+      const endpoint = domain === 'movie' ? 'search/movie' : 'search/tv';
+      return cached(`${endpoint}:${query.trim()}:${page}`, async () => {
+        const payload = await fetchJson(endpoint, { query: query.trim(), page: String(page) });
+        const results = Array.isArray(payload.results) ? payload.results : [];
+        return {
+          entries: results.map(/** @param {Record<string, unknown>} item */ item => normalizeEntry(item, domain, imageBase)),
+          totalPages: Number.isInteger(payload.total_pages) ? payload.total_pages : 1,
+        };
+      });
+    },
+    /** @param {'movie' | 'series'} domain @param {string} tmdbId */
+    async details(domain, tmdbId) {
+      if (!/^\d+$/.test(tmdbId)) throw new Error('response');
+      const endpoint = (domain === 'movie' ? 'movie/' : 'tv/') + tmdbId;
+      return cached(`detail:${endpoint}`, async () => {
+        const payload = await fetchJson(endpoint, { append_to_response: 'external_ids' });
+        return normalizeEntry(payload, domain, imageBase);
+      });
+    },
+  };
+}
