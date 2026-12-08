@@ -90,7 +90,17 @@ async function mp4Tracks(file: Blob): Promise<Tracks | undefined> {
         if (dv[0] !== 1 || !profile || !level) return;
         codec += '.' + String(profile).padStart(2, '0') + '.' + String(level).padStart(2, '0');
       } else if (codec === 'mp4a') {
-        const esds = await find({ ...entry, data: entry.data + 28 }, 'esds');
+        if (entry.data + 28 > entry.end) return;
+        const headerBytes = await bytes(entry.data + 8, entry.data + 10);
+        const sampleVersion = new DataView(headerBytes.buffer, headerBytes.byteOffset, headerBytes.byteLength).getUint16(0);
+        const childStart = entry.data + (sampleVersion === 1 ? 44 : sampleVersion === 2 ? 64 : 28);
+        if (childStart > entry.end) return;
+        const children = { ...entry, data: childStart };
+        let esds = await find(children, 'esds');
+        if (!esds) {
+          const wave = await find(children, 'wave');
+          if (wave) esds = await find(wave, 'esds');
+        }
         if (!esds || esds.end - esds.data > 8192) return;
         const aac = aacObjectType(await bytes(esds.data + 4, esds.end));
         if (!aac) return;
@@ -175,7 +185,9 @@ export async function inspectLocalMedia(file: Blob): Promise<{
 } | undefined> {
   const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
   const webm = head.length >= 4 && new DataView(head.buffer).getUint32(0) === 0x1a45dfa3;
-  if (!webm && ascii.decode(head.subarray(4, 8)) !== 'ftyp') {
+  const topBox = head.length >= 8 ? ascii.decode(head.subarray(4, 8)) : '';
+  const isIsoOrQuickTime = topBox === 'ftyp' || topBox === 'moov' || topBox === 'wide' || topBox === 'free' || topBox === 'mdat' || topBox === 'skip';
+  if (!webm && !isIsoOrQuickTime) {
     const audio = await inspectStandaloneAudio(file, head);
     if (audio) return { hasAudio: true, audioTrackCount: 1, ...audio };
     return;
@@ -184,4 +196,8 @@ export async function inspectLocalMedia(file: Blob): Promise<{
   if (tracks) return { hasAudio: tracks.audioTrackCount > 0, audioTrackCount: tracks.audioTrackCount,
     ...(tracks.chapters && { chapters: tracks.chapters }),
     contentType: (tracks.video ? 'video/' : 'audio/') + (webm ? 'webm' : 'mp4') + '; codecs="' + [...new Set(tracks.codecs)].join(',') + '"' };
+  if (!webm) {
+    const audio = await inspectStandaloneAudio(file, head);
+    if (audio) return { hasAudio: true, audioTrackCount: 1, ...audio };
+  }
 }

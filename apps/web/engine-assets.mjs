@@ -35,6 +35,7 @@ export async function serveEngine(path, request, response) {
   if (/^(avplayer\/[\w.-]+\.js|(decode|resample|scale|stretchpitch)\/[\w.-]+\.wasm)$/.test(asset) && ['HEAD', 'GET'].includes(request.method)) {
     const wasm = asset.endsWith('.wasm');
     const mime = wasm ? 'application/wasm' : 'text/javascript';
+    response.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     for (const base of wasm ? [codecs, dist] : [dist]) if (await sendFile(resolve(base, asset), mime, request, response)) return true;
   }
   response.writeHead(404).end();

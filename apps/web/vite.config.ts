@@ -10,7 +10,15 @@ export default defineConfig({
   worker: { format: 'es' },
   build: { license: { fileName: 'THIRD-PARTY-NOTICES.md' } },
   define: { __MM_ENGINE_PATH__: JSON.stringify(enginePath) },
-  server: { headers: { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' } },
+  server: {
+    headers: {
+      'Cross-Origin-Opener-Policy': 'same-origin',
+      'Cross-Origin-Embedder-Policy': 'require-corp',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+    },
+  },
   plugins: [tailwind(), { name: 'local-player-engine', configureServer: attachEngine, configurePreviewServer: attachEngine }, {
     name: 'offline-player-shell',
     enforce: 'post',

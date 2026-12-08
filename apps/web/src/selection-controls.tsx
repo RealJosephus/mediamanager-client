@@ -32,6 +32,9 @@ export function ChoiceMenu<T extends string | number>({ label, hideLabel, choice
     options.querySelectorAll<HTMLButtonElement>('[role="option"]')[start.current]?.focus();
   }, [open]);
   useEffect(() => {
+    if (disabled && open) setOpen(false);
+  }, [disabled, open]);
+  useEffect(() => {
     if (!open || !root.current) return;
     const doc = root.current.ownerDocument;
     const outside = (e: PointerEvent) => { if (!root.current?.contains(e.target as Node)) setOpen(false); };
@@ -77,17 +80,24 @@ export function ChoiceMenu<T extends string | number>({ label, hideLabel, choice
       }}>
       <span id={id + '-value'}>{choices[selected]?.label ?? t('common:choose')}</span><Icon name="down" />
     </button>
-    {open && <div ref={list} id={id} role="listbox" aria-labelledby={id + '-label'} className="choice-list" onKeyDown={move}>
+    {open && !disabled && <div ref={list} id={id} role="listbox" aria-labelledby={id + '-label'} className="choice-list" onKeyDown={move}>
       {choices.map(item => <button key={item.value} type="button" role="option" tabIndex={-1}
-        aria-selected={value === item.value} onClick={() => { close(); onChange(item.value); }}>
+        aria-selected={value === item.value} onClick={() => { if (disabled) return; close(); onChange(item.value); }}>
         <span>{item.label}</span>{value === item.value && <Icon name="check" />}
       </button>)}
     </div>}
   </div>;
 }
 
-export function SettingSwitch({ label, checked, onChange }: { label: string; checked: boolean; onChange(value: boolean): void }) {
-  return <button type="button" className="setting-switch" role="switch" aria-checked={checked} onClick={() => onChange(!checked)}>
+export function SettingSwitch({ label, checked, disabled, onChange }: {
+  label: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChange(value: boolean): void;
+}) {
+  return <button type="button" className="setting-switch" role="switch" aria-checked={checked}
+    disabled={disabled} aria-disabled={disabled || undefined}
+    onClick={() => { if (!disabled) onChange(!checked); }}>
     <span>{label}</span><span className="switch-track" aria-hidden="true" />
   </button>;
 }

@@ -1,10 +1,11 @@
 export const maxVobSubBytes = 256 * 1024 * 1024;
 
 function milliseconds(value: string) {
-  const match = /^([+-]?)(\d+)(?::([0-5]?\d):([0-5]?\d)[:.](\d{1,3}))?$/.exec(value.trim());
+  const match = /^([+-]?)(\d+)(?::([0-5]?\d):([0-5]?\d)([:.])(\d{1,3}))?$/.exec(value.trim());
   if (!match) throw Error('Invalid VobSub time.');
+  const frac = match[5] === '.' ? Number(match[6]!.padEnd(3, '0')) : Number(match[6]);
   const total = match[3] === undefined ? Number(match[2]) :
-    ((Number(match[2]) * 60 + Number(match[3])) * 60 + Number(match[4])) * 1000 + Number(match[5]);
+    ((Number(match[2]) * 60 + Number(match[3])) * 60 + Number(match[4])) * 1000 + frac;
   return match[1] === '-' ? -total : total;
 }
 

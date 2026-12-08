@@ -35,7 +35,7 @@
      let pos = 0
  
      while (this.buffers.length && pos < buffer.length) {
-@@ -437,15 +446,14 @@
+@@ -437,15 +446,16 @@
  
    public async abort() {
      this.abortSleep()
@@ -45,15 +45,17 @@
 -    await this.reader.cancel()
 -    if (this.abortController) {
 -      this.abortController.abort()
-+    try {
-+      await this.reader?.cancel()
-+    }
-+    finally {
-+      this.abortController?.abort()
-       this.abortController = null
+-      this.abortController = null
 -    }
--    this.reader = null
-+      this.reader = null
++    this.abortController?.abort()
++    this.abortController = null
++    const reader = this.reader
+     this.reader = null
++    try {
++      await reader?.cancel()
++    }
++    catch {
++      // Ignore cancellation rejections after aborting the fetch signal.
 +    }
    }
  

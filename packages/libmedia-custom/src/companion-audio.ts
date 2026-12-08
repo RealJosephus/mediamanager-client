@@ -37,6 +37,7 @@ interface EngineStream {
 export interface MediaLoadOptions {
   ext?: string;
   isLive?: boolean;
+  nativeHlsUrl?: string;
   http?: { credentials: RequestCredentials; referrerPolicy: ReferrerPolicy };
   formatOptions?: { deferFontAttachments: boolean };
 }

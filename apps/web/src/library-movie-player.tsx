@@ -8,7 +8,7 @@ import { AudioTracks, SubtitleTracks } from './playback-tracks';
 import { ChoiceMenu } from './selection-controls';
 import { Icon, PlaybackOutput, Transport, useIdleControls } from './transport';
 
-interface Attempt { controller: AbortController; stream?: LibraryStream; player?: FilePlayback; sample?: () => void }
+interface Attempt { controller: AbortController; stream?: LibraryStream; player?: FilePlayback; sample?: () => void; stoppedSessionId?: string }
 interface StartOptions { position?: number; paused?: boolean; maxBitrate?: number; audioStreamIndex?: number }
 type PlayerError = 'library:unsupported' | 'library:playError' | 'library:reportError' | 'library:tapToPlay' | 'library:trackError' | 'library:outputError';
 const idle = { time: 0, duration: 0, paused: true, ended: false };
@@ -57,7 +57,11 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     const position = completedAt ?? snapshot?.time ?? movie.position, paused = snapshot?.paused ?? true;
     const tracks = active.stream && active.player && trackSelection(active.player, active.stream);
     active.controller.abort();
-    const report = active.stream && source.call('update', active.stream.id, 'stop', position, paused, tracks);
+    const shouldReport = active.stream && active.stoppedSessionId !== active.stream.id;
+    if (shouldReport && active.stream) active.stoppedSessionId = active.stream.id;
+    const report = shouldReport && active.stream
+      ? source.call('update', active.stream.id, 'stop', position, paused, tracks)
+      : undefined;
     return Promise.all([report, active.player?.destroy()]).then(() => true);
   }
   useLayoutEffect(() => {
@@ -95,11 +99,20 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     setPhase('opening'); setError(undefined); setAudioDelay(0); setSubtitleDelay(0);
     try {
       if (!active.stream) {
-        active.stream = await source.call('prepare', movie.id, startPosition, probeBrowserPlaybackTypes(),
+        const prepared = await source.call('prepare', movie.id, startPosition, probeBrowserPlaybackTypes(),
           typeof WebAssembly === 'object', {
             mediaSourceId: movie.versionId, maxBitrate: options.maxBitrate, audioStreamIndex: options.audioStreamIndex,
             slotId: movie.slotId,
           });
+        active.stream = prepared;
+        // H-37: If exit/abort happened while prepare() was in flight, immediately stop the newly negotiated session once.
+        if (signal.aborted) {
+          if (active.stoppedSessionId !== prepared.id) {
+            active.stoppedSessionId = prepared.id;
+            await source.call('update', prepared.id, 'stop', startPosition, true).catch(() => {});
+          }
+          return;
+        }
       }
       if (signal.aborted) return;
       const stream = active.stream;
@@ -111,7 +124,14 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       };
       const player = await playNetworkMovie(container, frame, { ...active.stream, title: movie.title, startTime: startPosition },
         signal, playbackFailed, () => { if (!signal.aborted) setError('library:trackError'); });
-      if (signal.aborted) { await player.destroy(); return; }
+      if (signal.aborted) {
+        await player.destroy();
+        if (active.stoppedSessionId !== stream.id) {
+          active.stoppedSessionId = stream.id;
+          await source.call('update', stream.id, 'stop', startPosition, true).catch(() => {});
+        }
+        return;
+      }
       active.player = player;
       if (failed) throw new Error('playback');
       if (options.paused) await player.pause();

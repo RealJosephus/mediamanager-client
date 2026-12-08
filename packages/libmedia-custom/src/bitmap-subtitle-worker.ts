@@ -17,12 +17,16 @@ async function load(file: File, vobSubData?: File) {
   timeOrigin = 0;
   await initWasm();
   if (/\.sup$/i.test(file.name)) {
+    if (file.size > maxVobSubBytes) throw Error('The PGS subtitle input exceeds 256 MiB.');
     const pgs = new PgsParser();
     const reader = file.stream().getReader();
+    let readBytes = 0;
     try {
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
+        readBytes += value.byteLength;
+        if (readBytes > maxVobSubBytes) throw Error('The PGS subtitle input exceeds 256 MiB.');
         pgs.feed(value);
       }
       pgs.finishFeed();

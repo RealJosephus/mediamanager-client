@@ -9,7 +9,7 @@ import type { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-medi
 import { playerAudioTracks, waitForMedia, type AssociatedAudioFile, type MediaLoadOptions } from '@mediamanager/libmedia-custom/companion-audio';
 import { openHybridPlayback } from '@mediamanager/libmedia-custom/hybrid-playback';
 import type { PlaybackStatistics } from './playback-statistics';
-import { prepareSubtitleFiles, readSubtitleFonts, withSubtitleOverlays, type RemoteCaption } from './subtitle-overlays';
+import { prepareSubtitleFiles, readRemoteSubtitleFonts, readSubtitleFonts, withSubtitleOverlays, type RemoteCaption } from './subtitle-overlays';
 import type { AssDialogueUpdate } from '@mediamanager/libmedia-custom/ass-overlay';
 
 type Probe = Awaited<ReturnType<typeof inspectLocalMedia>>;
@@ -156,6 +156,7 @@ function engineCaptions(player: EnginePlayer): FilePlayback['captions'] {
   const subtitles = player.getStreams().filter(s => s.mediaType === 'Subtitle');
   if (!subtitles.length) return;
   let enabled = true;
+  let desiredDelay = player.getSubtitleDelay();
   return {
     tracks: subtitles.map(s => ({ id: s.id, index: s.index, styled: s.styledSubtitle, get label() {
       return String(s.metadata.title || mediaLanguageName(s.metadata.language) || t('player:numberedTrack', { number: s.id + 1 }));
@@ -165,6 +166,7 @@ function engineCaptions(player: EnginePlayer): FilePlayback['captions'] {
     async delay(milliseconds) {
       if (!Number.isFinite(milliseconds)) throw new RangeError(t('player:invalidSubtitleDelay'));
       const next = Math.round(milliseconds);
+      desiredDelay = next;
       if (next === player.getSubtitleDelay()) return;
       player.setSubtitleDelay(next);
       if (enabled) await player.setSubtitleEnable(true);
@@ -173,6 +175,7 @@ function engineCaptions(player: EnginePlayer): FilePlayback['captions'] {
       if (enabled && id !== -1 && player.getSelectedSubtitleStreamId() === id) return;
       if (id !== -1 && player.getSelectedSubtitleStreamId() !== id) await player.selectSubtitle(id);
       enabled = id !== -1;
+      if (enabled && desiredDelay !== player.getSubtitleDelay()) player.setSubtitleDelay(desiredDelay);
       await player.setSubtitleEnable(enabled);
     },
   };
@@ -220,6 +223,7 @@ function withOrderedSeeks(playback: FilePlayback, signal: AbortSignal, chapters 
     return finished;
   }, async destroy() {
     closing = true;
+    await pending.catch(() => {});
     await playback.destroy();
   } };
 }
@@ -260,7 +264,19 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
   const serverPipeline = media.playMethod === 'DirectStream' ? t('player:serverDirectStream')
     : media.playMethod === 'Transcode' ? t('player:serverTranscode') : undefined;
   const loadOptions: MediaLoadOptions | undefined = typeof input === 'string'
-    ? { ext: media.extension, isLive: media.isHls ? false : undefined, http: { credentials: 'omit', referrerPolicy: 'no-referrer' } } : undefined;
+    ? {
+        ext: media.extension,
+        isLive: media.isHls ? false : undefined,
+        nativeHlsUrl: media.isHls ? input : undefined,
+        http: { credentials: 'omit', referrerPolicy: 'no-referrer' },
+      }
+    : undefined;
+  const fontLoader = (streams: () => readonly { mediaType: string; metadata: Record<string, unknown> }[]) =>
+    file
+      ? (fontSignal: AbortSignal) => readSubtitleFonts(file, streams(), fontSignal)
+      : (typeof input === 'string' && !media.isHls
+        ? (fontSignal: AbortSignal) => readRemoteSubtitleFonts(input, streams(), fontSignal)
+        : undefined);
   const textTracks = captions.map(({ input, label, language }) => {
     const url = () => /\.srt$/i.test(input.name) ? subRipToWebVtt(input) : utf8WebVtt(input);
     const readFailed = () => { if (!signal.aborted) onError(t('player:subtitleReadFailed', { name: label })); };
@@ -293,7 +309,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       preparedVideo: prepared && { ...prepared, subtitles: Boolean(choices) },
       metadata: { title }, createPlayer: options => new Engine({ ...options, wasmBaseUrl: engineBase.href.replace(/\/$/, '') }) });
     let releaseText: (() => void) | undefined;
-    const abort = () => { void destroy().catch(onError); };
+    const abort = () => { void destroy().catch(error => onError(error instanceof Error ? error.message : String(error))); };
     const destroy = async () => { signal.removeEventListener('abort', abort); releaseText?.(); await hybrid.destroy(); };
     signal.addEventListener('abort', abort, { once: true });
     try {
@@ -309,7 +325,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       const audioTracks = { tracks: hybrid.tracks, selected: () => selected,
         async select(id: number) { await hybrid.selectAudio(id); selected = id; }, delay: hybrid.setAudioDelay };
       return { video, chapters: hybrid.chapters, destroy,
-        loadSubtitleFonts: file && (signal => readSubtitleFonts(file, hybrid.getVideoStreams(), signal)), statistics() {
+        loadSubtitleFonts: fontLoader(() => hybrid.getVideoStreams()), statistics() {
         return { ...surfaceStatistics(video, t('player:companionAudio')), syncErrorMs: hybrid.getSyncErrorMs(),
           audioTrack: selectedAudioLabel(audioTracks) };
       }, captions: choices ?? videoCaptions(video, signal), audio: audioTracks,
@@ -379,7 +395,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           destroyPlayer = audio.destroy;
           return { video: player.isMSE() ? host.querySelector('video') ?? undefined : undefined,
             subtitleFrame: player.isMSE() ? undefined : softwareSubtitleFrame(player), chapters: engineChapters(player.getChapters?.()),
-            destroy, loadSubtitleFonts: file && (signal => readSubtitleFonts(file, player.getStreams(), signal)), statistics() {
+            destroy, loadSubtitleFonts: fontLoader(() => player.getStreams()), statistics() {
             const audioTrack = selectedAudioLabel(audio);
             const video = host.querySelector('video');
             if (player.isMSE() && video) return { ...surfaceStatistics(video, serverPipeline ?? t('player:mediaSource')), audioTrack };

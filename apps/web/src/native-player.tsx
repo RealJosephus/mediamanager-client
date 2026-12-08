@@ -55,9 +55,11 @@ export function NativePlayerApp() {
   }, []);
   useEffect(() => {
     if (!immersive) return;
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') void full(false); };
-    window.addEventListener('keydown', escape, true);
-    return () => window.removeEventListener('keydown', escape, true);
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) void full(false);
+    };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
   }, [immersive, full]);
   const insets = state.safeAreaPixels;
   const scale = window.devicePixelRatio;

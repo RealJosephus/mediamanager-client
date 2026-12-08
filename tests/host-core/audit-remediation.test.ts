@@ -360,3 +360,127 @@ test('H-27, H-29, M-28, M-29: path normalization, URL parse safety, script fallb
   assert.equal(validatePluginManifest({ id: 'p-1', name: 'P', version: '1.0.0', slot: 'source', entry: 'file:///a.mjs' }).valid, false);
   assert.equal(validatePluginManifest({ id: 'p-2', name: 'P', version: '1.0.0', slot: 'source', entry: 'a.mjs?x=1' }).valid, false);
 });
+
+test('H-39, H-35, L-03: multi-slot signOut continues past offline slot, disabling plugin disconnects its slots, and merged browse paginates', async () => {
+  const { createLibraryHub } = await import('../../apps/web/src/library-hub.ts');
+  let slot2SignedOut = false;
+  const seenOffsets: number[] = [];
+  const seenLocales: string[] = [];
+
+  const offlinePlugin: SourcePlugin = {
+    manifest: { id: 'source-offline-a', name: 'Offline A', version: '1.0.0', slot: 'source', entry: 'a.mjs', sourceCapabilities: ['catalog', 'playback'] },
+    async connect(_values, ctx) {
+      seenLocales.push(ctx.locale);
+      return {
+        serverId: 's1', serverName: 'Offline S1', playable: true,
+        async browseMovies(_s, offset) {
+          seenOffsets.push(offset);
+          return { entries: [{ id: `m-${offset}`, title: `A-${offset}`, overview: '', duration: 60, position: 0 }], next: offset === 0 ? 40 : null };
+        },
+        async signOut() { throw new Error('offline'); },
+      };
+    },
+  };
+  const healthyPlugin: SourcePlugin = {
+    manifest: { id: 'source-healthy-b', name: 'Healthy B', version: '1.0.0', slot: 'source', entry: 'b.mjs', sourceCapabilities: ['catalog', 'playback'] },
+    async connect(_values, ctx) {
+      seenLocales.push(ctx.locale);
+      return {
+        serverId: 's2', serverName: 'Healthy S2', playable: true,
+        async browseMovies() { return { entries: [], next: null }; },
+        async signOut() { slot2SignedOut = true; },
+      };
+    },
+  };
+
+  const hub = createLibraryHub([offlinePlugin, healthyPlugin], '1.0.0');
+  await hub.setLocale('ja-JP');
+  await hub.connectSlot({ pluginId: 'source-offline-a', values: {}, deviceId: 'd1' });
+  await hub.connectSlot({ pluginId: 'source-healthy-b', values: {}, deviceId: 'd2' });
+  assert.deepEqual(seenLocales, ['ja-JP', 'ja-JP']);
+
+  // H-35: merged browse passes offset and returns nextOffset.
+  const page1 = await hub.browseMerged('movie', '', { offset: 0 });
+  assert.equal(page1.nextOffset, 40);
+  const page2 = await hub.browseMerged('movie', '', { offset: 40 });
+  assert.equal(page2.nextOffset, null);
+  assert.deepEqual(seenOffsets, [0, 40]);
+
+  // H-39: offline slot throwing in signOut MUST NOT prevent second slot from signing out!
+  await hub.signOut();
+  assert.equal(slot2SignedOut, true);
+  assert.equal((await hub.listSlots()).slots.length, 0);
+
+  // H-35: disabling an active plugin disconnects its connected slots.
+  slot2SignedOut = false;
+  await hub.connectSlot({ pluginId: 'source-healthy-b', values: {}, deviceId: 'd2' });
+  await hub.setPluginEnabled('source-healthy-b', false);
+  assert.equal(slot2SignedOut, true);
+  assert.equal((await hub.listSlots()).slots.length, 0);
+});
+
+test('H-36, H-38, M-35, M-38, L-02: font byte budgets, remote MKV Range fonts, WebVTT entities, WebM AV1 / MOV mp4a v1, and VobSub .5 fraction', async t => {
+  const { readRemoteSubtitleFonts, readSubtitleFontFaces } = await import('../../packages/libmedia-custom/src/subtitle-fonts.ts');
+  const { parseWebVttCues } = await import('../../packages/libmedia-custom/src/subtitle-text.ts');
+  const { inspectLocalMedia } = await import('../../packages/libmedia-custom/src/local-media.ts');
+  const { vobSubTiming } = await import('../../packages/libmedia-custom/src/vobsub-index.ts');
+
+  // H-36: font budget rejects oversized input immediately.
+  assert.throws(() => readSubtitleFontFaces(new Uint8Array(1024), 512), /budget/i);
+
+  // H-38: remote MKV font attachment fetched via HTTP Range 206.
+  const payload = Buffer.from('0123456789ABCDEFfontbytesXXXX');
+  const rangeServer = await listen(t, createServer((req, res) => {
+    const range = req.headers.range;
+    if (range === 'bytes=16-24') {
+      const slice = payload.subarray(16, 25);
+      res.writeHead(206, { 'Content-Range': `bytes 16-24/${payload.length}`, 'Content-Length': slice.length }).end(slice);
+      return;
+    }
+    res.writeHead(200).end(payload);
+  }));
+  const fonts = await readRemoteSubtitleFonts(
+    rangeServer + '/movie.mkv',
+    [{ mediaType: 'Attachment', metadata: { attachmentOffset: 16, attachmentLength: 9 } }],
+    new AbortController().signal,
+  );
+  assert.equal(fonts.length, 1);
+  assert.equal(Buffer.from(fonts[0]!).toString('utf8'), 'fontbytes');
+
+  // M-35: WebVTT decodes HTML entities after stripping tags.
+  const cues = parseWebVttCues('WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n<i>Tom &amp; Jerry &lt;3&gt; &#39;ok&#39;</i>\n');
+  assert.equal(cues[0]?.text, "Tom & Jerry <3> 'ok'");
+
+  // L-02: VobSub decimal .5 means 500ms while colon :005 means 5ms.
+  const timed = vobSubTiming('delay: +00:00:01.5\nid: en, index: 0\ntimestamp: 00:00:00:005, filepos: 00000000\n');
+  assert.equal(timed.origin, 1505);
+
+  // M-38: Legacy QuickTime MOV (moov without ftyp) with mp4a version 1 + wave->esds.
+  const box = (type: string, ...parts: Buffer[]) => {
+    const body = Buffer.concat(parts), head = Buffer.alloc(8);
+    head.writeUInt32BE(body.length + 8); head.write(type, 4, 'ascii');
+    return Buffer.concat([head, body]);
+  };
+  const v1Header = Buffer.alloc(44);
+  v1Header.writeUInt16BE(1, 8); // AudioSampleEntry version 1
+  const esds = box('esds', Buffer.alloc(4), Buffer.from([3, 22, 0, 1, 0, 4, 17, 0x40]), Buffer.alloc(12), Buffer.from([5, 2, 0x12, 0x10]));
+  const mp4aV1 = box('mp4a', v1Header, box('wave', esds));
+  const stsdCount = Buffer.alloc(8); stsdCount.writeUInt32BE(1, 4);
+  const mov = box('moov', box('trak', box('mdia',
+    box('hdlr', Buffer.alloc(8), Buffer.from('soun')),
+    box('minf', box('stbl', box('stsd', stsdCount, mp4aV1))))));
+  const probedMov = await inspectLocalMedia(new Blob([mov]));
+  assert.equal(probedMov?.contentType, 'audio/mp4; codecs="mp4a.40.2"');
+
+  // M-38: WebM V_AV1 extracts full av01.P.LLT.DD string from CodecPrivate.
+  const ebml = (id: number, ...parts: Buffer[]) => {
+    const body = Buffer.concat(parts), tag = Buffer.alloc(Math.ceil((32 - Math.clz32(id)) / 8));
+    tag.writeUIntBE(id, 0, tag.length);
+    const size = Buffer.from([0x80 | body.length]);
+    return Buffer.concat([tag, size, body]);
+  };
+  const av1Track = ebml(0xae, ebml(0x83, Buffer.from([1])), ebml(0x86, Buffer.from('V_AV1')), ebml(0x63a2, Buffer.from([0x81, 0x04, 0x0c, 0x00])));
+  const webmAv1 = Buffer.concat([ebml(0x1a45dfa3, ebml(0x4282, Buffer.from('webm'))), Buffer.from([0x18, 0x53, 0x80, 0x67, 0xff]), ebml(0x1654ae6b, av1Track)]);
+  const probedWebm = await inspectLocalMedia(new Blob([webmAv1]));
+  assert.equal(probedWebm?.contentType, 'video/webm; codecs="av01.0.04M.08"');
+});

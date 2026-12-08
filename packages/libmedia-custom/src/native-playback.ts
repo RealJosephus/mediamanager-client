@@ -75,7 +75,11 @@ export function attachVideoTextTracks(video: HTMLVideoElement, tracks: NativePla
     for (const [element, source] of deferred) {
       if (element.track.mode === 'disabled') continue;
       deferred.delete(element);
-      void Promise.resolve().then(source.read).then(blob => { if (!events.signal.aborted) attachBlob(element, blob); }).catch(() => {
+      void Promise.resolve().then(source.read).then(blob => {
+        if (events.signal.aborted) return;
+        element.addEventListener('error', source.failed, { signal: events.signal });
+        attachBlob(element, blob);
+      }).catch(() => {
         if (events.signal.aborted) return;
         deferred.set(element, source);
         source.failed();

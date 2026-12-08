@@ -97,6 +97,7 @@ export function ServerLibrary() {
   useEffect(() => {
     let active = true;
     const worker = source.current ??= openLibrarySource();
+    void worker.call('setLocale', locale).catch(() => {});
     void worker.call('listPlugins').then(list => {
       if (!active) return;
       setPlugins(list);
@@ -108,6 +109,10 @@ export function ServerLibrary() {
     }).catch(() => { if (active) setError('library:requestError'); });
     return () => { active = false; source.current?.close(); source.current = null; };
   }, []);
+
+  useEffect(() => {
+    if (source.current) void source.current.call('setLocale', locale).catch(() => {});
+  }, [locale]);
 
   useEffect(() => {
     if (movie || metadataOnlyItem) title.current?.focus();
@@ -152,8 +157,12 @@ export function ServerLibrary() {
       if (source.current !== active) return;
       const code = reason instanceof Error ? reason.message : '';
       if (code === 'unauthorized' && connected && !addingSource) {
-        void active?.call('signOut').catch(() => {});
-        reset(); setError('library:expired'); setBusy(false);
+        if (slots.length <= 1) {
+          void active?.call('signOut').catch(() => {});
+          reset();
+        }
+        setError('library:expired');
+        setBusy(false);
       } else {
         setError(code === 'address' ? 'library:addressError' : code === 'unauthorized' ? 'library:loginError'
           : code === 'forbidden' ? 'library:forbidden' : code === 'response' ? 'library:responseError' : 'library:requestError');
@@ -162,8 +171,15 @@ export function ServerLibrary() {
   }
 
   function togglePlugin(pluginId: string, enabled: boolean) {
-    void run(active => active.call('setPluginEnabled', pluginId, enabled), nextList => {
+    void run(async active => {
+      const nextList = await active.call('setPluginEnabled', pluginId, enabled);
+      const slotList = await active.call('listSlots');
+      return { nextList, slotList };
+    }, ({ nextList, slotList }) => {
       setPlugins(nextList);
+      setSlots(slotList.slots);
+      setActiveSlotId(slotList.activeSlotId);
+      if (connected && !slotList.slots.length) reset();
       const nextEnabled = nextList.filter(item => item.enabled);
       if (!nextEnabled.some(item => item.id === selectedPluginId)) {
         const fallback = nextEnabled[0];
@@ -213,11 +229,19 @@ export function ServerLibrary() {
 
   function browseMovies(query: string, offset = 0, resumeList = section === 'resume', targetSlotId = activeSlotId, useMerged = mergedMode) {
     if (!resumeList && (useMerged && slots.length > 1 || (slots.length === 1 && !slots[0]?.playable))) {
-      void run(active => active.call('browseMerged', 'movie', query), result => {
+      void run(active => active.call('browseMerged', 'movie', query, { offset }), result => {
         setSearch(query); setSection('movies');
         setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined);
         setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
-        setMergedPage(result);
+        setMergedPage(current => {
+          if (!offset || !current) return result;
+          const keys = new Set(current.entries.map(entry => entry.key));
+          return {
+            ...result,
+            warnings: [...new Set([...current.warnings, ...result.warnings])],
+            entries: current.entries.concat(result.entries.filter(entry => !keys.has(entry.key))),
+          };
+        });
       });
       return;
     }
@@ -236,11 +260,19 @@ export function ServerLibrary() {
 
   function browseShows(query: string, offset = 0, targetSlotId = activeSlotId, useMerged = mergedMode) {
     if (useMerged && slots.length > 1 || (slots.length === 1 && !slots[0]?.playable)) {
-      void run(active => active.call('browseMerged', 'series', query), result => {
+      void run(active => active.call('browseMerged', 'series', query, { offset }), result => {
         setSeriesSearch(query); setSection('shows');
         setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined);
         setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
-        setMergedPage(result);
+        setMergedPage(current => {
+          if (!offset || !current) return result;
+          const keys = new Set(current.entries.map(entry => entry.key));
+          return {
+            ...result,
+            warnings: [...new Set([...current.warnings, ...result.warnings])],
+            entries: current.entries.concat(result.entries.filter(entry => !keys.has(entry.key))),
+          };
+        });
       });
       return;
     }
@@ -396,7 +428,7 @@ export function ServerLibrary() {
     const label = resolveSchemaText(schema, field.labelKey, field.label, locale);
     const current = fieldValues[field.id];
     if (field.kind === 'switch') {
-      return <SettingSwitch key={field.id} label={label} checked={Boolean(current)}
+      return <SettingSwitch key={field.id} label={label} checked={Boolean(current)} disabled={busy}
         onChange={next => setFieldValues(prev => ({ ...prev, [field.id]: next }))} />;
     }
     if (field.kind === 'select' && field.options?.length) {
@@ -404,6 +436,45 @@ export function ServerLibrary() {
         disabled={busy}
         choices={field.options.map(opt => ({ value: opt.value, label: resolveSchemaText(schema, opt.labelKey, opt.label, locale) }))}
         onChange={next => setFieldValues(prev => ({ ...prev, [field.id]: next }))} />;
+    }
+    if (field.kind === 'multiselect' && field.options?.length) {
+      const selectedValues = new Set((typeof current === 'string' ? current.split(',') : []).filter(Boolean));
+      return <fieldset key={field.id} className="schema-multiselect" disabled={busy}>
+        <legend>{label}</legend>
+        <div role="group" aria-label={label} className="library-nav">
+          {field.options.map(opt => {
+            const active = selectedValues.has(opt.value);
+            return <button key={opt.value} type="button" className="secondary" aria-pressed={active} disabled={busy}
+              onClick={() => {
+                const next = new Set(selectedValues);
+                if (active) next.delete(opt.value);
+                else next.add(opt.value);
+                setFieldValues(prev => ({ ...prev, [field.id]: [...next].join(',') }));
+              }}>{resolveSchemaText(schema, opt.labelKey, opt.label, locale)}</button>;
+          })}
+        </div>
+      </fieldset>;
+    }
+    if (field.kind === 'key-value-table' || field.kind === 'path-rules' || field.kind === 'rule-io') {
+      return <label key={field.id}>{label}<textarea className="schema-textarea" rows={3} required={field.required} disabled={busy}
+        value={typeof current === 'string' ? current : ''}
+        onChange={event => setFieldValues(prev => ({ ...prev, [field.id]: event.target.value }))} /></label>;
+    }
+    if (field.kind === 'status-card') {
+      return <div key={field.id} className="schema-status-card" role="status">
+        <strong>{label}</strong>
+        <span>{typeof current === 'string' ? current : resolveSchemaText(schema, field.descriptionKey, field.description ?? '', locale)}</span>
+      </div>;
+    }
+    if (field.kind === 'danger-action') {
+      const confirmMsg = resolveSchemaText(schema, field.confirmMessageKey, field.confirmMessage ?? label, locale);
+      return <button key={field.id} type="button" className="secondary" disabled={busy}
+        onClick={() => { if (window.confirm(confirmMsg)) setFieldValues(prev => ({ ...prev, [field.id]: true })); }}>{label}</button>;
+    }
+    if (field.kind === 'sandbox-html-link') {
+      const href = typeof current === 'string' && /^https?:\/\//i.test(current) ? current : undefined;
+      return href ? <a key={field.id} className="secondary" href={href} target="_blank" rel="noopener noreferrer">{label}</a>
+        : <span key={field.id} className="schema-status-card">{label}</span>;
     }
     if (field.kind === 'number') {
       return <label key={field.id}>{label}<input type="number" required={field.required} min={field.min} max={field.max} step={field.step}
@@ -437,6 +508,7 @@ export function ServerLibrary() {
       {plugins.map(plugin => <SettingSwitch key={plugin.id}
         label={plugin.playable ? plugin.name : `${plugin.name} · ${t('library:metadataOnlyBadge')}`}
         checked={plugin.enabled}
+        disabled={busy}
         onChange={next => togglePlugin(plugin.id, next)} />)}
     </div>
   </section>;
@@ -548,17 +620,30 @@ export function ServerLibrary() {
               else selected.current = event.currentTarget;
               openMergedEntry(entry);
             }}>
-              <span dir="auto">{entry.title}</span>
+              <span className="library-item-title">
+                {entry.posterUrl && <img className="library-poster" src={entry.posterUrl} alt="" loading="lazy" />}
+                <span dir="auto">{entry.title}</span>
+              </span>
               <span>{[entry.year, entry.metadataOnlyFallback ? t('library:metadataOnlyBadge') : entry.cardServerName].filter(Boolean).join(' · ')}</span>
             </button>
           </li>)}</ul> : <p>{t(section === 'shows' ? 'library:noShows' : 'library:empty')}</p>}
+          {mergedPage.nextOffset != null && <button className="secondary" disabled={busy}
+            onClick={() => section === 'shows' ? browseShows(seriesSearch, mergedPage.nextOffset!) : browseMovies(search, mergedPage.nextOffset!, false)}>
+            {t(section === 'shows' ? 'library:loadMoreShows' : 'library:loadMore')}
+          </button>}
         </>}
         {!showMergedList && (section === 'movies' || section === 'resume') && page && (page.entries.length ? <ul className="library-movies">{page.entries.map(entry => <li key={entry.id}>
           <button disabled={busy} onClick={event => {
             selected.current = event.currentTarget;
             setActiveMergedEntry(undefined);
             void run(active => active.call('details', entry.id, undefined, activeSlotId), setMovie);
-          }}><span dir="auto">{entry.title}</span><span>{section === 'resume' ? formatPlaybackTime(entry.position) : entry.year}</span></button>
+          }}>
+            <span className="library-item-title">
+              {entry.posterUrl && <img className="library-poster" src={entry.posterUrl} alt="" loading="lazy" />}
+              <span dir="auto">{entry.title}</span>
+            </span>
+            <span>{section === 'resume' ? formatPlaybackTime(entry.position) : entry.year}</span>
+          </button>
         </li>)}</ul> : <p>{t(section === 'resume' ? 'library:noResume' : 'library:empty')}</p>)}
         {!showMergedList && (section === 'movies' || section === 'resume') && page?.next != null && <button className="secondary" disabled={busy}
           onClick={() => browseMovies(search, page.next!, section === 'resume')}>{t('library:loadMore')}</button>}
@@ -642,7 +727,11 @@ export function ServerLibrary() {
               }, list => { setEpisodes(list); setMovie(undefined); });
               return;
             }
-            setError(undefined); setMovie(undefined); setActiveMergedEntry(undefined);
+            void run(async () => {
+              await release.current?.();
+            }, () => {
+              setError(undefined); setMovie(undefined); setActiveMergedEntry(undefined);
+            });
           }}>{t(backKey)}</button>
           {followingEpisode && <button className="secondary" disabled={busy} onClick={() => {
             void run(async active => {
@@ -663,6 +752,31 @@ export function ServerLibrary() {
               if (nextSlotId === movie.slotId) return;
               const target = activeMergedEntry.playableSources.find(src => src.slotId === nextSlotId);
               if (!target) return;
+              // H-35: When viewing an episode from a merged series, resolve the matching episode ID on the target server
+              // instead of requesting video details with the target server's series ID.
+              if (movie.type === 'episode' && activeMergedEntry.domain === 'series') {
+                void run(async active => {
+                  await release.current?.();
+                  const targetShow = await active.call('seriesSeasons', target.itemId, target.slotId);
+                  const matchedSeason = movie.seasonNumber !== undefined
+                    ? targetShow.seasons.find(s => s.number === movie.seasonNumber)
+                    : targetShow.seasons[0];
+                  const targetEpisodes = await active.call('seasonEpisodes', target.itemId, matchedSeason?.id, target.slotId);
+                  const matchedEpisode = targetEpisodes.find(ep =>
+                    (movie.seasonNumber === undefined || ep.seasonNumber === movie.seasonNumber)
+                    && movie.episodeNumber !== undefined && ep.episodeNumber === movie.episodeNumber)
+                    ?? targetEpisodes.find(ep => ep.title.trim().toLowerCase() === movie.title.trim().toLowerCase());
+                  if (!matchedEpisode) throw new Error('response');
+                  const nextDetail = await active.call('details', matchedEpisode.id, undefined, target.slotId);
+                  return { targetShow, matchedSeasonId: matchedSeason?.id, targetEpisodes, nextDetail };
+                }, ({ targetShow, matchedSeasonId, targetEpisodes, nextDetail }) => {
+                  setSeries(targetShow);
+                  setSeasonId(matchedSeasonId);
+                  setEpisodes(targetEpisodes);
+                  setMovie(nextDetail);
+                });
+                return;
+              }
               void run(async active => {
                 await release.current?.();
                 return active.call('details', target.itemId, undefined, target.slotId);

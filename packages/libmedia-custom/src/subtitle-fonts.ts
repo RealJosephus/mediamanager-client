@@ -52,6 +52,15 @@ function checksum(bytes: Uint8Array) {
   return sum;
 }
 
+export const maxSubtitleFontBytes = 64 * 1024 * 1024;
+
+function faceByteSize(tables: Table[]): number {
+  const entries = tables.filter(table => table.tag !== 0x44534947);
+  const directorySize = 12 + entries.length * 16;
+  const padded = (length: number) => Math.ceil(length / 4) * 4;
+  return directorySize + entries.reduce((sum, table) => sum + padded(table.length), 0);
+}
+
 function extractFace(source: Uint8Array, signature: number, tables: Table[]): Uint8Array<ArrayBuffer> {
   // Collection table offsets are file-relative. FontFace needs one independently loadable face.
   const entries = tables.filter(table => table.tag !== 0x44534947).sort((a, b) => a.tag - b.tag);
@@ -83,7 +92,8 @@ function extractFace(source: Uint8Array, signature: number, tables: Table[]): Ui
   return bytes;
 }
 
-export function readSubtitleFontFaces(source: Uint8Array): SubtitleFontFace[] {
+export function readSubtitleFontFaces(source: Uint8Array, maxTotalBytes = maxSubtitleFontBytes): SubtitleFontFace[] {
+  if (source.byteLength > maxTotalBytes) throw new RangeError('Subtitle font input exceeds maximum byte budget');
   const view = new DataView(source.buffer, source.byteOffset, source.byteLength);
   const isCollection = view.getUint32(0) === collection;
   const count = isCollection ? view.getUint32(8) : 1;
@@ -94,6 +104,7 @@ export function readSubtitleFontFaces(source: Uint8Array): SubtitleFontFace[] {
   }
   const faces: SubtitleFontFace[] = [];
   const seen = new Set<number>();
+  let extractedTotal = 0;
   for (let index = 0; index < count; index++) {
     const at = isCollection ? view.getUint32(12 + index * 4) : 0;
     if (seen.has(at)) continue;
@@ -119,14 +130,79 @@ export function readSubtitleFontFaces(source: Uint8Array): SubtitleFontFace[] {
     const weight = os2 && os2.length >= 6 ? view.getUint16(os2.offset + 4) : 0;
     const bold = selection & 0x20 || macStyle & 1;
     const oblique = os2 && os2.length >= 64 && view.getUint16(os2.offset) >= 4 && (selection & 0x200);
+    const faceTables = [...tables.values()];
+    const expectedSize = isCollection ? faceByteSize(faceTables) : source.byteLength;
     let bytes: Uint8Array<ArrayBuffer> | undefined;
     faces.push({
       names, weight: String(weight >= 1 && weight <= 1000 ? weight : bold ? 700 : 400),
       style: oblique ? 'oblique' : (selection & 1 || macStyle & 2) ? 'italic' : 'normal',
       get bytes() {
-        return bytes ??= isCollection ? extractFace(source, signature, [...tables.values()]) : Uint8Array.from(source);
+        if (!bytes) {
+          if (extractedTotal + expectedSize > maxTotalBytes) {
+            throw new RangeError('Extracted subtitle font faces exceed maximum memory budget');
+          }
+          bytes = isCollection ? extractFace(source, signature, faceTables) : Uint8Array.from(source);
+          extractedTotal += bytes.byteLength;
+        }
+        return bytes;
       },
     });
   }
   return faces;
+}
+
+export async function readSubtitleFonts(
+  file: Blob,
+  streams: readonly { mediaType: string; metadata: Record<string, unknown> }[],
+  signal: AbortSignal,
+  maxBytes = maxSubtitleFontBytes,
+): Promise<Uint8Array[]> {
+  const fonts: Uint8Array[] = [];
+  let totalBytes = 0;
+  for (const { mediaType, metadata } of streams) {
+    if (mediaType !== 'Attachment' || metadata.attachmentOffset == null || metadata.attachmentLength == null) continue;
+    const offset = Number(metadata.attachmentOffset), length = Number(metadata.attachmentLength);
+    if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length <= 0 || length > file.size - offset) continue;
+    if (totalBytes + length > maxBytes) continue;
+    signal.throwIfAborted();
+    fonts.push(new Uint8Array(await file.slice(offset, offset + length).arrayBuffer()));
+    totalBytes += length;
+    signal.throwIfAborted();
+  }
+  return fonts;
+}
+
+/** H-38: Fetch deferred MKV ASS font attachments over HTTP Range requests for seekable remote containers. */
+export async function readRemoteSubtitleFonts(
+  url: string,
+  streams: readonly { mediaType: string; metadata: Record<string, unknown> }[],
+  signal: AbortSignal,
+  maxBytes = maxSubtitleFontBytes,
+): Promise<Uint8Array[]> {
+  const fonts: Uint8Array[] = [];
+  let totalBytes = 0;
+  for (const { mediaType, metadata } of streams) {
+    if (mediaType !== 'Attachment' || metadata.attachmentOffset == null || metadata.attachmentLength == null) continue;
+    const offset = Number(metadata.attachmentOffset), length = Number(metadata.attachmentLength);
+    if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length <= 0) continue;
+    if (totalBytes + length > maxBytes) continue;
+    signal.throwIfAborted();
+    try {
+      const response = await fetch(url, {
+        headers: { Range: `bytes=${offset}-${offset + length - 1}` },
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+        signal,
+      });
+      if (response.status !== 206) continue;
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      signal.throwIfAborted();
+      if (bytes.byteLength !== length) continue;
+      fonts.push(bytes);
+      totalBytes += bytes.byteLength;
+    } catch (error) {
+      if (signal.aborted) throw error;
+    }
+  }
+  return fonts;
 }

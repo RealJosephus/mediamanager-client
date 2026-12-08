@@ -1,5 +1,5 @@
 import { buildDiscoveredSourcePlugins, type RawDiscoveredPlugin } from '@mediamanager/host-core';
-import type { SourcePlugin } from '@mediamanager/plugin-sdk';
+import type { HostCapability, SourcePlugin } from '@mediamanager/plugin-sdk';
 
 const manifestModules = import.meta.glob<Record<string, unknown>>(
   '../../../packages/plugins/*/manifest.json',
@@ -7,14 +7,21 @@ const manifestModules = import.meta.glob<Record<string, unknown>>(
 );
 
 const entryModules = import.meta.glob<{ connectSource?: SourcePlugin['connect'] }>(
-  '../../../packages/plugins/*/*.{mjs,js}',
+  '../../../packages/plugins/*/**/*.{mjs,js}',
 );
+
+function detectWebHostCapabilities(): ReadonlySet<HostCapability> {
+  const caps = new Set<HostCapability>();
+  if (typeof WebGL2RenderingContext !== 'undefined') caps.add('webgl2');
+  if (typeof navigator !== 'undefined' && 'gpu' in navigator) caps.add('webgpu');
+  return caps;
+}
 
 /**
  * Dynamically discover installed source plugins from their manifest.json and entry script.
- * Zero plugin names or protocol paths are hardcoded in the host.
+ * Supports nested relative entry paths and enforces requiredHostCapabilities gating.
  */
-export function discoverSourcePlugins(): SourcePlugin[] {
+export function discoverSourcePlugins(availableHostCapabilities: ReadonlySet<HostCapability> = detectWebHostCapabilities()): SourcePlugin[] {
   const raw: RawDiscoveredPlugin[] = [];
   for (const [manifestPath, manifest] of Object.entries(manifestModules)) {
     const entry = typeof manifest?.entry === 'string' ? manifest.entry : '';
@@ -23,5 +30,5 @@ export function discoverSourcePlugins(): SourcePlugin[] {
     if (!loadModule) continue;
     raw.push({ manifest, loadModule });
   }
-  return buildDiscoveredSourcePlugins(raw);
+  return buildDiscoveredSourcePlugins(raw, { availableHostCapabilities });
 }

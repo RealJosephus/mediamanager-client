@@ -1,4 +1,5 @@
 import type { PlaybackChapter } from './chapters.ts';
+import { av1ContentCodec } from './mp4-video-codec.ts';
 
 const utf8 = new TextDecoder();
 const chaptersId = 0x1043a770, probeLimit = 64 * 1024;
@@ -40,12 +41,17 @@ function readTracks(data: Uint8Array, group: Element) {
   const tracks = { codecs: [] as string[], audioTrackCount: 0, video: false };
   for (const entry of elements(data, group)) {
     if (entry.id !== 0xae || !entry.complete) continue;
-    let type: number | undefined, codec: string | undefined;
+    let type: number | undefined, codecId: string | undefined, codecPrivate: Uint8Array | undefined;
     for (const field of elements(data, entry)) {
       if (field.id === 0x83) type = uint(data, field);
-      if (field.id === 0x86 && field.complete) codec = codecs.get(utf8.decode(data.subarray(field.start, field.end)));
+      if (field.id === 0x86 && field.complete) codecId = utf8.decode(data.subarray(field.start, field.end));
+      if (field.id === 0x63a2 && field.complete) codecPrivate = data.subarray(field.start, field.end);
     }
     if (type !== 1 && type !== 2) continue;
+    let codec = codecId ? codecs.get(codecId) : undefined;
+    if (codecId === 'V_AV1') {
+      codec = codecPrivate ? av1ContentCodec(codecPrivate) : undefined;
+    }
     if (!codec) return;
     if (type === 1) tracks.video = true; else tracks.audioTrackCount++;
     tracks.codecs.push(codec);

@@ -1,6 +1,7 @@
 import {
-  canReportPlaybackToSlot, createConnectionSlot, mergeCatalogEntries, resolveCardPresentation,
-  resolveDetailTarget, sortByLatestRelease, type CatalogCandidate, type ConnectionSlot,
+  canReportPlaybackToSlot, createConnectionSlot, isPersonalMediaSlot, mergeCatalogEntries, resolveCardPresentation,
+  resolveDetailTarget, resolveStreamDeliveryRoute, sortByLatestRelease,
+  type CatalogCandidate, type ConnectionSlot, type StreamRouteContext,
 } from '@mediamanager/host-core';
 import {
   createMemoryBackend, createScopedStorage, type KeyValueBackend, type ProviderIds,
@@ -67,6 +68,7 @@ export interface MergedBrowseResult {
   entries: MergedCatalogEntry[];
   totalCountKnown: boolean;
   warnings: string[];
+  nextOffset: number | null;
 }
 
 interface SlotRuntime {
@@ -80,7 +82,7 @@ export function createLibraryHub(
   options: { storageBackend?: KeyValueBackend; locale?: string } = {},
 ) {
   const storageBackend = options.storageBackend ?? createMemoryBackend();
-  const locale = options.locale ?? 'en-US';
+  let locale = options.locale ?? 'en-US';
   const pluginMap = new Map<string, SourcePlugin>();
   const pluginOrder: string[] = [];
   const enabledPlugins = new Set<string>();
@@ -136,21 +138,37 @@ export function createLibraryHub(
     for (const [sessionId, ownerId] of playbackSessions.entries()) {
       if (ownerId === slotId) playbackSessions.delete(sessionId);
     }
-    await runtime.session.signOut();
     if (activeSlotId === slotId) {
       activeSlotId = priorityOrder.find(id => runtimes.get(id)?.slot.playable) ?? priorityOrder[0];
     }
+    await runtime.session.signOut();
   }
 
   return {
+    async setLocale(nextLocale: string): Promise<void> {
+      if (typeof nextLocale === 'string' && nextLocale.trim()) locale = nextLocale.trim();
+    },
+
+    resolveDeliveryRoute(context: StreamRouteContext) {
+      return resolveStreamDeliveryRoute(context);
+    },
+
     async listPlugins(): Promise<RegisteredSourcePluginInfo[]> {
       return pluginInfos();
     },
 
     async setPluginEnabled(pluginId: string, enabled: boolean): Promise<RegisteredSourcePluginInfo[]> {
       if (!pluginMap.has(pluginId)) throw new Error('response');
-      if (enabled) enabledPlugins.add(pluginId);
-      else enabledPlugins.delete(pluginId);
+      if (enabled) {
+        enabledPlugins.add(pluginId);
+      } else {
+        enabledPlugins.delete(pluginId);
+        // Disconnect any active slots belonging to a disabled plugin so it stops participating immediately.
+        const toDisconnect = priorityOrder.filter(id => runtimes.get(id)?.slot.pluginId === pluginId);
+        if (toDisconnect.length) {
+          await Promise.allSettled(toDisconnect.map(id => disconnectSlotInternal(id)));
+        }
+      }
       return pluginInfos();
     },
 
@@ -177,6 +195,8 @@ export function createLibraryHub(
         deviceId: input.deviceId,
         capabilities: plugin.manifest.sourceCapabilities ?? [],
         playable: session.playable,
+        accountKind: session.accountKind,
+        isApiKeyAdmin: session.isApiKeyAdmin,
       });
       runtimes.set(slotId, { slot, session });
       priorityOrder.push(slotId);
@@ -206,19 +226,21 @@ export function createLibraryHub(
     },
 
     async removeSlot(slotId: string): Promise<{ slots: ConnectionSlot[]; activeSlotId?: string }> {
-      await disconnectSlotInternal(slotId);
+      await Promise.allSettled([disconnectSlotInternal(slotId)]);
       return { slots: orderedSlots(), activeSlotId };
     },
 
     async signOut(): Promise<void> {
       const ids = [...priorityOrder];
-      for (const id of ids) await disconnectSlotInternal(id);
       activeSlotId = undefined;
       playbackSessions.clear();
+      // H-39: sign out EVERY slot even when an earlier slot is offline or throws.
+      await Promise.allSettled(ids.map(id => disconnectSlotInternal(id)));
     },
 
     async browse(search: string, offset: number, resumeOnly = false, slotId?: string): Promise<LibraryPage> {
       const runtime = requirePlayable(slotId);
+      if (resumeOnly && !isPersonalMediaSlot(runtime.slot)) throw new Error('forbidden');
       if (!runtime.session.browseMovies) throw new Error('unsupported');
       return runtime.session.browseMovies(search, offset, resumeOnly);
     },
@@ -244,6 +266,7 @@ export function createLibraryHub(
 
     async nextUp(offset: number, slotId?: string): Promise<LibraryNextUpPage> {
       const runtime = requirePlayable(slotId);
+      if (!isPersonalMediaSlot(runtime.slot)) throw new Error('forbidden');
       if (!runtime.session.nextUp) throw new Error('unsupported');
       return runtime.session.nextUp(offset);
     },
@@ -289,42 +312,58 @@ export function createLibraryHub(
     async browseMerged(
       domain: 'movie' | 'series',
       search = '',
-      browseOptions: { excludeUnreleased?: boolean; nowMs?: number } = {},
+      browseOptions: { excludeUnreleased?: boolean; nowMs?: number; offset?: number } = {},
     ): Promise<MergedBrowseResult> {
       const activeRuntimes = priorityOrder
         .map(id => runtimes.get(id))
         .filter((runtime): runtime is SlotRuntime => Boolean(runtime && runtime.slot.enabled));
       if (!activeRuntimes.length) throw new Error('unauthorized');
 
+      const offset = typeof browseOptions.offset === 'number' && Number.isFinite(browseOptions.offset) && browseOptions.offset >= 0
+        ? Math.floor(browseOptions.offset) : 0;
       const candidates: CatalogCandidate[] = [];
       const warnings: string[] = [];
+      let nextOffset: number | null = null;
 
       const settled = await Promise.allSettled(activeRuntimes.map(async runtime => {
         const loader = domain === 'movie' ? runtime.session.browseMovies : runtime.session.browseSeries;
-        if (!loader) return [];
-        const page = await loader(search, 0, false);
-        return page.entries.map((entry): CatalogCandidate => ({
-          slotId: runtime.slot.slotId,
-          itemId: entry.id,
-          domain,
-          playable: runtime.slot.playable,
-          title: entry.title,
-          year: entry.year,
-          premiereDate: entry.premiereDate,
-          latestEpisodeAiredAt: entry.latestEpisodeAiredAt,
-          overview: entry.overview,
-          posterUrl: entry.posterUrl,
-          providerIds: entry.providerIds,
-        }));
+        if (!loader) return { entries: [] as CatalogCandidate[], next: null as number | null };
+        const page = await loader(search, offset, false);
+        return {
+          next: page.next,
+          entries: page.entries.map((entry): CatalogCandidate => ({
+            slotId: runtime.slot.slotId,
+            itemId: entry.id,
+            domain,
+            playable: runtime.slot.playable,
+            title: entry.title,
+            year: entry.year,
+            premiereDate: entry.premiereDate,
+            latestEpisodeAiredAt: entry.latestEpisodeAiredAt,
+            overview: entry.overview,
+            posterUrl: entry.posterUrl,
+            providerIds: entry.providerIds,
+          })),
+        };
       }));
 
       settled.forEach((outcome, index) => {
         const runtime = activeRuntimes[index]!;
-        if (outcome.status === 'fulfilled') candidates.push(...outcome.value);
-        else warnings.push(runtime.slot.serverName);
+        if (outcome.status === 'fulfilled') {
+          candidates.push(...outcome.value.entries);
+          if (outcome.value.next !== null && (nextOffset === null || outcome.value.next < nextOffset)) {
+            nextOffset = outcome.value.next;
+          }
+        } else {
+          warnings.push(runtime.slot.serverName);
+        }
       });
 
-      const merged = mergeCatalogEntries(candidates);
+      const merged = mergeCatalogEntries(candidates, {
+        participatingSlotCount: activeRuntimes.length,
+        hasPartialFailure: warnings.length > 0,
+        hasMorePages: nextOffset !== null || offset > 0,
+      });
       const entries: MergedCatalogEntry[] = merged.groups.map(group => {
         const card = resolveCardPresentation(group, priorityOrder);
         const detail = resolveDetailTarget(group, priorityOrder);
@@ -347,7 +386,7 @@ export function createLibraryHub(
           premiereDate: card.premiereDate ?? detail.target.premiereDate,
           latestEpisodeAiredAt: card.latestEpisodeAiredAt ?? detail.target.latestEpisodeAiredAt,
           overview: card.overview || detail.target.overview || '',
-          posterUrl: card.posterUrl,
+          posterUrl: card.posterUrl ?? detail.target.posterUrl,
           providerIds: group.providerIds,
           cardSlotId: card.slotId,
           cardServerName: cardRuntime?.slot.serverName ?? card.slotId,
@@ -365,7 +404,7 @@ export function createLibraryHub(
         nowMs: browseOptions.nowMs,
         locale,
       });
-      return { entries: sorted, totalCountKnown: merged.totalCountKnown, warnings };
+      return { entries: sorted, totalCountKnown: merged.totalCountKnown, warnings, nextOffset };
     },
 
     /**

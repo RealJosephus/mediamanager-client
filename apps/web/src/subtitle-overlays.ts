@@ -1,8 +1,11 @@
 import { mediaTrackLabel, message as t } from '@mediamanager/i18n';
 import { maxVobSubBytes, readVobSubTracks, type LocalCaption } from '@mediamanager/libmedia-custom/local-library';
 import { subRipToWebVtt } from '@mediamanager/libmedia-custom/subrip';
-import { readSubtitleText, utf8WebVtt } from '@mediamanager/libmedia-custom/subtitle-text';
+import { readRemoteSubtitleFonts, readSubtitleFonts } from '@mediamanager/libmedia-custom/subtitle-fonts';
+import { parseWebVttCues, readSubtitleText, utf8WebVtt, type TextCue } from '@mediamanager/libmedia-custom/subtitle-text';
 import type { FilePlayback } from './file-player';
+
+export { parseWebVttCues, readRemoteSubtitleFonts, readSubtitleFonts };
 
 export interface RemoteCaption {
   index: number;
@@ -12,30 +15,9 @@ export interface RemoteCaption {
   url: string;
 }
 
-interface TextCue { start: number; end: number; text: string }
+const MAX_REMOTE_TEXT_SUBTITLE_BYTES = 16 * 1024 * 1024;
 
-function vttSeconds(value: string) {
-  const parts = /^(?:(\d+):)?([0-5]\d):([0-5]\d)\.(\d{1,3})$/.exec(value.trim());
-  if (!parts) return;
-  return Number(parts[1] ?? 0) * 3600 + Number(parts[2]) * 60 + Number(parts[3]) + Number(parts[4]!.padEnd(3, '0')) / 1000;
-}
-
-function parseWebVttCues(text: string): TextCue[] {
-  const cues: TextCue[] = [];
-  for (const block of text.replace(/\r\n?/g, '\n').trim().split(/\n(?:[ \t]*\n)+/)) {
-    const lines = block.split('\n');
-    const timingIndex = lines.findIndex(line => line.includes('-->'));
-    if (timingIndex < 0) continue;
-    const match = /^(\S+)[ \t]*-->[ \t]*(\S+)/.exec(lines[timingIndex]!.trim());
-    if (!match) continue;
-    const start = vttSeconds(match[1]!), end = vttSeconds(match[2]!);
-    const body = lines.slice(timingIndex + 1).join('\n').replace(/<\/?[^>]+>/g, '').trim();
-    if (start !== undefined && end !== undefined && end > start && body) cues.push({ start, end, text: body });
-  }
-  return cues;
-}
-
-function createVideoTextOverlay(video: HTMLVideoElement, file: File, label: string, language: string) {
+function createVideoTextOverlay(video: HTMLVideoElement, file: File, label: string, language: string, onError?: () => void) {
   const element = video.ownerDocument.createElement('track');
   const url = URL.createObjectURL(file);
   const original = new WeakMap<TextTrackCue, [number, number]>();
@@ -55,6 +37,11 @@ function createVideoTextOverlay(video: HTMLVideoElement, file: File, label: stri
   element.srclang = language;
   element.src = url;
   element.addEventListener('load', () => { if (seconds) apply(); }, { signal: events.signal });
+  element.addEventListener('error', () => {
+    if (events.signal.aborted) return;
+    element.track.mode = 'disabled';
+    onError?.();
+  }, { signal: events.signal });
   video.append(element);
   element.track.mode = 'showing';
   return {
@@ -73,11 +60,35 @@ function createCanvasTextOverlay(container: HTMLElement, frame: () => { time: nu
   node.className = 'text-subtitle-overlay';
   node.setAttribute('aria-hidden', 'true');
   container.append(node);
+  // Precompute prefix max end-time so active cue lookup can binary-search start times and stop early.
+  const maxEnd = new Float64Array(cues.length);
+  let runningMax = -Infinity;
+  for (let i = 0; i < cues.length; i++) {
+    runningMax = Math.max(runningMax, cues[i]!.end);
+    maxEnd[i] = runningMax;
+  }
   let delaySeconds = 0, lastText = '', raf = 0, closed = false;
+  function activeTextAt(now: number): string {
+    if (!cues.length) return '';
+    // Binary search last cue with cue.start <= now.
+    let low = 0, high = cues.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (cues[mid]!.start <= now) low = mid + 1;
+      else high = mid;
+    }
+    const lines: string[] = [];
+    for (let i = low - 1; i >= 0; i--) {
+      if (maxEnd[i]! <= now) break;
+      const cue = cues[i]!;
+      if (now < cue.end) lines.push(cue.text);
+    }
+    return lines.reverse().join('\n');
+  }
   function render() {
     if (closed) return;
     const now = frame().time - delaySeconds;
-    const active = cues.filter(cue => now >= cue.start && now < cue.end).map(cue => cue.text).join('\n');
+    const active = activeTextAt(now);
     if (active !== lastText) {
       lastText = active;
       node.textContent = active;
@@ -110,20 +121,6 @@ export async function prepareSubtitleFiles(captions: readonly LocalCaption[], si
     }
   }
   return { plain, overlays };
-}
-
-export async function readSubtitleFonts(file: Blob, streams: readonly { mediaType: string; metadata: Record<string, unknown> }[],
-  signal: AbortSignal) {
-  const fonts: Uint8Array[] = [];
-  for (const { mediaType, metadata } of streams) {
-    if (mediaType !== 'Attachment' || metadata.attachmentOffset == null || metadata.attachmentLength == null) continue;
-    const offset = Number(metadata.attachmentOffset), length = Number(metadata.attachmentLength);
-    if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length <= 0 || length > file.size - offset) continue;
-    signal.throwIfAborted();
-    fonts.push(new Uint8Array(await file.slice(offset, offset + length).arrayBuffer()));
-    signal.throwIfAborted();
-  }
-  return fonts;
 }
 
 export async function withSubtitleOverlays(session: FilePlayback, container: HTMLElement, files: readonly LocalCaption[],
@@ -168,16 +165,23 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
           if (remoteEntry) {
             let remoteFile = cachedRemote.get(remoteEntry.index);
             if (!remoteFile) {
+              const limit = remoteEntry.format === 'sup' || remoteEntry.format === 'mks'
+                ? maxVobSubBytes : MAX_REMOTE_TEXT_SUBTITLE_BYTES;
               const response = await fetch(remoteEntry.url, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: request.signal });
               if (!response.ok) throw Error('HTTP ' + response.status);
-              remoteFile = new File([await response.blob()], 'subtitle.' + remoteEntry.format);
+              const contentLength = Number(response.headers.get('content-length'));
+              if (Number.isFinite(contentLength) && contentLength > limit) throw Error('Subtitle exceeds maximum allowed size');
+              const blob = await response.blob();
+              if (blob.size > limit) throw Error('Subtitle exceeds maximum allowed size');
+              remoteFile = new File([blob], 'subtitle.' + remoteEntry.format);
               if (request.signal.aborted || signal.aborted) return;
               cachedRemote.set(remoteEntry.index, remoteFile);
             }
             if (remoteEntry.format === 'vtt' || remoteEntry.format === 'srt') {
               const vttFile = remoteEntry.format === 'srt' ? await subRipToWebVtt(remoteFile) : await utf8WebVtt(remoteFile);
               if (request.signal.aborted || signal.aborted) return;
-              if (video) overlay = createVideoTextOverlay(video, vttFile, remoteEntry.label, remoteEntry.language ?? '');
+              if (video) overlay = createVideoTextOverlay(video, vttFile, remoteEntry.label, remoteEntry.language ?? '',
+                () => { if (!request.signal.aborted) reportUnreadable(remoteEntry.label); });
               else overlay = createCanvasTextOverlay(container, surface.frame, parseWebVttCues(await readSubtitleText(vttFile)));
             } else if (remoteEntry.format === 'sup' || remoteEntry.format === 'mks') {
               const { createBitmapOverlay } = await import('@mediamanager/libmedia-custom/bitmap-overlay');

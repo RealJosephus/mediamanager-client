@@ -15,3 +15,54 @@ export async function utf8WebVtt(input: File) {
   const content = utf16Encoding(prefix) ? await readSubtitleText(input) : input;
   return new File([content], input.name.replace(/\.vtt$/i, '.vtt'), { type: 'text/vtt' });
 }
+
+export interface TextCue {
+  start: number;
+  end: number;
+  text: string;
+}
+
+function decodeVttEntities(input: string): string {
+  return input.replace(/&(?:#(\d+)|#x([\da-f]+)|([a-z]+));/gi, (match, dec: string | undefined, hex: string | undefined, named: string | undefined) => {
+    if (dec) {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+    }
+    if (hex) {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+    }
+    switch (named?.toLowerCase()) {
+      case 'amp': return '&';
+      case 'lt': return '<';
+      case 'gt': return '>';
+      case 'quot': return '"';
+      case 'apos': return "'";
+      case 'nbsp': return '\u00a0';
+      case 'lrm': return '\u200e';
+      case 'rlm': return '\u200f';
+      default: return match;
+    }
+  });
+}
+
+function vttSeconds(value: string) {
+  const parts = /^(?:(\d+):)?([0-5]\d):([0-5]\d)\.(\d{1,3})$/.exec(value.trim());
+  if (!parts) return;
+  return Number(parts[1] ?? 0) * 3600 + Number(parts[2]) * 60 + Number(parts[3]) + Number(parts[4]!.padEnd(3, '0')) / 1000;
+}
+
+export function parseWebVttCues(text: string): TextCue[] {
+  const cues: TextCue[] = [];
+  for (const block of text.replace(/\r\n?/g, '\n').trim().split(/\n(?:[ \t]*\n)+/)) {
+    const lines = block.split('\n');
+    const timingIndex = lines.findIndex(line => line.includes('-->'));
+    if (timingIndex < 0) continue;
+    const match = /^(\S+)[ \t]*-->[ \t]*(\S+)/.exec(lines[timingIndex]!.trim());
+    if (!match) continue;
+    const start = vttSeconds(match[1]!), end = vttSeconds(match[2]!);
+    const body = decodeVttEntities(lines.slice(timingIndex + 1).join('\n').replace(/<\/?[^>]+>/g, '')).trim();
+    if (start !== undefined && end !== undefined && end > start && body) cues.push({ start, end, text: body });
+  }
+  return cues.sort((a, b) => a.start - b.start || a.end - b.end);
+}

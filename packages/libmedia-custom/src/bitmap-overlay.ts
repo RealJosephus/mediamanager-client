@@ -103,7 +103,7 @@ export async function createBitmapOverlay({ file, vobSubData, container, video, 
       cueEnd = data.end;
       hasPixels = !!data.image;
       const image = data.image;
-      if (image) {
+      if (image && Number.isFinite(image.screenWidth) && Number.isFinite(image.screenHeight) && image.screenWidth > 0 && image.screenHeight > 0 && image.width > 0 && image.height > 0) {
         try {
           canvas.width = image.width; canvas.height = image.height;
           context.putImageData(new ImageData(image.pixels, image.width, image.height), 0, 0);
@@ -112,6 +112,8 @@ export async function createBitmapOverlay({ file, vobSubData, container, video, 
         canvas.style.top = 100 * image.y / image.screenHeight + '%';
         canvas.style.width = 100 * image.width / image.screenWidth + '%';
         canvas.style.height = 100 * image.height / image.screenHeight + '%';
+      } else {
+        hasPixels = false;
       }
       update();
     };

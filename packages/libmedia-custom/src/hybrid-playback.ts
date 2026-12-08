@@ -230,6 +230,13 @@ async function both(first: Promise<unknown>, second: Promise<unknown>) {
   for (const result of results) if (result.status === 'rejected') throw result.reason;
 }
 
+export class HybridPlaybackClosedError extends Error {
+  constructor() {
+    super('Hybrid playback is closed');
+    this.name = 'HybridPlaybackClosedError';
+  }
+}
+
 /** Owns the video-only native pipeline and a separately selectable audio-only pipeline. */
 export async function openHybridPlayback<T>({ container, presentationContainer = container, video, preparedVideo, audio, loadOptions, signal, createPlayer, observe, metadata }: HybridOptions<T>) {
   const videoHost = preparedVideo?.host ?? container.ownerDocument.createElement('div');
@@ -254,7 +261,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
     finally { videoHost.remove(); audioHost.remove(); }
   });
   const enqueue = (operation: () => Promise<void>) => {
-    if (closing) return Promise.reject(new Error('Hybrid playback is closed'));
+    if (closing) return Promise.reject(new HybridPlaybackClosedError());
     const result = pending.then(operation);
     pending = result.catch(() => {});
     return result;
@@ -317,8 +324,9 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
       }
       sync = synchronizeHybridVideo(surface, readAudio, observe);
       sync.setAudioDelay(delayMs);
-      surface.addEventListener('waiting', onBuffering, { signal: mediaEvents.signal });
-      surface.addEventListener('playing', onBuffering, { signal: mediaEvents.signal });
+      for (const name of ['waiting', 'stalled', 'playing', 'canplay', 'canplaythrough']) {
+        surface.addEventListener(name, onBuffering, { signal: mediaEvents.signal });
+      }
       for (const name of ['durationchange', 'seeked']) surface.addEventListener(name, presentation!.updatePosition, { signal: mediaEvents.signal });
       surface.addEventListener('ended', () => {
         if (closing) return;
