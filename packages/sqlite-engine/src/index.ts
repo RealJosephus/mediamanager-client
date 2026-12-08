@@ -1,5 +1,5 @@
-import type { ConnectionSlot, ServerKind } from '@mediamanager/host-core';
-import type { MediaDomain, ProviderIds, ScopedStorage } from '@mediamanager/plugin-sdk';
+import type { ConnectionSlot } from '@mediamanager/host-core';
+import type { MediaDomain, ProviderIds, ScopedStorage, SourceDomainCapability } from '@mediamanager/plugin-sdk';
 
 export type SqlValue = string | number | null;
 export type SqlRow = Record<string, SqlValue>;
@@ -71,45 +71,43 @@ export class ClientMediaStore {
   async upsertConnectionSlot(slot: ConnectionSlot, priorityRank = 0): Promise<void> {
     await this.#db.run(
       `INSERT INTO connection_slot (
-        slot_id, plugin_id, server_kind, server_id, server_name, address, user_id, username,
-        device_id, playable, is_api_key_admin, external_proxy_enabled, danmu_plugin_probe_enabled, enabled, priority_rank
-      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+        slot_id, plugin_id, server_id, server_name, address, user_id, username,
+        device_id, capabilities_json, playable, is_api_key_admin, enabled, priority_rank
+      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
       ON CONFLICT(slot_id) DO UPDATE SET
-        plugin_id = excluded.plugin_id, server_kind = excluded.server_kind, server_id = excluded.server_id,
+        plugin_id = excluded.plugin_id, server_id = excluded.server_id,
         server_name = excluded.server_name, address = excluded.address, user_id = excluded.user_id,
-        username = excluded.username, device_id = excluded.device_id, playable = excluded.playable,
-        is_api_key_admin = excluded.is_api_key_admin, external_proxy_enabled = excluded.external_proxy_enabled,
-        danmu_plugin_probe_enabled = excluded.danmu_plugin_probe_enabled, enabled = excluded.enabled,
+        username = excluded.username, device_id = excluded.device_id,
+        capabilities_json = excluded.capabilities_json, playable = excluded.playable,
+        is_api_key_admin = excluded.is_api_key_admin, enabled = excluded.enabled,
         priority_rank = excluded.priority_rank`,
       [
-        slot.slotId, slot.pluginId, slot.serverKind, slot.serverId, slot.serverName,
+        slot.slotId, slot.pluginId, slot.serverId, slot.serverName,
         slot.address ?? null, slot.userId ?? null, slot.username ?? null, slot.deviceId,
-        slot.playable ? 1 : 0, slot.isApiKeyAdmin ? 1 : 0, slot.externalProxyEnabled ? 1 : 0,
-        slot.danmuPluginProbeEnabled ? 1 : 0, slot.enabled ? 1 : 0, priorityRank,
+        JSON.stringify(slot.capabilities), slot.playable ? 1 : 0, slot.isApiKeyAdmin ? 1 : 0,
+        slot.enabled ? 1 : 0, priorityRank,
       ],
     );
   }
 
   async listConnectionSlots(): Promise<(ConnectionSlot & { priorityRank: number })[]> {
     const rows = await this.#db.query(
-      `SELECT slot_id, plugin_id, server_kind, server_id, server_name, address, user_id, username,
-              device_id, playable, is_api_key_admin, external_proxy_enabled, danmu_plugin_probe_enabled, enabled, priority_rank
+      `SELECT slot_id, plugin_id, server_id, server_name, address, user_id, username,
+              device_id, capabilities_json, playable, is_api_key_admin, enabled, priority_rank
        FROM connection_slot ORDER BY priority_rank ASC, slot_id ASC`,
     );
     return rows.map(row => ({
       slotId: String(row.slot_id),
       pluginId: String(row.plugin_id),
-      serverKind: String(row.server_kind) as ServerKind,
       serverId: String(row.server_id),
       serverName: String(row.server_name),
       address: row.address == null ? undefined : String(row.address),
       userId: row.user_id == null ? undefined : String(row.user_id),
       username: row.username == null ? undefined : String(row.username),
       deviceId: String(row.device_id),
+      capabilities: JSON.parse(String(row.capabilities_json)) as SourceDomainCapability[],
       playable: Number(row.playable) === 1,
       isApiKeyAdmin: Number(row.is_api_key_admin) === 1,
-      externalProxyEnabled: Number(row.external_proxy_enabled) === 1,
-      danmuPluginProbeEnabled: Number(row.danmu_plugin_probe_enabled) === 1,
       enabled: Number(row.enabled) === 1,
       priorityRank: Number(row.priority_rank),
     }));

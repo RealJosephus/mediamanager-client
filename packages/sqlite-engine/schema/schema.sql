@@ -10,17 +10,15 @@ CREATE TABLE IF NOT EXISTS headset_layout (
 CREATE TABLE IF NOT EXISTS connection_slot (
     slot_id TEXT PRIMARY KEY NOT NULL CHECK (length(slot_id) > 0),
     plugin_id TEXT NOT NULL CHECK (length(plugin_id) > 0),
-    server_kind TEXT NOT NULL CHECK (server_kind IN ('mediamanager', 'jellyfin', 'emby', 'metadata-only', 'custom')),
     server_id TEXT NOT NULL,
     server_name TEXT NOT NULL,
     address TEXT,
     user_id TEXT,
     username TEXT,
     device_id TEXT NOT NULL CHECK (length(device_id) > 0),
+    capabilities_json TEXT NOT NULL DEFAULT '[]',
     playable INTEGER NOT NULL CHECK (playable IN (0, 1)),
     is_api_key_admin INTEGER NOT NULL CHECK (is_api_key_admin IN (0, 1)),
-    external_proxy_enabled INTEGER NOT NULL DEFAULT 0 CHECK (external_proxy_enabled IN (0, 1)),
-    danmu_plugin_probe_enabled INTEGER NOT NULL DEFAULT 0 CHECK (danmu_plugin_probe_enabled IN (0, 1)),
     enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
     priority_rank INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;

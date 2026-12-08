@@ -1,24 +1,21 @@
-import type { MediaDomain, ProviderIds, StreamDeliveryMode } from '@mediamanager/plugin-sdk';
-
-export type ServerKind = 'mediamanager' | 'jellyfin' | 'emby' | 'metadata-only' | 'custom';
+import {
+  validatePluginManifest, type MediaDomain, type ProviderIds, type SourceDomainCapability,
+  type SourcePlugin, type StreamDeliveryMode,
+} from '@mediamanager/plugin-sdk';
 
 export interface ConnectionSlot {
   slotId: string;
   pluginId: string;
-  serverKind: ServerKind;
   serverId: string;
   serverName: string;
   address?: string;
   userId?: string;
   username?: string;
   deviceId: string;
+  capabilities: readonly SourceDomainCapability[];
   playable: boolean;
   /** True when authenticated via an administrator API key with all-zero UserId. */
   isApiKeyAdmin: boolean;
-  /** Strictly false by default for third-party servers; must be explicitly enabled per slot. */
-  externalProxyEnabled: boolean;
-  /** Strictly false by default for third-party servers; prevents blind /api/danmu probing. */
-  danmuPluginProbeEnabled: boolean;
   enabled: boolean;
 }
 
@@ -29,22 +26,21 @@ export function isAdminApiKeyUserId(userId?: string | null): boolean {
   return userId.replaceAll('-', '') === ZERO_GUID;
 }
 
-export function createConnectionSlot(input: Omit<ConnectionSlot, 'isApiKeyAdmin' | 'externalProxyEnabled' | 'danmuPluginProbeEnabled' | 'enabled'> & {
+export function createConnectionSlot(input: Omit<ConnectionSlot, 'capabilities' | 'playable' | 'isApiKeyAdmin' | 'enabled'> & {
+  capabilities?: readonly SourceDomainCapability[];
+  playable?: boolean;
   isApiKeyAdmin?: boolean;
-  externalProxyEnabled?: boolean;
-  danmuPluginProbeEnabled?: boolean;
   enabled?: boolean;
 }): ConnectionSlot {
+  const capabilities = [...new Set(input.capabilities ?? [])];
   const isApiKeyAdmin = input.isApiKeyAdmin ?? isAdminApiKeyUserId(input.userId);
-  const thirdParty = input.serverKind === 'jellyfin' || input.serverKind === 'emby';
+  const declaredPlayable = input.playable ?? capabilities.includes('playback');
   return {
     ...input,
-    playable: isApiKeyAdmin ? false : input.playable,
+    capabilities,
+    playable: isApiKeyAdmin ? false : declaredPlayable,
     isApiKeyAdmin,
-    // Third-party servers default strictly to OFF for external proxies and unofficial probes.
-    externalProxyEnabled: input.externalProxyEnabled ?? false,
-    danmuPluginProbeEnabled: input.danmuPluginProbeEnabled ?? (thirdParty ? false : input.serverKind === 'mediamanager'),
-    enabled: input.enabled ?? (input.serverKind !== 'metadata-only'),
+    enabled: input.enabled ?? true,
   };
 }
 
@@ -54,7 +50,7 @@ export function isPersonalMediaSlot(slot: ConnectionSlot): boolean {
 }
 
 /**
- * Enforce the third-party stealth boundary: playback events may ONLY be reported to the
+ * Enforce the single-stream reporting boundary: playback events may ONLY be reported to the
  * single server slot currently serving the active media stream.
  */
 export function canReportPlaybackToSlot(activeStreamSlotId: string, targetSlot: ConnectionSlot): boolean {
@@ -62,13 +58,13 @@ export function canReportPlaybackToSlot(activeStreamSlotId: string, targetSlot: 
 }
 
 /**
- * Cross-source state aggregation (forwarding watch state/favorites produced on another server)
- * is exclusively permitted toward self-hosted MediaManager slots; never toward third-party Jellyfin/Emby.
+ * Cross-source state aggregation (forwarding watch state/favorites produced on another slot)
+ * is exclusively permitted toward slots declaring the `crossSourceSyncHub` capability.
  */
 export function canSyncCrossSourceStateToSlot(originSlotId: string, targetSlot: ConnectionSlot): boolean {
   if (!targetSlot.enabled || targetSlot.isApiKeyAdmin) return false;
   if (originSlotId === targetSlot.slotId) return true;
-  return targetSlot.serverKind === 'mediamanager';
+  return targetSlot.capabilities.includes('crossSourceSyncHub');
 }
 
 export interface CatalogCandidate {
@@ -171,8 +167,8 @@ function priorityRank(slotId: string, priorityOrder: readonly string[]): number 
 
 /**
  * Level 1 (Poster Wall / List Card): honors the global priority stack including pure
- * metadata discovery sources (e.g., TMDB). Servers ranked above TMDB override it;
- * servers ranked below TMDB inherit TMDB's card title/artwork.
+ * metadata discovery plugins. Playable slots ranked above metadata-only plugins override them;
+ * playable slots ranked below inherit the metadata plugin's card title and artwork.
  */
 export function resolveCardPresentation(group: MergedMediaGroup, priorityOrder: readonly string[]): CatalogCandidate {
   const ordered = [...group.sources].sort((a, b) => priorityRank(a.slotId, priorityOrder) - priorityRank(b.slotId, priorityOrder));
@@ -312,4 +308,43 @@ export function resolveStreamDeliveryRoute(context: StreamRouteContext): {
     return { mode: 'server', matchedPrefix: matched?.pathPrefix ?? null, downgradedReason: 'missing-proxy' };
   }
   return { mode: requested, matchedPrefix: matched?.pathPrefix ?? null };
+}
+
+export interface RawDiscoveredPlugin {
+  manifest: unknown;
+  loadModule(): Promise<{ connectSource?: SourcePlugin['connect'] }>;
+}
+
+/**
+ * Validate and wrap raw discovered plugin packages into lazy-loaded SourcePlugin descriptors.
+ * Ordering is strictly capability-driven (defaultEnabled -> playback -> crossSourceSyncHub -> id)
+ * without hardcoding any specific plugin name or protocol.
+ */
+export function buildDiscoveredSourcePlugins(rawEntries: readonly RawDiscoveredPlugin[]): SourcePlugin[] {
+  const plugins: SourcePlugin[] = [];
+  for (const raw of rawEntries) {
+    const checked = validatePluginManifest(raw.manifest);
+    if (!checked.valid || checked.manifest.slot !== 'source' || !checked.manifest.entry) continue;
+    const manifest = checked.manifest;
+    plugins.push({
+      manifest,
+      async connect(values, context) {
+        const mod = await raw.loadModule();
+        if (typeof mod.connectSource !== 'function') throw new Error('response');
+        return mod.connectSource(values, context);
+      },
+    });
+  }
+  return plugins.sort((a, b) => {
+    const aEnabled = a.manifest.defaultEnabled !== false ? 0 : 1;
+    const bEnabled = b.manifest.defaultEnabled !== false ? 0 : 1;
+    if (aEnabled !== bEnabled) return aEnabled - bEnabled;
+    const aPlayable = a.manifest.sourceCapabilities?.includes('playback') ? 0 : 1;
+    const bPlayable = b.manifest.sourceCapabilities?.includes('playback') ? 0 : 1;
+    if (aPlayable !== bPlayable) return aPlayable - bPlayable;
+    const aHub = a.manifest.sourceCapabilities?.includes('crossSourceSyncHub') ? 0 : 1;
+    const bHub = b.manifest.sourceCapabilities?.includes('crossSourceSyncHub') ? 0 : 1;
+    if (aHub !== bHub) return aHub - bHub;
+    return a.manifest.id.localeCompare(b.manifest.id);
+  });
 }

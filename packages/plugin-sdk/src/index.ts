@@ -14,6 +14,7 @@ export type SourceDomainCapability =
   | 'catalog'
   | 'metadata'
   | 'search'
+  | 'playback'
   | 'vfs'
   | 'urlResolver'
   | 'streamExtractor'
@@ -24,6 +25,181 @@ export type SourceDomainCapability =
   | 'userState'
   | 'crossSourceSyncHub'
   | 'declarativeAdmin';
+
+export type SourcePluginErrorCode = 'address' | 'unauthorized' | 'forbidden' | 'unsupported' | 'response' | 'request';
+
+export type SourcePluginFieldValues = Readonly<Record<string, string | number | boolean | undefined>>;
+
+export interface SourcePluginConnectContext {
+  deviceId: string;
+  appVersion: string;
+  locale: string;
+  storage: ScopedStorage;
+}
+
+export interface SourceChapter {
+  start: number;
+  title: string;
+}
+
+export interface SourceMediaVersion {
+  id: string;
+  name: string;
+  duration: number;
+  position: number;
+  chapters: readonly SourceChapter[];
+  container?: string;
+  bitrate?: number;
+}
+
+export interface SourceCatalogEntry {
+  id: string;
+  title: string;
+  year?: number;
+  premiereDate?: string;
+  latestEpisodeAiredAt?: string;
+  overview: string;
+  posterUrl?: string;
+  duration: number;
+  position: number;
+  unplayedCount?: number;
+  providerIds?: ProviderIds;
+}
+
+export interface SourceCatalogPage {
+  entries: readonly SourceCatalogEntry[];
+  next: number | null;
+}
+
+export interface SourceSeasonEntry {
+  id: string;
+  name: string;
+  number?: number;
+  unplayedCount?: number;
+}
+
+export interface SourceSeriesDetail {
+  id: string;
+  title: string;
+  year?: number;
+  premiereDate?: string;
+  overview: string;
+  unplayedCount?: number;
+  providerIds?: ProviderIds;
+  seasons: readonly SourceSeasonEntry[];
+}
+
+export interface SourceEpisodeEntry {
+  id: string;
+  title: string;
+  seriesId?: string;
+  seriesName: string;
+  seasonId?: string;
+  seasonNumber?: number;
+  episodeNumber?: number;
+  episodeNumberEnd?: number;
+  overview: string;
+  duration: number;
+  position: number;
+  played: boolean;
+}
+
+export interface SourceNextUpPage {
+  entries: readonly SourceEpisodeEntry[];
+  next: number | null;
+}
+
+export interface SourceVideoDetail {
+  id: string;
+  type: 'movie' | 'episode';
+  title: string;
+  year?: number;
+  overview: string;
+  duration: number;
+  position: number;
+  seriesId?: string;
+  seriesName?: string;
+  seasonNumber?: number;
+  episodeNumber?: number;
+  episodeNumberEnd?: number;
+  versionId: string;
+  chapters: readonly SourceChapter[];
+  versions: readonly SourceMediaVersion[];
+}
+
+export interface SourceExternalSubtitle {
+  index: number;
+  url: string;
+  format: 'vtt' | 'srt' | 'ass' | 'ssa' | 'sup' | 'mks';
+  title?: string;
+  language?: string;
+  isDefault: boolean;
+  isForced: boolean;
+}
+
+export interface SourceAudioTrack {
+  index: number;
+  title?: string;
+  language?: string;
+}
+
+export interface SourcePreparedStream {
+  id: string;
+  url: string;
+  contentType?: string;
+  extension?: string;
+  hasAudio: boolean;
+  audioIndices: readonly number[];
+  subtitleIndices: readonly number[];
+  audioIndex?: number;
+  audioTracks: readonly SourceAudioTrack[];
+  externalSubtitles: readonly SourceExternalSubtitle[];
+  playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode';
+  isHls: boolean;
+  qualities: readonly QualityOption[];
+  selectedQualityId: string;
+}
+
+export interface SourcePrepareOptions {
+  mediaSourceId?: string;
+  maxBitrate?: number;
+  audioStreamIndex?: number;
+}
+
+export interface SourceSession {
+  readonly serverId: string;
+  readonly serverName: string;
+  readonly address?: string;
+  readonly userId?: string;
+  readonly username?: string;
+  readonly playable: boolean;
+  browseMovies?(search: string, offset: number, resumeOnly?: boolean): Promise<SourceCatalogPage>;
+  browseSeries?(search: string, offset: number): Promise<SourceCatalogPage>;
+  seriesSeasons?(seriesId: string): Promise<SourceSeriesDetail>;
+  seasonEpisodes?(seriesId: string, seasonId?: string): Promise<readonly SourceEpisodeEntry[]>;
+  nextUp?(offset: number): Promise<SourceNextUpPage>;
+  details?(itemId: string, selectedVersionId?: string): Promise<SourceVideoDetail>;
+  prepare?(
+    itemId: string,
+    position: number,
+    supported: readonly string[],
+    useDecoder?: boolean,
+    options?: SourcePrepareOptions,
+  ): Promise<SourcePreparedStream>;
+  update?(
+    sessionId: string,
+    event: 'start' | 'progress' | 'stop',
+    position: number,
+    paused: boolean,
+    tracks?: { audio?: number; subtitle?: number },
+  ): Promise<void>;
+  signOut(): Promise<void>;
+}
+
+export interface SourcePlugin {
+  readonly manifest: PluginManifest;
+  connect(values: SourcePluginFieldValues, context: SourcePluginConnectContext): Promise<SourceSession>;
+}
 
 export type MediaDomain = 'movie' | 'series' | 'episode' | 'album' | 'track' | 'book' | 'photo' | 'channel';
 
@@ -77,6 +253,8 @@ export interface UiSchemaField {
   description?: string;
   descriptionKey?: string;
   required?: boolean;
+  format?: 'url';
+  autocomplete?: 'username' | 'current-password';
   min?: number;
   max?: number;
   step?: number;
@@ -124,7 +302,7 @@ const VALID_HOST_CAPS = new Set<string>([
   'rawHttpHeaders', 'sidecarProcess', 'vulkanFp16', 'tfliteGpu', 'webgl2', 'webgpu', 'crossSourceSyncHub', 'localFilesystem',
 ]);
 const VALID_SOURCE_CAPS = new Set<string>([
-  'catalog', 'metadata', 'search', 'vfs', 'urlResolver', 'streamExtractor',
+  'catalog', 'metadata', 'search', 'playback', 'vfs', 'urlResolver', 'streamExtractor',
   'qualitySelection', 'liveTvDvr', 'reader', 'syncPlay', 'userState', 'crossSourceSyncHub', 'declarativeAdmin',
 ]);
 const VALID_UI_KINDS = new Set<string>([
@@ -172,6 +350,12 @@ export function validateUiSchema(input: unknown): { valid: true; schema: UiSchem
         if (typeof field.label !== 'string' || !field.label.trim()) errors.push(`Field ${String(field.id)} requires a label.`);
         if ((field.kind === 'select' || field.kind === 'multiselect') && (!Array.isArray(field.options) || !field.options.length)) {
           errors.push(`Field ${String(field.id)} requires non-empty options.`);
+        }
+        if (field.format !== undefined && field.format !== 'url') {
+          errors.push(`Unsupported field format: ${String(field.format)}`);
+        }
+        if (field.autocomplete !== undefined && field.autocomplete !== 'username' && field.autocomplete !== 'current-password') {
+          errors.push(`Unsupported field autocomplete: ${String(field.autocomplete)}`);
         }
         if (field.kind === 'danger-action' && (typeof field.confirmMessage !== 'string' || !field.confirmMessage.trim())) {
           errors.push(`Danger action ${String(field.id)} requires a confirmMessage.`);
@@ -221,6 +405,24 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
     if (!schemaCheck.valid) errors.push(...schemaCheck.errors);
   }
   return errors.length ? { valid: false, errors } : { valid: true, manifest: raw as unknown as PluginManifest };
+}
+
+export function resolveSchemaText(
+  schema: UiSchemaDocument | undefined,
+  key: string | undefined,
+  fallback: string,
+  locale = 'en-US',
+): string {
+  if (!schema?.i18n || !key) return fallback;
+  const exact = schema.i18n[locale]?.[key];
+  if (typeof exact === 'string' && exact) return exact;
+  const language = locale.split('-')[0];
+  if (language) {
+    const base = schema.i18n[language]?.[key];
+    if (typeof base === 'string' && base) return base;
+  }
+  const en = schema.i18n['en-US']?.[key] ?? schema.i18n.en?.[key];
+  return typeof en === 'string' && en ? en : fallback;
 }
 
 export function checkHostCapabilities(

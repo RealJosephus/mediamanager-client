@@ -55,27 +55,27 @@ test('initializes the shared SQLite schema and persists connections, scoped plug
   let clock = 1000;
   const store = new ClientMediaStore(db, () => clock);
 
-  const mm = createConnectionSlot({
-    slotId: 'mm-home', pluginId: 'source-mediamanager', serverKind: 'mediamanager',
-    serverId: 'srv-1', serverName: 'Home', address: 'https://mm.local', userId: '1'.repeat(32),
-    username: 'viewer', deviceId: 'dev-1', playable: true,
+  const slotA = createConnectionSlot({
+    slotId: 'slot-home', pluginId: 'source-plugin-a',
+    serverId: 'srv-1', serverName: 'Home', address: 'https://home.local', userId: '1'.repeat(32),
+    username: 'viewer', deviceId: 'dev-1', capabilities: ['catalog', 'playback', 'crossSourceSyncHub'],
   });
-  const jf = createConnectionSlot({
-    slotId: 'jf-friend', pluginId: 'source-jellyfin', serverKind: 'jellyfin',
-    serverId: 'srv-2', serverName: 'Friend', address: 'https://jf.local', userId: '2'.repeat(32),
-    username: 'guest', deviceId: 'dev-2', playable: true,
+  const slotB = createConnectionSlot({
+    slotId: 'slot-remote', pluginId: 'source-plugin-b',
+    serverId: 'srv-2', serverName: 'Remote', address: 'https://remote.local', userId: '2'.repeat(32),
+    username: 'guest', deviceId: 'dev-2', capabilities: ['catalog', 'playback'],
   });
-  await store.upsertConnectionSlot(jf, 2);
-  await store.upsertConnectionSlot(mm, 1);
+  await store.upsertConnectionSlot(slotB, 2);
+  await store.upsertConnectionSlot(slotA, 1);
   const slots = await store.listConnectionSlots();
-  assert.deepEqual(slots.map(s => [s.slotId, s.priorityRank, s.externalProxyEnabled]), [
-    ['mm-home', 1, false],
-    ['jf-friend', 2, false],
+  assert.deepEqual(slots.map(s => [s.slotId, s.priorityRank, s.playable, s.capabilities]), [
+    ['slot-home', 1, true, ['catalog', 'playback', 'crossSourceSyncHub']],
+    ['slot-remote', 2, true, ['catalog', 'playback']],
   ]);
 
-  // Scoped storage isolates credentials per (pluginId, instanceSlotId).
-  const storageA = store.scopedPluginStorage('source-jellyfin', 'jf-friend');
-  const storageB = store.scopedPluginStorage('source-jellyfin', 'jf-other');
+  // Scoped storage isolates plugin settings and credentials per (pluginId, instanceSlotId).
+  const storageA = store.scopedPluginStorage('source-plugin-b', 'slot-remote');
+  const storageB = store.scopedPluginStorage('source-plugin-b', 'slot-other');
   await storageA.set('token', 'tok-friend');
   await storageB.set('token', 'tok-other');
   assert.equal(await storageA.get('token'), 'tok-friend');
@@ -84,39 +84,39 @@ test('initializes the shared SQLite schema and persists connections, scoped plug
 
   // Independent watch progress per MediaSourceId with timestamp-ordered idempotent offline replay.
   await store.upsertWatchProgress({
-    slotId: 'mm-home', itemId: 'm1', mediaSourceId: 'cut-a',
+    slotId: 'slot-home', itemId: 'm1', mediaSourceId: 'cut-a',
     positionSeconds: 45, durationSeconds: 120, played: false, synced: false, updatedAt: 2000,
   });
   await store.upsertWatchProgress({
-    slotId: 'mm-home', itemId: 'm1', mediaSourceId: 'cut-b',
+    slotId: 'slot-home', itemId: 'm1', mediaSourceId: 'cut-b',
     positionSeconds: 90, durationSeconds: 140, played: false, synced: true, updatedAt: 2100,
   });
   // Stale replay with older timestamp must not clobber newer progress.
   await store.upsertWatchProgress({
-    slotId: 'mm-home', itemId: 'm1', mediaSourceId: 'cut-a',
+    slotId: 'slot-home', itemId: 'm1', mediaSourceId: 'cut-a',
     positionSeconds: 12, durationSeconds: 120, played: false, synced: true, updatedAt: 1500,
   });
-  const cutA = await store.getWatchProgress('mm-home', 'm1', 'cut-a');
-  const cutB = await store.getWatchProgress('mm-home', 'm1', 'cut-b');
+  const cutA = await store.getWatchProgress('slot-home', 'm1', 'cut-a');
+  const cutB = await store.getWatchProgress('slot-home', 'm1', 'cut-b');
   assert.equal(cutA?.positionSeconds, 45);
   assert.equal(cutA?.synced, false);
   assert.equal(cutB?.positionSeconds, 90);
   assert.deepEqual((await store.listUnsyncedWatchProgress()).map(r => r.mediaSourceId), ['cut-a']);
 
   // Marking synced up to an older timestamp leaves newer edits unsynced; up to 2000 clears the queue.
-  await store.markWatchProgressSynced('mm-home', 'm1', 'cut-a', 1999);
+  await store.markWatchProgressSynced('slot-home', 'm1', 'cut-a', 1999);
   assert.equal((await store.listUnsyncedWatchProgress()).length, 1);
-  await store.markWatchProgressSynced('mm-home', 'm1', 'cut-a', 2000);
+  await store.markWatchProgressSynced('slot-home', 'm1', 'cut-a', 2000);
   assert.equal((await store.listUnsyncedWatchProgress()).length, 0);
 
   // Cached catalog entries sort by newest episode aired / premiere date descending.
   await store.upsertCachedMedia({
-    slotId: 'mm-home', domain: 'series', itemId: 's1', title: 'Old Show',
+    slotId: 'slot-home', domain: 'series', itemId: 's1', title: 'Old Show',
     premiereDate: '2020-01-01', latestEpisodeAiredAt: '2026-12-01',
     providerIds: { tmdb: '10' }, payload: { id: 's1' }, cachedAt: clock, ttlMs: 3600_000,
   });
   await store.upsertCachedMedia({
-    slotId: 'mm-home', domain: 'series', itemId: 's2', title: 'Newer Premiere',
+    slotId: 'slot-home', domain: 'series', itemId: 's2', title: 'Newer Premiere',
     premiereDate: '2026-01-01', latestEpisodeAiredAt: '2026-05-01',
     providerIds: { tmdb: '20' }, payload: { id: 's2' }, cachedAt: clock, ttlMs: 3600_000,
   });
@@ -124,7 +124,7 @@ test('initializes the shared SQLite schema and persists connections, scoped plug
   assert.deepEqual(cachedSeries.map(c => c.itemId), ['s1', 's2']);
 
   // Deleting a connection slot cleans up its cached catalog and watch progress.
-  await store.deleteConnectionSlot('mm-home');
-  assert.equal(await store.getWatchProgress('mm-home', 'm1', 'cut-a'), null);
+  await store.deleteConnectionSlot('slot-home');
+  assert.equal(await store.getWatchProgress('slot-home', 'm1', 'cut-a'), null);
   assert.deepEqual(await store.listCachedMedia('series'), []);
 });

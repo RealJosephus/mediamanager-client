@@ -5,46 +5,55 @@ import {
   mergeCatalogEntries, resolveCardPresentation, resolveDetailTarget, resolveStreamDeliveryRoute, sortByLatestRelease,
 } from '../../packages/host-core/src/index.ts';
 
-test('enforces third-party stealth defaults, single-stream reporting, and admin API-key isolation', () => {
-  const mm = createConnectionSlot({
-    slotId: 'mm-1', pluginId: 'source-mediamanager', serverKind: 'mediamanager',
-    serverId: 'srv-mm', serverName: 'Home MM', userId: '1'.repeat(32), deviceId: 'd1', playable: true,
+test('enforces capability-driven cross-source sync, single-stream reporting, and admin API-key isolation', () => {
+  const syncHubSlot = createConnectionSlot({
+    slotId: 'hub-1', pluginId: 'source-plugin-hub',
+    serverId: 'srv-hub', serverName: 'Self-Hosted Hub', userId: '1'.repeat(32), deviceId: 'd1',
+    capabilities: ['catalog', 'metadata', 'search', 'playback', 'userState', 'crossSourceSyncHub'],
   });
-  const jf = createConnectionSlot({
-    slotId: 'jf-1', pluginId: 'source-jellyfin', serverKind: 'jellyfin',
-    serverId: 'srv-jf', serverName: 'Friend JF', userId: '2'.repeat(32), deviceId: 'd2', playable: true,
+  const thirdPartyA = createConnectionSlot({
+    slotId: 'ext-a', pluginId: 'source-plugin-a',
+    serverId: 'srv-a', serverName: 'External A', userId: '2'.repeat(32), deviceId: 'd2',
+    capabilities: ['catalog', 'metadata', 'search', 'playback', 'userState'],
   });
-  const emby = createConnectionSlot({
-    slotId: 'emby-1', pluginId: 'source-emby', serverKind: 'emby',
-    serverId: 'srv-emby', serverName: 'Emby', userId: '3'.repeat(32), deviceId: 'd3', playable: true,
+  const thirdPartyB = createConnectionSlot({
+    slotId: 'ext-b', pluginId: 'source-plugin-b',
+    serverId: 'srv-b', serverName: 'External B', userId: '3'.repeat(32), deviceId: 'd3',
+    capabilities: ['catalog', 'metadata', 'search', 'playback', 'userState'],
+  });
+  const metadataOnly = createConnectionSlot({
+    slotId: 'meta-1', pluginId: 'source-metadata-a',
+    serverId: 'meta-a', serverName: 'Metadata Catalog', deviceId: 'd-meta',
+    capabilities: ['catalog', 'metadata', 'search'],
   });
   const adminKey = createConnectionSlot({
-    slotId: 'mm-admin', pluginId: 'source-mediamanager', serverKind: 'mediamanager',
-    serverId: 'srv-mm', serverName: 'Home MM Admin', userId: '0'.repeat(32), deviceId: 'd4', playable: true,
+    slotId: 'hub-admin', pluginId: 'source-plugin-hub',
+    serverId: 'srv-hub', serverName: 'Hub Admin', userId: '0'.repeat(32), deviceId: 'd4',
+    capabilities: ['catalog', 'playback', 'declarativeAdmin', 'crossSourceSyncHub'],
   });
 
-  // Third-party proxy and /api/danmu probing default strictly to OFF.
-  assert.equal(jf.externalProxyEnabled, false);
-  assert.equal(jf.danmuPluginProbeEnabled, false);
-  assert.equal(emby.externalProxyEnabled, false);
-  assert.equal(emby.danmuPluginProbeEnabled, false);
+  // Playable status derives purely from declared capabilities (and is revoked for admin API-key slots).
+  assert.equal(syncHubSlot.playable, true);
+  assert.equal(thirdPartyA.playable, true);
+  assert.equal(metadataOnly.playable, false);
 
   // Admin API-key slots (all-zero UserId) never enter personal views or playback reporting.
   assert.equal(adminKey.isApiKeyAdmin, true);
   assert.equal(adminKey.playable, false);
   assert.equal(isPersonalMediaSlot(adminKey), false);
-  assert.equal(isPersonalMediaSlot(jf), true);
+  assert.equal(isPersonalMediaSlot(metadataOnly), false);
+  assert.equal(isPersonalMediaSlot(thirdPartyA), true);
 
   // Playback events ONLY go to the single slot serving the active stream.
-  assert.equal(canReportPlaybackToSlot('jf-1', jf), true);
-  assert.equal(canReportPlaybackToSlot('jf-1', emby), false);
-  assert.equal(canReportPlaybackToSlot('jf-1', mm), false);
+  assert.equal(canReportPlaybackToSlot('ext-a', thirdPartyA), true);
+  assert.equal(canReportPlaybackToSlot('ext-a', thirdPartyB), false);
+  assert.equal(canReportPlaybackToSlot('ext-a', syncHubSlot), false);
 
-  // Cross-source state sync is ONLY allowed toward self-hosted MediaManager, NEVER to third-party JF/Emby.
-  assert.equal(canSyncCrossSourceStateToSlot('jf-1', mm), true);
-  assert.equal(canSyncCrossSourceStateToSlot('mm-1', jf), false);
-  assert.equal(canSyncCrossSourceStateToSlot('jf-1', emby), false);
-  assert.equal(canSyncCrossSourceStateToSlot('jf-1', adminKey), false);
+  // Cross-source state sync is ONLY allowed toward slots declaring crossSourceSyncHub.
+  assert.equal(canSyncCrossSourceStateToSlot('ext-a', syncHubSlot), true);
+  assert.equal(canSyncCrossSourceStateToSlot('hub-1', thirdPartyA), false);
+  assert.equal(canSyncCrossSourceStateToSlot('ext-a', thirdPartyB), false);
+  assert.equal(canSyncCrossSourceStateToSlot('ext-a', adminKey), false);
 });
 
 test('merges ProviderIds conservatively within the same domain without transitive conflicts', () => {

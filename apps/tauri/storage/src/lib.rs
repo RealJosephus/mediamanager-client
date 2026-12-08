@@ -248,18 +248,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("media.sqlite3");
         let db = MediaStore::open(&file).unwrap();
-        db.plugin_storage_set("source-jellyfin", "slot-a", "token", "tok-a", 100)
+        db.plugin_storage_set("source-plugin-a", "slot-a", "token", "tok-a", 100)
             .unwrap();
-        db.plugin_storage_set("source-jellyfin", "slot-b", "token", "tok-b", 100)
+        db.plugin_storage_set("source-plugin-a", "slot-b", "token", "tok-b", 100)
             .unwrap();
         assert_eq!(
-            db.plugin_storage_get("source-jellyfin", "slot-a", "token")
+            db.plugin_storage_get("source-plugin-a", "slot-a", "token")
                 .unwrap()
                 .as_deref(),
             Some("tok-a")
         );
         assert_eq!(
-            db.plugin_storage_get("source-jellyfin", "slot-b", "token")
+            db.plugin_storage_get("source-plugin-a", "slot-b", "token")
                 .unwrap()
                 .as_deref(),
             Some("tok-b")
