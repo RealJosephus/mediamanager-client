@@ -16,6 +16,10 @@ async function execute(command: LibraryRequest) {
   if (!catalog) throw new Error('unauthorized');
   switch (command.method) {
     case 'browse': return catalog.browse(...command.args);
+    case 'browseSeries': return catalog.browseSeries(...command.args);
+    case 'seriesSeasons': return catalog.seriesSeasons(...command.args);
+    case 'seasonEpisodes': return catalog.seasonEpisodes(...command.args);
+    case 'nextUp': return catalog.nextUp(...command.args);
     case 'details': return catalog.details(...command.args);
     case 'prepare': return catalog.prepare(...command.args);
     case 'update': return catalog.update(...command.args);

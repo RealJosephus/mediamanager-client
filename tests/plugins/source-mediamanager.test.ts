@@ -317,3 +317,112 @@ test('collects external subtitle deliveries under base paths and skips untrusted
     await catalog.signOut();
   }
 });
+
+test('browses TV series, seasons, multi-episode ranges and next up items', async t => {
+  const userId = '1'.repeat(32);
+  const token = '2'.repeat(32);
+  const seriesId = 'a'.repeat(32);
+  const season1Id = 'b'.repeat(32);
+  const season2Id = 'c'.repeat(32);
+  const ep1Id = 'd'.repeat(32);
+  const ep2Id = 'e'.repeat(32);
+  const requests: RecordedRequest[] = [];
+
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const body = await readJson(req);
+    requests.push({ method: req.method ?? 'GET', url, auth: req.headers.authorization, body });
+    const json = (status: number, value: unknown) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (url.pathname === '/sub/Users/AuthenticateByName') {
+      json(200, { User: { Id: userId, Name: 'Show Viewer' }, AccessToken: token });
+      return;
+    }
+    if (!req.headers.authorization?.includes('Token="' + token + '"')) { json(401, {}); return; }
+    if (url.pathname === `/sub/Users/${userId}/Items` && url.searchParams.get('IncludeItemTypes') === 'Series') {
+      json(200, {
+        Items: [{ Id: seriesId, Type: 'Series', Name: 'Horizon Watch', ProductionYear: 2025, Overview: 'Space drama.', UserData: { UnplayedItemCount: 3 } }],
+        TotalRecordCount: 1, StartIndex: 0,
+      });
+      return;
+    }
+    if (url.pathname === `/sub/Users/${userId}/Items/${seriesId}`) {
+      json(200, { Id: seriesId, Type: 'Series', Name: 'Horizon Watch', ProductionYear: 2025, Overview: 'Space drama.' });
+      return;
+    }
+    if (url.pathname === `/sub/Shows/${seriesId}/Seasons`) {
+      json(200, {
+        Items: [
+          { Id: season1Id, Type: 'Season', Name: 'Season 1', IndexNumber: 1, UserData: { UnplayedItemCount: 2 } },
+          { Id: season2Id, Type: 'Season', Name: 'Season 2', IndexNumber: 2, UserData: { UnplayedItemCount: 1 } },
+        ],
+      });
+      return;
+    }
+    if (url.pathname === `/sub/Shows/${seriesId}/Episodes`) {
+      const season = url.searchParams.get('SeasonId');
+      json(200, {
+        Items: season === season2Id ? [
+          { Id: ep2Id, Type: 'Episode', Name: 'Return', SeriesId: seriesId, SeriesName: 'Horizon Watch', SeasonId: season2Id,
+            ParentIndexNumber: 2, IndexNumber: 1, RunTimeTicks: 2400000000, UserData: { PlaybackPositionTicks: 600000000, Played: false } },
+        ] : [
+          { Id: ep1Id, Type: 'Episode', Name: 'Pilot', SeriesId: seriesId, SeriesName: 'Horizon Watch', SeasonId: season1Id,
+            ParentIndexNumber: 1, IndexNumber: 1, IndexNumberEnd: 2, Overview: 'Two-part opener.', RunTimeTicks: 3600000000,
+            UserData: { PlaybackPositionTicks: 120000000, Played: false } },
+        ],
+      });
+      return;
+    }
+    if (url.pathname === '/sub/Shows/NextUp') {
+      json(200, {
+        Items: [{ Id: ep2Id, Type: 'Episode', Name: 'Return', SeriesId: seriesId, SeriesName: 'Horizon Watch', SeasonId: season2Id,
+          ParentIndexNumber: 2, IndexNumber: 1, RunTimeTicks: 2400000000, UserData: { PlaybackPositionTicks: 600000000 } }],
+        TotalRecordCount: 1,
+      });
+      return;
+    }
+    if (url.pathname === `/sub/Users/${userId}/Items/${ep1Id}`) {
+      json(200, {
+        Id: ep1Id, Type: 'Episode', Name: 'Pilot', SeriesId: seriesId, SeriesName: 'Horizon Watch',
+        ParentIndexNumber: 1, IndexNumber: 1, IndexNumberEnd: 2, Overview: 'Two-part opener.',
+        RunTimeTicks: 3600000000, UserData: { PlaybackPositionTicks: 120000000 },
+      });
+      return;
+    }
+    if (url.pathname === '/sub/Sessions/Logout') { res.writeHead(204).end(); return; }
+    json(404, {});
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise<void>(resolve => server.close(() => resolve())); });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+
+  const catalog = await connectCatalog({
+    address: `http://127.0.0.1:${address.port}/sub`,
+    username: 'Show Viewer', password: '', deviceId: 'f'.repeat(32), version: '1',
+  });
+  try {
+    const shows = await catalog.browseSeries('Horizon', 0);
+    assert.deepEqual(shows.entries.map(s => [s.id, s.title, s.unplayedCount]), [[seriesId, 'Horizon Watch', 3]]);
+    const show = await catalog.seriesSeasons(seriesId);
+    assert.deepEqual(show.seasons.map(s => [s.id, s.name, s.number]), [
+      [season1Id, 'Season 1', 1],
+      [season2Id, 'Season 2', 2],
+    ]);
+    const s1Episodes = await catalog.seasonEpisodes(seriesId, season1Id);
+    assert.equal(s1Episodes[0]?.episodeNumber, 1);
+    assert.equal(s1Episodes[0]?.episodeNumberEnd, 2);
+    assert.equal(s1Episodes[0]?.position, 12);
+    const detail = await catalog.details(ep1Id);
+    assert.equal(detail.type, 'episode');
+    assert.equal(detail.seriesName, 'Horizon Watch');
+    assert.equal(detail.seasonNumber, 1);
+    assert.equal(detail.episodeNumberEnd, 2);
+    const upcoming = await catalog.nextUp(0);
+    assert.deepEqual(upcoming.entries.map(e => [e.id, e.seriesName, e.seasonNumber, e.episodeNumber, e.position]), [
+      [ep2Id, 'Horizon Watch', 2, 1, 60],
+    ]);
+    assert.ok(requests.some(r => r.url.pathname === `/sub/Users/${userId}/Items` && r.url.searchParams.get('SearchTerm') === 'Horizon'));
+  } finally {
+    await catalog.signOut();
+  }
+});

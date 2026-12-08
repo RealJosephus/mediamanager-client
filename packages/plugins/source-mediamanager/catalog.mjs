@@ -146,12 +146,15 @@ function sameId(left, right) {
 
 /**
  * @typedef {{ Id?: string, Name?: string, RunTimeTicks?: number | string, Container?: string, Bitrate?: number }} MediaSourceDto
+ * @typedef {{ PlaybackPositionTicks?: number | string, Played?: boolean, UnplayedItemCount?: number }} UserDataDto
  * @typedef {{ Id?: string, Name?: string, Type?: string, ProductionYear?: number,
  *   Overview?: string, RunTimeTicks?: number | string, Chapters?: unknown,
- *   MediaSources?: MediaSourceDto[], UserData?: { PlaybackPositionTicks?: number | string } }} MovieDto
+ *   SeriesId?: string, SeriesName?: string, SeasonId?: string,
+ *   ParentIndexNumber?: number, IndexNumber?: number, IndexNumberEnd?: number,
+ *   MediaSources?: MediaSourceDto[], UserData?: UserDataDto }} ItemDto
  * @typedef {{ id: string, name: string, duration: number, position: number,
  *   chapters: { start: number, title: string }[], container?: string, bitrate?: number }} MediaVersion
- * @param {MovieDto} item
+ * @param {ItemDto} item
  */
 function movie(item) {
   if (!item || !guid.test(item.Id ?? '') || typeof item.Name !== 'string' || item.Type !== 'Movie') {
@@ -161,6 +164,68 @@ function movie(item) {
     id: String(item.Id), title: item.Name, year: Number.isInteger(item.ProductionYear) ? item.ProductionYear : undefined,
     overview: typeof item.Overview === 'string' ? item.Overview : '',
     duration: seconds(item.RunTimeTicks), position: seconds(item.UserData?.PlaybackPositionTicks),
+  };
+}
+
+/** @param {ItemDto} item */
+function seriesEntry(item) {
+  if (!item || !guid.test(item.Id ?? '') || typeof item.Name !== 'string' || item.Type !== 'Series') {
+    throw new Error('response');
+  }
+  return {
+    id: String(item.Id), title: item.Name, year: Number.isInteger(item.ProductionYear) ? item.ProductionYear : undefined,
+    overview: typeof item.Overview === 'string' ? item.Overview : '',
+    unplayedCount: Number.isInteger(item.UserData?.UnplayedItemCount) ? item.UserData?.UnplayedItemCount : undefined,
+  };
+}
+
+/** @param {ItemDto} item */
+function seasonEntry(item) {
+  if (!item || !guid.test(item.Id ?? '') || typeof item.Name !== 'string') {
+    throw new Error('response');
+  }
+  return {
+    id: String(item.Id), name: item.Name,
+    number: Number.isInteger(item.IndexNumber) ? item.IndexNumber : undefined,
+    unplayedCount: Number.isInteger(item.UserData?.UnplayedItemCount) ? item.UserData?.UnplayedItemCount : undefined,
+  };
+}
+
+/** @param {ItemDto} item */
+function episodeEntry(item) {
+  if (!item || !guid.test(item.Id ?? '') || typeof item.Name !== 'string' || item.Type !== 'Episode') {
+    throw new Error('response');
+  }
+  return {
+    id: String(item.Id), title: item.Name,
+    seriesId: typeof item.SeriesId === 'string' && guid.test(item.SeriesId) ? item.SeriesId : undefined,
+    seriesName: typeof item.SeriesName === 'string' ? item.SeriesName : '',
+    seasonId: typeof item.SeasonId === 'string' && guid.test(item.SeasonId) ? item.SeasonId : undefined,
+    seasonNumber: Number.isInteger(item.ParentIndexNumber) ? item.ParentIndexNumber : undefined,
+    episodeNumber: Number.isInteger(item.IndexNumber) ? item.IndexNumber : undefined,
+    episodeNumberEnd: Number.isInteger(item.IndexNumberEnd) ? item.IndexNumberEnd : undefined,
+    overview: typeof item.Overview === 'string' ? item.Overview : '',
+    duration: seconds(item.RunTimeTicks), position: seconds(item.UserData?.PlaybackPositionTicks),
+    played: item.UserData?.Played === true,
+  };
+}
+
+/** @param {ItemDto} item */
+function videoItem(item) {
+  if (!item || !guid.test(item.Id ?? '') || typeof item.Name !== 'string' || (item.Type !== 'Movie' && item.Type !== 'Episode')) {
+    throw new Error('response');
+  }
+  return {
+    id: String(item.Id),
+    type: /** @type {'movie' | 'episode'} */ (item.Type === 'Episode' ? 'episode' : 'movie'),
+    title: item.Name, year: Number.isInteger(item.ProductionYear) ? item.ProductionYear : undefined,
+    overview: typeof item.Overview === 'string' ? item.Overview : '',
+    duration: seconds(item.RunTimeTicks), position: seconds(item.UserData?.PlaybackPositionTicks),
+    seriesId: typeof item.SeriesId === 'string' && guid.test(item.SeriesId) ? item.SeriesId : undefined,
+    seriesName: typeof item.SeriesName === 'string' ? item.SeriesName : undefined,
+    seasonNumber: Number.isInteger(item.ParentIndexNumber) ? item.ParentIndexNumber : undefined,
+    episodeNumber: Number.isInteger(item.IndexNumber) ? item.IndexNumber : undefined,
+    episodeNumberEnd: Number.isInteger(item.IndexNumberEnd) ? item.IndexNumberEnd : undefined,
   };
 }
 
@@ -238,16 +303,68 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       if (!Array.isArray(result.Items) || !Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0) {
         throw new Error('response');
       }
-      const entries = /** @type {MovieDto[]} */ (result.Items).map(movie);
+      const entries = /** @type {ItemDto[]} */ (result.Items).map(movie);
+      const next = offset + entries.length;
+      return { entries, next: entries.length && next < result.TotalRecordCount ? next : null };
+    },
+    /** @param {string} search @param {number} offset */
+    async browseSeries(search, offset) {
+      const query = new URLSearchParams({
+        IncludeItemTypes: 'Series', Recursive: 'true', EnableUserData: 'true', EnableImages: 'false',
+        EnableTotalRecordCount: 'true', SortBy: 'PremiereDate,SortName', SortOrder: 'Descending,Ascending',
+        StartIndex: String(offset), Limit: String(pageSize),
+      });
+      if (search.trim()) query.set('SearchTerm', search.trim());
+      const result = await (await request(items + '?' + query)).json();
+      if (!Array.isArray(result.Items) || !Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0) {
+        throw new Error('response');
+      }
+      const entries = /** @type {ItemDto[]} */ (result.Items).map(seriesEntry);
+      const next = offset + entries.length;
+      return { entries, next: entries.length && next < result.TotalRecordCount ? next : null };
+    },
+    /** @param {string} seriesId */
+    async seriesSeasons(seriesId) {
+      if (!guid.test(seriesId)) throw new Error('response');
+      const query = new URLSearchParams({ UserId: login.User.Id, EnableUserData: 'true', EnableImages: 'false' });
+      const [item, result] = await Promise.all([
+        request(items + '/' + seriesId).then(response => response.json()),
+        request('Shows/' + seriesId + '/Seasons?' + query).then(response => response.json()),
+      ]);
+      const show = seriesEntry(item);
+      if (!Array.isArray(result.Items)) throw new Error('response');
+      const seasons = /** @type {ItemDto[]} */ (result.Items).map(seasonEntry);
+      return { ...show, seasons };
+    },
+    /** @param {string} seriesId @param {string} [seasonId] */
+    async seasonEpisodes(seriesId, seasonId) {
+      if (!guid.test(seriesId) || (seasonId !== undefined && !guid.test(seasonId))) throw new Error('response');
+      const query = new URLSearchParams({ UserId: login.User.Id, Fields: 'Overview', EnableUserData: 'true', EnableImages: 'false' });
+      if (seasonId) query.set('SeasonId', seasonId);
+      const result = await (await request('Shows/' + seriesId + '/Episodes?' + query)).json();
+      if (!Array.isArray(result.Items)) throw new Error('response');
+      return /** @type {ItemDto[]} */ (result.Items).map(episodeEntry);
+    },
+    /** @param {number} offset */
+    async nextUp(offset) {
+      const query = new URLSearchParams({
+        UserId: login.User.Id, EnableUserData: 'true', EnableImages: 'false', EnableTotalRecordCount: 'true',
+        StartIndex: String(offset), Limit: String(pageSize),
+      });
+      const result = await (await request('Shows/NextUp?' + query)).json();
+      if (!Array.isArray(result.Items) || !Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0) {
+        throw new Error('response');
+      }
+      const entries = /** @type {ItemDto[]} */ (result.Items).map(episodeEntry);
       const next = offset + entries.length;
       return { entries, next: entries.length && next < result.TotalRecordCount ? next : null };
     },
     /** @param {string} id @param {string} [selectedVersionId] */
     async details(id, selectedVersionId) {
       if (!guid.test(id)) throw new Error('response');
-      /** @type {MovieDto} */
+      /** @type {ItemDto} */
       const item = await (await request(items + '/' + id)).json();
-      const detail = movie(item);
+      const detail = videoItem(item);
       const baseChapters = movieChapters(item.Chapters, detail.duration);
       /** @type {MediaSourceDto[]} */
       const rawSources = [];
@@ -270,7 +387,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         let position = 0, chapters = /** @type {{ start: number, title: string }[]} */ ([]);
         if (rawSources.length > 1) {
           try {
-            /** @type {MovieDto} */
+            /** @type {ItemDto} */
             const versionItem = await (await request(items + '/' + sourceId)).json();
             const versionDuration = seconds(versionItem?.RunTimeTicks);
             if (versionDuration > 0) duration = versionDuration;

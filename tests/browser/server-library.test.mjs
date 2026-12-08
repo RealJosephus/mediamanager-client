@@ -422,6 +422,136 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
   await page.getByRole('button', { name: 'Sign in' }).waitFor();
 });
 
+test('browses TV shows, seasons, episodes and next up and plays through to the next episode', { timeout: 90000 }, async t => {
+  const player = await listen(t, await createPlayerServer());
+  const directory = await mkdtemp(join(tmpdir(), 'mm-library-shows-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const encodeEpisode = (name, frequency) => {
+    const file = join(directory, name);
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=4',
+      '-f', 'lavfi', '-i', `sine=frequency=${frequency}:sample_rate=48000`, '-t', '10',
+      '-c:v', 'libvpx', '-c:a', 'libopus', '-threads', '1', '-g', '4', file]);
+    return readFile(file);
+  };
+  const [ep1Bytes, ep2Bytes] = await Promise.all([encodeEpisode('ep1.webm', 480), encodeEpisode('ep2.webm', 960)]);
+  const user = 'a'.repeat(32), token = 'b'.repeat(32);
+  const seriesId = '1'.repeat(32), s1Id = '2'.repeat(32), s2Id = '3'.repeat(32), ep1Id = '4'.repeat(32), ep2Id = '5'.repeat(32), ep3Id = '6'.repeat(32);
+  const saved = new Map([[ep1Id, 0], [ep2Id, 40000000], [ep3Id, 0]]);
+  const requests = [];
+  let sessions = 0;
+  const api = await listen(t, createServer(async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', player);
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, range');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, OPTIONS');
+    res.setHeader('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Range');
+    if (req.method === 'OPTIONS') { res.writeHead(204).end(); return; }
+    const url = new URL(req.url, 'http://localhost');
+    const parts = [];
+    for await (const part of req) parts.push(part);
+    const body = parts.length ? JSON.parse(Buffer.concat(parts)) : undefined;
+    requests.push({ url, method: req.method, body });
+    const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    const streamMatch = /^\/media\/Videos\/([^/]+)\/stream$/.exec(url.pathname);
+    if (streamMatch && url.searchParams.get('ApiKey') === token) {
+      const media = streamMatch[1] === ep2Id ? ep2Bytes : ep1Bytes;
+      const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+      const start = Number(range?.[1] ?? 0), end = Math.min(Number(range?.[2] || media.length - 1), media.length - 1);
+      if (range) res.setHeader('Content-Range', `bytes ${start}-${end}/${media.length}`);
+      res.writeHead(range ? 206 : 200, { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1 })
+        .end(req.method === 'HEAD' ? undefined : media.subarray(start, end + 1));
+      return;
+    }
+    if (url.pathname === '/media/Users/AuthenticateByName') {
+      json(200, { User: { Id: user, Name: 'Series viewer' }, AccessToken: token });
+      return;
+    }
+    if (!req.headers.authorization?.includes('Token="' + token + '"')) { json(401, {}); return; }
+    if (url.pathname === '/media/Users/' + user + '/Items') {
+      if (url.searchParams.get('IncludeItemTypes') === 'Series') {
+        json(200, { Items: [{ Id: seriesId, Type: 'Series', Name: 'Starlight', ProductionYear: 2026 }], TotalRecordCount: 1, StartIndex: 0 });
+      } else json(200, { Items: [], TotalRecordCount: 0, StartIndex: 0 });
+    } else if (url.pathname === '/media/Users/' + user + '/Items/' + seriesId) {
+      json(200, { Id: seriesId, Type: 'Series', Name: 'Starlight', ProductionYear: 2026, Overview: 'Orbital chronicle.' });
+    } else if (url.pathname === '/media/Shows/' + seriesId + '/Seasons') {
+      json(200, { Items: [
+        { Id: s1Id, Type: 'Season', Name: 'Season 1', IndexNumber: 1 },
+        { Id: s2Id, Type: 'Season', Name: 'Season 2', IndexNumber: 2 },
+      ] });
+    } else if (url.pathname === '/media/Shows/' + seriesId + '/Episodes') {
+      const season = url.searchParams.get('SeasonId');
+      json(200, { Items: season === s2Id ? [
+        { Id: ep3Id, Type: 'Episode', Name: 'Orbit', SeriesId: seriesId, SeriesName: 'Starlight', SeasonId: s2Id,
+          ParentIndexNumber: 2, IndexNumber: 1, RunTimeTicks: 100000000, UserData: { PlaybackPositionTicks: saved.get(ep3Id) } },
+      ] : [
+        { Id: ep1Id, Type: 'Episode', Name: 'Launch', SeriesId: seriesId, SeriesName: 'Starlight', SeasonId: s1Id,
+          ParentIndexNumber: 1, IndexNumber: 1, IndexNumberEnd: 2, RunTimeTicks: 100000000, UserData: { PlaybackPositionTicks: saved.get(ep1Id) } },
+        { Id: ep2Id, Type: 'Episode', Name: 'Drift', SeriesId: seriesId, SeriesName: 'Starlight', SeasonId: s1Id,
+          ParentIndexNumber: 1, IndexNumber: 3, RunTimeTicks: 100000000, UserData: { PlaybackPositionTicks: saved.get(ep2Id) } },
+      ] });
+    } else if (url.pathname === '/media/Shows/NextUp') {
+      json(200, { Items: [
+        { Id: ep2Id, Type: 'Episode', Name: 'Drift', SeriesId: seriesId, SeriesName: 'Starlight', SeasonId: s1Id,
+          ParentIndexNumber: 1, IndexNumber: 3, RunTimeTicks: 100000000, UserData: { PlaybackPositionTicks: saved.get(ep2Id) } },
+      ], TotalRecordCount: 1 });
+    } else if (url.pathname === '/media/Users/' + user + '/Items/' + ep1Id) {
+      json(200, { Id: ep1Id, Type: 'Episode', Name: 'Launch', SeriesId: seriesId, SeriesName: 'Starlight',
+        ParentIndexNumber: 1, IndexNumber: 1, IndexNumberEnd: 2, Overview: 'Double premiere.', RunTimeTicks: 100000000,
+        UserData: { PlaybackPositionTicks: saved.get(ep1Id) } });
+    } else if (url.pathname === '/media/Users/' + user + '/Items/' + ep2Id) {
+      json(200, { Id: ep2Id, Type: 'Episode', Name: 'Drift', SeriesId: seriesId, SeriesName: 'Starlight',
+        ParentIndexNumber: 1, IndexNumber: 3, Overview: 'Mid-season.', RunTimeTicks: 100000000,
+        UserData: { PlaybackPositionTicks: saved.get(ep2Id) } });
+    } else if (/^\/media\/Items\/[^/]+\/PlaybackInfo$/.test(url.pathname)) {
+      const id = url.pathname.split('/')[3];
+      json(200, { PlaySessionId: String(++sessions).padStart(32, 'e'), MediaSources: [{
+        Id: id, Container: 'webm', SupportsDirectPlay: true,
+        MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'vp8' }, { Type: 'Audio', Index: 1, Codec: 'opus', IsDefault: true }],
+      }] });
+    } else if (url.pathname.startsWith('/media/Sessions/Playing')) {
+      if (url.pathname.endsWith('/Stopped')) saved.set(body.ItemId, body.PositionTicks);
+      res.writeHead(204).end();
+    } else if (url.pathname === '/media/Sessions/Logout') res.writeHead(204).end();
+    else json(404, {});
+  }));
+
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(player);
+  await page.getByRole('button', { name: 'Media library' }).click();
+  await page.getByLabel('Server URL').fill(api + '/media');
+  await page.getByLabel('Username').fill('Series viewer');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'TV shows' }).click();
+  await page.getByRole('button', { name: 'Starlight 2026', exact: true }).click();
+  await page.getByText('Orbital chronicle.').waitFor();
+  assert.equal(await page.locator('select').count(), 0);
+  const seasonGroup = page.getByRole('group', { name: 'Season' });
+  await chooseTrack(seasonGroup, 'Season 2');
+  await page.getByRole('button', { name: 'S2E1 · Orbit 0:10', exact: true }).waitFor();
+  await chooseTrack(seasonGroup, 'Season 1');
+  await page.getByRole('button', { name: 'S1E1–2 · Launch 0:10', exact: true }).click();
+  await page.getByText('Starlight · S1E1–2').waitFor();
+  await page.getByRole('button', { name: 'Start playback', exact: true }).click();
+  const pause = page.getByRole('button', { name: 'Pause', exact: true });
+  await pause.waitFor();
+  await outputTone(page, 480);
+
+  await page.getByRole('button', { name: 'Next episode' }).click();
+  await page.getByText('Starlight · S1E3').waitFor();
+  await page.getByRole('button', { name: 'Resume playback' }).click();
+  await pause.waitFor();
+  await outputTone(page, 960);
+  await page.getByRole('button', { name: 'Back to episodes' }).click();
+  await page.getByRole('button', { name: 'Back to TV shows' }).click();
+  await page.getByRole('button', { name: 'Next up' }).click();
+  await page.getByRole('button', { name: /^Starlight · S1E3 · Drift 0:/ }).waitFor();
+  const stops = requests.filter(({ url }) => url.pathname.endsWith('/Stopped'));
+  assert.deepEqual(stops.map(({ body }) => body.ItemId), [ep1Id, ep2Id]);
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByRole('button', { name: 'Sign in' }).waitFor();
+});
+
 async function playFromLibrary(t, engine, format) {
   const player = await listen(t, await createPlayerServer());
   const directory = await mkdtemp(join(tmpdir(), 'mm-library-playback-'));

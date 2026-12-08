@@ -1,10 +1,14 @@
 import type { connectCatalog } from '../../../packages/plugins/source-mediamanager/catalog.mjs';
 
 type Catalog = Awaited<ReturnType<typeof connectCatalog>>;
-type Commands = Pick<Catalog, 'browse' | 'details' | 'signOut' | 'prepare' | 'update'> & {
+type Commands = Pick<Catalog, 'browse' | 'browseSeries' | 'seriesSeasons' | 'seasonEpisodes' | 'nextUp' | 'details' | 'signOut' | 'prepare' | 'update'> & {
   connect(input: Omit<Parameters<typeof connectCatalog>[0], 'version'>): Promise<string>;
 };
 export type LibraryPage = Awaited<ReturnType<Catalog['browse']>>;
+export type LibrarySeriesPage = Awaited<ReturnType<Catalog['browseSeries']>>;
+export type LibrarySeries = Awaited<ReturnType<Catalog['seriesSeasons']>>;
+export type LibraryEpisode = Awaited<ReturnType<Catalog['seasonEpisodes']>>[number];
+export type LibraryNextUpPage = Awaited<ReturnType<Catalog['nextUp']>>;
 export type LibraryMovie = Awaited<ReturnType<Catalog['details']>>;
 export type LibraryStream = Awaited<ReturnType<Catalog['prepare']>>;
 export type LibraryRequest = {
