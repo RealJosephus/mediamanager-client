@@ -167,8 +167,22 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         stop()
     }
 
+    /// Side-effect-free state read for AVPictureInPictureSampleBufferPlaybackDelegate query callbacks (H-10).
+    private func queryState() -> [String: Any]? {
+        guard let player, let result = try? readJSON(mm_ios_player_snapshot(player, false)) else { return nil }
+        if result["error"] is String {
+            DispatchQueue.main.async { [weak self] in self?.stop() }
+            return nil
+        }
+        return result
+    }
+
     func chooseFile(from host: UIViewController, completion: @escaping (Result<Void, Error>) -> Void) {
-        guard selection == nil, host.viewIfLoaded?.window != nil else {
+        var presenter = host
+        while let presented = presenter.presentedViewController, !presented.isBeingDismissed {
+            presenter = presented
+        }
+        guard selection == nil, presenter.viewIfLoaded?.window != nil, !presenter.isBeingDismissed else {
             completion(.failure(NativePlaybackError("The document picker is unavailable")))
             return
         }
@@ -181,7 +195,7 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         selection = completion
         picker = sheet
         sheet.delegate = self
-        host.present(sheet, animated: true)
+        presenter.present(sheet, animated: true)
         sheet.presentationController?.delegate = self
     }
 
@@ -276,18 +290,18 @@ extension NativePlaybackSession: AVPictureInPictureControllerDelegate, AVPicture
     }
 
     func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool {
-        (try? snapshot()["paused"] as? Bool) ?? true
+        (queryState()?["paused"] as? Bool) ?? true
     }
 
     func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {
-        guard let duration = (try? snapshot()["duration"]) as? Double, duration > 0 else { return .invalid }
+        guard let duration = queryState()?["duration"] as? Double, duration.isFinite, duration > 0 else { return .invalid }
         return CMTimeRange(start: .zero, duration: CMTime(seconds: duration, preferredTimescale: 1000000))
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, skipByInterval interval: CMTime,
                                     completion completionHandler: @escaping () -> Void) {
         defer { completionHandler() }
-        guard controller === pip, let state = try? snapshot(), let position = state["time"] as? Double,
+        guard controller === pip, let state = queryState(), let position = state["time"] as? Double,
               let duration = seekableDuration(state), interval.seconds.isFinite else { return }
         try? seek(max(0, min(duration, position + interval.seconds)))
     }

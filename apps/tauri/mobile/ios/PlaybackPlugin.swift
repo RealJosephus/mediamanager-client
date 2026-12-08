@@ -9,12 +9,16 @@ private struct FullscreenArgs: Decodable { let enabled: Bool }
 
 final class PlaybackPlugin: Plugin {
     @MainActor private weak var web: WKWebView?
+    @MainActor private var originalWebAppearance: (opaque: Bool, webBg: UIColor?, scrollBg: UIColor?)?
     @MainActor private var surface: PlaybackVideoSurface?
     @MainActor private var session: NativePlaybackSession?
 
     override func load(webview: WKWebView) {
         DispatchQueue.main.async {
-            if self.web !== webview { self.releaseSurface() }
+            if self.web !== webview {
+                self.releaseSurface()
+                self.originalWebAppearance = (webview.isOpaque, webview.backgroundColor, webview.scrollView.backgroundColor)
+            }
             self.web = webview
             webview.isOpaque = false
             webview.backgroundColor = .clear
@@ -35,6 +39,12 @@ final class PlaybackPlugin: Plugin {
         session = nil
         surface?.detach()
         surface = nil
+        if let web, let saved = originalWebAppearance {
+            web.isOpaque = saved.opaque
+            web.backgroundColor = saved.webBg
+            web.scrollView.backgroundColor = saved.scrollBg
+            originalWebAppearance = nil
+        }
     }
 
     @MainActor private func playback() throws -> NativePlaybackSession {

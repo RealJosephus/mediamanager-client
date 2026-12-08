@@ -32,8 +32,9 @@ impl Surface {
 
 impl Drop for Surface {
     fn drop(&mut self) {
-        if let Surface::Wayland(host) = self {
-            unsafe { mm_wayland_destroy(host.as_ptr()) };
+        match self {
+            Surface::Wayland(host) => unsafe { mm_wayland_destroy(host.as_ptr()) },
+            Surface::X11(back) => back.close(),
         }
     }
 }

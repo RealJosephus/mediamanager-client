@@ -37,23 +37,40 @@ static bool publish(struct mm_subtitle_overlay *overlay, struct mp_image *image,
     ANativeWindow_Buffer buffer;
     if (ANativeWindow_lock(overlay->window, &buffer, &area) < 0)
         return false;
-    bool fits = buffer.format == WINDOW_FORMAT_RGBA_8888 && buffer.width == overlay->width
-                && buffer.height == overlay->height;
+    bool valid_buffer = buffer.bits != NULL && buffer.format == WINDOW_FORMAT_RGBA_8888
+                        && buffer.width > 0 && buffer.height > 0 && buffer.stride >= buffer.width;
+    bool fits = valid_buffer && buffer.width == overlay->width && buffer.height == overlay->height;
     if (fits) {
-        // The window can expand the requested dirty region when it reuses an older buffer.
-        for (int y = area.top; y < area.bottom; y++) {
-            uint8_t *dst = (uint8_t *)buffer.bits + 4 * (y * buffer.stride + area.left);
-            if (!image) {
-                memset(dst, 0, (area.right - area.left) * 4);
-                continue;
+        // Clamp the compositor-adjusted dirty rect strictly inside the locked buffer bounds.
+        int left = area.left < 0 ? 0 : area.left;
+        int top = area.top < 0 ? 0 : area.top;
+        int right = area.right > buffer.width ? buffer.width : area.right;
+        int bottom = area.bottom > buffer.height ? buffer.height : area.bottom;
+        if (left < right && top < bottom) {
+            size_t span_bytes = (size_t)(right - left) * 4;
+            size_t dst_stride = (size_t)buffer.stride;
+            for (int y = top; y < bottom; y++) {
+                size_t dst_offset = ((size_t)y * dst_stride + (size_t)left) * 4;
+                uint8_t *dst = (uint8_t *)buffer.bits + dst_offset;
+                if (!image) {
+                    memset(dst, 0, span_bytes);
+                    continue;
+                }
+                const uint8_t *src = image->planes[0] + (ptrdiff_t)y * image->stride[0] + (size_t)left * 4;
+                for (int x = left; x < right; x++, src += 4, dst += 4) {
+                    dst[0] = src[2];
+                    dst[1] = src[1];
+                    dst[2] = src[0];
+                    dst[3] = src[3];
+                }
             }
-            const uint8_t *src = image->planes[0] + y * image->stride[0] + 4 * area.left;
-            for (int x = area.left; x < area.right; x++, src += 4, dst += 4) {
-                dst[0] = src[2];
-                dst[1] = src[1];
-                dst[2] = src[0];
-                dst[3] = src[3];
-            }
+        }
+    } else if (valid_buffer) {
+        // Avoid posting uninitialized pixels if the window returned a transient mismatched geometry.
+        size_t row_bytes = (size_t)buffer.width * 4;
+        size_t dst_stride = (size_t)buffer.stride;
+        for (int y = 0; y < buffer.height; y++) {
+            memset((uint8_t *)buffer.bits + ((size_t)y * dst_stride) * 4, 0, row_bytes);
         }
     }
     return ANativeWindow_unlockAndPost(overlay->window) == 0 && fits;

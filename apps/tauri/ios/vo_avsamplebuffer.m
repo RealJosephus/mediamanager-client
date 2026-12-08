@@ -21,11 +21,13 @@ static int preinit(struct vo *vo)
 {
     struct priv *p = vo->priv;
     AVSampleBufferDisplayLayer *layer = (AVSampleBufferDisplayLayer *)(intptr_t)p->layer_id;
-    if (!layer || !layer.controlTimebase) return -1;
+    if (!layer) return -1;
+    CMTimebaseRef timebase = layer.controlTimebase;
+    if (!timebase) return -1;
     if (av_hwdevice_ctx_create(&p->hwctx.av_device_ref, AV_HWDEVICE_TYPE_VIDEOTOOLBOX, NULL, NULL, 0) < 0)
         return -1;
     p->layer = [layer retain];
-    p->clock = (CMTimebaseRef)CFRetain(layer.controlTimebase);
+    p->clock = (CMTimebaseRef)CFRetain(timebase);
     p->paused = CMTimebaseGetRate(p->clock) == 0;
     p->hwctx.driver_name = "avsamplebuffer";
     p->hwctx.hw_imgfmt = IMGFMT_VIDEOTOOLBOX;
@@ -71,8 +73,12 @@ static void flip_page(struct vo *vo)
         }
         // mpv calls flip_page at the movie's presentation deadline, including paused seeks.
         CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(p->pending, true);
-        CFDictionarySetValue((CFMutableDictionaryRef)CFArrayGetValueAtIndex(attachments, 0),
-                             kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue);
+        if (attachments && CFArrayGetCount(attachments) > 0) {
+            CFMutableDictionaryRef dict = (CFMutableDictionaryRef)CFArrayGetValueAtIndex(attachments, 0);
+            if (dict) {
+                CFDictionarySetValue(dict, kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue);
+            }
+        }
         if (!p->layer.readyForMoreMediaData && p->paused) [p->layer flush];
         if (p->layer.readyForMoreMediaData) [p->layer enqueueSampleBuffer:p->pending];
     }

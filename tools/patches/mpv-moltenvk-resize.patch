@@ -14,12 +14,13 @@
  
 --- a/video/out/vulkan/context_moltenvk.m
 +++ b/video/out/vulkan/context_moltenvk.m
-@@ -17,20 +17,43 @@
+@@ -17,20 +17,45 @@
  
  #include <CoreGraphics/CoreGraphics.h>
  #include <QuartzCore/CAMetalLayer.h>
 -#include <MoltenVK/mvk_vulkan.h>
 +#import <Foundation/Foundation.h>
++#include <math.h>
  
  #include "common.h"
  #include "context.h"
@@ -55,11 +56,12 @@
 +        }
 +        [p->layer removeObserver:p->observer forKeyPath:@"drawableSize"];
 +        [p->observer release];
++        p->observer = NULL;
 +    }
      ra_vk_ctx_uninit(ctx);
      mpvk_uninit(&p->vk);
  }
-@@ -58,7 +81,11 @@
+@@ -58,7 +83,11 @@
      struct ra_ctx_params params = {0};
  
      VkInstance inst = vk->vkinst->instance;
@@ -72,7 +74,7 @@
      if (res != VK_SUCCESS) {
          MP_MSG(ctx, msgl, "Failed creating MoltenVK surface\n");
          goto fail;
-@@ -67,6 +94,9 @@
+@@ -67,6 +96,9 @@
      if (!ra_vk_ctx_init(ctx, vk, params, VK_PRESENT_MODE_FIFO_KHR))
          goto fail;
  
@@ -82,13 +84,17 @@
      return true;
  fail:
      moltenvk_uninit(ctx);
-@@ -77,18 +107,28 @@
+@@ -77,18 +109,34 @@
  {
      struct priv *p = ctx->priv;
      CGSize s = p->layer.drawableSize;
 -    ra_vk_ctx_resize(ctx, s.width, s.height);
 -    return true;
-+    return ra_vk_ctx_resize(ctx, s.width, s.height);
++    int w = (int)llround(s.width);
++    int h = (int)llround(s.height);
++    if (w <= 0 || h <= 0)
++        return false;
++    return ra_vk_ctx_resize(ctx, w, h);
  }
  
  static int moltenvk_control(struct ra_ctx *ctx, int *events, int request, void *arg)
@@ -98,8 +104,10 @@
 +        return VO_NOTIMPL;
 +    struct priv *p = ctx->priv;
 +    CGSize size = p->layer.drawableSize;
-+    if (size.width > 0 && size.height > 0 &&
-+        (size.width != ctx->vo->dwidth || size.height != ctx->vo->dheight)) {
++    int w = (int)llround(size.width);
++    int h = (int)llround(size.height);
++    if (w > 0 && h > 0 &&
++        (w != ctx->vo->dwidth || h != ctx->vo->dheight)) {
 +        if (!moltenvk_reconfig(ctx))
 +            return VO_ERROR;
 +        *events |= VO_EVENT_RESIZE | VO_EVENT_EXPOSE;

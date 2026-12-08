@@ -3,6 +3,8 @@ package dev.mediamanager.playback
 import dev.mediamanager.client.R
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -13,8 +15,17 @@ import android.webkit.WebView
 object PlaybackRenderer {
     private var lastRestart = -1L
 
+    private fun findActivity(context: Context?): Activity? {
+        var current = context
+        while (current is ContextWrapper) {
+            if (current is Activity) return current
+            current = current.baseContext
+        }
+        return current as? Activity
+    }
+
     fun recover(view: WebView): Boolean {
-        val activity = view.context as? Activity ?: return false
+        val activity = findActivity(view.context) ?: return false
         (view.parent as? ViewGroup)?.removeView(view)
         view.destroy()
         if (activity.isFinishing || activity.isDestroyed) return true

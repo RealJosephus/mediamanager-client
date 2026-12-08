@@ -44,6 +44,8 @@
 void *mm_metal_create(void *parent) {
     NSView *container = (__bridge NSView *)parent;
     if (!container) return NULL;
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    if (!device) return NULL;
     MMVideoView *video = [[MMVideoView alloc] initWithFrame:container.bounds];
     video.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     video.wantsLayer = YES;

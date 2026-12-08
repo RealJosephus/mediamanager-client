@@ -36,7 +36,7 @@ static void update_size(GtkWidget *widget, void *unused, struct video_surface *v
 {
     GdkWindow *window = gtk_widget_get_window(widget);
     if (!window) return;
-    int scale = gtk_widget_get_scale_factor(widget);
+    int scale = MAX(1, gtk_widget_get_scale_factor(widget));
     int width = MAX(1, gdk_window_get_width(window)) * scale;
     int height = MAX(1, gdk_window_get_height(window)) * scale;
     wl_surface_set_buffer_scale(video->host.surface, scale);
@@ -74,6 +74,7 @@ struct mm_wayland_host *mm_wayland_create(GtkWidget *owner)
     wl_proxy_set_queue((struct wl_proxy *)wrapper, queue);
     struct wl_registry *registry = wl_display_get_registry(wrapper);
     wl_proxy_wrapper_destroy(wrapper);
+    if (!registry) { wl_event_queue_destroy(queue); return NULL; }
     struct wl_subcompositor *sub = NULL;
     const struct wl_registry_listener listener = { global, removed };
     wl_registry_add_listener(registry, &listener, &sub);
@@ -85,15 +86,27 @@ struct mm_wayland_host *mm_wayland_create(GtkWidget *owner)
         if (sub) wl_subcompositor_destroy(sub);
         return NULL;
     }
-    struct video_surface *video = g_new0(struct video_surface, 1);
-    video->host = (struct mm_wayland_host){display, wl_compositor_create_surface(compositor), get_size, listen_resize};
-    video->role = wl_subcompositor_get_subsurface(sub, video->host.surface, parent);
+    struct wl_surface *surface = wl_compositor_create_surface(compositor);
+    if (!surface) {
+        wl_subcompositor_destroy(sub);
+        return NULL;
+    }
+    struct wl_subsurface *role = wl_subcompositor_get_subsurface(sub, surface, parent);
     wl_subcompositor_destroy(sub);
+    if (!role) {
+        wl_surface_destroy(surface);
+        return NULL;
+    }
+    struct video_surface *video = g_new0(struct video_surface, 1);
+    video->host = (struct mm_wayland_host){display, surface, get_size, listen_resize};
+    video->role = role;
     wl_subsurface_place_below(video->role, parent);
     wl_subsurface_set_desync(video->role);
     struct wl_region *empty = wl_compositor_create_region(compositor);
-    wl_surface_set_input_region(video->host.surface, empty);
-    wl_region_destroy(empty);
+    if (empty) {
+        wl_surface_set_input_region(video->host.surface, empty);
+        wl_region_destroy(empty);
+    }
     cairo_region_t *transparent = cairo_region_create();
     gdk_window_set_opaque_region(window, transparent);
     cairo_region_destroy(transparent);

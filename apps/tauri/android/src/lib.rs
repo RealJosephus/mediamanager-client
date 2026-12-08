@@ -6,11 +6,13 @@ use jni::JNIEnv;
 use jni::objects::{GlobalRef, JClass, JObject, JString};
 use jni::sys::{JNI_TRUE, jboolean, jdouble, jint, jlong, jstring};
 use mediamanager_native_playback::{NativePlayer, TrackKind};
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{
+    Mutex, OnceLock,
+    atomic::{AtomicI64, Ordering},
+};
 
 #[link(name = "avcodec")]
 unsafe extern "C" {
@@ -18,22 +20,37 @@ unsafe extern "C" {
 }
 
 type Player = NativePlayer<(GlobalRef, Option<GlobalRef>)>;
-thread_local! { static PLAYERS: RefCell<HashMap<jlong, Player>> = RefCell::new(HashMap::new()); }
+struct SendPlayer(Player);
+// Safety: All access to a Player handle is serialized under the PLAYERS Mutex (H-07).
+unsafe impl Send for SendPlayer {}
+
+fn players_map() -> &'static Mutex<HashMap<jlong, SendPlayer>> {
+    static PLAYERS: OnceLock<Mutex<HashMap<jlong, SendPlayer>>> = OnceLock::new();
+    PLAYERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
 static NEXT_ID: AtomicI64 = AtomicI64::new(1);
 
 fn with_player<T>(
     id: jlong,
     op: impl FnOnce(&mut Player) -> Result<T, String>,
 ) -> Result<T, String> {
-    PLAYERS
-        .with_borrow_mut(|players| op(players.get_mut(&id).ok_or("The video surface is closed")?))
+    let mut players = players_map()
+        .lock()
+        .map_err(|_| "The playback table is poisoned".to_owned())?;
+    op(&mut players
+        .get_mut(&id)
+        .ok_or("The video surface is closed")?
+        .0)
 }
 
 fn checked<T: Default>(env: &mut JNIEnv, result: Result<T, String>) -> T {
     match result {
         Ok(value) => value,
         Err(message) => {
-            let _ = env.throw_new("java/lang/IllegalStateException", message);
+            // Preserve any existing pending JNI exception instead of double-throwing (L-13).
+            if !env.exception_check().unwrap_or(false) {
+                let _ = env.throw_new("java/lang/IllegalStateException", message);
+            }
             T::default()
         }
     }
@@ -76,7 +93,10 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_attach(
             )?
         };
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        PLAYERS.with_borrow_mut(|players| players.insert(id, player));
+        players_map()
+            .lock()
+            .map_err(|_| "The playback table is poisoned".to_owned())?
+            .insert(id, SendPlayer(player));
         Ok(id)
     })();
     checked(&mut env, result)
@@ -240,7 +260,11 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_chooseTrac
     };
     checked(
         &mut env,
-        with_player(id, |p| p.select_track(revision as u64, kind, track as u32)),
+        (|| {
+            let rev = u64::try_from(revision).map_err(|_| "Invalid track revision".to_owned())?;
+            let track_id = u32::try_from(track).map_err(|_| "Invalid track identifier".to_owned())?;
+            with_player(id, |p| p.select_track(rev, kind, track_id))
+        })(),
     );
 }
 
@@ -291,5 +315,6 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_release(
     _: JClass,
     id: jlong,
 ) {
-    PLAYERS.with_borrow_mut(|players| players.remove(&id));
+    let removed = players_map().lock().ok().and_then(|mut players| players.remove(&id));
+    drop(removed);
 }

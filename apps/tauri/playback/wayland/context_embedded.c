@@ -17,17 +17,21 @@ static void wake(void *context)
 static void uninit(struct ra_ctx *ctx)
 {
     struct priv *p = ctx->priv;
-    p->host->listen(p->host, NULL, NULL);
+    if (p && p->host)
+        p->host->listen(p->host, NULL, NULL);
     ra_vk_ctx_uninit(ctx);
-    mpvk_uninit(&p->vk);
-    wl_surface_attach(p->host->surface, NULL, 0, 0);
-    wl_surface_commit(p->host->surface);
-    wl_display_flush(p->host->display);
+    if (p)
+        mpvk_uninit(&p->vk);
+    if (p && p->host) {
+        wl_surface_attach(p->host->surface, NULL, 0, 0);
+        wl_surface_commit(p->host->surface);
+        wl_display_flush(p->host->display);
+    }
 }
 
 static bool init(struct ra_ctx *ctx)
 {
-    if (ctx->opts.probing || ctx->vo->opts->WinID <= 0)
+    if (ctx->opts.probing || ctx->vo->opts->WinID == 0)
         return false;
     struct priv *p = ctx->priv = talloc_zero(ctx, struct priv);
     p->host = (struct mm_wayland_host *)(intptr_t)ctx->vo->opts->WinID;
@@ -53,8 +57,10 @@ failed:
 static bool reconfig(struct ra_ctx *ctx)
 {
     struct priv *p = ctx->priv;
-    int width, height;
+    int width = 0, height = 0;
     p->host->size(p->host, &width, &height);
+    if (width <= 0 || height <= 0)
+        return false;
     return ra_vk_ctx_resize(ctx, width, height);
 }
 
@@ -63,9 +69,9 @@ static int control(struct ra_ctx *ctx, int *events, int request, void *arg)
     if (request != VOCTRL_CHECK_EVENTS)
         return VO_NOTIMPL;
     struct priv *p = ctx->priv;
-    int width, height;
+    int width = 0, height = 0;
     p->host->size(p->host, &width, &height);
-    if (width != ctx->vo->dwidth || height != ctx->vo->dheight) {
+    if (width > 0 && height > 0 && (width != ctx->vo->dwidth || height != ctx->vo->dheight)) {
         if (!ra_vk_ctx_resize(ctx, width, height))
             return VO_ERROR;
         *events |= VO_EVENT_RESIZE | VO_EVENT_EXPOSE;

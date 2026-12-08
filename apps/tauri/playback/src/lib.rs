@@ -1,6 +1,6 @@
 use libmpv2_sys as mpv;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, CString};
 use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,6 +11,7 @@ static NEXT_TRACK_REVISION: AtomicU64 = AtomicU64::new(1);
 pub struct NativePlayer<S> {
     core: NonNull<mpv::mpv_handle>,
     track_revision: Cell<u64>,
+    pending_error: RefCell<Option<String>>,
     _surface: S,
 }
 
@@ -122,7 +123,7 @@ impl<S> NativePlayer<S> {
     ) -> Result<Self, String> {
         let player = Self::create(
             surface,
-            (reference.as_ptr() as usize).to_string(),
+            (reference.as_ptr() as usize as i64).to_string(),
             "android",
             allow_software_gpu,
         )?;
@@ -130,7 +131,7 @@ impl<S> NativePlayer<S> {
             player.command(&[
                 "set",
                 "android-subtitle-wid",
-                &(subtitles.as_ptr() as usize).to_string(),
+                &(subtitles.as_ptr() as usize as i64).to_string(),
             ])?;
         }
         Ok(player)
@@ -148,7 +149,7 @@ impl<S> NativePlayer<S> {
     ) -> Result<Self, String> {
         Self::create(
             surface,
-            (layer.as_ptr() as usize).to_string(),
+            (layer.as_ptr() as usize as i64).to_string(),
             "moltenvk",
             allow_software_gpu,
         )
@@ -166,7 +167,7 @@ impl<S> NativePlayer<S> {
     ) -> Result<Self, String> {
         Self::create(
             surface,
-            (host.as_ptr() as usize).to_string(),
+            (host.as_ptr() as usize as i64).to_string(),
             "wayland-embed",
             allow_software_gpu,
         )
@@ -184,6 +185,7 @@ impl<S> NativePlayer<S> {
         let player = Self {
             core,
             track_revision: Cell::new(0),
+            pending_error: RefCell::new(None),
             _surface: surface,
         };
         for (name, value) in [
@@ -352,7 +354,7 @@ impl<S> NativePlayer<S> {
             self.command(&[
                 "set",
                 "vo-avsamplebuffer-layer",
-                &(layer.as_ptr() as usize).to_string(),
+                &(layer.as_ptr() as usize as i64).to_string(),
             ])?;
             self.command(&["set", "vo", "avsamplebuffer"])
         } else {
@@ -436,6 +438,7 @@ impl<S> NativePlayer<S> {
     }
 
     pub fn tracks(&self) -> PlaybackTracks {
+        self.drain_events();
         let revision = self.track_revision.get();
         let mut chapters: Vec<PlaybackChapter> = Vec::new();
         if revision != 0 {
@@ -539,16 +542,15 @@ impl<S> NativePlayer<S> {
         }
     }
 
-    /// mpv accepts loadfile before it has opened the stream. Read the resulting decoder error.
-    pub fn take_error(&mut self) -> Option<String> {
-        let mut last = None;
+    fn drain_events(&self) {
+        let mut error_slot = self.pending_error.borrow_mut();
         loop {
             let event = unsafe { &*mpv::mpv_wait_event(self.core.as_ptr(), 0.0) };
             if event.event_id == mpv::mpv_event_id_MPV_EVENT_NONE {
-                return last;
+                return;
             }
             if event.event_id == mpv::mpv_event_id_MPV_EVENT_START_FILE {
-                last = None;
+                *error_slot = None;
                 self.track_revision.set(0);
             }
             if event.event_id == mpv::mpv_event_id_MPV_EVENT_FILE_LOADED {
@@ -559,10 +561,16 @@ impl<S> NativePlayer<S> {
                 self.track_revision.set(0);
                 let end = unsafe { &*event.data.cast::<mpv::mpv_event_end_file>() };
                 if end.reason == mpv::mpv_end_file_reason_MPV_END_FILE_REASON_ERROR {
-                    last = Some(mpv::mpv_error_str(end.error).to_owned());
+                    *error_slot = Some(mpv::mpv_error_str(end.error).to_owned());
                 }
             }
         }
+    }
+
+    /// mpv accepts loadfile before it has opened the stream. Read the resulting decoder error.
+    pub fn take_error(&mut self) -> Option<String> {
+        self.drain_events();
+        self.pending_error.borrow_mut().take()
     }
 
     fn seekable(&self) -> Option<bool> {
@@ -570,6 +578,7 @@ impl<S> NativePlayer<S> {
     }
 
     pub fn status(&self) -> PlaybackStatus {
+        self.drain_events();
         PlaybackStatus {
             track_revision: self.track_revision.get(),
             video_output: self.property(c"current-vo"),

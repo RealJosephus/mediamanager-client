@@ -49,7 +49,9 @@ static int view_id(const AVFrame *frame)
 static enum AVStereo3DView view_position(const AVFrame *frame)
 {
     const AVFrameSideData *side = av_frame_get_side_data(frame, AV_FRAME_DATA_STEREO3D);
-    return side ? ((const AVStereo3D *)side->data)->view : AV_STEREO3D_VIEW_UNSPEC;
+    if (!side || side->size < sizeof(AVStereo3D))
+        return AV_STEREO3D_VIEW_UNSPEC;
+    return ((const AVStereo3D *)side->data)->view;
 }
 
 static int pack(AVFrame *out, AVFrame *left, AVFrame *right)
@@ -77,7 +79,11 @@ static int pack(AVFrame *out, AVFrame *left, AVFrame *right)
         return error;
 
     int planes = av_pix_fmt_count_planes(left->format);
+    if (planes <= 0 || planes > AV_NUM_DATA_POINTERS)
+        return AVERROR_INVALIDDATA;
     for (int plane = 0; plane < planes; plane++) {
+        if (!left->data[plane] || !right->data[plane] || !out->data[plane])
+            return AVERROR_INVALIDDATA;
         int bytes = av_image_get_linesize(left->format, left->width, plane);
         if (bytes <= 0 || av_image_get_linesize(out->format, out->width, plane) != 2LL * bytes)
             return AVERROR_INVALIDDATA;

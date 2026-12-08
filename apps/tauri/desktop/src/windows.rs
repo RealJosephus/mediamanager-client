@@ -41,7 +41,10 @@ fn place(front: HWND, back: HWND) {
     unsafe {
         if IsIconic(front) != 0 || IsWindowVisible(front) == 0 {
             ShowWindow(back, SW_HIDE);
-        } else if GetClientRect(front, &mut bounds) != 0 && ClientToScreen(front, &mut origin) != 0
+        } else if GetClientRect(front, &mut bounds) != 0
+            && ClientToScreen(front, &mut origin) != 0
+            && bounds.right > 0
+            && bounds.bottom > 0
         {
             // Put only the video behind this WebView2 window without activating either window.
             SetWindowPos(

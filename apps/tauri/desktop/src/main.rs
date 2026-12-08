@@ -30,16 +30,35 @@ fn with_player<T>(action: impl FnOnce(&mut Playback) -> Result<T, String>) -> Re
         .with_borrow_mut(|state| action(state.as_mut().ok_or("The native surface is unavailable")?))
 }
 
+fn mpv_path_string(path: &Path) -> Result<String, String> {
+    let raw = path.to_str().ok_or("The file name is not valid UTF-8")?;
+    #[cfg(windows)]
+    {
+        if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+            return Ok(format!(r"\\{unc}"));
+        }
+        if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+            if stripped.len() < 248 {
+                return Ok(stripped.to_owned());
+            }
+        }
+    }
+    Ok(raw.to_owned())
+}
+
 fn open(path: &Path) -> Result<(), String> {
     let path = path.canonicalize().map_err(|e| e.to_string())?;
     if !path.is_file() {
         return Err("Select a local media file".into());
     }
+    let mpv_path = mpv_path_string(&path)?;
     with_player(|state| {
-        state
-            .player
-            .open(path.to_str().ok_or("The file name is not valid UTF-8")?)?;
-        state.player.set_paused(false)?;
+        state.player.open(&mpv_path)?;
+        if let Err(error) = state.player.set_paused(false) {
+            let _ = state.player.stop();
+            state.file = None;
+            return Err(error);
+        }
         state.file = Some(path);
         Ok(())
     })
@@ -59,7 +78,7 @@ struct Status {
 
 #[tauri::command]
 fn playback_status(window: WebviewWindow) -> Result<Status, String> {
-    with_player(|state| {
+    let (status_out, next_title) = with_player(|state| {
         if let Some(error) = state.player.take_error() {
             state.file = None;
             return Err(error);
@@ -75,20 +94,29 @@ fn playback_status(window: WebviewWindow) -> Result<Status, String> {
             Some(file) => format!("{file} | MediaManager"),
             None => "MediaManager".into(),
         };
-        if title != state.window_title {
-            window.set_title(&title).map_err(|e| e.to_string())?;
+        let pending_title = (title != state.window_title).then_some(title);
+        Ok((
+            Status {
+                title: name,
+                track_revision: status.track_revision,
+                time: status.position.unwrap_or_default(),
+                duration: status.duration.unwrap_or_default(),
+                seekable: status.seekable,
+                paused: status.paused,
+                ended: status.ended,
+            },
+            pending_title,
+        ))
+    })?;
+    // Update the OS window title outside the RefCell borrow to avoid re-entrant BorrowMutError (M-04).
+    if let Some(title) = next_title {
+        window.set_title(&title).map_err(|e| e.to_string())?;
+        let _ = with_player(|state| {
             state.window_title = title;
-        }
-        Ok(Status {
-            title: name,
-            track_revision: status.track_revision,
-            time: status.position.unwrap_or_default(),
-            duration: status.duration.unwrap_or_default(),
-            seekable: status.seekable,
-            paused: status.paused,
-            ended: status.ended,
-        })
-    })
+            Ok(())
+        });
+    }
+    Ok(status_out)
 }
 
 #[tauri::command]

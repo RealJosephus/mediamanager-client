@@ -25,6 +25,7 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import app.tauri.plugin.PluginManager
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import org.json.JSONObject
 
 @TauriPlugin
@@ -44,6 +45,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private var projectionMode: String? = null
     private var displayAspect: Double? = null
     private var subtitleTrack = 0
+    private var mediaStatsProbed = false
     private val headsetIO = Executors.newSingleThreadExecutor()
     private val computeInfo by lazy {
         headsetIO.submit<String> {
@@ -59,17 +61,24 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private fun readLayout(uri: Uri) {
         savedLayout = null
         layoutPending = headTracking
-        if (!headTracking) return
+        if (!headTracking || headsetIO.isShutdown) {
+            layoutPending = false
+            return
+        }
         val revision = documentRevision
-        headsetIO.execute {
-            val result = runCatching { HeadsetLayouts.read(layoutDatabase, uri.toString()).takeUnless { it == "null" }?.let(::JSONObject) }
-            host.runOnUiThread {
-                if (revision == documentRevision && video?.currentDocument() == uri) {
-                    layoutPending = false
-                    savedLayout = result.getOrNull()
-                    result.exceptionOrNull()?.let { headsetNotice = "Could not read the saved headset layout: " + it.message }
+        try {
+            headsetIO.execute {
+                val result = runCatching { HeadsetLayouts.read(layoutDatabase, uri.toString()).takeUnless { it == "null" }?.let(::JSONObject) }
+                host.runOnUiThread {
+                    if (revision == documentRevision && video?.currentDocument() == uri) {
+                        layoutPending = false
+                        savedLayout = result.getOrNull()
+                        result.exceptionOrNull()?.let { headsetNotice = "Could not read the saved headset layout: " + it.message }
+                    }
                 }
             }
+        } catch (_: RejectedExecutionException) {
+            layoutPending = false
         }
     }
 
@@ -108,12 +117,16 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             }
             registry.registerSavedStateProvider(savedDocumentKey) {
                 Bundle().apply {
-                    surface.currentDocument()?.let { document ->
-                        putString("uri", document.toString())
-                        putDouble("time", surface.currentTime())
-                        putBoolean("paused", surface.status().getBoolean("paused"))
-                        putInt("audioTrack", surface.preferredAudioTrack())
-                        putInt("flatSubtitleTrack", surface.preferredSubtitleTrack())
+                    // H-04: Skip invalid or failed documents instead of throwing during Activity state save.
+                    runCatching {
+                        surface.currentDocument()?.let { document ->
+                            val paused = surface.status().getBoolean("paused")
+                            putString("uri", document.toString())
+                            putDouble("time", surface.currentTime())
+                            putBoolean("paused", paused)
+                            putInt("audioTrack", surface.preferredAudioTrack())
+                            putInt("flatSubtitleTrack", surface.preferredSubtitleTrack())
+                        }
                     }
                 }
             }
@@ -132,6 +145,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                         projectionMode = null
                         displayAspect = null
                         subtitleTrack = 0
+                        mediaStatsProbed = false
                         headsetNotice = null
                         readLayout(uri)
                     }
@@ -158,6 +172,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                                 projectionMode = null
                                 displayAspect = null
                                 subtitleTrack = 0
+                                mediaStatsProbed = false
                                 readLayout(uri)
                             }
                             surface.seek(data.getDoubleExtra("position", 0.0))
@@ -240,13 +255,14 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 put("documentRevision", documentRevision)
                 put("layoutPending", layoutPending)
                 savedLayout?.let { layout -> put("savedLayout", layout) }
-                if ((stereoMode == null || displayAspect == null) && optDouble("duration", 0.0) > 0) {
+                if (!mediaStatsProbed && optDouble("duration", 0.0) > 0) {
                     val stats = org.json.JSONObject(it.statistics())
                     if (!stats.isNull("hevcViews")) stereoMode = "mv-hevc-" + stats.getString("hevcViews")
                     else if (!stats.isNull("stereoMode")) stereoMode = stats.getString("stereoMode")
                     if (!stats.isNull("projection")) projectionMode = stats.getString("projection")
                     displayAspect = stats.optDouble("displayAspect").takeIf { ratio -> ratio.isFinite() && ratio > 0 }
                     subtitleTrack = stats.optInt("subtitleTrack", 0)
+                    mediaStatsProbed = true
                 }
                 stereoMode?.let { mode -> put("stereoMode", mode) }
                 projectionMode?.let { mode -> put("projectionMode", mode) }
@@ -265,15 +281,30 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 invoke.reject("The selected headset movie has changed")
                 return@runOnUiThread
             }
-            val layout = args.optJSONObject("layout")
-            headsetIO.execute {
-                val result = runCatching { HeadsetLayouts.write(layoutDatabase, uri.toString(), layout?.toString() ?: "null") }
-                host.runOnUiThread {
-                    result.fold(onSuccess = {
-                        if (revision == documentRevision && video?.currentDocument() == uri) savedLayout = layout
-                        invoke.resolve()
-                    }, onFailure = { invoke.reject("Could not save the headset layout: " + it.message) })
+            val layout: JSONObject? = if (args.isNull("layout")) {
+                null
+            } else {
+                args.optJSONObject("layout") ?: run {
+                    invoke.reject("Invalid headset layout payload")
+                    return@runOnUiThread
                 }
+            }
+            if (headsetIO.isShutdown) {
+                invoke.reject("Playback activity is closing")
+                return@runOnUiThread
+            }
+            try {
+                headsetIO.execute {
+                    val result = runCatching { HeadsetLayouts.write(layoutDatabase, uri.toString(), layout?.toString() ?: "null") }
+                    host.runOnUiThread {
+                        result.fold(onSuccess = {
+                            if (revision == documentRevision && video?.currentDocument() == uri) savedLayout = layout
+                            invoke.resolve()
+                        }, onFailure = { invoke.reject("Could not save the headset layout: " + it.message) })
+                    }
+                }
+            } catch (_: RejectedExecutionException) {
+                invoke.reject("Playback activity is closing")
             }
         }
     }
@@ -349,8 +380,10 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     @Command fun selectTrack(invoke: Invoke) = withVideo(invoke) { surface ->
         val args = invoke.getArgs()
         val subtitle = args.getBoolean("subtitle")
+        val revision = args.getLong("revision")
         val id = args.getInt("id")
-        surface.selectTrack(args.getLong("revision"), subtitle, id)
+        require(revision > 0 && id >= 0) { "Invalid playback track selection" }
+        surface.selectTrack(revision, subtitle, id)
         if (subtitle) subtitleTrack = id
         null
     }

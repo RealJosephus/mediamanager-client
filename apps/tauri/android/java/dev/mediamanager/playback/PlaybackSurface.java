@@ -35,7 +35,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     private Uri document;
     private ParcelFileDescriptor descriptor;
     private CancellationSignal opening;
-    private final ExecutorService reader = Executors.newSingleThreadExecutor();
+    private final ExecutorService reader = Executors.newFixedThreadPool(2);
     private final Handler main = new Handler(Looper.getMainLooper());
     private final TvVideoOutputPolicy tvOutput;
     private final Runnable sampleTvOutput = this::checkTvOutput;
@@ -290,8 +290,10 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     private static boolean supportsDirectTransfer(Display display, String transfer) {
         if (!"pq".equals(transfer) && !"hlg".equals(transfer)) return true;
         if (Build.VERSION.SDK_INT < 24 || display == null) return false;
+        Display.HdrCapabilities capabilities = display.getHdrCapabilities();
+        if (capabilities == null) return false;
         boolean hdr10 = false, hlg = false;
-        for (int type : display.getHdrCapabilities().getSupportedHdrTypes()) {
+        for (int type : capabilities.getSupportedHdrTypes()) {
             hdr10 |= type == Display.HdrCapabilities.HDR_TYPE_HDR10;
             hlg |= type == Display.HdrCapabilities.HDR_TYPE_HLG;
         }

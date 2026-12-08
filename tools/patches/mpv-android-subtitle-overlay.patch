@@ -81,11 +81,17 @@ index 985b526..bc40c87 100644
      mp_image_t *mpi = NULL;
      if (!frame->redraw && !frame->repeat)
          mpi = mp_image_new_ref(frame->current);
-@@ -96,6 +110,11 @@ static int query_format(struct vo *vo, int format)
+@@ -96,6 +110,17 @@ static int query_format(struct vo *vo, int format)
  
  static int control(struct vo *vo, uint32_t request, void *data)
  {
 +    struct priv *p = vo->priv;
++    if (request == VOCTRL_RESET) {
++        p->subtitle_pts = MP_NOPTS_VALUE;
++        if (p->subtitles)
++            mm_subtitle_overlay_draw(p->subtitles, vo, MP_NOPTS_VALUE);
++        return VO_TRUE;
++    }
 +    if (request == VOCTRL_REDRAW && p->subtitles) {
 +        mm_subtitle_overlay_draw(p->subtitles, vo, p->subtitle_pts);
 +        return VO_TRUE;
@@ -93,7 +99,7 @@ index 985b526..bc40c87 100644
      return VO_NOTIMPL;
  }
  
-@@ -107,6 +126,7 @@ static int reconfig(struct vo *vo, struct mp_image_params *params)
+@@ -107,6 +132,7 @@ static int reconfig(struct vo *vo, struct mp_image_params *params)
  static void uninit(struct vo *vo)
  {
      struct priv *p = vo->priv;
