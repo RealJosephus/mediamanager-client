@@ -99,5 +99,9 @@
   "reopen": "Reopen player",
   "gpu": "GPU",
   "decoderSurface": "Decoder surface",
-  "outputMode": "Video output · {mode}"
+  "outputMode": "Video output · {mode}",
+  "thirdPartyNotices": "Third-party notices",
+  "licensesUnavailable": "Third-party notices are unavailable on this device.",
+  "directOutputFallback": "Direct video output was unavailable. Switched to GPU rendering.",
+  "playbackFailed": "Playback could not continue."
 }

@@ -8,7 +8,12 @@
     "userInterfaceStyle": "dark",
     "icon": "../web/public/app-icon-512.png",
     "android": { "package": "dev.mediamanager.tv" },
-    "ios": { "bundleIdentifier": "dev.mediamanager.tv" },
+    "ios": {
+      "bundleIdentifier": "dev.mediamanager.tv",
+      "infoPlist": {
+        "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": false }
+      }
+    },
     "plugins": [
       ["@react-native-tvos/config-tv", { "isTV": true, "tvosDeploymentTarget": "16.4" }],
       "./plugins/licenses.cjs"

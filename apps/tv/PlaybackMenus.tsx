@@ -2,21 +2,29 @@ import { formatPlaybackTime, i18n, mediaLanguageName, mediaTrackLabel } from '@m
 import { useMessages } from '@mediamanager/i18n/react';
 import { requireOptionalNativeModule } from 'expo';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { FlatList, Modal, ScrollView, Text, View, type PressableInstance } from 'react-native';
+import { FlatList, Modal, ScrollView, StyleSheet, Text, View, type PressableInstance } from 'react-native';
 import type { PlaybackTrack, PlaybackTracks, TrackKind } from '../tauri/playback/tracks';
 import { Action } from './Action';
 
 const systemNames = requireOptionalNativeModule<{ displayLanguage(tag: string, locale: string): string | null }>('TVPlayback');
+const styles = StyleSheet.create({
+  backdrop: { flex: 1, alignItems: 'flex-end', backgroundColor: 'rgba(0, 0, 0, 0.55)' },
+  panel: { backgroundColor: 'rgba(18, 18, 20, 0.94)' },
+  errorBox: { backgroundColor: '#3a1212', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8 },
+  errorText: { color: '#ffd2cf' },
+});
 
 export interface TrackControls {
   playbackTracks(): Promise<string>;
   selectPlaybackTrack(revision: number, subtitle: boolean, id: number): Promise<void>;
 }
 
-export function PlaybackMenus({ surface, revision, insets, chapterTime, seek }: {
+export function PlaybackMenus({ surface, revision, insets, chapterTime, seek, onOpenChange, onInteract }: {
   surface: RefObject<TrackControls | null>; revision: number;
   insets: { paddingHorizontal: number; paddingVertical: number };
   chapterTime?: number; seek: (seconds: number) => void;
+  onOpenChange?: (isOpen: boolean) => void;
+  onInteract?: () => void;
 }) {
   const t = useMessages();
   const [list, setList] = useState<PlaybackTracks>();
@@ -26,26 +34,58 @@ export function PlaybackMenus({ surface, revision, insets, chapterTime, seek }: 
   const tracksButton = useRef<FocusButton>(null), chaptersButton = useRef<FocusButton>(null);
   const returnFocus = useRef<FocusButton | null>(null);
   const pending = useRef<symbol | null>(null);
+  const queuedChoice = useRef<{ kind: TrackKind; id: number } | null>(null);
+  const wasOpen = useRef(false);
+
   const load = useCallback(async (choice?: { kind: TrackKind; id: number }) => {
     const handle = surface.current;
-    if (!handle || !revision || pending.current) return;
+    if (!handle || !revision) return;
+    if (pending.current) {
+      if (choice) queuedChoice.current = choice;
+      return;
+    }
     const request = Symbol();
     pending.current = request;
+    let currentChoice = choice;
     try {
-      if (choice) await handle.selectPlaybackTrack(revision, choice.kind === 'subtitle', choice.id);
-      const result: PlaybackTracks = JSON.parse(await handle.playbackTracks());
-      if (pending.current === request && result.revision === revision) {
-        setList(result);
-        setError('');
+      while (pending.current === request) {
+        if (currentChoice) await handle.selectPlaybackTrack(revision, currentChoice.kind === 'subtitle', currentChoice.id);
+        const result: PlaybackTracks = JSON.parse(await handle.playbackTracks());
+        if (pending.current === request && result.revision === revision) {
+          setList(result);
+          setError('');
+        }
+        const nextChoice = queuedChoice.current;
+        queuedChoice.current = null;
+        if (!nextChoice) break;
+        currentChoice = nextChoice;
       }
-    } catch (reason) { if (pending.current === request) setError(String(reason)); }
-    finally { if (pending.current === request) pending.current = null; }
-  }, [revision, surface]);
+    } catch (reason) {
+      queuedChoice.current = null;
+      if (pending.current === request) setError(reason instanceof Error && reason.message ? reason.message : t('player:stateUnavailable'));
+    } finally {
+      if (pending.current === request) pending.current = null;
+    }
+  }, [revision, surface, t]);
+
   useEffect(() => {
     setError('');
+    queuedChoice.current = null;
     void load();
-    return () => { pending.current = null; };
+    return () => { pending.current = null; queuedChoice.current = null; };
   }, [load]);
+
+  useEffect(() => {
+    const isOpen = open !== null;
+    onOpenChange?.(isOpen);
+    if (wasOpen.current && !isOpen) {
+      // Android Modal does not emit onDismiss; restore focus explicitly after close.
+      const frame = requestAnimationFrame(() => returnFocus.current?.requestTVFocus?.());
+      wasOpen.current = false;
+      return () => cancelAnimationFrame(frame);
+    }
+    wasOpen.current = isOpen;
+  }, [open, onOpenChange]);
 
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const labelled = useMemo(() => (list?.tracks ?? []).map(track => {
@@ -65,17 +105,17 @@ export function PlaybackMenus({ surface, revision, insets, chapterTime, seek }: 
   const active = (next < 0 ? chapters.length : next) - 1;
   const menuTitle = t(open === 'chapters' ? 'player:chapters' : 'player:audioAndSubtitles');
   const option = (track: PlaybackTrack & { label: string }) => <Action key={track.kind + track.id} overlay
-    label={track.label} checked={track.selected} press={() => void load(track)} />;
+    label={track.label} checked={track.selected} press={() => { onInteract?.(); void load(track); }} />;
   return <View className="flex-row gap-3">
-    {showTracks && <Action ref={tracksButton} overlay label={t('player:audioAndSubtitles')} press={() => {
-      returnFocus.current = tracksButton.current; setOpen('tracks');
+    {showTracks && <Action ref={tracksButton} overlay onFocus={onInteract} label={t('player:audioAndSubtitles')} press={() => {
+      onInteract?.(); returnFocus.current = tracksButton.current; setOpen('tracks');
     }} />}
-    {showChapters && <Action ref={chaptersButton} overlay label={t('player:chapters')} press={() => {
-      returnFocus.current = chaptersButton.current; setOpen('chapters');
+    {showChapters && <Action ref={chaptersButton} overlay onFocus={onInteract} label={t('player:chapters')} press={() => {
+      onInteract?.(); returnFocus.current = chaptersButton.current; setOpen('chapters');
     }} />}
     <Modal visible={open !== null} transparent onRequestClose={() => setOpen(null)} onDismiss={() => returnFocus.current?.requestTVFocus?.()}>
-      <View className="flex-1 items-end">
-        <View className="h-full w-1/2 gap-3 bg-canvas" style={insets}>
+      <View style={styles.backdrop}>
+        <View className="h-full w-1/2 gap-3" style={[styles.panel, insets]}>
           <View className="flex-row items-center justify-between gap-2">
             <Text accessibilityRole="header" className="flex-1 text-osd text-xl font-semibold">{menuTitle}</Text>
             <Action overlay preferred label={t('common:close')} press={() => setOpen(null)} />
@@ -83,14 +123,14 @@ export function PlaybackMenus({ surface, revision, insets, chapterTime, seek }: 
           {!current && !error && <Text className="text-osd text-lg">{t('player:opening')}</Text>}
           {open === 'chapters' && current && showChapters && <FlatList data={chapters} extraData={active}
             contentContainerStyle={{ gap: 8, padding: 2 }} keyExtractor={(_, index) => String(index)}
-            renderItem={({ item, index }) => <Action overlay checked={index === active}
+            renderItem={({ item, index }) => <Action overlay tabularNums checked={index === active}
               label={formatPlaybackTime(item.start) + ' · ' + (item.title.trim() || t('player:numberedChapter', { number: index + 1 }))}
               press={() => { seek(item.start); setOpen(null); }} />} />}
           {open === 'tracks' && <ScrollView contentContainerStyle={{ gap: 8, padding: 2 }}>
-            {error ? <>
-              <Text accessibilityRole="alert" className="text-osd text-lg">{error}</Text>
+            {error ? <View style={styles.errorBox} className="gap-2">
+              <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{error}</Text>
               <Action overlay label={t('common:retry')} press={() => void load()} />
-            </> : null}
+            </View> : null}
             {current && audio.length > 1 && <>
               <Text accessibilityRole="header" className="text-osd text-lg">{t('player:audioTrack')}</Text>
               {audio.map(option)}
@@ -98,7 +138,7 @@ export function PlaybackMenus({ surface, revision, insets, chapterTime, seek }: 
             {current && subtitles.length > 0 && <>
               <Text accessibilityRole="header" className="text-osd text-lg">{t('player:subtitleTrack')}</Text>
               <Action overlay label={t('common:off')} checked={!subtitles.some(track => track.selected)}
-                press={() => void load({ kind: 'subtitle', id: 0 })} />
+                press={() => { onInteract?.(); void load({ kind: 'subtitle', id: 0 }); }} />
               {subtitles.map(option)}
             </>}
           </ScrollView>}

@@ -16,15 +16,22 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
     val playback = PlaybackSurface(context, Build.HARDWARE in setOf("ranchu", "goldfish", "cuttlefish"))
     private var current: String? = null
     private var openError: String? = null
+    private var playbackError: String? = null
 
     init {
         addView(playback, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    private fun setAwake(active: Boolean) {
+        post { if (keepScreenOn != active) keepScreenOn = active }
     }
 
     fun open(value: String?) {
         if (value == current && openError == null) return
         current = null
         openError = null
+        playbackError = null
+        setAwake(false)
         playback.stop()
         if (value == null) return
         try {
@@ -42,18 +49,54 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
     }
 
     fun state(includeStatistics: Boolean): String {
-        val state = playback.status()
-        if (includeStatistics) state.put("statistics", org.json.JSONObject(playback.statistics()))
-        openError?.let { state.put("error", it) }
+        val state = try {
+            playback.status()
+        } catch (error: Exception) {
+            setAwake(false)
+            playbackError = error.message ?: "Cannot read playback state"
+            throw error
+        }
+        if (includeStatistics) {
+            try {
+                state.put("statistics", org.json.JSONObject(playback.statistics()))
+            } catch (error: Exception) {
+                playbackError = error.message ?: "Cannot read playback statistics"
+                throw error
+            }
+        }
+        val activeError = openError ?: state.optString("error").takeIf { it.isNotEmpty() } ?: playbackError
+        if (activeError != null) {
+            playbackError = activeError
+            state.put("error", activeError)
+        }
+        val playing = activeError == null && !state.optBoolean("paused", true) && !state.optBoolean("ended", false)
+        setAwake(playing)
         return state.toString()
     }
 
     fun setPaused(value: Boolean?) {
+        playbackError = null
         val state = playback.status()
         val ended = state.getBoolean("ended")
         val pause = value ?: (!ended && !state.getBoolean("paused"))
         if (ended && !pause) playback.seek(0.0)
         playback.setPaused(pause)
+        setAwake(!pause)
+    }
+
+    fun seek(seconds: Double) {
+        playbackError = null
+        playback.seek(seconds)
+    }
+
+    fun setVideoOutputMode(mode: String) {
+        playbackError = null
+        playback.setVideoOutputMode(mode)
+    }
+
+    fun closePlayback() {
+        setAwake(false)
+        playback.close()
     }
 }
 
@@ -64,17 +107,30 @@ class TVPlaybackModule : Module() {
             val language = ULocale.createCanonical(ULocale.forLanguageTag(tag).name)
             if (language.language.isEmpty()) null else language.getDisplayName(ULocale.forLanguageTag(locale))
         }
+        Function("thirdPartyNotices") {
+            val assets = appContext.reactContext?.assets ?: return@Function ""
+            val parts = mutableListOf<String>()
+            runCatching { assets.open("MediaManager-Licenses.txt").bufferedReader().use { it.readText() } }
+                .getOrNull()?.takeIf { it.isNotBlank() }?.let(parts::add)
+            runCatching { assets.list("PlaybackLicenses")?.sorted().orEmpty() }.getOrDefault(emptyList())
+                .filter { it.endsWith(".txt", ignoreCase = true) }
+                .forEach { name ->
+                    runCatching { assets.open("PlaybackLicenses/$name").bufferedReader().use { it.readText() } }
+                        .getOrNull()?.takeIf { it.isNotBlank() }?.let { parts.add("$name\n$it") }
+                }
+            parts.joinToString("\n\n")
+        }
         View(TVPlaybackView::class) {
             Prop("source") { view: TVPlaybackView, uri: String? -> view.open(uri) }
             AsyncFunction("playbackState") { view: TVPlaybackView, includeStatistics: Boolean -> view.state(includeStatistics) }
             AsyncFunction("setPaused") { view: TVPlaybackView, paused: Boolean? -> view.setPaused(paused) }
-            AsyncFunction("seek") { view: TVPlaybackView, seconds: Double -> view.playback.seek(seconds) }
+            AsyncFunction("seek") { view: TVPlaybackView, seconds: Double -> view.seek(seconds) }
             AsyncFunction("playbackTracks") { view: TVPlaybackView -> view.playback.tracks() }
             AsyncFunction("selectPlaybackTrack") { view: TVPlaybackView, revision: Long, subtitle: Boolean, id: Int ->
                 view.playback.selectTrack(revision, subtitle, id)
             }
-            AsyncFunction("setVideoOutputMode") { view: TVPlaybackView, mode: String -> view.playback.setVideoOutputMode(mode) }
-            OnViewDestroys { view: TVPlaybackView -> view.playback.close() }
+            AsyncFunction("setVideoOutputMode") { view: TVPlaybackView, mode: String -> view.setVideoOutputMode(mode) }
+            OnViewDestroys { view: TVPlaybackView -> view.closePlayback() }
         }
     }
 }

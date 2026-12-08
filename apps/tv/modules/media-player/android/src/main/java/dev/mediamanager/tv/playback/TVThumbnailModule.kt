@@ -48,9 +48,13 @@ class TVThumbnailView(context: Context, appContext: AppContext) : ExpoView(conte
     fun setSource(value: String?) {
         val next = value?.let(Uri::parse)
         if (next == source) return
-        val file = next?.takeIf { it.scheme == "file" }?.path?.let(::File)
-        val cache = File(context.cacheDir, "mediamanager-photos")
-        source = if (file != null && file.parentFile == cache && file.name != "." && file.name != "..") next else null
+        source = try {
+            val file = next?.takeIf { it.scheme == "file" }?.path?.let(::File)?.canonicalFile
+            val cache = File(context.cacheDir, "mediamanager-photos").canonicalFile
+            if (file != null && file.parentFile == cache && file.isFile) Uri.fromFile(file) else null
+        } catch (_: Exception) {
+            null
+        }
         request()
     }
 

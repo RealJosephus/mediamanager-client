@@ -21,8 +21,11 @@ def adb(*args):
 
 def window():
     path = "/data/local/tmp/mm-tv.xml"
-    adb("shell", "uiautomator", "dump", path)
-    xml = adb("exec-out", "cat", path)
+    xml = adb("shell", f"rm -f {path}; uiautomator dump {path} >/dev/null 2>&1; test -s {path} && cat {path} || true")
+    marker = xml.find(b"<?xml")
+    if marker < 0:
+        return []
+    xml = xml[marker:]
     (out / "window.xml").write_bytes(xml)
     return list(ET.fromstring(xml).iter("node"))
 

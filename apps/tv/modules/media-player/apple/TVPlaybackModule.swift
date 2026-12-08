@@ -18,15 +18,77 @@ final class TVPlaybackView: ExpoView {
     private var source: String?
     private var attempted = false
     private var failure: String?
+    private var backgrounded = false
+    private var keepingAwake = false
+    private var resumePosition = 0.0
+    private var resumePaused = false
+    private var observers: [NSObjectProtocol] = []
 
     required init(appContext: AppContext? = nil) {
         super.init(appContext: appContext)
         picture.isUserInteractionEnabled = false
         picture.metal.device = MTLCreateSystemDefaultDevice()
         addSubview(picture)
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.handleWillResignActive()
+        })
+        observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.handleDidEnterBackground()
+        })
+        observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.handleDidBecomeActive()
+        })
     }
 
-    deinit { if let player { mm_ios_player_destroy(player) } }
+    deinit {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        if keepingAwake {
+            DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = false }
+        }
+        if let player { mm_ios_player_destroy(player) }
+    }
+
+    private func updateIdleTimer(playing: Bool) {
+        guard keepingAwake != playing else { return }
+        keepingAwake = playing
+        DispatchQueue.main.async {
+            UIApplication.shared.isIdleTimerDisabled = playing
+        }
+    }
+
+    private func handleWillResignActive() {
+        updateIdleTimer(playing: false)
+        if let player {
+            _ = mm_ios_player_set_paused(player, true)
+        }
+    }
+
+    private func handleDidEnterBackground() {
+        backgrounded = true
+        updateIdleTimer(playing: false)
+        guard let current = player else { return }
+        if let state = try? snapshot(current, statistics: false) {
+            if let time = state["time"] as? Double, time.isFinite, time > 0 {
+                resumePosition = time
+            }
+            let paused = state["paused"] as? Bool ?? true
+            let ended = state["ended"] as? Bool ?? false
+            resumePaused = paused || ended
+        }
+        // Destroy the Metal player while backgrounded so no GPU work is submitted from the background on tvOS.
+        mm_ios_player_destroy(current)
+        player = nil
+        attempted = false
+    }
+
+    private func handleDidBecomeActive() {
+        backgrounded = false
+        guard source != nil, window != nil, player == nil, failure == nil else { return }
+        attempted = false
+        setNeedsLayout()
+        openIfReady()
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -47,13 +109,16 @@ final class TVPlaybackView: ExpoView {
     }
 
     func setSource(_ value: String?) {
-        guard value != source else { return }
+        if value == source && failure == nil { return }
         releasePlayer()
         source = value
+        resumePosition = 0.0
+        resumePaused = false
         setNeedsLayout()
     }
 
     private func releasePlayer() {
+        updateIdleTimer(playing: false)
         if let player { mm_ios_player_destroy(player) }
         player = nil
         failure = nil
@@ -61,7 +126,7 @@ final class TVPlaybackView: ExpoView {
     }
 
     private func openIfReady() {
-        guard let source, !attempted else { return }
+        guard let source, !attempted, !backgrounded, UIApplication.shared.applicationState != .background else { return }
         attempted = true
         let files = FileManager.default
         guard let url = URL(string: source), url.isFileURL,
@@ -85,12 +150,13 @@ final class TVPlaybackView: ExpoView {
             failure = "Cannot attach libmpv to the Metal layer"
             return
         }
-        guard mm_ios_player_open(handle, file.path, 0, false) else {
+        guard mm_ios_player_open(handle, file.path, resumePosition, resumePaused) else {
             mm_ios_player_destroy(handle)
             failure = "Cannot open the cached video"
             return
         }
         player = handle
+        updateIdleTimer(playing: !resumePaused)
     }
 
     private func snapshot(_ player: OpaquePointer, statistics: Bool) throws -> [String: Any] {
@@ -98,31 +164,55 @@ final class TVPlaybackView: ExpoView {
         defer { mm_ios_player_free_string(data) }
         guard let state = try JSONSerialization.jsonObject(with: Data(bytes: data, count: strlen(data))) as? [String: Any]
             else { throw playbackError("Invalid playback state") }
-        if let message = state["error"] as? String { failure = message; throw playbackError(message) }
+        if let message = state["error"] as? String {
+            failure = message
+            if let current = self.player {
+                mm_ios_player_destroy(current)
+                self.player = nil
+            }
+            updateIdleTimer(playing: false)
+            throw playbackError(message)
+        }
         return state
     }
 
     func state(includeStatistics: Bool) throws -> String {
-        if let failure { throw playbackError(failure) }
-        var state: [String: Any] = ["time": 0.0, "duration": 0.0, "paused": true]
+        if let failure {
+            updateIdleTimer(playing: false)
+            throw playbackError(failure)
+        }
+        var state: [String: Any] = ["time": resumePosition, "duration": 0.0, "paused": true, "ended": false]
         if let player {
             state = try snapshot(player, statistics: false)
             if includeStatistics { state["statistics"] = try snapshot(player, statistics: true) }
+            let playing = !backgrounded && (state["paused"] as? Bool == false) && (state["ended"] as? Bool != true)
+            updateIdleTimer(playing: playing)
+        } else {
+            updateIdleTimer(playing: false)
         }
         return String(decoding: try JSONSerialization.data(withJSONObject: state), as: UTF8.self)
     }
 
     func setPaused(_ value: Bool?) throws {
+        if player == nil && failure != nil && source != nil {
+            failure = nil
+            attempted = false
+            resumePaused = value ?? false
+            openIfReady()
+        }
         guard let player else { throw playbackError("Open a video first") }
         let state = try snapshot(player, statistics: false)
         let ended = state["ended"] as? Bool == true
         let pause = value ?? (!ended && state["paused"] as? Bool == false)
         if ended && !pause { try seek(0) }
         guard mm_ios_player_set_paused(player, pause) else { throw playbackError("Cannot change playback state") }
+        resumePaused = pause
+        updateIdleTimer(playing: !pause && !backgrounded)
     }
 
     func seek(_ seconds: Double) throws {
         guard let player, mm_ios_player_seek(player, seconds) else { throw playbackError("Cannot seek the video") }
+        resumePosition = max(0.0, seconds)
     }
 
     func tracks() throws -> String {
@@ -144,6 +234,13 @@ public final class TVPlaybackModule: Module {
         Name("TVPlayback")
         Function("displayLanguage") { (tag: String, locale: String) in
             Locale(identifier: locale).localizedString(forIdentifier: Locale.canonicalLanguageIdentifier(from: tag))
+        }
+        Function("thirdPartyNotices") { () -> String in
+            guard let url = Bundle.main.url(forResource: "MediaManager-Licenses", withExtension: "txt"),
+                  let text = try? String(contentsOf: url, encoding: .utf8) else {
+                return ""
+            }
+            return text
         }
         View(TVPlaybackView.self) {
             Prop("source") { (view: TVPlaybackView, value: String?) in view.setSource(value) }

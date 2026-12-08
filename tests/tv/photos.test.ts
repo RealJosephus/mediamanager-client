@@ -12,6 +12,13 @@ test("the TV cache accepts named photos and preserves signed query strings", () 
     assert.throws(() => mediaAddress(input, "video"));
   }
   assert.equal(mediaName("file:///cache/Photo%2525.png", "photo"), "Photo%25.png");
+  // H-22: reject filenames whose UTF-8 byte length exceeds the 200-byte cache limit.
+  const longAscii = "a".repeat(197) + ".png";
+  assert.throws(() => mediaAddress("https://media.example/" + longAscii, "photo"));
+  const longCjk = encodeURIComponent("影".repeat(67) + ".mkv");
+  assert.throws(() => mediaAddress("https://media.example/" + longCjk, "video"));
+  const validCjk = encodeURIComponent("影".repeat(60) + ".mkv");
+  assert.equal(mediaAddress("https://media.example/" + validCjk, "video").name, "影".repeat(60) + ".mkv");
 });
 
 test("a recycled TV tile is identified by its file URI in natural title order", () => {

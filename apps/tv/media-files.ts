@@ -2,12 +2,28 @@ import { message as t } from '@mediamanager/i18n';
 export type MediaKind = "photo" | "video";
 const extensions = { photo: /\.(?:jpe?g|png)$/i, video: /\.(?:mkv|mp4|m4v|mov|webm|avi|m2?ts|mpg|mpeg)$/i };
 const titleOrder = new Intl.Collator(undefined, { numeric: true });
+const MAX_FILENAME_UTF8_BYTES = 200;
+
+function utf8ByteLength(value: string): number {
+  let bytes = 0;
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && index + 1 < value.length) {
+      bytes += 4;
+      index += 1;
+    } else bytes += 3;
+  }
+  return bytes;
+}
 
 export function mediaName(uri: string, kind: MediaKind): string | undefined {
   const segment = uri.slice(uri.lastIndexOf("/") + 1);
   let name: string;
   try { name = decodeURIComponent(segment); } catch { return undefined; }
   if (!extensions[kind].test(name) || name.startsWith(".") || /[\\/\u0000-\u001f\u007f]/u.test(name)) return undefined;
+  if (utf8ByteLength(name) > MAX_FILENAME_UTF8_BYTES) return undefined;
   return name;
 }
 
