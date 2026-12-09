@@ -44,7 +44,7 @@ function PhotoGrid({ slot, slots, insets, load, choose, close }: {
     {imageError !== photo.id && <Image key={photo.id} source={{ uri: photo.imageUrl }} resizeMode="contain" style={StyleSheet.absoluteFill}
       accessibilityLabel={photo.title} onError={() => setImageError(photo.id)} />}
     <View pointerEvents="box-none" className="flex-1 justify-between" style={insets}>
-      <TVFocusGuideView autoFocus className="flex-row gap-3">
+      <TVFocusGuideView autoFocus style={{ flexDirection: 'row', gap: 12 }}>
         <Action label={t('player:backToPhotos')} preferred press={back} />
         {gallery.previous && <Action label={t('player:previousPhoto')} press={() => gallery.step(-1)} />}
         {gallery.next && <Action label={t('player:nextPhoto')} press={() => gallery.step(1)} />}

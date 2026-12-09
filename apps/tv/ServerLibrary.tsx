@@ -250,7 +250,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   const heading = login?.name ?? (sources ? t('library:sources') : movie?.title ?? series?.detail.title ?? t('library:library'));
   const visibleError = error && <Text accessibilityRole="alert" className="text-lg text-red-200">{error}</Text>;
   return <View className="flex-1 gap-4 bg-canvas" style={insets}>
-    <TVFocusGuideView autoFocus className="flex-row gap-3 justify-between items-center">
+    <TVFocusGuideView autoFocus style={{ flexDirection: 'row', gap: 12, justifyContent: 'space-between', alignItems: 'center' }}>
       <Text accessibilityRole="header" className="flex-1 text-ink text-4xl font-semibold" numberOfLines={1}>{heading}</Text>
       {hub && !sources && !movie && !series && <Action label={t('library:sources')} press={() => setSources(true)} />}
       <Action label={t('common:close')} press={backAction} />
