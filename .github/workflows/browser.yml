@@ -36,7 +36,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium webkit
       - run: pnpm --filter @mediamanager/web build
-      - run: node --test tests/browser/library-storage.test.mjs
+      - run: node --test tests/browser/library-storage.test.mjs tests/browser/library-realtime.test.mjs
       - run: |
           sudo apt-get install -y --no-install-recommends p7zip-full
           python3 tests/browser/book-fixtures.py .test-input/books

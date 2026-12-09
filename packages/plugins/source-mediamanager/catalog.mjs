@@ -309,6 +309,17 @@ export async function connectCatalog({ address, username, password, deviceId, ve
   if (typeof login.AccessToken !== 'string' || !/^[\w.-]+$/.test(login.AccessToken) ||
       typeof login.User?.Id !== 'string' || !guid.test(login.User.Id)) throw new Error('response');
   token = login.AccessToken;
+  const socketUrl = new URL('socket', root);
+  socketUrl.protocol = socketUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+  socketUrl.searchParams.set('api_key', token);
+  socketUrl.searchParams.set('deviceId', deviceId);
+  /** @type {import('../../plugin-sdk/src/index.ts').SourceRealtimeConnection} */
+  const realtime = {
+    url: socketUrl.href,
+    messageTypeField: 'MessageType',
+    invalidationTypes: { LibraryChanged: 'catalog', UserDataChanged: 'user-state' },
+    keepAlive: { requestType: 'ForceKeepAlive', timeoutField: 'Data', reply: '{"MessageType":"KeepAlive"}' },
+  };
   const items = 'Users/' + encodeURIComponent(login.User.Id) + '/Items';
   /** @type {Map<string, { modern: boolean, durationKnown: boolean }>} */
   const books = new Map();
@@ -390,6 +401,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       address,
       login: { AccessToken: token, ServerId: login.ServerId, User: { Id: login.User.Id, Name: login.User.Name ?? username } },
     })),
+    realtime,
     serverId: typeof login.ServerId === 'string' ? login.ServerId : '',
     userId: String(login.User.Id),
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
@@ -798,6 +810,7 @@ async function openSource(values, context, loginSnapshot) {
     userId: client.userId,
     username: client.name,
     playable: true,
+    realtime: client.realtime,
     /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
     browseMovies: (search, offset, resumeOnly = false) => client.browse(search, offset, resumeOnly),
     /** @param {string} search @param {number} offset */

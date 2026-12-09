@@ -51,6 +51,22 @@ function defaultValuesForSchema(schema?: UiSchemaDocument): Record<string, strin
   return values;
 }
 
+async function refreshVisiblePages<T>(
+  read: (offset: number) => Promise<{ entries: readonly T[]; next: number | null }>,
+  key: (entry: T) => string, rows: number, cancelled: () => boolean,
+) {
+  const entries = new Map<string, T>();
+  let offset = 0;
+  for (;;) {
+    const page = await read(offset);
+    for (const entry of page.entries) entries.set(key(entry), entry);
+    if (cancelled() || page.next === null || page.next <= offset || entries.size >= rows) {
+      return { entries: [...entries.values()], next: page.next };
+    }
+    offset = page.next;
+  }
+}
+
 export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   openSource?: () => Source;
   playback?: LibraryPlaybackBackend;
@@ -89,6 +105,9 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   const [episodes, setEpisodes] = useState<readonly LibraryEpisode[]>();
   const [movie, setMovie] = useState<LibraryMovie>();
   const [busy, setBusy] = useState(true), [error, setError] = useState<LibraryMessage>();
+  const [visible, setVisible] = useState(() => document.visibilityState === 'visible');
+  const [invalidated, setInvalidated] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const noticeRevision = useRef(0);
 
   const title = useRef<HTMLHeadingElement>(null), seriesTitle = useRef<HTMLHeadingElement>(null);
   const selected = useRef<HTMLButtonElement | null>(null), selectedSeries = useRef<HTMLButtonElement | null>(null);
@@ -101,6 +120,11 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   const accountLabel = activeSlot?.username || activeSlot?.serverName || null;
   const hasMultipleSlots = slots.length > 1;
   const effectiveMerged = mergedMode && hasMultipleSlots && (section === 'movies' || section === 'shows');
+  const mergedView = effectiveMerged || (slots.length === 1 && !slots[0]?.playable && (section === 'movies' || section === 'shows'));
+  const scopedSlotId = (section === 'books' ? bookPage?.slotId : section === 'shows' ? series?.slotId : undefined) ?? activeSlotId;
+  const showId = series?.id;
+  const visibleRows = (mergedView ? mergedPage : section === 'shows' ? seriesPage : section === 'books' ? bookPage
+    : section === 'nextUp' ? nextUpPage : page)?.entries.length ?? 0;
 
   useEffect(() => {
     let active = true;
@@ -161,8 +185,80 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
     void worker.call('setLocale', locale).catch(() => {});
     void readLibrary(false);
     worker.subscribe(() => { if (active) void readLibrary(true); });
-    return () => { active = false; source.current?.close(); source.current = null; };
+    worker.subscribeRealtime(notice => {
+      if (!active || notice.type === 'disconnected') return;
+      const version = ++noticeRevision.current;
+      setInvalidated(previous => new Map(previous).set(notice.slotId, version));
+    });
+    const onVisibility = () => setVisible(document.visibilityState === 'visible');
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVisibility);
+      source.current?.close();
+      source.current = null;
+    };
   }, [openSource]);
+
+  useEffect(() => {
+    const worker = source.current;
+    if (!worker || !visible || busy || movie || book || metadataOnlyItem || !invalidated.size) return;
+    const slotsToRefresh = mergedView && !showId ? [...invalidated.keys()] : scopedSlotId ? [scopedSlotId] : [];
+    if (!slotsToRefresh.some(id => invalidated.has(id))) return;
+    let active = true;
+    const cancelled = () => !active;
+    const rowId = (entry: { id: string }) => entry.id;
+
+    async function refresh() {
+      if (!worker) return;
+      if (section === 'shows' && showId) {
+        const detail = await worker.call('seriesSeasons', showId, scopedSlotId);
+        const season = detail.seasons.find(entry => entry.id === seasonId)?.id ?? detail.seasons[0]?.id;
+        const refreshed = await worker.call('seasonEpisodes', showId, season, scopedSlotId);
+        if (active) { setSeries(detail); setSeasonId(season); setEpisodes(refreshed); }
+      } else if (mergedView) {
+        const domain = section === 'shows' ? 'series' : 'movie';
+        const warnings = new Set<string>();
+        let totalCountKnown = true;
+        const result = await refreshVisiblePages(async offset => {
+          const page = await worker.call('browseMerged', domain, domain === 'series' ? seriesSearch : search, { offset });
+          for (const warning of page.warnings) warnings.add(warning);
+          totalCountKnown &&= page.totalCountKnown;
+          return { entries: page.entries, next: page.nextOffset };
+        }, entry => entry.key, visibleRows, cancelled);
+        if (active) setMergedPage({ entries: result.entries, nextOffset: result.next, warnings: [...warnings], totalCountKnown });
+      } else if (section === 'books') {
+        if (!scopedSlotId) return;
+        const result = await refreshVisiblePages(offset => worker.call('browseBooks', bookSearch, offset, scopedSlotId), rowId, visibleRows, cancelled);
+        if (active) setBookPage({ ...result, slotId: scopedSlotId });
+      } else if (section === 'nextUp') {
+        const result = await refreshVisiblePages(offset => worker.call('nextUp', offset, scopedSlotId), rowId, visibleRows, cancelled);
+        if (active) setNextUpPage(result);
+      } else if (section === 'shows') {
+        const result = await refreshVisiblePages(offset => worker.call('browseSeries', seriesSearch, offset, scopedSlotId), rowId, visibleRows, cancelled);
+        if (active) setSeriesPage(result);
+      } else {
+        const query = section === 'resume' ? '' : search;
+        const result = await refreshVisiblePages(offset => worker.call('browse', query, offset, section === 'resume', scopedSlotId), rowId, visibleRows, cancelled);
+        if (active) setPage(result);
+      }
+    }
+
+    const timer = setTimeout(() => {
+      void refresh().catch(() => undefined).finally(() => {
+        if (!active) return;
+        setInvalidated(previous => {
+          const remaining = new Map(previous);
+          for (const id of slotsToRefresh) {
+            if (previous.get(id) === invalidated.get(id)) remaining.delete(id);
+          }
+          return remaining;
+        });
+      });
+    }, 350);
+    return () => { active = false; clearTimeout(timer); };
+  }, [visible, busy, movie, book, metadataOnlyItem, invalidated, mergedView, scopedSlotId, showId, section, seasonId,
+    search, seriesSearch, bookSearch, visibleRows]);
 
   useEffect(() => {
     if (source.current) void source.current.call('setLocale', locale).catch(() => {});
@@ -175,7 +271,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
       else seriesTitle.current?.focus();
     } else if (selectedSeries.current) (selectedSeries.current.isConnected ? selectedSeries.current : listHeading.current)?.focus();
     else if (selected.current) (selected.current.isConnected ? selected.current : listHeading.current)?.focus();
-  }, [movie, metadataOnlyItem, series, book]);
+  }, [movie, metadataOnlyItem, showId, book]);
 
   function selectPlugin(nextId: string) {
     pendingDeviceId.current = undefined;

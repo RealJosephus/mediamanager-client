@@ -11,6 +11,7 @@ import {
   type SourceSeriesDetail, type SourceSession, type SourceVideoDetail, type UiSchemaDocument,
 } from '@mediamanager/plugin-sdk';
 import type { LibraryPersistence } from '@mediamanager/sqlite-engine';
+import type { RealtimeSlot } from './library-realtime-sockets.ts';
 
 export interface RegisteredSourcePluginInfo {
   id: string;
@@ -262,6 +263,21 @@ export function createLibraryHub(
 
     async listSlots(): Promise<{ slots: ConnectionSlot[]; activeSlotId?: string }> {
       return { slots: orderedSlots(), activeSlotId };
+    },
+
+    realtimeSlots(): RealtimeSlot[] {
+      const slots: RealtimeSlot[] = [];
+      for (const { slot, session } of runtimes.values()) {
+        if (!session.realtime || !slot.address) continue;
+        try {
+          const address = new URL(slot.address), socket = new URL(session.realtime.url);
+          const protocol = address.protocol === 'https:' ? 'wss:' : address.protocol === 'http:' ? 'ws:' : undefined;
+          if (socket.protocol === protocol && socket.host === address.host && !socket.username && !socket.password && !socket.hash) {
+            slots.push({ ...session.realtime, slotId: slot.slotId });
+          }
+        } catch { /* An unsupported realtime endpoint does not invalidate the authenticated HTTP session. */ }
+      }
+      return slots;
     },
 
     async browseBooks(search: string, offset: number, preferredSlot?: string): Promise<LibraryPage & { slotId: string }> {

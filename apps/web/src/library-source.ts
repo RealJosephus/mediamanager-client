@@ -1,5 +1,7 @@
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { attachLibraryHost, type LibraryHost } from './library-host-port';
+import { openLibraryRealtime } from './library-realtime';
+import type { LibraryRealtimeNotice } from './library-realtime-sockets';
 export { newLibraryId as createDeviceId } from './library-hub';
 import type {
   ConnectSlotRequest, createLibraryHub, LibraryBook, LibraryEpisode, LibraryMovie, LibraryNextUpPage,
@@ -29,10 +31,13 @@ export function openLibrarySource(host?: LibraryHost) {
     worker.postMessage({ hostPort: channel.port2 }, [channel.port2]);
   }
   const changes = typeof BroadcastChannel === 'function' ? new BroadcastChannel('mediamanager.library.slots') : undefined;
+  let onRealtime: ((notice: LibraryRealtimeNotice) => void) | undefined;
+  const realtime = openLibraryRealtime(notice => onRealtime?.(notice));
   const pending = new Map<number, { resolve(value: unknown): void; reject(reason: Error): void }>();
-  let serial = 0, closed = false, closing = false;
+  let serial = 0, realtimeRevision = 0, closed = false, closing = false;
   function terminate() {
     closed = true;
+    realtime.close();
     closeHost?.();
     changes?.close();
     for (const caller of pending.values()) caller.reject(new Error('request'));
@@ -52,19 +57,32 @@ export function openLibrarySource(host?: LibraryHost) {
       if (closed) { reject(new Error('request')); return; }
       const id = ++serial;
       pending.set(id, { resolve: value => {
-        if (!closing && (method === 'connectSlot' || method === 'removeSlot' || method === 'signOut' || method === 'setPluginEnabled'
-          || method === 'moveSlot')) changes?.postMessage('changed');
+        if (!closing) {
+          const slotsChanged = method === 'connectSlot' || method === 'removeSlot' || method === 'signOut'
+            || method === 'setPluginEnabled';
+          if (slotsChanged || method === 'moveSlot') changes?.postMessage('changed');
+          if (slotsChanged || method === 'restorePersistedState') updateRealtime();
+        }
         resolve(value as Awaited<ReturnType<Commands[K]>>);
       }, reject });
       worker.postMessage({ id, method, args });
     });
   }
+  function updateRealtime() {
+    const revision = ++realtimeRevision;
+    void call('realtimeSlots').then(slots => {
+      if (!closing && !closed && revision === realtimeRevision) realtime.replace(slots);
+    }).catch(() => undefined);
+  }
+  updateRealtime();
   return {
     call,
     subscribe(listener: () => void) { if (changes) changes.onmessage = listener; },
+    subscribeRealtime(listener: (notice: LibraryRealtimeNotice) => void) { onRealtime = listener; },
     close() {
       if (closing || closed) return;
       closing = true;
+      realtime.close();
       void call('release').catch(() => {}).finally(terminate);
     },
   };

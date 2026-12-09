@@ -37,6 +37,9 @@ importers:
       wasmparser:
         specifier: 5.12.0
         version: 5.12.0
+      ws:
+        specifier: 8.23.1
+        version: 8.23.1
 
   apps/tv:
     dependencies:

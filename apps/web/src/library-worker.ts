@@ -29,6 +29,7 @@ async function execute(command: LibraryRequest) {
     case 'setPluginEnabled': return hub.setPluginEnabled(...command.args);
     case 'connectSlot': return hub.connectSlot(...command.args);
     case 'listSlots': return hub.listSlots();
+    case 'realtimeSlots': return hub.realtimeSlots();
     case 'browseBooks': return hub.browseBooks(...command.args);
     case 'bookManifest': return hub.bookManifest(...command.args);
     case 'reportBookProgress': return hub.reportBookProgress(...command.args);

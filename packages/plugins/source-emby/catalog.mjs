@@ -211,6 +211,17 @@ export async function connectEmby({ address, username, password, deviceId, clien
   if (typeof login.AccessToken !== 'string' || !/^[\w.-]+$/.test(login.AccessToken) ||
       typeof login.User?.Id !== 'string' || !isSafePathSegment(login.User.Id)) throw new Error('response');
   token = login.AccessToken;
+  const socketUrl = new URL('../embywebsocket', root);
+  socketUrl.protocol = socketUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+  socketUrl.searchParams.set('api_key', token);
+  socketUrl.searchParams.set('deviceId', deviceId);
+  /** @type {import('../../plugin-sdk/src/index.ts').SourceRealtimeConnection} */
+  const realtime = {
+    url: socketUrl.href,
+    messageTypeField: 'MessageType',
+    invalidationTypes: { LibraryChanged: 'catalog', UserDataChanged: 'user-state' },
+    keepAlive: { requestType: 'ForceKeepAlive', timeoutField: 'Data', reply: '{"MessageType":"KeepAlive"}' },
+  };
   const userId = String(login.User.Id);
   const serverId = typeof login.ServerId === 'string' ? login.ServerId : '';
   const itemsPath = 'Users/' + encodeURIComponent(userId) + '/Items';
@@ -294,6 +305,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
       address,
       login: { AccessToken: token, ServerId: login.ServerId, User: { Id: login.User.Id, Name: login.User.Name ?? username } },
     })),
+    realtime,
     serverId,
     userId,
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
@@ -667,6 +679,7 @@ async function openSource(values, context, loginSnapshot) {
     userId: client.userId,
     username: client.name,
     playable: true,
+    realtime: client.realtime,
     /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
     browseMovies: (search, offset, resumeOnly = false) => client.browseMovies(search, offset, resumeOnly),
     /** @param {string} search @param {number} offset */

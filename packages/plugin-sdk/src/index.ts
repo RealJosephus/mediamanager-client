@@ -353,6 +353,18 @@ export interface CrossSourceWatchEvent {
   updatedAt: number;
 }
 
+export interface SourceRealtimeConnection {
+  /** Socket URL for this authenticated source. May include per-session credentials. */
+  readonly url: string;
+  readonly messageTypeField: string;
+  readonly invalidationTypes: Readonly<Record<string, 'catalog' | 'user-state'>>;
+  readonly keepAlive?: {
+    readonly requestType: string;
+    readonly timeoutField: string;
+    readonly reply: string;
+  };
+}
+
 export interface SourceSession {
   readonly serverId: string;
   readonly serverName: string;
@@ -364,6 +376,7 @@ export interface SourceSession {
   readonly isApiKeyAdmin?: boolean;
   readonly deliveryModes?: readonly StreamDeliveryMode[];
   readonly websocketUrl?: string;
+  readonly realtime?: SourceRealtimeConnection;
   browseMovies?(search: string, offset: number, resumeOnly?: boolean): Promise<SourceCatalogPage>;
   browseSeries?(search: string, offset: number): Promise<SourceCatalogPage>;
   seriesSeasons?(seriesId: string): Promise<SourceSeriesDetail>;
