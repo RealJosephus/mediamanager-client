@@ -55,13 +55,24 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     '-metadata:s:a:1', 'language=fra', '-disposition:a:1', '0', '-t', '60', mkvFile],
   { input: '1\n00:00:00,000 --> 00:01:00,000\nLibrary dialogue\n' });
   await writeFile(join(mkvDir, 'movie.nfo'), '<movie><title>Container playback</title><year>2026</year></movie>');
-  const delegatedTitle = 'Delegated playback', delegatedDir = join(media, delegatedTitle + ' (2026)');
-  await mkdir(delegatedDir);
+  const delegatedTitle = 'Delegated playback', delegatedLibrary = join(root, 'delegated-library');
   const delegatedFile = join(root, 'delegated.mkv');
   execFileSync('ffmpeg', ['-loglevel', 'error', '-i', mkvFile, '-map', '0:v', '-map', '0:a', '-c', 'copy', '-cluster_time_limit', '1000', delegatedFile]);
   const remoteBytes = await readFile(delegatedFile);
   const upstreamReads = [];
-  const origin = await listen(t, createServer((req, res) => {
+  const name = delegatedTitle + ' (2026).mkv';
+  const fileEntry = { name, is_dir: false, size: remoteBytes.length, raw_url: '/delegated.mkv' };
+  const directoryEntry = { name: 'Delegated', is_dir: true, size: 0 };
+  const origin = await listen(t, createServer(async (req, res) => {
+    if (req.url === '/api/fs/list' || req.url === '/api/fs/get') {
+      const body = [];
+      for await (const part of req) body.push(part);
+      const path = JSON.parse(Buffer.concat(body)).path;
+      const entry = path === `/${name}` ? fileEntry : path === '/' ? directoryEntry : undefined;
+      const data = req.url.endsWith('/list') && path === '/' ? { content: [fileEntry], total: 1 } : entry;
+      return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data
+        ? { code: 200, data } : { code: 404, message: 'not found' }));
+    }
     if (req.url !== '/delegated.mkv') return res.writeHead(404).end();
     const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
     const start = range ? Number(range[1]) : 0;
@@ -76,15 +87,14 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   const proxy = await listen(t, createNodeProxyServer({ env: {
     PROXY_SIGNING_SECRET: secret, PROXY_SEALING_SECRET: sealing, ALLOW_PRIVATE_UPSTREAM: true,
   } }));
-  await writeFile(join(delegatedDir, delegatedTitle + ' (2026).strm'), origin + '/delegated.mkv\n');
-  await writeFile(join(delegatedDir, 'movie.nfo'), '<movie><title>Delegated playback</title><year>2026</year></movie>');
   const storageConfiguration = await writeLocalFixtureStorage(join(root, 'storage.json'), media);
   const storage = JSON.parse(await readFile(storageConfiguration, 'utf8'));
-  storage.instances.push({ id: 'media-http', type: 'http', config: { allowedPrivateHosts: ['127.0.0.1'] } });
-  storage.mounts.push({ path: '/media-http', instanceId: 'media-http', root: '/', capabilities: {},
+  storage.instances.push({ id: 'media-alist', type: 'alist', config: { baseUrl: origin } });
+  storage.mounts.push({ path: '/media-alist', instanceId: 'media-alist', root: '/', capabilities: {},
     streamDelivery: [{ pathPrefix: '/', mode: 'redirect-proxy' }] });
-  storage.prefixes.push({ identityRoot: origin + '/', accessRoot: '/media-http', style: 'uri', caseSensitive: true,
-    returnAccess: 'The fixture serves its Matroska file over HTTP.' });
+  storage.prefixes.push({ identityRoot: delegatedLibrary, accessRoot: '/media-alist',
+    style: process.platform === 'win32' ? 'windows' : 'posix', caseSensitive: process.platform !== 'win32',
+    returnAccess: 'The configured test library serves its Matroska file through AList.' });
   await writeFile(storageConfiguration, JSON.stringify(storage));
   database = await createPostgresTestDatabase(null, 'client_library');
   runtime = await createTestRuntime({ database, serverId: randomUUID().replaceAll('-', ''),
@@ -106,6 +116,9 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   await provision('/Plugins/tmdb/Enabled', { enabled: false });
   await provision('/Library/VirtualFolders?name=Movies&collectionType=movies&refreshLibrary=false', {
     LibraryOptions: { PathInfos: [{ Path: media }], EnableRealtimeMonitor: false, EnableInternetProviders: false },
+  });
+  await provision('/Library/VirtualFolders?name=Delegated&collectionType=movies&refreshLibrary=false', {
+    LibraryOptions: { PathInfos: [{ Path: delegatedLibrary }], EnableRealtimeMonitor: false, EnableInternetProviders: false },
   });
   const scan = waitForLibraryScan(runtime.tasks, { signal: AbortSignal.timeout(90000) });
   await provision('/Library/Refresh');
