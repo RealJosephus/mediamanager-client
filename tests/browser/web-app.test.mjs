@@ -1261,7 +1261,7 @@ test('opens local media online and offline and loads the pinned engine only for 
     const cache = await caches.open(names.find(name => name.startsWith('mediamanager-engine:')));
     return (await cache.keys()).map(request => new URL(request.url).pathname);
   });
-  const patch = await readFile(new URL('../../packages/libmedia-custom/fetch-abort.patch', import.meta.url));
+  const patch = await readFile(new URL('../../packages/libmedia-custom/player.patch', import.meta.url));
   const patchHash = createHash('sha256').update(patch).digest('hex').slice(0, 12);
   const prefix = '/engine/' + enginePin.revision + '-' + patchHash + '/';
   assert.ok(pinned.includes(prefix + 'avplayer/avplayer.js'));

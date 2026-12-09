@@ -60,3 +60,14 @@
    }
  
    public async stop() {
+--- a/packages/avformat/src/formats/IMatroskaFormat.ts
++++ b/packages/avformat/src/formats/IMatroskaFormat.ts
+@@ -1077,6 +1077,8 @@
+       || id === EBMLId.INFO
+       || id === EBMLId.TRACKS
+       || id === EBMLId.SEEK_HEAD
++      || id === EBMLId.VOID
++      || id === EBMLId.CRC32
+     ) {
+       await formatContext.ioReader.skip(static_cast<int32>(length))
+       return this.readAVPacket_(formatContext, avpacket)

@@ -6,7 +6,7 @@ on:
     paths:
       - '.github/workflows/wasm.yml'
       - 'packages/libmedia-custom/engine.json'
-      - 'packages/libmedia-custom/fetch-abort.patch'
+      - 'packages/libmedia-custom/player.patch'
       - 'packages/libmedia-custom/src/companion-audio.ts'
       - 'packages/libmedia-custom/src/hybrid-playback.ts'
       - 'tools/*decoder*.ts'
@@ -93,7 +93,7 @@ jobs:
         if: matrix.variant == 'simd'
         working-directory: .test-input/libmedia
         run: |
-          git apply --index "$GITHUB_WORKSPACE/packages/libmedia-custom/fetch-abort.patch"
+          git apply --index "$GITHUB_WORKSPACE/packages/libmedia-custom/player.patch"
           npm ci --ignore-scripts --legacy-peer-deps
           pnpm --dir packages/cheap --ignore-workspace install --frozen-lockfile --ignore-scripts --prod=false
           npm run build-avplayer

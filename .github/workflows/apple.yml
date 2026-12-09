@@ -10,7 +10,7 @@ on:
       - 'apps/web/public/manifest.webmanifest'
       - 'apps/web/src/offline-worker.js'
       - 'packages/libmedia-custom/engine.json'
-      - 'packages/libmedia-custom/fetch-abort.patch'
+      - 'packages/libmedia-custom/player.patch'
       - 'packages/libmedia-custom/src/local-media.ts'
       - 'packages/libmedia-custom/src/native-playback.ts'
       - 'packages/libmedia-custom/src/playback-presentation.ts'
@@ -52,7 +52,7 @@ jobs:
       - name: Build AVPlayer
         working-directory: .test-input/libmedia
         run: |
-          git apply --index "$GITHUB_WORKSPACE/packages/libmedia-custom/fetch-abort.patch"
+          git apply --index "$GITHUB_WORKSPACE/packages/libmedia-custom/player.patch"
           npm ci --ignore-scripts --legacy-peer-deps
           pnpm --dir packages/cheap --ignore-workspace install --frozen-lockfile --ignore-scripts
           npm run build-avplayer
