@@ -11,6 +11,7 @@
     "search",
     "playback",
     "qualitySelection",
+    "deviceSignIn",
     "photos",
     "userState"
   ],

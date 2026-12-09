@@ -28,6 +28,10 @@ async function execute(command: LibraryRequest) {
     case 'listPlugins': return hub.listPlugins();
     case 'setPluginEnabled': return hub.setPluginEnabled(...command.args);
     case 'connectSlot': return hub.connectSlot(...command.args);
+    case 'beginDeviceSignIn': return hub.beginDeviceSignIn(...command.args);
+    case 'pollDeviceSignIn': return hub.pollDeviceSignIn(...command.args);
+    case 'cancelDeviceSignIn': return hub.cancelDeviceSignIn(...command.args);
+    case 'approveDeviceSignIn': return hub.approveDeviceSignIn(...command.args);
     case 'listSlots': return hub.listSlots();
     case 'realtimeSlots': return hub.realtimeSlots();
     case 'browseBooks': return hub.browseBooks(...command.args);
@@ -74,7 +78,12 @@ self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePor
     else data.hostPort.close();
     return;
   }
-  if (data.method === 'connectSlot' || data.method === 'removeSlot' || data.method === 'signOut' || data.method === 'setPluginEnabled'
+  if (data.method === 'cancelDeviceSignIn') {
+    respond(data, () => execute(data));
+    return;
+  }
+  if (data.method === 'connectSlot' || data.method === 'beginDeviceSignIn' || data.method === 'pollDeviceSignIn'
+    || data.method === 'removeSlot' || data.method === 'signOut' || data.method === 'setPluginEnabled'
     || data.method === 'selectSlot' || data.method === 'moveSlot' || data.method === 'restorePersistedState' || data.method === 'setWatchSyncDestination') {
     // Finish an in-flight sign-in before a closing view relinquishes its session.
     const next = authLifecycle.then(() => execute(data));

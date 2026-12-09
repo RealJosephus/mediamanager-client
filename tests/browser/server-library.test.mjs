@@ -43,6 +43,62 @@ for (const engine of [chromium, webkit]) {
     { timeout: 90000 }, t => playFromLibrary(t, engine, multiMp4));
 }
 
+test('cancels a device code and restores the account paired with a new code', async t => {
+  const player = await listen(t, await createPlayerServer());
+  const user = 'a'.repeat(32);
+  const item = 'b'.repeat(32);
+  const token = 'paired-browser';
+  let issued = 0, approved = false, redeems = 0;
+  const api = await listen(t, createServer(async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', player);
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') return res.writeHead(204).end();
+    const url = new URL(req.url, 'http://localhost');
+    const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (url.pathname === '/base/QuickConnect/Initiate' && req.method === 'POST'
+      && req.headers.authorization?.includes('DeviceId=')) {
+      issued++;
+      return json(200, { Code: String(100000 + issued), Secret: 'private-' + issued });
+    }
+    if (url.pathname === '/base/QuickConnect/Connect') {
+      return json(200, { Authenticated: approved && url.searchParams.get('secret') === 'private-2' });
+    }
+    if (url.pathname === '/base/Users/AuthenticateWithQuickConnect') {
+      const body = [];
+      for await (const chunk of req) body.push(chunk);
+      if (!approved || JSON.parse(Buffer.concat(body)).Secret !== 'private-2') return json(404, {});
+      redeems++;
+      return json(200, { User: { Id: user, Name: 'Paired browser' }, AccessToken: token });
+    }
+    if (url.pathname === `/base/Users/${user}/Items` && req.headers.authorization?.includes(`Token="${token}"`)) {
+      return json(200, { Items: [{ Id: item, Name: 'Paired library', Type: 'Movie' }], TotalRecordCount: 1 });
+    }
+    return json(404, {});
+  }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await openTrackedPage(t, browser);
+  await page.goto(player);
+  await page.getByRole('button', { name: 'Media library' }).click();
+  const serverUrl = page.getByLabel('Server URL');
+  await serverUrl.fill(api + '/base');
+  await page.getByRole('button', { name: 'Sign in with a code' }).click();
+  await page.getByText('100001', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await serverUrl.waitFor();
+  assert.equal(redeems, 0);
+  await page.getByRole('button', { name: 'Sign in with a code' }).click();
+  await page.getByText('100002', { exact: true }).waitFor();
+  approved = true;
+  await page.getByRole('button', { name: 'Paired library' }).waitFor();
+  await page.reload();
+  await page.getByRole('button', { name: 'Media library' }).click();
+  await page.getByRole('button', { name: 'Paired library' }).waitFor();
+  assert.equal(issued, 2);
+  assert.equal(redeems, 1);
+});
+
 test('switches between movie versions with independent resume positions and chapters', { timeout: 90000 }, async t => {
   const player = await listen(t, await createPlayerServer());
   const directory = await mkdtemp(join(tmpdir(), 'mm-library-versions-'));

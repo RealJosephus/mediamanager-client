@@ -11,6 +11,8 @@
     "search",
     "playback",
     "qualitySelection",
+    "deviceSignIn",
+    "approveDeviceSignIn",
     "reader",
     "photos",
     "userState",

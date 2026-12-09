@@ -175,13 +175,22 @@ function extractProviderIds(raw) {
 /** @typedef {{ AccessToken: string, User: { Id: string, Name?: string }, ServerId?: string }} CatalogLogin */
 
 /**
+ * @param {string} deviceId
+ * @param {string} [clientVersion]
+ * @param {string} [deviceName]
+ */
+function authorizationHeader(deviceId, clientVersion = '4.8.10.0', deviceName = 'Web browser') {
+  return 'MediaBrowser Client="Emby Web", Device="' + encodeURIComponent(deviceName) +
+    '", DeviceId="' + encodeURIComponent(deviceId) + '", Version="' + encodeURIComponent(clientVersion) + '"';
+}
+
+/**
  * Connect to an official Emby server using standard Emby Web headers and /emby/ routes.
  * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, clientVersion?: string, deviceName?: string, transport?: typeof fetch }} input
  */
 export async function connectEmby({ address, username, password, deviceId, clientVersion = '4.8.10.0', deviceName = 'Web browser', loginSnapshot, transport = fetch }) {
   const root = embyRoot(address);
-  const authHeader = 'MediaBrowser Client="Emby Web", Device="' + encodeURIComponent(deviceName) +
-    '", DeviceId="' + encodeURIComponent(deviceId) + '", Version="' + encodeURIComponent(clientVersion) + '"';
+  const authHeader = authorizationHeader(deviceId, clientVersion, deviceName);
   let token = '';
 
   /** @param {string} path @param {RequestInit} [options] */
@@ -677,27 +686,103 @@ export async function connectSource(values, context) {
   return openSource(values, context);
 }
 
+/**
+ * @param {typeof fetch} transport
+ * @param {URL} url
+ * @param {RequestInit} options
+ */
+async function signInRequest(transport, url, options) {
+  let response;
+  try {
+    response = await transport(url, { ...options, credentials: 'omit', redirect: 'error', cache: 'no-store',
+      referrerPolicy: 'no-referrer', signal: options.signal ?? AbortSignal.timeout(20000) });
+  } catch { throw new Error('request'); }
+  if (!response.ok) throw new Error(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' : 'request');
+  return response.json();
+}
+
+/** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourcePlugin['beginDeviceSignIn']>} */
+export async function beginDeviceSignIn(values, context) {
+  const root = embyRoot(String(values.address ?? '').trim());
+  const connect = new URL('https://connect.emby.media/service/');
+  const cloudHeaders = { 'X-Application': 'Emby Web/4.8.10.0' };
+  const formHeaders = { ...cloudHeaders, 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' };
+  const { deviceId } = context;
+  const pin = await signInRequest(fetch, new URL('pin', connect), {
+    method: 'POST', headers: formHeaders, body: new URLSearchParams({ deviceId }).toString(),
+  });
+  const code = pin?.Pin;
+  if (typeof code !== 'string' || !/^[a-z0-9]{4,12}$/i.test(code) || (pin.DeviceId && pin.DeviceId !== deviceId)) throw new Error('response');
+  const credentials = new URLSearchParams({ deviceId, pin: code }).toString();
+  return {
+    code,
+    verificationUrl: 'https://emby.media/pin',
+    expiresAtMs: Date.now() + 10 * 60_000,
+    pollIntervalMs: 3000,
+    async poll(signal) {
+      const state = await signInRequest(fetch, new URL('pin?' + credentials, connect), { headers: cloudHeaders, signal });
+      if (state?.IsExpired === true) throw new Error('device-sign-in-expired');
+      if (state?.IsConfirmed === false) return;
+      if (state?.IsConfirmed !== true) throw new Error('response');
+
+      const account = await signInRequest(fetch, new URL('pin/authenticate', connect), {
+        method: 'POST', headers: formHeaders, body: credentials, signal,
+      });
+      if (typeof account?.UserId !== 'string' || !account.UserId || typeof account.AccessToken !== 'string'
+        || !/^[\w.-]+$/.test(account.AccessToken)) throw new Error('response');
+      const servers = await signInRequest(fetch, new URL('servers?' + new URLSearchParams({ userId: account.UserId }), connect), {
+        headers: { ...cloudHeaders, 'X-Connect-UserToken': account.AccessToken }, signal,
+      });
+      if (!Array.isArray(servers)) throw new Error('response');
+      const transport = context.fetch ?? fetch;
+      const info = await signInRequest(transport, new URL('System/Info/Public', root), { signal });
+      if (typeof info?.Id !== 'string' || !info.Id) throw new Error('response');
+      const server = servers.find(entry => entry?.SystemId === info.Id && [entry.Url, entry.LocalAddress].some(address => {
+        if (typeof address !== 'string') return false;
+        try { return embyRoot(address) === root; } catch { return false; }
+      }));
+      if (!server || typeof server.AccessKey !== 'string' || !/^[\w.-]+$/.test(server.AccessKey)) throw new Error('forbidden');
+
+      const exchange = new URL('Connect/Exchange', root);
+      exchange.search = new URLSearchParams({
+        ConnectUserId: account.UserId, 'X-Emby-Client': 'Emby Web', 'X-Emby-Client-Version': '4.8.10.0',
+        'X-Emby-Device-Id': deviceId, 'X-Emby-Device-Name': 'Web browser', 'X-Emby-Token': server.AccessKey,
+      }).toString();
+      const local = await signInRequest(transport, exchange, { signal });
+      if (!isSafePathSegment(local?.LocalUserId) || typeof local.AccessToken !== 'string'
+        || !/^[\w.-]+$/.test(local.AccessToken)) throw new Error('response');
+      const user = await signInRequest(transport, new URL('Users/' + encodeURIComponent(local.LocalUserId), root), {
+        headers: { 'X-Emby-Authorization': authorizationHeader(deviceId) + ', Token="' + local.AccessToken + '"',
+          'X-Emby-Token': local.AccessToken }, signal,
+      });
+      if (user?.Id !== local.LocalUserId) throw new Error('response');
+      return openSource(values, context, { User: user, AccessToken: local.AccessToken, ServerId: info.Id });
+    },
+  };
+}
+
 /** @param {Parameters<typeof connectSource>[1]} context */
 export async function restoreSource(context) {
   const serialized = await context.storage.get('session');
   if (!serialized) throw new Error('unauthorized');
   const saved = /** @type {{ address?: unknown, login?: CatalogLogin } | null} */ (JSON.parse(serialized));
   if (typeof saved?.address !== 'string' || !saved.login) throw new Error('response');
-  return openSource({ address: saved.address }, context, saved.login);
+  return openSource({ address: saved.address }, context, saved.login, true);
 }
 
 /**
  * @param {Parameters<typeof connectSource>[0]} values
  * @param {Parameters<typeof connectSource>[1]} context
  * @param {CatalogLogin} [loginSnapshot]
+ * @param {boolean} [restored]
  */
-async function openSource(values, context, loginSnapshot) {
+async function openSource(values, context, loginSnapshot, restored = false) {
   const address = String(values.address ?? '').trim();
   const username = String(values.username ?? '');
   const password = String(values.password ?? '');
   const externalProxy = values.externalProxy === true;
   const client = await connectEmby({ address, username, password, deviceId: context.deviceId, loginSnapshot, transport: context.fetch });
-  if (!loginSnapshot) {
+  if (!restored) {
     try {
       await context.storage.set('externalProxy', String(externalProxy));
       await client.persistSession(context.storage);

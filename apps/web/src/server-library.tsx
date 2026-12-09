@@ -1,3 +1,4 @@
+import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
 import { formatPlaybackTime, i18n, type MessageKey } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import {
@@ -78,6 +79,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   const source = useRef<Source | null>(null);
   const release = useRef<(() => Promise<boolean>) | null>(null);
   const pendingDeviceId = useRef<string | undefined>(undefined);
+  const deviceSignIn = useDeviceSignIn();
 
   const [plugins, setPlugins] = useState<RegisteredSourcePluginInfo[]>([]);
   const [selectedPluginId, setSelectedPluginId] = useState<string>('');
@@ -331,7 +333,9 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
         setBusy(false);
       } else {
         setError(code === 'address' ? 'library:addressError' : code === 'unauthorized' ? 'library:loginError'
-          : code === 'forbidden' ? 'library:forbidden' : code === 'response' ? 'library:responseError' : 'library:requestError');
+          : code === 'forbidden' ? 'library:forbidden' : code === 'response' ? 'library:responseError'
+          : code === 'device-sign-in-expired' ? 'library:deviceSignInExpired'
+          : code === 'device-sign-in-unavailable' ? 'library:deviceSignInUnavailable' : 'library:requestError');
       }
     } finally { if (source.current === active) setBusy(false); }
   }
@@ -355,16 +359,22 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
     });
   }
 
-  function connectSource() {
+  function connectSource(withCode = false) {
     if (!selectedPlugin) return;
     const values: Record<string, string | number | boolean | undefined> = { ...fieldValues };
     void run(async active => {
-      const created = await active.call('connectSlot', {
+      const request = {
         pluginId: selectedPlugin.id,
         values: values as SourcePluginFieldValues,
         deviceId: pendingDeviceId.current ??= createDeviceId(),
         serverName: sourceLabel.trim() || undefined,
-      });
+      };
+      const created = withCode ? await deviceSignIn.connect({
+        beginDeviceSignIn: input => active.call('beginDeviceSignIn', input),
+        pollDeviceSignIn: id => active.call('pollDeviceSignIn', id),
+        cancelDeviceSignIn: id => active.call('cancelDeviceSignIn', id),
+      }, request) : await active.call('connectSlot', request);
+      if (!created) return;
       const list = await active.call('listSlots');
       const useMerged = list.slots.length > 1 || !created.playable;
       if (useMerged) {
@@ -373,7 +383,9 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
       }
       const single = await active.call('browse', '', 0, false, created.slotId);
       return { list, merged: undefined as MergedBrowseResult | undefined, single };
-    }, ({ list, merged, single }) => {
+    }, result => {
+      if (!result) return;
+      const { list, merged, single } = result;
       resetForm();
       setAddingSource(false);
       setSlots(list.slots);
@@ -694,7 +706,14 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
     </div>
   </section>;
 
-  const connectForm = !enabledPlugins.length ? <p>{t('library:noEnabledPlugins')}</p> : <form className="server-login" onSubmit={event => {
+  const challenge = deviceSignIn.challenge;
+  const connectForm = challenge ? <section className="server-login" aria-label={t('library:deviceSignIn')}>
+    <output className="device-sign-in-code" aria-live="polite" dir="ltr">{challenge.code}</output>
+    <p>{challenge.verificationUrl ? t('library:deviceSignInOnline', { address: challenge.verificationUrl })
+      : t('library:deviceSignInLocal')}</p>
+    <p role="status">{t('library:deviceSignInPending')}</p>
+    <button type="button" className="secondary" autoFocus onClick={deviceSignIn.cancel}>{t('common:cancel')}</button>
+  </section> : !enabledPlugins.length ? <p>{t('library:noEnabledPlugins')}</p> : <form className="server-login" onSubmit={event => {
     event.preventDefault(); connectSource();
   }}>
     <ChoiceMenu<string> label={t('library:sourcePlugin')} value={selectedPlugin?.id} disabled={busy}
@@ -709,6 +728,8 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
     {connected && <label>{t('library:sourceLabel')}<input value={sourceLabel} onChange={event => setSourceLabel(event.target.value)} /></label>}
     <div className="library-detail-actions">
       <button className="primary" disabled={busy}>{connected ? t('library:addSource') : t('library:signIn')}</button>
+      {selectedPlugin?.capabilities.includes('deviceSignIn') && <button type="button" className="secondary" disabled={busy}
+        onClick={() => connectSource(true)}>{t('library:deviceSignIn')}</button>}
       {connected && <button type="button" className="secondary" disabled={busy}
         onClick={() => { setAddingSource(false); resetForm(); }}>{t('library:cancelAddSource')}</button>}
     </div>
@@ -783,6 +804,8 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
               <button type="button" className="secondary" disabled={busy}
                 onClick={() => disconnectSingleSlot(slot.slotId)}>{t('library:removeSource')}</button>
             </div>
+            {slot.playable && slot.capabilities.includes('approveDeviceSignIn') && <ApproveDeviceCode busy={busy}
+              approve={code => source.current!.call('approveDeviceSignIn', slot.slotId, code)} />}
           </li>;
           })}
         </ol>
@@ -1044,4 +1067,32 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
     {busy && <p role="status">{t('library:loading')}</p>}
     {error && <p role="alert" className="error">{t(error)}</p>}
   </section>;
+}
+
+function ApproveDeviceCode({ busy, approve }: { busy: boolean; approve(code: string): Promise<void> }) {
+  const t = useMessages();
+  const [code, setCode] = useState('');
+  const [pending, setPending] = useState(false);
+  const [result, setResult] = useState<LibraryMessage>();
+  return <details>
+    <summary>{t('library:approveDeviceSignIn')}</summary>
+    <form className="server-login" onSubmit={event => {
+      event.preventDefault();
+      if (busy || pending) return;
+      setPending(true);
+      setResult(undefined);
+      void approve(code).then(() => {
+        setResult('library:deviceSignInApproved');
+        setCode('');
+      }, reason => {
+        setResult(reason instanceof Error && reason.message === 'invalid-device-code'
+          ? 'library:deviceSignInInvalid' : 'library:requestError');
+      }).finally(() => setPending(false));
+    }}>
+      <label>{t('library:deviceSignInCode')}<input value={code} required pattern="[0-9]{6}" maxLength={6} inputMode="numeric"
+        autoComplete="one-time-code" disabled={pending} onChange={event => { setCode(event.target.value); setResult(undefined); }} /></label>
+      <button type="submit" className="primary" disabled={busy || pending}>{t('library:approveDeviceSignIn')}</button>
+      {result && <p role={result === 'library:deviceSignInApproved' ? 'status' : 'alert'}>{t(result)}</p>}
+    </form>
+  </details>;
 }

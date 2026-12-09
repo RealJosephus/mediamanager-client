@@ -8,8 +8,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { connectCatalog, playbackTypes } from '../../packages/plugins/source-mediamanager/catalog.mjs';
+import { beginDeviceSignIn, connectCatalog, playbackTypes, restoreSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
+import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 
 async function listen(t, server) {
   server.listen(0, '127.0.0.1');
@@ -133,6 +134,22 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   }
   const catalog = await createViewer('Movie viewer', 'fra');
   try {
+    const scopedStorage = createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'paired-viewer');
+    const pairing = { deviceId: randomUUID(), appVersion: '1', locale: 'en-US', storage: scopedStorage };
+    const challenge = await beginDeviceSignIn({ address }, pairing);
+    const pairingSignal = AbortSignal.timeout(15000);
+    assert.match(challenge.code, /^\d{6}$/);
+    assert.equal(await challenge.poll(pairingSignal), undefined);
+    assert.equal(await scopedStorage.get('session'), null);
+    await catalog.approveDeviceSignIn(challenge.code);
+    const paired = await challenge.poll(pairingSignal);
+    assert.equal(paired.userId, catalog.userId);
+    try {
+      const restored = await restoreSource(pairing);
+      assert.equal(restored.userId, catalog.userId);
+      assert.equal((await restored.browseMovies(title, 0)).entries[0].title, title);
+    } finally { await paired.signOut(); }
+
     const [mkv] = (await catalog.browse(mkvTitle, 0)).entries;
     assert.equal(mkv.title, mkvTitle);
     const transcoded = await catalog.prepare(mkv.id, 0, playbackTypes, false);

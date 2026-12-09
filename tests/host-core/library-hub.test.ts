@@ -46,6 +46,53 @@ async function discoverPluginsFromDisk(): Promise<SourcePlugin[]> {
   return buildDiscoveredSourcePlugins(raw);
 }
 
+test('device sign-in keeps the challenge in the hub and commits an approved slot only once', async () => {
+  const backend = createMemoryBackend();
+  let approved = false, polls = 0, waits = false;
+  const plugin: SourcePlugin = {
+    manifest: { id: 'pairable-source', name: 'Pairable source', slot: 'source', version: '1.0.0',
+      sourceCapabilities: ['deviceSignIn', 'playback'] },
+    async connect() { throw new Error('Unexpected password sign-in'); },
+    async beginDeviceSignIn(_values, context) {
+      await context.storage.set('private-challenge', 'proof');
+      return {
+        code: '123456', expiresAtMs: Date.now() + 60_000, pollIntervalMs: 3000,
+        async poll(signal) {
+          polls++;
+          if (waits) await new Promise<void>((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(new Error('cancelled')), { once: true });
+          });
+          if (!approved) return;
+          return { serverId: 'paired', serverName: 'Paired', userId: 'viewer', playable: true, async signOut() {} };
+        },
+      };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { storageBackend: backend });
+  const request = { pluginId: plugin.manifest.id, values: { address: 'https://library.invalid' }, deviceId: 'pairing-device' };
+  const first = await hub.beginDeviceSignIn(request);
+  assert.deepEqual(Object.keys(first).sort(), ['code', 'expiresAtMs', 'id', 'pollIntervalMs', 'verificationUrl']);
+  assert.equal(await hub.pollDeviceSignIn(first.id), undefined);
+  assert.deepEqual((await hub.listSlots()).slots, []);
+
+  waits = true;
+  const cancelled = hub.pollDeviceSignIn(first.id);
+  const rejected = assert.rejects(cancelled, /cancelled/);
+  await hub.cancelDeviceSignIn(first.id);
+  await rejected;
+  assert.equal((await backend.keys('')).length, 0);
+  await assert.rejects(hub.pollDeviceSignIn(first.id), /device-sign-in-expired/);
+
+  waits = false;
+  approved = true;
+  const second = await hub.beginDeviceSignIn(request);
+  const [slot, duplicate] = await Promise.all([hub.pollDeviceSignIn(second.id), hub.pollDeviceSignIn(second.id)]);
+  assert.equal(slot?.slotId, second.id);
+  assert.equal(slot, duplicate);
+  assert.deepEqual((await hub.listSlots()).slots, [slot]);
+  assert.equal(polls, 3);
+});
+
 test('playback and favorites reach only the originating service and the selected durable watch hub', async t => {
   const raw = new DatabaseSync(':memory:');
   t.after(() => raw.close());

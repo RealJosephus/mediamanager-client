@@ -504,6 +504,7 @@ export function resolveStreamDeliveryRoute(context: StreamRouteContext): {
 export interface RawPluginModuleExports {
   connectSource?: SourcePlugin['connect'];
   restoreSource?: SourcePlugin['restore'];
+  beginDeviceSignIn?: SourcePlugin['beginDeviceSignIn'];
   fetchDanmakuComments?: DanmakuPlugin['fetchComments'];
   filterDanmakuComments?: DanmakuPlugin['filterComments'];
   describeVideoMask?: VideoMaskPlugin['describeMask'];
@@ -556,6 +557,11 @@ export function buildDiscoveredSourcePlugins(
         if (typeof mod.restoreSource !== 'function') throw new Error('unsupported');
         return mod.restoreSource(context);
       },
+      beginDeviceSignIn: manifest.sourceCapabilities?.includes('deviceSignIn') ? async (values, context) => {
+        const mod = await loader();
+        if (typeof mod.beginDeviceSignIn !== 'function') throw new Error('unsupported');
+        return mod.beginDeviceSignIn(values, context);
+      } : undefined,
     });
   }
   return plugins.sort((a, b) => {

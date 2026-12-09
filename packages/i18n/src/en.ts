@@ -8,6 +8,7 @@ type Namespace = keyof typeof english;
 export type MessageKey = { [N in Namespace]: `${N}:${keyof typeof english[N] & string}` }[Namespace];
 
 export const messageFields = {
+  'library:deviceSignInOnline': ["address"],
   'library:episodeCode': ["episode", "season"],
   'library:episodeNumber': ["episode"],
   'library:episodeRange': ["end", "episode", "season"],

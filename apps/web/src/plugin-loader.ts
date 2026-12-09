@@ -1,4 +1,4 @@
-import { buildDiscoveredSourcePlugins, type RawDiscoveredPlugin } from '@mediamanager/host-core';
+import { buildDiscoveredSourcePlugins, type RawDiscoveredPlugin, type RawPluginModuleExports } from '@mediamanager/host-core';
 import type { HostCapability, SourcePlugin } from '@mediamanager/plugin-sdk';
 
 const manifestModules = import.meta.glob<Record<string, unknown>>(
@@ -6,7 +6,7 @@ const manifestModules = import.meta.glob<Record<string, unknown>>(
   { eager: true, import: 'default' },
 );
 
-const entryModules = import.meta.glob<{ connectSource?: SourcePlugin['connect'] }>(
+const entryModules = import.meta.glob<RawPluginModuleExports>(
   '../../../packages/plugins/*/**/*.{mjs,js}',
 );
 

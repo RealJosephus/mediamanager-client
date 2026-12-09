@@ -7,7 +7,7 @@ import {
 } from '@mediamanager/host-core';
 import {
   createMemoryBackend, createScopedStorage, type KeyValueBackend, type ProviderIds, type CrossSourceWatchState,
-  type SourceBookManifest, type SourceBookProgressInput, type SourcePhotoPage,
+  type SourceBookManifest, type SourceBookProgressInput, type SourceDeviceSignIn, type SourcePhotoPage,
   type SourceCatalogPage, type SourceDomainCapability, type SourceEpisodeEntry, type SourceNextUpPage,
   type SourcePlugin, type SourcePluginFieldValues, type SourcePreparedStream, type SourcePrepareOptions,
   type SourceSeriesDetail, type SourceSession, type SourceVideoDetail, type UiSchemaDocument, type SourceRealtimeConnection,
@@ -32,6 +32,22 @@ export interface ConnectSlotRequest {
   values: SourcePluginFieldValues;
   deviceId: string;
   serverName?: string;
+}
+
+export interface DeviceSignInChallenge {
+  id: string;
+  code: string;
+  verificationUrl?: string;
+  expiresAtMs: number;
+  pollIntervalMs: number;
+}
+
+interface PendingDeviceSignIn {
+  plugin: SourcePlugin;
+  input: ConnectSlotRequest;
+  challenge: SourceDeviceSignIn;
+  controller: AbortController;
+  polling?: Promise<ConnectionSlot | undefined>;
 }
 
 export type LibraryPage = SourceCatalogPage;
@@ -132,6 +148,7 @@ export function createLibraryHub(
   }
 
   const runtimes = new Map<string, SlotRuntime>();
+  const pendingDeviceSignIns = new Map<string, PendingDeviceSignIn>();
   const priorityOrder: string[] = [];
   const playbackSessions = new Map<string, PlaybackBinding>();
   let activeSlotId: string | undefined;
@@ -280,8 +297,59 @@ export function createLibraryHub(
     await runtime?.session.signOut().catch(() => undefined);
   }
 
+  async function clearConnectionStorage(pluginId: string, slotId: string) {
+    if (mediaStore) return mediaStore.clearPluginStorage(pluginId, slotId);
+    const storage = createScopedStorage(storageBackend, pluginId, slotId);
+    await Promise.all((await storage.listKeys()).map(key => storage.delete(key)));
+  }
+
+  async function registerConnection(plugin: SourcePlugin, input: ConnectSlotRequest, slotId: string,
+    session: SourceSession, signal?: AbortSignal): Promise<ConnectionSlot> {
+    const slot = createConnectionSlot({
+      slotId,
+      pluginId: plugin.manifest.id,
+      serverId: session.serverId,
+      serverName: input.serverName?.trim() || session.serverName || plugin.manifest.name,
+      address: session.address,
+      userId: session.userId,
+      username: session.username,
+      deviceId: input.deviceId,
+      capabilities: plugin.manifest.sourceCapabilities ?? [],
+      playable: session.playable,
+      accountKind: session.accountKind,
+      isApiKeyAdmin: session.isApiKeyAdmin,
+    });
+    try {
+      if (signal?.aborted) throw new Error('device-sign-in-cancelled');
+      await mediaStore?.upsertConnectionSlot(slot);
+      if (signal?.aborted) {
+        await mediaStore?.deleteConnectionSlot(slotId);
+        throw new Error('device-sign-in-cancelled');
+      }
+    } catch (error) {
+      await session.signOut().catch(() => undefined);
+      await clearConnectionStorage(plugin.manifest.id, slotId);
+      throw error;
+    }
+    runtimes.set(slotId, { slot, session });
+    priorityOrder.push(slotId);
+    if (!activeSlotId || !runtimes.get(activeSlotId)?.slot.playable) activeSlotId = slotId;
+    flushWatchQueue();
+    return slot;
+  }
+
+  async function cancelDeviceSignIn(id: string) {
+    const pending = pendingDeviceSignIns.get(id);
+    if (!pending) return;
+    pendingDeviceSignIns.delete(id);
+    pending.controller.abort();
+    await pending.polling?.catch(() => undefined);
+    await clearConnectionStorage(pending.plugin.manifest.id, id);
+  }
+
   const hub = {
     restorePersistedState,
+    cancelDeviceSignIn,
     async setLocale(nextLocale: string): Promise<void> {
       if (typeof nextLocale === 'string' && nextLocale.trim()) locale = nextLocale.trim();
     },
@@ -301,6 +369,8 @@ export function createLibraryHub(
         enabledPlugins.add(pluginId);
       } else {
         enabledPlugins.delete(pluginId);
+        await Promise.all(Array.from(pendingDeviceSignIns, ([id, pending]) =>
+          pending.plugin.manifest.id === pluginId ? cancelDeviceSignIn(id) : undefined));
         // Disconnect any active slots belonging to a disabled plugin so it stops participating immediately.
         const slots = mediaStore ? await mediaStore.listConnectionSlots() : orderedSlots();
         await Promise.all(slots.filter(slot => slot.pluginId === pluginId).map(slot => disconnectSlotInternal(slot.slotId)));
@@ -317,34 +387,65 @@ export function createLibraryHub(
       const address = typeof input.values.address === 'string' ? input.values.address.trim() : undefined;
       try { session = await plugin.connect(input.values, contextFor(plugin.manifest.id, slotId, input.deviceId, address)); }
       catch (error) {
-        await mediaStore?.clearPluginStorage(plugin.manifest.id, slotId);
+        await clearConnectionStorage(plugin.manifest.id, slotId);
         throw error;
       }
-      const slot = createConnectionSlot({
-        slotId,
-        pluginId: plugin.manifest.id,
-        serverId: session.serverId,
-        serverName: input.serverName?.trim() || session.serverName || plugin.manifest.name,
-        address: session.address,
-        userId: session.userId,
-        username: session.username,
-        deviceId: input.deviceId,
-        capabilities: plugin.manifest.sourceCapabilities ?? [],
-        playable: session.playable,
-        accountKind: session.accountKind,
-        isApiKeyAdmin: session.isApiKeyAdmin,
-      });
-      try { await mediaStore?.upsertConnectionSlot(slot); }
-      catch (error) {
-        await session.signOut().catch(() => undefined);
-        await mediaStore?.clearPluginStorage(plugin.manifest.id, slotId);
+      return registerConnection(plugin, input, slotId, session);
+    },
+
+    async beginDeviceSignIn(input: ConnectSlotRequest): Promise<DeviceSignInChallenge> {
+      const plugin = pluginMap.get(input.pluginId);
+      if (!plugin?.beginDeviceSignIn || !plugin.manifest.sourceCapabilities?.includes('deviceSignIn')) throw new Error('unsupported');
+      if (!enabledPlugins.has(input.pluginId)) throw new Error('forbidden');
+      await Promise.all(Array.from(pendingDeviceSignIns, ([id, pending]) =>
+        pending.challenge.expiresAtMs <= Date.now() ? cancelDeviceSignIn(id) : undefined));
+      const id = createId();
+      const address = typeof input.values.address === 'string' ? input.values.address.trim() : undefined;
+      try {
+        const challenge = await plugin.beginDeviceSignIn(input.values, contextFor(plugin.manifest.id, id, input.deviceId, address));
+        const { code, verificationUrl, expiresAtMs, pollIntervalMs } = challenge;
+        if (!code?.trim() || code.length > 64 || !Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()
+          || !Number.isFinite(pollIntervalMs) || pollIntervalMs < 1000 || typeof challenge.poll !== 'function') throw new Error('response');
+        if (verificationUrl) {
+          const target = new URL(verificationUrl);
+          if (target.protocol !== 'https:' || target.username || target.password) throw new Error('response');
+        }
+        pendingDeviceSignIns.set(id, { plugin, input, challenge, controller: new AbortController() });
+        return { id, code, verificationUrl, expiresAtMs, pollIntervalMs };
+      } catch (error) {
+        await clearConnectionStorage(plugin.manifest.id, id);
         throw error;
       }
-      runtimes.set(slotId, { slot, session });
-      priorityOrder.push(slotId);
-      if (!activeSlotId || !runtimes.get(activeSlotId)?.slot.playable) activeSlotId = slotId;
-      flushWatchQueue();
-      return slot;
+    },
+
+    async pollDeviceSignIn(id: string): Promise<ConnectionSlot | undefined> {
+      const pending = pendingDeviceSignIns.get(id);
+      if (!pending) throw new Error('device-sign-in-expired');
+      if (pending.challenge.expiresAtMs <= Date.now()) {
+        await cancelDeviceSignIn(id);
+        throw new Error('device-sign-in-expired');
+      }
+      if (pending.polling) return pending.polling;
+      pending.polling = (async () => {
+        try {
+          const session = await pending.challenge.poll(pending.controller.signal);
+          if (!session) return;
+          const slot = await registerConnection(pending.plugin, pending.input, id, session, pending.controller.signal);
+          pendingDeviceSignIns.delete(id);
+          return slot;
+        } catch (error) {
+          pendingDeviceSignIns.delete(id);
+          await clearConnectionStorage(pending.plugin.manifest.id, id);
+          throw error;
+        } finally { pending.polling = undefined; }
+      })();
+      return pending.polling;
+    },
+
+    async approveDeviceSignIn(slotId: string, code: string): Promise<void> {
+      const { slot, session } = requirePlayable(slotId);
+      if (!slot.capabilities.includes('approveDeviceSignIn') || !session.approveDeviceSignIn) throw new Error('unsupported');
+      await session.approveDeviceSignIn(code.trim());
     },
 
     async listSlots(): Promise<{ slots: ConnectionSlot[]; activeSlotId?: string }> {
@@ -418,6 +519,7 @@ export function createLibraryHub(
     },
 
     async signOut(): Promise<void> {
+      await Promise.all(Array.from(pendingDeviceSignIns.keys(), cancelDeviceSignIn));
       const slots = mediaStore ? await mediaStore.listConnectionSlots() : orderedSlots();
       const results = await Promise.allSettled(slots.map(slot => disconnectSlotInternal(slot.slotId)));
       const failure = results.find(result => result.status === 'rejected');
@@ -580,6 +682,7 @@ export function createLibraryHub(
     },
 
     async release(): Promise<void> {
+      await Promise.all(Array.from(pendingDeviceSignIns.keys(), cancelDeviceSignIn));
       await Promise.allSettled(Array.from(playbackSessions, ([id, session]) =>
         hub.update(id, 'stop', session.position, session.paused, session.tracks)));
     },

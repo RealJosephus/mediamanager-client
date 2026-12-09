@@ -62,7 +62,8 @@ export function openLibrarySource(host?: LibraryHost) {
       const id = ++serial;
       pending.set(id, { resolve: value => {
         if (!closing) {
-          const slotsChanged = method === 'connectSlot' || method === 'removeSlot' || method === 'signOut'
+          const slotsChanged = method === 'connectSlot' || (method === 'pollDeviceSignIn' && Boolean(value))
+            || method === 'removeSlot' || method === 'signOut'
             || method === 'setPluginEnabled';
           if (slotsChanged || method === 'moveSlot' || method === 'setWatchSyncDestination') changes?.postMessage('changed');
           if (slotsChanged || method === 'restorePersistedState') updateRealtime();

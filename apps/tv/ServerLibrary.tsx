@@ -1,3 +1,4 @@
+import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
 import { FlashList } from '@shopify/flash-list';
 import { formatPlaybackTime, i18n } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -72,6 +73,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   const [photosOpen, setPhotosOpen] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const deviceSignIn = useDeviceSignIn();
   const mounted = useRef(false), operation = useRef(false), focus = useRef<string | null>(null);
   const playerRef = useRef<Run | null>(null), device = useRef<string | null>(null);
   const credentials = useRef(new Map<string, TextInputHandle>());
@@ -103,7 +105,10 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     setError(''); setBusy(true);
     try { const result = await work(); if (mounted.current) apply(result); }
     catch (reason) {
-      if (mounted.current) setError(reason instanceof Error && reason.message === 'unauthorized' ? t('library:loginError') : t('library:requestError'));
+      const code = reason instanceof Error ? reason.message : '';
+      if (mounted.current) setError(t(code === 'unauthorized' ? 'library:loginError'
+        : code === 'device-sign-in-expired' ? 'library:deviceSignInExpired'
+        : code === 'device-sign-in-unavailable' ? 'library:deviceSignInUnavailable' : 'library:requestError'));
     } finally { operation.current = false; if (mounted.current) setBusy(false); }
   }
 
@@ -209,7 +214,10 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
 
   const backAction = () => {
     if (playerRef.current) stopPlayback();
-    else if (login) { setLogin(undefined); setValues({}); }
+    else if (login) {
+      deviceSignIn.cancel();
+      if (!deviceSignIn.challenge) { setLogin(undefined); setValues({}); }
+    }
     else if (sources) { if (slots.length) setSources(false); else close(); }
     else if (movie) { setMovie(undefined); setAlternatives(undefined); }
     else if (series) setSeries(undefined);
@@ -227,18 +235,21 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     if (next === shelf && query === '') return;
     focus.current = null; setCatalog(undefined); setSearch(''); setQuery(''); setShelf(next);
   };
-  const signIn = () => {
+  const signIn = (withCode = false) => {
     if (!hub || !login) return;
-    if (loginFields.some(field => field.required && (values[field.id] === undefined || values[field.id] === ''))) {
+    if (!withCode && loginFields.some(field => field.required && (values[field.id] === undefined || values[field.id] === ''))) {
       setError('Fill in the required fields.'); return;
     }
     device.current ??= createLibraryDeviceId();
     const request = { pluginId: login.id, deviceId: device.current, values };
     void run(async () => {
-      const connected = await hub.connectSlot(request);
+      const connected = withCode ? await deviceSignIn.connect(hub, request) : await hub.connectSlot(request);
+      if (!connected) return;
       if (connected.playable) await hub.selectSlot(connected.slotId);
       return { connected, saved: await refreshSlots(hub) };
-    }, ({ connected, saved }) => {
+    }, result => {
+      if (!result) return;
+      const { connected, saved } = result;
       applySlots(saved); setScope(connected.playable ? connected.slotId : ''); setLogin(undefined); setValues({}); setSources(false); device.current = null;
     });
   };
@@ -256,15 +267,23 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
 
   const heading = login?.name ?? (sources ? t('library:sources') : movie?.title ?? series?.detail.title ?? t('library:library'));
   const visibleError = error && <Text accessibilityRole="alert" className="text-lg text-red-200">{error}</Text>;
+  const challenge = deviceSignIn.challenge;
   return <View className="flex-1 gap-4 bg-canvas" style={insets}>
     <TVFocusGuideView autoFocus style={{ flexDirection: 'row', gap: 12, justifyContent: 'space-between', alignItems: 'center' }}>
       <Text accessibilityRole="header" className="flex-1 text-ink text-4xl font-semibold" numberOfLines={1}>{heading}</Text>
       {hub && !sources && !movie && !series && <Action label={t('library:sources')} press={() => setSources(true)} />}
-      <Action label={t('common:close')} preferred={!!login} press={backAction} />
+      <Action label={t('common:close')} preferred={!!login && !challenge} press={backAction} />
     </TVFocusGuideView>
     {visibleError}
     {busy && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
-    {hub && login ? <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, padding: 3 }}>
+    {challenge ? <View className="items-start gap-3">
+      <Text accessibilityLiveRegion="polite" className="text-ink" style={{ fontSize: 48, fontWeight: '600',
+        letterSpacing: 7.68, fontVariant: ['tabular-nums'], writingDirection: 'ltr' }}>{challenge.code}</Text>
+      <Text className="text-ink text-xl">{challenge.verificationUrl ? t('library:deviceSignInOnline', { address: challenge.verificationUrl })
+        : t('library:deviceSignInLocal')}</Text>
+      <Text className="text-secondary text-lg">{t('library:deviceSignInPending')}</Text>
+      <Action label={t('common:cancel')} preferred press={deviceSignIn.cancel} />
+    </View> : hub && login ? <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, padding: 3 }}>
       {loginFields.map(field => {
         const next = inputFields[inputFields.indexOf(field) + 1];
         return <ConnectionField key={field.id} field={field} plugin={login} value={values[field.id]}
@@ -272,7 +291,10 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
           inputRef={input => { if (input) credentials.current.set(field.id, input); else credentials.current.delete(field.id); }}
           submit={() => { if (next) credentials.current.get(next.id)?.focus(); else signIn(); }} />;
       })}
-      <View className="flex-row gap-2"><Action label={t('library:signIn')} press={signIn} /></View>
+      <View className="flex-row gap-2">
+        <Action label={t('library:signIn')} press={() => signIn()} />
+        {login.capabilities.includes('deviceSignIn') && <Action label={t('library:deviceSignIn')} press={() => signIn(true)} />}
+      </View>
     </ScrollView> : hub && sources ? <ScrollView contentContainerStyle={{ gap: 14, padding: 3 }}>
       {Platform.OS === 'ios' && <Text className="text-secondary text-lg">Apple TV may clear the library database when storage runs low.</Text>}
       {slots.map((slot, index) => <View key={slot.slotId} className="gap-2 rounded-lg bg-stage p-3">
@@ -284,6 +306,8 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
           {index < slots.length - 1 && <Action label={t('library:moveDown')} press={() => void run(async () => { await hub.moveSlot(slot.slotId, 1); return refreshSlots(hub); }, applySlots)} />}
           <Action label={t('library:removeSource')} press={() => void run(async () => { await hub.removeSlot(slot.slotId); return refreshSlots(hub); }, applySlots)} />
         </View>
+        {slot.playable && slot.capabilities.includes('approveDeviceSignIn')
+          && <ApproveDeviceCode approve={code => hub.approveDeviceSignIn(slot.slotId, code)} />}
         {destinations.filter(item => item.originSlotId === slot.slotId).map(item => <View className="gap-2" key={item.originSlotId}>
           <Text className="text-ink text-lg">Sync watch history to</Text>
           <View className="flex-row flex-wrap gap-2">{[{ slotId: null, label: t('common:off') }, ...item.candidates].map(candidate =>
@@ -351,6 +375,39 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
             && <Image source={{ uri: item.poster }} resizeMode="cover" style={{ width: '100%', height: '100%' }} />}</View>
           <Text className="text-ink text-lg pt-1" numberOfLines={1}>{item.title}</Text>
         </Pressable>} />
+    </>}
+  </View>;
+}
+
+function ApproveDeviceCode({ approve }: { approve(code: string): Promise<void> }) {
+  const t = useMessages();
+  const [open, setOpen] = useState(false);
+  const [code, setCode] = useState('');
+  const [result, setResult] = useState<'library:deviceSignInApproved' | 'library:deviceSignInInvalid' | 'library:requestError'>();
+  const pending = useRef(false);
+  async function submit() {
+    if (pending.current) return;
+    if (!/^\d{6}$/.test(code)) { setResult('library:deviceSignInInvalid'); return; }
+    pending.current = true;
+    setResult(undefined);
+    try {
+      await approve(code);
+      setCode('');
+      setResult('library:deviceSignInApproved');
+    } catch (reason) {
+      setResult(reason instanceof Error && reason.message === 'invalid-device-code'
+        ? 'library:deviceSignInInvalid' : 'library:requestError');
+    } finally { pending.current = false; }
+  }
+  return <View className="items-start gap-2">
+    <Action label={t(open ? 'common:close' : 'library:approveDeviceSignIn')} press={() => setOpen(!open)} />
+    {open && <>
+      <TextInput className="bg-stage text-ink border border-secondary focus:border-white rounded-lg px-4 py-2 text-xl"
+        accessibilityLabel={t('library:deviceSignInCode')} placeholder={t('library:deviceSignInCode')}
+        value={code} keyboardType="numeric" maxLength={6} returnKeyType="go" submitBehavior="blurAndSubmit"
+        onChangeText={value => { setCode(value); setResult(undefined); }} onSubmitEditing={() => void submit()} />
+      <Action label={t('library:approveDeviceSignIn')} press={() => void submit()} />
+      {result && <Text accessibilityLiveRegion="polite" className="text-ink text-lg">{t(result)}</Text>}
     </>}
   </View>;
 }

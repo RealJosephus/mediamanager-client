@@ -20,6 +20,8 @@ export type SourceDomainCapability =
   | 'urlResolver'
   | 'streamExtractor'
   | 'qualitySelection'
+  | 'deviceSignIn'
+  | 'approveDeviceSignIn'
   | 'liveTvDvr'
   | 'reader'
   | 'photos'
@@ -40,6 +42,14 @@ export interface SourcePluginConnectContext {
   /** HTTP transport scoped by the host to the address of this connection slot. */
   fetch?: typeof fetch;
   webEngine?: WebEngineController;
+}
+
+export interface SourceDeviceSignIn {
+  readonly code: string;
+  readonly verificationUrl?: string;
+  readonly expiresAtMs: number;
+  readonly pollIntervalMs: number;
+  poll(signal: AbortSignal): Promise<SourceSession | undefined>;
 }
 
 export interface SourceChapter {
@@ -409,6 +419,7 @@ export interface SourceSession {
   readonly deliveryModes?: readonly StreamDeliveryMode[];
   readonly websocketUrl?: string;
   readonly realtime?: SourceRealtimeConnection;
+  approveDeviceSignIn?(code: string): Promise<void>;
   browseMovies?(search: string, offset: number, resumeOnly?: boolean): Promise<SourceCatalogPage>;
   browseSeries?(search: string, offset: number): Promise<SourceCatalogPage>;
   seriesSeasons?(seriesId: string): Promise<SourceSeriesDetail>;
@@ -462,6 +473,7 @@ export interface SourcePlugin {
   readonly manifest: PluginManifest;
   connect(values: SourcePluginFieldValues, context: SourcePluginConnectContext): Promise<SourceSession>;
   restore?(context: SourcePluginConnectContext): Promise<SourceSession>;
+  beginDeviceSignIn?(values: SourcePluginFieldValues, context: SourcePluginConnectContext): Promise<SourceDeviceSignIn>;
 }
 
 export interface DanmakuComment {
@@ -766,7 +778,8 @@ const VALID_HOST_CAPS = new Set<string>([
 ]);
 const VALID_SOURCE_CAPS = new Set<string>([
   'catalog', 'metadata', 'search', 'playback', 'vfs', 'urlResolver', 'streamExtractor',
-  'qualitySelection', 'liveTvDvr', 'reader', 'photos', 'syncPlay', 'userState', 'crossSourceSyncHub', 'declarativeAdmin',
+  'qualitySelection', 'deviceSignIn', 'approveDeviceSignIn', 'liveTvDvr', 'reader', 'photos',
+  'syncPlay', 'userState', 'crossSourceSyncHub', 'declarativeAdmin',
 ]);
 const VALID_UI_KINDS = new Set<string>([
   'text', 'secret', 'number', 'switch', 'select', 'multiselect', 'key-value-table',

@@ -5,7 +5,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { mergeCatalogEntries, resolveCardPresentation, resolveDetailTarget } from '../../packages/host-core/src/index.ts';
 import { createMemoryBackend, createScopedStorage, validatePluginManifest } from '../../packages/plugin-sdk/src/index.ts';
-import { connectEmby, playbackTypes as embyTypes } from '../../packages/plugins/source-emby/catalog.mjs';
+import { beginDeviceSignIn as beginEmbySignIn, connectEmby, playbackTypes as embyTypes, restoreSource as restoreEmby } from '../../packages/plugins/source-emby/catalog.mjs';
 import { connectJellyfin, playbackTypes as jfTypes } from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { createTmdbSource } from '../../packages/plugins/source-tmdb/catalog.mjs';
 
@@ -159,6 +159,58 @@ test('source-emby normalizes /emby/ base paths and uses standard Emby Web stealt
     assert.ok(!req.auth.toLowerCase().includes('jellyfin'));
   }
   assert.equal(seen[1]?.tokenHeader, token);
+});
+
+test('Emby Connect exchanges the confirmed PIN only at an address registered for the server', async t => {
+  const address = 'https://connected.example.test/base';
+  const storage = createScopedStorage(createMemoryBackend(), 'source-emby', 'connect');
+  let confirmed = false, registered = false, exchanges = 0;
+  const cloud: typeof fetch = async (input, init) => {
+    const url = new URL(String(input)), headers = new Headers(init?.headers);
+    assert.equal(url.origin, 'https://connect.emby.media');
+    assert.match(headers.get('X-Application') ?? '', /^Emby Web\//);
+    if (url.pathname === '/service/pin' && init?.method === 'POST') {
+      assert.equal(new URLSearchParams(String(init.body)).get('deviceId'), 'paired-device');
+      return Response.json({ Pin: 'ABC12', DeviceId: 'paired-device' });
+    }
+    if (url.pathname === '/service/pin') return Response.json({ IsConfirmed: confirmed, IsExpired: false });
+    if (url.pathname === '/service/pin/authenticate') {
+      assert.equal(new URLSearchParams(String(init?.body)).get('pin'), 'ABC12');
+      return Response.json({ UserId: 'connect-user', AccessToken: 'cloud-token' });
+    }
+    assert.equal(url.pathname, '/service/servers');
+    assert.equal(headers.get('X-Connect-UserToken'), 'cloud-token');
+    return Response.json([{ SystemId: 'registered-server', AccessKey: 'exchange-token',
+      Url: registered ? address : 'https://registered.example.test/base' }]);
+  };
+  t.mock.method(globalThis, 'fetch', cloud);
+  const transport: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    assert.equal(url.origin, new URL(address).origin);
+    if (url.pathname === '/base/emby/System/Info/Public') return Response.json({ Id: 'registered-server' });
+    if (url.pathname === '/base/emby/Connect/Exchange') {
+      exchanges++;
+      assert.equal(url.searchParams.get('X-Emby-Token'), 'exchange-token');
+      return Response.json({ LocalUserId: 'local-user', AccessToken: 'local-token' });
+    }
+    assert.equal(url.pathname, '/base/emby/Users/local-user');
+    assert.equal(new Headers(init?.headers).get('X-Emby-Token'), 'local-token');
+    return Response.json({ Id: 'local-user', Name: 'Paired account' });
+  };
+  const context = { deviceId: 'paired-device', appVersion: '1', locale: 'en-US', storage, fetch: transport };
+  const pending = await beginEmbySignIn({ address }, context);
+  assert.equal(pending.verificationUrl, 'https://emby.media/pin');
+  const signal = AbortSignal.timeout(10000);
+  assert.equal(await pending.poll(signal), undefined);
+  confirmed = true;
+  await assert.rejects(pending.poll(signal), /forbidden/);
+  assert.equal(exchanges, 0);
+  registered = true;
+  const approved = await (await beginEmbySignIn({ address }, context)).poll(signal);
+  assert.equal(approved?.userId, 'local-user');
+  assert.equal((await restoreEmby(context)).userId, 'local-user');
+  assert.doesNotMatch(await storage.get('session') ?? '', /cloud-token|exchange-token/);
+  assert.equal(exchanges, 1);
 });
 
 test('source-tmdb serves stale-while-revalidate cache and composes with playable servers under two-level priority', async t => {

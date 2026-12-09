@@ -169,33 +169,50 @@ function extractProviderIds(raw) {
 /** @typedef {{ AccessToken: string, User: { Id: string, Name?: string }, ServerId?: string }} CatalogLogin */
 
 /**
+ * @param {string} deviceId
+ * @param {string} [clientVersion]
+ * @param {string} [deviceName]
+ */
+function authorizationHeader(deviceId, clientVersion = '10.10.7', deviceName = 'Web browser') {
+  return 'MediaBrowser Client="Jellyfin Web", Device="' + encodeURIComponent(deviceName) +
+    '", DeviceId="' + encodeURIComponent(deviceId) + '", Version="' + encodeURIComponent(clientVersion) + '"';
+}
+
+/**
+ * @param {string} root
+ * @param {string} authBase
+ * @param {typeof fetch} transport
+ * @param {() => string} [currentToken]
+ */
+function createRequest(root, authBase, transport, currentToken = () => '') {
+  /** @param {string} path @param {RequestInit} [options] */
+  return async function request(path, options) {
+    const token = currentToken();
+    const headers = new Headers({ 'X-Emby-Authorization': token ? authBase + ', Token="' + token + '"' : authBase });
+    if (options?.body) headers.set('Content-Type', 'application/json');
+    let response;
+    try {
+      response = await transport(new URL(path, root), {
+        ...options, headers, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
+        signal: options?.signal ?? AbortSignal.timeout(20000),
+      });
+    } catch {
+      throw new Error('request');
+    }
+    if (!response.ok) throw Object.assign(new Error(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' : 'request'), { status: response.status });
+    return response;
+  };
+}
+
+/**
  * Connect to an official Jellyfin server using standard Jellyfin Web client headers.
  * Never performs background crawling, cross-server writebacks, or unrequested plugin probes.
  * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, clientVersion?: string, deviceName?: string, transport?: typeof fetch }} input
  */
 export async function connectJellyfin({ address, username, password, deviceId, clientVersion = '10.10.7', deviceName = 'Web browser', loginSnapshot, transport = fetch }) {
   const root = serverRoot(address);
-  const authBase = 'MediaBrowser Client="Jellyfin Web", Device="' + encodeURIComponent(deviceName) +
-    '", DeviceId="' + encodeURIComponent(deviceId) + '", Version="' + encodeURIComponent(clientVersion) + '"';
   let token = '';
-
-  /** @param {string} path @param {RequestInit} [options] */
-  async function request(path, options) {
-    const authHeader = token ? authBase + ', Token="' + token + '"' : authBase;
-    const headers = new Headers({ 'X-Emby-Authorization': authHeader });
-    if (options?.body) headers.set('Content-Type', 'application/json');
-    let response;
-    try {
-      response = await transport(new URL(path, root), {
-        ...options, headers, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
-        signal: AbortSignal.timeout(20000),
-      });
-    } catch {
-      throw new Error('request');
-    }
-    if (!response.ok) throw new Error(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' : 'request');
-    return response;
-  }
+  const request = createRequest(root, authorizationHeader(deviceId, clientVersion, deviceName), transport, () => token);
 
   /** @type {CatalogLogin} */
   const login = loginSnapshot ?? await (await request('Users/AuthenticateByName', {
@@ -643,6 +660,17 @@ export async function connectJellyfin({ address, username, password, deviceId, c
       if (event === 'start') playback.started = true;
       if (playback.started) await report(playback, event);
     },
+    /** @param {string} code */
+    async approveDeviceSignIn(code) {
+      if (!/^\d{6}$/.test(code)) throw new Error('invalid-device-code');
+      try {
+        const response = await request('QuickConnect/Authorize?' + new URLSearchParams({ code }), { method: 'POST' });
+        if (await response.json() !== true) throw new Error('invalid-device-code');
+      } catch (error) {
+        if (/** @type {{ status?: number }} */ (error)?.status === 404) throw new Error('invalid-device-code');
+        throw error;
+      }
+    },
     async signOut() {
       await serialized(async () => {
         if (!token) return;
@@ -669,28 +697,64 @@ export async function connectSource(values, context) {
   return openSource(values, context);
 }
 
+/** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourcePlugin['beginDeviceSignIn']>} */
+export async function beginDeviceSignIn(values, context) {
+  const root = serverRoot(String(values.address ?? '').trim());
+  const request = createRequest(root, authorizationHeader(context.deviceId), context.fetch ?? fetch);
+  let requestState;
+  try { requestState = await (await request('QuickConnect/Initiate', { method: 'POST' })).json(); }
+  catch (error) {
+    const status = /** @type {{ status?: number }} */ (error)?.status;
+    if (status === 401 || status === 404) throw new Error('device-sign-in-unavailable');
+    throw error;
+  }
+  const { Code: code, Secret: secret } = requestState ?? {};
+  if (typeof code !== 'string' || !/^\d{6}$/.test(code) || typeof secret !== 'string' || !secret) throw new Error('response');
+  return {
+    code,
+    expiresAtMs: Date.now() + 10 * 60_000,
+    pollIntervalMs: 3000,
+    async poll(signal) {
+      const query = new URLSearchParams({ secret });
+      let status;
+      try { status = await (await request('QuickConnect/Connect?' + query, { signal })).json(); }
+      catch (error) {
+        if (/** @type {{ status?: number }} */ (error)?.status === 404) throw new Error('device-sign-in-expired');
+        throw error;
+      }
+      if (status?.Authenticated === false) return;
+      if (status?.Authenticated !== true) throw new Error('response');
+      const login = await (await request('Users/AuthenticateWithQuickConnect', {
+        method: 'POST', body: JSON.stringify({ Secret: secret }), signal,
+      })).json();
+      return openSource(values, context, login);
+    },
+  };
+}
+
 /** @param {Parameters<typeof connectSource>[1]} context */
 export async function restoreSource(context) {
   const serialized = await context.storage.get('session');
   if (!serialized) throw new Error('unauthorized');
   const saved = /** @type {{ address?: unknown, login?: CatalogLogin } | null} */ (JSON.parse(serialized));
   if (typeof saved?.address !== 'string' || !saved.login) throw new Error('response');
-  return openSource({ address: saved.address }, context, saved.login);
+  return openSource({ address: saved.address }, context, saved.login, true);
 }
 
 /**
  * @param {Parameters<typeof connectSource>[0]} values
  * @param {Parameters<typeof connectSource>[1]} context
  * @param {CatalogLogin} [loginSnapshot]
+ * @param {boolean} [restored]
  */
-async function openSource(values, context, loginSnapshot) {
+async function openSource(values, context, loginSnapshot, restored = false) {
   const address = String(values.address ?? '').trim();
   const username = String(values.username ?? '');
   const password = String(values.password ?? '');
   const externalProxy = values.externalProxy === true;
   const danmuProbe = values.danmuProbe === true;
   const client = await connectJellyfin({ address, username, password, deviceId: context.deviceId, loginSnapshot, transport: context.fetch });
-  if (!loginSnapshot) {
+  if (!restored) {
     try {
       await context.storage.set('externalProxy', String(externalProxy));
       await context.storage.set('danmuProbe', String(danmuProbe));
@@ -722,6 +786,7 @@ async function openSource(values, context, loginSnapshot) {
     /** @param {string} itemId @param {string} [selectedVersionId] */
     details: (itemId, selectedVersionId) => client.details(itemId, selectedVersionId),
     setFavorite: client.setFavorite,
+    approveDeviceSignIn: client.approveDeviceSignIn,
     browsePhotos: client.browsePhotos,
     /** @param {string} itemId @param {number} position @param {readonly string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
     prepare: (itemId, position, supported, useDecoder, options) => client.prepare(itemId, position, [...supported], useDecoder, options),
