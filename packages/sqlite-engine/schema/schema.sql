@@ -63,3 +63,20 @@ CREATE TABLE IF NOT EXISTS watch_progress (
 
 CREATE INDEX IF NOT EXISTS idx_watch_progress_unsynced
     ON watch_progress (synced, updated_at) WHERE synced = 0;
+
+CREATE TABLE IF NOT EXISTS source_plugin_preference (
+    plugin_id TEXT PRIMARY KEY NOT NULL CHECK (length(plugin_id) > 0),
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS library_preference (
+    name TEXT PRIMARY KEY NOT NULL CHECK (length(name) > 0),
+    value TEXT NOT NULL
+) WITHOUT ROWID;
+
+CREATE TRIGGER IF NOT EXISTS cleanup_connection_slot AFTER DELETE ON connection_slot BEGIN
+    DELETE FROM media_cache WHERE slot_id = OLD.slot_id;
+    DELETE FROM watch_progress WHERE slot_id = OLD.slot_id;
+    DELETE FROM plugin_storage WHERE plugin_id = OLD.plugin_id AND instance_slot_id = OLD.slot_id;
+    DELETE FROM library_preference WHERE name = 'active_slot' AND value = OLD.slot_id;
+END;

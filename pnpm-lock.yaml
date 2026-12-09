@@ -4,6 +4,11 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  '@journeyapps/wa-sqlite@2.0.11':
+    hash: b262a91a9be6e9b3c4f55bab99155adacbe57b85ab83ddd1124248ca27ef36db
+    path: patches/@journeyapps__wa-sqlite@2.0.11.patch
+
 importers:
 
   .:
@@ -72,6 +77,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@journeyapps/wa-sqlite':
+        specifier: 2.0.11
+        version: 2.0.11(patch_hash=b262a91a9be6e9b3c4f55bab99155adacbe57b85ab83ddd1124248ca27ef36db)
       '@mediamanager/host-core':
         specifier: workspace:*
         version: link:../../packages/host-core
@@ -753,6 +761,9 @@ packages:
   '@jest/types@29.6.3':
     resolution: {integrity: sha512-u3UPsIilWKOM3F9CXtrG8LEJmNxwoCQC/XVj4IKYXvvpx7QIi/Kg1LI5uDmDpKlac62NUtX7eLjRh+jVZcLOzw==}
     engines: {node: ^14.15.0 || ^16.10.0 || >=18.0.0}
+
+  '@journeyapps/wa-sqlite@2.0.11':
+    resolution: {integrity: sha512-Q512rHgtqc9yjJW64T7gqmZc214lgAw9TdT6VrbeYn4MA2fmvKoyrLOZv7NT7NlJBPX2MDM+dF2pLnLLEaJW2w==}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -3896,6 +3907,8 @@ snapshots:
       '@types/node': 24.12.0
       '@types/yargs': 17.0.35
       chalk: 4.1.2
+
+  '@journeyapps/wa-sqlite@2.0.11(patch_hash=b262a91a9be6e9b3c4f55bab99155adacbe57b85ab83ddd1124248ca27ef36db)': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:

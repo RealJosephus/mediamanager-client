@@ -72,12 +72,20 @@ test('initializes the shared SQLite schema and persists connections, scoped plug
     ['slot-home', 1, true, ['catalog', 'playback', 'crossSourceSyncHub']],
     ['slot-remote', 2, true, ['catalog', 'playback']],
   ]);
+  await store.swapConnectionPriorities(slotA.slotId, slotB.slotId);
+  assert.deepEqual((await store.listConnectionSlots()).map(slot => slot.slotId), [slotB.slotId, slotA.slotId]);
+  await store.setActiveSlot(slotA.slotId);
+  assert.equal(await store.activeSlot(), slotA.slotId);
+  await store.setPluginEnabled(slotB.pluginId, false);
+  assert.deepEqual(await store.listPluginEnabledStates(), new Map([[slotB.pluginId, false]]));
 
   // Scoped storage isolates plugin settings and credentials per (pluginId, instanceSlotId).
   const storageA = store.scopedPluginStorage('source-plugin-b', 'slot-remote');
   const storageB = store.scopedPluginStorage('source-plugin-b', 'slot-other');
+  const adjacentPlugin = store.scopedPluginStorage('source-plugin-b', 'slot-home');
   await storageA.set('token', 'tok-friend');
   await storageB.set('token', 'tok-other');
+  await adjacentPlugin.set('token', 'separate-scope');
   assert.equal(await storageA.get('token'), 'tok-friend');
   assert.equal(await storageB.get('token'), 'tok-other');
   assert.deepEqual(await storageA.listKeys(), ['token']);
@@ -125,6 +133,8 @@ test('initializes the shared SQLite schema and persists connections, scoped plug
 
   // Deleting a connection slot cleans up its cached catalog and watch progress.
   await store.deleteConnectionSlot('slot-home');
+  assert.equal(await store.activeSlot(), undefined);
+  assert.equal(await adjacentPlugin.get('token'), 'separate-scope');
   assert.equal(await store.getWatchProgress('slot-home', 'm1', 'cut-a'), null);
   assert.deepEqual(await store.listCachedMedia('series'), []);
 });

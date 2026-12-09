@@ -172,11 +172,13 @@ function extractProviderIds(raw) {
   return ids;
 }
 
+/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string }, ServerId?: string }} CatalogLogin */
+
 /**
  * Connect to an official Emby server using standard Emby Web headers and /emby/ routes.
- * @param {{ address: string, username: string, password: string, deviceId: string, clientVersion?: string, deviceName?: string }} input
+ * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, clientVersion?: string, deviceName?: string }} input
  */
-export async function connectEmby({ address, username, password, deviceId, clientVersion = '4.8.10.0', deviceName = 'Web browser' }) {
+export async function connectEmby({ address, username, password, deviceId, clientVersion = '4.8.10.0', deviceName = 'Web browser', loginSnapshot }) {
   const root = embyRoot(address);
   const authHeader = 'MediaBrowser Client="Emby Web", Device="' + encodeURIComponent(deviceName) +
     '", DeviceId="' + encodeURIComponent(deviceId) + '", Version="' + encodeURIComponent(clientVersion) + '"';
@@ -202,7 +204,8 @@ export async function connectEmby({ address, username, password, deviceId, clien
     return response;
   }
 
-  const login = await (await request('Users/AuthenticateByName', {
+  /** @type {CatalogLogin} */
+  const login = loginSnapshot ?? await (await request('Users/AuthenticateByName', {
     method: 'POST', body: JSON.stringify({ Username: username, Pw: password }),
   })).json();
   if (typeof login.AccessToken !== 'string' || !/^[\w.-]+$/.test(login.AccessToken) ||
@@ -286,6 +289,11 @@ export async function connectEmby({ address, username, password, deviceId, clien
   }
 
   return {
+    /** @param {{ set(k: string, v: string): Promise<void> }} storage */
+    persistSession: storage => storage.set('session', JSON.stringify({
+      address,
+      login: { AccessToken: token, ServerId: login.ServerId, User: { Id: login.User.Id, Name: login.User.Name ?? username } },
+    })),
     serverId,
     userId,
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
@@ -615,16 +623,37 @@ export async function connectEmby({ address, username, password, deviceId, clien
  * @param {{ deviceId: string, appVersion: string, locale: string, storage: { get(k: string): Promise<string | null>, set(k: string, v: string): Promise<void> } }} context
  */
 export async function connectSource(values, context) {
+  return openSource(values, context);
+}
+
+/** @param {Parameters<typeof connectSource>[1]} context */
+export async function restoreSource(context) {
+  const serialized = await context.storage.get('session');
+  if (!serialized) throw new Error('unauthorized');
+  const saved = /** @type {{ address?: unknown, login?: CatalogLogin } | null} */ (JSON.parse(serialized));
+  if (typeof saved?.address !== 'string' || !saved.login) throw new Error('response');
+  return openSource({ address: saved.address }, context, saved.login);
+}
+
+/**
+ * @param {Parameters<typeof connectSource>[0]} values
+ * @param {Parameters<typeof connectSource>[1]} context
+ * @param {CatalogLogin} [loginSnapshot]
+ */
+async function openSource(values, context, loginSnapshot) {
   const address = String(values.address ?? '').trim();
   const username = String(values.username ?? '');
   const password = String(values.password ?? '');
   const externalProxy = values.externalProxy === true;
-  const client = await connectEmby({ address, username, password, deviceId: context.deviceId });
-  try {
-    await context.storage.set('externalProxy', String(externalProxy));
-  } catch (error) {
-    await client.signOut().catch(() => undefined);
-    throw error;
+  const client = await connectEmby({ address, username, password, deviceId: context.deviceId, loginSnapshot });
+  if (!loginSnapshot) {
+    try {
+      await context.storage.set('externalProxy', String(externalProxy));
+      await client.persistSession(context.storage);
+    } catch (error) {
+      await client.signOut().catch(() => undefined);
+      throw error;
+    }
   }
   const host = (() => { try { return new URL(address).host; } catch { return ''; } })();
   return {

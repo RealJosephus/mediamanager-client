@@ -5,7 +5,7 @@ import {
 } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState } from 'react';
 import {
-  openLibrarySource, tabDeviceId,
+  createDeviceId, openLibrarySource,
   type ConnectionSlot, type LibraryEpisode, type LibraryMovie, type LibraryNextUpPage, type LibraryPage,
   type LibrarySeries, type LibrarySeriesPage, type MergedBrowseResult, type MergedCatalogEntry,
   type RegisteredSourcePluginInfo,
@@ -80,7 +80,7 @@ export function ServerLibrary() {
   const [seasonId, setSeasonId] = useState<string>();
   const [episodes, setEpisodes] = useState<readonly LibraryEpisode[]>();
   const [movie, setMovie] = useState<LibraryMovie>();
-  const [busy, setBusy] = useState(false), [error, setError] = useState<LibraryMessage>();
+  const [busy, setBusy] = useState(true), [error, setError] = useState<LibraryMessage>();
 
   const title = useRef<HTMLHeadingElement>(null), seriesTitle = useRef<HTMLHeadingElement>(null);
   const selected = useRef<HTMLButtonElement | null>(null), selectedSeries = useRef<HTMLButtonElement | null>(null);
@@ -96,17 +96,61 @@ export function ServerLibrary() {
 
   useEffect(() => {
     let active = true;
+    let revision = 0;
+    let hadConnections = false;
+    let loaded = false;
+    let initializing = true;
     const worker = source.current ??= openLibrarySource();
-    void worker.call('setLocale', locale).catch(() => {});
-    void worker.call('listPlugins').then(list => {
-      if (!active) return;
-      setPlugins(list);
-      const initial = list.find(plugin => plugin.enabled);
-      if (initial) {
-        setSelectedPluginId(initial.id);
-        setFieldValues(defaultValuesForSchema(initial.uiSchema));
+
+    async function readLibrary(restore: boolean) {
+      const request = ++revision;
+      try {
+        if (restore) await worker.call('restorePersistedState');
+        const [list, saved] = await Promise.all([worker.call('listPlugins'), worker.call('listSlots')]);
+        if (!active || request !== revision) return;
+        const firstLoad = !loaded;
+        const needsCatalog = firstLoad || !hadConnections;
+        hadConnections = saved.slots.length > 0;
+        loaded = true;
+        setPlugins(list);
+        const initial = list.find(plugin => plugin.enabled);
+        if (firstLoad && initial) {
+          setSelectedPluginId(initial.id);
+          setFieldValues(defaultValuesForSchema(initial.uiSchema));
+        }
+        setSlots(saved.slots);
+        setActiveSlotId(saved.activeSlotId);
+        if (!saved.slots.length) {
+          setPage(undefined);
+          setMergedPage(undefined);
+          setMovie(undefined);
+          setSeries(undefined);
+          return;
+        }
+        if (!needsCatalog) return;
+        const useMerged = saved.slots.length > 1 || !saved.slots[0]?.playable;
+        setMergedMode(useMerged);
+        if (useMerged) {
+          const result = await worker.call('browseMerged', 'movie');
+          if (active && request === revision) setMergedPage(result);
+        } else {
+          const result = await worker.call('browse', '', 0, false, saved.activeSlotId);
+          if (active && request === revision) setPage(result);
+        }
+      } catch (reason) {
+        if (active && revision === request) setError(reason instanceof Error && reason.message === 'unauthorized'
+          ? 'library:expired' : 'library:requestError');
+      } finally {
+        if (active && revision === request && initializing) {
+          initializing = false;
+          setBusy(false);
+        }
       }
-    }).catch(() => { if (active) setError('library:requestError'); });
+    }
+
+    void worker.call('setLocale', locale).catch(() => {});
+    void readLibrary(false);
+    worker.subscribe(() => { if (active) void readLibrary(true); });
     return () => { active = false; source.current?.close(); source.current = null; };
   }, []);
 
@@ -196,7 +240,7 @@ export function ServerLibrary() {
       const created = await active.call('connectSlot', {
         pluginId: selectedPlugin.id,
         values: values as SourcePluginFieldValues,
-        deviceId: tabDeviceId(),
+        deviceId: createDeviceId(),
         serverName: sourceLabel.trim() || undefined,
       });
       const list = await active.call('listSlots');

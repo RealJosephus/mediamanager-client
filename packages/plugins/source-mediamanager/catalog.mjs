@@ -275,11 +275,13 @@ function videoItem(item) {
   };
 }
 
+/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string }, ServerId?: string }} CatalogLogin */
+
 /**
  * A signed-in source owns one server, one user's token and the reverse proxy base path.
- * @param {{ address: string, username: string, password: string, deviceId: string, version: string }} input
+ * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, version: string }} input
  */
-export async function connectCatalog({ address, username, password, deviceId, version }) {
+export async function connectCatalog({ address, username, password, deviceId, version, loginSnapshot }) {
   const root = serverRoot(address);
   const client = 'MediaBrowser Client="MediaManager Web", Device="Web browser", DeviceId="' +
     encodeURIComponent(deviceId) + '", Version="' + encodeURIComponent(version) + '"';
@@ -300,7 +302,8 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     if (!response.ok) throw new Error(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' : 'request');
     return response;
   }
-  const login = await (await request('Users/AuthenticateByName', {
+  /** @type {CatalogLogin} */
+  const login = loginSnapshot ?? await (await request('Users/AuthenticateByName', {
     method: 'POST', body: JSON.stringify({ Username: username, Pw: password }),
   })).json();
   if (typeof login.AccessToken !== 'string' || !/^[\w.-]+$/.test(login.AccessToken) ||
@@ -351,6 +354,11 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     if (failed && failed.status === 'rejected') throw failed.reason;
   }
   return {
+    /** @param {{ set(k: string, v: string): Promise<void> }} storage */
+    persistSession: storage => storage.set('session', JSON.stringify({
+      address,
+      login: { AccessToken: token, ServerId: login.ServerId, User: { Id: login.User.Id, Name: login.User.Name ?? username } },
+    })),
     serverId: typeof login.ServerId === 'string' ? login.ServerId : '',
     userId: String(login.User.Id),
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
@@ -662,10 +670,32 @@ export async function connectCatalog({ address, username, password, deviceId, ve
  * @param {{ deviceId: string, appVersion: string, locale: string, storage: { get(k: string): Promise<string | null>, set(k: string, v: string): Promise<void> } }} context
  */
 export async function connectSource(values, context) {
+  return openSource(values, context);
+}
+
+/** @param {Parameters<typeof connectSource>[1]} context */
+export async function restoreSource(context) {
+  const serialized = await context.storage.get('session');
+  if (!serialized) throw new Error('unauthorized');
+  const saved = /** @type {{ address?: unknown, login?: CatalogLogin } | null} */ (JSON.parse(serialized));
+  if (typeof saved?.address !== 'string' || !saved.login) throw new Error('response');
+  return openSource({ address: saved.address }, context, saved.login);
+}
+
+/**
+ * @param {Parameters<typeof connectSource>[0]} values
+ * @param {Parameters<typeof connectSource>[1]} context
+ * @param {CatalogLogin} [loginSnapshot]
+ */
+async function openSource(values, context, loginSnapshot) {
   const address = String(values.address ?? '').trim();
   const username = String(values.username ?? '');
   const password = String(values.password ?? '');
-  const client = await connectCatalog({ address, username, password, deviceId: context.deviceId, version: context.appVersion });
+  const client = await connectCatalog({ address, username, password, deviceId: context.deviceId, version: context.appVersion, loginSnapshot });
+  if (!loginSnapshot) {
+    try { await client.persistSession(context.storage); }
+    catch (error) { await client.signOut().catch(() => undefined); throw error; }
+  }
   const host = (() => { try { return new URL(address).host; } catch { return ''; } })();
   return {
     serverId: client.serverId || address,

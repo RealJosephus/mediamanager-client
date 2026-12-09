@@ -184,6 +184,22 @@ export function createTmdbSource(config) {
  * @param {{ deviceId: string, appVersion: string, locale: string, storage: { get(k: string): Promise<string | null>, set(k: string, v: string): Promise<void> } }} context
  */
 export async function connectSource(values, context) {
+  return openSource(values, context, false);
+}
+
+/** @param {Parameters<typeof connectSource>[1]} context */
+export async function restoreSource(context) {
+  const saved = await context.storage.get('settings');
+  if (!saved) throw new Error('unauthorized');
+  return openSource(JSON.parse(saved), context, true);
+}
+
+/**
+ * @param {Parameters<typeof connectSource>[0]} values
+ * @param {Parameters<typeof connectSource>[1]} context
+ * @param {boolean} restoring
+ */
+async function openSource(values, context, restoring) {
   const apiToken = String(values.apiToken ?? '').trim();
   if (!apiToken) throw new Error('unauthorized');
   const baseUrl = typeof values.baseUrl === 'string' && values.baseUrl.trim() ? values.baseUrl.trim() : undefined;
@@ -191,8 +207,10 @@ export async function connectSource(values, context) {
   const ttlSeconds = Number(values.ttlSeconds);
   const ttlMs = Number.isFinite(ttlSeconds) && ttlSeconds >= 60 ? ttlSeconds * 1000 : DEFAULT_TTL_MS;
   const client = createTmdbSource({ apiToken, baseUrl, locale, ttlMs, storage: context.storage });
-  // Validate credentials immediately on connect.
-  await client.discover('movie', 1);
+  if (!restoring) {
+    await client.discover('movie', 1);
+    await context.storage.set('settings', JSON.stringify({ apiToken, baseUrl, locale: values.locale, ttlSeconds: values.ttlSeconds }));
+  }
   /** @type {Map<string, 'movie' | 'series'>} */
   const knownDomains = new Map();
 

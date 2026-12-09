@@ -1,0 +1,42 @@
+diff --git a/src/WebLocksMixin.js b/src/WebLocksMixin.js
+index e5fd48f9ad54d1484c4f6282b5af56801c3b8ba5..afee20eaaae23fea9abc244057059ade97461acb 100644
+--- a/src/WebLocksMixin.js
++++ b/src/WebLocksMixin.js
+@@ -28,7 +28,8 @@ const POLICIES = ['exclusive', 'shared', 'shared+hint'];
+ export const WebLocksMixin = superclass => class extends superclass {
+   #options = {
+     lockPolicy: 'exclusive',
+-    lockTimeout: Infinity
++    lockTimeout: Infinity,
++    locks: undefined,
+   };
+ 
+   /** @type {Map<number, LockState>} */ #mapIdToState = new Map();
+@@ -374,7 +375,7 @@ export const WebLocksMixin = superclass => class extends superclass {
+    */
+   #acquire(lockState, name, options = {}) {
+     console.assert(!lockState[name]);
+-    return new Promise(resolve => {
++    return new Promise((resolve, reject) => {
+       if (!options.ifAvailable && this.#options.lockTimeout < Infinity) {
+         // Add a timeout to the lock request.
+         const controller = new AbortController();
+@@ -386,7 +387,8 @@ export const WebLocksMixin = superclass => class extends superclass {
+       }
+ 
+       const lockName = `lock##${lockState.baseName}##${name}`;
+-      navigator.locks.request(lockName, options, lock => {
++      const locks = this.#options.locks ?? navigator.locks;
++      locks.request(lockName, options, lock => {
+         if (lock) {
+           return new Promise(release => {
+             lockState[name] = () => {
+@@ -402,7 +404,7 @@ export const WebLocksMixin = superclass => class extends superclass {
+           resolve = null;
+         }
+       }).catch(e => {
+-        if (e.name !== 'AbortError') throw e;
++        if (e.name !== 'AbortError') reject(e);
+       });
+     });
+   }

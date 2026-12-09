@@ -10,6 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@journeyapps/wa-sqlite": "2.0.11",
     "@mediamanager/host-core": "workspace:*",
     "@mediamanager/i18n": "workspace:*",
     "@mediamanager/libmedia-custom": "workspace:*",

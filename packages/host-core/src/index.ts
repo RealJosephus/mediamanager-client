@@ -503,6 +503,7 @@ export function resolveStreamDeliveryRoute(context: StreamRouteContext): {
 
 export interface RawPluginModuleExports {
   connectSource?: SourcePlugin['connect'];
+  restoreSource?: SourcePlugin['restore'];
   fetchDanmakuComments?: DanmakuPlugin['fetchComments'];
   filterDanmakuComments?: DanmakuPlugin['filterComments'];
   describeVideoMask?: VideoMaskPlugin['describeMask'];
@@ -549,6 +550,11 @@ export function buildDiscoveredSourcePlugins(
         const mod = await loader();
         if (typeof mod.connectSource !== 'function') throw new Error('response');
         return mod.connectSource(values, context);
+      },
+      async restore(context) {
+        const mod = await loader();
+        if (typeof mod.restoreSource !== 'function') throw new Error('unsupported');
+        return mod.restoreSource(context);
       },
     });
   }

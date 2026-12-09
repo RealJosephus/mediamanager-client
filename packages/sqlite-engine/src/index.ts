@@ -25,8 +25,8 @@ export function selectWebSqliteVfs(capabilities: {
   hasOpfsSyncAccessHandle: boolean;
   hasWebLocks?: boolean;
 }): WebSqliteVfsSelection {
-  if (capabilities.isSecureContext && capabilities.hasOpfsSyncAccessHandle) {
-    return { vfs: 'OPFSCoopSyncVFS', multiTabLocks: capabilities.hasWebLocks !== false };
+  if (capabilities.isSecureContext && capabilities.hasOpfsSyncAccessHandle && capabilities.hasWebLocks !== false) {
+    return { vfs: 'OPFSCoopSyncVFS', multiTabLocks: true };
   }
   return { vfs: 'IDBBatchAtomicVFS', multiTabLocks: false };
 }
@@ -95,19 +95,20 @@ export class ClientMediaStore {
     this.#now = now;
   }
 
-  async upsertConnectionSlot(slot: ConnectionSlot, priorityRank = 0): Promise<void> {
+  async upsertConnectionSlot(slot: ConnectionSlot, priorityRank: number | null = null): Promise<void> {
     await this.#db.run(
       `INSERT INTO connection_slot (
         slot_id, plugin_id, server_id, server_name, address, user_id, username,
         device_id, capabilities_json, playable, is_api_key_admin, enabled, priority_rank
-      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+        COALESCE(?13, (SELECT MAX(priority_rank) + 1 FROM connection_slot), 0))
       ON CONFLICT(slot_id) DO UPDATE SET
         plugin_id = excluded.plugin_id, server_id = excluded.server_id,
         server_name = excluded.server_name, address = excluded.address, user_id = excluded.user_id,
         username = excluded.username, device_id = excluded.device_id,
         capabilities_json = excluded.capabilities_json, playable = excluded.playable,
         is_api_key_admin = excluded.is_api_key_admin, enabled = excluded.enabled,
-        priority_rank = excluded.priority_rank`,
+        priority_rank = COALESCE(?13, connection_slot.priority_rank)`,
       [
         slot.slotId, slot.pluginId, slot.serverId, slot.serverName,
         slot.address ?? null, slot.userId ?? null, slot.username ?? null, slot.deviceId,
@@ -142,21 +143,39 @@ export class ClientMediaStore {
 
   async deleteConnectionSlot(slotId: string): Promise<void> {
     if (!slotId || /[:\s]/.test(slotId)) throw new Error('Invalid slotId for deleteConnectionSlot.');
-    await this.#db.exec('SAVEPOINT delete_connection_slot');
-    try {
-      await this.#db.run('DELETE FROM connection_slot WHERE slot_id = ?1', [slotId]);
-      await this.#db.run('DELETE FROM media_cache WHERE slot_id = ?1', [slotId]);
-      await this.#db.run('DELETE FROM watch_progress WHERE slot_id = ?1', [slotId]);
-      await this.#db.run('DELETE FROM plugin_storage WHERE instance_slot_id = ?1', [slotId]);
-      await this.#db.exec('RELEASE SAVEPOINT delete_connection_slot');
-    } catch (error) {
-      try {
-        await this.#db.exec('ROLLBACK TO SAVEPOINT delete_connection_slot; RELEASE SAVEPOINT delete_connection_slot');
-      } catch {
-        // Preserve original failure.
-      }
-      throw error;
-    }
+    await this.#db.run('DELETE FROM connection_slot WHERE slot_id = ?1', [slotId]);
+  }
+
+  async swapConnectionPriorities(first: string, second: string): Promise<void> {
+    await this.#db.run(`WITH ranks AS MATERIALIZED (
+      SELECT slot_id, priority_rank FROM connection_slot WHERE slot_id IN (?1, ?2)
+    ) UPDATE connection_slot SET priority_rank = (SELECT priority_rank FROM ranks WHERE slot_id <> connection_slot.slot_id)
+    WHERE slot_id IN (?1, ?2) AND (SELECT COUNT(*) FROM ranks) = 2`, [first, second]);
+  }
+
+  async activeSlot(): Promise<string | undefined> {
+    const [row] = await this.#db.query("SELECT value FROM library_preference WHERE name = 'active_slot'");
+    return typeof row?.value === 'string' ? row.value : undefined;
+  }
+
+  async setActiveSlot(slotId: string): Promise<void> {
+    await this.#db.run(`INSERT INTO library_preference (name, value)
+      SELECT 'active_slot', slot_id FROM connection_slot WHERE slot_id = ?1
+      ON CONFLICT(name) DO UPDATE SET value = excluded.value`, [slotId]);
+  }
+
+  async listPluginEnabledStates(): Promise<ReadonlyMap<string, boolean>> {
+    const rows = await this.#db.query('SELECT plugin_id, enabled FROM source_plugin_preference');
+    return new Map(rows.map(row => [String(row.plugin_id), Number(row.enabled) === 1]));
+  }
+
+  async setPluginEnabled(pluginId: string, enabled: boolean): Promise<void> {
+    await this.#db.run(`INSERT INTO source_plugin_preference (plugin_id, enabled) VALUES (?1, ?2)
+      ON CONFLICT(plugin_id) DO UPDATE SET enabled = excluded.enabled`, [pluginId, enabled ? 1 : 0]);
+  }
+
+  async clearPluginStorage(pluginId: string, instanceSlotId: string): Promise<void> {
+    await this.#db.run('DELETE FROM plugin_storage WHERE plugin_id = ?1 AND instance_slot_id = ?2', [pluginId, instanceSlotId]);
   }
 
   scopedPluginStorage(pluginId: string, instanceSlotId: string): ScopedStorage {

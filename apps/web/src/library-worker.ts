@@ -2,13 +2,24 @@ import { version } from '../package.json';
 import { discoverSourcePlugins } from './plugin-loader';
 import { createLibraryHub } from './library-hub';
 import type { LibraryRequest } from './library-source';
+import { openWebMediaStore } from './web-sqlite';
 
 const initialLocale = typeof navigator !== 'undefined' && typeof navigator.language === 'string' && navigator.language
   ? navigator.language : 'en-US';
-const hub = createLibraryHub(discoverSourcePlugins(), version, { locale: initialLocale });
+let hubReady: Promise<ReturnType<typeof createLibraryHub>> | undefined;
+
+async function initialize() {
+  const { store } = await openWebMediaStore();
+  const hub = createLibraryHub(discoverSourcePlugins(), version, { locale: initialLocale, mediaStore: store });
+  await hub.restorePersistedState();
+  return hub;
+}
 
 async function execute(command: LibraryRequest) {
+  const hub = await (hubReady ??= initialize());
   switch (command.method) {
+    case 'restorePersistedState': return hub.restorePersistedState();
+    case 'release': return hub.release();
     case 'setLocale': return hub.setLocale(...command.args);
     case 'resolveDeliveryRoute': return hub.resolveDeliveryRoute(...command.args);
     case 'listPlugins': return hub.listPlugins();
@@ -45,14 +56,15 @@ function respond(data: LibraryRequest, run: () => Promise<unknown>) {
 }
 
 self.onmessage = ({ data }: MessageEvent<LibraryRequest>) => {
-  if (data.method === 'connectSlot' || data.method === 'removeSlot' || data.method === 'signOut' || data.method === 'setPluginEnabled') {
+  if (data.method === 'connectSlot' || data.method === 'removeSlot' || data.method === 'signOut' || data.method === 'setPluginEnabled'
+    || data.method === 'selectSlot' || data.method === 'moveSlot' || data.method === 'restorePersistedState') {
     // Finish an in-flight sign-in before a closing view relinquishes its session.
     const next = authLifecycle.then(() => execute(data));
     authLifecycle = next.then(() => undefined, () => undefined);
     respond(data, () => next);
     return;
   }
-  if (data.method === 'prepare' || data.method === 'update') {
+  if (data.method === 'prepare' || data.method === 'update' || data.method === 'release') {
     // Playback negotiation and stop/progress updates serialize on their own priority lane.
     const next = playbackLane.then(() => execute(data));
     playbackLane = next.then(() => undefined, () => undefined);

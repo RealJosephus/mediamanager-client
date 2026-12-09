@@ -1,4 +1,5 @@
 import type { ConnectionSlot } from '@mediamanager/host-core';
+export { newLibraryId as createDeviceId } from './library-hub';
 import type {
   ConnectSlotRequest, createLibraryHub, LibraryEpisode, LibraryMovie, LibraryNextUpPage,
   LibraryPage, LibrarySeries, LibrarySeriesPage, LibraryStream, MergedBrowseResult, MergedCatalogEntry,
@@ -18,23 +19,14 @@ export type LibraryRequest = {
   [K in keyof Commands]: { id: number; method: K; args: Parameters<Commands[K]> }
 }[keyof Commands];
 
-export function tabDeviceId() {
-  const key = 'mediamanager.library.device';
-  try {
-    const saved = sessionStorage.getItem(key);
-    if (saved && /^[\da-f]{32}$/.test(saved)) return saved;
-  } catch { /* Storage is optional for a tab-scoped connection. */ }
-  const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
-  try { sessionStorage.setItem(key, id); } catch { /* Keep the connection in memory. */ }
-  return id;
-}
-
 export function openLibrarySource() {
   const worker = new Worker(new URL('./library-worker.ts', import.meta.url), { type: 'module' });
+  const changes = typeof BroadcastChannel === 'function' ? new BroadcastChannel('mediamanager.library.slots') : undefined;
   const pending = new Map<number, { resolve(value: unknown): void; reject(reason: Error): void }>();
-  let serial = 0, closed = false;
+  let serial = 0, closed = false, closing = false;
   function terminate() {
     closed = true;
+    changes?.close();
     for (const caller of pending.values()) caller.reject(new Error('request'));
     pending.clear();
     worker.terminate();
@@ -51,9 +43,21 @@ export function openLibrarySource() {
     return new Promise<Awaited<ReturnType<Commands[K]>>>((resolve, reject) => {
       if (closed) { reject(new Error('request')); return; }
       const id = ++serial;
-      pending.set(id, { resolve: value => resolve(value as Awaited<ReturnType<Commands[K]>>), reject });
+      pending.set(id, { resolve: value => {
+        if (!closing && (method === 'connectSlot' || method === 'removeSlot' || method === 'signOut' || method === 'setPluginEnabled'
+          || method === 'moveSlot')) changes?.postMessage('changed');
+        resolve(value as Awaited<ReturnType<Commands[K]>>);
+      }, reject });
       worker.postMessage({ id, method, args });
     });
   }
-  return { call, close() { void call('signOut').catch(() => {}).finally(terminate); } };
+  return {
+    call,
+    subscribe(listener: () => void) { if (changes) changes.onmessage = listener; },
+    close() {
+      if (closing || closed) return;
+      closing = true;
+      void call('release').catch(() => {}).finally(terminate);
+    },
+  };
 }

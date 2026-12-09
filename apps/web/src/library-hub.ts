@@ -9,6 +9,7 @@ import {
   type SourcePlugin, type SourcePluginFieldValues, type SourcePreparedStream, type SourcePrepareOptions,
   type SourceSeriesDetail, type SourceSession, type SourceVideoDetail, type UiSchemaDocument,
 } from '@mediamanager/plugin-sdk';
+import type { ClientMediaStore } from '@mediamanager/sqlite-engine';
 
 export interface RegisteredSourcePluginInfo {
   id: string;
@@ -76,11 +77,23 @@ interface SlotRuntime {
   session: SourceSession;
 }
 
+interface PlaybackBinding {
+  slotId: string;
+  position: number;
+  paused: boolean;
+  tracks?: { audio?: number; subtitle?: number };
+}
+
+export function newLibraryId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 export function createLibraryHub(
   plugins: readonly SourcePlugin[],
   version: string,
-  options: { storageBackend?: KeyValueBackend; locale?: string } = {},
+  options: { mediaStore?: ClientMediaStore; storageBackend?: KeyValueBackend; locale?: string } = {},
 ) {
+  const { mediaStore } = options;
   const storageBackend = options.storageBackend ?? createMemoryBackend();
   let locale = options.locale ?? 'en-US';
   const pluginMap = new Map<string, SourcePlugin>();
@@ -97,9 +110,50 @@ export function createLibraryHub(
 
   const runtimes = new Map<string, SlotRuntime>();
   const priorityOrder: string[] = [];
-  const playbackSessions = new Map<string, string>();
+  const playbackSessions = new Map<string, PlaybackBinding>();
   let activeSlotId: string | undefined;
-  let serial = 0;
+
+  function contextFor(pluginId: string, slotId: string, deviceId: string) {
+    return { deviceId, appVersion: version, locale,
+      storage: mediaStore?.scopedPluginStorage(pluginId, slotId) ?? createScopedStorage(storageBackend, pluginId, slotId) };
+  }
+
+  function removeRuntime(slotId: string) {
+    runtimes.delete(slotId);
+    const index = priorityOrder.indexOf(slotId);
+    if (index >= 0) priorityOrder.splice(index, 1);
+    for (const [sessionId, playback] of playbackSessions) {
+      if (playback.slotId === slotId) playbackSessions.delete(sessionId);
+    }
+    if (activeSlotId === slotId) activeSlotId = priorityOrder.find(id => runtimes.get(id)?.slot.playable) ?? priorityOrder[0];
+  }
+
+  async function restorePersistedState() {
+    if (!mediaStore) return;
+    const preferences = await mediaStore.listPluginEnabledStates();
+    for (const [id, plugin] of pluginMap) {
+      if (preferences.get(id) ?? (plugin.manifest.defaultEnabled !== false)) enabledPlugins.add(id);
+      else enabledPlugins.delete(id);
+    }
+    const slots = await mediaStore.listConnectionSlots();
+    const eligible = slots.filter(slot => slot.enabled && enabledPlugins.has(slot.pluginId));
+    const ids = new Set(eligible.map(slot => slot.slotId));
+    for (const id of runtimes.keys()) if (!ids.has(id)) removeRuntime(id);
+    for (const slot of eligible) {
+      if (runtimes.has(slot.slotId)) continue;
+      const plugin = pluginMap.get(slot.pluginId);
+      if (!plugin?.restore) continue;
+      try {
+        const session = await plugin.restore(contextFor(slot.pluginId, slot.slotId, slot.deviceId));
+        if (session.serverId !== slot.serverId || session.userId !== slot.userId) continue;
+        runtimes.set(slot.slotId, { slot, session });
+      } catch { /* A missing plugin or invalid session does not block the rest of the library. */ }
+    }
+    priorityOrder.splice(0, priorityOrder.length, ...eligible.filter(slot => runtimes.has(slot.slotId)).map(slot => slot.slotId));
+    const savedActive = await mediaStore.activeSlot();
+    activeSlotId = savedActive && runtimes.has(savedActive) ? savedActive
+      : priorityOrder.find(id => runtimes.get(id)?.slot.playable) ?? priorityOrder[0];
+  }
 
   function pluginInfos(): RegisteredSourcePluginInfo[] {
     return pluginOrder.map(id => {
@@ -131,20 +185,13 @@ export function createLibraryHub(
 
   async function disconnectSlotInternal(slotId: string) {
     const runtime = runtimes.get(slotId);
-    if (!runtime) return;
-    runtimes.delete(slotId);
-    const index = priorityOrder.indexOf(slotId);
-    if (index >= 0) priorityOrder.splice(index, 1);
-    for (const [sessionId, ownerId] of playbackSessions.entries()) {
-      if (ownerId === slotId) playbackSessions.delete(sessionId);
-    }
-    if (activeSlotId === slotId) {
-      activeSlotId = priorityOrder.find(id => runtimes.get(id)?.slot.playable) ?? priorityOrder[0];
-    }
-    await runtime.session.signOut();
+    await mediaStore?.deleteConnectionSlot(slotId);
+    removeRuntime(slotId);
+    await runtime?.session.signOut().catch(() => undefined);
   }
 
-  return {
+  const hub = {
+    restorePersistedState,
     async setLocale(nextLocale: string): Promise<void> {
       if (typeof nextLocale === 'string' && nextLocale.trim()) locale = nextLocale.trim();
     },
@@ -159,15 +206,14 @@ export function createLibraryHub(
 
     async setPluginEnabled(pluginId: string, enabled: boolean): Promise<RegisteredSourcePluginInfo[]> {
       if (!pluginMap.has(pluginId)) throw new Error('response');
+      await mediaStore?.setPluginEnabled(pluginId, enabled);
       if (enabled) {
         enabledPlugins.add(pluginId);
       } else {
         enabledPlugins.delete(pluginId);
         // Disconnect any active slots belonging to a disabled plugin so it stops participating immediately.
-        const toDisconnect = priorityOrder.filter(id => runtimes.get(id)?.slot.pluginId === pluginId);
-        if (toDisconnect.length) {
-          await Promise.allSettled(toDisconnect.map(id => disconnectSlotInternal(id)));
-        }
+        const slots = mediaStore ? await mediaStore.listConnectionSlots() : orderedSlots();
+        await Promise.all(slots.filter(slot => slot.pluginId === pluginId).map(slot => disconnectSlotInternal(slot.slotId)));
       }
       return pluginInfos();
     },
@@ -176,14 +222,13 @@ export function createLibraryHub(
       const plugin = pluginMap.get(input.pluginId);
       if (!plugin) throw new Error('response');
       if (!enabledPlugins.has(input.pluginId)) throw new Error('forbidden');
-      const slotId = `${input.pluginId}-${++serial}`;
-      const storage = createScopedStorage(storageBackend, plugin.manifest.id, slotId);
-      const session = await plugin.connect(input.values, {
-        deviceId: input.deviceId,
-        appVersion: version,
-        locale,
-        storage,
-      });
+      const slotId = newLibraryId();
+      let session: SourceSession;
+      try { session = await plugin.connect(input.values, contextFor(plugin.manifest.id, slotId, input.deviceId)); }
+      catch (error) {
+        await mediaStore?.clearPluginStorage(plugin.manifest.id, slotId);
+        throw error;
+      }
       const slot = createConnectionSlot({
         slotId,
         pluginId: plugin.manifest.id,
@@ -198,6 +243,12 @@ export function createLibraryHub(
         accountKind: session.accountKind,
         isApiKeyAdmin: session.isApiKeyAdmin,
       });
+      try { await mediaStore?.upsertConnectionSlot(slot); }
+      catch (error) {
+        await session.signOut().catch(() => undefined);
+        await mediaStore?.clearPluginStorage(plugin.manifest.id, slotId);
+        throw error;
+      }
       runtimes.set(slotId, { slot, session });
       priorityOrder.push(slotId);
       if (!activeSlotId || !runtimes.get(activeSlotId)?.slot.playable) activeSlotId = slotId;
@@ -210,6 +261,7 @@ export function createLibraryHub(
 
     async selectSlot(slotId: string): Promise<{ slots: ConnectionSlot[]; activeSlotId?: string }> {
       if (!runtimes.has(slotId)) throw new Error('unauthorized');
+      await mediaStore?.setActiveSlot(slotId);
       activeSlotId = slotId;
       return { slots: orderedSlots(), activeSlotId };
     },
@@ -219,6 +271,7 @@ export function createLibraryHub(
       const next = index + delta;
       if (index >= 0 && next >= 0 && next < priorityOrder.length) {
         const current = priorityOrder[index]!;
+        await mediaStore?.swapConnectionPriorities(current, priorityOrder[next]!);
         priorityOrder[index] = priorityOrder[next]!;
         priorityOrder[next] = current;
       }
@@ -226,16 +279,15 @@ export function createLibraryHub(
     },
 
     async removeSlot(slotId: string): Promise<{ slots: ConnectionSlot[]; activeSlotId?: string }> {
-      await Promise.allSettled([disconnectSlotInternal(slotId)]);
+      await disconnectSlotInternal(slotId);
       return { slots: orderedSlots(), activeSlotId };
     },
 
     async signOut(): Promise<void> {
-      const ids = [...priorityOrder];
-      activeSlotId = undefined;
-      playbackSessions.clear();
-      // H-39: sign out EVERY slot even when an earlier slot is offline or throws.
-      await Promise.allSettled(ids.map(id => disconnectSlotInternal(id)));
+      const slots = mediaStore ? await mediaStore.listConnectionSlots() : orderedSlots();
+      const results = await Promise.allSettled(slots.map(slot => disconnectSlotInternal(slot.slotId)));
+      const failure = results.find(result => result.status === 'rejected');
+      if (failure) throw failure.reason;
     },
 
     async browse(search: string, offset: number, resumeOnly = false, slotId?: string): Promise<LibraryPage> {
@@ -288,7 +340,7 @@ export function createLibraryHub(
       const runtime = requirePlayable(options?.slotId);
       if (!runtime.session.prepare) throw new Error('unsupported');
       const stream = await runtime.session.prepare(itemId, position, supported, useDecoder, options);
-      playbackSessions.set(stream.id, runtime.slot.slotId);
+      playbackSessions.set(stream.id, { slotId: runtime.slot.slotId, position, paused: true });
       return { ...stream, slotId: runtime.slot.slotId };
     },
 
@@ -299,14 +351,22 @@ export function createLibraryHub(
       paused: boolean,
       tracks?: { audio?: number; subtitle?: number },
     ): Promise<void> {
-      const ownerSlotId = playbackSessions.get(id);
-      if (!ownerSlotId) return;
-      const runtime = runtimes.get(ownerSlotId);
+      const binding = playbackSessions.get(id);
+      if (!binding) return;
+      const runtime = runtimes.get(binding.slotId);
       if (!runtime || !runtime.slot.playable || !runtime.session.update) return;
       // Enforce single-stream reporting boundary: report ONLY to the active stream's owning slot.
-      if (!canReportPlaybackToSlot(ownerSlotId, runtime.slot)) return;
-      await runtime.session.update(id, event, position, paused, tracks);
-      if (event === 'stop') playbackSessions.delete(id);
+      if (!canReportPlaybackToSlot(binding.slotId, runtime.slot)) return;
+      binding.position = position;
+      binding.paused = paused;
+      if (tracks) binding.tracks = tracks;
+      try { await runtime.session.update(id, event, position, paused, tracks); }
+      finally { if (event === 'stop') playbackSessions.delete(id); }
+    },
+
+    async release(): Promise<void> {
+      await Promise.allSettled(Array.from(playbackSessions, ([id, session]) =>
+        hub.update(id, 'stop', session.position, session.paused, session.tracks)));
     },
 
     async browseMerged(
@@ -462,4 +522,5 @@ export function createLibraryHub(
       });
     },
   };
+  return hub;
 }

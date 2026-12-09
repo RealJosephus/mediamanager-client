@@ -389,6 +389,7 @@ export interface SourceSession {
 export interface SourcePlugin {
   readonly manifest: PluginManifest;
   connect(values: SourcePluginFieldValues, context: SourcePluginConnectContext): Promise<SourceSession>;
+  restore?(context: SourcePluginConnectContext): Promise<SourceSession>;
 }
 
 export interface DanmakuComment {

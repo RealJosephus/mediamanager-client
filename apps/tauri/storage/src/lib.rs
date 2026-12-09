@@ -41,15 +41,8 @@ impl MediaStore {
     }
 
     pub fn delete_connection_slot(&mut self, slot_id: &str) -> Result<()> {
-        let tx = self.0.transaction()?;
-        tx.execute("DELETE FROM connection_slot WHERE slot_id = ?1", [slot_id])?;
-        tx.execute("DELETE FROM media_cache WHERE slot_id = ?1", [slot_id])?;
-        tx.execute("DELETE FROM watch_progress WHERE slot_id = ?1", [slot_id])?;
-        tx.execute(
-            "DELETE FROM plugin_storage WHERE instance_slot_id = ?1",
-            [slot_id],
-        )?;
-        tx.commit()
+        self.0.execute("DELETE FROM connection_slot WHERE slot_id = ?1", [slot_id])?;
+        Ok(())
     }
 
     pub fn plugin_storage_get(

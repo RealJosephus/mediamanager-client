@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import test from 'node:test';
+import { chromium } from 'playwright';
+import { createPlayerServer } from '../../apps/web/serve.mjs';
+
+for (const secure of [true, false]) {
+  test(`persists independent library accounts in ${secure ? 'OPFS' : 'IndexedDB on LAN HTTP'}`, async t => {
+    const host = secure ? '127.0.0.1' : 'mediamanager-lan.test';
+    const accounts = {
+      Alice: { id: 'a'.repeat(32), token: 'c'.repeat(32), title: 'Alice’s movie' },
+      Bob: { id: 'b'.repeat(32), token: 'd'.repeat(32), title: 'Bob’s movie' },
+    };
+    const signIns = [], logouts = [];
+    const server = await createPlayerServer();
+    const servePlayer = server.listeners('request')[0];
+    server.off('request', servePlayer);
+    server.on('request', async (request, response) => {
+      const path = new URL(request.url, 'http://localhost').pathname;
+      if (!path.startsWith('/media/')) return servePlayer(request, response);
+      const json = (status, data) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+      const auth = request.headers.authorization ?? '';
+      if (path === '/media/Users/AuthenticateByName' && request.method === 'POST') {
+        const parts = [];
+        for await (const part of request) parts.push(part);
+        const { Username, Pw } = JSON.parse(Buffer.concat(parts));
+        const account = accounts[Username];
+        if (!account || Pw !== 'library-fixture-password') return json(401, {});
+        signIns.push({ name: Username, deviceId: /DeviceId="([a-f0-9]+)"/.exec(auth)?.[1] });
+        return json(200, { User: { Id: account.id, Name: Username }, AccessToken: account.token, ServerId: 'in-process-fixture' });
+      }
+      const account = Object.values(accounts).find(item => auth.includes(`Token="${item.token}"`));
+      if (!account) return json(401, {});
+      if (path === `/media/Users/${account.id}/Items`) {
+        return json(200, { Items: [{ Id: account.id, Type: 'Movie', Name: account.title, ProductionYear: 2020 }], TotalRecordCount: 1 });
+      }
+      if (path === '/media/Sessions/Logout' && request.method === 'POST') {
+        logouts.push(account.id);
+        return response.writeHead(204).end();
+      }
+      return json(404, {});
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+    const origin = `http://${host}:${server.address().port}`;
+    const args = secure ? [] : ['--host-resolver-rules=MAP mediamanager-lan.test 127.0.0.1', '--no-proxy-server'];
+    const browser = await chromium.launch({ args });
+    t.after(() => browser.close());
+    const context = await browser.newContext();
+    async function openLibrary(page) {
+      await page.goto(origin);
+      assert.equal(await page.evaluate(() => isSecureContext), secure);
+      await page.getByRole('button', { name: 'Media library' }).click();
+    }
+    const pages = await Promise.all([context.newPage(), context.newPage()]);
+    await Promise.all(pages.map(openLibrary));
+    await Promise.all(pages.map(async (page, index) => {
+      await page.getByLabel('Server URL').fill(`${origin}/media`);
+      await page.getByLabel('Username').fill(index === 0 ? 'Alice' : 'Bob');
+      await page.getByLabel('Password').fill('library-fixture-password');
+    }));
+    await Promise.all(pages.map(page => page.getByRole('button', { name: 'Sign in', exact: true }).click()));
+    await Promise.all(pages.map(page => page.getByRole('button', { name: 'Sign out', exact: true }).waitFor()));
+    assert.equal(signIns.length, 2);
+    assert.equal(new Set(signIns.map(item => item.deviceId)).size, 2);
+    await Promise.all(pages.map(page => page.close()));
+
+    const reopened = await context.newPage();
+    await openLibrary(reopened);
+    await reopened.getByRole('button', { name: 'Sources (2)', exact: true }).waitFor();
+    await reopened.getByText(accounts.Alice.title, { exact: true }).waitFor();
+    await reopened.getByText(accounts.Bob.title, { exact: true }).waitFor();
+    assert.equal(signIns.length, 2, 'Restoring saved tokens requires no new sign-in');
+    assert.deepEqual(logouts, []);
+    assert.equal(await reopened.evaluate(async useOpfs => {
+      if (useOpfs) {
+        const root = await navigator.storage.getDirectory();
+        return (await (await root.getFileHandle('library.sqlite3')).getFile()).size > 0;
+      }
+      return (await indexedDB.databases()).some(db => db.name === 'mediamanager-idb');
+    }, secure), true);
+    await reopened.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await reopened.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
+    assert.deepEqual(logouts.sort(), [accounts.Alice.id, accounts.Bob.id]);
+    await openLibrary(reopened);
+    await reopened.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
+    assert.equal(await reopened.getByLabel('Password').inputValue(), '');
+  });
+}
