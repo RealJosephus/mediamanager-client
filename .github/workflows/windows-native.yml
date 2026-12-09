@@ -121,6 +121,8 @@ jobs:
         env:
           CARGO_PROFILE_DEV_DEBUG: '0'
         run: |
+          choco install gsudo --version=2.6.1 --yes --no-progress
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           pnpm install --frozen-lockfile
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           pnpm --filter @mediamanager/web build
@@ -143,7 +145,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:PATH = "$prefix/bin;$env:UCRT_RUNTIME;$env:PATH"
           $env:MEDIAMANAGER_MPV_LOG = Join-Path (Resolve-Path .test-output).Path 'desktop-player.log'
-          node tests/native/windows-library.mjs apps/tauri/target/debug/mediamanager-desktop.exe '.test-input/native/Color change.mkv' $libraryTestData
+          # WebView2 150+ ignores environment-supplied CDP flags in elevated applications.
+          gsudo.exe --integrity Medium node tests/native/windows-library.mjs apps/tauri/target/debug/mediamanager-desktop.exe '.test-input/native/Color change.mkv' $libraryTestData
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tests/native/windows-desktop.py apps/tauri/target/debug/mediamanager-desktop.exe '.test-input/native/Color change.mkv'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
