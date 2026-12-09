@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -88,8 +88,11 @@ async function launch() {
   const port = await openPort(reservation);
   await new Promise(resolve => reservation.close(resolve));
   const endpoint = `http://127.0.0.1:${port}`;
+  await mkdir(dataDirectory, { recursive: true });
+  const webviewData = await mkdtemp(join(dataDirectory, 'webview-'));
   app = spawn(resolve(exe), ['--software-gpu'], { stdio: 'inherit', env: { ...process.env,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
+    WEBVIEW2_USER_DATA_FOLDER: webviewData,
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + port,
   } });
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {

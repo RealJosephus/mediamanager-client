@@ -143,9 +143,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:PATH = "$prefix/bin;$env:UCRT_RUNTIME;$env:PATH"
           $env:MEDIAMANAGER_MPV_LOG = Join-Path (Resolve-Path .test-output).Path 'desktop-player.log'
-          python tests/native/windows-desktop.py apps/tauri/target/debug/mediamanager-desktop.exe '.test-input/native/Color change.mkv'
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node tests/native/windows-library.mjs apps/tauri/target/debug/mediamanager-desktop.exe '.test-input/native/Color change.mkv' $libraryTestData
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tests/native/windows-desktop.py apps/tauri/target/debug/mediamanager-desktop.exe '.test-input/native/Color change.mkv'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
