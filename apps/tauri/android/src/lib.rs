@@ -332,13 +332,7 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_addRemoteS
             p.load_subtitle(revision as u64, &url, &title, &language)
         })
     })();
-    match result {
-        Ok(track) => track as jint,
-        Err(error) => {
-            checked(&mut env, Err(error));
-            -1
-        }
-    }
+    checked(&mut env, result.map(|track| track as jint))
 }
 
 #[unsafe(no_mangle)]
