@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createLibraryHub } from '../../apps/web/src/library-hub.ts';
+import { createLibraryHub } from '../../packages/app-state/src/library.ts';
 import { HOST_PLAYBACK_MIME_TYPES } from '../../apps/web/src/playback-probe.ts';
 import { buildDiscoveredSourcePlugins, type RawDiscoveredPlugin } from '../../packages/host-core/src/index.ts';
 import { createMemoryBackend, type CrossSourceWatchEvent, type SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';

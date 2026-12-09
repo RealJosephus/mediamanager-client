@@ -91,11 +91,14 @@ export class WatchSyncEngine {
   readonly #store: WatchSyncPersistence;
   readonly #transport: WatchSyncTransport;
   readonly #now: () => number;
+  readonly #createId: () => string;
 
-  constructor(store: WatchSyncPersistence, transport: WatchSyncTransport, now: () => number = () => Date.now()) {
+  constructor(store: WatchSyncPersistence, transport: WatchSyncTransport, now: () => number = Date.now,
+    createId: () => string = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')) {
     this.#store = store;
     this.#transport = transport;
     this.#now = now;
+    this.#createId = createId;
   }
 
   async recordProgress(mutation: WatchProgressMutation, allSlots: readonly ConnectionSlot[], { forward = true, defer = false } = {}): Promise<{
@@ -150,7 +153,7 @@ export class WatchSyncEngine {
     if (!Object.keys(providerIds).length || !this.#transport.forwardCrossSourceEvents) return [];
     const { originSlot, itemId, mediaSourceId, domain, durationSeconds, positionSeconds, played, favorite } = mutation;
     const editionKey = mutation.editionKey ?? `${mediaSourceId}@${Math.round(durationSeconds)}`;
-    const eventId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+    const eventId = this.#createId();
     const crossSourceEvent: CrossSourceWatchEvent = {
       eventId, originServerId: originSlot.serverId, originProfileId: originSlot.userId ?? originSlot.slotId,
       originItemId: itemId, domain, providerIds, editionKey, kind, positionSeconds, durationSeconds, played, favorite, updatedAt,

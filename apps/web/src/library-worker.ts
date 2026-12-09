@@ -1,6 +1,6 @@
 import { version } from '../package.json';
 import { discoverSourcePlugins } from './plugin-loader';
-import { createLibraryHub } from './library-hub';
+import { createLibraryHub } from '@mediamanager/app-state/library';
 import type { LibraryRequest } from './library-source';
 import { openWebMediaStore } from './web-sqlite';
 import { libraryServicesFromPort } from './library-host-port';

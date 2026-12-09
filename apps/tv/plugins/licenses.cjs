@@ -70,7 +70,7 @@ const filename = "MediaManager-Licenses.txt";
 module.exports = config => {
   config = withAndroidManifest(config, mod => {
     const application = AndroidConfig.Manifest.getMainApplicationOrThrow(mod.modResults);
-    application.$["android:usesCleartextTraffic"] = "false";
+    application.$["android:usesCleartextTraffic"] = "true";
     return mod;
   });
   config = withDangerousMod(config, ["android", async mod => {

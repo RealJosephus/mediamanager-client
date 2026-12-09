@@ -1,4 +1,4 @@
-import { WatchSyncEngine, type WatchProgressMutation } from '@mediamanager/app-state';
+import { WatchSyncEngine, type WatchProgressMutation } from './index.ts';
 import {
   canReportPlaybackToSlot, canSyncCrossSourceStateToSlot, createConnectionSlot, isPersonalMediaSlot, mergeCatalogEntries,
   normalizeProviderIds, resolveCardPresentation,
@@ -10,10 +10,11 @@ import {
   type SourceBookManifest, type SourceBookProgressInput,
   type SourceCatalogPage, type SourceDomainCapability, type SourceEpisodeEntry, type SourceNextUpPage,
   type SourcePlugin, type SourcePluginFieldValues, type SourcePreparedStream, type SourcePrepareOptions,
-  type SourceSeriesDetail, type SourceSession, type SourceVideoDetail, type UiSchemaDocument,
+  type SourceSeriesDetail, type SourceSession, type SourceVideoDetail, type UiSchemaDocument, type SourceRealtimeConnection,
 } from '@mediamanager/plugin-sdk';
 import type { LibraryPersistence } from '@mediamanager/sqlite-engine';
-import type { RealtimeSlot } from './library-realtime-sockets.ts';
+
+export interface RealtimeSlot extends SourceRealtimeConnection { slotId: string }
 
 export interface RegisteredSourcePluginInfo {
   id: string;
@@ -112,9 +113,10 @@ export function newLibraryId(): string {
 export function createLibraryHub(
   plugins: readonly SourcePlugin[],
   version: string,
-  options: { mediaStore?: LibraryPersistence; storageBackend?: KeyValueBackend; locale?: string; fetchSource?: (address: string) => typeof fetch } = {},
+  options: { mediaStore?: LibraryPersistence; storageBackend?: KeyValueBackend; locale?: string;
+    fetchSource?: (address: string) => typeof fetch; createId?: () => string } = {},
 ) {
-  const { mediaStore } = options;
+  const { mediaStore, createId = newLibraryId } = options;
   const storageBackend = options.storageBackend ?? createMemoryBackend();
   let locale = options.locale ?? 'en-US';
   const pluginMap = new Map<string, SourcePlugin>();
@@ -141,7 +143,7 @@ export function createLibraryHub(
       if (!session?.ingestCrossSourceWatchEvents) throw new Error('unsupported');
       return session.ingestCrossSourceWatchEvents(events);
     },
-  });
+  }, Date.now, createId);
 
   function contextFor(pluginId: string, slotId: string, deviceId: string, address?: string) {
     return { deviceId, appVersion: version, locale,
@@ -306,7 +308,7 @@ export function createLibraryHub(
       const plugin = pluginMap.get(input.pluginId);
       if (!plugin) throw new Error('response');
       if (!enabledPlugins.has(input.pluginId)) throw new Error('forbidden');
-      const slotId = newLibraryId();
+      const slotId = createId();
       let session: SourceSession;
       const address = typeof input.values.address === 'string' ? input.values.address.trim() : undefined;
       try { session = await plugin.connect(input.values, contextFor(plugin.manifest.id, slotId, input.deviceId, address)); }

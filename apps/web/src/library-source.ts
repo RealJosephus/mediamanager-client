@@ -2,12 +2,12 @@ import type { ConnectionSlot } from '@mediamanager/host-core';
 import { attachLibraryHost, type LibraryHost } from './library-host-port';
 import { openLibraryRealtime } from './library-realtime';
 import type { LibraryRealtimeNotice } from './library-realtime-sockets';
-export { newLibraryId as createDeviceId } from './library-hub';
+export { newLibraryId as createDeviceId } from '@mediamanager/app-state/library';
 import type {
   ConnectSlotRequest, createLibraryHub, LibraryBook, LibraryEpisode, LibraryMovie, LibraryNextUpPage,
   LibraryPage, LibrarySeries, LibrarySeriesPage, LibraryStream, MergedBrowseResult, MergedCatalogEntry,
   MergedSourceRef, RegisteredSourcePluginInfo, LibraryWatchStates, WatchSyncDestination,
-} from './library-hub';
+} from '@mediamanager/app-state/library';
 
 type Hub = ReturnType<typeof createLibraryHub>;
 type Commands = Hub;

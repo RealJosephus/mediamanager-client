@@ -8,10 +8,11 @@ import {
 } from "react-native";
 import { Action } from "./Action";
 import { VideoPlayer, supportsVideo } from "./VideoPlayer";
+import { ServerLibrary } from "./ServerLibrary";
 import { cacheMedia, listMedia } from "./media-cache";
 import type { CachedMedia, MediaKind } from "./media-files";
 
-type Screen = { kind: "library" } | { kind: "add" } | { kind: "detail"; item: CachedMedia } | { kind: "notices"; text: string };
+type Screen = { kind: "library" } | { kind: "server-library" } | { kind: "add" } | { kind: "detail"; item: CachedMedia } | { kind: "notices"; text: string };
 const keyForItem = (item: CachedMedia) => item.uri;
 const AndroidThumbnail = Platform.OS === "android" ? requireNativeView<ViewProps & { source?: string }>("TVThumbnail") : null;
 const nativeNotices = requireOptionalNativeModule<{ thirdPartyNotices?(): string }>("TVPlayback");
@@ -90,7 +91,7 @@ export function App() {
     setScreen({ kind: "library" });
   }, []);
   useEffect(() => {
-    if (screen.kind === "library") return;
+    if (screen.kind === "library" || screen.kind === "server-library") return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => { back(); return true; });
     if (Platform.OS === "ios" && Platform.isTV) TVEventControl.enableTVMenuKey();
     return () => {
@@ -123,6 +124,7 @@ export function App() {
     }
   };
 
+  if (screen.kind === "server-library") return <ServerLibrary insets={insets} close={back} />;
   if (screen.kind === "detail" && kind === "video") return <VideoPlayer key={screen.item.uri} item={screen.item} close={back} insets={insets} />;
   if (screen.kind === "detail") {
     const photo = screen.item;
@@ -182,6 +184,7 @@ export function App() {
           try { text = nativeNotices?.thirdPartyNotices?.() ?? ""; } catch { text = ""; }
           setScreen({ kind: "notices", text });
         }} />
+        {supportsVideo && <Action label={t('library:library')} press={() => setScreen({ kind: "server-library" })} />}
       </View>
     </TVFocusGuideView>
     {error ? <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{error}</Text> : null}

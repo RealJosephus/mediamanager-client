@@ -11,7 +11,8 @@
     "ios": {
       "bundleIdentifier": "dev.mediamanager.tv",
       "infoPlist": {
-        "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": false }
+        "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": false, "NSAllowsLocalNetworking": true },
+        "NSLocalNetworkUsageDescription": "Connect to media servers on your local network."
       }
     },
     "plugins": [

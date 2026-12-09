@@ -43,9 +43,24 @@ importers:
 
   apps/tv:
     dependencies:
+      '@mediamanager/app-state':
+        specifier: workspace:*
+        version: link:../../packages/app-state
+      '@mediamanager/host-core':
+        specifier: workspace:*
+        version: link:../../packages/host-core
       '@mediamanager/i18n':
         specifier: workspace:*
         version: link:../../packages/i18n
+      '@mediamanager/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@mediamanager/sqlite-engine':
+        specifier: workspace:*
+        version: link:../../packages/sqlite-engine
+      '@op-engineering/op-sqlite':
+        specifier: 19.0.7
+        version: 19.0.7(react-native-tvos@0.88.1-0)(react@19.3.1)
       '@react-native-tvos/config-tv':
         specifier: 0.1.7
         version: 0.1.7(expo@58.1.1)
@@ -55,6 +70,9 @@ importers:
       expo:
         specifier: 58.1.1
         version: 58.1.1(@babel/core@7.29.17)(@expo/dom-webview@58.0.2)(react-dom@19.3.1(react@19.3.1))(react-native-tvos@0.88.1-0)(react@19.3.1)(typescript@5.9.3)
+      expo-crypto:
+        specifier: 58.0.9
+        version: 58.0.9(expo@58.1.1)
       expo-file-system:
         specifier: 58.0.16
         version: 58.0.16(expo@58.1.1)(react-native-tvos@0.88.1-0)
@@ -64,6 +82,9 @@ importers:
       react-native:
         specifier: npm:react-native-tvos@0.88.1-0
         version: react-native-tvos@0.88.1-0(@babel/core@7.29.17)(@types/react@19.3.3)(react-native-tvos@0.88.1-0)(react@19.3.1)
+      react-native-url-polyfill:
+        specifier: 4.0.0
+        version: 4.0.0(react-native-tvos@0.88.1-0)
       tailwindcss:
         specifier: 4.3.5
         version: 4.3.5
@@ -935,6 +956,16 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@op-engineering/op-sqlite@19.0.7':
+    resolution: {integrity: sha512-gQttkc4LYtRDnoXXeGUJWTDIrA+cyh+E8YkyYHK+3z9BEDGzXKLysZbknBYH9IFQcN4Zn69ERjYMIFz9d73adA==}
+    peerDependencies:
+      '@sqlite.org/sqlite-wasm': '*'
+      react: '*'
+      react-native: '*'
+    peerDependenciesMeta:
+      '@sqlite.org/sqlite-wasm':
+        optional: true
+
   '@oxc-project/types@0.154.0':
     resolution: {integrity: sha512-KYOUGQFlLWR+s4QMV2Q9ko38TZm7EdO87Qm7rvZLqk/webse/cDjtyxKhg/47l0byCbs/k46LT8qc4PKjAikzA==}
 
@@ -1805,6 +1836,11 @@ packages:
     peerDependencies:
       expo: '*'
       react-native: '*'
+
+  expo-crypto@58.0.9:
+    resolution: {integrity: sha512-+3IFQfHZKpGBxdtKQuCGB24HfnL7ZPq1HAVTjlO5LXwu+cqt4dvgRIDrCs07HPMj+a+ZRQnVrKDbXoo1Yq+PxQ==}
+    peerDependencies:
+      expo: '*'
 
   expo-file-system@58.0.16:
     resolution: {integrity: sha512-7EKsoXw1QETu7emMh09LX2Na4HLFZv51jBVN1mhVizABOX4TOOBHcgYQlufCIi3fGHZkJJH7R97HvcwOXdbLXA==}
@@ -2751,6 +2787,11 @@ packages:
     peerDependenciesMeta:
       '@types/react':
         optional: true
+
+  react-native-url-polyfill@4.0.0:
+    resolution: {integrity: sha512-eqYM3wBAA0eL1sPYbBAoNfbES3+NkgcxUdelQ7QzmoVtqKB5qGG0U13MPTRUroAWK+y2EoJFS3MZUK0fwTf0pA==}
+    peerDependencies:
+      react-native: '*'
 
   react-refresh@0.14.2:
     resolution: {integrity: sha512-jCvmsr+1IUSMUyzOkRcvnVbX3ZYC6g9TDrDbFuFmRDq7PD4yaGbLKNQL6k2jnArV8hjYxh7hVhAZB6s9HDGpZA==}
@@ -4131,6 +4172,11 @@ snapshots:
   '@noxcturnal/noxcturnal-win32-x64-msvc@0.2.2':
     optional: true
 
+  '@op-engineering/op-sqlite@19.0.7(react-native-tvos@0.88.1-0)(react@19.3.1)':
+    dependencies:
+      react: 19.3.1
+      react-native: react-native-tvos@0.88.1-0(@babel/core@7.29.17)(@types/react@19.3.3)(react-native-tvos@0.88.1-0)(react@19.3.1)
+
   '@oxc-project/types@0.154.0': {}
 
   '@oxc-project/types@0.160.0': {}
@@ -4883,6 +4929,10 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
       - typescript
+
+  expo-crypto@58.0.9(expo@58.1.1):
+    dependencies:
+      expo: 58.1.1(@babel/core@7.29.17)(@expo/dom-webview@58.0.2)(react-dom@19.3.1(react@19.3.1))(react-native-tvos@0.88.1-0)(react@19.3.1)(typescript@5.9.3)
 
   expo-file-system@58.0.16(expo@58.1.1)(react-native-tvos@0.88.1-0):
     dependencies:
@@ -5967,6 +6017,10 @@ snapshots:
       - react-native
       - supports-color
       - utf-8-validate
+
+  react-native-url-polyfill@4.0.0(react-native-tvos@0.88.1-0):
+    dependencies:
+      react-native: react-native-tvos@0.88.1-0(@babel/core@7.29.17)(@types/react@19.3.3)(react-native-tvos@0.88.1-0)(react@19.3.1)
 
   react-refresh@0.14.2: {}
 

@@ -4,6 +4,7 @@ import { requireOptionalNativeModule } from 'expo';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { FlatList, Modal, ScrollView, StyleSheet, Text, View, type PressableInstance } from 'react-native';
 import type { PlaybackTrack, PlaybackTracks, TrackKind } from '../tauri/playback/tracks';
+import type { SourceExternalSubtitle } from '@mediamanager/plugin-sdk';
 import { Action } from './Action';
 
 const systemNames = requireOptionalNativeModule<{ displayLanguage(tag: string, locale: string): string | null }>('TVPlayback');
@@ -19,12 +20,14 @@ export interface TrackControls {
   selectPlaybackTrack(revision: number, subtitle: boolean, id: number): Promise<void>;
 }
 
-export function PlaybackMenus({ surface, revision, insets, chapterTime, seek, onOpenChange, onInteract }: {
+export function PlaybackMenus({ surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal }: {
   surface: RefObject<TrackControls | null>; revision: number;
   insets: { paddingHorizontal: number; paddingVertical: number };
   chapterTime?: number; seek: (seconds: number) => void;
   onOpenChange?: (isOpen: boolean) => void;
   onInteract?: () => void;
+  external?: readonly SourceExternalSubtitle[];
+  loadExternal?: (revision: number, entry: SourceExternalSubtitle) => Promise<number>;
 }) {
   const t = useMessages();
   const [list, setList] = useState<PlaybackTracks>();
@@ -34,10 +37,12 @@ export function PlaybackMenus({ surface, revision, insets, chapterTime, seek, on
   const tracksButton = useRef<FocusButton>(null), chaptersButton = useRef<FocusButton>(null);
   const returnFocus = useRef<FocusButton | null>(null);
   const pending = useRef<symbol | null>(null);
-  const queuedChoice = useRef<{ kind: TrackKind; id: number } | null>(null);
+  type TrackChoice = { kind: TrackKind; id: number } | SourceExternalSubtitle;
+  const queuedChoice = useRef<TrackChoice | null>(null);
+  const loadedExternal = useRef(new Map<number, number>());
   const wasOpen = useRef(false);
 
-  const load = useCallback(async (choice?: { kind: TrackKind; id: number }) => {
+  const load = useCallback(async (choice?: TrackChoice) => {
     const handle = surface.current;
     if (!handle || !revision) return;
     if (pending.current) {
@@ -49,7 +54,12 @@ export function PlaybackMenus({ surface, revision, insets, chapterTime, seek, on
     let currentChoice = choice;
     try {
       while (pending.current === request) {
-        if (currentChoice) await handle.selectPlaybackTrack(revision, currentChoice.kind === 'subtitle', currentChoice.id);
+        if (currentChoice && 'kind' in currentChoice) {
+          await handle.selectPlaybackTrack(revision, currentChoice.kind === 'subtitle', currentChoice.id);
+        } else if (currentChoice && loadExternal) {
+          const id = await loadExternal(revision, currentChoice);
+          if (pending.current === request) loadedExternal.current.set(currentChoice.index, id);
+        }
         const result: PlaybackTracks = JSON.parse(await handle.playbackTracks());
         if (pending.current === request && result.revision === revision) {
           setList(result);
@@ -66,11 +76,12 @@ export function PlaybackMenus({ surface, revision, insets, chapterTime, seek, on
     } finally {
       if (pending.current === request) pending.current = null;
     }
-  }, [revision, surface, t]);
+  }, [revision, surface, t, loadExternal]);
 
   useEffect(() => {
     setError('');
     queuedChoice.current = null;
+    loadedExternal.current.clear();
     void load();
     return () => { pending.current = null; queuedChoice.current = null; };
   }, [load]);
@@ -97,7 +108,7 @@ export function PlaybackMenus({ surface, revision, insets, chapterTime, seek, on
   const subtitles = labelled.filter(track => track.kind === 'subtitle');
   // Keep the focusable trigger when the decoder reopens this title. Only the new track IDs can be selected.
   const current = list?.revision === revision;
-  const showTracks = audio.length > 1 || subtitles.length > 0 || Boolean(error);
+  const showTracks = audio.length > 1 || subtitles.length > 0 || !!external?.length || Boolean(error);
   const chapters = list?.chapters ?? [];
   const showChapters = chapterTime !== undefined && chapters.length > 0;
   if (!showTracks && !showChapters && !open) return null;
@@ -135,11 +146,14 @@ export function PlaybackMenus({ surface, revision, insets, chapterTime, seek, on
               <Text accessibilityRole="header" className="text-osd text-lg">{t('player:audioTrack')}</Text>
               {audio.map(option)}
             </>}
-            {current && subtitles.length > 0 && <>
+            {current && (subtitles.length > 0 || !!external?.length) && <>
               <Text accessibilityRole="header" className="text-osd text-lg">{t('player:subtitleTrack')}</Text>
               <Action overlay label={t('common:off')} checked={!subtitles.some(track => track.selected)}
                 press={() => { onInteract?.(); void load({ kind: 'subtitle', id: 0 }); }} />
               {subtitles.map(option)}
+              {external?.filter(track => !subtitles.some(subtitle => subtitle.id === loadedExternal.current.get(track.index))).map(track =>
+                <Action key={`external-${track.index}`} overlay label={mediaTrackLabel(track, track.index)} checked={false}
+                  press={() => { onInteract?.(); void load(track); }} />)}
             </>}
           </ScrollView>}
         </View>

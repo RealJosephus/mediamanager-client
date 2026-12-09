@@ -1,6 +1,5 @@
-import type { SourceRealtimeConnection } from '@mediamanager/plugin-sdk';
-
-export interface RealtimeSlot extends SourceRealtimeConnection { slotId: string }
+import type { RealtimeSlot } from '@mediamanager/app-state/library';
+export type { RealtimeSlot } from '@mediamanager/app-state/library';
 
 export interface LibraryRealtimeNotice {
   slotId: string;

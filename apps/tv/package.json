@@ -9,13 +9,20 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@mediamanager/app-state": "workspace:*",
+    "@mediamanager/host-core": "workspace:*",
     "@mediamanager/i18n": "workspace:*",
+    "@mediamanager/plugin-sdk": "workspace:*",
+    "@mediamanager/sqlite-engine": "workspace:*",
+    "@op-engineering/op-sqlite": "19.0.7",
     "@react-native-tvos/config-tv": "0.1.7",
     "@shopify/flash-list": "2.3.3",
     "expo": "58.1.1",
+    "expo-crypto": "58.0.9",
     "expo-file-system": "58.0.16",
     "react": "19.3.1",
     "react-native": "npm:react-native-tvos@0.88.1-0",
+    "react-native-url-polyfill": "4.0.0",
     "tailwindcss": "4.3.5",
     "uniwind": "1.14.0"
   },
@@ -25,7 +32,9 @@
   },
   "expo": {
     "install": {
-      "exclude": ["react-native"]
+      "exclude": [
+        "react-native"
+      ]
     }
   }
 }

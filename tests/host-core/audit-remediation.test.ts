@@ -379,7 +379,7 @@ test('H-27, H-29, M-28, M-29: path normalization, URL parse safety, script fallb
 });
 
 test('H-39, H-35, L-03: multi-slot signOut continues past offline slot, disabling plugin disconnects its slots, and merged browse paginates', async () => {
-  const { createLibraryHub } = await import('../../apps/web/src/library-hub.ts');
+  const { createLibraryHub } = await import('../../packages/app-state/src/library.ts');
   let slot2SignedOut = false;
   const seenOffsets: number[] = [];
   const seenLocales: string[] = [];

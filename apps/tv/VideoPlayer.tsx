@@ -6,6 +6,8 @@ import { AppState, StyleSheet, Text, useTVEventHandler, View, type ViewProps } f
 import { Action } from "./Action";
 import { PlaybackMenus, type TrackControls } from "./PlaybackMenus";
 import type { CachedMedia } from "./media-files";
+import type { SourceExternalSubtitle, SourcePreparedStream } from '@mediamanager/plugin-sdk';
+import type { PlaybackTracks } from '../tauri/playback/tracks';
 
 const outputs = { auto: "common:automatic", gpu: "player:gpu", direct: "player:decoderSurface" } as const;
 type OutputMode = keyof typeof outputs;
@@ -13,12 +15,14 @@ const OSD_IDLE_HIDE_MS = 10_000;
 const SEEK_ACCUMULATION_WINDOW_MS = 1000;
 
 interface PlaybackHandle extends TrackControls {
+  openNetwork(url: string, title: string, position: number): Promise<void>;
+  loadRemoteSubtitle(revision: number, url: string, title: string, language: string): Promise<number>;
   playbackState(includeStatistics: boolean): Promise<string>;
   setPaused(value: boolean | null): Promise<void>;
   seek(seconds: number): Promise<void>;
   setVideoOutputMode(mode: OutputMode): Promise<void>;
 }
-interface PlaybackState {
+export interface PlaybackState {
   error?: string;
   trackRevision?: number;
   time: number;
@@ -30,8 +34,13 @@ interface PlaybackState {
   outputNotice?: string;
   statistics?: { output?: string; hardwareDecoder?: string; videoCodec?: string };
 }
+export interface NetworkPlayback {
+  stream: SourcePreparedStream;
+  position: number;
+  observe(state: PlaybackState, tracks: () => Promise<{ audio?: number; subtitle?: number }>): void;
+}
 export const supportsVideo = requireOptionalNativeModule("TVPlayback") !== null;
-const Surface = supportsVideo ? requireNativeView<ViewProps & { ref?: Ref<PlaybackHandle>; source: string }>("TVPlayback") : null;
+const Surface = supportsVideo ? requireNativeView<ViewProps & { ref?: Ref<PlaybackHandle>; source?: string }>("TVPlayback") : null;
 
 const styles = StyleSheet.create({
   osdHidden: { opacity: 0 },
@@ -45,8 +54,9 @@ const styles = StyleSheet.create({
   tabularTime: { fontVariant: ["tabular-nums"], backgroundColor: "rgba(10, 10, 10, 0.72)", borderRadius: 10 },
 });
 
-export function VideoPlayer({ item, close, insets }: {
+export function VideoPlayer({ item, close, insets, network }: {
   item: CachedMedia; close: () => void; insets: { paddingHorizontal: number; paddingVertical: number };
+  network?: NetworkPlayback;
 }) {
   const t = useMessages();
   const surface = useRef<PlaybackHandle>(null);
@@ -59,6 +69,23 @@ export function VideoPlayer({ item, close, insets }: {
   const [osdVisible, setOsdVisible] = useState(true);
   const [interactionTick, setInteractionTick] = useState(0);
   const pendingSeek = useRef<{ target: number; expiresAt: number } | null>(null);
+  const remoteOpen = useRef<Promise<void> | null>(null);
+  const triedFallback = useRef(false);
+  const externalIds = useRef(new Map<number, number>());
+  const trackRevision = useRef(0);
+
+  const loadExternal = useCallback(async (revision: number, subtitle: SourceExternalSubtitle) => {
+    const handle = surface.current;
+    if (!handle) throw new Error(t('player:stateUnavailable'));
+    const known = externalIds.current.get(subtitle.index);
+    if (known !== undefined) {
+      await handle.selectPlaybackTrack(revision, true, known);
+      return known;
+    }
+    const id = await handle.loadRemoteSubtitle(revision, subtitle.url, subtitle.title ?? '', subtitle.language ?? '');
+    externalIds.current.set(subtitle.index, id);
+    return id;
+  }, [t]);
 
   const wakeOsd = useCallback(() => {
     setOsdVisible(true);
@@ -75,6 +102,10 @@ export function VideoPlayer({ item, close, insets }: {
       try {
         const handle = surface.current;
         if (handle) {
+          if (network) {
+            remoteOpen.current ??= handle.openNetwork(network.stream.url, item.name, network.position);
+            await remoteOpen.current;
+          }
           const value: PlaybackState = JSON.parse(await handle.playbackState(statistics));
           if (active) {
             // Reopening the decoder temporarily clears the duration of the same cached file.
@@ -82,17 +113,43 @@ export function VideoPlayer({ item, close, insets }: {
             setState(previous => value.duration === 0 && !value.error && previous && previous.duration > 0
               ? { ...value, duration: previous.duration, seekable: previous.seekable }
               : value);
-            if (value.error) setPollError(value.error);
+            if (value.error) throw new Error(value.error);
+            if (network && value.trackRevision) {
+              if (value.trackRevision !== trackRevision.current) {
+                trackRevision.current = value.trackRevision;
+                externalIds.current.clear();
+              }
+              network.observe(value, async () => {
+                const list: PlaybackTracks = JSON.parse(await handle.playbackTracks());
+                const selected = (kind: 'audio' | 'subtitle', indices: readonly number[]) => {
+                  const attached = new Set(externalIds.current.values());
+                  const available = list.tracks.filter(track => track.kind === kind && (kind === 'audio' || !attached.has(track.id)));
+                  const ordinal = available.findIndex(track => track.selected);
+                  const track = available[ordinal];
+                  if (track?.sourceIndex !== undefined && indices.includes(track.sourceIndex)) return track.sourceIndex;
+                  return ordinal >= 0 && available.length === indices.length ? indices[ordinal] : undefined;
+                };
+                const subtitle = list.tracks.find(track => track.kind === 'subtitle' && track.selected);
+                const remote = Array.from(externalIds.current).find(([, id]) => id === subtitle?.id);
+                return { audio: network.stream.playMethod === 'DirectPlay' ? selected('audio', network.stream.audioIndices) : network.stream.audioIndex,
+                  subtitle: remote?.[0] ?? (subtitle ? selected('subtitle', network.stream.subtitleIndices) : -1) };
+              });
+            }
           }
         }
       } catch (reason) {
-        if (active) setPollError(reason instanceof Error && reason.message ? reason.message : t('player:stateUnavailable'));
+        const handle = surface.current;
+        if (active && handle && network?.stream.fallbackUrl && !triedFallback.current && !trackRevision.current) {
+          triedFallback.current = true;
+          remoteOpen.current = handle.openNetwork(network.stream.fallbackUrl, item.name, network.position);
+          void remoteOpen.current.catch(() => undefined);
+        } else if (active) setPollError(reason instanceof Error && reason.message ? reason.message : t('player:stateUnavailable'));
       }
       if (active) timer = setTimeout(read, 300);
     }
     void read();
     return () => { active = false; clearTimeout(timer); };
-  }, [item.uri, statistics, t]);
+  }, [item.uri, item.name, network, statistics, t]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", nextState => {
@@ -162,7 +219,7 @@ export function VideoPlayer({ item, close, insets }: {
     : "";
 
   return <View className="flex-1 bg-black">
-    {Surface ? <Surface ref={surface} source={item.uri} style={StyleSheet.absoluteFill} /> : null}
+    {Surface ? <Surface ref={surface} source={network ? undefined : item.uri} style={StyleSheet.absoluteFill} /> : null}
     <View pointerEvents="box-none" className="flex-1 justify-between" style={[insets, !osdVisible && styles.osdHidden]}>
       <View style={styles.headerRow}>
         <Text numberOfLines={1} ellipsizeMode="tail" style={styles.titleText} className="text-osd text-lg px-3 py-1">{item.name}</Text>
@@ -177,7 +234,8 @@ export function VideoPlayer({ item, close, insets }: {
         </Text> : null}
         {statistics && formattedNotice ? <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">{formattedNotice}</Text> : null}
         <PlaybackMenus key={item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
-          chapterTime={canSeek ? state?.time : undefined} seek={seekTo} onOpenChange={setMenuOpen} onInteract={wakeOsd} />
+          chapterTime={canSeek ? state?.time : undefined} seek={seekTo} onOpenChange={setMenuOpen} onInteract={wakeOsd}
+          external={network?.stream.externalSubtitles} loadExternal={network ? loadExternal : undefined} />
         {duration > 0 ? <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants"
           accessibilityElementsHidden style={styles.progressTrack}>
           <View style={[styles.progressFill, { width: `${progressPercent}%` }]} />

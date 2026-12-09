@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - 'packages/i18n/**'
+      - 'packages/app-state/**'
+      - 'packages/host-core/**'
+      - 'packages/plugin-sdk/**'
+      - 'packages/plugins/**'
       - '.github/workflows/tv.yml'
       - '.github/actions/android-player/action.yml'
       - '.github/actions/apple-player/action.yml'
@@ -13,7 +17,7 @@ on:
       - 'apps/tauri/playback/**'
       - '!apps/tauri/playback/tests/**'
       - 'apps/tauri/storage/**'
-      - 'packages/sqlite-engine/schema/**'
+      - 'packages/sqlite-engine/**'
       - 'apps/tauri/Cargo.*'
       - 'apps/tauri/native-sources.json'
       - 'apps/tauri/apple-sources.json'

@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { mediaTrackLabel } from '@mediamanager/i18n';
+import { nativeDirectVideoProfiles } from '../../tauri/playback/library-profiles';
 import type { PlaybackTracks, TrackKind } from '../../tauri/playback/tracks';
 import type { LibraryPlaybackBackend } from './library-movie-player';
 import type { PlaybackStatistics } from './playback-statistics';
@@ -28,9 +29,6 @@ function delay(signal: AbortSignal, milliseconds: number) {
 }
 
 let nativeCommands = Promise.resolve();
-// The native builds ship the FFmpeg demuxers and software decoders even when a title can use hardware decode.
-const videoCodecs = 'h264 hevc av1 mpeg4 mpeg1video mpeg2video vp8 vp9 theora vc1 wmv1 wmv2 wmv3 msmpeg4v3 ffv1 huffyuv mjpeg prores dnxhd dvvideo h263 flv1'.split(' ');
-const audioCodecs = 'aac ac3 eac3 ac4 dts truehd mlp alac flac mp2 mp3 opus vorbis wmav1 wmav2 wmapro wavpack ape pcm_s16le pcm_s16be pcm_s24le pcm_s24be pcm_s32le pcm_f32le pcm_bluray'.split(' ');
 function runNative<T>(operation: () => Promise<T>): Promise<T> {
   const result = nativeCommands.then(operation);
   nativeCommands = result.then(() => undefined, () => undefined);
@@ -45,16 +43,7 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
   nativeSurface: true,
   supportedTypes: () => [],
   decoderAvailable: () => true,
-  directVideoProfiles: [
-    { extension: 'mkv', containers: ['mkv', 'matroska', 'webm'] },
-    { extension: 'mp4', containers: ['mp4', 'm4v', 'mov', '3gp', 'mj2'] },
-    { extension: 'ts', containers: ['ts', 'mpegts', 'm2ts', 'mts'] },
-    { extension: 'mpg', containers: ['mpeg', 'mpg', 'vob'] },
-    { extension: 'avi', containers: ['avi'] },
-    { extension: 'wmv', containers: ['asf', 'wmv'] },
-    { extension: 'flv', containers: ['flv'] },
-    { extension: 'ogv', containers: ['ogg', 'ogv'] },
-  ].map(profile => ({ ...profile, videoCodecs, audioCodecs })),
+  directVideoProfiles: nativeDirectVideoProfiles,
   async open(_surface, _stage, movie, signal, onError, onTrackError) {
     let status: NativePlaybackStatus = { title: movie.title, time: movie.startTime, duration: 0, paused: true, ended: false };
     let tracks: PlaybackTracks = { revision: 0, tracks: [] };

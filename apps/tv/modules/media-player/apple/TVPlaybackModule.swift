@@ -16,6 +16,7 @@ final class TVPlaybackView: ExpoView {
     private let picture = MetalPicture()
     private var player: OpaquePointer?
     private var source: String?
+    private var networkSource = false
     private var attempted = false
     private var failure: String?
     private var backgrounded = false
@@ -112,9 +113,24 @@ final class TVPlaybackView: ExpoView {
         if value == source && failure == nil { return }
         releasePlayer()
         source = value
+        networkSource = false
         resumePosition = 0.0
         resumePaused = false
         setNeedsLayout()
+    }
+
+    func openNetwork(_ address: String, position: Double) throws {
+        guard let url = URL(string: address), let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme), url.host != nil, url.user == nil, url.password == nil, url.fragment == nil,
+              position.isFinite, position >= 0 else { throw playbackError("Invalid network video address or position") }
+        releasePlayer()
+        source = url.absoluteString
+        networkSource = true
+        resumePosition = position
+        resumePaused = false
+        setNeedsLayout()
+        if window != nil { openIfReady() }
+        if let failure { throw playbackError(failure) }
     }
 
     private func releasePlayer() {
@@ -128,17 +144,22 @@ final class TVPlaybackView: ExpoView {
     private func openIfReady() {
         guard let source, !attempted, !backgrounded, UIApplication.shared.applicationState != .background else { return }
         attempted = true
-        let files = FileManager.default
-        guard let url = URL(string: source), url.isFileURL,
-              let cache = files.urls(for: .cachesDirectory, in: .userDomainMask).first else {
-            failure = "Select a cached video"
-            return
-        }
-        let file = url.resolvingSymlinksInPath().standardizedFileURL
-        let directory = cache.appendingPathComponent("mediamanager-videos").resolvingSymlinksInPath().standardizedFileURL
-        guard file.deletingLastPathComponent().path == directory.path, files.isReadableFile(atPath: file.path) else {
-            failure = "The cached video is unavailable"
-            return
+        let input: String
+        if networkSource { input = source }
+        else {
+            let files = FileManager.default
+            guard let url = URL(string: source), url.isFileURL,
+                  let cache = files.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+                failure = "Select a cached video"
+                return
+            }
+            let file = url.resolvingSymlinksInPath().standardizedFileURL
+            let directory = cache.appendingPathComponent("mediamanager-videos").resolvingSymlinksInPath().standardizedFileURL
+            guard file.deletingLastPathComponent().path == directory.path, files.isReadableFile(atPath: file.path) else {
+                failure = "The cached video is unavailable"
+                return
+            }
+            input = file.path
         }
         #if targetEnvironment(simulator)
         let allowSoftware = true
@@ -150,9 +171,9 @@ final class TVPlaybackView: ExpoView {
             failure = "Cannot attach libmpv to the Metal layer"
             return
         }
-        guard mm_ios_player_open(handle, file.path, resumePosition, resumePaused) else {
+        guard mm_ios_player_open(handle, input, resumePosition, resumePaused) else {
             mm_ios_player_destroy(handle)
-            failure = "Cannot open the cached video"
+            failure = "Cannot open the video"
             return
         }
         player = handle
@@ -227,6 +248,13 @@ final class TVPlaybackView: ExpoView {
             throw playbackError("The requested track is unavailable")
         }
     }
+
+    func loadRemoteSubtitle(revision: Int, url: String, title: String, language: String) throws -> Int {
+        guard let player, let revision = UInt64(exactly: revision) else { throw playbackError("Cannot load the subtitle") }
+        let id = mm_ios_player_add_remote_subtitle(player, revision, url, title, language)
+        guard id > 0 else { throw playbackError("Cannot load the subtitle") }
+        return Int(id)
+    }
 }
 
 public final class TVPlaybackModule: Module {
@@ -244,6 +272,9 @@ public final class TVPlaybackModule: Module {
         }
         View(TVPlaybackView.self) {
             Prop("source") { (view: TVPlaybackView, value: String?) in view.setSource(value) }
+            AsyncFunction("openNetwork") { (view: TVPlaybackView, url: String, _: String, position: Double) in
+                try view.openNetwork(url, position: position)
+            }
             AsyncFunction("playbackState") { (view: TVPlaybackView, includeStatistics: Bool) in
                 try view.state(includeStatistics: includeStatistics)
             }
@@ -252,6 +283,9 @@ public final class TVPlaybackModule: Module {
             AsyncFunction("playbackTracks") { (view: TVPlaybackView) in try view.tracks() }
             AsyncFunction("selectPlaybackTrack") { (view: TVPlaybackView, revision: Int, subtitle: Bool, id: Int) in
                 try view.selectTrack(revision: revision, subtitle: subtitle, id: id)
+            }
+            AsyncFunction("loadRemoteSubtitle") { (view: TVPlaybackView, revision: Int, url: String, title: String, language: String) in
+                try view.loadRemoteSubtitle(revision: revision, url: url, title: title, language: language)
             }
         }
     }

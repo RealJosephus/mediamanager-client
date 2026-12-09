@@ -5,7 +5,8 @@
   "type": "module",
   "license": "GPL-3.0-or-later",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./library": "./src/library.ts"
   },
   "dependencies": {
     "@mediamanager/host-core": "workspace:*",

@@ -74,6 +74,21 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
         return state.toString()
     }
 
+    fun openNetwork(url: String, title: String, position: Double) {
+        playback.stop()
+        current = null
+        openError = null
+        playbackError = null
+        setAwake(false)
+        val uri = Uri.parse(url)
+        require(uri.scheme in setOf("http", "https") && !uri.host.isNullOrEmpty() && uri.userInfo == null && uri.fragment == null) {
+            "Invalid network video address"
+        }
+        require(position.isFinite() && position >= 0.0) { "Invalid playback position" }
+        playback.openNetwork(url, title, position, false)
+        current = url
+    }
+
     fun setPaused(value: Boolean?) {
         playbackError = null
         val state = playback.status()
@@ -122,12 +137,18 @@ class TVPlaybackModule : Module() {
         }
         View(TVPlaybackView::class) {
             Prop("source") { view: TVPlaybackView, uri: String? -> view.open(uri) }
+            AsyncFunction("openNetwork") { view: TVPlaybackView, url: String, title: String, position: Double ->
+                view.openNetwork(url, title, position)
+            }
             AsyncFunction("playbackState") { view: TVPlaybackView, includeStatistics: Boolean -> view.state(includeStatistics) }
             AsyncFunction("setPaused") { view: TVPlaybackView, paused: Boolean? -> view.setPaused(paused) }
             AsyncFunction("seek") { view: TVPlaybackView, seconds: Double -> view.seek(seconds) }
             AsyncFunction("playbackTracks") { view: TVPlaybackView -> view.playback.tracks() }
             AsyncFunction("selectPlaybackTrack") { view: TVPlaybackView, revision: Long, subtitle: Boolean, id: Int ->
                 view.playback.selectTrack(revision, subtitle, id)
+            }
+            AsyncFunction("loadRemoteSubtitle") { view: TVPlaybackView, revision: Long, url: String, title: String, language: String ->
+                view.playback.loadRemoteSubtitle(revision, url, title, language)
             }
             AsyncFunction("setVideoOutputMode") { view: TVPlaybackView, mode: String -> view.setVideoOutputMode(mode) }
             OnViewDestroys { view: TVPlaybackView -> view.closePlayback() }

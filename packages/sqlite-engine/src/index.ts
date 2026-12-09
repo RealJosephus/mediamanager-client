@@ -87,10 +87,10 @@ export async function initializeSchema(db: SqlExecutor, schemaSql: string): Prom
 }
 
 export class ClientMediaStore {
-  readonly #db: SqlExecutor;
+  readonly #db: Pick<SqlExecutor, 'query' | 'run'>;
   readonly #now: () => number;
 
-  constructor(db: SqlExecutor, now: () => number = () => Date.now()) {
+  constructor(db: Pick<SqlExecutor, 'query' | 'run'>, now: () => number = () => Date.now()) {
     this.#db = db;
     this.#now = now;
   }
