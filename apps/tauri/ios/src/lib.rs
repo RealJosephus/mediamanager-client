@@ -144,6 +144,57 @@ pub unsafe extern "C" fn mm_ios_player_select_track(
 }
 
 /// # Safety
+/// The caller must own a live handle and serialize playback commands.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mm_ios_player_track_delay(
+    player: *mut IosPlayer,
+    revision: u64,
+    subtitle: bool,
+    milliseconds: f64,
+) -> bool {
+    let Some(player) = (unsafe { player.as_ref() }) else {
+        return false;
+    };
+    let kind = if subtitle {
+        TrackKind::Subtitle
+    } else {
+        TrackKind::Audio
+    };
+    report(player.0.set_track_delay(revision, kind, milliseconds))
+}
+
+/// # Safety
+/// The caller owns a live handle and passes three null-terminated UTF-8 strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mm_ios_player_add_remote_subtitle(
+    player: *mut IosPlayer,
+    revision: u64,
+    url: *const c_char,
+    title: *const c_char,
+    language: *const c_char,
+) -> u32 {
+    let Some(player) = (unsafe { player.as_ref() }) else {
+        return 0;
+    };
+    if url.is_null() || title.is_null() || language.is_null() {
+        return 0;
+    }
+    let (Ok(url), Ok(title), Ok(language)) = (unsafe {
+        (
+            CStr::from_ptr(url).to_str(),
+            CStr::from_ptr(title).to_str(),
+            CStr::from_ptr(language).to_str(),
+        )
+    }) else {
+        return 0;
+    };
+    player
+        .0
+        .load_subtitle(revision, url, title, language)
+        .unwrap_or_default()
+}
+
+/// # Safety
 /// The caller serializes access and releases the returned JSON with mm_ios_player_free_string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mm_ios_player_snapshot(

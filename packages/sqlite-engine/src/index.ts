@@ -347,3 +347,7 @@ export class ClientMediaStore {
     });
   }
 }
+
+export type LibraryPersistence = Pick<ClientMediaStore, 'listConnectionSlots' | 'deleteConnectionSlot'
+  | 'swapConnectionPriorities' | 'activeSlot' | 'setActiveSlot' | 'listPluginEnabledStates' | 'setPluginEnabled'
+  | 'scopedPluginStorage' | 'clearPluginStorage'> & { upsertConnectionSlot(slot: ConnectionSlot): Promise<void> };

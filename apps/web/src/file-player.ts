@@ -82,7 +82,7 @@ export interface FilePlayback {
     tracks: readonly AudioTrack[];
     selected(): number;
     select(id: number): Promise<void>;
-    delay?(milliseconds: number): void;
+    delay?(milliseconds: number): void | Promise<void>;
   };
   play(): Promise<void>;
   pause(): Promise<void>;
@@ -229,7 +229,7 @@ function withOrderedSeeks(playback: FilePlayback, signal: AbortSignal, chapters 
   } };
 }
 
-interface NetworkMovie {
+export interface NetworkMovie {
   url: string; title: string; hasAudio: boolean; contentType?: string; extension?: string; startTime: number;
   fallbackUrl?: string; streamStripStats?: SourceStreamStripStats;
   audioIndex?: number; audioIndices: readonly number[]; isHls?: boolean; playMethod?: 'DirectPlay' | 'DirectStream' | 'Transcode';

@@ -1,4 +1,5 @@
 import type { ConnectionSlot } from '@mediamanager/host-core';
+import { attachLibraryHost, type LibraryHost } from './library-host-port';
 export { newLibraryId as createDeviceId } from './library-hub';
 import type {
   ConnectSlotRequest, createLibraryHub, LibraryEpisode, LibraryMovie, LibraryNextUpPage,
@@ -19,13 +20,20 @@ export type LibraryRequest = {
   [K in keyof Commands]: { id: number; method: K; args: Parameters<Commands[K]> }
 }[keyof Commands];
 
-export function openLibrarySource() {
+export function openLibrarySource(host?: LibraryHost) {
   const worker = new Worker(new URL('./library-worker.ts', import.meta.url), { type: 'module' });
+  let closeHost: (() => void) | undefined;
+  if (host) {
+    const channel = new MessageChannel();
+    closeHost = attachLibraryHost(channel.port1, host);
+    worker.postMessage({ hostPort: channel.port2 }, [channel.port2]);
+  }
   const changes = typeof BroadcastChannel === 'function' ? new BroadcastChannel('mediamanager.library.slots') : undefined;
   const pending = new Map<number, { resolve(value: unknown): void; reject(reason: Error): void }>();
   let serial = 0, closed = false, closing = false;
   function terminate() {
     closed = true;
+    closeHost?.();
     changes?.close();
     for (const caller of pending.values()) caller.reject(new Error('request'));
     pending.clear();

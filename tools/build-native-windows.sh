@@ -11,7 +11,8 @@ export PATH="$prefix/bin:$PATH"
   cd "$work/build-ffmpeg"
   "$work/ffmpeg/configure" --prefix="$prefix" --target-os=mingw32 --disable-static --enable-shared \
     --enable-gpl --enable-version3 --enable-libass --enable-libdav1d --enable-libplacebo \
-    --enable-librubberband --enable-libx264 --disable-doc --disable-debug --disable-ffplay
+    --enable-librubberband --enable-libx264 --enable-schannel --disable-doc --disable-debug --disable-ffplay
+  grep -Fx '#define CONFIG_HTTPS_PROTOCOL 1' config_components.h
   make -j4
   make install
 )

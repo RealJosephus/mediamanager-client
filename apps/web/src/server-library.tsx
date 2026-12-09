@@ -10,7 +10,7 @@ import {
   type LibrarySeries, type LibrarySeriesPage, type MergedBrowseResult, type MergedCatalogEntry,
   type RegisteredSourcePluginInfo,
 } from './library-source';
-import { LibraryMoviePlayer } from './library-movie-player';
+import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 
 type Source = ReturnType<typeof openLibrarySource>;
@@ -50,7 +50,10 @@ function defaultValuesForSchema(schema?: UiSchemaDocument): Record<string, strin
   return values;
 }
 
-export function ServerLibrary() {
+export function ServerLibrary({ openSource = openLibrarySource, playback }: {
+  openSource?: () => Source;
+  playback?: LibraryPlaybackBackend;
+} = {}) {
   const t = useMessages();
   const locale = i18n.resolvedLanguage ?? i18n.language ?? 'en-US';
   const source = useRef<Source | null>(null);
@@ -101,7 +104,7 @@ export function ServerLibrary() {
     let hadConnections = false;
     let loaded = false;
     let initializing = true;
-    const worker = source.current ??= openLibrarySource();
+    const worker = source.current ??= openSource();
 
     async function readLibrary(restore: boolean) {
       const request = ++revision;
@@ -153,7 +156,7 @@ export function ServerLibrary() {
     void readLibrary(false);
     worker.subscribe(() => { if (active) void readLibrary(true); });
     return () => { active = false; source.current?.close(); source.current = null; };
-  }, []);
+  }, [openSource]);
 
   useEffect(() => {
     if (source.current) void source.current.call('setLocale', locale).catch(() => {});
@@ -197,7 +200,7 @@ export function ServerLibrary() {
     setError(undefined); setBusy(true);
     let active = source.current;
     try {
-      active = source.current ??= openLibrarySource();
+      active = source.current ??= openSource();
       const result = await work(active);
       if (source.current === active) apply(result);
     } catch (reason) {
@@ -848,7 +851,7 @@ export function ServerLibrary() {
               }, setMovie);
             }} />
         </fieldset>}
-        {source.current && <LibraryMoviePlayer key={(movie.slotId ?? '') + ':' + movie.id + ':' + movie.versionId} movie={movie} source={source.current} release={release} disabled={busy}
+        {source.current && <LibraryMoviePlayer key={(movie.slotId ?? '') + ':' + movie.id + ':' + movie.versionId} movie={movie} source={source.current} release={release} disabled={busy} playback={playback}
           onStopped={() => void run(active => active.call('details', movie.id, movie.versionId, movie.slotId), setMovie)} />}
         {movie.year && <p>{movie.year}</p>}
         {movie.overview && <p dir="auto">{movie.overview}</p>}

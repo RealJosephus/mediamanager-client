@@ -31,7 +31,8 @@ endian = 'little'
 EOF
 
 # Fetch exact source revisions. libplacebo's GL generator and headers are pinned submodules.
-jq -s 'add' "$root/apps/tauri/native-sources.json" "$root/apps/tauri/codec-dependencies.json" > "$prefix/share/android-sources.json"
+jq -s 'add' "$root/apps/tauri/native-sources.json" "$root/apps/tauri/codec-dependencies.json" \
+  "$root/apps/tauri/android/codec-dependencies.json" > "$prefix/share/android-sources.json"
 bash "$tools_dir/fetch-codec-sources.sh" "$work" "$prefix/share/android-sources.json" "$prefix/share/licenses"
 
 # Use Android's shared C++ runtime for all of the C++ libraries in the process.
@@ -70,6 +71,12 @@ build_meson dav1d -Denable_tools=false -Denable_tests=false
 build_meson rubberband -Dauto_features=disabled -Dfft=builtin -Dresampler=builtin
 apply_patch "$work/libplacebo" "$tools_dir/patches/libplacebo-android-gamut-lut.patch"
 build_meson libplacebo -Ddemos=false -Dauto_features=disabled -Dopengl=enabled -Dgl-proc-addr=enabled -Ddovi=enabled -Dlibdovi=enabled
+cmake -S "$work/mbedtls" -B "$build/mbedtls" -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" -DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-${ANDROID_API:-23}" \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
+  -DENABLE_PROGRAMS=OFF -DENABLE_TESTING=OFF -DUSE_STATIC_MBEDTLS_LIBRARY=ON -DUSE_SHARED_MBEDTLS_LIBRARY=OFF
+cmake --build "$build/mbedtls" --parallel "${BUILD_JOBS:-4}"
+cmake --install "$build/mbedtls"
 bash "$tools_dir/build-android-ffmpeg.sh" "$work" "$abi" --with-player-libraries
 apply_patch "$work/mpv" "$tools_dir/patches/mpv-android-resize.patch"
 apply_patch "$work/mpv" "$tools_dir/patches/mpv-android-subtitle-overlay.patch"

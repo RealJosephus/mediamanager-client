@@ -31,6 +31,7 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
     private let surface: PlaybackVideoSurface
     private var player: OpaquePointer?
     private var file: PlaybackFile?
+    private var title: String?
     private(set) var usingMovieSamples = false
     private var pip: AVPictureInPictureController?
     private var pipReady: NSKeyValueObservation?
@@ -48,6 +49,15 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         guard FileManager.default.isReadableFile(atPath: url.path) else {
             throw NativePlaybackError("Cannot read the selected document")
         }
+        try openSource(url.path, title: url.lastPathComponent, seconds: 0, paused: paused)
+        file = next
+    }
+
+    func openNetwork(_ address: String, title: String, seconds: Double, paused: Bool) throws {
+        try openSource(address, title: title, seconds: seconds, paused: paused)
+    }
+
+    private func openSource(_ input: String, title: String, seconds: Double, paused: Bool) throws {
         stop()
         surface.resumeMetal()
         surface.isHidden = false
@@ -62,12 +72,12 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
 #endif
         guard let handle = mm_ios_player_create(Unmanaged.passUnretained(surface.metalLayer).toOpaque(), allowSoftware)
             else { throw NativePlaybackError("Cannot attach libmpv to the Metal layer") }
-        guard mm_ios_player_open(handle, url.path, 0, paused) else {
+        guard mm_ios_player_open(handle, input, seconds, paused) else {
             mm_ios_player_destroy(handle)
             throw NativePlaybackError("Cannot open the selected media")
         }
         player = handle
-        file = next
+        self.title = title
     }
 
     func seek(_ seconds: Double) throws {
@@ -118,6 +128,19 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         }
     }
 
+    func setTrackDelay(revision: UInt64, subtitle: Bool, milliseconds: Double) throws {
+        guard let player, mm_ios_player_track_delay(player, revision, subtitle, milliseconds) else {
+            throw NativePlaybackError("Cannot change the playback track delay")
+        }
+    }
+
+    func loadRemoteSubtitle(revision: UInt64, url: String, title: String, language: String) throws -> UInt32 {
+        guard let player else { throw NativePlaybackError("Open a movie first") }
+        let id = mm_ios_player_add_remote_subtitle(player, revision, url, title, language)
+        guard id != 0 else { throw NativePlaybackError("The requested subtitle is unavailable") }
+        return id
+    }
+
     private func seekableDuration(_ state: [String: Any]) -> Double? {
         guard state["seekable"] as? Bool == true, let duration = state["duration"] as? Double,
               duration.isFinite, duration > 0 else { return nil }
@@ -132,7 +155,7 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         var result = try readJSON(mm_ios_player_snapshot(player, statistics))
         if let message = result["error"] as? String { stop(); throw NativePlaybackError(message) }
         if !statistics {
-            result["title"] = file?.url.lastPathComponent
+            result["title"] = title
             if let pip {
                 let linear = seekableDuration(result) == nil
                 if pip.requiresLinearPlayback != linear { pip.requiresLinearPlayback = linear }
@@ -155,6 +178,7 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         if let player { mm_ios_player_destroy(player); self.player = nil }
         if usingMovieSamples { surface.resumeMetal(); usingMovieSamples = false }
         file = nil
+        title = nil
         surface.isHidden = true
     }
 

@@ -32,6 +32,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     private final SurfaceView subtitleLayer;
     private long player;
     private String source;
+    private String certificateAuthorities;
     private Uri document;
     private ParcelFileDescriptor descriptor;
     private CancellationSignal opening;
@@ -75,8 +76,19 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     }
 
     public void open(String path) {
-        requireOpen();
         if (path == null || path.isEmpty()) throw new IllegalArgumentException("Select a media file");
+        certificateAuthorities = null;
+        openSource(path, new File(path).getName(), 0, false);
+    }
+
+    public void openNetwork(String url, String name, double position, boolean startPaused) {
+        requireOpen();
+        certificateAuthorities = PlaybackTrust.systemRoots(getContext());
+        openSource(url, name, position, startPaused);
+    }
+
+    private void openSource(String path, String name, double position, boolean startPaused) {
+        requireOpen();
         setVisibility(VISIBLE);
         cancelOpening();
         if (descriptor != null || directVideo || colorCheck != null || audioTrack != -1 || subtitleTrack != -1) releasePlayer();
@@ -87,11 +99,14 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         documentError = null;
         outputNotice = null;
         attachPlayer();
-        if (player != 0) load(player, path, 0, false);
+        if (player != 0) {
+            if (certificateAuthorities != null) setCertificateAuthorities(player, certificateAuthorities);
+            load(player, path, position, startPaused);
+        }
         source = path;
-        title = new File(path).getName();
-        resumeTime = 0;
-        paused = false;
+        title = name;
+        resumeTime = position;
+        paused = startPaused;
         scheduleTvCheck();
     }
 
@@ -109,6 +124,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         directVideo = false;
         if (tvOutput != null) tvOutput.startTitle();
         document = uri;
+        certificateAuthorities = null;
         audioTrack = audio;
         subtitleTrack = subtitle;
         title = "Local media";
@@ -418,6 +434,18 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         else audioTrack = id;
     }
 
+    public void setTrackDelay(long revision, boolean subtitle, double milliseconds) {
+        requireOpen();
+        delayTrack(player, revision, subtitle, milliseconds);
+    }
+
+    public int loadRemoteSubtitle(long revision, String url, String name, String language) {
+        requireOpen();
+        int id = addRemoteSubtitle(player, revision, url, name, language);
+        subtitleTrack = -1;
+        return id;
+    }
+
     @Override public void surfaceCreated(SurfaceHolder holder) {
         if (holder == picture.getHolder()) pictureReady = true;
         else if (subtitleLayer != null && holder == subtitleLayer.getHolder()) subtitlesReady = true;
@@ -428,6 +456,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
             if (document != null) readDocument();
             else if (source != null) {
                 attachPlayer();
+                if (certificateAuthorities != null) setCertificateAuthorities(player, certificateAuthorities);
                 loadTracks(player, source, resumeTime, paused || colorCheck != null, audioTrack, subtitleTrack);
                 scheduleTvCheck();
             }
@@ -459,6 +488,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         document = null;
         outputNotice = null;
         source = null;
+        certificateAuthorities = null;
         directVideo = false;
         audioTrack = subtitleTrack = -1;
         resumeTime = 0;
@@ -486,6 +516,9 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     static native void seekTo(long player, double seconds);
     static native double position(long player);
     static native String snapshot(long player);
+    private static native void delayTrack(long player, long revision, boolean subtitle, double milliseconds);
+    private static native void setCertificateAuthorities(long player, String path);
+    private static native int addRemoteSubtitle(long player, long revision, String url, String title, String language);
     static native void resize(long player, int width, int height);
     static native void videoOutput(long player, boolean direct);
     static native void hevcStereo(long player);

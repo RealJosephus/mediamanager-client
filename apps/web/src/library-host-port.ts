@@ -1,0 +1,110 @@
+import type { ConnectionSlot } from '@mediamanager/host-core';
+import type { LibraryPersistence } from '@mediamanager/sqlite-engine';
+
+type Scope = { pluginId: string; slotId: string };
+export type StorageCommand =
+  | { operation: 'listSlots' | 'activeSlot' | 'pluginEnabledStates' }
+  | { operation: 'upsertSlot'; slot: ConnectionSlot }
+  | { operation: 'deleteSlot' | 'setActiveSlot'; slotId: string }
+  | { operation: 'swapPriorities'; first: string; second: string }
+  | { operation: 'setPluginEnabled'; pluginId: string; enabled: boolean }
+  | ({ operation: 'clearScope' | 'listKeys' } & Scope)
+  | ({ operation: 'get' | 'delete'; key: string } & Scope)
+  | ({ operation: 'set'; key: string; value: string; updatedAt: number } & Scope);
+
+interface HttpRequest {
+  base: string;
+  url: string;
+  method: string;
+  headers: [string, string][];
+  body?: string;
+  follow: boolean;
+}
+interface HttpReply {
+  status: number;
+  headers: [string, string][];
+  body: string | null;
+  redirected: boolean;
+}
+type HostCommand = StorageCommand | { operation: 'fetch'; request: HttpRequest };
+type HostRequest = { id: number; command: HostCommand };
+type HostReply = { id: number } & ({ value: unknown } | { error: string });
+export interface LibraryHost {
+  storage(command: StorageCommand): Promise<unknown>;
+  fetch(request: HttpRequest): Promise<HttpReply>;
+}
+
+export function attachLibraryHost(port: MessagePort, host: LibraryHost) {
+  let closed = false;
+  port.onmessage = ({ data }: MessageEvent<HostRequest>) => {
+    const operation = data.command.operation === 'fetch' ? host.fetch(data.command.request) : host.storage(data.command);
+    void operation.then(
+      value => { if (!closed) port.postMessage({ id: data.id, value } satisfies HostReply); },
+      error => {
+        if (!closed) port.postMessage({ id: data.id, error: error instanceof Error ? error.message : String(error) } satisfies HostReply);
+      },
+    );
+  };
+  return () => { closed = true; port.close(); };
+}
+
+export function libraryServicesFromPort(port: MessagePort) {
+  const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
+  let serial = 0;
+  port.onmessage = ({ data }: MessageEvent<HostReply>) => {
+    const request = pending.get(data.id);
+    if (!request) return;
+    pending.delete(data.id);
+    if ('error' in data) request.reject(new Error(data.error));
+    else request.resolve(data.value);
+  };
+  port.onmessageerror = () => {
+    for (const request of pending.values()) request.reject(new Error('Library host bridge failed.'));
+    pending.clear();
+  };
+  function call<T>(command: HostCommand, signal?: AbortSignal): Promise<T> {
+    return new Promise((resolve, reject) => {
+      signal?.throwIfAborted();
+      const id = ++serial;
+      function abort() { pending.delete(id); reject(signal?.reason); }
+      signal?.addEventListener('abort', abort, { once: true });
+      pending.set(id, {
+        resolve: value => { signal?.removeEventListener('abort', abort); resolve(value as T); },
+        reject: reason => { signal?.removeEventListener('abort', abort); reject(reason); },
+      });
+      port.postMessage({ id, command } satisfies HostRequest);
+    });
+  }
+  const store: LibraryPersistence = {
+    listConnectionSlots: () => call({ operation: 'listSlots' }),
+    upsertConnectionSlot: slot => call({ operation: 'upsertSlot', slot }),
+    deleteConnectionSlot: slotId => call({ operation: 'deleteSlot', slotId }),
+    swapConnectionPriorities: (first, second) => call({ operation: 'swapPriorities', first, second }),
+    activeSlot: async () => (await call<string | null>({ operation: 'activeSlot' })) ?? undefined,
+    setActiveSlot: slotId => call({ operation: 'setActiveSlot', slotId }),
+    listPluginEnabledStates: async () => new Map(await call<[string, boolean][]>({ operation: 'pluginEnabledStates' })),
+    setPluginEnabled: (pluginId, enabled) => call({ operation: 'setPluginEnabled', pluginId, enabled }),
+    clearPluginStorage: (pluginId, slotId) => call({ operation: 'clearScope', pluginId, slotId }),
+    scopedPluginStorage(pluginId, slotId) {
+      return {
+        get: key => call({ operation: 'get', pluginId, slotId, key }),
+        set: (key, value) => call({ operation: 'set', pluginId, slotId, key, value, updatedAt: Date.now() }),
+        delete: key => call({ operation: 'delete', pluginId, slotId, key }),
+        listKeys: () => call({ operation: 'listKeys', pluginId, slotId }),
+      };
+    },
+  };
+  function fetchSource(base: string): typeof fetch {
+    return async (input, init) => {
+      const request = new Request(input, init);
+      const reply = await call<HttpReply>({ operation: 'fetch', request: {
+        base, url: request.url, method: request.method, headers: Array.from(request.headers.entries()),
+        body: request.body && typeof init?.body === 'string' ? init.body : undefined, follow: request.redirect === 'follow',
+      } }, request.signal);
+      const response = new Response(reply.body, { status: reply.status, headers: reply.headers });
+      Object.defineProperty(response, 'redirected', { value: reply.redirected });
+      return response;
+    };
+  }
+  return { store, fetchSource };
+}

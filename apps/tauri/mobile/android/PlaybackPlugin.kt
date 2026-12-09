@@ -377,6 +377,24 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         null
     }
     @Command fun tracks(invoke: Invoke) = withVideo(invoke) { JSObject(it.tracks()) }
+    @Command fun openNetwork(invoke: Invoke) = withVideo(invoke) { surface ->
+        val args = invoke.getArgs()
+        selectionError = null
+        headsetNotice = null
+        subtitleTrack = -1
+        surface.openNetwork(args.getString("url"), args.getString("title"), args.getDouble("seconds"), args.getBoolean("paused"))
+        null
+    }
+    @Command fun trackDelay(invoke: Invoke) = withVideo(invoke) { surface ->
+        val args = invoke.getArgs()
+        surface.setTrackDelay(args.getLong("revision"), args.getBoolean("subtitle"), args.getDouble("milliseconds"))
+        null
+    }
+    @Command fun loadRemoteSubtitle(invoke: Invoke) = withVideo(invoke) { surface ->
+        val args = invoke.getArgs()
+        val id = surface.loadRemoteSubtitle(args.getLong("revision"), args.getString("url"), args.getString("title"), args.getString("language"))
+        JSObject().apply { put("id", id) }
+    }
     @Command fun selectTrack(invoke: Invoke) = withVideo(invoke) { surface ->
         val args = invoke.getArgs()
         val subtitle = args.getBoolean("subtitle")

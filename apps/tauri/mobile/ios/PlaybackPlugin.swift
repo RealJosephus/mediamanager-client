@@ -6,6 +6,9 @@ private struct PauseArgs: Decodable { let paused: Bool }
 private struct TrackArgs: Decodable { let revision: UInt64; let subtitle: Bool; let id: UInt32 }
 private struct SeekArgs: Decodable { let seconds: Double }
 private struct FullscreenArgs: Decodable { let enabled: Bool }
+private struct NetworkMediaArgs: Decodable { let url: String; let title: String; let seconds: Double; let paused: Bool }
+private struct TrackDelayArgs: Decodable { let revision: UInt64; let subtitle: Bool; let milliseconds: Double }
+private struct RemoteSubtitleArgs: Decodable { let revision: UInt64; let url: String; let title: String; let language: String }
 
 final class PlaybackPlugin: Plugin {
     @MainActor private weak var web: WKWebView?
@@ -90,6 +93,13 @@ final class PlaybackPlugin: Plugin {
             return status
         }
     }
+    @objc func openNetwork(_ invoke: Invoke) {
+        withPlayback(invoke) { player in
+            let args = try invoke.parseArgs(NetworkMediaArgs.self)
+            try player.openNetwork(args.url, title: args.title, seconds: args.seconds, paused: args.paused)
+            return nil
+        }
+    }
     @objc func statistics(_ invoke: Invoke) { withPlayback(invoke) { try $0.snapshot(statistics: true) } }
     @objc func tracks(_ invoke: Invoke) { withPlayback(invoke) { try $0.tracks() } }
     @objc func selectTrack(_ invoke: Invoke) {
@@ -97,6 +107,20 @@ final class PlaybackPlugin: Plugin {
             let args = try invoke.parseArgs(TrackArgs.self)
             try player.selectTrack(revision: args.revision, subtitle: args.subtitle, id: args.id)
             return nil
+        }
+    }
+    @objc func trackDelay(_ invoke: Invoke) {
+        withPlayback(invoke) { player in
+            let args = try invoke.parseArgs(TrackDelayArgs.self)
+            try player.setTrackDelay(revision: args.revision, subtitle: args.subtitle, milliseconds: args.milliseconds)
+            return nil
+        }
+    }
+    @objc func loadRemoteSubtitle(_ invoke: Invoke) {
+        withPlayback(invoke) { player in
+            let args = try invoke.parseArgs(RemoteSubtitleArgs.self)
+            let id = try player.loadRemoteSubtitle(revision: args.revision, url: args.url, title: args.title, language: args.language)
+            return ["id": id]
         }
     }
     @objc func setPaused(_ invoke: Invoke) {

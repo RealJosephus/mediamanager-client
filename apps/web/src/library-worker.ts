@@ -3,14 +3,17 @@ import { discoverSourcePlugins } from './plugin-loader';
 import { createLibraryHub } from './library-hub';
 import type { LibraryRequest } from './library-source';
 import { openWebMediaStore } from './web-sqlite';
+import { libraryServicesFromPort } from './library-host-port';
 
 const initialLocale = typeof navigator !== 'undefined' && typeof navigator.language === 'string' && navigator.language
   ? navigator.language : 'en-US';
 let hubReady: Promise<ReturnType<typeof createLibraryHub>> | undefined;
+let hostPort: MessagePort | undefined;
 
 async function initialize() {
-  const { store } = await openWebMediaStore();
-  const hub = createLibraryHub(discoverSourcePlugins(), version, { locale: initialLocale, mediaStore: store });
+  const host = hostPort ? libraryServicesFromPort(hostPort) : undefined;
+  const store = host?.store ?? (await openWebMediaStore()).store;
+  const hub = createLibraryHub(discoverSourcePlugins(), version, { locale: initialLocale, mediaStore: store, fetchSource: host?.fetchSource });
   await hub.restorePersistedState();
   return hub;
 }
@@ -55,7 +58,12 @@ function respond(data: LibraryRequest, run: () => Promise<unknown>) {
   );
 }
 
-self.onmessage = ({ data }: MessageEvent<LibraryRequest>) => {
+self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePort }>) => {
+  if ('hostPort' in data) {
+    if (!hubReady && !hostPort) hostPort = data.hostPort;
+    else data.hostPort.close();
+    return;
+  }
   if (data.method === 'connectSlot' || data.method === 'removeSlot' || data.method === 'signOut' || data.method === 'setPluginEnabled'
     || data.method === 'selectSlot' || data.method === 'moveSlot' || data.method === 'restorePersistedState') {
     // Finish an in-flight sign-in before a closing view relinquishes its session.

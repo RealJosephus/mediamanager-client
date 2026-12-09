@@ -18,6 +18,7 @@ on:
       - '!apps/tauri/playback/tests/x11.rs'
       - 'apps/web/**'
       - 'tests/native/windows-desktop.py'
+      - 'tests/native/windows-library.mjs'
       - 'tests/native/track-fixture.py'
       - 'pnpm-lock.yaml'
       - 'tools/build-native-windows.sh'
@@ -136,11 +137,15 @@ jobs:
           & "$vc/bin/Hostx64/x64/lib.exe" /nologo "/def:$prefix/lib/mpv.def" /name:libmpv-2.dll /machine:x64 "/out:$prefix/lib/mpv.lib"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:RUSTFLAGS = "-Lnative=$prefix/lib"
+          $libraryTestData = Join-Path (Resolve-Path .test-output).Path 'native-library-data'
+          $env:TAURI_CONFIG = @{app = @{appDirectoriesOverride = $libraryTestData}} | ConvertTo-Json -Compress
           cargo build --locked --manifest-path apps/tauri/Cargo.toml -p mediamanager-desktop
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:PATH = "$prefix/bin;$env:UCRT_RUNTIME;$env:PATH"
           $env:MEDIAMANAGER_MPV_LOG = Join-Path (Resolve-Path .test-output).Path 'desktop-player.log'
           python tests/native/windows-desktop.py apps/tauri/target/debug/mediamanager-desktop.exe '.test-input/native/Color change.mkv'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tests/native/windows-library.mjs apps/tauri/target/debug/mediamanager-desktop.exe '.test-input/native/Color change.mkv' $libraryTestData
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

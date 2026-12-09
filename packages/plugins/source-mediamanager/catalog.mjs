@@ -279,9 +279,9 @@ function videoItem(item) {
 
 /**
  * A signed-in source owns one server, one user's token and the reverse proxy base path.
- * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, version: string }} input
+ * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, version: string, transport?: typeof fetch }} input
  */
-export async function connectCatalog({ address, username, password, deviceId, version, loginSnapshot }) {
+export async function connectCatalog({ address, username, password, deviceId, version, loginSnapshot, transport = fetch }) {
   const root = serverRoot(address);
   const client = 'MediaBrowser Client="MediaManager Web", Device="Web browser", DeviceId="' +
     encodeURIComponent(deviceId) + '", Version="' + encodeURIComponent(version) + '"';
@@ -292,7 +292,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     if (options?.body) headers.set('Content-Type', 'application/json');
     let response;
     try {
-      response = await fetch(new URL(path, root), {
+      response = await transport(new URL(path, root), {
         ...options, headers, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
         signal: AbortSignal.timeout(20000),
       });
@@ -322,7 +322,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       const target = new URL(original);
       target.searchParams.set('streamDelivery', route);
       try {
-        const response = await fetch(target, { method: 'HEAD', credentials: 'omit', cache: 'no-store',
+        const response = await transport(target, { method: 'HEAD', credentials: 'omit', cache: 'no-store',
           referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(2500) });
         if (!response.ok) continue;
         const mode = response.headers.get('X-Stream-Strip-Mode');
@@ -507,7 +507,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
      * @param {number} position
      * @param {string[]} supported
      * @param {boolean} [useDecoder]
-     * @param {{ mediaSourceId?: string, maxBitrate?: number, audioStreamIndex?: number }} [options]
+     * @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options]
      */
     async prepare(itemId, position, supported, useDecoder = false, options = {}) {
       return serialized(async () => {
@@ -519,12 +519,16 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         if (!guid.test(itemId) || !guid.test(requestedSourceId)) throw new Error('response');
         await finish().catch(() => undefined);
         const formats = directFormats.filter(format => supported.includes(format.mime));
+        const playbackDecoders = options.directVideoProfiles?.map(profile => ({
+          extension: profile.extension, Type: 'Video', Container: profile.containers.join(','),
+          VideoCodec: profile.videoCodecs.join(','), AudioCodec: profile.audioCodecs.join(','),
+        })) ?? decoderProfiles;
         const DirectPlayProfiles = formats.map(format => ({
           Type: 'Video', Container: format.container, VideoCodec: format.codec,
           // An empty audio codec list is a wildcard in the server profile.
           AudioCodec: supported.includes(format.audioMime) ? format.audio : 'none',
         }));
-        if (useDecoder) for (const { Type, Container, VideoCodec, AudioCodec } of decoderProfiles) {
+        if (useDecoder) for (const { Type, Container, VideoCodec, AudioCodec } of playbackDecoders) {
           DirectPlayProfiles.push({ Type, Container, VideoCodec, AudioCodec });
         }
         const canPlayHls = supported.includes(hlsMime) || useDecoder;
@@ -602,7 +606,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         const format = needsAvcDecoder || audio?.IsExternal ? undefined : formats.find(entry => entry.codec === videoCodec &&
           entry.container.split(',').some(name => containers.includes(name)) &&
           (!audio || entry.audio === audioCodec && supported.includes(entry.audioMime)));
-        const decoder = useDecoder && !audio?.IsExternal ? decoderProfiles.find(entry => entry.Container.split(',').some(name => containers.includes(name)) &&
+        const decoder = useDecoder && !audio?.IsExternal ? playbackDecoders.find(entry => entry.Container.split(',').some(name => containers.includes(name)) &&
           entry.VideoCodec.split(',').includes(videoCodec) && (!audio || entry.AudioCodec.split(',').includes(audioCodec))) : undefined;
         const canDirectPlayLocally = Boolean(format || decoder);
         const useDirectPlay = allowDirectPlay && Boolean(source.SupportsDirectPlay) && canDirectPlayLocally;
@@ -691,7 +695,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
 /**
  * Uniform plugin entry matching the protocol-neutral SourcePlugin contract.
  * @param {Record<string, string | number | boolean | undefined>} values
- * @param {{ deviceId: string, appVersion: string, locale: string, storage: { get(k: string): Promise<string | null>, set(k: string, v: string): Promise<void> } }} context
+ * @param {import('../../plugin-sdk/src/index.ts').SourcePluginConnectContext} context
  */
 export async function connectSource(values, context) {
   return openSource(values, context);
@@ -715,7 +719,7 @@ async function openSource(values, context, loginSnapshot) {
   const address = String(values.address ?? '').trim();
   const username = String(values.username ?? '');
   const password = String(values.password ?? '');
-  const client = await connectCatalog({ address, username, password, deviceId: context.deviceId, version: context.appVersion, loginSnapshot });
+  const client = await connectCatalog({ address, username, password, deviceId: context.deviceId, version: context.appVersion, loginSnapshot, transport: context.fetch });
   if (!loginSnapshot) {
     try { await client.persistSession(context.storage); }
     catch (error) { await client.signOut().catch(() => undefined); throw error; }
@@ -743,7 +747,7 @@ async function openSource(values, context, loginSnapshot) {
     nextUp: offset => client.nextUp(offset),
     /** @param {string} itemId @param {string} [selectedVersionId] */
     details: (itemId, selectedVersionId) => client.details(itemId, selectedVersionId),
-    /** @param {string} itemId @param {number} position @param {readonly string[]} supported @param {boolean} [useDecoder] @param {{ mediaSourceId?: string, maxBitrate?: number, audioStreamIndex?: number }} [options] */
+    /** @param {string} itemId @param {number} position @param {readonly string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
     prepare: (itemId, position, supported, useDecoder, options) => client.prepare(itemId, position, [...supported], useDecoder, options),
     /** @param {string} sessionId @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {{ audio?: number, subtitle?: number }} [tracks] */
     update: (sessionId, event, position, paused, tracks) => client.update(sessionId, event, position, paused, tracks),

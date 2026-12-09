@@ -22,7 +22,10 @@ export function AudioTracks({ audio, select, delay, onDelay, more, disabled }: {
     {more && <button disabled={more.loading} aria-busy={more.loading} onClick={more.open}>{t('player:showAllAudioTracks')}</button>}
     {audio?.delay && <label>{t('player:audioDelay')}<input type="number" step="1" value={delay} onChange={event => {
       const value = event.currentTarget.valueAsNumber;
-      if (Number.isFinite(value)) { audio.delay?.(value); onDelay(value); }
+      if (Number.isFinite(value)) {
+        onDelay(value);
+        select(async () => { await audio.delay?.(value); });
+      }
     }} /></label>}
   </fieldset>;
 }

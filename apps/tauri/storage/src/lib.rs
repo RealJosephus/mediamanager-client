@@ -2,6 +2,13 @@ use rusqlite::{Connection, OptionalExtension, Result, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+mod library;
+pub use library::{ConnectionSlot, LibraryStorageRequest};
+#[cfg(feature = "tauri-ipc")]
+mod ipc;
+#[cfg(feature = "tauri-ipc")]
+pub use ipc::LibraryDatabase;
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HeadsetLayout {

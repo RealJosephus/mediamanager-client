@@ -132,7 +132,12 @@ aside button[aria-current] { background: #1d1d1f; }
 .native-header { align-self: stretch; display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; }
 .native-header h1, .native-error { padding: .5rem .85rem; background: #0a0a0ad9; font-size: 15px; }
 .native-header h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.native-header button { margin-inline-start: auto; flex: none; }
+.native-header button { flex: none; }
+.native-header button:first-of-type { margin-inline-start: auto; }
+.native-library { padding-top: var(--host-top, 0px); }
+.native-library:has(.native-library-playback) { visibility: hidden; }
+.native-library-playback { visibility: visible; }
+:root:has(.native-library-playback) { overflow: hidden; }
 .headset-options { padding-block: 0.5rem; }
 .headset-options summary { cursor: pointer; }
 .native-tracks { padding-block: .5rem; }

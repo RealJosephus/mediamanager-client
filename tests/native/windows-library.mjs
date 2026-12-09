@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { chromium } from 'playwright';
+
+const [exe, mediaPath, dataDirectory] = process.argv.slice(2);
+assert.ok(exe && mediaPath && dataDirectory, 'Pass the test app, its media fixture and its isolated data directory');
+const movie = await readFile(mediaPath);
+const userId = 'a'.repeat(32), movieId = 'b'.repeat(32), token = 'c'.repeat(32), playSessionId = 'd'.repeat(32);
+const title = 'Network Matroska';
+const info = { Id: movieId, Type: 'Movie', Name: title, ProductionYear: 2020, RunTimeTicks: 600_000_000 };
+const playing = [], requests = [];
+let savedPosition = 40_000_000;
+
+const api = createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  const parts = [];
+  for await (const part of req) parts.push(part);
+  const body = parts.length ? JSON.parse(Buffer.concat(parts)) : undefined;
+  const path = url.pathname.substring('/library/'.length);
+  requests.push({ path, method: req.method, range: req.headers.range, origin: req.headers.origin });
+  const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+  if (!url.pathname.startsWith('/library/')) return json(404, {});
+  if (path === 'Users/AuthenticateByName' && body?.Username === 'Native tester' && body.Pw === 'test-passphrase') {
+    return json(200, { User: { Id: userId, Name: 'Native tester' }, AccessToken: token, ServerId: 'native-fixture' });
+  }
+  if (path === `Videos/${movieId}/stream` && url.searchParams.get('ApiKey') === token) {
+    const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+    const start = range ? Number(range[1]) : 0;
+    const end = range?.[2] ? Math.min(Number(range[2]), movie.length - 1) : movie.length - 1;
+    if (start > end) return res.writeHead(416, { 'Content-Range': `bytes */${movie.length}` }).end();
+    if (range) res.setHeader('Content-Range', `bytes ${start}-${end}/${movie.length}`);
+    return res.writeHead(range ? 206 : 200, { 'Content-Type': 'video/x-matroska', 'Accept-Ranges': 'bytes',
+      'Content-Length': end + 1 - start, 'X-Stream-Strip-Mode': 'server' }).end(req.method === 'HEAD' ? undefined : movie.subarray(start, end + 1));
+  }
+  if (path === `Videos/${movieId}/native-captions.srt` && url.searchParams.get('ApiKey') === token) {
+    return res.writeHead(200, { 'Content-Type': 'application/x-subrip', 'Content-Disposition': 'inline; filename="native-captions.srt"' })
+      .end('1\n00:00:04,000 --> 00:01:00,000\nNative remote subtitles\n');
+  }
+  if (!req.headers.authorization?.includes(`Token="${token}"`)) return json(401, {});
+  if (path === `Users/${userId}/Items`) return json(200, { Items: [info], TotalRecordCount: 1 });
+  if (path === `Users/${userId}/Items/${movieId}`) return json(200, { ...info, UserData: { PlaybackPositionTicks: savedPosition } });
+  if (path === `Items/${movieId}/PlaybackInfo`) {
+    assert.ok(body.DeviceProfile.DirectPlayProfiles.some(profile => profile.Container.includes('mkv') && profile.VideoCodec.split(',').includes('ffv1')));
+    return json(200, { MediaManagerStreamDeliveryVersion: 1, PlaySessionId: playSessionId, MediaSources: [{
+      Id: movieId, Container: 'mkv', SupportsDirectPlay: true, MediaStreams: [
+        { Type: 'Video', Index: 0, Codec: 'ffv1' },
+        { Type: 'Subtitle', Index: 7, IsExternal: true, Codec: 'srt', DisplayTitle: 'Network captions',
+          DeliveryMethod: 'External', DeliveryUrl: `Videos/${movieId}/native-captions.srt?ApiKey=${token}` },
+      ],
+    }] });
+  }
+  if (path.startsWith('Sessions/Playing')) {
+    playing.push({ path, body });
+    if (path.endsWith('/Stopped')) savedPosition = body.PositionTicks;
+    return res.writeHead(204).end();
+  }
+  return json(404, {});
+});
+
+async function openPort(server) {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return server.address().port;
+}
+const serverPort = await openPort(api);
+let app, browser;
+async function stop() {
+  try { await browser?.close(); }
+  finally {
+    browser = undefined;
+    if (app && app.exitCode === null && app.signalCode === null) {
+      const closed = once(app, 'exit');
+      app.kill();
+      await closed;
+    }
+    app = undefined;
+  }
+}
+
+async function launch() {
+  const reservation = createServer();
+  const port = await openPort(reservation);
+  await new Promise(resolve => reservation.close(resolve));
+  const endpoint = `http://127.0.0.1:${port}`;
+  app = spawn(resolve(exe), ['--software-gpu'], { stdio: 'inherit', env: { ...process.env,
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
+  } });
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    if (app.exitCode !== null) throw new Error(`Tauri exited with ${app.exitCode}`);
+    try { if ((await fetch(endpoint + '/json/version')).ok) break; } catch { /* Wait for WebView2 to start. */ }
+    await sleep(100);
+  }
+  browser = await chromium.connectOverCDP(endpoint, { timeout: 5000 });
+  const context = browser.contexts()[0];
+  const target = context.pages().find(page => page.url().includes('?native')) ?? context.pages()[0];
+  const page = target ?? await context.waitForEvent('page', { timeout: 15000 });
+  page.setDefaultTimeout(25000);
+  await page.getByRole('button', { name: 'Media library', exact: true }).click();
+  return page;
+}
+
+try {
+  const page = await launch();
+  await page.getByLabel('Server URL').fill(`http://127.0.0.1:${serverPort}/library`);
+  await page.getByLabel('Username').fill('Native tester');
+  await page.getByLabel('Password').fill('test-passphrase');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('button', { name: `${title} 2020`, exact: true }).click();
+  const resume = page.getByRole('button', { name: /Resume playback/i });
+  await resume.click();
+  const pause = page.getByRole('button', { name: 'Pause', exact: true });
+  await pause.click();
+  await page.getByText('Playback statistics', { exact: true }).click();
+  await page.getByText(/libmpv.*gpu-next/).waitFor();
+  await page.getByRole('button', { name: /^Subtitle track/ }).click();
+  await page.getByRole('option', { name: 'Network captions', exact: true }).click();
+  await page.getByRole('button', { name: 'Subtitle track Network captions', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Stop playback', exact: true }).click();
+  await resume.waitFor();
+  const started = playing.find(entry => entry.path === 'Sessions/Playing');
+  const stopped = playing.find(entry => entry.path === 'Sessions/Playing/Stopped');
+  assert.ok(started?.body.PositionTicks >= 39_000_000 && started.body.PositionTicks < 100_000_000, JSON.stringify(started));
+  assert.equal(stopped?.body.SubtitleStreamIndex, 7);
+  assert.ok(requests.some(entry => entry.path === `Videos/${movieId}/stream` && entry.method === 'GET' && entry.range));
+  assert.ok(requests.some(entry => entry.path.endsWith('/native-captions.srt')));
+  assert.ok(requests.every(entry => !entry.origin), 'API and media requests should be native');
+  await stop();
+  const database = new DatabaseSync(join(dataDirectory, 'library.sqlite3'), { readOnly: true });
+  try { assert.equal(database.prepare('SELECT COUNT(*) AS count FROM connection_slot').get().count, 1); }
+  finally { database.close(); }
+  const reopened = await launch();
+  await reopened.getByRole('button', { name: `${title} 2020`, exact: true }).waitFor();
+  assert.equal(requests.filter(entry => entry.path === 'Users/AuthenticateByName').length, 1);
+  console.log('The Tauri library restored its SQLite account, played a ranged Matroska stream and reported its selected server subtitle.');
+} finally {
+  await stop();
+  api.closeAllConnections();
+  await new Promise(resolve => api.close(resolve));
+}

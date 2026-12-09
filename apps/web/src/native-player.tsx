@@ -1,28 +1,31 @@
 import { useMessages } from '@mediamanager/i18n/react';
 import { useCallback, useEffect, useState, type CSSProperties } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { Icon, Transport, useIdleControls, type TransportState } from './transport';
-import { StatisticsPanel, type PlaybackStatistics } from './playback-statistics';
+import { Icon, Transport, useIdleControls } from './transport';
+import { StatisticsPanel } from './playback-statistics';
+import { nativeLibraryPlayback, readNativeStatistics, stopNativePlayback, type NativePlaybackStatus } from './native-library-playback';
+import { openLibrarySource } from './library-source';
+import { ServerLibrary } from './server-library';
 import { HeadsetOptions } from './headset-options';
 import { NativeTrackMenus } from './native-tracks';
 import type { PlaybackTracks } from '../../tauri/playback/tracks';
 import type { SavedHeadsetLayout } from './headset-layout';
 
-interface Status extends TransportState {
-  title: string | null; immersiveAvailable?: boolean; pictureInPictureAvailable?: boolean; notice?: string; documentRevision?: number;
+interface Status extends NativePlaybackStatus {
+  immersiveAvailable?: boolean; notice?: string; documentRevision?: number;
   stereoMode?: string; projectionMode?: string; displayAspect?: number; hasSubtitles?: boolean; savedLayout?: SavedHeadsetLayout; layoutPending?: boolean;
-  safeAreaPixels?: { top: number; right: number; bottom: number; left: number };
-  keepControlsVisible?: boolean;
-  trackRevision?: number;
 }
 
-async function readStatistics(): Promise<PlaybackStatistics> {
-  const { output, ...details } = await invoke<Omit<PlaybackStatistics, 'pipeline'> & { output: string | null }>('playback_statistics');
-  return { ...details, pipeline: output ? 'libmpv · ' + output : 'libmpv' };
+function openNativeLibrary() {
+  return openLibrarySource({
+    storage: request => invoke('library_storage', { request }),
+    fetch: request => invoke('library_http', { request }),
+  });
 }
 
 export function NativePlayerApp() {
   const t = useMessages();
+  const [libraryOpen, setLibraryOpen] = useState(false), [switching, setSwitching] = useState(false);
   const [state, setState] = useState<Status>({ title: null, time: 0, duration: 0, paused: true, ended: false });
   const [trackList, setTrackList] = useState<PlaybackTracks>();
   const media = trackList?.revision === state.trackRevision ? trackList : undefined;
@@ -30,6 +33,7 @@ export function NativePlayerApp() {
   const [error, setError] = useState(''), [immersive, setImmersive] = useState(false);
   const { stage, inactive } = useIdleControls(!state.paused && !state.ended && !state.keepControlsVisible ? state.title : null);
   useEffect(() => {
+    if (libraryOpen) return;
     let active = true;
     let timer: number;
     const poll = async () => {
@@ -39,7 +43,7 @@ export function NativePlayerApp() {
     };
     void poll();
     return () => { active = false; clearTimeout(timer); };
-  }, []);
+  }, [libraryOpen]);
 
   async function command(name: string, args?: Record<string, unknown>) {
     try { setError(''); await invoke(name, args); setState(await invoke<Status>('playback_status')); return true; }
@@ -67,13 +71,28 @@ export function NativePlayerApp() {
     '--host-top': (insets.top / scale) + 'px', '--host-right': (insets.right / scale) + 'px',
     '--host-bottom': (insets.bottom / scale) + 'px', '--host-left': (insets.left / scale) + 'px',
   } as CSSProperties;
+  async function enterLibrary() {
+    setSwitching(true);
+    try {
+      if (immersive) await full(false);
+      if (state.title) await stopNativePlayback();
+      setState(previous => ({ title: null, time: 0, duration: 0, paused: true, ended: false, safeAreaPixels: previous.safeAreaPixels }));
+      setLibraryOpen(true);
+    } catch (reason) { setError(String(reason)); }
+    finally { setSwitching(false); }
+  }
+  if (libraryOpen) return <main className="app native-library" style={safeArea}>
+    <header className="top"><button className="secondary" onClick={() => setLibraryOpen(false)}>{t('player:localPlayback')}</button></header>
+    <ServerLibrary openSource={openNativeLibrary} playback={nativeLibraryPlayback} />
+  </main>;
   return <main className={'native-stage' + (inactive ? ' inactive' : '')} style={safeArea} ref={stage} aria-label={t('player:mediaPlayer')}>
     <header className="native-header">
       {state.title && <h1 title={state.title}>{state.title}</h1>}
-      <button className="secondary" onClick={() => void command('choose_file')}><Icon name="folder" />{t('player:openFile')}</button>
+      <button className="secondary" disabled={switching} onClick={() => void enterLibrary()}>{t('library:library')}</button>
+      <button className="secondary" disabled={switching} onClick={() => void command('choose_file')}><Icon name="folder" />{t('player:openFile')}</button>
     </header>
     {(error || state.notice) && <p className="native-error" role="alert">{error || state.notice}</p>}
-    {state.title && <div className="native-statistics"><StatisticsPanel read={readStatistics} />
+    {state.title && <div className="native-statistics"><StatisticsPanel read={readNativeStatistics} />
       {state.trackRevision ? <NativeTrackMenus key={state.trackRevision} revision={state.trackRevision}
         tracks={media?.tracks ?? []} onRead={setTrackList} /> : null}
       {state.pictureInPictureAvailable && <button className="secondary" onClick={() => void command('picture_in_picture')}>

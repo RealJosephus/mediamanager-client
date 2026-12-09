@@ -36,6 +36,8 @@ export interface SourcePluginConnectContext {
   appVersion: string;
   locale: string;
   storage: ScopedStorage;
+  /** HTTP transport scoped by the host to the address of this connection slot. */
+  fetch?: typeof fetch;
   webEngine?: WebEngineController;
 }
 
@@ -185,6 +187,14 @@ export interface SourcePrepareOptions {
   mediaSourceId?: string;
   maxBitrate?: number;
   audioStreamIndex?: number;
+  directVideoProfiles?: readonly SourceDirectVideoProfile[];
+}
+
+export interface SourceDirectVideoProfile {
+  extension: string;
+  containers: readonly string[];
+  videoCodecs: readonly string[];
+  audioCodecs: readonly string[];
 }
 
 export type SourceAccountKind = 'user' | 'admin-api-key' | 'anonymous';

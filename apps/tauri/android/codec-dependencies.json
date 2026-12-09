@@ -1,0 +1,3 @@
+{
+  "mbedtls": { "repository": "Mbed-TLS/mbedtls", "commit": "82e69999f91126589a28b70dd75b69fbcabe2711", "version": "3.6.8" }
+}

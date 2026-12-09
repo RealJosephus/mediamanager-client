@@ -9,7 +9,7 @@ import {
   type SourcePlugin, type SourcePluginFieldValues, type SourcePreparedStream, type SourcePrepareOptions,
   type SourceSeriesDetail, type SourceSession, type SourceVideoDetail, type UiSchemaDocument,
 } from '@mediamanager/plugin-sdk';
-import type { ClientMediaStore } from '@mediamanager/sqlite-engine';
+import type { LibraryPersistence } from '@mediamanager/sqlite-engine';
 
 export interface RegisteredSourcePluginInfo {
   id: string;
@@ -91,7 +91,7 @@ export function newLibraryId(): string {
 export function createLibraryHub(
   plugins: readonly SourcePlugin[],
   version: string,
-  options: { mediaStore?: ClientMediaStore; storageBackend?: KeyValueBackend; locale?: string } = {},
+  options: { mediaStore?: LibraryPersistence; storageBackend?: KeyValueBackend; locale?: string; fetchSource?: (address: string) => typeof fetch } = {},
 ) {
   const { mediaStore } = options;
   const storageBackend = options.storageBackend ?? createMemoryBackend();
@@ -113,9 +113,11 @@ export function createLibraryHub(
   const playbackSessions = new Map<string, PlaybackBinding>();
   let activeSlotId: string | undefined;
 
-  function contextFor(pluginId: string, slotId: string, deviceId: string) {
+  function contextFor(pluginId: string, slotId: string, deviceId: string, address?: string) {
     return { deviceId, appVersion: version, locale,
-      storage: mediaStore?.scopedPluginStorage(pluginId, slotId) ?? createScopedStorage(storageBackend, pluginId, slotId) };
+      storage: mediaStore?.scopedPluginStorage(pluginId, slotId) ?? createScopedStorage(storageBackend, pluginId, slotId),
+      fetch: address ? options.fetchSource?.(address) : undefined,
+    };
   }
 
   function removeRuntime(slotId: string) {
@@ -144,7 +146,7 @@ export function createLibraryHub(
       const plugin = pluginMap.get(slot.pluginId);
       if (!plugin?.restore) continue;
       try {
-        const session = await plugin.restore(contextFor(slot.pluginId, slot.slotId, slot.deviceId));
+        const session = await plugin.restore(contextFor(slot.pluginId, slot.slotId, slot.deviceId, slot.address));
         if (session.serverId !== slot.serverId || session.userId !== slot.userId) continue;
         runtimes.set(slot.slotId, { slot, session });
       } catch { /* A missing plugin or invalid session does not block the rest of the library. */ }
@@ -224,7 +226,8 @@ export function createLibraryHub(
       if (!enabledPlugins.has(input.pluginId)) throw new Error('forbidden');
       const slotId = newLibraryId();
       let session: SourceSession;
-      try { session = await plugin.connect(input.values, contextFor(plugin.manifest.id, slotId, input.deviceId)); }
+      const address = typeof input.values.address === 'string' ? input.values.address.trim() : undefined;
+      try { session = await plugin.connect(input.values, contextFor(plugin.manifest.id, slotId, input.deviceId, address)); }
       catch (error) {
         await mediaStore?.clearPluginStorage(plugin.manifest.id, slotId);
         throw error;

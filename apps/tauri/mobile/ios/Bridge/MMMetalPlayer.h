@@ -11,6 +11,9 @@ bool mm_ios_player_set_paused(MMIosPlayer * _Nonnull player, bool paused);
 bool mm_ios_player_uses_videotoolbox(MMIosPlayer * _Nonnull player);
 char * _Nullable mm_ios_player_tracks(MMIosPlayer * _Nonnull player);
 bool mm_ios_player_select_track(MMIosPlayer * _Nonnull player, uint64_t revision, bool subtitle, uint32_t id);
+bool mm_ios_player_track_delay(MMIosPlayer * _Nonnull player, uint64_t revision, bool subtitle, double milliseconds);
+uint32_t mm_ios_player_add_remote_subtitle(MMIosPlayer * _Nonnull player, uint64_t revision,
+    const char * _Nonnull url, const char * _Nonnull title, const char * _Nonnull language);
 bool mm_ios_player_set_sample_output(MMIosPlayer * _Nonnull player, void * _Nullable layer);
 char * _Nullable mm_ios_player_snapshot(MMIosPlayer * _Nonnull player, bool statistics);
 void mm_ios_player_free_string(char * _Nonnull value);

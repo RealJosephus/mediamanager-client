@@ -6,6 +6,7 @@ export interface PlaybackTrack {
   title: string | null;
   language: string | null;
   selected: boolean;
+  sourceIndex?: number;
 }
 
 export interface PlaybackTracks {

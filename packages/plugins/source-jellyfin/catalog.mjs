@@ -171,9 +171,9 @@ function extractProviderIds(raw) {
 /**
  * Connect to an official Jellyfin server using standard Jellyfin Web client headers.
  * Never performs background crawling, cross-server writebacks, or unrequested plugin probes.
- * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, clientVersion?: string, deviceName?: string }} input
+ * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, clientVersion?: string, deviceName?: string, transport?: typeof fetch }} input
  */
-export async function connectJellyfin({ address, username, password, deviceId, clientVersion = '10.10.7', deviceName = 'Web browser', loginSnapshot }) {
+export async function connectJellyfin({ address, username, password, deviceId, clientVersion = '10.10.7', deviceName = 'Web browser', loginSnapshot, transport = fetch }) {
   const root = serverRoot(address);
   const authBase = 'MediaBrowser Client="Jellyfin Web", Device="' + encodeURIComponent(deviceName) +
     '", DeviceId="' + encodeURIComponent(deviceId) + '", Version="' + encodeURIComponent(clientVersion) + '"';
@@ -186,7 +186,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
     if (options?.body) headers.set('Content-Type', 'application/json');
     let response;
     try {
-      response = await fetch(new URL(path, root), {
+      response = await transport(new URL(path, root), {
         ...options, headers, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
         signal: AbortSignal.timeout(20000),
       });
@@ -423,7 +423,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
         versionId: active.id, chapters: active.chapters, versions,
       };
     },
-    /** @param {string} itemId @param {number} position @param {string[]} supported @param {boolean} [useDecoder] @param {{ mediaSourceId?: string, maxBitrate?: number, audioStreamIndex?: number }} [options] */
+    /** @param {string} itemId @param {number} position @param {string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
     async prepare(itemId, position, supported, useDecoder = false, options = {}) {
       return serialized(async () => {
         const requestedSourceId = typeof options?.mediaSourceId === 'string' ? options.mediaSourceId : itemId;
@@ -434,11 +434,15 @@ export async function connectJellyfin({ address, username, password, deviceId, c
         if (!guid.test(itemId) || !guid.test(requestedSourceId)) throw new Error('response');
         await finish().catch(() => undefined);
         const formats = directFormats.filter(format => supported.includes(format.mime));
+        const playbackDecoders = options.directVideoProfiles?.map(profile => ({
+          extension: profile.extension, Type: 'Video', Container: profile.containers.join(','),
+          VideoCodec: profile.videoCodecs.join(','), AudioCodec: profile.audioCodecs.join(','),
+        })) ?? decoderProfiles;
         const DirectPlayProfiles = formats.map(format => ({
           Type: 'Video', Container: format.container, VideoCodec: format.codec,
           AudioCodec: supported.includes(format.audioMime) ? format.audio : 'none',
         }));
-        if (useDecoder) for (const { Type, Container, VideoCodec, AudioCodec } of decoderProfiles) {
+        if (useDecoder) for (const { Type, Container, VideoCodec, AudioCodec } of playbackDecoders) {
           DirectPlayProfiles.push({ Type, Container, VideoCodec, AudioCodec });
         }
         const canPlayHls = supported.includes(hlsMime) || useDecoder;
@@ -527,7 +531,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
           f.codec === videoCodec
           && f.container.split(',').some(c => containers.includes(c))
           && (!audio || (f.audio === audioCodec && supported.includes(f.audioMime))));
-        const matchedDecoder = useDecoder && !audio?.IsExternal ? decoderProfiles.find(d =>
+        const matchedDecoder = useDecoder && !audio?.IsExternal ? playbackDecoders.find(d =>
           d.Container.split(',').some(c => containers.includes(c))
           && d.VideoCodec.split(',').includes(videoCodec)
           && (!audio || d.AudioCodec.split(',').includes(audioCodec))) : undefined;
@@ -613,7 +617,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
  * Uniform plugin entry matching the protocol-neutral SourcePlugin contract.
  * Plugin-specific switches (externalProxy, danmuProbe) default strictly to false and live in scoped storage.
  * @param {Record<string, string | number | boolean | undefined>} values
- * @param {{ deviceId: string, appVersion: string, locale: string, storage: { get(k: string): Promise<string | null>, set(k: string, v: string): Promise<void> } }} context
+ * @param {import('../../plugin-sdk/src/index.ts').SourcePluginConnectContext} context
  */
 export async function connectSource(values, context) {
   return openSource(values, context);
@@ -639,7 +643,7 @@ async function openSource(values, context, loginSnapshot) {
   const password = String(values.password ?? '');
   const externalProxy = values.externalProxy === true;
   const danmuProbe = values.danmuProbe === true;
-  const client = await connectJellyfin({ address, username, password, deviceId: context.deviceId, loginSnapshot });
+  const client = await connectJellyfin({ address, username, password, deviceId: context.deviceId, loginSnapshot, transport: context.fetch });
   if (!loginSnapshot) {
     try {
       await context.storage.set('externalProxy', String(externalProxy));
@@ -670,7 +674,7 @@ async function openSource(values, context, loginSnapshot) {
     nextUp: offset => client.nextUp(offset),
     /** @param {string} itemId @param {string} [selectedVersionId] */
     details: (itemId, selectedVersionId) => client.details(itemId, selectedVersionId),
-    /** @param {string} itemId @param {number} position @param {readonly string[]} supported @param {boolean} [useDecoder] @param {{ mediaSourceId?: string, maxBitrate?: number, audioStreamIndex?: number }} [options] */
+    /** @param {string} itemId @param {number} position @param {readonly string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
     prepare: (itemId, position, supported, useDecoder, options) => client.prepare(itemId, position, [...supported], useDecoder, options),
     /** @param {string} sessionId @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {{ audio?: number, subtitle?: number }} [tracks] */
     update: (sessionId, event, position, paused, tracks) => client.update(sessionId, event, position, paused, tracks),

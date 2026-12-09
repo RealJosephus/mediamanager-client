@@ -43,6 +43,8 @@ pub struct PlaybackTrack {
     pub title: Option<String>,
     pub language: Option<String>,
     pub selected: bool,
+    #[serde(rename = "sourceIndex", skip_serializing_if = "Option::is_none")]
+    pub source_index: Option<u32>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -209,6 +211,7 @@ impl<S> NativePlayer<S> {
             (c"load-scripts", "no"),
             (c"osc", "no"),
             (c"input-default-bindings", "no"),
+            (c"tls-verify", "yes"),
         ] {
             let value = CString::new(value).map_err(|e| e.to_string())?;
             let code =
@@ -242,7 +245,13 @@ impl<S> NativePlayer<S> {
     }
 
     pub fn open(&self, source: &str) -> Result<(), String> {
-        self.command(&["loadfile", source, "replace", "-1", "aid=auto,sid=auto"])?;
+        self.command(&[
+            "loadfile",
+            source,
+            "replace",
+            "-1",
+            "aid=auto,sid=auto,audio-delay=0,sub-delay=0",
+        ])?;
         self.track_revision.set(0);
         Ok(())
     }
@@ -262,7 +271,7 @@ impl<S> NativePlayer<S> {
         if !seconds.is_finite() || seconds < 0.0 {
             return Err("Invalid playback position".into());
         }
-        let mut options = format!("start={seconds:.6}");
+        let mut options = format!("start={seconds:.6},audio-delay=0,sub-delay=0");
         if let Some(id) = audio {
             if id == 0 {
                 return Err("Invalid audio track".into());
@@ -286,6 +295,11 @@ impl<S> NativePlayer<S> {
             return Err("Invalid surface size".into());
         }
         self.command(&["set", "android-surface-size", &format!("{width}x{height}")])
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn set_tls_ca_file(&self, path: &str) -> Result<(), String> {
+        self.command(&["set", "tls-ca-file", path])
     }
 
     /// Map HDR into a 100-nit sRGB surface, preserving colors within Rec. 709.
@@ -430,6 +444,9 @@ impl<S> NativePlayer<S> {
                         title: field("title"),
                         language: field("lang"),
                         selected: selected_id == Some(id),
+                        source_index: (field("external").as_deref() != Some("yes"))
+                            .then(|| field("ff-index").and_then(|value| value.parse().ok()))
+                            .flatten(),
                     });
                 }
             }
@@ -485,6 +502,43 @@ impl<S> NativePlayer<S> {
             let _ = self.command(&["seek", "0", "relative+exact"]);
         }
         Ok(())
+    }
+
+    pub fn set_track_delay(
+        &self,
+        revision: u64,
+        kind: TrackKind,
+        milliseconds: f64,
+    ) -> Result<(), String> {
+        self.drain_events();
+        if revision == 0 || self.track_revision.get() != revision {
+            return Err("The selected media has changed".into());
+        }
+        if !milliseconds.is_finite() || milliseconds.abs() > 100_000.0 {
+            return Err("Invalid playback track delay".into());
+        }
+        let property = match kind {
+            TrackKind::Audio => "audio-delay",
+            TrackKind::Subtitle => "sub-delay",
+        };
+        self.command(&["set", property, &(milliseconds / 1000.0).to_string()])
+    }
+
+    pub fn load_subtitle(
+        &self,
+        revision: u64,
+        url: &str,
+        title: &str,
+        language: &str,
+    ) -> Result<u32, String> {
+        self.drain_events();
+        if revision == 0 || self.track_revision.get() != revision {
+            return Err("The selected media has changed".into());
+        }
+        self.command(&["sub-add", url, "cached", title, language])?;
+        self.property(c"current-tracks/sub/id")
+            .and_then(|id| id.parse().ok())
+            .ok_or_else(|| "The requested subtitle could not be selected".into())
     }
 
     pub fn statistics(&self) -> PlaybackStatistics {

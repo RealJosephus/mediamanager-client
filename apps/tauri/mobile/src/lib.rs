@@ -1,5 +1,11 @@
 #![cfg(any(target_os = "android", target_os = "ios"))]
 
+#[path = "../../playback/library_http.rs"]
+mod library_http;
+#[path = "../../playback/network.rs"]
+mod network;
+
+use network::{NetworkMedia, RemoteSubtitle};
 use serde_json::{Value, json};
 use tauri::{Manager, Webview, Wry, plugin::PluginHandle};
 
@@ -24,6 +30,17 @@ async fn choose_file(webview: Webview) -> Result<Value, String> {
 }
 
 #[tauri::command]
+async fn open_network(webview: Webview, media: NetworkMedia) -> Result<Value, String> {
+    if webview.label() != "player" {
+        return Err("Network media requires the player window".into());
+    }
+    let url = media.validate()?;
+    call(webview, "openNetwork", json!({
+        "url": url.as_str(), "title": media.title, "seconds": media.seconds, "paused": media.paused,
+    })).await
+}
+
+#[tauri::command]
 async fn playback_status(webview: Webview) -> Result<Value, String> {
     call(webview, "status", json!({})).await
 }
@@ -45,17 +62,49 @@ async fn select_playback_track(
     kind: String,
     id: u32,
 ) -> Result<Value, String> {
-    let subtitle = match kind.as_str() {
-        "audio" => false,
-        "subtitle" => true,
-        _ => return Err("Unknown playback track type".into()),
-    };
+    let subtitle = is_subtitle(&kind)?;
     call(
         webview,
         "selectTrack",
         json!({ "revision": revision, "subtitle": subtitle, "id": id }),
     )
     .await
+}
+
+fn is_subtitle(kind: &str) -> Result<bool, String> {
+    match kind {
+        "audio" => Ok(false),
+        "subtitle" => Ok(true),
+        _ => Err("Unknown playback track type".into()),
+    }
+}
+
+#[tauri::command]
+async fn playback_track_delay(
+    webview: Webview,
+    revision: u64,
+    kind: String,
+    milliseconds: f64,
+) -> Result<Value, String> {
+    call(webview, "trackDelay", json!({ "revision": revision, "subtitle": is_subtitle(&kind)?, "milliseconds": milliseconds })).await
+}
+
+#[tauri::command]
+async fn load_remote_subtitle(webview: Webview, subtitle: RemoteSubtitle) -> Result<u32, String> {
+    if webview.label() != "player" {
+        return Err("Subtitles require the player window".into());
+    }
+    let url = network::media_url(&subtitle.url)?;
+    let reply = call(
+        webview,
+        "loadRemoteSubtitle",
+        json!({ "revision": subtitle.revision,
+            "url": url.as_str(), "title": subtitle.title, "language": subtitle.language,
+        }),
+    )
+    .await?;
+    serde_json::from_value(reply.get("id").cloned().unwrap_or_default())
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -126,6 +175,22 @@ async fn stop(webview: Webview) -> Result<Value, String> {
     call(webview, "stop", json!({})).await
 }
 
+#[tauri::command]
+async fn library_storage(
+    webview: Webview,
+    request: mediamanager_storage::LibraryStorageRequest,
+) -> Result<Value, String> {
+    mediamanager_storage::LibraryDatabase::execute(webview, request).await
+}
+
+#[tauri::command]
+async fn library_http(
+    webview: Webview,
+    request: library_http::LibraryHttpRequest,
+) -> Result<library_http::LibraryHttpReply, String> {
+    library_http::LibraryHttp::execute(webview, request).await
+}
+
 #[tauri::mobile_entry_point]
 pub fn run() {
     let playback = tauri::plugin::Builder::<Wry>::new("playback")
@@ -138,13 +203,20 @@ pub fn run() {
         })
         .build();
     tauri::Builder::default()
+        .manage(mediamanager_storage::LibraryDatabase::default())
+        .manage(library_http::LibraryHttp::default())
         .plugin(playback)
         .invoke_handler(tauri::generate_handler![
+            library_storage,
+            library_http,
             choose_file,
+            open_network,
             playback_status,
             playback_statistics,
             playback_tracks,
             select_playback_track,
+            playback_track_delay,
+            load_remote_subtitle,
             save_headset_layout,
             enter_immersive,
             set_paused,

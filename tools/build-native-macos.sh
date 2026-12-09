@@ -33,8 +33,9 @@ meson install -C "$work/build-placebo"
 (
   cd "$work/build-ffmpeg"
   "$work/ffmpeg/configure" --prefix="$prefix" --disable-static --enable-shared --enable-gpl --enable-version3 \
-    --enable-libass --enable-libdav1d --enable-libplacebo --enable-librubberband --enable-libx264 \
+    --enable-libass --enable-libdav1d --enable-libplacebo --enable-librubberband --enable-libx264 --enable-securetransport \
     --disable-doc --disable-debug --disable-ffplay
+  grep -Fx '#define CONFIG_HTTPS_PROTOCOL 1' config_components.h
   make -j"$jobs"
   make install
 )

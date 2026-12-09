@@ -10,7 +10,13 @@ mod platform;
 #[path = "windows.rs"]
 mod platform;
 
+#[path = "../../playback/library_http.rs"]
+mod library_http;
+#[path = "../../playback/network.rs"]
+mod network;
+
 use mediamanager_native_playback::{NativePlayer, PlaybackTracks, TrackKind};
+use network::{NetworkMedia, RemoteSubtitle};
 use platform::Surface;
 use serde::Serialize;
 use std::cell::RefCell;
@@ -19,7 +25,7 @@ use tauri::{Manager, WebviewWindow};
 
 struct Playback {
     player: NativePlayer<Surface>,
-    file: Option<PathBuf>,
+    title: Option<String>,
     window_title: String,
 }
 
@@ -56,10 +62,27 @@ fn open(path: &Path) -> Result<(), String> {
         state.player.open(&mpv_path)?;
         if let Err(error) = state.player.set_paused(false) {
             let _ = state.player.stop();
-            state.file = None;
+            state.title = None;
             return Err(error);
         }
-        state.file = Some(path);
+        state.title = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
+        Ok(())
+    })
+}
+
+#[tauri::command]
+fn open_network(window: WebviewWindow, media: NetworkMedia) -> Result<(), String> {
+    if window.label() != "player" {
+        return Err("Network media requires the player window".into());
+    }
+    let url = media.validate()?;
+    with_player(|state| {
+        state
+            .player
+            .open_at(url.as_str(), media.seconds, media.paused)?;
+        state.title = Some(media.title);
         Ok(())
     })
 }
@@ -80,15 +103,11 @@ struct Status {
 fn playback_status(window: WebviewWindow) -> Result<Status, String> {
     let (status_out, next_title) = with_player(|state| {
         if let Some(error) = state.player.take_error() {
-            state.file = None;
+            state.title = None;
             return Err(error);
         }
         let status = state.player.status();
-        let name = state
-            .file
-            .as_deref()
-            .and_then(Path::file_name)
-            .map(|name| name.to_string_lossy().into_owned());
+        let name = state.title.clone();
         let title = match &name {
             Some(file) if status.paused => format!("{file} (Paused) | MediaManager"),
             Some(file) => format!("{file} | MediaManager"),
@@ -135,6 +154,27 @@ fn select_playback_track(revision: u64, kind: TrackKind, id: u32) -> Result<(), 
 }
 
 #[tauri::command]
+fn playback_track_delay(revision: u64, kind: TrackKind, milliseconds: f64) -> Result<(), String> {
+    with_player(|state| state.player.set_track_delay(revision, kind, milliseconds))
+}
+
+#[tauri::command]
+fn load_remote_subtitle(window: WebviewWindow, subtitle: RemoteSubtitle) -> Result<u32, String> {
+    if window.label() != "player" {
+        return Err("Subtitles require the player window".into());
+    }
+    let url = network::media_url(&subtitle.url)?;
+    with_player(|state| {
+        state.player.load_subtitle(
+            subtitle.revision,
+            url.as_str(),
+            &subtitle.title,
+            &subtitle.language,
+        )
+    })
+}
+
+#[tauri::command]
 fn choose_file(window: WebviewWindow) -> Result<(), String> {
     if let Some(path) = platform::pick(&window)? {
         open(&path)?;
@@ -156,7 +196,7 @@ fn seek(seconds: f64) -> Result<(), String> {
 fn stop() -> Result<(), String> {
     with_player(|state| {
         state.player.stop()?;
-        state.file = None;
+        state.title = None;
         Ok(())
     })
 }
@@ -186,7 +226,7 @@ fn setup(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
     PLAYBACK.with_borrow_mut(|state| {
         *state = Some(Playback {
             player,
-            file: None,
+            title: None,
             window_title: String::new(),
         })
     });
@@ -197,13 +237,36 @@ fn setup(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+#[tauri::command]
+async fn library_storage(
+    webview: tauri::Webview,
+    request: mediamanager_storage::LibraryStorageRequest,
+) -> Result<serde_json::Value, String> {
+    mediamanager_storage::LibraryDatabase::execute(webview, request).await
+}
+
+#[tauri::command]
+async fn library_http(
+    webview: tauri::Webview,
+    request: library_http::LibraryHttpRequest,
+) -> Result<library_http::LibraryHttpReply, String> {
+    library_http::LibraryHttp::execute(webview, request).await
+}
+
 fn main() {
     tauri::Builder::default()
+        .manage(mediamanager_storage::LibraryDatabase::default())
+        .manage(library_http::LibraryHttp::default())
         .invoke_handler(tauri::generate_handler![
+            library_storage,
+            library_http,
             playback_status,
             playback_statistics,
             playback_tracks,
             select_playback_track,
+            playback_track_delay,
+            load_remote_subtitle,
+            open_network,
             choose_file,
             set_paused,
             seek,

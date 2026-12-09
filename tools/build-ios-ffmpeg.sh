@@ -28,12 +28,13 @@ cd "$work/build-$sdk"
   --extra-cflags="-target $triple" --extra-cxxflags="-target $triple" --extra-objcflags="-target $triple" \
   --extra-ldflags="-target $triple" \
   --enable-static --disable-shared --enable-pic --enable-gpl --enable-version3 --disable-autodetect \
-  --enable-videotoolbox --enable-audiotoolbox --enable-zlib --disable-debug --disable-doc --disable-programs \
+  --enable-videotoolbox --enable-audiotoolbox --enable-securetransport --enable-zlib --disable-debug --disable-doc --disable-programs \
   ${deps[@]+"${deps[@]}"}
 make -j"$(sysctl -n hw.logicalcpu)"
 make install
 for codec in H264 HEVC TRUEHD DCA FLAC ALAC; do grep -Fx "#define CONFIG_${codec}_DECODER 1" config_components.h; done
 for codec in H264 HEVC; do grep -Fx "#define CONFIG_${codec}_VIDEOTOOLBOX_HWACCEL 1" config_components.h; done
+grep -Fx '#define CONFIG_HTTPS_PROTOCOL 1' config_components.h
 cp "$work"/ffmpeg/COPYING* "$work/ffmpeg/LICENSE.md" "$prefix/share/licenses/ffmpeg/"
 git -C "$work/ffmpeg" rev-parse HEAD > "$prefix/share/ffmpeg-revision"
 xcrun lipo "$prefix/lib/libavcodec.a" -verify_arch arm64

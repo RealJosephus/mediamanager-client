@@ -45,6 +45,9 @@ files = app.fetch('sources')
 files << { 'path' => 'PlaybackLicenses', 'type' => 'folder', 'buildPhase' => 'resources' } unless files.any? { |s| s.is_a?(Hash) && s['path'] == 'PlaybackLicenses' }
 info = app.fetch('info').fetch('properties')
 info.merge!('UIFileSharingEnabled' => true, 'LSSupportsOpeningDocumentsInPlace' => true)
+info['NSLocalNetworkUsageDescription'] = 'Connect to media servers on your local network and stream their media.'
+info['NSAppTransportSecurity'] ||= {}
+info['NSAppTransportSecurity'].merge!('NSAllowsLocalNetworking' => true, 'NSAllowsArbitraryLoadsInWebContent' => true)
 info['UIBackgroundModes'] = Array(info['UIBackgroundModes']) | ['audio']
 File.write(path, YAML.dump(project))
 RUBY

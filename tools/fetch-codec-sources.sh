@@ -15,7 +15,7 @@ while read -r name repository revision; do
     git -C "$source_dir" checkout -q --detach FETCH_HEAD
   fi
   [[ $(git -C "$source_dir" rev-parse HEAD) == "$revision" ]]
-  if [[ -f "$source_dir/.gitmodules" && ( "$name" == libplacebo || "$name" == freetype ) ]]; then
+  if [[ -f "$source_dir/.gitmodules" && ( "$name" == libplacebo || "$name" == freetype || "$name" == mbedtls ) ]]; then
     git -C "$source_dir" submodule update --init --recursive --depth 1
   fi
   mkdir -p "$licenses/$name"

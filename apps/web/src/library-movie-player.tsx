@@ -1,14 +1,39 @@
 import { useMessages } from '@mediamanager/i18n/react';
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { probeBrowserPlaybackTypes } from './playback-probe';
-import { playNetworkMovie, type FilePlayback } from './file-player';
+import { playNetworkMovie, type FilePlayback, type NetworkMovie } from './file-player';
+import type { NativePlaybackStatus } from './native-library-playback';
+import type { SourceDirectVideoProfile } from '@mediamanager/plugin-sdk';
 import type { openLibrarySource, LibraryMovie, LibraryStream } from './library-source';
-import { StatisticsPanel } from './playback-statistics';
+import { StatisticsPanel, type PlaybackStatistics } from './playback-statistics';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
 import { ChoiceMenu } from './selection-controls';
-import { Icon, PlaybackOutput, Transport, useIdleControls } from './transport';
+import { Icon, PlaybackOutput, Transport, useIdleControls, type TransportState } from './transport';
 
-interface Attempt { controller: AbortController; stream?: LibraryStream; player?: FilePlayback; sample?: () => void; stoppedSessionId?: string }
+type LibraryPlayer = Omit<FilePlayback, 'statistics' | 'state'> & {
+  statistics(): PlaybackStatistics | Promise<PlaybackStatistics>;
+  state(): TransportState;
+  nativeDisplay?: NativePlaybackStatus;
+};
+export interface LibraryPlaybackBackend {
+  open(surface: HTMLDivElement, frame: HTMLElement, movie: NetworkMovie, signal: AbortSignal,
+    onError: (message: string) => void, onTrackError?: (message: string) => void): Promise<LibraryPlayer>;
+  supportedTypes(): readonly string[];
+  decoderAvailable(): boolean;
+  directVideoProfiles?: readonly SourceDirectVideoProfile[];
+  nativeSurface?: boolean;
+}
+const browserPlayback: LibraryPlaybackBackend = {
+  open: playNetworkMovie, supportedTypes: probeBrowserPlaybackTypes, decoderAvailable: () => typeof WebAssembly === 'object',
+};
+interface Attempt {
+  controller: AbortController;
+  stream?: LibraryStream;
+  opening?: Promise<LibraryPlayer>;
+  player?: LibraryPlayer;
+  sample?: () => void;
+  stoppedSessionId?: string;
+}
 interface StartOptions { position?: number; paused?: boolean; maxBitrate?: number; audioStreamIndex?: number }
 type PlayerError = 'library:unsupported' | 'library:playError' | 'library:reportError' | 'library:tapToPlay' | 'library:trackError' | 'library:outputError';
 const idle = { time: 0, duration: 0, paused: true, ended: false };
@@ -23,7 +48,7 @@ function selectedStream(tracks: { tracks: readonly { id: number; index?: number 
   return indices.length === list.length ? indices[ordinal] : undefined;
 }
 
-function trackSelection(player: FilePlayback, stream: LibraryStream) {
+function trackSelection(player: LibraryPlayer, stream: LibraryStream) {
   return {
     audio: stream.playMethod !== 'DirectPlay'
       ? stream.audioIndex
@@ -32,21 +57,22 @@ function trackSelection(player: FilePlayback, stream: LibraryStream) {
   };
 }
 
-export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped }: {
+export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped, playback = browserPlayback }: {
   movie: LibraryMovie;
   source: ReturnType<typeof openLibrarySource>;
   release: RefObject<(() => Promise<boolean>) | null>;
   disabled: boolean;
   onStopped(): void;
+  playback?: LibraryPlaybackBackend;
 }) {
   const t = useMessages(), surface = useRef<HTMLDivElement>(null);
   const attempt = useRef<Attempt | null>(null);
   const mounted = useRef(false);
   const [phase, setPhase] = useState<'idle' | 'opening' | 'playing' | 'stopping'>('idle');
-  const [state, setState] = useState(idle), [immersive, setImmersive] = useState(false);
+  const [state, setState] = useState<TransportState>(idle), [immersive, setImmersive] = useState(false);
   const [audioDelay, setAudioDelay] = useState(0), [subtitleDelay, setSubtitleDelay] = useState(0);
   const [error, setError] = useState<PlayerError>();
-  const { stage, inactive } = useIdleControls(phase === 'playing' && !state.paused ? movie.title : null);
+  const { stage, inactive } = useIdleControls(phase === 'playing' && !state.paused && !attempt.current?.player?.nativeDisplay?.keepControlsVisible ? movie.title : null);
 
   function stop(completedAt?: number) {
     const active = attempt.current;
@@ -62,7 +88,8 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     const report = shouldReport && active.stream
       ? source.call('update', active.stream.id, 'stop', position, paused, tracks)
       : undefined;
-    return Promise.all([report, active.player?.destroy()]).then(() => true);
+    const cleanup = active.player?.destroy() ?? active.opening?.then(player => player.destroy(), () => {});
+    return Promise.all([report, cleanup]).then(() => true);
   }
   useLayoutEffect(() => {
     mounted.current = true;
@@ -71,7 +98,11 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       void stop().catch(() => {});
       setPhase('idle'); setImmersive(false);
     };
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setImmersive(false); };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      attempt.current?.player?.setImmersive(false);
+      setImmersive(false);
+    };
     window.addEventListener('pagehide', leaving);
     window.addEventListener('keydown', escape);
     return () => {
@@ -99,9 +130,10 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     setPhase('opening'); setError(undefined); setAudioDelay(0); setSubtitleDelay(0);
     try {
       if (!active.stream) {
-        const prepared = await source.call('prepare', movie.id, startPosition, probeBrowserPlaybackTypes(),
-          typeof WebAssembly === 'object', {
+        const prepared = await source.call('prepare', movie.id, startPosition, playback.supportedTypes(),
+          playback.decoderAvailable(), {
             mediaSourceId: movie.versionId, maxBitrate: options.maxBitrate, audioStreamIndex: options.audioStreamIndex,
+            directVideoProfiles: playback.directVideoProfiles,
             slotId: movie.slotId,
           });
         active.stream = prepared;
@@ -122,8 +154,10 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
         failed = true; setError('library:playError');
         if (active.player) void finish();
       };
-      const player = await playNetworkMovie(container, frame, { ...active.stream, title: movie.title, startTime: startPosition },
+      active.opening = playback.open(container, frame, { ...active.stream, title: movie.title, startTime: startPosition },
         signal, playbackFailed, () => { if (!signal.aborted) setError('library:trackError'); });
+      const player = await active.opening;
+      active.opening = undefined;
       if (signal.aborted) {
         await player.destroy();
         if (active.stoppedSessionId !== stream.id) {
@@ -161,7 +195,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
         const snapshot = player.state();
         if (snapshot.ended) { complete(); return; }
         const moved = snapshot.paused !== previous.paused || Math.abs(snapshot.time - previous.time) > 1;
-        if (moved || snapshot.time !== previous.time || snapshot.duration !== previous.duration) setState(snapshot);
+        if (moved || snapshot.time !== previous.time || snapshot.duration !== previous.duration || snapshot.seekable !== previous.seekable) setState(snapshot);
         previous = snapshot; progress(immediate || moved);
       }
       active.sample = () => sample(true);
@@ -220,17 +254,14 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       return switchStream({ maxBitrate: currentQuality?.bitrate, audioStreamIndex: index });
     },
   } : undefined;
-  return <>
-    <section className={'stage' + (inactive ? ' inactive' : '')} ref={stage} aria-label={t('player:mediaPlayer')}>
-      <div className="surface" ref={surface} />
-      {phase !== 'playing' ? <button className="start" disabled={disabled || phase !== 'idle'} onClick={() => void start()}
-        aria-label={t(movie.position > 0 ? 'library:resume' : 'player:start')}><Icon name="play" /></button> :
-        player && <Transport state={state} video={player.video} chapters={movie.chapters.length ? movie.chapters : player.chapters} immersive={immersive}
-          onToggle={() => control(player.state().paused ? player.play() : player.pause())} onSeek={seconds => control(player.seek(seconds))}
-          onFull={() => { player.setImmersive(!immersive); setImmersive(!immersive); }} onStop={() => void finish()} />}
-      {phase === 'playing' && player && <StatisticsPanel read={player.statistics} source={t('library:library')} />}
-    </section>
-    {phase === 'playing' && player && <>
+  const nativeActive = playback.nativeSurface && phase !== 'idle';
+  const scale = window.devicePixelRatio, insets = player?.nativeDisplay?.safeAreaPixels;
+  const safeArea = insets && {
+    '--host-top': (insets.top / scale) + 'px', '--host-right': (insets.right / scale) + 'px',
+    '--host-bottom': (insets.bottom / scale) + 'px', '--host-left': (insets.left / scale) + 'px',
+  } as CSSProperties;
+  const statistics = phase === 'playing' && player && <StatisticsPanel read={player.statistics} source={t('library:library')} />;
+  const trackOptions = phase === 'playing' && player && <>
       <PlaybackOutput player={player} onError={() => { if (active === attempt.current) setError('library:outputError'); }} />
       {stream && stream.qualities.length > 1 && <fieldset className="audio-options" disabled={disabled}>
         <legend>{t('library:quality')}</legend>
@@ -248,7 +279,23 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       {player.captions && <SubtitleTracks captions={player.captions} select={changeTrack} delay={subtitleDelay}
         onDelay={setSubtitleDelay} onError={trackError} />}
       <AudioTracks audio={serverAudio ?? player.audio} select={changeTrack} delay={audioDelay} onDelay={setAudioDelay} />
-    </>}
-    {error && <p role="alert" className="error">{t(error)}</p>}
+    </>;
+  const alert = error && <p role="alert" className={nativeActive ? 'native-error' : 'error'}>{t(error)}</p>;
+  return <>
+    <section className={(nativeActive ? 'native-stage native-library-playback' : 'stage') + (inactive ? ' inactive' : '')}
+      ref={stage} style={safeArea} aria-label={t('player:mediaPlayer')}>
+      <div className="surface" ref={surface} />
+      {nativeActive && <header className="native-header">
+        <h1 title={movie.title} dir="auto">{movie.title}</h1>
+        {phase === 'opening' && <button className="secondary" onClick={() => void finish()}>{t('player:stop')}</button>}
+      </header>}
+      {!nativeActive && phase !== 'playing' && <button className="start" disabled={disabled || phase !== 'idle'} onClick={() => void start()}
+        aria-label={t(movie.position > 0 ? 'library:resume' : 'player:start')}><Icon name="play" /></button>}
+      {phase === 'playing' && player && <Transport state={state} video={player.video} chapters={movie.chapters.length ? movie.chapters : player.chapters} immersive={immersive}
+        onToggle={() => control(player.state().paused ? player.play() : player.pause())} onSeek={seconds => control(player.seek(seconds))}
+        onFull={() => { player.setImmersive(!immersive); setImmersive(!immersive); }} onStop={() => void finish()} />}
+      {nativeActive ? <><div className="native-statistics">{statistics}{trackOptions}</div>{alert}</> : statistics}
+    </section>
+    {!nativeActive && <>{trackOptions}{alert}</>}
   </>;
 }

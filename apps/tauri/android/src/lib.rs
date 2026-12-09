@@ -267,6 +267,81 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_chooseTrac
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_delayTrack(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    revision: jlong,
+    subtitle: jboolean,
+    milliseconds: jdouble,
+) {
+    let kind = if subtitle == JNI_TRUE {
+        TrackKind::Subtitle
+    } else {
+        TrackKind::Audio
+    };
+    checked(
+        &mut env,
+        with_player(id, |p| {
+            p.set_track_delay(revision as u64, kind, milliseconds)
+        }),
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_setCertificateAuthorities(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    path: JString,
+) {
+    let result = env
+        .get_string(&path)
+        .map_err(|error| error.to_string())
+        .and_then(|path| {
+            let path: String = path.into();
+            with_player(id, |p| p.set_tls_ca_file(&path))
+        });
+    checked(&mut env, result);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_addRemoteSubtitle(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    revision: jlong,
+    url: JString,
+    title: JString,
+    language: JString,
+) -> jint {
+    let result = (|| {
+        let url: String = env
+            .get_string(&url)
+            .map_err(|error| error.to_string())?
+            .into();
+        let title: String = env
+            .get_string(&title)
+            .map_err(|error| error.to_string())?
+            .into();
+        let language: String = env
+            .get_string(&language)
+            .map_err(|error| error.to_string())?
+            .into();
+        with_player(id, |p| {
+            p.load_subtitle(revision as u64, &url, &title, &language)
+        })
+    })();
+    match result {
+        Ok(track) => track as jint,
+        Err(error) => {
+            checked(&mut env, Err(error));
+            -1
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_snapshot(
     env: JNIEnv,
     _: JClass,
