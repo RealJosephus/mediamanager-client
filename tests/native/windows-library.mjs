@@ -62,6 +62,9 @@ const api = createServer(async (req, res) => {
   }
   return json(404, {});
 });
+// Realtime uses the webview's WebSocket API. Keep its handshake out of the
+// HTTP log used to verify native catalogue requests and libmpv media reads.
+api.on('upgrade', (_req, socket) => socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'));
 
 async function openPort(server) {
   server.listen(0, '127.0.0.1');
@@ -137,7 +140,7 @@ try {
   assert.equal(stopped?.body.SubtitleStreamIndex, 7);
   assert.ok(requests.some(entry => entry.path === `Videos/${movieId}/stream` && entry.method === 'GET' && entry.range));
   assert.ok(requests.some(entry => entry.path.endsWith('/native-captions.srt')));
-  assert.ok(requests.every(entry => !entry.origin), 'API and media requests should be native');
+  assert.deepEqual(requests.filter(entry => entry.origin), [], 'API and media requests should be native');
   await stop();
   const database = new DatabaseSync(join(dataDirectory, 'library.sqlite3'), { readOnly: true });
   try { assert.equal(database.prepare('SELECT COUNT(*) AS count FROM connection_slot').get().count, 1); }
