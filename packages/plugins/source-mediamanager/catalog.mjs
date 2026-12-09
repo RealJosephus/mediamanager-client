@@ -695,9 +695,12 @@ export async function connectCatalog({ address, username, password, deviceId, ve
           url.search = new URLSearchParams({ Static: 'true', MediaSourceId: String(source.Id), DeviceId: deviceId,
             PlaySessionId: playback.id, ApiKey: token }).toString();
           const delivery = result.MediaManagerStreamDeliveryVersion === 1 ? await resolveDelivery(url) : { url: url.href };
+          const matroskaWindows = result.MediaManagerStreamDeliveryVersion === 1 && containers.some(value => value === 'mkv' || value === 'matroska')
+            ? { endpoint: delivery.url, fallbackEndpoint: 'fallbackUrl' in delivery ? delivery.fallbackUrl : undefined,
+              windowParameter: 'mkvWindow', tracksParameter: 'mkvTracks' } : undefined;
           // The capability probe uses a baseline AVC sample. The actual AVC configuration is in the MP4.
           return {
-            id: playback.id, ...delivery, contentType: format?.codec === 'h264' ? 'video/mp4' : format?.mime,
+            id: playback.id, ...delivery, matroskaWindows, contentType: format?.codec === 'h264' ? 'video/mp4' : format?.mime,
             extension: decoder?.extension, hasAudio: Boolean(audio), audioIndices, subtitleIndices, audioIndex, audioTracks,
             externalSubtitles, playMethod: /** @type {PlayMethod} */ ('DirectPlay'), isHls: false, qualities, selectedQualityId: 'original',
           };

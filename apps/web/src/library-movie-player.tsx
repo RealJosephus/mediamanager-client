@@ -246,7 +246,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       active?.sample?.();
     }).catch(trackError);
   }
-  const serverAudio = stream && stream.playMethod !== 'DirectPlay' && stream.audioTracks.length > 1 ? {
+  const serverAudio = stream && (stream.playMethod !== 'DirectPlay' || player?.switchAudioRequiresNewSession) && stream.audioTracks.length > 1 ? {
     tracks: stream.audioTracks.map(track => ({ id: track.index, index: track.index, title: track.title, language: track.language })),
     selected: () => stream.audioIndex ?? stream.audioTracks[0]!.index,
     select: (index: number) => {

@@ -164,6 +164,15 @@ export interface SourceStreamStripStats {
   strippedTracks?: number;
 }
 
+export interface SourceMatroskaWindows {
+  /** Base stream URL returned by the source's negotiated delivery route. */
+  endpoint: string;
+  fallbackEndpoint?: string;
+  /** Query keys for the inclusive byte window and the comma-separated EBML track numbers. */
+  windowParameter: string;
+  tracksParameter: string;
+}
+
 export interface SourcePreparedStream {
   id: string;
   url: string;
@@ -181,6 +190,7 @@ export interface SourcePreparedStream {
   qualities: readonly QualityOption[];
   selectedQualityId: string;
   streamStripStats?: SourceStreamStripStats;
+  matroskaWindows?: SourceMatroskaWindows;
 }
 
 export interface SourcePrepareOptions {

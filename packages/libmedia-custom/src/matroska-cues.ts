@@ -9,6 +9,11 @@ const SEEK_TARGET_ID = 0x53ab;
 const SEEK_POSITION_ID = 0x53ac;
 const INFO_ID = 0x1549a966;
 const TIMESTAMP_SCALE_ID = 0x2ad7b1;
+const TRACKS_ID = 0x1654ae6b;
+const TRACK_ENTRY_ID = 0xae;
+const TRACK_NUMBER_ID = 0xd7;
+const TRACK_TYPE_ID = 0x83;
+export const CLUSTER_ID = 0x1f43b675;
 const CUES_ID = 0x1c53bb6b;
 const CUE_POINT_ID = 0xbb;
 const CUE_TIME_ID = 0xb3;
@@ -31,7 +36,7 @@ function* ebmlElements(data: Uint8Array, bounds: Bounds = { start: 0, end: data.
       value = value * 256 + byte;
       unknown &&= byte === 255;
     }
-    return unknown ? Infinity : value;
+    return unknown ? Infinity : Number.isSafeInteger(value) ? value : undefined;
   }
   while (at < bounds.end) {
     const offset = at, id = readVint(true), size = readVint(false);
@@ -54,6 +59,14 @@ export interface MatroskaHeaderIndex {
   timestampScaleNs: number;
   cuesOffset?: number;
   cuesInline?: Uint8Array;
+  tracks?: readonly { number: number; type: number }[];
+  firstCluster?: number;
+}
+
+export function matroskaElementHeader(bytes: Uint8Array) {
+  const element = ebmlElements(bytes).next().value;
+  if (!element) return;
+  return { id: element.id, headerLength: element.start, payloadLength: element.size };
 }
 
 /**
@@ -68,6 +81,8 @@ export function parseMatroskaHeaderIndex(header: Uint8Array): MatroskaHeaderInde
     let timestampScaleNs = 1_000_000;
     let cuesOffset: number | undefined;
     let cuesInline: Uint8Array | undefined;
+    let firstCluster: number | undefined;
+    let tracks: { number: number; type: number }[] | undefined;
     for (const child of ebmlElements(header, root)) {
       if (child.id === INFO_ID && child.complete) {
         for (const field of ebmlElements(header, child)) {
@@ -91,9 +106,23 @@ export function parseMatroskaHeaderIndex(header: Uint8Array): MatroskaHeaderInde
       } else if (child.id === CUES_ID) {
         cuesOffset = child.offset;
         if (child.complete) cuesInline = header.subarray(child.start, child.end);
+      } else if (child.id === TRACKS_ID && child.complete) {
+        tracks = [];
+        for (const entry of ebmlElements(header, child)) {
+          if (entry.id !== TRACK_ENTRY_ID || !entry.complete) continue;
+          let number: number | undefined, type: number | undefined;
+          for (const field of ebmlElements(header, entry)) {
+            if (field.id === TRACK_NUMBER_ID) number = readUint(header, field);
+            if (field.id === TRACK_TYPE_ID) type = readUint(header, field);
+          }
+          if (number && type) tracks.push({ number, type });
+        }
+      } else if (child.id === CLUSTER_ID && firstCluster === undefined) {
+        firstCluster = child.offset;
       }
     }
-    return { segmentDataOffset: root.start, timestampScaleNs, cuesOffset, cuesInline };
+    return { segmentDataOffset: root.start, timestampScaleNs, cuesOffset, cuesInline,
+      ...(tracks?.length ? { tracks } : {}), ...(firstCluster === undefined ? {} : { firstCluster }) };
   }
 }
 
@@ -115,7 +144,10 @@ export function parseMatroskaCues(
 ): MatroskaCueEntry[] {
   let bounds: Bounds = { start: 0, end: bytes.length };
   const first = ebmlElements(bytes).next().value;
-  if (first && first.id === CUES_ID) bounds = { start: first.start, end: first.end };
+  if (first && first.id === CUES_ID) {
+    if (!first.complete) return [];
+    bounds = { start: first.start, end: first.end };
+  }
   const entries: MatroskaCueEntry[] = [];
   for (const point of ebmlElements(bytes, bounds)) {
     if (point.id !== CUE_POINT_ID || !point.complete) continue;

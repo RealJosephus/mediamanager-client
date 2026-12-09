@@ -8,15 +8,17 @@ import { engineChapters, type PlaybackChapter } from '@mediamanager/libmedia-cus
 import type { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
 import { playerAudioTracks, waitForMedia, type AssociatedAudioFile, type MediaLoadOptions } from '@mediamanager/libmedia-custom/companion-audio';
 import { openHybridPlayback } from '@mediamanager/libmedia-custom/hybrid-playback';
+import { openMatroskaWindows, type SeekableMatroskaInput } from '@mediamanager/libmedia-custom/cluster-window';
 import type { PlaybackStatistics } from './playback-statistics';
 import { prepareSubtitleFiles, readRemoteSubtitleFonts, readSubtitleFonts, withSubtitleOverlays, type RemoteCaption } from './subtitle-overlays';
 import type { AssDialogueUpdate } from '@mediamanager/libmedia-custom/ass-overlay';
-import type { SourceStreamStripStats } from '@mediamanager/plugin-sdk';
+import type { SourceMatroskaWindows, SourceStreamStripStats } from '@mediamanager/plugin-sdk';
 
 type Probe = Awaited<ReturnType<typeof inspectLocalMedia>>;
-type HybridFactory = Parameters<typeof openHybridPlayback<File | string>>[0]['createPlayer'];
+type EngineInput = File | string | SeekableMatroskaInput;
+type HybridFactory = Parameters<typeof openHybridPlayback<EngineInput>>[0]['createPlayer'];
 interface EnginePlayer extends ReturnType<HybridFactory> {
-  load(input: File | string, options?: MediaLoadOptions & { externalSubtitles?: { source: File; title: string; lang: string }[] }): Promise<void>;
+  load(input: EngineInput, options?: MediaLoadOptions & { externalSubtitles?: { source: File; title: string; lang: string }[] }): Promise<void>;
   play(options?: { audio: boolean; video: boolean; subtitle: boolean; audioStreamId?: number; preferMSE?: boolean }): Promise<void>;
   pause(): Promise<void>;
   seek(time: bigint): Promise<void>;
@@ -39,6 +41,7 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
 interface EngineConstructor {
   new(options: { container: HTMLElement; wasmBaseUrl: string } & Partial<Omit<Parameters<HybridFactory>[0], 'container'>>): EnginePlayer;
   Events: { ENDED: string; ERROR: string; PLAYED: string; PAUSED: string; SEEKED: string };
+  IOLoader?: { CustomIOLoader?: new () => object };
 }
 declare global { interface Window { AVPlayer?: EngineConstructor } }
 
@@ -68,6 +71,7 @@ export interface FilePlayback {
   chapters?: readonly PlaybackChapter[];
   statistics(): PlaybackStatistics;
   hasUnlistedAudioTracks?(): boolean;
+  switchAudioRequiresNewSession?: boolean;
   loadSubtitleFonts?(signal: AbortSignal): Promise<Uint8Array[]>;
   captions?: {
     tracks: { id: number; index?: number; label: string; styled?: boolean }[];
@@ -232,6 +236,7 @@ function withOrderedSeeks(playback: FilePlayback, signal: AbortSignal, chapters 
 export interface NetworkMovie {
   url: string; title: string; hasAudio: boolean; contentType?: string; extension?: string; startTime: number;
   fallbackUrl?: string; streamStripStats?: SourceStreamStripStats;
+  matroskaWindows?: SourceMatroskaWindows;
   audioIndex?: number; audioIndices: readonly number[]; isHls?: boolean; playMethod?: 'DirectPlay' | 'DirectStream' | 'Transcode';
   externalSubtitles?: readonly { index: number; url: string; format: RemoteCaption['format']; title?: string; language?: string }[];
 }
@@ -241,10 +246,20 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
   const ordinal = movie.audioIndex === undefined ? -1 : movie.audioIndices.indexOf(movie.audioIndex);
   const preferredAudio = !movie.isHls && ordinal >= 0 && movie.audioIndices.length > 1
     ? { ordinal, count: movie.audioIndices.length, decoderAvailable: Boolean(movie.extension) } : undefined;
-  async function open(input: string) {
+  let cluster: Awaited<ReturnType<typeof openMatroskaWindows>>;
+  if (movie.matroskaWindows && movie.extension === 'mkv' && movie.playMethod === 'DirectPlay' && !movie.contentType) {
+    try {
+      const engine = await loadPlaybackDecoder();
+      if (engine.IOLoader?.CustomIOLoader) cluster = await openMatroskaWindows({
+        descriptor: movie.matroskaWindows, audioIndices: movie.audioIndices, selectedAudioIndex: movie.audioIndex, signal,
+      });
+    } catch { signal.throwIfAborted(); }
+  }
+  async function open(input: string, filtered = cluster) {
     let opening = true;
     const playback = await openMedia(surface, stage, { input, title: movie.title, extension: movie.extension,
       startTime: movie.startTime, audioIndex: movie.isHls ? undefined : movie.audioIndex, isHls: movie.isHls, playMethod: movie.playMethod,
+      cluster: filtered,
       native: movie.contentType ? { contentType: movie.contentType, hasAudio: movie.hasAudio, startTime: movie.startTime, crossOrigin: 'anonymous', preferredAudio } : undefined,
     }, signal, message => { if (!opening || !movie.fallbackUrl) onError(message); }, undefined, []);
     opening = false;
@@ -254,27 +269,37 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
   let streamStripStats = movie.streamStripStats;
   try { session = await open(movie.url); }
   catch (error) {
-    if (!movie.fallbackUrl || signal.aborted) throw error;
-    session = await open(movie.fallbackUrl);
-    streamStripStats = { deliveryMode: 'server' };
+    if (signal.aborted || !movie.fallbackUrl && !cluster) throw error;
+    cluster = undefined;
+    session = await open(movie.fallbackUrl ?? movie.url);
+    if (movie.fallbackUrl) streamStripStats = { deliveryMode: 'server' };
   }
   const remoteCaptions: RemoteCaption[] = (movie.externalSubtitles ?? []).map((entry, position) => ({
     index: entry.index, url: entry.url, format: entry.format, language: entry.language,
     label: mediaTrackLabel({ title: entry.title, language: entry.language }, position + 1),
   }));
   const playback = await withSubtitleOverlays(session, surface, [], signal, onSubtitleError, remoteCaptions);
-  return withOrderedSeeks({ ...playback, statistics: () => ({ ...playback.statistics(), streamStripStats }) }, signal);
+  return withOrderedSeeks({ ...playback, switchAudioRequiresNewSession: Boolean(cluster), statistics() {
+    const observed = cluster?.stats();
+    const mode = observed?.deliveryMode;
+    const deliveryMode = mode === 'server' || mode === 'proxy-via-server' || mode === 'redirect-302' || mode === 'redirect-proxy'
+      ? mode : streamStripStats?.deliveryMode;
+    return { ...playback.statistics(), streamStripStats: deliveryMode ? { ...observed, deliveryMode } : streamStripStats };
+  } }, signal);
 }
 
 interface MediaInput {
   input: File | string; title: string; startTime?: number; extension?: string; audioTrackCount?: number; audioIndex?: number;
   isHls?: boolean; playMethod?: 'DirectPlay' | 'DirectStream' | 'Transcode';
+  cluster?: Awaited<ReturnType<typeof openMatroskaWindows>>;
   native?: Omit<NativePlaybackSource, 'url' | 'metadata' | 'textTracks'>;
 }
 
 async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: MediaInput, signal: AbortSignal,
   onError: (message: string) => void, companion: AssociatedAudioFile<File> | undefined, captions: readonly LocalCaption[]): Promise<FilePlayback> {
   const { input, title, native } = media;
+  const decoderInput = (Engine: EngineConstructor) => media.cluster && Engine.IOLoader?.CustomIOLoader
+    ? media.cluster.createLoader(Engine.IOLoader.CustomIOLoader) : input;
   const file = typeof input === 'string' ? undefined : input;
   const serverPipeline = media.playMethod === 'DirectStream' ? t('player:serverDirectStream')
     : media.playMethod === 'Transcode' ? t('player:serverTranscode') : undefined;
@@ -309,7 +334,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     surface.append(host);
     const player = new Engine({ container: host, wasmBaseUrl: engineBase.href.replace(/\/$/, ''), checkUseMSE });
     try {
-      await waitForMedia(player.load(input, { ...loadOptions, formatOptions: { deferFontAttachments: true }, externalSubtitles }), signal);
+      await waitForMedia(player.load(decoderInput(Engine), { ...loadOptions, formatOptions: { deferFontAttachments: true }, externalSubtitles }), signal);
       signal.throwIfAborted();
       return { host, player };
     } catch (error) {
@@ -317,10 +342,10 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       throw error;
     }
   }
-  async function playHybrid(Engine: EngineConstructor, audio: AssociatedAudioFile<File | string>,
+  async function playHybrid(Engine: EngineConstructor, audio: AssociatedAudioFile<EngineInput>,
     prepared?: { host: HTMLDivElement; player: EnginePlayer; audioIndex?: number }): Promise<FilePlayback> {
     const choices = prepared && engineCaptions(prepared.player);
-    const hybrid = await openHybridPlayback({ container: surface, presentationContainer: stage, video: input, audio, loadOptions, signal,
+    const hybrid = await openHybridPlayback({ container: surface, presentationContainer: stage, video: decoderInput(Engine), audio, loadOptions, signal,
       preparedVideo: prepared && { ...prepared, subtitles: Boolean(choices) },
       metadata: { title }, createPlayer: options => new Engine({ ...options, wasmBaseUrl: engineBase.href.replace(/\/$/, '') }) });
     let releaseText: (() => void) | undefined;
@@ -378,7 +403,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
         }
         if (embeddedIndex !== undefined) {
           try {
-            return await playHybrid(Engine, { directoryKey: '.', pathKey: file?.webkitRelativePath || title, input },
+            return await playHybrid(Engine, { directoryKey: '.', pathKey: file?.webkitRelativePath || title, input: decoderInput(Engine) },
               { host, player, audioIndex: embeddedIndex });
           } catch (reason) {
             signal.throwIfAborted();

@@ -125,6 +125,11 @@ jobs:
         run: node --test tests/browser/managed-media.test.mjs
       - name: Play a direct video with captions and no decoder heap
         run: node --test tests/browser/native-playback.test.mjs
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: RealJosephus/mediamanager-proxy
+          path: .test-input/proxy
+          persist-credentials: false
       - name: Build and play the installable app online and offline
         env:
           LIBMEDIA_DIST: .test-input/libmedia/dist
@@ -135,6 +140,7 @@ jobs:
           .test-input/font-tools/bin/python tests/browser/subtitle-font-fixture.py "$TTC_FIXTURE"
           pnpm --filter @mediamanager/web build
           cmp LICENSE apps/web/dist/LICENSE
+          node --test tests/browser/cluster-playback.test.mjs
           node --test tests/browser/server-library.test.mjs
           node --test tests/browser/web-app.test.mjs
       - name: Verify the browser heap limit and worker imports
