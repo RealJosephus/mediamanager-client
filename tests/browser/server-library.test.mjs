@@ -11,6 +11,8 @@ import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { chooseTrack, outputTone } from './playback-controls.mjs';
 
 async function listen(t, server) {
+  // These fixtures serve HTTP only. Keep WebSocket handshakes out of the HTTP request assertions.
+  server.on('upgrade', (_request, socket) => socket.destroy());
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   return 'http://127.0.0.1:' + server.address().port;
@@ -474,7 +476,10 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
       return;
     }
     if (!req.headers.authorization?.includes('Token="' + token + '"')) { json(401, {}); return; }
-    if (url.pathname === '/media/Users/' + user + '/Items') {
+    if (url.pathname === '/media/MediaManager/Series') {
+      json(200, { Items: [{ Id: seriesId, Type: 'Series', Name: 'Starlight', ProductionYear: 2026,
+        LatestEpisodeAiredAt: '2026-10-10T00:00:00.0000000Z' }], TotalRecordCount: 1, StartIndex: 0 });
+    } else if (url.pathname === '/media/Users/' + user + '/Items') {
       if (url.searchParams.get('IncludeItemTypes') === 'Series') {
         json(200, { Items: [{ Id: seriesId, Type: 'Series', Name: 'Starlight', ProductionYear: 2026 }], TotalRecordCount: 1, StartIndex: 0 });
       } else json(200, { Items: [], TotalRecordCount: 0, StartIndex: 0 });
@@ -532,6 +537,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await page.getByRole('button', { name: 'Sign in' }).click();
   await page.getByRole('button', { name: 'TV shows' }).click();
   await page.getByRole('button', { name: 'Starlight 2026', exact: true }).click();
+  assert.equal(requests.find(({ url }) => url.pathname === '/media/MediaManager/Series')?.url.searchParams.get('Limit'), '40');
   await page.getByText('Orbital chronicle.').waitFor();
   assert.equal(await page.locator('select').count(), 0);
   const seasonGroup = page.getByRole('group', { name: 'Season' });

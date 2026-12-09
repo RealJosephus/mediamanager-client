@@ -173,7 +173,7 @@ function extractProviderIds(raw) {
 /**
  * @typedef {{ Id?: string, Name?: string, RunTimeTicks?: number | string, Container?: string, Bitrate?: number }} MediaSourceDto
  * @typedef {{ PlaybackPositionTicks?: number | string, Played?: boolean, UnplayedItemCount?: number }} UserDataDto
- * @typedef {{ Id?: string, Name?: string, Type?: string, Container?: string, Path?: string, ProductionYear?: number, PremiereDate?: string, EndDate?: string,
+ * @typedef {{ Id?: string, Name?: string, Type?: string, Container?: string, Path?: string, ProductionYear?: number, PremiereDate?: string, EndDate?: string, LatestEpisodeAiredAt?: string,
  *   Overview?: string, RunTimeTicks?: number | string, Chapters?: unknown, ProviderIds?: Record<string, unknown>,
  *   ImageTags?: Record<string, unknown>,
  *   SeriesId?: string, SeriesName?: string, SeasonId?: string,
@@ -209,15 +209,16 @@ function movie(item, root) {
   };
 }
 
-/** @param {ItemDto} item @param {string} [root] */
-function seriesEntry(item, root) {
+/** @param {ItemDto} item @param {string} [root] @param {boolean} [recentSeries] */
+function seriesEntry(item, root, recentSeries = false) {
   if (!item || !guid.test(item.Id ?? '') || typeof item.Name !== 'string' || item.Type !== 'Series') {
     throw new Error('response');
   }
+  const airdate = recentSeries ? item.LatestEpisodeAiredAt : item.EndDate;
   return {
     id: String(item.Id), title: item.Name, year: Number.isInteger(item.ProductionYear) ? item.ProductionYear : undefined,
     premiereDate: typeof item.PremiereDate === 'string' && item.PremiereDate ? item.PremiereDate : undefined,
-    latestEpisodeAiredAt: typeof item.EndDate === 'string' && item.EndDate ? item.EndDate : undefined,
+    latestEpisodeAiredAt: typeof airdate === 'string' && airdate ? airdate : undefined,
     overview: typeof item.Overview === 'string' ? item.Overview : '',
     posterUrl: primaryPosterUrl(item, root),
     unplayedCount: Number.isInteger(item.UserData?.UnplayedItemCount) ? item.UserData?.UnplayedItemCount : undefined,
@@ -321,6 +322,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     keepAlive: { requestType: 'ForceKeepAlive', timeoutField: 'Data', reply: '{"MessageType":"KeepAlive"}' },
   };
   const items = 'Users/' + encodeURIComponent(login.User.Id) + '/Items';
+  let recentSeries = true;
   /** @type {Map<string, { modern: boolean, durationKnown: boolean }>} */
   const books = new Map();
   /** @param {string} relative */
@@ -491,11 +493,23 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         StartIndex: String(offset), Limit: String(pageSize),
       });
       if (search.trim()) query.set('SearchTerm', search.trim());
-      const result = await (await request(items + '?' + query)).json();
+      let response;
+      if (recentSeries) {
+        const page = new URLSearchParams({ StartIndex: String(offset), Limit: String(pageSize) });
+        if (search.trim()) page.set('SearchTerm', search.trim());
+        try { response = await request('MediaManager/Series?' + page); }
+        catch (error) {
+          if (!(error && typeof error === 'object' && 'status' in error && error.status === 404)) throw error;
+          recentSeries = false;
+        }
+      }
+      const recent = response !== undefined;
+      response ??= await request(items + '?' + query);
+      const result = await response.json();
       if (!Array.isArray(result.Items) || !Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0) {
         throw new Error('response');
       }
-      const entries = /** @type {ItemDto[]} */ (result.Items).map(item => seriesEntry(item, root));
+      const entries = /** @type {ItemDto[]} */ (result.Items).map(item => seriesEntry(item, root, recent));
       const next = offset + entries.length;
       return { entries, next: entries.length && next < result.TotalRecordCount ? next : null };
     },
