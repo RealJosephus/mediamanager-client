@@ -1,22 +1,34 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { connectCatalog, playbackTypes } from '../../packages/plugins/source-mediamanager/catalog.mjs';
+import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 
-// Run with a MediaManager checkout, its installed dependencies and a disposable PostgreSQL database.
-test('streams a scanned MediaManager movie and reads back the account resume position', async t => {
+async function listen(t, server) {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+test('streams a scanned MediaManager library, resumes per account and strips a delegated Matroska stream', async t => {
   const checkout = process.env.MEDIAMANAGER_SERVER_ROOT;
-  assert.ok(checkout && process.env.MEDIAMANAGER_TEST_POSTGRES, 'Set MEDIAMANAGER_SERVER_ROOT and MEDIAMANAGER_TEST_POSTGRES');
+  const proxyCheckout = process.env.MEDIAMANAGER_PROXY_ROOT;
+  assert.ok(checkout && proxyCheckout && process.env.MEDIAMANAGER_TEST_POSTGRES,
+    'Set MEDIAMANAGER_SERVER_ROOT, MEDIAMANAGER_PROXY_ROOT and MEDIAMANAGER_TEST_POSTGRES');
   const load = path => import(pathToFileURL(resolve(checkout, path)).href);
-  const { createTestRuntime } = await load('tests/helpers/runtime.js');
-  const { createPostgresTestDatabase, dropPostgresTestDatabase } = await load('tests/database/postgres-fixture.js');
-  const { waitForLibraryScan } = await load('tests/helpers/wait-for-reviewed-scan.js');
+  const { createTestRuntime } = await load('tests/helpers/runtime.ts');
+  const { createPostgresTestDatabase, dropPostgresTestDatabase } = await load('tests/database/postgres-fixture.ts');
+  const { waitForLibraryScan } = await load('tests/helpers/wait-for-reviewed-scan.ts');
   const { writeLocalFixtureStorage } = await load('tests/helpers/local-state-storage.ts');
+  const { createNodeProxyServer } = await import(pathToFileURL(resolve(proxyCheckout, 'src/node-server.mjs')).href);
   const root = await mkdtemp(join(tmpdir(), 'mm-library-integration-'));
   let runtime, database;
   t.after(async () => {
@@ -43,10 +55,43 @@ test('streams a scanned MediaManager movie and reads back the account resume pos
     '-metadata:s:a:1', 'language=fra', '-disposition:a:1', '0', '-t', '60', mkvFile],
   { input: '1\n00:00:00,000 --> 00:01:00,000\nLibrary dialogue\n' });
   await writeFile(join(mkvDir, 'movie.nfo'), '<movie><title>Container playback</title><year>2026</year></movie>');
+  const delegatedTitle = 'Delegated playback', delegatedDir = join(media, delegatedTitle + ' (2026)');
+  await mkdir(delegatedDir);
+  const delegatedFile = join(root, 'delegated.mkv');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-i', mkvFile, '-map', '0:v', '-map', '0:a', '-c', 'copy', '-cluster_time_limit', '1000', delegatedFile]);
+  const remoteBytes = await readFile(delegatedFile);
+  const upstreamReads = [];
+  const origin = await listen(t, createServer((req, res) => {
+    if (req.url !== '/delegated.mkv') return res.writeHead(404).end();
+    const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+    const start = range ? Number(range[1]) : 0;
+    const end = range?.[2] ? Math.min(Number(range[2]), remoteBytes.length - 1) : remoteBytes.length - 1;
+    if (start > end) return res.writeHead(416, { 'Content-Range': `bytes */${remoteBytes.length}` }).end();
+    const headers = { 'Content-Type': 'video/x-matroska', 'Accept-Ranges': 'bytes', 'Content-Length': end + 1 - start, ETag: '"delegated-fixture"' };
+    if (range) headers['Content-Range'] = `bytes ${start}-${end}/${remoteBytes.length}`;
+    upstreamReads.push([req.method, start, end]);
+    return res.writeHead(range ? 206 : 200, headers).end(req.method === 'HEAD' ? undefined : remoteBytes.subarray(start, end + 1));
+  }));
+  const secret = randomUUID(), sealing = randomUUID();
+  const proxy = await listen(t, createNodeProxyServer({ env: {
+    PROXY_SIGNING_SECRET: secret, PROXY_SEALING_SECRET: sealing, ALLOW_PRIVATE_UPSTREAM: true,
+  } }));
+  await writeFile(join(delegatedDir, delegatedTitle + ' (2026).strm'), origin + '/delegated.mkv\n');
+  await writeFile(join(delegatedDir, 'movie.nfo'), '<movie><title>Delegated playback</title><year>2026</year></movie>');
   const storageConfiguration = await writeLocalFixtureStorage(join(root, 'storage.json'), media);
+  const storage = JSON.parse(await readFile(storageConfiguration, 'utf8'));
+  storage.instances.push({ id: 'media-http', type: 'http', config: { allowedPrivateHosts: ['127.0.0.1'] } });
+  storage.mounts.push({ path: '/media-http', instanceId: 'media-http', root: '/', capabilities: {},
+    streamDelivery: [{ pathPrefix: '/', mode: 'redirect-proxy' }] });
+  storage.prefixes.push({ identityRoot: origin + '/', accessRoot: '/media-http', style: 'uri', caseSensitive: true,
+    returnAccess: 'The fixture serves its Matroska file over HTTP.' });
+  await writeFile(storageConfiguration, JSON.stringify(storage));
   database = await createPostgresTestDatabase(null, 'client_library');
   runtime = await createTestRuntime({ database, serverId: randomUUID().replaceAll('-', ''),
     programDataPath: join(root, 'program'), configurationDirectoryPath: join(root, 'config'), storageConfiguration,
+    environment: { ...process.env, MEDIAMANAGER_STREAM_PROXY_URL: proxy,
+      MEDIAMANAGER_STREAM_PROXY_SIGNING_SECRET: secret, MEDIAMANAGER_STREAM_PROXY_SEALING_SECRET: sealing },
+    onError: error => t.diagnostic(String(error)),
     configuration: { UICulture: 'en-US', IsStartupWizardCompleted: true, MinResumePct: 1, MaxResumePct: 95, MinResumeDurationSeconds: 1 },
   });
   const address = 'http://127.0.0.1:' + runtime.networkHost.listeners.find(listener => listener.scheme === 'http').port;
@@ -140,5 +185,35 @@ test('streams a scanned MediaManager movie and reads back the account resume pos
     await catalog.update(final.id, 'stop', movie.duration, true);
     assert.equal((await catalog.details(movie.id)).position, 0);
     assert.deepEqual((await catalog.browse('', 0, true)).entries, []);
+    const [remote] = (await catalog.browse(delegatedTitle, 0)).entries;
+    assert.equal(remote?.title, delegatedTitle);
+    const negotiated = await catalog.prepare(remote.id, 0, playbackTypes, true);
+    assert.equal(negotiated.streamStripStats.deliveryMode, 'redirect-proxy');
+    assert.ok(negotiated.matroskaWindows);
+    const raw = await fetch(negotiated.url, { headers: { Range: 'bytes=8-47' } });
+    assert.equal(new URL(raw.url).origin, proxy);
+    assert.deepEqual(Buffer.from(await raw.arrayBuffer()), remoteBytes.subarray(8, 48));
+    const windows = await openMatroskaWindows({ descriptor: negotiated.matroskaWindows, audioIndices: negotiated.audioIndices,
+      selectedAudioIndex: negotiated.audioIndex, signal: t.signal });
+    assert.ok(windows, 'The client must read the real Matroska Cues through the external proxy');
+    const io = windows.createLoader(class {});
+    try {
+      assert.equal(await io.open(), 0);
+      assert.equal(await io.size(), BigInt(remoteBytes.length));
+      const buffer = Buffer.alloc(32768);
+      const readsBeforeWindows = upstreamReads.length;
+      let total = 0;
+      while (total < remoteBytes.length) {
+        const n = await io.read(buffer);
+        assert.ok(n > 0);
+        total += n;
+      }
+      assert.equal(total, remoteBytes.length);
+      assert.ok(upstreamReads.length > readsBeforeWindows);
+      assert.equal(windows.stats().deliveryMode, 'redirect-proxy');
+      assert.equal(windows.stats().strippedTracks, 1);
+      assert.ok(windows.stats().strippedBytes > 0);
+    } finally { await io.stop(); }
+    await catalog.update(negotiated.id, 'stop', 0, true);
   } finally { await catalog.signOut(); }
 });

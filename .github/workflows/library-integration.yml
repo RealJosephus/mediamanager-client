@@ -1,0 +1,58 @@
+name: MediaManager library integration
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/library-integration.yml'
+      - 'tests/integration/mediamanager-library.mjs'
+      - 'packages/plugins/source-mediamanager/**'
+      - 'packages/libmedia-custom/src/cluster-window.ts'
+      - 'packages/libmedia-custom/src/matroska-cues.ts'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  library:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: validation
+          POSTGRES_DB: postgres
+          POSTGRES_PASSWORD: local-library-validation
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd 'pg_isready -U validation'
+          --health-interval 2s --health-timeout 5s --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: RealJosephus/mediamanager
+          path: .test-input/server
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: RealJosephus/mediamanager-proxy
+          path: .test-input/proxy
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.16.0
+          package-manager-cache: false
+      - run: sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: npm ci --bin-links=false --ignore-scripts && npm run build
+        working-directory: .test-input/server
+      - run: node --test tests/integration/mediamanager-library.mjs
+        env:
+          MEDIAMANAGER_SERVER_ROOT: ${{ github.workspace }}/.test-input/server
+          MEDIAMANAGER_PROXY_ROOT: ${{ github.workspace }}/.test-input/proxy
+          MEDIAMANAGER_TEST_POSTGRES: postgresql://validation:local-library-validation@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
