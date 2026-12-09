@@ -137,6 +137,7 @@ aside button[aria-current] { background: #1d1d1f; }
 .native-library { padding-top: var(--host-top, 0px); }
 .native-library:has(.native-library-playback) { visibility: hidden; }
 .native-library-playback { visibility: visible; }
+.native-library-playback > .surface { pointer-events: none; }
 :root:has(.native-library-playback) { overflow: hidden; }
 .headset-options { padding-block: 0.5rem; }
 .headset-options summary { cursor: pointer; }
