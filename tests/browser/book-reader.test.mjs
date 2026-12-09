@@ -13,12 +13,15 @@ const samples = [
   ['cbr', 'RAR Comic', 'pages.cbr'],
   ['cb7', 'Solid Archive Comic', 'pages.cb7'],
   ['pdf', 'Paged PDF', 'layout.pdf'],
+  ['pdf', 'Protected PDF', 'password-protected.pdf', true],
 ];
 
 for (const engine of [chromium, webkit]) test(engine.name() + ' reads EPUB, ranged CBZ, solid archives and PDF from the source library', async t => {
-  const contents = new Map(await Promise.all(samples.map(async ([format, Name, file], index) => {
+  const contents = new Map(await Promise.all(samples.map(async ([format, Name, file, encrypted], index) => {
     const Id = String(index + 1).repeat(32);
-    return [Id, { format, Id, Name, bytes: await readFile(join(process.env.MM_BOOK_FIXTURES ?? '.test-input/books', file)), position: 0 }];
+    const source = encrypted ? new URL('./fixtures/' + file, import.meta.url)
+      : join(process.env.MM_BOOK_FIXTURES ?? '.test-input/books', file);
+    return [Id, { format, Id, Name, encrypted, bytes: await readFile(source), position: 0 }];
   })));
   const reads = [], saves = [];
   const server = await createPlayerServer();
@@ -53,11 +56,12 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' reads EPUB, rang
     if (book && route[2] === 'Progress' && request.method === 'PUT') {
       const ticks = body.Page !== undefined ? body.Page * 10000 : Math.round(body.Fraction * 10000000);
       book.position = ticks;
-      saves.push({ format: book.format, body });
+      saves.push({ format: book.format, id: book.Id, body });
       return response.writeHead(204).end();
     }
     if (book && !route[2]) return json(200, { Id: book.Id, Name: book.Name, Container: book.format,
-      RunTimeTicks: book.format === 'epub' ? 10000000 : 20000, PageCount: book.format === 'epub' ? undefined : 2,
+      RunTimeTicks: book.encrypted ? undefined : book.format === 'epub' ? 10000000 : 20000,
+      PageCount: book.encrypted || book.format === 'epub' ? undefined : 2,
       PlaybackPositionTicks: book.position, Played: false });
     return json(404, {});
   });
@@ -123,6 +127,21 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' reads EPUB, rang
   await back();
   assert.deepEqual(saves.filter(entry => entry.format === 'pdf').at(-1)?.body, { Page: 1, Finished: true });
   assert.ok(reads.some(entry => entry.format === 'pdf' && entry.range));
+  async function unlock() {
+    await page.getByLabel('PDF password', { exact: true }).fill('reader-fixture');
+    await page.getByRole('button', { name: 'Open PDF', exact: true }).click();
+  }
+  await open('Protected PDF');
+  await unlock();
+  await content.getByText('The first protected page', { exact: true }).waitFor();
+  await next();
+  await content.getByText('The second protected page', { exact: true }).waitFor();
+  await back();
+  await open('Protected PDF');
+  await unlock();
+  await content.getByText('The second protected page', { exact: true }).waitFor();
+  await back();
+  assert.ok(!saves.some(entry => contents.get(entry.id)?.encrypted));
   for (const format of ['epub', 'cbz']) {
     const requests = reads.filter(entry => entry.format === format && entry.method === 'GET');
     assert.ok(requests.length && requests.every(entry => entry.range && entry.length < entry.size), JSON.stringify(requests));

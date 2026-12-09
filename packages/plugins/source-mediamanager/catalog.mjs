@@ -471,10 +471,11 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       if (!guid.test(itemId)) throw new Error('response');
       const book = books.get(itemId);
       if (!book) throw new Error('response');
+      if (!book.durationKnown) return;
       if (book.modern) {
         await request('MediaManager/Books/' + encodeURIComponent(itemId) + '/Progress', { method: 'PUT', keepalive: true,
           body: JSON.stringify({ Page: progress.page, Fraction: progress.fraction, Finished: progress.finished }) });
-      } else if (book.durationKnown) {
+      } else {
         const ticks = progress.fraction !== undefined ? Math.round(progress.fraction * 10000000) : (progress.page ?? 0) * 10000;
         await request('Sessions/Playing/Progress', { method: 'POST', keepalive: true, body: JSON.stringify({ ItemId: itemId,
           PositionTicks: ticks, IsPaused: true, PlayMethod: 'DirectPlay' }) });
