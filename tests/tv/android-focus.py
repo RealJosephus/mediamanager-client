@@ -154,15 +154,13 @@ def test_network_library(address):
     reopen_library()
     tap_label("Sign in to MediaManager Server")
     wait_focus("Close")
+    remote("DPAD_DOWN")
     for label, credential in [("Server URL", address), ("Username", "viewer"), ("Password", "tv-fixture-password")]:
-        remote("DPAD_DOWN")
         wait_focus(label)
         adb("shell", "input", "text", credential)
         if label != "Password":
             assert any(node.get("content-desc") == label and node.get("text") == credential for node in window()), label
-    remote("DPAD_DOWN")
-    wait_focus("Sign in")
-    remote("DPAD_CENTER")
+        remote("ENTER")
     wait_focus("Network television")
     remote("DPAD_CENTER")
     wait_focus("Resume playback · 0:32")

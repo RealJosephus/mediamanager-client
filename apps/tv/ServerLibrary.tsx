@@ -4,7 +4,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, LibraryStream, MergedCatalogEntry, RegisteredSourcePluginInfo } from '@mediamanager/app-state/library';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { resolveSchemaText, type SourceCatalogEntry, type SourcePluginFieldValues, type UiSchemaField } from '@mediamanager/plugin-sdk';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentRef, type Ref } from 'react';
 import { AppState, BackHandler, Image, Platform, Pressable, ScrollView, Text, TextInput, TVEventControl, TVFocusGuideView, View } from 'react-native';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
 import { Action } from './Action';
@@ -13,6 +13,7 @@ import { VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPl
 import { PhotoLibrary } from './PhotoLibrary';
 
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
+type TextInputHandle = ComponentRef<typeof TextInput>;
 type Inset = { paddingHorizontal: number; paddingVertical: number };
 type Shelf = 'movie' | 'series' | 'resume' | 'next';
 type Card = { key: string; id: string; title: string; kind: 'movie' | 'series' | 'episode'; slotId?: string; poster?: string; merged?: MergedCatalogEntry };
@@ -25,9 +26,10 @@ function card(entry: SourceCatalogEntry, kind: Card['kind'], slotId?: string): C
   return { key: `${slotId ?? ''}:${entry.id}`, id: entry.id, title: entry.title, kind, slotId, poster: entry.posterUrl };
 }
 
-function ConnectionField({ field, plugin, value, change }: {
+function ConnectionField({ field, plugin, value, change, inputRef, submit, last }: {
   field: UiSchemaField; plugin: RegisteredSourcePluginInfo; value: string | number | boolean | undefined;
   change: (value: string | number | boolean) => void;
+  inputRef: Ref<TextInputHandle>; submit(): void; last: boolean;
 }) {
   const label = resolveSchemaText(plugin.uiSchema, field.labelKey, field.label, i18n.resolvedLanguage ?? 'en-US');
   if (field.kind === 'switch') {
@@ -41,9 +43,10 @@ function ConnectionField({ field, plugin, value, change }: {
   </View>;
   return <View className="gap-1">
     <Text className="text-ink text-lg">{label}</Text>
-    <TextInput className="bg-stage text-ink border border-secondary focus:border-white rounded-lg px-4 py-2 text-xl"
+    <TextInput ref={inputRef} className="bg-stage text-ink border border-secondary focus:border-white rounded-lg px-4 py-2 text-xl"
       accessibilityLabel={label} value={value === undefined ? '' : String(value)} autoCapitalize="none" autoCorrect={false}
       secureTextEntry={field.kind === 'secret'} keyboardType={field.format === 'url' ? 'url' : field.kind === 'number' ? 'numeric' : 'default'}
+      returnKeyType={last ? 'go' : 'next'} submitBehavior={last ? 'blurAndSubmit' : 'submit'} onSubmitEditing={submit}
       onChangeText={value => change(field.kind === 'number' && value.trim() !== '' && Number.isFinite(Number(value)) ? Number(value) : value)} />
   </View>;
 }
@@ -71,6 +74,9 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   const [busy, setBusy] = useState(false);
   const mounted = useRef(false), operation = useRef(false), focus = useRef<string | null>(null);
   const playerRef = useRef<Run | null>(null), device = useRef<string | null>(null);
+  const credentials = useRef(new Map<string, TextInputHandle>());
+  const loginFields = login?.uiSchema?.sections.flatMap(section => section.fields) ?? [];
+  const inputFields = loginFields.filter(field => field.kind !== 'switch' && !field.options?.length);
   const originSlots = slots.filter(slot => slot.playable && !slot.isApiKeyAdmin);
   const sourceSlot = originSlots.find(slot => slot.slotId === scope) ?? originSlots[0];
   const photoSlots = originSlots.filter(slot => slot.capabilities.includes('photos'));
@@ -223,8 +229,9 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   };
   const signIn = () => {
     if (!hub || !login) return;
-    const required = login.uiSchema?.sections.flatMap(section => section.fields).filter(field => field.required);
-    if (required?.some(field => values[field.id] === undefined || values[field.id] === '')) { setError('Fill in the required fields.'); return; }
+    if (loginFields.some(field => field.required && (values[field.id] === undefined || values[field.id] === ''))) {
+      setError('Fill in the required fields.'); return;
+    }
     device.current ??= createLibraryDeviceId();
     const request = { pluginId: login.id, deviceId: device.current, values };
     void run(async () => {
@@ -258,8 +265,13 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     {visibleError}
     {busy && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
     {hub && login ? <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, padding: 3 }}>
-      {login.uiSchema?.sections.flatMap(section => section.fields).map(field => <ConnectionField key={field.id} field={field} plugin={login}
-        value={values[field.id]} change={value => setValues(prev => ({ ...prev, [field.id]: value }))} />)}
+      {loginFields.map(field => {
+        const next = inputFields[inputFields.indexOf(field) + 1];
+        return <ConnectionField key={field.id} field={field} plugin={login} value={values[field.id]}
+          change={value => setValues(prev => ({ ...prev, [field.id]: value }))} last={!next}
+          inputRef={input => { if (input) credentials.current.set(field.id, input); else credentials.current.delete(field.id); }}
+          submit={() => { if (next) credentials.current.get(next.id)?.focus(); else signIn(); }} />;
+      })}
       <View className="flex-row gap-2"><Action label={t('library:signIn')} press={signIn} /></View>
     </ScrollView> : hub && sources ? <ScrollView contentContainerStyle={{ gap: 14, padding: 3 }}>
       {Platform.OS === 'ios' && <Text className="text-secondary text-lg">Apple TV may clear the library database when storage runs low.</Text>}
