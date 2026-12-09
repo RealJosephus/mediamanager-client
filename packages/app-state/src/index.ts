@@ -67,6 +67,7 @@ export interface WatchProgressMutation {
   played: boolean;
   favorite?: boolean;
   updatedAt?: number;
+  originSynced?: boolean;
 }
 
 export interface WatchSyncTransport {
@@ -77,6 +78,9 @@ export interface WatchSyncTransport {
   forwardCrossSourceEvents?(hubSlot: ConnectionSlot, events: readonly CrossSourceWatchEvent[]): Promise<{ accepted: number }>;
 }
 
+type WatchSyncPersistence = Pick<ClientMediaStore, 'upsertWatchProgress' | 'markWatchProgressSynced' | 'listUnsyncedWatchProgress'
+  | 'enqueueWatchEvent' | 'pendingWatchEvents' | 'acknowledgeWatchEvents'>;
+
 /**
  * Offline-resilient watch progress queue and capability-gated cross-source sync engine.
  * Guarantees zero cross-server write-back to third-party stealth servers: origin playback updates
@@ -84,19 +88,17 @@ export interface WatchSyncTransport {
  * forwarded ONLY to connected slots declaring `crossSourceSyncHub` with edition-scoped idempotency.
  */
 export class WatchSyncEngine {
-  readonly #store: ClientMediaStore;
+  readonly #store: WatchSyncPersistence;
   readonly #transport: WatchSyncTransport;
   readonly #now: () => number;
-  readonly #pendingHubEvents = new Map<string, CrossSourceWatchEvent>();
-  readonly #deliveredEventIds = new Set<string>();
 
-  constructor(store: ClientMediaStore, transport: WatchSyncTransport, now: () => number = () => Date.now()) {
+  constructor(store: WatchSyncPersistence, transport: WatchSyncTransport, now: () => number = () => Date.now()) {
     this.#store = store;
     this.#transport = transport;
     this.#now = now;
   }
 
-  async recordProgress(mutation: WatchProgressMutation, allSlots: readonly ConnectionSlot[]): Promise<{
+  async recordProgress(mutation: WatchProgressMutation, allSlots: readonly ConnectionSlot[], { forward = true, defer = false } = {}): Promise<{
     originSynced: boolean;
     forwardedHubSlots: string[];
   }> {
@@ -109,11 +111,11 @@ export class WatchSyncEngine {
       durationSeconds: mutation.durationSeconds,
       played: mutation.played,
       updatedAt,
-      synced: false,
+      synced: mutation.originSynced === true,
     });
 
-    let originSynced = false;
-    if (canReportPlaybackToSlot(mutation.originSlot.slotId, mutation.originSlot) && this.#transport.reportToOriginSlot) {
+    let originSynced = mutation.originSynced === true;
+    if (!originSynced && canReportPlaybackToSlot(mutation.originSlot.slotId, mutation.originSlot) && this.#transport.reportToOriginSlot) {
       try {
         await this.#transport.reportToOriginSlot(mutation.originSlot, {
           itemId: mutation.itemId,
@@ -134,55 +136,60 @@ export class WatchSyncEngine {
       }
     }
 
-    const normalizedIds = normalizeProviderIds(mutation.providerIds);
-    const hasAuthority = Object.keys(normalizedIds).length > 0;
-    const forwardedHubSlots: string[] = [];
-
-    if (hasAuthority && this.#transport.forwardCrossSourceEvents) {
-      const editionScope = mutation.editionKey ?? `${mutation.mediaSourceId}@${Math.round(mutation.durationSeconds)}`;
-      const eventId = `${mutation.originSlot.serverId}:${mutation.domain}:${mutation.itemId}:${editionScope}:${updatedAt}`;
-      const event: CrossSourceWatchEvent = {
-        eventId,
-        originServerId: mutation.originSlot.serverId,
-        domain: mutation.domain,
-        providerIds: normalizedIds,
-        editionKey: editionScope,
-        positionSeconds: mutation.positionSeconds,
-        durationSeconds: mutation.durationSeconds,
-        played: mutation.played,
-        favorite: mutation.favorite,
-        updatedAt,
-      };
-
-      for (const candidate of allSlots) {
-        if (candidate.slotId === mutation.originSlot.slotId) continue;
-        if (!canSyncCrossSourceStateToSlot(mutation.originSlot.slotId, candidate)) continue;
-        const deliveryKey = `${candidate.slotId}::${eventId}`;
-        if (this.#deliveredEventIds.has(deliveryKey)) continue;
-        try {
-          await this.#transport.forwardCrossSourceEvents(candidate, [event]);
-          this.#deliveredEventIds.add(deliveryKey);
-          this.#pendingHubEvents.delete(deliveryKey);
-          forwardedHubSlots.push(candidate.slotId);
-        } catch {
-          this.#pendingHubEvents.set(deliveryKey, event);
-        }
-      }
-    }
-
+    const forwardedHubSlots = forward ? await this.#queueEvent(mutation, allSlots, updatedAt, 'playback', defer) : [];
     return { originSynced, forwardedHubSlots };
   }
 
-  async flushOfflineQueue(allSlots: readonly ConnectionSlot[]): Promise<{
+  recordFavorite(mutation: WatchProgressMutation & { favorite: boolean }, allSlots: readonly ConnectionSlot[], { defer = false } = {}) {
+    return this.#queueEvent(mutation, allSlots, mutation.updatedAt ?? this.#now(), 'favorite', defer);
+  }
+
+  async #queueEvent(mutation: WatchProgressMutation, allSlots: readonly ConnectionSlot[], updatedAt: number,
+    kind: NonNullable<CrossSourceWatchEvent['kind']>, defer: boolean) {
+    const providerIds = normalizeProviderIds(mutation.providerIds);
+    if (!Object.keys(providerIds).length || !this.#transport.forwardCrossSourceEvents) return [];
+    const { originSlot, itemId, mediaSourceId, domain, durationSeconds, positionSeconds, played, favorite } = mutation;
+    const editionKey = mutation.editionKey ?? `${mediaSourceId}@${Math.round(durationSeconds)}`;
+    const eventId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+    const crossSourceEvent: CrossSourceWatchEvent = {
+      eventId, originServerId: originSlot.serverId, originProfileId: originSlot.userId ?? originSlot.slotId,
+      originItemId: itemId, domain, providerIds, editionKey, kind, positionSeconds, durationSeconds, played, favorite, updatedAt,
+    };
+    const hubs = allSlots.filter(slot => slot.serverId !== originSlot.serverId
+      && canSyncCrossSourceStateToSlot(originSlot.slotId, slot));
+    for (const hub of hubs) await this.#store.enqueueWatchEvent(hub.slotId, originSlot.slotId, crossSourceEvent);
+    if (defer) return [];
+    const delivered = await Promise.all(hubs.map(hub => this.#sendPending(hub)));
+    return hubs.filter((_hub, index) => delivered[index]?.includes(eventId)).map(hub => hub.slotId);
+  }
+
+  async #sendPending(target: ConnectionSlot, originSlotIds?: readonly string[]) {
+    const forward = this.#transport.forwardCrossSourceEvents;
+    const delivered: string[] = [];
+    if (!forward) return delivered;
+    try {
+      for (;;) {
+        const batch = await this.#store.pendingWatchEvents(target.slotId, originSlotIds);
+        if (!batch.length) break;
+        const reply = await forward(target, batch);
+        if (reply.accepted !== batch.length) break;
+        const eventIds = batch.map(event => event.eventId);
+        await this.#store.acknowledgeWatchEvents(target.slotId, eventIds);
+        delivered.push(...eventIds);
+      }
+    } catch { /* Leave unacknowledged writes in SQLite for retry. */ }
+    return delivered;
+  }
+
+  async flushOfflineQueue(allSlots: readonly ConnectionSlot[], allowedOriginsByTarget?: ReadonlyMap<string, readonly string[]>): Promise<{
     replayedOriginCount: number;
     replayedHubCount: number;
   }> {
     const slotById = new Map(allSlots.map(slot => [slot.slotId, slot]));
-    const unsynced = await this.#store.listUnsyncedWatchProgress();
     let replayedOriginCount = 0;
 
     if (this.#transport.reportToOriginSlot) {
-      for (const item of unsynced) {
+      for (const item of await this.#store.listUnsyncedWatchProgress()) {
         const slot = slotById.get(item.slotId);
         if (!slot || !canReportPlaybackToSlot(slot.slotId, slot)) continue;
         try {
@@ -195,23 +202,10 @@ export class WatchSyncEngine {
       }
     }
 
-    let replayedHubCount = 0;
-    if (this.#transport.forwardCrossSourceEvents && this.#pendingHubEvents.size > 0) {
-      for (const [deliveryKey, event] of [...this.#pendingHubEvents.entries()]) {
-        const sep = deliveryKey.indexOf('::');
-        const targetSlotId = deliveryKey.slice(0, sep);
-        const hubSlot = slotById.get(targetSlotId);
-        if (!hubSlot || !hubSlot.enabled || !hubSlot.capabilities.includes('crossSourceSyncHub')) continue;
-        try {
-          await this.#transport.forwardCrossSourceEvents(hubSlot, [event]);
-          this.#deliveredEventIds.add(deliveryKey);
-          this.#pendingHubEvents.delete(deliveryKey);
-          replayedHubCount++;
-        } catch {
-          // Keep pending for next reconnect cycle.
-        }
-      }
-    }
+    const hubs = allSlots.filter(slot => slot.enabled && !slot.isApiKeyAdmin && slot.capabilities.includes('crossSourceSyncHub'));
+    const batches = await Promise.all(hubs.map(slot => this.#sendPending(slot,
+      allowedOriginsByTarget ? allowedOriginsByTarget.get(slot.slotId) ?? [] : undefined)));
+    const replayedHubCount = batches.reduce((count, batch) => count + batch.length, 0);
 
     return { replayedOriginCount, replayedHubCount };
   }

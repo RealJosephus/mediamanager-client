@@ -6,7 +6,7 @@ export { newLibraryId as createDeviceId } from './library-hub';
 import type {
   ConnectSlotRequest, createLibraryHub, LibraryBook, LibraryEpisode, LibraryMovie, LibraryNextUpPage,
   LibraryPage, LibrarySeries, LibrarySeriesPage, LibraryStream, MergedBrowseResult, MergedCatalogEntry,
-  MergedSourceRef, RegisteredSourcePluginInfo,
+  MergedSourceRef, RegisteredSourcePluginInfo, LibraryWatchStates, WatchSyncDestination,
 } from './library-hub';
 
 type Hub = ReturnType<typeof createLibraryHub>;
@@ -15,7 +15,7 @@ type Commands = Hub;
 export type {
   ConnectionSlot, ConnectSlotRequest, LibraryBook, LibraryEpisode, LibraryMovie, LibraryNextUpPage,
   LibraryPage, LibrarySeries, LibrarySeriesPage, LibraryStream, MergedBrowseResult, MergedCatalogEntry,
-  MergedSourceRef, RegisteredSourcePluginInfo,
+  MergedSourceRef, RegisteredSourcePluginInfo, LibraryWatchStates, WatchSyncDestination,
 };
 
 export type LibraryRequest = {
@@ -32,7 +32,10 @@ export function openLibrarySource(host?: LibraryHost) {
   }
   const changes = typeof BroadcastChannel === 'function' ? new BroadcastChannel('mediamanager.library.slots') : undefined;
   let onRealtime: ((notice: LibraryRealtimeNotice) => void) | undefined;
-  const realtime = openLibraryRealtime(notice => onRealtime?.(notice));
+  const realtime = openLibraryRealtime(notice => {
+    if (notice.type === 'connected') retryWatchQueue();
+    onRealtime?.(notice);
+  });
   const pending = new Map<number, { resolve(value: unknown): void; reject(reason: Error): void }>();
   let serial = 0, realtimeRevision = 0, closed = false, closing = false;
   function terminate() {
@@ -40,6 +43,7 @@ export function openLibrarySource(host?: LibraryHost) {
     realtime.close();
     closeHost?.();
     changes?.close();
+    window.removeEventListener('online', retryWatchQueue);
     for (const caller of pending.values()) caller.reject(new Error('request'));
     pending.clear();
     worker.terminate();
@@ -60,7 +64,7 @@ export function openLibrarySource(host?: LibraryHost) {
         if (!closing) {
           const slotsChanged = method === 'connectSlot' || method === 'removeSlot' || method === 'signOut'
             || method === 'setPluginEnabled';
-          if (slotsChanged || method === 'moveSlot') changes?.postMessage('changed');
+          if (slotsChanged || method === 'moveSlot' || method === 'setWatchSyncDestination') changes?.postMessage('changed');
           if (slotsChanged || method === 'restorePersistedState') updateRealtime();
         }
         resolve(value as Awaited<ReturnType<Commands[K]>>);
@@ -68,6 +72,10 @@ export function openLibrarySource(host?: LibraryHost) {
       worker.postMessage({ id, method, args });
     });
   }
+  function retryWatchQueue() {
+    if (!closed && !closing) void call('flushWatchQueue').catch(() => undefined);
+  }
+  window.addEventListener('online', retryWatchQueue);
   function updateRealtime() {
     const revision = ++realtimeRevision;
     void call('realtimeSlots').then(slots => {

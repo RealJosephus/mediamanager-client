@@ -64,6 +64,33 @@ CREATE TABLE IF NOT EXISTS watch_progress (
 CREATE INDEX IF NOT EXISTS idx_watch_progress_unsynced
     ON watch_progress (synced, updated_at) WHERE synced = 0;
 
+CREATE TABLE IF NOT EXISTS watch_event_outbox (
+    target_slot_id TEXT NOT NULL REFERENCES connection_slot(slot_id) ON DELETE CASCADE,
+    origin_slot_id TEXT NOT NULL REFERENCES connection_slot(slot_id) ON DELETE CASCADE,
+    event_id TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    payload_json TEXT NOT NULL,
+    sent INTEGER NOT NULL DEFAULT 0 CHECK (sent IN (0, 1)),
+    PRIMARY KEY (target_slot_id, event_id)
+) WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_watch_event_outbox_pending
+    ON watch_event_outbox (target_slot_id, updated_at, event_id) WHERE sent = 0;
+
+CREATE TABLE IF NOT EXISTS watch_sync_destination (
+    origin_slot_id TEXT PRIMARY KEY NOT NULL REFERENCES connection_slot(slot_id) ON DELETE CASCADE,
+    target_slot_id TEXT REFERENCES connection_slot(slot_id) ON DELETE SET NULL
+);
+
+CREATE TRIGGER IF NOT EXISTS cleanup_watch_event_outbox AFTER DELETE ON connection_slot BEGIN
+    DELETE FROM watch_event_outbox WHERE origin_slot_id = OLD.slot_id OR target_slot_id = OLD.slot_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS cleanup_watch_sync_destination AFTER DELETE ON connection_slot BEGIN
+    DELETE FROM watch_sync_destination WHERE origin_slot_id = OLD.slot_id;
+    UPDATE watch_sync_destination SET target_slot_id = NULL WHERE target_slot_id = OLD.slot_id;
+END;
+
 CREATE TABLE IF NOT EXISTS source_plugin_preference (
     plugin_id TEXT PRIMARY KEY NOT NULL CHECK (length(plugin_id) > 0),
     enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))

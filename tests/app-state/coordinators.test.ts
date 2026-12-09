@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  createMemoryChunkBackend, OfflineMediaCoordinator, SlotRealtimeCoordinator, StageCoordinator, WatchSyncEngine,
+  createMemoryChunkBackend, OfflineMediaCoordinator, SlotRealtimeCoordinator, StageCoordinator, WatchSyncEngine, type WatchSyncTransport,
 } from '../../packages/app-state/src/index.ts';
 import { createConnectionSlot } from '../../packages/host-core/src/index.ts';
 import type { CrossSourceWatchEvent } from '../../packages/plugin-sdk/src/index.ts';
@@ -62,12 +62,13 @@ test('WatchSyncEngine queues offline progress, sends zero cross-writes to stealt
     deviceId: 'dev-1', capabilities: ['playback', 'userState', 'crossSourceSyncHub'],
   });
   const allSlots = [stealthSlotA, stealthSlotB, hubSlot];
+  for (const slot of allSlots) await store.upsertConnectionSlot(slot);
 
   let online = false;
   const originReports: string[] = [];
   const hubEvents: { slotId: string; event: CrossSourceWatchEvent }[] = [];
 
-  const engine = new WatchSyncEngine(store, {
+  const transport: WatchSyncTransport = {
     async reportToOriginSlot(slot, rec) {
       if (!online) throw new Error('offline');
       originReports.push(`${slot.slotId}:${rec.itemId}:${rec.mediaSourceId}@${rec.positionSeconds}`);
@@ -77,7 +78,8 @@ test('WatchSyncEngine queues offline progress, sends zero cross-writes to stealt
       for (const event of events) hubEvents.push({ slotId: target.slotId, event });
       return { accepted: events.length };
     },
-  });
+  };
+  const engine = new WatchSyncEngine(store, transport);
 
   // Record while offline: persisted locally with synced=false, zero network success yet.
   const first = await engine.recordProgress({
@@ -93,15 +95,21 @@ test('WatchSyncEngine queues offline progress, sends zero cross-writes to stealt
   }, allSlots);
   assert.equal(first.originSynced, false);
   assert.equal((await store.listUnsyncedWatchProgress()).length, 1);
+  const queuedId = (await store.pendingWatchEvents(hubSlot.slotId))[0]?.eventId;
+  assert.ok(queuedId);
 
   // Reconnect and flush: reports ONLY to origin stealthSlotA and forwards ONLY to hubSlot (never stealthSlotB!).
   online = true;
-  const flushed = await engine.flushOfflineQueue(allSlots);
-  assert.equal(flushed.replayedOriginCount, 1);
+  const restored = new WatchSyncEngine(new ClientMediaStore(db), transport);
+  assert.deepEqual(await restored.flushOfflineQueue(allSlots, new Map()), { replayedOriginCount: 1, replayedHubCount: 0 });
+  const flushed = await restored.flushOfflineQueue(allSlots, new Map([[hubSlot.slotId, [stealthSlotA.slotId]]]));
+  assert.equal(flushed.replayedOriginCount, 0);
   assert.equal(flushed.replayedHubCount, 1);
   assert.deepEqual(originReports, ['stealth-a:item-1:theatrical-cut@450']);
   assert.equal(hubEvents.length, 1);
   assert.equal(hubEvents[0]?.slotId, 'hub-1');
+  assert.equal(hubEvents[0]?.event.eventId, queuedId);
+  assert.equal((await restored.flushOfflineQueue(allSlots)).replayedHubCount, 0);
   assert.equal((await store.listUnsyncedWatchProgress()).length, 0);
 
   // Director's cut keeps an independent editionKey so different cuts never clobber each other.

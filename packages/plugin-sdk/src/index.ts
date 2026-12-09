@@ -135,6 +135,8 @@ export interface SourceVideoDetail {
   episodeNumber?: number;
   episodeNumberEnd?: number;
   providerIds?: ProviderIds;
+  played?: boolean;
+  favorite?: boolean;
   versionId: string;
   chapters: readonly SourceChapter[];
   segments?: readonly SourceMediaSegment[];
@@ -175,6 +177,7 @@ export interface SourceMatroskaWindows {
 
 export interface SourcePreparedStream {
   id: string;
+  mediaSourceId?: string;
   url: string;
   fallbackUrl?: string;
   contentType?: string;
@@ -343,14 +346,29 @@ export interface SourceAdminState {
 export interface CrossSourceWatchEvent {
   eventId: string;
   originServerId: string;
+  originProfileId: string;
+  originItemId: string;
   domain: MediaDomain;
   providerIds: ProviderIds;
-  editionKey?: string;
+  editionKey: string;
+  kind?: 'playback' | 'favorite';
   positionSeconds: number;
   durationSeconds: number;
   played: boolean;
   favorite?: boolean;
   updatedAt: number;
+}
+
+export interface CrossSourceWatchState {
+  originServerId: string;
+  originProfileId: string;
+  originItemId: string;
+  domain: MediaDomain;
+  providerIds: ProviderIds;
+  editionKey: string;
+  updatedAt: number;
+  playback?: Pick<CrossSourceWatchEvent, 'eventId' | 'updatedAt' | 'played' | 'positionSeconds' | 'durationSeconds'>;
+  favorite?: { eventId: string; updatedAt: number; value: boolean };
 }
 
 export interface SourceRealtimeConnection {
@@ -412,6 +430,10 @@ export interface SourceSession {
     baselineSnapshot: Readonly<Record<string, unknown>>,
   ): Promise<SourceAdminState>;
   ingestCrossSourceWatchEvents?(events: readonly CrossSourceWatchEvent[]): Promise<{ accepted: number }>;
+  listCrossSourceWatchStates?(domain: MediaDomain, providerIds: ProviderIds, offset: number): Promise<{
+    entries: readonly CrossSourceWatchState[]; next: number | null;
+  }>;
+  setFavorite?(itemId: string, favorite: boolean): Promise<void>;
   update?(
     sessionId: string,
     event: 'start' | 'progress' | 'stop',

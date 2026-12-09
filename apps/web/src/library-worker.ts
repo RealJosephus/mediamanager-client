@@ -43,6 +43,11 @@ async function execute(command: LibraryRequest) {
     case 'seasonEpisodes': return hub.seasonEpisodes(...command.args);
     case 'nextUp': return hub.nextUp(...command.args);
     case 'details': return hub.details(...command.args);
+    case 'watchSyncDestinations': return hub.watchSyncDestinations();
+    case 'setWatchSyncDestination': return hub.setWatchSyncDestination(...command.args);
+    case 'listWatchStates': return hub.listWatchStates(...command.args);
+    case 'setFavorite': return hub.setFavorite(...command.args);
+    case 'flushWatchQueue': return hub.flushWatchQueue();
     case 'prepare': return hub.prepare(...command.args);
     case 'update': return hub.update(...command.args);
     case 'browseMerged': return hub.browseMerged(...command.args);
@@ -69,7 +74,7 @@ self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePor
     return;
   }
   if (data.method === 'connectSlot' || data.method === 'removeSlot' || data.method === 'signOut' || data.method === 'setPluginEnabled'
-    || data.method === 'selectSlot' || data.method === 'moveSlot' || data.method === 'restorePersistedState') {
+    || data.method === 'selectSlot' || data.method === 'moveSlot' || data.method === 'restorePersistedState' || data.method === 'setWatchSyncDestination') {
     // Finish an in-flight sign-in before a closing view relinquishes its session.
     const next = authLifecycle.then(() => execute(data));
     authLifecycle = next.then(() => undefined, () => undefined);

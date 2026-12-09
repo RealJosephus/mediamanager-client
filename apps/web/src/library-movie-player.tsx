@@ -74,19 +74,19 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
   const [error, setError] = useState<PlayerError>();
   const { stage, inactive } = useIdleControls(phase === 'playing' && !state.paused && !attempt.current?.player?.nativeDisplay?.keepControlsVisible ? movie.title : null);
 
-  function stop(completedAt?: number) {
+  function stop(finalPosition?: number, completed = false) {
     const active = attempt.current;
     attempt.current = null;
     if (!active) return Promise.resolve(false);
     const snapshot = active.player?.state();
     // Both the media element and the decoder release their clocks during teardown.
-    const position = completedAt ?? snapshot?.time ?? movie.position, paused = snapshot?.paused ?? true;
+    const position = finalPosition ?? snapshot?.time ?? movie.position, paused = snapshot?.paused ?? true;
     const tracks = active.stream && active.player && trackSelection(active.player, active.stream);
     active.controller.abort();
     const shouldReport = active.stream && active.stoppedSessionId !== active.stream.id;
     if (shouldReport && active.stream) active.stoppedSessionId = active.stream.id;
     const report = shouldReport && active.stream
-      ? source.call('update', active.stream.id, 'stop', position, paused, tracks)
+      ? source.call('update', active.stream.id, 'stop', position, paused, tracks, completed || snapshot?.ended === true)
       : undefined;
     const cleanup = active.player?.destroy() ?? active.opening?.then(player => player.destroy(), () => {});
     return Promise.all([report, cleanup]).then(() => true);
@@ -116,7 +116,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
 
   async function finish(completedAt?: number) {
     setPhase('stopping'); setImmersive(false);
-    try { await stop(completedAt); if (mounted.current) onStopped(); }
+    try { await stop(completedAt, completedAt !== undefined); if (mounted.current) onStopped(); }
     catch { if (mounted.current) setError('library:reportError'); }
     finally { if (mounted.current) setPhase('idle'); }
   }
@@ -135,6 +135,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
             mediaSourceId: movie.versionId, maxBitrate: options.maxBitrate, audioStreamIndex: options.audioStreamIndex,
             directVideoProfiles: playback.directVideoProfiles,
             slotId: movie.slotId,
+            watchItem: { type: movie.type, providerIds: movie.providerIds, duration: movie.duration, played: movie.played },
           });
         active.stream = prepared;
         // H-37: If exit/abort happened while prepare() was in flight, immediately stop the newly negotiated session once.

@@ -1,10 +1,12 @@
+import { WatchSyncEngine, type WatchProgressMutation } from '@mediamanager/app-state';
 import {
-  canReportPlaybackToSlot, createConnectionSlot, isPersonalMediaSlot, mergeCatalogEntries, resolveCardPresentation,
+  canReportPlaybackToSlot, canSyncCrossSourceStateToSlot, createConnectionSlot, isPersonalMediaSlot, mergeCatalogEntries,
+  normalizeProviderIds, resolveCardPresentation,
   resolveDetailTarget, resolveStreamDeliveryRoute, sortByLatestRelease,
   type CatalogCandidate, type ConnectionSlot, type StreamRouteContext,
 } from '@mediamanager/host-core';
 import {
-  createMemoryBackend, createScopedStorage, type KeyValueBackend, type ProviderIds,
+  createMemoryBackend, createScopedStorage, type KeyValueBackend, type ProviderIds, type CrossSourceWatchState,
   type SourceBookManifest, type SourceBookProgressInput,
   type SourceCatalogPage, type SourceDomainCapability, type SourceEpisodeEntry, type SourceNextUpPage,
   type SourcePlugin, type SourcePluginFieldValues, type SourcePreparedStream, type SourcePrepareOptions,
@@ -39,6 +41,19 @@ export type LibraryNextUpPage = SourceNextUpPage;
 export type LibraryMovie = SourceVideoDetail & { slotId?: string };
 export type LibraryStream = SourcePreparedStream & { slotId?: string };
 export type LibraryBook = SourceBookManifest & { slotId: string };
+type WatchItem = Pick<SourceVideoDetail, 'type' | 'providerIds' | 'duration' | 'played'>;
+type WatchOptions = SourcePrepareOptions & { slotId?: string; watchItem?: WatchItem };
+
+export interface WatchSyncDestination {
+  originSlotId: string;
+  targetSlotId: string | null;
+  candidates: readonly { slotId: string; label: string }[];
+}
+
+export interface LibraryWatchStates {
+  entries: readonly (CrossSourceWatchState & { sourceLabel: string; editionLabel: string })[];
+  next: number | null;
+}
 
 export interface MergedSourceRef {
   slotId: string;
@@ -85,6 +100,9 @@ interface PlaybackBinding {
   position: number;
   paused: boolean;
   tracks?: { audio?: number; subtitle?: number };
+  watch?: WatchItem & { itemId: string; versionId: string };
+  startedAt?: number;
+  lastForwardAt?: number;
 }
 
 export function newLibraryId(): string {
@@ -115,6 +133,15 @@ export function createLibraryHub(
   const priorityOrder: string[] = [];
   const playbackSessions = new Map<string, PlaybackBinding>();
   let activeSlotId: string | undefined;
+  let watchFlush: Promise<unknown> | undefined;
+  let watchFlushRequested = false;
+  const watchSync = mediaStore && new WatchSyncEngine(mediaStore, {
+    async forwardCrossSourceEvents(hubSlot, events) {
+      const session = runtimes.get(hubSlot.slotId)?.session;
+      if (!session?.ingestCrossSourceWatchEvents) throw new Error('unsupported');
+      return session.ingestCrossSourceWatchEvents(events);
+    },
+  });
 
   function contextFor(pluginId: string, slotId: string, deviceId: string, address?: string) {
     return { deviceId, appVersion: version, locale,
@@ -158,6 +185,7 @@ export function createLibraryHub(
     const savedActive = await mediaStore.activeSlot();
     activeSlotId = savedActive && runtimes.has(savedActive) ? savedActive
       : priorityOrder.find(id => runtimes.get(id)?.slot.playable) ?? priorityOrder[0];
+    flushWatchQueue();
   }
 
   function pluginInfos(): RegisteredSourcePluginInfo[] {
@@ -179,6 +207,57 @@ export function createLibraryHub(
 
   function orderedSlots(): ConnectionSlot[] {
     return priorityOrder.map(id => runtimes.get(id)?.slot).filter((slot): slot is ConnectionSlot => Boolean(slot));
+  }
+
+  function watchHubCandidates(origin: ConnectionSlot) {
+    return orderedSlots().filter(slot => slot.serverId !== origin.serverId
+      && canSyncCrossSourceStateToSlot(origin.slotId, slot)
+      && !!runtimes.get(slot.slotId)?.session.ingestCrossSourceWatchEvents);
+  }
+
+  function selectedWatchHub(origin: ConnectionSlot, preferences: ReadonlyMap<string, string | null>) {
+    const candidates = watchHubCandidates(origin);
+    const preferred = preferences.get(origin.slotId);
+    return preferred === undefined && candidates.length === 1 ? candidates[0]
+      : candidates.find(slot => slot.slotId === preferred);
+  }
+
+  function slotLabel(slot: ConnectionSlot) {
+    return slot.username ? `${slot.serverName} · ${slot.username}` : slot.serverName;
+  }
+
+  function flushWatchQueue() {
+    if (!mediaStore || !watchSync) return;
+    watchFlushRequested = true;
+    watchFlush ??= (async () => {
+      while (watchFlushRequested) {
+        watchFlushRequested = false;
+        const preferences = new Map(await mediaStore.watchSyncDestinations());
+        const slots = orderedSlots();
+        const originsByHub = new Map<string, string[]>();
+        for (const origin of slots.filter(isPersonalMediaSlot)) {
+          const target = selectedWatchHub(origin, preferences);
+          if (!target) continue;
+          const origins = originsByHub.get(target.slotId) ?? [];
+          origins.push(origin.slotId);
+          originsByHub.set(target.slotId, origins);
+        }
+        await watchSync.flushOfflineQueue(slots, originsByHub);
+      }
+    })().catch(() => undefined).finally(() => { watchFlush = undefined; });
+    return watchFlush;
+  }
+
+  async function watchTargets(origin: ConnectionSlot) {
+    const target = selectedWatchHub(origin, new Map(await mediaStore?.watchSyncDestinations()));
+    return target ? [target] : [];
+  }
+
+  function watchMutation(slot: ConnectionSlot, itemId: string, versionId: string, item: WatchItem,
+    positionSeconds: number, played: boolean, updatedAt = Date.now()): WatchProgressMutation {
+    return { originSlot: slot, itemId, mediaSourceId: versionId, editionKey: versionId, domain: item.type,
+      providerIds: item.providerIds, positionSeconds,
+      durationSeconds: Number.isFinite(item.duration) ? Math.max(0, item.duration) : 0, played, updatedAt };
   }
 
   function requirePlayable(slotId?: string): SlotRuntime {
@@ -258,6 +337,7 @@ export function createLibraryHub(
       runtimes.set(slotId, { slot, session });
       priorityOrder.push(slotId);
       if (!activeSlotId || !runtimes.get(activeSlotId)?.slot.playable) activeSlotId = slotId;
+      flushWatchQueue();
       return slot;
     },
 
@@ -369,7 +449,69 @@ export function createLibraryHub(
       const runtime = requirePlayable(slotId);
       if (!runtime.session.details) throw new Error('unsupported');
       const detail = await runtime.session.details(id, selectedVersionId);
-      return { ...detail, slotId: runtime.slot.slotId };
+      const versions = await Promise.all(detail.versions.map(async version => {
+        const saved = await mediaStore?.getWatchProgress(runtime.slot.slotId, id, version.id);
+        if (!saved || saved.synced) return version;
+        const finished = saved.played && saved.durationSeconds > 0 && saved.positionSeconds >= saved.durationSeconds - 0.1;
+        return { ...version, position: finished ? 0 : saved.positionSeconds };
+      }));
+      const active = versions.find(version => version.id === detail.versionId);
+      return { ...detail, versions, position: active?.position ?? detail.position, slotId: runtime.slot.slotId };
+    },
+
+    async watchSyncDestinations(): Promise<readonly WatchSyncDestination[]> {
+      if (!mediaStore) return [];
+      const preferences = new Map(await mediaStore.watchSyncDestinations());
+      return orderedSlots().filter(isPersonalMediaSlot).flatMap(origin => {
+        const candidates = watchHubCandidates(origin);
+        return candidates.length ? [{ originSlotId: origin.slotId,
+          targetSlotId: selectedWatchHub(origin, preferences)?.slotId ?? null,
+          candidates: candidates.map(slot => ({ slotId: slot.slotId, label: slotLabel(slot) })) }] : [];
+      });
+    },
+
+    async setWatchSyncDestination(originSlotId: string, targetSlotId: string | null) {
+      const { slot } = requirePlayable(originSlotId);
+      if (!mediaStore || !isPersonalMediaSlot(slot)
+        || (targetSlotId !== null && !watchHubCandidates(slot).some(candidate => candidate.slotId === targetSlotId))) {
+        throw new Error('forbidden');
+      }
+      await mediaStore.setWatchSyncDestination(originSlotId, targetSlotId);
+      flushWatchQueue();
+      return hub.watchSyncDestinations();
+    },
+
+    flushWatchQueue,
+
+    async listWatchStates(movie: LibraryMovie, offset = 0): Promise<LibraryWatchStates> {
+      const { slot, session } = requirePlayable(movie.slotId);
+      const providerIds = normalizeProviderIds(movie.providerIds);
+      if (!isPersonalMediaSlot(slot) || !Object.keys(providerIds).length) throw new Error('forbidden');
+      const target = session.listCrossSourceWatchStates && slot.capabilities.includes('crossSourceSyncHub')
+        ? slot : (await watchTargets(slot))[0];
+      const list = target && runtimes.get(target.slotId)?.session.listCrossSourceWatchStates;
+      if (!list) throw new Error('unsupported');
+      const page = await list(movie.type, providerIds, offset);
+      const slots = orderedSlots();
+      return { next: page.next, entries: page.entries.map(entry => {
+        const origin = slots.find(slot => slot.serverId === entry.originServerId && slot.userId === entry.originProfileId);
+        const version = origin?.slotId === movie.slotId && entry.originItemId === movie.id
+          ? movie.versions.find(version => version.id === entry.editionKey) : undefined;
+        return { ...entry, sourceLabel: origin ? slotLabel(origin) : `${entry.originServerId} · ${entry.originProfileId}`,
+          editionLabel: version?.name || entry.editionKey };
+      }) };
+    },
+
+    async setFavorite(movie: LibraryMovie, favorite: boolean): Promise<LibraryMovie> {
+      const { slot, session } = requirePlayable(movie.slotId);
+      if (!isPersonalMediaSlot(slot) || !session.setFavorite) throw new Error('forbidden');
+      await session.setFavorite(movie.id, favorite);
+      if (watchSync) {
+        const mutation = watchMutation(slot, movie.id, movie.versionId, movie, movie.position, movie.played === true);
+        await watchSync.recordFavorite({ ...mutation, favorite }, await watchTargets(slot), { defer: true });
+        flushWatchQueue();
+      }
+      return { ...movie, favorite };
     },
 
     async prepare(
@@ -377,12 +519,14 @@ export function createLibraryHub(
       position: number,
       supported: readonly string[],
       useDecoder = false,
-      options?: SourcePrepareOptions & { slotId?: string },
+      options?: WatchOptions,
     ): Promise<LibraryStream> {
-      const runtime = requirePlayable(options?.slotId);
+      const { slotId, watchItem, ...streamOptions } = options ?? {};
+      const runtime = requirePlayable(slotId);
       if (!runtime.session.prepare) throw new Error('unsupported');
-      const stream = await runtime.session.prepare(itemId, position, supported, useDecoder, options);
-      playbackSessions.set(stream.id, { slotId: runtime.slot.slotId, position, paused: true });
+      const stream = await runtime.session.prepare(itemId, position, supported, useDecoder, streamOptions);
+      const watch = watchItem && { ...watchItem, itemId, versionId: stream.mediaSourceId ?? streamOptions.mediaSourceId ?? itemId };
+      playbackSessions.set(stream.id, { slotId: runtime.slot.slotId, position, paused: true, watch });
       return { ...stream, slotId: runtime.slot.slotId };
     },
 
@@ -392,17 +536,34 @@ export function createLibraryHub(
       position: number,
       paused: boolean,
       tracks?: { audio?: number; subtitle?: number },
+      ended = false,
     ): Promise<void> {
       const binding = playbackSessions.get(id);
       if (!binding) return;
       const runtime = runtimes.get(binding.slotId);
-      if (!runtime || !runtime.slot.playable || !runtime.session.update) return;
+      if (!runtime || !runtime.slot.playable) return;
       // Enforce single-stream reporting boundary: report ONLY to the active stream's owning slot.
       if (!canReportPlaybackToSlot(binding.slotId, runtime.slot)) return;
       binding.position = position;
       binding.paused = paused;
       if (tracks) binding.tracks = tracks;
-      try { await runtime.session.update(id, event, position, paused, tracks); }
+      const updatedAt = Date.now();
+      if (event === 'start') binding.startedAt = updatedAt;
+      const data = binding.watch;
+      const mutation = data && binding.startedAt !== undefined && Number.isFinite(position)
+        ? watchMutation(runtime.slot, data.itemId, data.versionId, data, Math.max(0, position), ended || data.played === true, updatedAt)
+        : undefined;
+      const forward = event === 'stop' || event === 'progress' && updatedAt - (binding.lastForwardAt ?? 0) >= 30_000;
+      const write = mutation && watchSync ? (async () => {
+        await watchSync.recordProgress(mutation, forward ? await watchTargets(runtime.slot) : [], { forward, defer: true });
+        if (forward) { binding.lastForwardAt = updatedAt; flushWatchQueue(); }
+      })() : undefined;
+      try {
+        await Promise.all([runtime.session.update?.(id, event, position, paused, tracks), write]);
+        if (mutation && runtime.session.update) {
+          await mediaStore?.markWatchProgressSynced(runtime.slot.slotId, mutation.itemId, mutation.mediaSourceId, updatedAt);
+        }
+      }
       finally { if (event === 'stop') playbackSessions.delete(id); }
     },
 

@@ -1,5 +1,5 @@
 import type { ConnectionSlot } from '@mediamanager/host-core';
-import type { MediaDomain, ProviderIds, ScopedStorage, SourceDomainCapability } from '@mediamanager/plugin-sdk';
+import type { CrossSourceWatchEvent, MediaDomain, ProviderIds, ScopedStorage, SourceDomainCapability } from '@mediamanager/plugin-sdk';
 
 export type SqlValue = string | number | null;
 export type SqlRow = Record<string, SqlValue>;
@@ -286,6 +286,38 @@ export class ClientMediaStore {
     );
   }
 
+  async enqueueWatchEvent(targetSlotId: string, originSlotId: string, event: CrossSourceWatchEvent): Promise<void> {
+    await this.#db.run(`INSERT INTO watch_event_outbox (target_slot_id, origin_slot_id, event_id, updated_at, payload_json)
+      SELECT target.slot_id, origin.slot_id, ?3, ?4, ?5 FROM connection_slot target CROSS JOIN connection_slot origin
+      WHERE target.slot_id = ?1 AND target.enabled = 1 AND origin.slot_id = ?2 AND origin.enabled = 1
+      ON CONFLICT(target_slot_id, event_id) DO NOTHING`,
+    [targetSlotId, originSlotId, event.eventId, event.updatedAt, JSON.stringify(event)]);
+  }
+
+  async pendingWatchEvents(targetSlotId: string, originSlotIds?: readonly string[]): Promise<CrossSourceWatchEvent[]> {
+    const rows = await this.#db.query(`SELECT payload_json FROM watch_event_outbox WHERE target_slot_id = ?1 AND sent = 0
+      AND (?2 IS NULL OR origin_slot_id IN (SELECT value FROM json_each(?2)))
+      ORDER BY updated_at, event_id LIMIT 100`, [targetSlotId, originSlotIds ? JSON.stringify(originSlotIds) : null]);
+    return rows.map(({ payload_json }) => parseJsonColumn<CrossSourceWatchEvent>(payload_json, 'payload_json',
+      value => !!value && typeof value === 'object' && typeof Reflect.get(value, 'eventId') === 'string'));
+  }
+
+  async acknowledgeWatchEvents(targetSlotId: string, eventIds: readonly string[]): Promise<void> {
+    if (!eventIds.length) return;
+    await this.#db.run(`UPDATE watch_event_outbox SET sent = 1, payload_json = ''
+      WHERE target_slot_id = ?1 AND event_id IN (SELECT value FROM json_each(?2))`, [targetSlotId, JSON.stringify(eventIds)]);
+  }
+
+  async watchSyncDestinations(): Promise<readonly [originSlotId: string, targetSlotId: string | null][]> {
+    const rows = await this.#db.query('SELECT origin_slot_id, target_slot_id FROM watch_sync_destination');
+    return rows.map(row => [String(row.origin_slot_id), row.target_slot_id == null ? null : String(row.target_slot_id)]);
+  }
+
+  async setWatchSyncDestination(originSlotId: string, targetSlotId: string | null): Promise<void> {
+    await this.#db.run(`INSERT INTO watch_sync_destination (origin_slot_id, target_slot_id) VALUES (?1, ?2)
+      ON CONFLICT(origin_slot_id) DO UPDATE SET target_slot_id = excluded.target_slot_id`, [originSlotId, targetSlotId]);
+  }
+
   async upsertCachedMedia(record: CachedMediaRecord): Promise<void> {
     assertFiniteNonNegative(record.ttlMs, 'ttlMs');
     if (!Number.isFinite(record.cachedAt)) throw new Error('Invalid cachedAt: expected a finite timestamp.');
@@ -350,4 +382,7 @@ export class ClientMediaStore {
 
 export type LibraryPersistence = Pick<ClientMediaStore, 'listConnectionSlots' | 'deleteConnectionSlot'
   | 'swapConnectionPriorities' | 'activeSlot' | 'setActiveSlot' | 'listPluginEnabledStates' | 'setPluginEnabled'
-  | 'scopedPluginStorage' | 'clearPluginStorage'> & { upsertConnectionSlot(slot: ConnectionSlot): Promise<void> };
+  | 'scopedPluginStorage' | 'clearPluginStorage' | 'upsertWatchProgress' | 'getWatchProgress' | 'listUnsyncedWatchProgress'
+  | 'markWatchProgressSynced' | 'enqueueWatchEvent' | 'pendingWatchEvents' | 'acknowledgeWatchEvents'
+  | 'watchSyncDestinations' | 'setWatchSyncDestination'>
+  & { upsertConnectionSlot(slot: ConnectionSlot): Promise<void> };

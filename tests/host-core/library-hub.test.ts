@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage } from 'node:http';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createLibraryHub } from '../../apps/web/src/library-hub.ts';
 import { HOST_PLAYBACK_MIME_TYPES } from '../../apps/web/src/playback-probe.ts';
 import { buildDiscoveredSourcePlugins, type RawDiscoveredPlugin } from '../../packages/host-core/src/index.ts';
-import { createMemoryBackend, type SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
+import { createMemoryBackend, type CrossSourceWatchEvent, type SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
+import { ClientMediaStore, initializeSchema, type SqlRow, type SqlValue } from '../../packages/sqlite-engine/src/index.ts';
 
 async function readJson(req: IncomingMessage) {
   const chunks: Buffer[] = [];
@@ -43,6 +45,96 @@ async function discoverPluginsFromDisk(): Promise<SourcePlugin[]> {
   }
   return buildDiscoveredSourcePlugins(raw);
 }
+
+test('playback and favorites reach only the originating service and the selected durable watch hub', async t => {
+  const raw = new DatabaseSync(':memory:');
+  t.after(() => raw.close());
+  const sqlite = {
+    exec: (sql: string) => raw.exec(sql),
+    query: (sql: string, values: readonly SqlValue[] = []) => raw.prepare(sql).all(...values) as SqlRow[],
+    run(sql: string, values: readonly SqlValue[] = []) { raw.prepare(sql).run(...values); },
+  };
+  await initializeSchema(sqlite, await readFile(new URL('../../packages/sqlite-engine/schema/schema.sql', import.meta.url), 'utf8'));
+  const plugins = await discoverPluginsFromDisk();
+  const store = new ClientMediaStore(sqlite);
+  const hub = createLibraryHub(plugins, '0.1.0', { mediaStore: store });
+  const sourceUser = '1'.repeat(32), movie = '2'.repeat(32), cut = '3'.repeat(32);
+  const alice = 'a'.repeat(32), bob = 'b'.repeat(32);
+  const uploads: { token: string; event: CrossSourceWatchEvent }[] = [];
+  const originRequests: string[] = [];
+  let online = false;
+  const json = (res: import('node:http').ServerResponse, status: number, data: unknown) =>
+    res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+  const hubAddress = await listen(t, createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const body = await readJson(req);
+    if (url.pathname === '/Users/AuthenticateByName') {
+      const username = String(body?.Username), id = username === 'Alice' ? alice : bob;
+      return json(res, 200, { ServerId: 'watch-hub', User: { Id: id, Name: username }, AccessToken: id });
+    }
+    const token = req.headers.authorization?.match(/Token="([^"]+)"/)?.[1] ?? '';
+    if (url.pathname === '/MediaManager/WatchEvents' && Array.isArray(body) && [alice, bob].includes(token)) {
+      if (!online) return json(res, 503, {});
+      for (const event of body as CrossSourceWatchEvent[]) uploads.push({ token, event });
+      return json(res, 200, { Accepted: body.length });
+    }
+    return json(res, 404, {});
+  }));
+  const originAddress = await listen(t, createServer(async (req, res) => {
+    const path = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+    await readJson(req);
+    originRequests.push(`${req.method} ${path}`);
+    if (path === '/Users/AuthenticateByName') {
+      return json(res, 200, { ServerId: 'watch-origin', User: { Id: sourceUser, Name: 'Origin' }, AccessToken: 'origin-token' });
+    }
+    if (path === `/Users/${sourceUser}/Items/${movie}`) {
+      return json(res, 200, { Id: movie, Name: 'Watch', Type: 'Movie', RunTimeTicks: 1_000_000_000,
+        UserData: { Played: false, IsFavorite: false }, ProviderIds: { Tmdb: '221' }, MediaSources: [{ Id: cut, Container: 'mp4' }] });
+    }
+    if (path === `/Items/${movie}/PlaybackInfo`) {
+      return json(res, 200, { PlaySessionId: '9'.repeat(32), MediaSources: [{ Id: cut, Container: 'mp4', SupportsDirectPlay: true,
+        MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' }, { Type: 'Audio', Index: 1, Codec: 'aac' }] }] });
+    }
+    if (path.startsWith('/Sessions/Playing') || path === '/UserFavoriteItems/' + movie) return res.writeHead(204).end();
+    return json(res, 404, {});
+  }));
+  const connect = (pluginId: string, username: string, address: string) => hub.connectSlot({ pluginId,
+    deviceId: username, values: { address, username, password: 'fixture' } });
+  const origin = await connect('source-jellyfin', 'Origin', originAddress);
+  const receiver = await connect('source-mediamanager', 'Alice', hubAddress);
+  const other = await connect('source-mediamanager', 'Bob', hubAddress);
+  const detail = await hub.details(movie, undefined, origin.slotId);
+  assert.equal((await hub.watchSyncDestinations())[0]?.targetSlotId, null);
+  await hub.setFavorite(detail, true);
+  assert.equal((await store.pendingWatchEvents(receiver.slotId)).length, 0);
+  await hub.setWatchSyncDestination(origin.slotId, receiver.slotId);
+  await hub.setFavorite(detail, false);
+  const prepared = await hub.prepare(movie, 0, HOST_PLAYBACK_MIME_TYPES, true,
+    { slotId: origin.slotId, mediaSourceId: cut, watchItem: detail });
+  await hub.update(prepared.id, 'start', 0, false);
+  await hub.update(prepared.id, 'progress', 35, false);
+  await hub.update(prepared.id, 'stop', 100, true, undefined, true);
+  await hub.flushWatchQueue();
+  const pending = await store.pendingWatchEvents(receiver.slotId);
+  assert.equal(pending.length, 3);
+  assert.equal((await store.pendingWatchEvents(other.slotId)).length, 0);
+  assert.equal(uploads.length, 0);
+  const local = await store.getWatchProgress(origin.slotId, movie, cut);
+  assert.deepEqual(local && [local.positionSeconds, local.played, local.synced], [100, true, true]);
+
+  online = true;
+  const reopened = createLibraryHub(plugins, '0.1.0', { mediaStore: new ClientMediaStore(sqlite) });
+  await reopened.restorePersistedState();
+  await reopened.flushWatchQueue();
+  assert.equal((await store.pendingWatchEvents(receiver.slotId)).length, 0);
+  assert.deepEqual(uploads.map(upload => upload.event.eventId).sort(), pending.map(event => event.eventId).sort());
+  assert.ok(uploads.every(({ token, event }) => token === alice && event.originProfileId === sourceUser && event.editionKey === cut));
+  assert.deepEqual(originRequests.filter(request => request.includes('/Sessions/Playing')),
+    ['POST /Sessions/Playing', 'POST /Sessions/Playing/Progress', 'POST /Sessions/Playing/Stopped']);
+  assert.deepEqual(originRequests.filter(request => request.includes('FavoriteItems')),
+    [`POST /UserFavoriteItems/${movie}`, `DELETE /UserFavoriteItems/${movie}`]);
+  assert.ok(!originRequests.some(request => request.includes('WatchEvents')));
+});
 
 test('library hub discovers plugins dynamically, enforces defaultEnabled=false, merges with two-level priority and isolates playback reporting', async t => {
   const discovered = await discoverPluginsFromDisk();

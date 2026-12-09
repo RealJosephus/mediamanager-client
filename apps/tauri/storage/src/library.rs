@@ -1,4 +1,4 @@
-use super::MediaStore;
+use super::{MediaStore, WatchProgress};
 use rusqlite::{Error, OptionalExtension, Result, params, types::Type};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -50,6 +50,41 @@ pub enum LibraryStorageRequest {
     SetPluginEnabled {
         plugin_id: String,
         enabled: bool,
+    },
+    UpsertWatchProgress {
+        progress: WatchProgress,
+    },
+    GetWatchProgress {
+        slot_id: String,
+        item_id: String,
+        media_source_id: String,
+    },
+    ListUnsyncedWatchProgress,
+    MarkWatchProgressSynced {
+        slot_id: String,
+        item_id: String,
+        media_source_id: String,
+        synced_up_to: i64,
+    },
+    EnqueueWatchEvent {
+        target_slot_id: String,
+        origin_slot_id: String,
+        event_id: String,
+        updated_at: i64,
+        payload: String,
+    },
+    PendingWatchEvents {
+        target_slot_id: String,
+        origin_slot_ids: Option<Vec<String>>,
+    },
+    AcknowledgeWatchEvents {
+        target_slot_id: String,
+        event_ids: Vec<String>,
+    },
+    WatchSyncDestinations,
+    SetWatchSyncDestination {
+        origin_slot_id: String,
+        target_slot_id: Option<String>,
     },
     ClearScope {
         plugin_id: String,
@@ -210,6 +245,104 @@ impl MediaStore {
                 )?;
                 Ok(Value::Null)
             }
+            UpsertWatchProgress { progress } => {
+                self.upsert_watch_progress(&progress)?;
+                Ok(Value::Null)
+            }
+            GetWatchProgress {
+                slot_id,
+                item_id,
+                media_source_id,
+            } => Ok(json!(self.watch_progress(
+                &slot_id,
+                &item_id,
+                &media_source_id
+            )?)),
+            ListUnsyncedWatchProgress => {
+                let mut statement = self.0.prepare(
+                    "SELECT slot_id, item_id, media_source_id, position_seconds, duration_seconds, played, updated_at, synced
+                     FROM watch_progress WHERE synced = 0 ORDER BY updated_at ASC",
+                )?;
+                let rows = statement.query_map([], WatchProgress::from_row)?;
+                Ok(json!(rows.collect::<Result<Vec<_>>>()?))
+            }
+            MarkWatchProgressSynced {
+                slot_id,
+                item_id,
+                media_source_id,
+                synced_up_to,
+            } => {
+                self.0.execute(
+                    "UPDATE watch_progress SET synced = 1
+                     WHERE slot_id = ?1 AND item_id = ?2 AND media_source_id = ?3 AND updated_at <= ?4",
+                    params![slot_id, item_id, media_source_id, synced_up_to],
+                )?;
+                Ok(Value::Null)
+            }
+            EnqueueWatchEvent {
+                target_slot_id,
+                origin_slot_id,
+                event_id,
+                updated_at,
+                payload,
+            } => {
+                self.0.execute(
+                    "INSERT INTO watch_event_outbox (target_slot_id, origin_slot_id, event_id, updated_at, payload_json)
+                     SELECT target.slot_id, origin.slot_id, ?3, ?4, ?5 FROM connection_slot target CROSS JOIN connection_slot origin
+                     WHERE target.slot_id = ?1 AND target.enabled = 1 AND origin.slot_id = ?2 AND origin.enabled = 1
+                     ON CONFLICT(target_slot_id, event_id) DO NOTHING",
+                    params![target_slot_id, origin_slot_id, event_id, updated_at, payload],
+                )?;
+                Ok(Value::Null)
+            }
+            PendingWatchEvents {
+                target_slot_id,
+                origin_slot_ids,
+            } => {
+                let mut statement = self.0.prepare(
+                    "SELECT payload_json FROM watch_event_outbox WHERE target_slot_id = ?1 AND sent = 0
+                     AND (?2 IS NULL OR origin_slot_id IN (SELECT value FROM json_each(?2)))
+                     ORDER BY updated_at, event_id LIMIT 100",
+                )?;
+                let origins = origin_slot_ids.map(|ids| json!(ids).to_string());
+                let rows = statement.query_map(params![target_slot_id, origins], |row| {
+                    serde_json::from_str::<Value>(&row.get::<_, String>(0)?).map_err(|error| {
+                        Error::FromSqlConversionFailure(0, Type::Text, Box::new(error))
+                    })
+                })?;
+                Ok(json!(rows.collect::<Result<Vec<_>>>()?))
+            }
+            AcknowledgeWatchEvents {
+                target_slot_id,
+                event_ids,
+            } => {
+                self.0.execute(
+                    "UPDATE watch_event_outbox SET sent = 1, payload_json = ''
+                     WHERE target_slot_id = ?1 AND event_id IN (SELECT value FROM json_each(?2))",
+                    params![target_slot_id, json!(event_ids).to_string()],
+                )?;
+                Ok(Value::Null)
+            }
+            WatchSyncDestinations => {
+                let mut statement = self
+                    .0
+                    .prepare("SELECT origin_slot_id, target_slot_id FROM watch_sync_destination")?;
+                let rows = statement.query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+                })?;
+                Ok(json!(rows.collect::<Result<Vec<_>>>()?))
+            }
+            SetWatchSyncDestination {
+                origin_slot_id,
+                target_slot_id,
+            } => {
+                self.0.execute(
+                    "INSERT INTO watch_sync_destination (origin_slot_id, target_slot_id) VALUES (?1, ?2)
+                     ON CONFLICT(origin_slot_id) DO UPDATE SET target_slot_id = excluded.target_slot_id",
+                    params![origin_slot_id, target_slot_id],
+                )?;
+                Ok(Value::Null)
+            }
             ClearScope { plugin_id, slot_id } => {
                 validate_scope(&plugin_id, &slot_id)?;
                 self.0.execute(
@@ -306,6 +439,15 @@ mod tests {
                 &mut store,
                 json!({ "operation": "setPluginEnabled", "pluginId": "source-metadata", "enabled": true }),
             );
+            execute(
+                &mut store,
+                json!({ "operation": "setWatchSyncDestination", "originSlotId": "one", "targetSlotId": "two" }),
+            );
+            execute(
+                &mut store,
+                json!({ "operation": "enqueueWatchEvent", "targetSlotId": "two", "originSlotId": "one",
+                    "eventId": "record-one", "updatedAt": 1, "payload": "{\"eventId\":\"record-one\"}" }),
+            );
         }
         let mut store = MediaStore::open(&path).unwrap();
         let slots = execute(&mut store, json!({ "operation": "listSlots" }));
@@ -319,9 +461,42 @@ mod tests {
             execute(&mut store, json!({ "operation": "pluginEnabledStates" })),
             json!([["source-metadata", true]])
         );
+        assert_eq!(
+            execute(&mut store, json!({ "operation": "watchSyncDestinations" })),
+            json!([["one", "two"]])
+        );
+        assert_eq!(
+            execute(
+                &mut store,
+                json!({ "operation": "pendingWatchEvents", "targetSlotId": "two", "originSlotIds": ["two"] })
+            ),
+            json!([])
+        );
+        assert_eq!(
+            execute(
+                &mut store,
+                json!({ "operation": "pendingWatchEvents", "targetSlotId": "two", "originSlotIds": ["one"] })
+            ),
+            json!([{ "eventId": "record-one" }])
+        );
+        execute(
+            &mut store,
+            json!({ "operation": "acknowledgeWatchEvents", "targetSlotId": "two", "eventIds": ["record-one"] }),
+        );
+        assert_eq!(
+            execute(
+                &mut store,
+                json!({ "operation": "pendingWatchEvents", "targetSlotId": "two" })
+            ),
+            json!([])
+        );
         execute(
             &mut store,
             json!({ "operation": "deleteSlot", "slotId": "two" }),
+        );
+        assert_eq!(
+            execute(&mut store, json!({ "operation": "watchSyncDestinations" })),
+            json!([["one", null]])
         );
         for (id, value) in [("one", json!("token-one")), ("two", Value::Null)] {
             assert_eq!(

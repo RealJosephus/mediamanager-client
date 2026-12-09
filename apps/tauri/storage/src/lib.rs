@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, Result, params};
+use rusqlite::{Connection, OptionalExtension, Result, Row, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -35,6 +35,21 @@ pub struct WatchProgress {
     pub played: bool,
     pub updated_at: i64,
     pub synced: bool,
+}
+
+impl WatchProgress {
+    fn from_row(row: &Row<'_>) -> Result<Self> {
+        Ok(Self {
+            slot_id: row.get(0)?,
+            item_id: row.get(1)?,
+            media_source_id: row.get(2)?,
+            position_seconds: row.get(3)?,
+            duration_seconds: row.get(4)?,
+            played: row.get(5)?,
+            updated_at: row.get(6)?,
+            synced: row.get(7)?,
+        })
+    }
 }
 
 impl MediaStore {
@@ -132,18 +147,7 @@ impl MediaStore {
                 "SELECT slot_id, item_id, media_source_id, position_seconds, duration_seconds, played, updated_at, synced
                  FROM watch_progress WHERE slot_id = ?1 AND item_id = ?2 AND media_source_id = ?3",
                 params![slot_id, item_id, media_source_id],
-                |row| {
-                    Ok(WatchProgress {
-                        slot_id: row.get(0)?,
-                        item_id: row.get(1)?,
-                        media_source_id: row.get(2)?,
-                        position_seconds: row.get(3)?,
-                        duration_seconds: row.get(4)?,
-                        played: row.get(5)?,
-                        updated_at: row.get(6)?,
-                        synced: row.get(7)?,
-                    })
-                },
+                WatchProgress::from_row,
             )
             .optional()
     }

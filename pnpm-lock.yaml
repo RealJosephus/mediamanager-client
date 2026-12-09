@@ -83,6 +83,9 @@ importers:
       '@journeyapps/wa-sqlite':
         specifier: 2.0.11
         version: 2.0.11(patch_hash=b262a91a9be6e9b3c4f55bab99155adacbe57b85ab83ddd1124248ca27ef36db)
+      '@mediamanager/app-state':
+        specifier: workspace:*
+        version: link:../../packages/app-state
       '@mediamanager/host-core':
         specifier: workspace:*
         version: link:../../packages/host-core

@@ -312,7 +312,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
     /** @param {'Movie' | 'Series'} itemType @param {string} search @param {number} offset */
     async browse(itemType, search, offset) {
       const query = new URLSearchParams({
-        IncludeItemTypes: itemType, Recursive: 'true', Fields: 'ProviderIds,PremiereDate,Overview',
+        IncludeItemTypes: itemType, Recursive: 'true', Fields: 'ProviderIds,Overview',
         EnableUserData: 'true', EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1', EnableTotalRecordCount: 'true',
         SortBy: 'PremiereDate,SortName', SortOrder: 'Descending,Ascending',
         StartIndex: String(offset), Limit: String(pageSize),
@@ -327,7 +327,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
     /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
     async browseMovies(search, offset, resumeOnly = false) {
       const query = new URLSearchParams({
-        IncludeItemTypes: 'Movie', Fields: 'ProviderIds,PremiereDate,Overview',
+        IncludeItemTypes: 'Movie', Fields: 'ProviderIds,Overview',
         EnableUserData: 'true', EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1', EnableTotalRecordCount: 'true',
         StartIndex: String(offset), Limit: String(pageSize),
       });
@@ -411,6 +411,12 @@ export async function connectEmby({ address, username, password, deviceId, clien
       const next = offset + entries.length;
       return { entries, next: entries.length && next < result.TotalRecordCount ? next : null };
     },
+    /** @param {string} itemId @param {boolean} favorite */
+    async setFavorite(itemId, favorite) {
+      if (!isSafePathSegment(itemId)) throw new Error('response');
+      await request('Users/' + encodeURIComponent(userId) + '/FavoriteItems/' + encodeURIComponent(itemId),
+        { method: favorite ? 'POST' : 'DELETE' });
+    },
     /** @param {string} itemId @param {string} [selectedVersionId] */
     async details(itemId, selectedVersionId) {
       if (!isSafePathSegment(itemId)) throw new Error('response');
@@ -434,6 +440,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
         type: /** @type {'movie' | 'episode'} */ (mapped.type === 'episode' ? 'episode' : 'movie'),
         title: mapped.title, year: mapped.year, overview: mapped.overview,
         duration: active.duration, position: active.position,
+        providerIds: mapped.providerIds, played: item.UserData?.Played, favorite: item.UserData?.IsFavorite,
         seriesId: typeof item.SeriesId === 'string' ? item.SeriesId : undefined,
         seriesName: typeof item.SeriesName === 'string' ? item.SeriesName : undefined,
         seasonNumber: Number.isInteger(item.ParentIndexNumber) ? /** @type {number} */ (item.ParentIndexNumber) : undefined,
@@ -567,7 +574,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
           const url = new URL('Videos/' + encodeURIComponent(itemId) + '/stream', root);
           url.search = new URLSearchParams({ Static: 'true', MediaSourceId: source.Id, DeviceId: deviceId, PlaySessionId: playback.id, 'X-Emby-Token': token }).toString();
           return {
-            id: playback.id, url: url.href,
+            id: playback.id, mediaSourceId: playback.sourceId, url: url.href,
             contentType: matchedFormat?.codec === 'h264' ? 'video/mp4' : matchedFormat?.mime,
             extension: matchedDecoder?.extension,
             hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices,
@@ -599,7 +606,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
         const subtitleIndices = [...new Set([...embeddedSubtitleIndices, ...externalSubtitles.map(e => e.index)])].sort((a, b) => a - b);
         playback = { id: result.PlaySessionId, itemId, sourceId: source.Id, playMethod, activeEncoding: true, started: false, position, paused: false };
         return {
-          id: playback.id, url: url.href,
+          id: playback.id, mediaSourceId: playback.sourceId, url: url.href,
           contentType, extension,
           hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices,
           audioIndex: requestedAudio ?? audioIndex, audioTracks, externalSubtitles,
@@ -692,6 +699,7 @@ async function openSource(values, context, loginSnapshot) {
     nextUp: offset => client.nextUp(offset),
     /** @param {string} itemId @param {string} [selectedVersionId] */
     details: (itemId, selectedVersionId) => client.details(itemId, selectedVersionId),
+    setFavorite: client.setFavorite,
     /** @param {string} itemId @param {number} position @param {readonly string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
     prepare: (itemId, position, supported, useDecoder, options) => client.prepare(itemId, position, [...supported], useDecoder, options),
     /** @param {string} sessionId @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {{ audio?: number, subtitle?: number }} [tracks] */

@@ -1,13 +1,21 @@
 import type { ConnectionSlot } from '@mediamanager/host-core';
-import type { LibraryPersistence } from '@mediamanager/sqlite-engine';
+import type { LibraryPersistence, WatchProgressRecord } from '@mediamanager/sqlite-engine';
 
 type Scope = { pluginId: string; slotId: string };
+type WatchProgressKey = Pick<WatchProgressRecord, 'slotId' | 'itemId' | 'mediaSourceId'>;
 export type StorageCommand =
-  | { operation: 'listSlots' | 'activeSlot' | 'pluginEnabledStates' }
+  | { operation: 'listSlots' | 'activeSlot' | 'pluginEnabledStates' | 'listUnsyncedWatchProgress' | 'watchSyncDestinations' }
   | { operation: 'upsertSlot'; slot: ConnectionSlot }
   | { operation: 'deleteSlot' | 'setActiveSlot'; slotId: string }
   | { operation: 'swapPriorities'; first: string; second: string }
   | { operation: 'setPluginEnabled'; pluginId: string; enabled: boolean }
+  | { operation: 'upsertWatchProgress'; progress: WatchProgressRecord }
+  | ({ operation: 'getWatchProgress' } & WatchProgressKey)
+  | ({ operation: 'markWatchProgressSynced'; syncedUpTo: number } & WatchProgressKey)
+  | { operation: 'enqueueWatchEvent'; targetSlotId: string; originSlotId: string; eventId: string; updatedAt: number; payload: string }
+  | { operation: 'pendingWatchEvents'; targetSlotId: string; originSlotIds?: readonly string[] }
+  | { operation: 'acknowledgeWatchEvents'; targetSlotId: string; eventIds: readonly string[] }
+  | { operation: 'setWatchSyncDestination'; originSlotId: string; targetSlotId: string | null }
   | ({ operation: 'clearScope' | 'listKeys' } & Scope)
   | ({ operation: 'get' | 'delete'; key: string } & Scope)
   | ({ operation: 'set'; key: string; value: string; updatedAt: number } & Scope);
@@ -84,6 +92,17 @@ export function libraryServicesFromPort(port: MessagePort) {
     setActiveSlot: slotId => call({ operation: 'setActiveSlot', slotId }),
     listPluginEnabledStates: async () => new Map(await call<[string, boolean][]>({ operation: 'pluginEnabledStates' })),
     setPluginEnabled: (pluginId, enabled) => call({ operation: 'setPluginEnabled', pluginId, enabled }),
+    upsertWatchProgress: progress => call({ operation: 'upsertWatchProgress', progress: { ...progress, updatedAt: progress.updatedAt ?? Date.now() } }),
+    getWatchProgress: (slotId, itemId, mediaSourceId) => call({ operation: 'getWatchProgress', slotId, itemId, mediaSourceId }),
+    listUnsyncedWatchProgress: () => call({ operation: 'listUnsyncedWatchProgress' }),
+    markWatchProgressSynced: (slotId, itemId, mediaSourceId, syncedUpTo) =>
+      call({ operation: 'markWatchProgressSynced', slotId, itemId, mediaSourceId, syncedUpTo }),
+    enqueueWatchEvent: (targetSlotId, originSlotId, event) => call({ operation: 'enqueueWatchEvent', targetSlotId, originSlotId,
+      eventId: event.eventId, updatedAt: event.updatedAt, payload: JSON.stringify(event) }),
+    pendingWatchEvents: (targetSlotId, originSlotIds) => call({ operation: 'pendingWatchEvents', targetSlotId, originSlotIds }),
+    acknowledgeWatchEvents: (targetSlotId, eventIds) => call({ operation: 'acknowledgeWatchEvents', targetSlotId, eventIds }),
+    watchSyncDestinations: () => call({ operation: 'watchSyncDestinations' }),
+    setWatchSyncDestination: (originSlotId, targetSlotId) => call({ operation: 'setWatchSyncDestination', originSlotId, targetSlotId }),
     clearPluginStorage: (pluginId, slotId) => call({ operation: 'clearScope', pluginId, slotId }),
     scopedPluginStorage(pluginId, slotId) {
       return {

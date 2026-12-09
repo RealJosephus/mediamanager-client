@@ -8,8 +8,9 @@ import {
   createDeviceId, openLibrarySource,
   type ConnectionSlot, type LibraryBook, type LibraryEpisode, type LibraryMovie, type LibraryNextUpPage, type LibraryPage,
   type LibrarySeries, type LibrarySeriesPage, type MergedBrowseResult, type MergedCatalogEntry,
-  type RegisteredSourcePluginInfo,
+  type RegisteredSourcePluginInfo, type WatchSyncDestination,
 } from './library-source';
+import { LibraryWatchHistory } from './library-watch-history';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 
@@ -84,6 +85,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   const [pluginsPanelOpen, setPluginsPanelOpen] = useState(false);
 
   const [slots, setSlots] = useState<ConnectionSlot[]>([]);
+  const [watchDestinations, setWatchDestinations] = useState<readonly WatchSyncDestination[]>([]);
   const [activeSlotId, setActiveSlotId] = useState<string | undefined>();
   const [mergedMode, setMergedMode] = useState(false);
   const [addingSource, setAddingSource] = useState(false);
@@ -125,6 +127,15 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   const showId = series?.id;
   const visibleRows = (mergedView ? mergedPage : section === 'shows' ? seriesPage : section === 'books' ? bookPage
     : section === 'nextUp' ? nextUpPage : page)?.entries.length ?? 0;
+
+  useEffect(() => {
+    let active = true;
+    const worker = source.current;
+    if (worker && slots.some(slot => slot.capabilities.includes('crossSourceSyncHub'))) {
+      void worker.call('watchSyncDestinations').then(choices => { if (active) setWatchDestinations(choices); }).catch(() => undefined);
+    } else setWatchDestinations([]);
+    return () => { active = false; };
+  }, [slots]);
 
   useEffect(() => {
     let active = true;
@@ -742,13 +753,20 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
             onChange={changeScope} />}
         </div>
         <ol className="sources-list">
-          {slots.map((slot, index) => <li key={slot.slotId}>
+          {slots.map((slot, index) => {
+            const watchDestination = watchDestinations.find(choice => choice.originSlotId === slot.slotId);
+            return <li key={slot.slotId}>
             <div className="source-meta">
               <span className="source-rank">#{index + 1}</span>
               <span dir="auto">{slot.serverName}</span>
+              {slot.username && <span dir="auto">{slot.username}</span>}
               {!slot.playable && <span className="source-badge">{t('library:metadataOnlyBadge')}</span>}
             </div>
             <div className="source-actions">
+              {watchDestination && <ChoiceMenu<string> label={`Sync watch history from ${slot.serverName}${slot.username ? ` (${slot.username})` : ''}`}
+                value={watchDestination.targetSlotId ?? ''} disabled={busy}
+                choices={[{ value: '', label: 'Off' }, ...watchDestination.candidates.map(candidate => ({ value: candidate.slotId, label: candidate.label }))]}
+                onChange={target => void run(active => active.call('setWatchSyncDestination', slot.slotId, target || null), setWatchDestinations)} />}
               {slots.length > 1 && <>
                 <button type="button" className="secondary" disabled={busy || index === 0}
                   onClick={() => reorderSlot(slot.slotId, -1)}>{t('library:moveUp')}</button>
@@ -758,7 +776,8 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
               <button type="button" className="secondary" disabled={busy}
                 onClick={() => disconnectSingleSlot(slot.slotId)}>{t('library:removeSource')}</button>
             </div>
-          </li>)}
+          </li>;
+          })}
         </ol>
         {pluginTogglePanel}
         {addingSource && connectForm}
@@ -1002,10 +1021,16 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
         </fieldset>}
         {source.current && <LibraryMoviePlayer key={(movie.slotId ?? '') + ':' + movie.id + ':' + movie.versionId} movie={movie} source={source.current} release={release} disabled={busy} playback={playback}
           onStopped={() => void run(active => active.call('details', movie.id, movie.versionId, movie.slotId), setMovie)} />}
+        {movie.favorite !== undefined && <button className="secondary" type="button" aria-pressed={movie.favorite} disabled={busy}
+          onClick={() => void run(active => active.call('setFavorite', movie, !movie.favorite), setMovie)}>Favorite</button>}
         {movie.year && <p>{movie.year}</p>}
         {movie.overview && <p dir="auto">{movie.overview}</p>}
         <dl>{movie.duration > 0 && <><dt>{t('library:duration')}</dt><dd>{formatPlaybackTime(movie.duration)}</dd></>}
           {movie.position > 0 && <><dt>{t('library:resumePosition')}</dt><dd>{formatPlaybackTime(movie.position)}</dd></>}</dl>
+        {source.current && Object.keys(movie.providerIds ?? {}).length > 0
+          && (slots.some(slot => slot.slotId === movie.slotId && slot.capabilities.includes('crossSourceSyncHub'))
+            || watchDestinations.some(destination => destination.originSlotId === movie.slotId && destination.targetSlotId))
+          && <LibraryWatchHistory key={(movie.slotId ?? '') + ':' + movie.id + ':' + movie.versionId} movie={movie} source={source.current} />}
       </article>}
     </>}
     {busy && <p role="status">{t('library:loading')}</p>}

@@ -172,7 +172,7 @@ function extractProviderIds(raw) {
 
 /**
  * @typedef {{ Id?: string, Name?: string, RunTimeTicks?: number | string, Container?: string, Bitrate?: number }} MediaSourceDto
- * @typedef {{ PlaybackPositionTicks?: number | string, Played?: boolean, UnplayedItemCount?: number }} UserDataDto
+ * @typedef {{ PlaybackPositionTicks?: number | string, Played?: boolean, IsFavorite?: boolean, UnplayedItemCount?: number }} UserDataDto
  * @typedef {{ Id?: string, Name?: string, Type?: string, Container?: string, Path?: string, ProductionYear?: number, PremiereDate?: string, EndDate?: string, LatestEpisodeAiredAt?: string,
  *   Overview?: string, RunTimeTicks?: number | string, Chapters?: unknown, ProviderIds?: Record<string, unknown>,
  *   ImageTags?: Record<string, unknown>,
@@ -268,6 +268,7 @@ function videoItem(item) {
     title: item.Name, year: Number.isInteger(item.ProductionYear) ? item.ProductionYear : undefined,
     overview: typeof item.Overview === 'string' ? item.Overview : '',
     duration: seconds(item.RunTimeTicks), position: seconds(item.UserData?.PlaybackPositionTicks),
+    providerIds: extractProviderIds(item.ProviderIds), played: item.UserData?.Played, favorite: item.UserData?.IsFavorite,
     seriesId: typeof item.SeriesId === 'string' && guid.test(item.SeriesId) ? item.SeriesId : undefined,
     seriesName: typeof item.SeriesName === 'string' ? item.SeriesName : undefined,
     seasonNumber: Number.isInteger(item.ParentIndexNumber) ? item.ParentIndexNumber : undefined,
@@ -410,7 +411,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
     async browse(search, offset, resumeOnly = false) {
       const query = new URLSearchParams({
-        IncludeItemTypes: 'Movie', Fields: 'ProviderIds,PremiereDate,Overview', EnableUserData: 'true',
+        IncludeItemTypes: 'Movie', Fields: 'ProviderIds,Overview', EnableUserData: 'true',
         EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1',
         EnableTotalRecordCount: 'true', StartIndex: String(offset), Limit: String(pageSize),
       });
@@ -487,7 +488,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     /** @param {string} search @param {number} offset */
     async browseSeries(search, offset) {
       const query = new URLSearchParams({
-        IncludeItemTypes: 'Series', Recursive: 'true', Fields: 'ProviderIds,PremiereDate,Overview', EnableUserData: 'true',
+        IncludeItemTypes: 'Series', Recursive: 'true', Fields: 'ProviderIds,Overview', EnableUserData: 'true',
         EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1',
         EnableTotalRecordCount: 'true', SortBy: 'PremiereDate,SortName', SortOrder: 'Descending,Ascending',
         StartIndex: String(offset), Limit: String(pageSize),
@@ -548,6 +549,31 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       const entries = /** @type {ItemDto[]} */ (result.Items).map(episodeEntry);
       const next = offset + entries.length;
       return { entries, next: entries.length && next < result.TotalRecordCount ? next : null };
+    },
+    /** @param {string} itemId @param {boolean} favorite */
+    async setFavorite(itemId, favorite) {
+      if (!guid.test(itemId)) throw new Error('response');
+      await request('UserFavoriteItems/' + itemId, { method: favorite ? 'POST' : 'DELETE' });
+    },
+    /** @param {readonly import('../../plugin-sdk/src/index.ts').CrossSourceWatchEvent[]} events */
+    async ingestCrossSourceWatchEvents(events) {
+      const { Accepted } = await (await request('MediaManager/WatchEvents', { method: 'POST', body: JSON.stringify(events) })).json();
+      if (!Number.isSafeInteger(Accepted) || Accepted < 0 || Accepted > events.length) throw new Error('response');
+      return { accepted: Accepted };
+    },
+    /**
+     * @param {import('../../plugin-sdk/src/index.ts').MediaDomain} domain
+     * @param {import('../../plugin-sdk/src/index.ts').ProviderIds} providerIds
+     * @param {number} offset
+     */
+    async listCrossSourceWatchStates(domain, providerIds, offset) {
+      const query = new URLSearchParams({ Domain: domain, StartIndex: String(offset) });
+      for (const [provider, value] of Object.entries(providerIds)) if (value) query.set(provider, value);
+      const { Items, NextStartIndex } = await (await request('MediaManager/WatchStates?' + query)).json();
+      if (!Array.isArray(Items) || (NextStartIndex !== null && (!Number.isSafeInteger(NextStartIndex) || NextStartIndex <= offset))) {
+        throw new Error('response');
+      }
+      return { entries: /** @type {import('../../plugin-sdk/src/index.ts').CrossSourceWatchState[]} */ (Items), next: NextStartIndex };
     },
     /** @param {string} id @param {string} [selectedVersionId] */
     async details(id, selectedVersionId) {
@@ -727,7 +753,8 @@ export async function connectCatalog({ address, username, password, deviceId, ve
               windowParameter: 'mkvWindow', tracksParameter: 'mkvTracks' } : undefined;
           // The capability probe uses a baseline AVC sample. The actual AVC configuration is in the MP4.
           return {
-            id: playback.id, ...delivery, matroskaWindows, contentType: format?.codec === 'h264' ? 'video/mp4' : format?.mime,
+            id: playback.id, mediaSourceId: playback.sourceId, ...delivery, matroskaWindows,
+            contentType: format?.codec === 'h264' ? 'video/mp4' : format?.mime,
             extension: decoder?.extension, hasAudio: Boolean(audio), audioIndices, subtitleIndices, audioIndex, audioTracks,
             externalSubtitles, playMethod: /** @type {PlayMethod} */ ('DirectPlay'), isHls: false, qualities, selectedQualityId: 'original',
           };
@@ -755,7 +782,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         playback = { id: result.PlaySessionId, itemId, sourceId: String(source.Id), playMethod,
           activeEncoding: true, started: false, position, paused: false };
         return {
-          id: playback.id, url: transcodeUrl.href, contentType, extension, hasAudio: Boolean(audio),
+          id: playback.id, mediaSourceId: playback.sourceId, url: transcodeUrl.href, contentType, extension, hasAudio: Boolean(audio),
           audioIndices, subtitleIndices, audioIndex, audioTracks, externalSubtitles, playMethod, isHls, qualities, selectedQualityId,
         };
       });
@@ -841,6 +868,9 @@ async function openSource(values, context, loginSnapshot) {
     nextUp: offset => client.nextUp(offset),
     /** @param {string} itemId @param {string} [selectedVersionId] */
     details: (itemId, selectedVersionId) => client.details(itemId, selectedVersionId),
+    setFavorite: client.setFavorite,
+    ingestCrossSourceWatchEvents: client.ingestCrossSourceWatchEvents,
+    listCrossSourceWatchStates: client.listCrossSourceWatchStates,
     browseBooks: client.browseBooks,
     /** @param {string} itemId */
     async bookManifest(itemId) {
