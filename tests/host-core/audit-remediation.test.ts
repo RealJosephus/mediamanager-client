@@ -198,6 +198,7 @@ test('H-31, H-33, H-34, M-26: reverse-proxy URL dedup, Jellyfin/Emby codec cross
   const token = '2'.repeat(32);
   const itemId = 'a'.repeat(32);
   const seenFields: string[] = [];
+  const deliveryRoutes: string[] = [];
 
   const mmUrl = await listen(t, createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
@@ -210,8 +211,10 @@ test('H-31, H-33, H-34, M-26: reverse-proxy URL dedup, Jellyfin/Emby codec cross
       return;
     }
     if (url.pathname === `/sub/Items/${itemId}/PlaybackInfo`) {
+      assert.equal(url.searchParams.get('streamDeliveryVersion'), '1');
       json({
         PlaySessionId: 'f'.repeat(32),
+        MediaManagerStreamDeliveryVersion: 1,
         MediaSources: [{
           Id: itemId, Container: 'mp4', SupportsDirectPlay: true, SupportsTranscoding: true,
           MediaStreams: [
@@ -222,6 +225,14 @@ test('H-31, H-33, H-34, M-26: reverse-proxy URL dedup, Jellyfin/Emby codec cross
           ],
         }],
       });
+      return;
+    }
+    if (url.pathname === `/sub/Videos/${itemId}/stream` && req.method === 'HEAD') {
+      const delivery = url.searchParams.get('streamDelivery') ?? '';
+      deliveryRoutes.push(delivery);
+      assert.equal(url.searchParams.get('ApiKey'), token);
+      if (delivery === 'auto') { res.writeHead(403).end(); return; }
+      res.writeHead(200, { 'X-Stream-Strip-Mode': 'redirect-proxy' }).end();
       return;
     }
     if (url.pathname.startsWith('/sub/Sessions/')) { res.writeHead(204).end(); return; }
@@ -237,6 +248,12 @@ test('H-31, H-33, H-34, M-26: reverse-proxy URL dedup, Jellyfin/Emby codec cross
   assert.equal(mmPage.entries[0]?.overview, 'Plot summary');
   assert.ok(mmPage.entries[0]?.posterUrl?.includes('/sub/Items/'));
   const mmStream = await mm.prepare!(itemId, 0, mmTypes, false);
+  assert.deepEqual(deliveryRoutes, ['auto', 'proxy']);
+  assert.equal(new URL(mmStream.url).searchParams.get('streamDelivery'), 'proxy');
+  assert.ok('fallbackUrl' in mmStream && mmStream.fallbackUrl);
+  assert.equal(new URL(mmStream.fallbackUrl).searchParams.get('streamDelivery'), 'server');
+  assert.ok('streamStripStats' in mmStream);
+  assert.deepEqual(mmStream.streamStripStats, { deliveryMode: 'redirect-proxy' });
   // H-31: already-prefixed /sub/... must NOT become /sub/sub/...
   assert.ok(!mmStream.externalSubtitles[0]?.url.includes('/sub/sub/'));
   // H-34: isDefault and isForced preserved accurately.

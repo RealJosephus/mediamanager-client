@@ -165,6 +165,7 @@ export interface SourceStreamStripStats {
 export interface SourcePreparedStream {
   id: string;
   url: string;
+  fallbackUrl?: string;
   contentType?: string;
   extension?: string;
   hasAudio: boolean;

@@ -11,6 +11,7 @@ import { openHybridPlayback } from '@mediamanager/libmedia-custom/hybrid-playbac
 import type { PlaybackStatistics } from './playback-statistics';
 import { prepareSubtitleFiles, readRemoteSubtitleFonts, readSubtitleFonts, withSubtitleOverlays, type RemoteCaption } from './subtitle-overlays';
 import type { AssDialogueUpdate } from '@mediamanager/libmedia-custom/ass-overlay';
+import type { SourceStreamStripStats } from '@mediamanager/plugin-sdk';
 
 type Probe = Awaited<ReturnType<typeof inspectLocalMedia>>;
 type HybridFactory = Parameters<typeof openHybridPlayback<File | string>>[0]['createPlayer'];
@@ -230,6 +231,7 @@ function withOrderedSeeks(playback: FilePlayback, signal: AbortSignal, chapters 
 
 interface NetworkMovie {
   url: string; title: string; hasAudio: boolean; contentType?: string; extension?: string; startTime: number;
+  fallbackUrl?: string; streamStripStats?: SourceStreamStripStats;
   audioIndex?: number; audioIndices: readonly number[]; isHls?: boolean; playMethod?: 'DirectPlay' | 'DirectStream' | 'Transcode';
   externalSubtitles?: readonly { index: number; url: string; format: RemoteCaption['format']; title?: string; language?: string }[];
 }
@@ -239,16 +241,29 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
   const ordinal = movie.audioIndex === undefined ? -1 : movie.audioIndices.indexOf(movie.audioIndex);
   const preferredAudio = !movie.isHls && ordinal >= 0 && movie.audioIndices.length > 1
     ? { ordinal, count: movie.audioIndices.length, decoderAvailable: Boolean(movie.extension) } : undefined;
-  const session = await openMedia(surface, stage, { input: movie.url, title: movie.title, extension: movie.extension,
-    startTime: movie.startTime, audioIndex: movie.isHls ? undefined : movie.audioIndex, isHls: movie.isHls, playMethod: movie.playMethod,
-    native: movie.contentType ? { contentType: movie.contentType, hasAudio: movie.hasAudio, startTime: movie.startTime, crossOrigin: 'anonymous', preferredAudio } : undefined,
-  }, signal, onError, undefined, []);
+  async function open(input: string) {
+    let opening = true;
+    const playback = await openMedia(surface, stage, { input, title: movie.title, extension: movie.extension,
+      startTime: movie.startTime, audioIndex: movie.isHls ? undefined : movie.audioIndex, isHls: movie.isHls, playMethod: movie.playMethod,
+      native: movie.contentType ? { contentType: movie.contentType, hasAudio: movie.hasAudio, startTime: movie.startTime, crossOrigin: 'anonymous', preferredAudio } : undefined,
+    }, signal, message => { if (!opening || !movie.fallbackUrl) onError(message); }, undefined, []);
+    opening = false;
+    return playback;
+  }
+  let session: FilePlayback;
+  let streamStripStats = movie.streamStripStats;
+  try { session = await open(movie.url); }
+  catch (error) {
+    if (!movie.fallbackUrl || signal.aborted) throw error;
+    session = await open(movie.fallbackUrl);
+    streamStripStats = { deliveryMode: 'server' };
+  }
   const remoteCaptions: RemoteCaption[] = (movie.externalSubtitles ?? []).map((entry, position) => ({
     index: entry.index, url: entry.url, format: entry.format, language: entry.language,
     label: mediaTrackLabel({ title: entry.title, language: entry.language }, position + 1),
   }));
   const playback = await withSubtitleOverlays(session, surface, [], signal, onSubtitleError, remoteCaptions);
-  return withOrderedSeeks(playback, signal);
+  return withOrderedSeeks({ ...playback, statistics: () => ({ ...playback.statistics(), streamStripStats }) }, signal);
 }
 
 interface MediaInput {

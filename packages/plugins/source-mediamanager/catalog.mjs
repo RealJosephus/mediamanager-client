@@ -310,6 +310,29 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       typeof login.User?.Id !== 'string' || !guid.test(login.User.Id)) throw new Error('response');
   token = login.AccessToken;
   const items = 'Users/' + encodeURIComponent(login.User.Id) + '/Items';
+
+  /**
+   * @param {URL} original
+   * @returns {Promise<{ url: string, fallbackUrl?: string, streamStripStats: { deliveryMode: 'server' | 'proxy-via-server' | 'redirect-proxy' | 'redirect-302' } }>}
+   */
+  async function resolveDelivery(original) {
+    const fallback = new URL(original);
+    fallback.searchParams.set('streamDelivery', 'server');
+    for (const route of ['auto', 'proxy']) {
+      const target = new URL(original);
+      target.searchParams.set('streamDelivery', route);
+      try {
+        const response = await fetch(target, { method: 'HEAD', credentials: 'omit', cache: 'no-store',
+          referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(2500) });
+        if (!response.ok) continue;
+        const mode = response.headers.get('X-Stream-Strip-Mode');
+        const deliveryMode = mode === 'server' || mode === 'proxy-via-server' || mode === 'redirect-proxy' ? mode
+          : response.redirected ? 'redirect-302' : 'server';
+        return { url: target.href, fallbackUrl: deliveryMode === 'server' ? undefined : fallback.href, streamStripStats: { deliveryMode } };
+      } catch { /* Retry through the configured proxy when the direct origin denies cross-origin reads. */ }
+    }
+    return { url: fallback.href, streamStripStats: { deliveryMode: 'server' } };
+  }
   /** @typedef {{ audio?: number, subtitle?: number }} TrackSelection */
   /** @typedef {'DirectPlay' | 'DirectStream' | 'Transcode'} PlayMethod */
   /** @typedef {{ id: string, itemId: string, sourceId: string, playMethod: PlayMethod, activeEncoding: boolean, started: boolean, position: number, paused: boolean, tracks?: TrackSelection }} PlaybackSession */
@@ -508,7 +531,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         if (!DirectPlayProfiles.length && !canPlayHls) throw new Error('unsupported');
         const allowDirectPlay = requestedBitrate === undefined;
         const maxBitrate = requestedBitrate ?? 2147483647;
-        const result = await (await request('Items/' + encodeURIComponent(itemId) + '/PlaybackInfo', { method: 'POST', body: JSON.stringify({
+        const result = await (await request('Items/' + encodeURIComponent(itemId) + '/PlaybackInfo?streamDeliveryVersion=1', { method: 'POST', body: JSON.stringify({
           UserId: login.User.Id, MediaSourceId: requestedSourceId, StartTimeTicks: ticks(position),
           AudioStreamIndex: requestedAudio, SubtitleStreamIndex: -1, MaxStreamingBitrate: maxBitrate,
           EnableDirectPlay: allowDirectPlay, EnableDirectStream: canPlayHls, EnableTranscoding: canPlayHls,
@@ -604,9 +627,10 @@ export async function connectCatalog({ address, username, password, deviceId, ve
           const url = new URL('Videos/' + encodeURIComponent(itemId) + '/stream', root);
           url.search = new URLSearchParams({ Static: 'true', MediaSourceId: String(source.Id), DeviceId: deviceId,
             PlaySessionId: playback.id, ApiKey: token }).toString();
+          const delivery = result.MediaManagerStreamDeliveryVersion === 1 ? await resolveDelivery(url) : { url: url.href };
           // The capability probe uses a baseline AVC sample. The actual AVC configuration is in the MP4.
           return {
-            id: playback.id, url: url.href, contentType: format?.codec === 'h264' ? 'video/mp4' : format?.mime,
+            id: playback.id, ...delivery, contentType: format?.codec === 'h264' ? 'video/mp4' : format?.mime,
             extension: decoder?.extension, hasAudio: Boolean(audio), audioIndices, subtitleIndices, audioIndex, audioTracks,
             externalSubtitles, playMethod: /** @type {PlayMethod} */ ('DirectPlay'), isHls: false, qualities, selectedQualityId: 'original',
           };

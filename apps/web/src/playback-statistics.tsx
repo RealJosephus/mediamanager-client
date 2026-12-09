@@ -1,5 +1,6 @@
 import { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useState } from 'react';
+import type { SourceStreamStripStats } from '@mediamanager/plugin-sdk';
 
 export interface PlaybackStatistics {
   pipeline: string;
@@ -15,6 +16,7 @@ export interface PlaybackStatistics {
   dropped?: number;
   audioTrack?: string;
   syncErrorMs?: number;
+  streamStripStats?: SourceStreamStripStats;
 }
 
 export function StatisticsPanel({ read, source }: { read: () => PlaybackStatistics | Promise<PlaybackStatistics>; source?: string }) {
@@ -43,6 +45,8 @@ export function StatisticsPanel({ read, source }: { read: () => PlaybackStatisti
     [t('player:dimensions'), stats.width && stats.height ? `${stats.width} × ${stats.height}` : undefined],
     [t('player:renderedFrames'), stats.frames], [t('player:droppedFrames'), stats.dropped], [t('player:audioTrack'), stats.audioTrack],
     [t('player:syncError'), stats.syncErrorMs === undefined ? undefined : t('player:milliseconds', { value: (stats.syncErrorMs > 0 ? '+' : '') + stats.syncErrorMs.toFixed(2) })],
+    ['Stream delivery', stats.streamStripStats?.deliveryMode],
+    ['Bytes saved by track stripping', stats.streamStripStats?.strippedBytes],
   ] : [];
   return <details className="playback-stats" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{t('player:statistics')}</summary>
