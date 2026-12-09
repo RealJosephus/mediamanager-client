@@ -6,11 +6,18 @@
   "license": "GPL-3.0-or-later",
   "exports": {
     ".": "./src/index.ts",
-    "./library": "./src/library.ts"
+    "./library": "./src/library.ts",
+    "./photos": "./src/photos.ts"
+  },
+  "peerDependencies": {
+    "react": "19.3.1"
   },
   "dependencies": {
     "@mediamanager/host-core": "workspace:*",
     "@mediamanager/plugin-sdk": "workspace:*",
     "@mediamanager/sqlite-engine": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3"
   }
 }

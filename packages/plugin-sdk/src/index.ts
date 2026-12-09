@@ -22,6 +22,7 @@ export type SourceDomainCapability =
   | 'qualitySelection'
   | 'liveTvDvr'
   | 'reader'
+  | 'photos'
   | 'syncPlay'
   | 'userState'
   | 'crossSourceSyncHub'
@@ -278,6 +279,7 @@ export interface SourceBookProgressInput {
 }
 
 export interface SourcePhotoEntry {
+  kind: 'photo';
   id: string;
   title: string;
   imageUrl: string;
@@ -285,6 +287,18 @@ export interface SourcePhotoEntry {
   width?: number;
   height?: number;
   takenAt?: string;
+}
+
+export interface SourcePhotoAlbumEntry {
+  kind: 'album';
+  id: string;
+  title: string;
+  thumbnailUrl?: string;
+}
+
+export interface SourcePhotoPage {
+  entries: readonly (SourcePhotoEntry | SourcePhotoAlbumEntry)[];
+  next: number | null;
 }
 
 export interface SourceChannelEntry {
@@ -416,7 +430,7 @@ export interface SourceSession {
   browseBooks?(search: string, offset: number): Promise<SourceCatalogPage>;
   bookManifest?(itemId: string): Promise<SourceBookManifest>;
   reportBookProgress?(itemId: string, progress: SourceBookProgressInput): Promise<void>;
-  browsePhotos?(search: string, offset: number): Promise<{ entries: readonly SourcePhotoEntry[]; next: number | null }>;
+  browsePhotos?(search: string, offset: number, albumId?: string): Promise<SourcePhotoPage>;
   listChannels?(offset?: number): Promise<readonly SourceChannelEntry[]>;
   epgGrid?(startIso: string, endIso: string, channelIds?: readonly string[]): Promise<readonly SourceEpgProgram[]>;
   scheduleRecording?(request: SourceRecordingScheduleRequest): Promise<{ timerId: string; utcWindowNotice: boolean }>;
@@ -752,7 +766,7 @@ const VALID_HOST_CAPS = new Set<string>([
 ]);
 const VALID_SOURCE_CAPS = new Set<string>([
   'catalog', 'metadata', 'search', 'playback', 'vfs', 'urlResolver', 'streamExtractor',
-  'qualitySelection', 'liveTvDvr', 'reader', 'syncPlay', 'userState', 'crossSourceSyncHub', 'declarativeAdmin',
+  'qualitySelection', 'liveTvDvr', 'reader', 'photos', 'syncPlay', 'userState', 'crossSourceSyncHub', 'declarativeAdmin',
 ]);
 const VALID_UI_KINDS = new Set<string>([
   'text', 'secret', 'number', 'switch', 'select', 'multiselect', 'key-value-table',

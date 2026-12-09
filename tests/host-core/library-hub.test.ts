@@ -123,8 +123,10 @@ test('playback and favorites reach only the originating service and the selected
   assert.deepEqual(local && [local.positionSeconds, local.played, local.synced], [100, true, true]);
 
   online = true;
+  await store.upsertConnectionSlot({ ...origin, capabilities: origin.capabilities.filter(capability => capability !== 'photos') });
   const reopened = createLibraryHub(plugins, '0.1.0', { mediaStore: new ClientMediaStore(sqlite) });
   await reopened.restorePersistedState();
+  assert.ok((await reopened.listSlots()).slots.find(slot => slot.slotId === origin.slotId)?.capabilities.includes('photos'));
   await reopened.flushWatchQueue();
   assert.equal((await store.pendingWatchEvents(receiver.slotId)).length, 0);
   assert.deepEqual(uploads.map(upload => upload.event.eventId).sort(), pending.map(event => event.eventId).sort());

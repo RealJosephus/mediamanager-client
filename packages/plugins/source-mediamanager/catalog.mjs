@@ -429,6 +429,30 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       const next = offset + entries.length;
       return { entries, next: entries.length && next < result.TotalRecordCount ? next : null };
     },
+    /** @param {string} search @param {number} offset @param {string} [albumId]
+     * @returns {Promise<import('../../plugin-sdk/src/index.ts').SourcePhotoPage>} */
+    async browsePhotos(search, offset, albumId) {
+      if (albumId && !guid.test(albumId)) throw new Error('response');
+      const query = new URLSearchParams({ IncludeItemTypes: 'Photo,PhotoAlbum', Recursive: String(!albumId),
+        Fields: 'DateCreated,Width,Height', EnableUserData: 'false', EnableImages: 'true', EnableImageTypes: 'Primary',
+        EnableTotalRecordCount: 'true', SortBy: 'SortName', StartIndex: String(offset), Limit: String(pageSize) });
+      if (albumId) query.set('ParentId', albumId);
+      if (search) query.set('SearchTerm', search);
+      const data = await (await request(items + '?' + query)).json();
+      if (!Array.isArray(data.Items) || !Number.isSafeInteger(data.TotalRecordCount)) throw new Error('response');
+      const entries = [];
+      for (const item of data.Items) {
+        if (typeof item?.Name !== 'string' || !guid.test(item.Id ?? '')) continue;
+        const path = 'Items/' + item.Id + '/Images/Primary';
+        const thumbnailUrl = item.ImageTags?.Primary || item.Type === 'Photo' ? authorizedFile(path + '?MaxWidth=480&MaxHeight=480') : undefined;
+        if (item.Type === 'PhotoAlbum') entries.push({ kind: /** @type {const} */ ('album'), id: item.Id, title: item.Name, thumbnailUrl });
+        else if (item.Type === 'Photo' && (!item.MediaType || String(item.MediaType).toLowerCase() === 'photo')) entries.push({ kind: /** @type {const} */ ('photo'), id: item.Id,
+          title: item.Name, thumbnailUrl, imageUrl: authorizedFile(path + '?MaxWidth=4096&MaxHeight=4096'),
+          takenAt: item.PremiereDate ?? item.DateCreated, width: item.Width, height: item.Height });
+      }
+      const next = offset + data.Items.length;
+      return { entries, next: data.Items.length && next < data.TotalRecordCount ? next : null };
+    },
     /** @param {string} search @param {number} offset */
     async browseBooks(search, offset) {
       const query = new URLSearchParams({ IncludeItemTypes: 'Book', Recursive: 'true', Fields: 'Overview', EnableUserData: 'true',
@@ -872,6 +896,7 @@ async function openSource(values, context, loginSnapshot) {
     ingestCrossSourceWatchEvents: client.ingestCrossSourceWatchEvents,
     listCrossSourceWatchStates: client.listCrossSourceWatchStates,
     browseBooks: client.browseBooks,
+    browsePhotos: client.browsePhotos,
     /** @param {string} itemId */
     async bookManifest(itemId) {
       const book = await client.bookManifest(itemId);

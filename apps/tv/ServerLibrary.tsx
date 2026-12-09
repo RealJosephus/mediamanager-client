@@ -10,6 +10,7 @@ import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
 import { Action } from './Action';
 import { createLibraryDeviceId, openLibrary } from './library';
 import { VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
+import { PhotoLibrary } from './PhotoLibrary';
 
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
 type Inset = { paddingHorizontal: number; paddingVertical: number };
@@ -65,12 +66,14 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   const [movie, setMovie] = useState<LibraryMovie>();
   const [alternatives, setAlternatives] = useState<MergedCatalogEntry>();
   const [player, setPlayer] = useState<Run>();
+  const [photosOpen, setPhotosOpen] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const mounted = useRef(false), operation = useRef(false), focus = useRef<string | null>(null);
   const playerRef = useRef<Run | null>(null), device = useRef<string | null>(null);
   const originSlots = slots.filter(slot => slot.playable && !slot.isApiKeyAdmin);
   const sourceSlot = originSlots.find(slot => slot.slotId === scope) ?? originSlots[0];
+  const photoSlots = originSlots.filter(slot => slot.capabilities.includes('photos'));
 
   async function load(target: Hub, kind: Shelf, slotId: string, term: string, offset: number): Promise<Catalog> {
     if (kind === 'next') {
@@ -115,14 +118,14 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   }, []);
 
   useEffect(() => {
-    if (!hub || !slots.length || movie || series || sources) return;
+    if (!hub || !slots.length || movie || series || sources || photosOpen) return;
     let active = true;
     const slot = shelf === 'next' || shelf === 'resume' ? sourceSlot?.slotId : scope;
     load(hub, shelf, slot ?? '', query, 0).then(page => { if (active) setCatalog(page); }, () => {
       if (active) setError(t('library:requestError'));
     });
     return () => { active = false; };
-  }, [hub, slots, shelf, scope, query, sources, movie, series, sourceSlot?.slotId, t]);
+  }, [hub, slots, shelf, scope, query, sources, movie, series, photosOpen, sourceSlot?.slotId, t]);
 
   function refreshSlots(target: Hub) {
     return Promise.all([target.listSlots(), target.listPlugins(), target.watchSyncDestinations()]);
@@ -241,6 +244,8 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
 
   if (player) return <VideoPlayer key={player.stream.id} item={{ uri: player.stream.url, name: player.movie.title }}
     insets={insets} close={stopPlayback} network={player.network} />;
+  if (photosOpen && hub && photoSlots.length) return <PhotoLibrary hub={hub} slots={photoSlots} insets={insets}
+    currentSlot={sourceSlot?.slotId} close={() => setPhotosOpen(false)} />;
 
   const heading = login?.name ?? (sources ? t('library:sources') : movie?.title ?? series?.detail.title ?? t('library:library'));
   const visibleError = error && <Text accessibilityRole="alert" className="text-lg text-red-200">{error}</Text>;
@@ -314,6 +319,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
         <Action label={t('library:shows')} checked={shelf === 'series'} press={() => changeShelf('series')} />
         {!!sourceSlot && <Action label={t('library:continueWatching')} checked={shelf === 'resume'} press={() => changeShelf('resume')} />}
         {!!sourceSlot && <Action label={t('library:nextUp')} checked={shelf === 'next'} press={() => changeShelf('next')} />}
+        {photoSlots.length > 0 && <Action label={t('player:photos')} press={() => setPhotosOpen(true)} />}
       </View>
       {(shelf === 'movie' || shelf === 'series') && <TextInput accessibilityLabel={t('library:search')} value={search} onChangeText={setSearch}
         className="bg-stage text-ink rounded-lg px-4 py-2 text-xl" onSubmitEditing={() => {

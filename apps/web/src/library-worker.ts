@@ -31,6 +31,7 @@ async function execute(command: LibraryRequest) {
     case 'listSlots': return hub.listSlots();
     case 'realtimeSlots': return hub.realtimeSlots();
     case 'browseBooks': return hub.browseBooks(...command.args);
+    case 'browsePhotos': return hub.browsePhotos(...command.args);
     case 'bookManifest': return hub.bookManifest(...command.args);
     case 'reportBookProgress': return hub.reportBookProgress(...command.args);
     case 'selectSlot': return hub.selectSlot(...command.args);

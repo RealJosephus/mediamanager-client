@@ -7,7 +7,7 @@ import {
 } from '@mediamanager/host-core';
 import {
   createMemoryBackend, createScopedStorage, type KeyValueBackend, type ProviderIds, type CrossSourceWatchState,
-  type SourceBookManifest, type SourceBookProgressInput,
+  type SourceBookManifest, type SourceBookProgressInput, type SourcePhotoPage,
   type SourceCatalogPage, type SourceDomainCapability, type SourceEpisodeEntry, type SourceNextUpPage,
   type SourcePlugin, type SourcePluginFieldValues, type SourcePreparedStream, type SourcePrepareOptions,
   type SourceSeriesDetail, type SourceSession, type SourceVideoDetail, type UiSchemaDocument, type SourceRealtimeConnection,
@@ -180,7 +180,11 @@ export function createLibraryHub(
       try {
         const session = await plugin.restore(contextFor(slot.pluginId, slot.slotId, slot.deviceId, slot.address));
         if (session.serverId !== slot.serverId || session.userId !== slot.userId) continue;
-        runtimes.set(slot.slotId, { slot, session });
+        const capabilities = plugin.manifest.sourceCapabilities ?? [];
+        const restored = capabilities.length === slot.capabilities.length && capabilities.every(capability => slot.capabilities.includes(capability))
+          ? slot : { ...slot, capabilities };
+        if (restored !== slot) await mediaStore.upsertConnectionSlot(restored);
+        runtimes.set(slot.slotId, { slot: restored, session });
       } catch { /* A missing plugin or invalid session does not block the rest of the library. */ }
     }
     priorityOrder.splice(0, priorityOrder.length, ...eligible.filter(slot => runtimes.has(slot.slotId)).map(slot => slot.slotId));
@@ -375,6 +379,12 @@ export function createLibraryHub(
       const { session } = requirePlayable(slotId);
       if (!session.bookManifest) throw new Error('unsupported');
       return { ...await session.bookManifest(itemId), slotId };
+    },
+
+    async browsePhotos(search: string, offset: number, slotId: string, albumId?: string): Promise<SourcePhotoPage> {
+      const { session, slot } = requirePlayable(slotId);
+      if (!isPersonalMediaSlot(slot) || !session.browsePhotos) throw new Error('unsupported');
+      return session.browsePhotos(search, offset, albumId);
     },
 
     async reportBookProgress(itemId: string, progress: SourceBookProgressInput, slotId: string) {

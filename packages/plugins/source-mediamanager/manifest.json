@@ -12,6 +12,7 @@
     "playback",
     "qualitySelection",
     "reader",
+    "photos",
     "userState",
     "crossSourceSyncHub",
     "declarativeAdmin"
