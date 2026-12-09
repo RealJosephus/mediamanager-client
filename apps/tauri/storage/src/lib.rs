@@ -41,7 +41,8 @@ impl MediaStore {
     }
 
     pub fn delete_connection_slot(&mut self, slot_id: &str) -> Result<()> {
-        self.0.execute("DELETE FROM connection_slot WHERE slot_id = ?1", [slot_id])?;
+        self.0
+            .execute("DELETE FROM connection_slot WHERE slot_id = ?1", [slot_id])?;
         Ok(())
     }
 
@@ -272,10 +273,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("media.sqlite3");
         let db = MediaStore::open(&file).unwrap();
+        db.0.execute(
+            "INSERT INTO connection_slot (slot_id, plugin_id, server_id, server_name, device_id, playable, is_api_key_admin)
+             VALUES ('slot-a', 'source-plugin-a', 'server', 'Server', 'device', 1, 0)",
+            [],
+        ).unwrap();
         db.plugin_storage_set("source-plugin-a", "slot-a", "token", "tok-a", 100)
             .unwrap();
         db.plugin_storage_set("source-plugin-a", "slot-b", "token", "tok-b", 100)
             .unwrap();
+        db.plugin_storage_set(
+            "source-plugin-b",
+            "slot-a",
+            "token",
+            "tok-other-plugin",
+            100,
+        )
+        .unwrap();
         assert_eq!(
             db.plugin_storage_get("source-plugin-a", "slot-a", "token")
                 .unwrap()
@@ -288,7 +302,6 @@ mod tests {
                 .as_deref(),
             Some("tok-b")
         );
-
         let newer = WatchProgress {
             slot_id: "mm-1".into(),
             item_id: "movie-1".into(),
@@ -348,6 +361,12 @@ mod tests {
                 .unwrap()
                 .as_deref(),
             Some("tok-b")
+        );
+        assert_eq!(
+            db.plugin_storage_get("source-plugin-b", "slot-a", "token")
+                .unwrap()
+                .as_deref(),
+            Some("tok-other-plugin")
         );
     }
 }
