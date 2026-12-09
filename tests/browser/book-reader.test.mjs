@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import test from 'node:test';
+import { chromium, webkit } from 'playwright';
+import { createPlayerServer } from '../../apps/web/serve.mjs';
+
+const userId = 'a'.repeat(32), token = 'b'.repeat(32);
+const samples = [
+  ['epub', 'EPUB Text', 'text.epub'],
+  ['cbz', 'Ranged Comic', 'pages.cbz'],
+  ['cbr', 'RAR Comic', 'pages.cbr'],
+  ['cb7', 'Solid Archive Comic', 'pages.cb7'],
+  ['pdf', 'Paged PDF', 'layout.pdf'],
+];
+
+for (const engine of [chromium, webkit]) test(engine.name() + ' reads EPUB, ranged CBZ, solid archives and PDF from the source library', async t => {
+  const contents = new Map(await Promise.all(samples.map(async ([format, Name, file], index) => {
+    const Id = String(index + 1).repeat(32);
+    return [Id, { format, Id, Name, bytes: await readFile(join(process.env.MM_BOOK_FIXTURES ?? '.test-input/books', file)), position: 0 }];
+  })));
+  const reads = [], saves = [];
+  const server = await createPlayerServer();
+  const serveApp = server.listeners('request')[0];
+  server.off('request', serveApp);
+  server.on('request', async (request, response) => {
+    const url = new URL(request.url, 'http://localhost'), path = url.pathname;
+    if (!path.startsWith('/media/')) return serveApp(request, response);
+    const parts = [];
+    for await (const part of request) parts.push(part);
+    const body = parts.length ? JSON.parse(Buffer.concat(parts)) : undefined;
+    const json = (status, data) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (path === '/media/Users/AuthenticateByName') return json(200, { User: { Id: userId, Name: 'Reader' }, AccessToken: token });
+    const route = /^\/media\/MediaManager\/Books\/([0-9]+)(?:\/(File|Progress))?$/.exec(path);
+    const book = route && contents.get(route[1]);
+    if (book && route[2] === 'File' && url.searchParams.get('ApiKey') === token) {
+      const { bytes, format } = book;
+      const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '');
+      const start = range ? Number(range[1]) : 0, end = range?.[2] ? Math.min(Number(range[2]), bytes.length - 1) : bytes.length - 1;
+      if (start > end) return response.writeHead(416, { 'Content-Range': 'bytes */' + bytes.length }).end();
+      reads.push({ format, method: request.method, range: Boolean(range), length: end + 1 - start, size: bytes.length });
+      if (range) response.setHeader('Content-Range', 'bytes ' + start + '-' + end + '/' + bytes.length);
+      return response.writeHead(range ? 206 : 200, { 'Content-Length': end + 1 - start, 'Accept-Ranges': 'bytes', ETag: '"book-fixture"',
+        'Content-Type': format === 'pdf' ? 'application/pdf' : 'application/octet-stream' })
+        .end(request.method === 'HEAD' ? undefined : bytes.subarray(start, end + 1));
+    }
+    if (!request.headers.authorization?.includes('Token="' + token + '"')) return json(401, {});
+    if (path === '/media/Users/' + userId + '/Items') {
+      const entries = url.searchParams.get('IncludeItemTypes') === 'Book' ? [...contents.values()].map(({ Id, Name }) => ({ Id, Name, Type: 'Book' })) : [];
+      return json(200, { Items: entries, TotalRecordCount: entries.length });
+    }
+    if (book && route[2] === 'Progress' && request.method === 'PUT') {
+      const ticks = body.Page !== undefined ? body.Page * 10000 : Math.round(body.Fraction * 10000000);
+      book.position = ticks;
+      saves.push({ format: book.format, body });
+      return response.writeHead(204).end();
+    }
+    if (book && !route[2]) return json(200, { Id: book.Id, Name: book.Name, Container: book.format,
+      RunTimeTicks: book.format === 'epub' ? 10000000 : 20000, PageCount: book.format === 'epub' ? undefined : 2,
+      PlaybackPositionTicks: book.position, Played: false });
+    return json(404, {});
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const browser = await engine.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(15000);
+  page.on('pageerror', error => t.diagnostic(error.stack));
+  page.on('console', message => { if (message.type() === 'error') t.diagnostic(message.text()); });
+  await page.goto(origin);
+  await page.getByRole('button', { name: 'Media library' }).click();
+  await page.getByLabel('Server URL').fill(origin + '/media');
+  await page.getByLabel('Username').fill('Reader');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('button', { name: 'Books', exact: true }).click();
+  const open = title => page.getByRole('button', { name: title, exact: true }).click();
+  const next = () => page.getByRole('button', { name: 'Next page', exact: true }).click();
+  const back = () => page.getByRole('button', { name: 'Back to books' }).click();
+  const content = page.locator('.reader-surface');
+  async function chapter(text) {
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
+      for (const frame of page.frames()) {
+        if (frame.url().startsWith('blob:') && await frame.getByRole('heading', { name: text }).isVisible()) return frame;
+      }
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    throw new Error('EPUB chapter did not render: ' + text);
+  }
+  await open('EPUB Text');
+  const first = await chapter('The first chapter');
+  assert.match(await first.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content'), /script-src 'none'/u);
+  await next();
+  await chapter('The second chapter');
+  await back();
+  assert.ok(saves.some(entry => entry.format === 'epub' && entry.body.Fraction > 0));
+  await open('EPUB Text');
+  await chapter('The second chapter');
+  await back();
+  for (const title of ['Ranged Comic', 'RAR Comic', 'Solid Archive Comic']) {
+    await open(title);
+    await content.getByRole('img', { name: 'Page 1', exact: true }).waitFor();
+    await next();
+    await content.getByRole('img', { name: 'Page 2', exact: true }).waitFor();
+    await back();
+    await open(title);
+    await content.getByRole('img', { name: 'Page 2', exact: true }).waitFor();
+    await back();
+  }
+  await open('Paged PDF');
+  await content.getByText('The first PDF page', { exact: true }).waitFor();
+  await next();
+  await content.getByText('The second PDF page', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Mark as read', exact: true }).click();
+  await back();
+  assert.deepEqual(saves.filter(entry => entry.format === 'pdf').at(-1)?.body, { Page: 1, Finished: true });
+  assert.ok(reads.some(entry => entry.format === 'pdf' && entry.range));
+  for (const format of ['epub', 'cbz']) {
+    const requests = reads.filter(entry => entry.format === format && entry.method === 'GET');
+    assert.ok(requests.length && requests.every(entry => entry.range && entry.length < entry.size), JSON.stringify(requests));
+  }
+});

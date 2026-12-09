@@ -3,10 +3,10 @@ import { useMessages } from '@mediamanager/i18n/react';
 import {
   resolveSchemaText, type SourcePluginFieldValues, type UiSchemaDocument, type UiSchemaField,
 } from '@mediamanager/plugin-sdk';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   createDeviceId, openLibrarySource,
-  type ConnectionSlot, type LibraryEpisode, type LibraryMovie, type LibraryNextUpPage, type LibraryPage,
+  type ConnectionSlot, type LibraryBook, type LibraryEpisode, type LibraryMovie, type LibraryNextUpPage, type LibraryPage,
   type LibrarySeries, type LibrarySeriesPage, type MergedBrowseResult, type MergedCatalogEntry,
   type RegisteredSourcePluginInfo,
 } from './library-source';
@@ -15,7 +15,8 @@ import { ChoiceMenu, SettingSwitch } from './selection-controls';
 
 type Source = ReturnType<typeof openLibrarySource>;
 type LibraryMessage = Extract<MessageKey, `library:${string}`>;
-type LibrarySection = 'movies' | 'resume' | 'shows' | 'nextUp';
+type LibrarySection = 'movies' | 'resume' | 'shows' | 'nextUp' | 'books';
+const BookReader = lazy(() => import('./book-reader'));
 
 function formatEpisodeTag(t: ReturnType<typeof useMessages>, item: { seasonNumber?: number; episodeNumber?: number; episodeNumberEnd?: number }) {
   const { seasonNumber, episodeNumber, episodeNumberEnd } = item;
@@ -74,6 +75,9 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   const [section, setSection] = useState<LibrarySection>('movies');
   const [draft, setDraft] = useState(''), [search, setSearch] = useState('');
   const [seriesDraft, setSeriesDraft] = useState(''), [seriesSearch, setSeriesSearch] = useState('');
+  const [bookDraft, setBookDraft] = useState(''), [bookSearch, setBookSearch] = useState('');
+  const [bookPage, setBookPage] = useState<LibraryPage & { slotId: string }>();
+  const [book, setBook] = useState<LibraryBook>();
   const [page, setPage] = useState<LibraryPage>();
   const [seriesPage, setSeriesPage] = useState<LibrarySeriesPage>();
   const [nextUpPage, setNextUpPage] = useState<LibraryNextUpPage>();
@@ -129,6 +133,8 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
           setMergedPage(undefined);
           setMovie(undefined);
           setSeries(undefined);
+          setBook(undefined);
+          setBookPage(undefined);
           return;
         }
         if (!needsCatalog) return;
@@ -169,7 +175,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
       else seriesTitle.current?.focus();
     } else if (selectedSeries.current) (selectedSeries.current.isConnected ? selectedSeries.current : listHeading.current)?.focus();
     else if (selected.current) (selected.current.isConnected ? selected.current : listHeading.current)?.focus();
-  }, [movie, metadataOnlyItem, series]);
+  }, [movie, metadataOnlyItem, series, book]);
 
   function selectPlugin(nextId: string) {
     pendingDeviceId.current = undefined;
@@ -190,6 +196,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
     setSection('movies'); setPage(undefined); setSeriesPage(undefined); setNextUpPage(undefined); setMergedPage(undefined);
     setActiveMergedEntry(undefined); setMetadataOnlyItem(undefined);
     setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined); setMovie(undefined);
+    setBook(undefined); setBookPage(undefined); setBookDraft(''); setBookSearch('');
     setDraft(''); setSearch(''); setSeriesDraft(''); setSeriesSearch('');
     resetForm();
     selected.current = null; selectedSeries.current = null;
@@ -265,6 +272,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
       setSection('movies');
       setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined);
       setMovie(undefined); setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
+      setBook(undefined); setBookPage(undefined);
       if (merged) {
         setMergedMode(list.slots.length > 1 || !list.slots[0]?.playable);
         setMergedPage(merged);
@@ -346,6 +354,18 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
       setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
       setNextUpPage(current => {
         if (!offset || !current) return result;
+        const ids = new Set(current.entries.map(entry => entry.id));
+        return { ...result, entries: current.entries.concat(result.entries.filter(entry => !ids.has(entry.id))) };
+      });
+    });
+  }
+
+  function browseBooks(query: string, offset = 0, slot = activeSlotId) {
+    void run(active => active.call('browseBooks', query, offset, slot), result => {
+      setSection('books');
+      setBookSearch(query);
+      setBookPage(current => {
+        if (!offset || !current || current.slotId !== result.slotId) return result;
         const ids = new Set(current.entries.map(entry => entry.id));
         return { ...result, entries: current.entries.concat(result.entries.filter(entry => !ids.has(entry.id))) };
       });
@@ -544,12 +564,13 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
 
   const currentEpisodeIndex = movie && episodes ? episodes.findIndex(entry => entry.id === movie.id) : -1;
   const followingEpisode = currentEpisodeIndex >= 0 && episodes ? episodes[currentEpisodeIndex + 1] : undefined;
-  const headingKey: LibraryMessage = section === 'resume' ? 'library:continueWatching'
+  const headingKey: LibraryMessage = section === 'books' ? 'library:books' : section === 'resume' ? 'library:continueWatching'
     : section === 'shows' ? 'library:shows' : section === 'nextUp' ? 'library:nextUp' : 'library:movies';
   const backKey: LibraryMessage = section === 'shows' && series ? 'library:backToEpisodes'
     : section === 'nextUp' ? 'library:backToNextUp' : 'library:back';
   const detailEpisodeCode = movie && movie.type === 'episode' ? formatEpisodeTag(t, movie) : '';
   const hasPlayableSlot = slots.some(slot => slot.playable);
+  const readerSlots = slots.filter(slot => slot.playable && slot.capabilities.includes('reader'));
   const showMergedList = Boolean(mergedPage && (effectiveMerged || (!hasPlayableSlot && (section === 'movies' || section === 'shows'))));
 
   const pluginTogglePanel = plugins.length > 0 && <section className="sources-panel" aria-label={t('library:installedPlugins')}>
@@ -583,6 +604,12 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
     </div>
   </form>;
 
+  if (book && source.current) return <section className="server-library">
+    <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
+      <BookReader key={book.slotId + ':' + book.id} book={book} source={source.current} release={release}
+        back={() => setBook(undefined)} />
+    </Suspense>
+  </section>;
   return <section className="server-library" aria-busy={busy}>
     {!connected ? <>
       <div className="library-heading">
@@ -652,6 +679,8 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
               onClick={() => browseShows(seriesSearch, 0)}>{t('library:shows')}</button>}
             {hasPlayableSlot && section !== 'nextUp' && <button className="secondary" disabled={busy}
               onClick={() => browseNextUp(0)}>{t('library:nextUp')}</button>}
+            {readerSlots.length > 0 && section !== 'books' && <button className="secondary" disabled={busy}
+              onClick={() => browseBooks(bookSearch)}>{t('library:books')}</button>}
           </div>
         </div>
         {section === 'movies' && <form className="library-search" role="search" onSubmit={event => { event.preventDefault(); browseMovies(draft.trim(), 0, false); }}>
@@ -662,6 +691,30 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
           <label>{t('library:searchShows')}<input type="search" value={seriesDraft} onChange={event => setSeriesDraft(event.target.value)} /></label>
           <button className="secondary" disabled={busy}>{t('library:search')}</button>
         </form>}
+        {section === 'books' && bookPage && <>
+          {readerSlots.length > 1 && <ChoiceMenu<string> label={t('library:activeSource')} value={bookPage.slotId} disabled={busy}
+            choices={readerSlots.map(slot => ({ value: slot.slotId, label: slot.serverName }))}
+            onChange={slotId => browseBooks(bookSearch, 0, slotId)} />}
+          <form className="library-search" role="search" onSubmit={event => {
+            event.preventDefault(); browseBooks(bookDraft.trim(), 0, bookPage.slotId);
+          }}>
+            <label>{t('library:searchBooks')}<input type="search" value={bookDraft} onChange={event => setBookDraft(event.target.value)} /></label>
+            <button className="secondary" disabled={busy}>{t('library:search')}</button>
+          </form>
+          {bookPage.entries.length ? <ul className="library-movies">{bookPage.entries.map(entry => <li key={entry.id}>
+            <button disabled={busy} onClick={event => {
+              selected.current = event.currentTarget;
+              void run(active => active.call('bookManifest', entry.id, bookPage.slotId), setBook);
+            }}>
+              <span className="library-item-title">
+                {entry.posterUrl && <img className="library-poster" src={entry.posterUrl} alt="" loading="lazy" />}
+                <span dir="auto">{entry.title}</span>
+              </span>
+            </button>
+          </li>)}</ul> : <p>{t('library:noBooks')}</p>}
+          {bookPage.next != null && <button className="secondary" disabled={busy}
+            onClick={() => browseBooks(bookSearch, bookPage.next!, bookPage.slotId)}>{t('library:loadMoreBooks')}</button>}
+        </>}
         {showMergedList && mergedPage && <>
           {mergedPage.warnings.length > 0 && <p role="status">{t('library:sourceUnavailable', { names: mergedPage.warnings.join(', ') })}</p>}
           {mergedPage.entries.length ? <ul className="library-movies">{mergedPage.entries.map(entry => <li key={entry.key}>

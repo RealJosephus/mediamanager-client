@@ -173,7 +173,7 @@ function extractProviderIds(raw) {
 /**
  * @typedef {{ Id?: string, Name?: string, RunTimeTicks?: number | string, Container?: string, Bitrate?: number }} MediaSourceDto
  * @typedef {{ PlaybackPositionTicks?: number | string, Played?: boolean, UnplayedItemCount?: number }} UserDataDto
- * @typedef {{ Id?: string, Name?: string, Type?: string, ProductionYear?: number, PremiereDate?: string, EndDate?: string,
+ * @typedef {{ Id?: string, Name?: string, Type?: string, Container?: string, Path?: string, ProductionYear?: number, PremiereDate?: string, EndDate?: string,
  *   Overview?: string, RunTimeTicks?: number | string, Chapters?: unknown, ProviderIds?: Record<string, unknown>,
  *   ImageTags?: Record<string, unknown>,
  *   SeriesId?: string, SeriesName?: string, SeasonId?: string,
@@ -299,7 +299,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     } catch {
       throw new Error('request');
     }
-    if (!response.ok) throw new Error(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' : 'request');
+    if (!response.ok) throw Object.assign(new Error(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' : 'request'), { status: response.status });
     return response;
   }
   /** @type {CatalogLogin} */
@@ -310,6 +310,14 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       typeof login.User?.Id !== 'string' || !guid.test(login.User.Id)) throw new Error('response');
   token = login.AccessToken;
   const items = 'Users/' + encodeURIComponent(login.User.Id) + '/Items';
+  /** @type {Map<string, { modern: boolean, durationKnown: boolean }>} */
+  const books = new Map();
+  /** @param {string} relative */
+  const authorizedFile = relative => {
+    const url = new URL(relative, root);
+    url.searchParams.set('ApiKey', token);
+    return url.href;
+  };
 
   /**
    * @param {URL} original
@@ -405,6 +413,61 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       const entries = /** @type {ItemDto[]} */ (result.Items).map(item => movie(item, root));
       const next = offset + entries.length;
       return { entries, next: entries.length && next < result.TotalRecordCount ? next : null };
+    },
+    /** @param {string} search @param {number} offset */
+    async browseBooks(search, offset) {
+      const query = new URLSearchParams({ IncludeItemTypes: 'Book', Recursive: 'true', Fields: 'Overview', EnableUserData: 'true',
+        EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1', EnableTotalRecordCount: 'true',
+        SortBy: 'SortName', StartIndex: String(offset), Limit: String(pageSize) });
+      if (search.trim()) query.set('SearchTerm', search.trim());
+      const result = await (await request(items + '?' + query)).json();
+      if (!Array.isArray(result.Items) || !Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0) throw new Error('response');
+      const entries = /** @type {ItemDto[]} */ (result.Items).map(item => {
+        if (item.Type !== 'Book' || !guid.test(item.Id ?? '') || typeof item.Name !== 'string') throw new Error('response');
+        return { id: String(item.Id), title: item.Name, overview: item.Overview ?? '', posterUrl: primaryPosterUrl(item, root), duration: 0, position: 0 };
+      });
+      const next = offset + entries.length;
+      return { entries, next: entries.length && next < result.TotalRecordCount ? next : null };
+    },
+    /** @param {string} itemId @returns {Promise<import('../../plugin-sdk/src/index.ts').SourceBookManifest>} */
+    async bookManifest(itemId) {
+      if (!guid.test(itemId)) throw new Error('response');
+      const bookRoute = 'MediaManager/Books/' + encodeURIComponent(itemId);
+      let modern = true;
+      let data;
+      try { data = await (await request(bookRoute)).json(); }
+      catch (error) {
+        if (!(error && typeof error === 'object' && 'status' in error && error.status === 404)) throw error;
+        modern = false;
+        data = await (await request(items + '/' + encodeURIComponent(itemId) + '?Fields=Path,MediaSources')).json();
+        if (data.Type !== 'Book') throw new Error('response');
+      }
+      if (!data || !sameId(String(data.Id ?? ''), itemId) || typeof data.Name !== 'string') throw new Error('response');
+      const format = String(data.Container || data.MediaSources?.[0]?.Container || /\.([a-z0-9]+)$/i.exec(data.Path ?? '')?.[1] || '').toLowerCase();
+      if (format !== 'epub' && format !== 'cbz' && format !== 'cbr' && format !== 'cb7' && format !== 'cbt' && format !== 'pdf') throw new Error('unsupported');
+      const durationKnown = Number(data.RunTimeTicks) > 0;
+      const pageCount = Number.isSafeInteger(data.PageCount) && data.PageCount > 0 ? Number(data.PageCount) : undefined;
+      const ticks = Math.max(0, Number(data.PlaybackPositionTicks ?? data.UserData?.PlaybackPositionTicks ?? 0) || 0);
+      const position = format === 'epub' ? Math.min(1, ticks / 10000000) : Math.floor(ticks / 10000);
+      books.set(itemId, { modern, durationKnown });
+      return { id: itemId, title: data.Name, format, durationKnown, pageCount, position,
+        finished: (data.Played ?? data.UserData?.Played) === true,
+        url: authorizedFile(modern ? bookRoute + '/File' : 'Items/' + encodeURIComponent(itemId) + '/File') };
+    },
+    /** @param {string} itemId @param {import('../../plugin-sdk/src/index.ts').SourceBookProgressInput} progress */
+    async reportBookProgress(itemId, progress) {
+      if (!guid.test(itemId)) throw new Error('response');
+      const book = books.get(itemId);
+      if (!book) throw new Error('response');
+      if (book.modern) {
+        await request('MediaManager/Books/' + encodeURIComponent(itemId) + '/Progress', { method: 'PUT', keepalive: true,
+          body: JSON.stringify({ Page: progress.page, Fraction: progress.fraction, Finished: progress.finished }) });
+      } else if (book.durationKnown) {
+        const ticks = progress.fraction !== undefined ? Math.round(progress.fraction * 10000000) : (progress.page ?? 0) * 10000;
+        await request('Sessions/Playing/Progress', { method: 'POST', keepalive: true, body: JSON.stringify({ ItemId: itemId,
+          PositionTicks: ticks, IsPaused: true, PlayMethod: 'DirectPlay' }) });
+        if (progress.finished) await request('Users/' + encodeURIComponent(login.User.Id) + '/PlayedItems/' + encodeURIComponent(itemId), { method: 'POST' });
+      }
     },
     /** @param {string} search @param {number} offset */
     async browseSeries(search, offset) {
@@ -747,6 +810,25 @@ async function openSource(values, context, loginSnapshot) {
     nextUp: offset => client.nextUp(offset),
     /** @param {string} itemId @param {string} [selectedVersionId] */
     details: (itemId, selectedVersionId) => client.details(itemId, selectedVersionId),
+    browseBooks: client.browseBooks,
+    /** @param {string} itemId */
+    async bookManifest(itemId) {
+      const book = await client.bookManifest(itemId);
+      if (book.durationKnown) return book;
+      try {
+        const saved = JSON.parse(await context.storage.get('book-position:' + itemId) ?? 'null');
+        const position = book.format === 'epub' ? saved?.fraction : saved?.page;
+        if (typeof position === 'number' && Number.isFinite(position) && position >= 0) {
+          return { ...book, position, finished: book.finished || saved.finished === true };
+        }
+      } catch { /* Invalid local book state does not prevent reopening the source. */ }
+      return book;
+    },
+    /** @param {string} itemId @param {import('../../plugin-sdk/src/index.ts').SourceBookProgressInput} progress */
+    async reportBookProgress(itemId, progress) {
+      await context.storage.set('book-position:' + itemId, JSON.stringify(progress));
+      await client.reportBookProgress(itemId, progress);
+    },
     /** @param {string} itemId @param {number} position @param {readonly string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
     prepare: (itemId, position, supported, useDecoder, options) => client.prepare(itemId, position, [...supported], useDecoder, options),
     /** @param {string} sessionId @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {{ audio?: number, subtitle?: number }} [tracks] */

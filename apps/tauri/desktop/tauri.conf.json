@@ -10,7 +10,7 @@
       "width": 960, "height": 540, "minWidth": 320, "minHeight": 180,
       "transparent": true, "visible": false
     }],
-    "security": { "csp": "default-src 'self'; worker-src 'self'; connect-src 'self' ipc: http://ipc.localhost http: https: ws: wss:; img-src 'self' data: http: https:; style-src 'self' 'unsafe-inline'" }
+    "security": { "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; frame-src blob:; connect-src 'self' ipc: http://ipc.localhost http: https: ws: wss:; img-src 'self' blob: data: http: https:; style-src 'self' 'unsafe-inline' blob:; font-src 'self' blob: data:" }
   },
   "bundle": { "active": false, "icon": ["../../web/public/app-icon-192.png", "icons/app.ico"] }
 }

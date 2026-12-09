@@ -1,0 +1,88 @@
+"""Write original EPUB, CBZ, RAR, solid 7z and PDF fixtures for the reader."""
+import binascii
+import struct
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve()
+root.mkdir(parents=True, exist_ok=True)
+
+
+def image(color):
+    import zlib
+
+    def chunk(name, data):
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", binascii.crc32(name + data))
+
+    pixels = (b"\x00" + bytes(color) * 32) * 24
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", 32, 24, 8, 2, 0, 0, 0)) + \
+        chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b"")
+
+
+pages = {"10.png": image((240, 16, 16)), "2.png": image((16, 240, 16))}
+with zipfile.ZipFile(root / "pages.cbz", "w") as archive:
+    for name, data in pages.items():
+        archive.writestr(name, data)
+    archive.writestr("ComicInfo.xml", b" " * 220_000)
+
+with zipfile.ZipFile(root / "text.epub", "w") as archive:
+    archive.writestr("mimetype", "application/epub+zip")
+    archive.writestr("padding.bin", b"\x00" * 220_000)
+    archive.writestr("META-INF/container.xml", """<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+      <rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>""")
+    archive.writestr("book.opf", """<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uuid">
+      <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uuid">reader-fixture</dc:identifier>
+      <dc:title>EPUB Text</dc:title><dc:language>en</dc:language></metadata>
+      <manifest><item id="first" media-type="application/xhtml+xml" href="first.xhtml"/>
+      <item id="second" media-type="application/xhtml+xml" href="second.xhtml"/></manifest>
+      <spine><itemref idref="first"/><itemref idref="second"/></spine></package>""")
+    for name, heading in [("first.xhtml", "The first chapter"), ("second.xhtml", "The second chapter")]:
+        archive.writestr(name, f"""<html xmlns="http://www.w3.org/1999/xhtml"><head><title>{heading}</title></head>
+          <body><h1>{heading}</h1><p>MediaManager reader fixture</p></body></html>""")
+
+
+def rar_header(kind, flags, body=b""):
+    data = struct.pack("<BHH", kind, flags, 7 + len(body)) + body
+    return struct.pack("<H", binascii.crc32(data) & 0xFFFF) + data
+
+
+rar = bytearray(b"Rar!\x1a\x07\x00")
+rar.extend(rar_header(0x73, 0, b"\x00" * 6))
+for name, data in pages.items():
+    filename = name.encode("ascii")
+    fields = struct.pack("<IIBIIBBHI", len(data), len(data), 3, binascii.crc32(data), 0x50210000,
+                         20, 0x30, len(filename), 0o100644)
+    rar.extend(rar_header(0x74, 0x8000, fields + filename))
+    rar.extend(data)
+rar.extend(rar_header(0x7B, 0x4000))
+(root / "pages.cbr").write_bytes(rar)
+
+for name, data in pages.items():
+    (root / name).write_bytes(data)
+subprocess.run(["7z", "a", "-t7z", "-ms=on", "pages.cb7", *pages], cwd=root, check=True, stdout=subprocess.DEVNULL)
+
+pdf = bytearray(b"%PDF-1.6\n")
+objects = [
+    b"<< /Type /Catalog /Pages 2 0 R >>",
+    b"<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>",
+    b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 175] /Resources << /Font << /F1 7 0 R >> >> /Contents 5 0 R >>",
+    b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 175] /Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R >>",
+]
+for caption in ["The first PDF page", "The second PDF page"]:
+    stream = f"BT /F1 24 Tf 20 80 Td ({caption}) Tj ET\n".encode("ascii")
+    objects.append(f"<< /Length {len(stream)} >>\nstream\n".encode("ascii") + stream + b"endstream")
+objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+offsets = [0]
+for index, obj in enumerate(objects, 1):
+    offsets.append(len(pdf))
+    pdf.extend(f"{index} 0 obj\n".encode("ascii") + obj + b"\nendobj\n")
+# Keep the document byte-serving eligible without bloating the page content.
+pdf.extend(b"%" + b" " * 220_000 + b"\n")
+xref = len(pdf)
+pdf.extend(f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode("ascii"))
+for offset in offsets[1:]:
+    pdf.extend(f"{offset:010d} 00000 n \n".encode("ascii"))
+pdf.extend(f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode("ascii"))
+(root / "layout.pdf").write_bytes(pdf)

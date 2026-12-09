@@ -5,6 +5,7 @@ import {
 } from '@mediamanager/host-core';
 import {
   createMemoryBackend, createScopedStorage, type KeyValueBackend, type ProviderIds,
+  type SourceBookManifest, type SourceBookProgressInput,
   type SourceCatalogPage, type SourceDomainCapability, type SourceEpisodeEntry, type SourceNextUpPage,
   type SourcePlugin, type SourcePluginFieldValues, type SourcePreparedStream, type SourcePrepareOptions,
   type SourceSeriesDetail, type SourceSession, type SourceVideoDetail, type UiSchemaDocument,
@@ -36,6 +37,7 @@ export type LibraryEpisode = SourceEpisodeEntry;
 export type LibraryNextUpPage = SourceNextUpPage;
 export type LibraryMovie = SourceVideoDetail & { slotId?: string };
 export type LibraryStream = SourcePreparedStream & { slotId?: string };
+export type LibraryBook = SourceBookManifest & { slotId: string };
 
 export interface MergedSourceRef {
   slotId: string;
@@ -260,6 +262,27 @@ export function createLibraryHub(
 
     async listSlots(): Promise<{ slots: ConnectionSlot[]; activeSlotId?: string }> {
       return { slots: orderedSlots(), activeSlotId };
+    },
+
+    async browseBooks(search: string, offset: number, preferredSlot?: string): Promise<LibraryPage & { slotId: string }> {
+      const reader = (preferredSlot ? runtimes.get(preferredSlot) : undefined)
+        ?? (activeSlotId ? runtimes.get(activeSlotId) : undefined);
+      const runtime = reader?.session.browseBooks ? reader
+        : priorityOrder.map(id => runtimes.get(id)).find(source => source?.session.browseBooks);
+      if (!runtime?.session.browseBooks) throw new Error('unsupported');
+      return { ...await runtime.session.browseBooks(search, offset), slotId: runtime.slot.slotId };
+    },
+
+    async bookManifest(itemId: string, slotId: string): Promise<LibraryBook> {
+      const { session } = requirePlayable(slotId);
+      if (!session.bookManifest) throw new Error('unsupported');
+      return { ...await session.bookManifest(itemId), slotId };
+    },
+
+    async reportBookProgress(itemId: string, progress: SourceBookProgressInput, slotId: string) {
+      const { session, slot } = requirePlayable(slotId);
+      if (!isPersonalMediaSlot(slot) || !session.reportBookProgress) throw new Error('forbidden');
+      await session.reportBookProgress(itemId, progress);
     },
 
     async selectSlot(slotId: string): Promise<{ slots: ConnectionSlot[]; activeSlotId?: string }> {

@@ -11,6 +11,7 @@
     "search",
     "playback",
     "qualitySelection",
+    "reader",
     "userState",
     "crossSourceSyncHub",
     "declarativeAdmin"

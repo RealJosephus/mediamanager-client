@@ -246,10 +246,12 @@ export interface SourceLyricLine {
 export interface SourceBookManifest {
   id: string;
   title: string;
-  format: 'epub' | 'cbz' | 'cbr' | 'cb7' | 'pdf';
+  format: 'epub' | 'cbz' | 'cbr' | 'cb7' | 'cbt' | 'pdf';
   url: string;
   pageCount?: number;
+  /** Zero-based page for fixed layout or normalized fraction for EPUB. */
   position?: number;
+  finished?: boolean;
   /** False when server RunTimeTicks is null/0 so reader never sends a progress payload that would wipe read status. */
   durationKnown?: boolean;
   posterUrl?: string;

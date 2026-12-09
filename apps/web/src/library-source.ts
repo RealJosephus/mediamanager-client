@@ -2,7 +2,7 @@ import type { ConnectionSlot } from '@mediamanager/host-core';
 import { attachLibraryHost, type LibraryHost } from './library-host-port';
 export { newLibraryId as createDeviceId } from './library-hub';
 import type {
-  ConnectSlotRequest, createLibraryHub, LibraryEpisode, LibraryMovie, LibraryNextUpPage,
+  ConnectSlotRequest, createLibraryHub, LibraryBook, LibraryEpisode, LibraryMovie, LibraryNextUpPage,
   LibraryPage, LibrarySeries, LibrarySeriesPage, LibraryStream, MergedBrowseResult, MergedCatalogEntry,
   MergedSourceRef, RegisteredSourcePluginInfo,
 } from './library-hub';
@@ -11,7 +11,7 @@ type Hub = ReturnType<typeof createLibraryHub>;
 type Commands = Hub;
 
 export type {
-  ConnectionSlot, ConnectSlotRequest, LibraryEpisode, LibraryMovie, LibraryNextUpPage,
+  ConnectionSlot, ConnectSlotRequest, LibraryBook, LibraryEpisode, LibraryMovie, LibraryNextUpPage,
   LibraryPage, LibrarySeries, LibrarySeriesPage, LibraryStream, MergedBrowseResult, MergedCatalogEntry,
   MergedSourceRef, RegisteredSourcePluginInfo,
 };

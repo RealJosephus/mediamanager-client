@@ -175,6 +175,15 @@ aside button[aria-current] { background: #1d1d1f; }
 .source-badge { display: inline-block; padding: 2px 8px; border-radius: 9999px; font-size: 12px; background: #2c2c2e; color: #e5e5ea; }
 .metadata-only-notice { margin-block: 12px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--color-line); background: #1c1c1e; color: var(--color-secondary-ink); }
 @media (max-width: 760px) { .content { grid-template-columns: 1fr; } .controls { gap: 0; --edge-gap: 4px; } }
+.book-reader .library-heading { justify-content: flex-start; }
+.reader-surface { min-height: 16rem; height: min(68dvh, 60rem); display: flex; justify-content: start; overflow: auto; background: #171719; }
+.reader-epub { background: #fff; color: #141414; }
+.reader-surface foliate-view { display: block; width: 100%; height: 100%; }
+.reader-surface img { max-width: 100%; max-height: 100%; object-fit: contain; margin: auto; }
+.reader-controls { display: flex; align-items: end; flex-wrap: wrap; gap: .75rem; margin-block: 1rem; }
+.reader-controls input[type=number] { width: 6rem; }
+.reader-password { margin: auto; padding: 1rem; background: #171719; color: #f5f5f7; border-radius: 12px; }
+.reader-password form { display: grid; gap: 1rem; }
 @media (max-width: 400px) {
   .native-tracks .choice-menu { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .native-tracks .choice-trigger { justify-content: space-between; }

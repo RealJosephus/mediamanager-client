@@ -29,6 +29,9 @@ async function execute(command: LibraryRequest) {
     case 'setPluginEnabled': return hub.setPluginEnabled(...command.args);
     case 'connectSlot': return hub.connectSlot(...command.args);
     case 'listSlots': return hub.listSlots();
+    case 'browseBooks': return hub.browseBooks(...command.args);
+    case 'bookManifest': return hub.bookManifest(...command.args);
+    case 'reportBookProgress': return hub.reportBookProgress(...command.args);
     case 'selectSlot': return hub.selectSlot(...command.args);
     case 'moveSlot': return hub.moveSlot(...command.args);
     case 'removeSlot': return hub.removeSlot(...command.args);
@@ -72,7 +75,7 @@ self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePor
     respond(data, () => next);
     return;
   }
-  if (data.method === 'prepare' || data.method === 'update' || data.method === 'release') {
+  if (data.method === 'prepare' || data.method === 'update' || data.method === 'reportBookProgress' || data.method === 'release') {
     // Playback negotiation and stop/progress updates serialize on their own priority lane.
     const next = playbackLane.then(() => execute(data));
     playbackLane = next.then(() => undefined, () => undefined);
