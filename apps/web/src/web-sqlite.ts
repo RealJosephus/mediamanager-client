@@ -12,13 +12,20 @@ type IndexedDbVfsFactory = {
 };
 
 export async function openWebMediaStore() {
-  const { vfs } = selectWebSqliteVfs({
+  let { vfs } = selectWebSqliteVfs({
     isSecureContext: self.isSecureContext,
     hasOpfsSyncAccessHandle: typeof navigator.storage?.getDirectory === 'function'
       && typeof globalThis.FileSystemFileHandle === 'function'
       && 'createSyncAccessHandle' in globalThis.FileSystemFileHandle.prototype,
     hasWebLocks: typeof navigator.locks?.request === 'function',
   });
+  let opfsRoot: FileSystemDirectoryHandle | undefined;
+  if (vfs === 'OPFSCoopSyncVFS') {
+    // Ephemeral WebKit contexts expose the API but reject opening the origin's directory.
+    // Resolve the backend before touching any database file.
+    try { opfsRoot = await navigator.storage.getDirectory(); }
+    catch { vfs = 'IDBBatchAtomicVFS'; }
+  }
   const module = await SQLiteModule({ locateFile: () => wasmUrl });
   const sqlite = Factory(module);
   const fallbackLocks = typeof navigator.locks?.request === 'function' ? undefined : new IndexedDbLocks();
@@ -28,9 +35,10 @@ export async function openWebMediaStore() {
     let closeVfs: (() => void | Promise<void>) | undefined;
     let database: number | undefined;
     try {
-      if (vfs === 'OPFSCoopSyncVFS') {
+      if (opfsRoot) {
         const { OPFSCoopSyncVFS } = await import('@journeyapps/wa-sqlite/src/examples/OPFSCoopSyncVFS.js');
-        sqlite.vfs_register(await OPFSCoopSyncVFS.create('mediamanager-opfs', module));
+        const root = opfsRoot;
+        sqlite.vfs_register(await OPFSCoopSyncVFS.create('mediamanager-opfs', module, { getRoot: async () => root }));
       } else {
         const { IDBBatchAtomicVFS } = await import('@journeyapps/wa-sqlite/src/examples/IDBBatchAtomicVFS.js');
         // The published declaration describes the old constructor; the shipped VFS exposes an async factory.

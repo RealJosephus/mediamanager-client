@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test from 'node:test';
-import { chromium } from 'playwright';
+import { chromium, webkit } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 
-for (const secure of [true, false]) {
-  test(`persists independent library accounts in ${secure ? 'OPFS' : 'IndexedDB on LAN HTTP'}`, async t => {
+for (const [engine, secure, backend] of [[chromium, true, 'OPFS'], [chromium, false, 'IndexedDB'], [webkit, true, 'IndexedDB']]) {
+  test(`${engine.name()} preserves independent library accounts in ${backend} on ${secure ? 'loopback' : 'LAN HTTP'}`, async t => {
     const host = secure ? '127.0.0.1' : 'mediamanager-lan.test';
     const accounts = {
       Alice: { id: 'a'.repeat(32), token: 'c'.repeat(32), title: 'Alice’s movie' },
@@ -45,7 +45,7 @@ for (const secure of [true, false]) {
     t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
     const origin = `http://${host}:${server.address().port}`;
     const args = secure ? [] : ['--host-resolver-rules=MAP mediamanager-lan.test 127.0.0.1', '--no-proxy-server'];
-    const browser = await chromium.launch({ args });
+    const browser = await engine.launch({ args });
     t.after(() => browser.close());
     const context = await browser.newContext();
     async function openLibrary(page) {
@@ -79,7 +79,7 @@ for (const secure of [true, false]) {
         return (await (await root.getFileHandle('library.sqlite3')).getFile()).size > 0;
       }
       return (await indexedDB.databases()).some(db => db.name === 'mediamanager-idb');
-    }, secure), true);
+    }, backend === 'OPFS'), true);
     await reopened.getByRole('button', { name: 'Sign out', exact: true }).click();
     await reopened.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
     assert.deepEqual(logouts.sort(), [accounts.Alice.id, accounts.Bob.id]);
