@@ -145,10 +145,42 @@ def check_thumbnail(index, centered=False):
     raise AssertionError(f"{label} did not display its cached thumbnail")
 
 
+def test_network_library(address):
+    def reopen_library():
+        adb("shell", "am", "force-stop", package)
+        adb("shell", "am", "start", "-W", "-n", package + "/.MainActivity")
+        tap_label("Media library")
+
+    reopen_library()
+    tap_label("Sign in to MediaManager Server")
+    wait_focus("Close")
+    for label, credential in [("Server URL", address), ("Username", "viewer"), ("Password", "tv-fixture-password")]:
+        remote("DPAD_DOWN")
+        wait_focus(label)
+        adb("shell", "input", "text", credential)
+        if label != "Password":
+            assert any(node.get("content-desc") == label and node.get("text") == credential for node in window()), label
+    remote("DPAD_DOWN")
+    wait_focus("Sign in")
+    remote("DPAD_CENTER")
+    wait_focus("Network television")
+    remote("DPAD_CENTER")
+    wait_focus("Resume playback · 0:32")
+    remote("DPAD_CENTER")
+    wait_focus("Pause")
+    wait_pixel("network-resume", (255, 0, 254))
+    remote("BACK")
+    wait_focus(r"Resume playback · 0:3\d")
+    reopen_library()
+    wait_focus("Network television")
+
+
 try:
     memory = adb("shell", "cat", "/proc/meminfo").decode()
     ram = int(re.search(r"^MemTotal:\s+(\d+)", memory, re.M)[1])
     assert 1024 * 1024 <= ram <= 2 * 1024 * 1024, ram
+    if len(sys.argv) > 2:
+        test_network_library(sys.argv[2])
     adb("shell", "am", "force-stop", package)
     launch = adb("shell", "am", "start", "-W", "-n", package + "/.MainActivity").decode()
     assert "Status: ok" in launch, launch
@@ -295,28 +327,6 @@ try:
     remote("BACK")
     wait_focus(r"Television colors\.mkv")
     print(json.dumps({"video": "Television colors.mkv", "paused": green, "seek": magenta, "statistics": stats}), flush=True)
-    if len(sys.argv) > 2:
-        def reopen_library():
-            adb("shell", "am", "force-stop", package)
-            adb("shell", "am", "start", "-W", "-n", package + "/.MainActivity")
-            tap_label("Media library")
-
-        reopen_library()
-        tap_label("Sign in to MediaManager Server")
-        for label, credential in [("Server URL", sys.argv[2]), ("Username", "viewer"), ("Password", "tv-fixture-password")]:
-            tap_label(label)
-            adb("shell", "input", "text", credential)
-        tap_label("Sign in")
-        wait_focus("Network television")
-        remote("DPAD_CENTER")
-        wait_focus("Resume playback · 0:32")
-        remote("DPAD_CENTER")
-        wait_focus("Pause")
-        wait_pixel("network-resume", (255, 0, 254))
-        remote("BACK")
-        wait_focus(r"Resume playback · 0:3\d")
-        reopen_library()
-        wait_focus("Network television")
 finally:
     (out / "device.log").write_bytes(adb("logcat", "-d", "-s", "ReactNativeJS:V", "ReactNative:W", "AndroidRuntime:E", "MMPlayback:I"))
     adb("shell", "am", "force-stop", package)

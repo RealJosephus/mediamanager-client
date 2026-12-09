@@ -253,11 +253,11 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     <TVFocusGuideView autoFocus style={{ flexDirection: 'row', gap: 12, justifyContent: 'space-between', alignItems: 'center' }}>
       <Text accessibilityRole="header" className="flex-1 text-ink text-4xl font-semibold" numberOfLines={1}>{heading}</Text>
       {hub && !sources && !movie && !series && <Action label={t('library:sources')} press={() => setSources(true)} />}
-      <Action label={t('common:close')} press={backAction} />
+      <Action label={t('common:close')} preferred={!!login} press={backAction} />
     </TVFocusGuideView>
     {visibleError}
     {busy && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
-    {hub && login ? <ScrollView contentContainerStyle={{ gap: 12, padding: 3 }}>
+    {hub && login ? <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, padding: 3 }}>
       {login.uiSchema?.sections.flatMap(section => section.fields).map(field => <ConnectionField key={field.id} field={field} plugin={login}
         value={values[field.id]} change={value => setValues(prev => ({ ...prev, [field.id]: value }))} />)}
       <View className="flex-row gap-2"><Action label={t('library:signIn')} press={signIn} /></View>
