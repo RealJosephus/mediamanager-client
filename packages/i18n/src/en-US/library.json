@@ -82,7 +82,7 @@
   "tapToPlay": "Press play to start the movie.",
   "addressError": "Enter an HTTP or HTTPS server URL, including its base path.",
   "loginError": "The server did not accept the username or password.",
-  "deviceSignIn": "Sign in with a code",
+  "deviceSignIn": "Use a sign-in code",
   "deviceSignInPending": "Waiting for approval",
   "deviceSignInLocal": "On another device, sign in to this server and approve this code in your account settings.",
   "deviceSignInOnline": "Enter this code at {address} to connect your account.",

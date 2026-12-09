@@ -83,12 +83,12 @@ test('cancels a device code and restores the account paired with a new code', as
   await page.getByRole('button', { name: 'Media library' }).click();
   const serverUrl = page.getByLabel('Server URL');
   await serverUrl.fill(api + '/base');
-  await page.getByRole('button', { name: 'Sign in with a code' }).click();
+  await page.getByRole('button', { name: 'Use a sign-in code' }).click();
   await page.getByText('100001', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await serverUrl.waitFor();
   assert.equal(redeems, 0);
-  await page.getByRole('button', { name: 'Sign in with a code' }).click();
+  await page.getByRole('button', { name: 'Use a sign-in code' }).click();
   await page.getByText('100002', { exact: true }).waitFor();
   approved = true;
   await page.getByRole('button', { name: 'Paired library' }).waitFor();
