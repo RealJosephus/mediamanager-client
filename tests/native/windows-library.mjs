@@ -120,7 +120,11 @@ try {
   await resume.click();
   const pause = page.getByRole('button', { name: 'Pause', exact: true });
   await pause.click();
-  await page.getByText('Playback statistics', { exact: true }).click();
+  const statistics = page.getByText('Playback statistics', { exact: true });
+  const statsBounds = await statistics.boundingBox();
+  assert.ok(statsBounds, 'The statistics control has layout bounds');
+  await page.mouse.move(statsBounds.x + statsBounds.width / 2, statsBounds.y + statsBounds.height / 2, { steps: 2 });
+  await statistics.click();
   await page.getByText(/libmpv.*gpu-next/).waitFor();
   await page.getByRole('button', { name: /^Subtitle track/ }).click();
   await page.getByRole('option', { name: 'Network captions', exact: true }).click();
