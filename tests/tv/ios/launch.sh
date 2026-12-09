@@ -7,7 +7,7 @@ runtime=$(xcrun simctl list runtimes -j | jq -er '[.runtimes[] | select(.isAvail
 type=$(xcrun simctl list devicetypes -j | jq -er '[.devicetypes[] | select(.name | contains("Apple TV 4K") and contains("1080p"))] | last.identifier')
 device=$(xcrun simctl create "MediaManager Television" "$type" "$runtime")
 xcrun simctl bootstatus "$device" -b
-trap 'xcrun simctl shutdown "$device" || true; xcrun simctl delete "$device" || true' EXIT
+trap 'if [[ -n ${fixture_pid:-} ]]; then kill "$fixture_pid" 2>/dev/null || true; fi; xcrun simctl shutdown "$device" || true; xcrun simctl delete "$device" || true' EXIT
 test -s apps/tv/ios/MediaManager-Licenses.txt
 (cd apps/tv/ios && pod install)
 xcodebuild -workspace apps/tv/ios/MediaManager.xcworkspace -scheme MediaManager -configuration Release \
@@ -37,6 +37,12 @@ data=$(xcrun simctl get_app_container "$device" dev.mediamanager.tv data)
 python3 tests/tv/fixtures.py "$data/Library/Caches/mediamanager-photos"
 command -v ffmpeg || brew install ffmpeg
 bash tests/tv/video-fixture.sh "$data/Library/Caches/mediamanager-videos"
+node tests/tv/library-fixture.mjs "$data/Library/Caches/mediamanager-videos/Television colors.mkv" "$out/network" &
+fixture_pid=$!
+for _ in {1..100}; do if [[ -s "$out/network/port" ]]; then break; fi; sleep 0.1; done
+library_db="$data/Library/Caches/mediamanager-library.sqlite3"
+node tests/tv/seed-library.mjs "$library_db" "http://127.0.0.1:$(cat "$out/network/port")/library"
 xcodegen generate --spec tests/tv/ios/project.yml
 xcodebuild -project tests/tv/ios/TelevisionTests.xcodeproj -scheme FocusTests -destination "id=$device" \
   -derivedDataPath "$out/tests" -parallel-testing-enabled NO -resultBundlePath "$out/focus.xcresult" test
+node tests/tv/verify-library.mjs "$out/network/requests.jsonl" "$library_db"

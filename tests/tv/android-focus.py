@@ -49,6 +49,23 @@ def remote(key):
     adb("shell", "input", "keyevent", "KEYCODE_" + key)
 
 
+def activate_label(pattern, tap=False):
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        for node in window():
+            label = node.get("content-desc") or node.get("text") or ""
+            if not re.fullmatch(pattern, label):
+                continue
+            if tap:
+                left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
+                adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+            else:
+                assert node.get("focused") == "true", label
+                remote("DPAD_CENTER")
+            return
+    raise AssertionError(f"Expected a visible {pattern}")
+
+
 def wait_pixel(name, expected, point=(0.5, 0.5)):
     finish = time.monotonic() + 15
     while time.monotonic() < finish:
@@ -282,6 +299,29 @@ try:
     remote("BACK")
     wait_focus(r"Television colors\.mkv")
     print(json.dumps({"video": "Television colors.mkv", "paused": green, "seek": magenta, "statistics": stats}), flush=True)
+    if len(sys.argv) > 2:
+        def reopen_library():
+            adb("shell", "am", "force-stop", package)
+            adb("shell", "am", "start", "-W", "-n", package + "/.MainActivity")
+            activate_label("Media library", tap=True)
+
+        reopen_library()
+        activate_label("Sign in to MediaManager Server", tap=True)
+        for label, credential in [("Server URL", sys.argv[2]), ("Username", "viewer"), ("Password", "tv-fixture-password")]:
+            activate_label(label, tap=True)
+            adb("shell", "input", "text", credential)
+            remote("BACK")
+        activate_label("Sign in", tap=True)
+        wait_focus("Network television")
+        remote("DPAD_CENTER")
+        wait_focus("Resume playback · 0:32")
+        remote("DPAD_CENTER")
+        wait_focus("Pause")
+        wait_pixel("network-resume", (255, 0, 254))
+        remote("BACK")
+        wait_focus(r"Resume playback · 0:3\d")
+        reopen_library()
+        wait_focus("Network television")
 finally:
     (out / "device.log").write_bytes(adb("logcat", "-d", "-s", "ReactNativeJS:V", "ReactNative:W", "AndroidRuntime:E", "MMPlayback:I"))
     adb("shell", "am", "force-stop", package)

@@ -30,6 +30,35 @@ final class FocusTests: XCTestCase {
     }
 
     @MainActor
+    func testNativeServerLibraryRestoresAndResumes() throws {
+        continueAfterFailure = false
+        let remote = XCUIRemote.shared
+        func openLibrary() {
+            app.launch()
+            XCTAssertTrue(focused("Photo 001.png").waitForExistence(timeout: 45), app.debugDescription)
+            remote.press(.up)
+            for _ in 0..<4 {
+                if focused("Media library").waitForExistence(timeout: 1) { break }
+                remote.press(.right)
+            }
+            XCTAssertTrue(focused("Media library").waitForExistence(timeout: 5), app.debugDescription)
+            remote.press(.select)
+            XCTAssertTrue(focused("Network television").waitForExistence(timeout: 15), app.debugDescription)
+        }
+        openLibrary()
+        remote.press(.select)
+        XCTAssertTrue(focused("Resume playback · 0:32").waitForExistence(timeout: 15), app.debugDescription)
+        remote.press(.select)
+        XCTAssertTrue(focused("Pause").waitForExistence(timeout: 15), app.debugDescription)
+        _ = try pixel([255, 0, 254], name: "Network resume")
+        remote.press(.menu)
+        let resumed = app.buttons.matching(NSPredicate(format: "hasFocus == YES AND label BEGINSWITH 'Resume playback'")).firstMatch
+        XCTAssertTrue(resumed.waitForExistence(timeout: 10), app.debugDescription)
+        app.terminate()
+        openLibrary()
+    }
+
+    @MainActor
     func testRemoteNavigatesRecycledPhotosAndRestoresFocus() throws {
         continueAfterFailure = false
         app.launch()

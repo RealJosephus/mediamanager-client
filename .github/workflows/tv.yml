@@ -160,7 +160,12 @@ jobs:
           adb shell wm dismiss-keyguard
           bash tests/tv/android/install.sh "$TV_APK" dev.mediamanager.tv
           bash tests/tv/android/seed.sh .test-input/tv-fixtures
-          /usr/bin/python3 tests/tv/android-focus.py .test-output/tv
+          node tests/tv/library-fixture.mjs '.test-input/tv-fixtures/assets/videos/Television colors.mkv' .test-output/tv/network &
+          fixture_pid=$!
+          trap 'kill "$fixture_pid" "$emulator_pid" 2>/dev/null || true; wait "$fixture_pid" "$emulator_pid" || true' EXIT
+          for _ in {1..100}; do if [[ -s .test-output/tv/network/port ]]; then break; fi; sleep 0.1; done
+          /usr/bin/python3 tests/tv/android-focus.py .test-output/tv "http://10.0.2.2:$(cat .test-output/tv/network/port)/library"
+          node tests/tv/verify-library.mjs .test-output/tv/network/requests.jsonl
       - name: Build and navigate the release app on Apple TV 4K
         if: matrix.platform == 'ios'
         run: |

@@ -1,0 +1,22 @@
+import { readFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import { createLibraryHub } from '../../packages/app-state/src/library.ts';
+import { ClientMediaStore, initializeSchema } from '../../packages/sqlite-engine/src/index.ts';
+import { connectSource, restoreSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
+
+const [file, address] = process.argv.slice(2);
+const database = new DatabaseSync(file);
+try {
+  const sqlite = {
+    exec: sql => database.exec(sql),
+    query: (sql, values = []) => database.prepare(sql).all(...values),
+    run: (sql, values = []) => { database.prepare(sql).run(...values); },
+  };
+  const manifest = JSON.parse(await readFile(new URL('../../packages/plugins/source-mediamanager/manifest.json', import.meta.url), 'utf8'));
+  await initializeSchema(sqlite, await readFile(new URL('../../packages/sqlite-engine/schema/schema.sql', import.meta.url), 'utf8'));
+  const hub = createLibraryHub([{ manifest, connect: connectSource, restore: restoreSource }], '0.1.0', { mediaStore: new ClientMediaStore(sqlite) });
+  const viewer = await hub.connectSlot({ pluginId: manifest.id, deviceId: 'tv-library-fixture', values: {
+    address, username: 'viewer', password: 'tv-fixture-password',
+  } });
+  await hub.selectSlot(viewer.slotId);
+} finally { database.close(); }
