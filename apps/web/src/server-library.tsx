@@ -55,6 +55,7 @@ export function ServerLibrary() {
   const locale = i18n.resolvedLanguage ?? i18n.language ?? 'en-US';
   const source = useRef<Source | null>(null);
   const release = useRef<(() => Promise<boolean>) | null>(null);
+  const pendingDeviceId = useRef<string | undefined>(undefined);
 
   const [plugins, setPlugins] = useState<RegisteredSourcePluginInfo[]>([]);
   const [selectedPluginId, setSelectedPluginId] = useState<string>('');
@@ -168,6 +169,7 @@ export function ServerLibrary() {
   }, [movie, metadataOnlyItem, series]);
 
   function selectPlugin(nextId: string) {
+    pendingDeviceId.current = undefined;
     setSelectedPluginId(nextId);
     const plugin = plugins.find(item => item.id === nextId);
     setFieldValues(defaultValuesForSchema(plugin?.uiSchema));
@@ -175,6 +177,7 @@ export function ServerLibrary() {
   }
 
   function resetForm() {
+    pendingDeviceId.current = undefined;
     setFieldValues(defaultValuesForSchema(selectedPlugin?.uiSchema));
     setSourceLabel('');
   }
@@ -240,7 +243,7 @@ export function ServerLibrary() {
       const created = await active.call('connectSlot', {
         pluginId: selectedPlugin.id,
         values: values as SourcePluginFieldValues,
-        deviceId: createDeviceId(),
+        deviceId: pendingDeviceId.current ??= createDeviceId(),
         serverName: sourceLabel.trim() || undefined,
       });
       const list = await active.call('listSlots');
