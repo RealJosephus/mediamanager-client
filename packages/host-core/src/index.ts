@@ -1,6 +1,12 @@
 import {
-  checkHostCapabilities, validatePluginManifest, type HostCapability, type MediaDomain, type ProviderIds,
-  type SourceAccountKind, type SourceDomainCapability, type SourcePlugin, type StreamDeliveryMode,
+  checkHostCapabilities, createMemoryBackend, createScopedStorage, validatePluginManifest,
+  type CrossSourceWatchEvent, type DanmakuComment, type DanmakuFilterRule, type DanmakuFingerprint,
+  type DanmakuPlugin, type HostCapability, type KeyValueBackend, type MediaDomain, type PluginManifest,
+  type PluginSlot, type ProviderIds, type SourceAccountKind, type SourceDomainCapability, type SourcePlugin,
+  type SourcePluginConnectContext, type SourcePluginFieldValues, type SpatialDepthDescriptor,
+  type SpatialDepthPlugin, type StreamDeliveryMode, type VideoMaskDescriptor, type VideoMaskPlugin,
+  type VideoShaderPassDescriptor, type VideoShaderPlugin, type WebEngineController, type WorkspacePlugin,
+  type WorkspaceSession,
 } from '@mediamanager/plugin-sdk';
 
 export interface ConnectionSlot {
@@ -495,9 +501,20 @@ export function resolveStreamDeliveryRoute(context: StreamRouteContext): {
   return { mode: requested, matchedPrefix: matched?.pathPrefix ?? null };
 }
 
+export interface RawPluginModuleExports {
+  connectSource?: SourcePlugin['connect'];
+  fetchDanmakuComments?: DanmakuPlugin['fetchComments'];
+  filterDanmakuComments?: DanmakuPlugin['filterComments'];
+  describeVideoMask?: VideoMaskPlugin['describeMask'];
+  describeSpatialDepth?: SpatialDepthPlugin['describeDepth'];
+  listVideoShaderPasses?: VideoShaderPlugin['listPasses'];
+  openWorkspace?: WorkspacePlugin['openWorkspace'];
+}
+
 export interface RawDiscoveredPlugin {
   manifest: unknown;
-  loadModule(): Promise<{ connectSource?: SourcePlugin['connect'] }>;
+  loadModule?(): Promise<RawPluginModuleExports>;
+  readTextAsset?(relativePath: string): Promise<string>;
 }
 
 export interface DiscoverSourcePluginsOptions {
@@ -518,17 +535,18 @@ export function buildDiscoveredSourcePlugins(
   const seenIds = new Set<string>();
   for (const raw of rawEntries) {
     const checked = validatePluginManifest(raw.manifest);
-    if (!checked.valid || checked.manifest.slot !== 'source' || !checked.manifest.entry) continue;
+    if (!checked.valid || checked.manifest.slot !== 'source' || !checked.manifest.entry || !raw.loadModule) continue;
     const manifest = checked.manifest;
     if (seenIds.has(manifest.id)) continue;
     if (options?.availableHostCapabilities && !checkHostCapabilities(manifest, options.availableHostCapabilities).eligible) {
       continue;
     }
     seenIds.add(manifest.id);
+    const loader = raw.loadModule;
     plugins.push({
       manifest,
       async connect(values, context) {
-        const mod = await raw.loadModule();
+        const mod = await loader();
         if (typeof mod.connectSource !== 'function') throw new Error('response');
         return mod.connectSource(values, context);
       },
@@ -547,3 +565,376 @@ export function buildDiscoveredSourcePlugins(
     return a.manifest.id.localeCompare(b.manifest.id);
   });
 }
+
+export interface RegisteredPluginStatus {
+  id: string;
+  name: string;
+  version: string;
+  slot: PluginSlot;
+  defaultEnabled: boolean;
+  enabled: boolean;
+  eligible: boolean;
+  missingHostCapabilities: readonly HostCapability[];
+  manifest: PluginManifest;
+}
+
+export interface PluginRuntimeRegistryOptions {
+  availableHostCapabilities?: ReadonlySet<HostCapability>;
+  storageBackend?: KeyValueBackend;
+  deviceId?: string;
+  appVersion?: string;
+  locale?: string;
+  webEngine?: WebEngineController;
+}
+
+/**
+ * Protocol-neutral multi-slot plugin runtime registry.
+ * Enforces host capability gating, default-OFF fidelity rules for pixel/depth/mask plugins,
+ * per-(pluginId, instanceSlotId) ScopedStorage isolation, and immediate teardown on disable.
+ */
+export function createPluginRuntimeRegistry(
+  rawEntries: readonly RawDiscoveredPlugin[],
+  options: PluginRuntimeRegistryOptions = {},
+) {
+  const hostCaps = options.availableHostCapabilities ?? new Set<HostCapability>();
+  const backend = options.storageBackend ?? createMemoryBackend();
+  let locale = options.locale ?? 'en-US';
+  const deviceId = options.deviceId ?? 'host-runtime';
+  const appVersion = options.appVersion ?? '0.1.0-dev.0';
+
+  interface CatalogRecord {
+    manifest: PluginManifest;
+    eligible: boolean;
+    missing: HostCapability[];
+    defaultEnabled: boolean;
+    loadModule?: () => Promise<RawPluginModuleExports>;
+    readTextAsset?: (relativePath: string) => Promise<string>;
+  }
+
+  const records = new Map<string, CatalogRecord>();
+  const order: string[] = [];
+  const enabledSet = new Set<string>();
+  const activeWorkspaces = new Map<string, WorkspaceSession>();
+
+  for (const raw of rawEntries) {
+    const checked = validatePluginManifest(raw.manifest);
+    if (!checked.valid) continue;
+    const manifest = checked.manifest;
+    if (records.has(manifest.id)) continue;
+    if ((manifest.slot === 'source' || manifest.slot === 'danmaku' || manifest.slot === 'workspace') && !raw.loadModule) {
+      continue;
+    }
+    const gate = checkHostCapabilities(manifest, hostCaps);
+    const mustDefaultOff =
+      manifest.slot === 'spatial-depth'
+      || manifest.slot === 'video-shader'
+      || manifest.slot === 'video-mask'
+      || (manifest.slot === 'source' && !(manifest.sourceCapabilities?.includes('playback') ?? false));
+    const defaultEnabled = mustDefaultOff ? false : manifest.defaultEnabled !== false;
+    records.set(manifest.id, {
+      manifest,
+      eligible: gate.eligible,
+      missing: gate.missing,
+      defaultEnabled,
+      loadModule: raw.loadModule,
+      readTextAsset: raw.readTextAsset,
+    });
+    order.push(manifest.id);
+    if (defaultEnabled && gate.eligible) {
+      enabledSet.add(manifest.id);
+    }
+  }
+
+  function makeContext(plugin: PluginManifest, instanceSlotId = 'default'): SourcePluginConnectContext {
+    const storage = createScopedStorage(backend, plugin.id, instanceSlotId);
+    const grantsWebEngine = hostCaps.has('webEngine') && Boolean(plugin.requiredHostCapabilities?.includes('webEngine'));
+    return {
+      deviceId,
+      appVersion,
+      locale,
+      storage,
+      webEngine: grantsWebEngine ? options.webEngine : undefined,
+    };
+  }
+
+  function requireActiveRecord(pluginId: string, expectedSlot: PluginSlot): CatalogRecord {
+    const rec = records.get(pluginId);
+    if (!rec || rec.manifest.slot !== expectedSlot) throw new Error('response');
+    if (!rec.eligible) throw new Error('unsupported');
+    if (!enabledSet.has(pluginId)) throw new Error('forbidden');
+    return rec;
+  }
+
+  function snapshot(slotFilter?: PluginSlot): RegisteredPluginStatus[] {
+    return order
+      .map(id => records.get(id)!)
+      .filter(rec => !slotFilter || rec.manifest.slot === slotFilter)
+      .map(rec => ({
+        id: rec.manifest.id,
+        name: rec.manifest.name,
+        version: rec.manifest.version,
+        slot: rec.manifest.slot,
+        defaultEnabled: rec.defaultEnabled,
+        enabled: rec.eligible && enabledSet.has(rec.manifest.id),
+        eligible: rec.eligible,
+        missingHostCapabilities: rec.missing,
+        manifest: rec.manifest,
+      }));
+  }
+
+  return {
+    setLocale(nextLocale: string) {
+      if (nextLocale.trim()) locale = nextLocale.trim();
+    },
+
+    listPlugins(slot?: PluginSlot): RegisteredPluginStatus[] {
+      return snapshot(slot);
+    },
+
+    async setPluginEnabled(pluginId: string, enabled: boolean): Promise<RegisteredPluginStatus[]> {
+      const rec = records.get(pluginId);
+      if (!rec) throw new Error('response');
+      if (enabled) {
+        if (!rec.eligible) throw new Error('unsupported');
+        enabledSet.add(pluginId);
+      } else {
+        enabledSet.delete(pluginId);
+        for (const [key, session] of activeWorkspaces.entries()) {
+          if (key === pluginId || key.startsWith(`${pluginId}::`)) {
+            activeWorkspaces.delete(key);
+            await session.dispose().catch(() => {});
+          }
+        }
+      }
+      return snapshot();
+    },
+
+    async readPluginTextAsset(pluginId: string, assetPath: string): Promise<string> {
+      const rec = records.get(pluginId);
+      if (!rec || !rec.eligible || !enabledSet.has(pluginId)) throw new Error('forbidden');
+      const allowed = rec.manifest.assets?.includes(assetPath)
+        || rec.manifest.webMatches?.some(rule => rule.cssAssets?.includes(assetPath) || rule.jsAssets?.includes(assetPath));
+      if (!allowed || !rec.readTextAsset) throw new Error('forbidden');
+      return rec.readTextAsset(assetPath);
+    },
+
+    async fetchDanmaku(
+      pluginId: string,
+      fingerprint: DanmakuFingerprint,
+      values?: SourcePluginFieldValues,
+      rules?: readonly DanmakuFilterRule[],
+      instanceSlotId = 'default',
+    ): Promise<readonly DanmakuComment[]> {
+      const rec = requireActiveRecord(pluginId, 'danmaku');
+      if (!rec.loadModule) throw new Error('response');
+      const mod = await rec.loadModule();
+      if (typeof mod.fetchDanmakuComments !== 'function') throw new Error('response');
+      const comments = await mod.fetchDanmakuComments(fingerprint, makeContext(rec.manifest, instanceSlotId), values);
+      if (rules?.length) {
+        if (typeof mod.filterDanmakuComments === 'function') {
+          return mod.filterDanmakuComments(comments, rules);
+        }
+        return applyStandardDanmakuFilters(comments, rules);
+      }
+      return comments;
+    },
+
+    async describeVideoMask(
+      pluginId: string,
+      values: SourcePluginFieldValues = {},
+      instanceSlotId = 'default',
+    ): Promise<VideoMaskDescriptor> {
+      const rec = requireActiveRecord(pluginId, 'video-mask');
+      if (!rec.loadModule) throw new Error('response');
+      const mod = await rec.loadModule();
+      if (typeof mod.describeVideoMask !== 'function') throw new Error('response');
+      return await mod.describeVideoMask(values, makeContext(rec.manifest, instanceSlotId));
+    },
+
+    async describeSpatialDepth(
+      pluginId: string,
+      values: SourcePluginFieldValues = {},
+      instanceSlotId = 'default',
+    ): Promise<SpatialDepthDescriptor> {
+      const rec = requireActiveRecord(pluginId, 'spatial-depth');
+      if (rec.loadModule) {
+        const mod = await rec.loadModule();
+        if (typeof mod.describeSpatialDepth === 'function') {
+          return await mod.describeSpatialDepth(values, makeContext(rec.manifest, instanceSlotId));
+        }
+      }
+      const modelAsset = rec.manifest.assets?.find(asset => asset.endsWith('.json'));
+      if (!modelAsset) throw new Error('response');
+      const shaderAsset = rec.manifest.assets?.find(asset => /\.(?:comp|glsl|wgsl)$/i.test(asset));
+      let inputWidth = 512;
+      let inputHeight = 288;
+      if (rec.readTextAsset) {
+        try {
+          const parsed = JSON.parse(await rec.readTextAsset(modelAsset)) as Record<string, unknown>;
+          const input = parsed.input as Record<string, unknown> | undefined;
+          if (typeof input?.width === 'number' && input.width > 0) inputWidth = input.width;
+          if (typeof input?.height === 'number' && input.height > 0) inputHeight = input.height;
+        } catch {
+          // Keep declared fallback dimensions when metadata JSON uses custom layout.
+        }
+      }
+      return {
+        modelMetadataAsset: modelAsset,
+        preprocessShaderAsset: shaderAsset,
+        inputWidth,
+        inputHeight,
+        outputLayout: 'nhwc-2x2-unshuffle',
+        relativeInverseDepth: true,
+        sceneCutReset: true,
+        targetDelayFrames: 1,
+      };
+    },
+
+    async listVideoShaderPasses(
+      pluginId: string,
+      values: SourcePluginFieldValues = {},
+      instanceSlotId = 'default',
+    ): Promise<readonly VideoShaderPassDescriptor[]> {
+      const rec = requireActiveRecord(pluginId, 'video-shader');
+      if (!rec.loadModule) throw new Error('response');
+      const mod = await rec.loadModule();
+      if (typeof mod.listVideoShaderPasses !== 'function') throw new Error('response');
+      return await mod.listVideoShaderPasses(values, makeContext(rec.manifest, instanceSlotId));
+    },
+
+    async openWorkspace(
+      pluginId: string,
+      values: SourcePluginFieldValues = {},
+      instanceSlotId = 'default',
+    ): Promise<WorkspaceSession> {
+      const rec = requireActiveRecord(pluginId, 'workspace');
+      if (!rec.loadModule) throw new Error('response');
+      const cacheKey = `${pluginId}::${instanceSlotId}`;
+      const existing = activeWorkspaces.get(cacheKey);
+      if (existing) return existing;
+      const mod = await rec.loadModule();
+      if (typeof mod.openWorkspace !== 'function') throw new Error('response');
+      const session = await mod.openWorkspace(values, makeContext(rec.manifest, instanceSlotId));
+      activeWorkspaces.set(cacheKey, session);
+      return session;
+    },
+
+    async disposeAll(): Promise<void> {
+      const sessions = [...activeWorkspaces.values()];
+      activeWorkspaces.clear();
+      await Promise.allSettled(sessions.map(session => session.dispose()));
+    },
+  };
+}
+
+export function applyStandardDanmakuFilters(
+  comments: readonly DanmakuComment[],
+  rules: readonly DanmakuFilterRule[],
+): DanmakuComment[] {
+  const activeRules = rules.filter(rule => rule.enabled && rule.pattern.trim());
+  if (!activeRules.length) return [...comments];
+  const compiledRegexes = new Map<string, RegExp>();
+  for (const rule of activeRules) {
+    if (rule.kind === 'regex') {
+      try {
+        compiledRegexes.set(rule.id, new RegExp(rule.pattern, 'i'));
+      } catch {
+        // Ignore malformed user regex instead of crashing playback.
+      }
+    }
+  }
+  return comments.filter(comment => {
+    for (const rule of activeRules) {
+      if (rule.kind === 'mode' && (comment.mode ?? 'scroll') === rule.pattern) return false;
+      if (rule.kind === 'keyword' && comment.text.toLowerCase().includes(rule.pattern.toLowerCase())) return false;
+      if (rule.kind === 'regex' && compiledRegexes.get(rule.id)?.test(comment.text)) return false;
+    }
+    return true;
+  });
+}
+
+export const DEFAULT_ASYMMETRIC_PROTECTED_FIELDS: readonly string[] = [
+  'BlockedMediaFolders',
+  'BlockedChannels',
+  'EnableLyricManagement',
+];
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function deepCloneValue<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(item => deepCloneValue(item)) as unknown as T;
+  if (isPlainObject(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) out[k] = deepCloneValue(v);
+    return out as T;
+  }
+  return value;
+}
+
+function deepEqualValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return left.length === right.length && left.every((item, idx) => deepEqualValue(item, right[idx]));
+  }
+  if (isPlainObject(left) && isPlainObject(right)) {
+    const leftKeys = Object.keys(left);
+    const rightKeys = Object.keys(right);
+    return leftKeys.length === rightKeys.length && leftKeys.every(key => Object.hasOwn(right, key) && deepEqualValue(left[key], right[key]));
+  }
+  return false;
+}
+
+/**
+ * Compute changed top-level field keys relative to a GET baseline snapshot so declarative
+ * administration views only surface the confirmation bar when real modifications exist.
+ */
+export function computeAdminDiffKeys(
+  baselineSnapshot: Readonly<Record<string, unknown>>,
+  draftValues: Readonly<Record<string, unknown>>,
+): string[] {
+  const changed: string[] = [];
+  for (const [key, value] of Object.entries(draftValues)) {
+    if (value === undefined) continue;
+    if (!Object.hasOwn(baselineSnapshot, key) || !deepEqualValue(baselineSnapshot[key], value)) {
+      changed.push(key);
+    }
+  }
+  return changed.sort();
+}
+
+/**
+ * Merge partial administrator edits onto a full GET baseline snapshot before submitting to
+ * full-replacement configuration endpoints. Preserves all unmodified baseline fields and blocks
+ * accidental blanking of read/write asymmetric fields unless explicitly included in `explicitlyTouchedKeys`.
+ */
+export function mergeAdminBaselineSnapshot(
+  baselineSnapshot: Readonly<Record<string, unknown>>,
+  changes: Readonly<Record<string, unknown>>,
+  options: {
+    asymmetricProtectedFields?: readonly string[];
+    explicitlyTouchedKeys?: ReadonlySet<string>;
+  } = {},
+): { payload: Record<string, unknown>; protectedSkipped: string[] } {
+  const protectedFields = new Set(options.asymmetricProtectedFields ?? DEFAULT_ASYMMETRIC_PROTECTED_FIELDS);
+  const payload = deepCloneValue(baselineSnapshot) as Record<string, unknown>;
+  const protectedSkipped: string[] = [];
+
+  for (const [key, nextVal] of Object.entries(changes)) {
+    if (nextVal === undefined) continue;
+    if (protectedFields.has(key) && options.explicitlyTouchedKeys && !options.explicitlyTouchedKeys.has(key)) {
+      protectedSkipped.push(key);
+      continue;
+    }
+    const baseVal = payload[key];
+    if (isPlainObject(baseVal) && isPlainObject(nextVal)) {
+      payload[key] = mergeAdminBaselineSnapshot(baseVal, nextVal).payload;
+    } else {
+      payload[key] = deepCloneValue(nextVal);
+    }
+  }
+  return { payload, protectedSkipped };
+}
+
+export type { CrossSourceWatchEvent };

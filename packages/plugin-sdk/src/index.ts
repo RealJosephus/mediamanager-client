@@ -1,4 +1,4 @@
-export type PluginSlot = 'source' | 'danmaku' | 'video-mask' | 'spatial-depth' | 'video-shader';
+export type PluginSlot = 'source' | 'danmaku' | 'video-mask' | 'spatial-depth' | 'video-shader' | 'workspace';
 
 export type HostCapability =
   | 'rawHttpHeaders'
@@ -8,7 +8,8 @@ export type HostCapability =
   | 'webgl2'
   | 'webgpu'
   | 'crossSourceSyncHub'
-  | 'localFilesystem';
+  | 'localFilesystem'
+  | 'webEngine';
 
 export type SourceDomainCapability =
   | 'catalog'
@@ -35,11 +36,19 @@ export interface SourcePluginConnectContext {
   appVersion: string;
   locale: string;
   storage: ScopedStorage;
+  webEngine?: WebEngineController;
 }
 
 export interface SourceChapter {
   start: number;
   title: string;
+}
+
+export interface SourceMediaSegment {
+  kind: 'intro' | 'outro' | 'recap' | 'preview' | 'commercial';
+  start: number;
+  end: number;
+  label?: string;
 }
 
 export interface SourceMediaVersion {
@@ -48,6 +57,7 @@ export interface SourceMediaVersion {
   duration: number;
   position: number;
   chapters: readonly SourceChapter[];
+  segments?: readonly SourceMediaSegment[];
   container?: string;
   bitrate?: number;
 }
@@ -125,6 +135,7 @@ export interface SourceVideoDetail {
   providerIds?: ProviderIds;
   versionId: string;
   chapters: readonly SourceChapter[];
+  segments?: readonly SourceMediaSegment[];
   versions: readonly SourceMediaVersion[];
 }
 
@@ -144,6 +155,13 @@ export interface SourceAudioTrack {
   language?: string;
 }
 
+export interface SourceStreamStripStats {
+  deliveryMode: StreamDeliveryMode;
+  strippedBytes?: number;
+  retainedBytes?: number;
+  strippedTracks?: number;
+}
+
 export interface SourcePreparedStream {
   id: string;
   url: string;
@@ -159,6 +177,7 @@ export interface SourcePreparedStream {
   isHls: boolean;
   qualities: readonly QualityOption[];
   selectedQualityId: string;
+  streamStripStats?: SourceStreamStripStats;
 }
 
 export interface SourcePrepareOptions {
@@ -178,12 +197,68 @@ export interface SourceVfsEntry {
   modifiedAt?: string;
 }
 
+export interface SourceAlbumEntry {
+  id: string;
+  title: string;
+  artist?: string;
+  year?: number;
+  premiereDate?: string;
+  posterUrl?: string;
+  trackCount?: number;
+  providerIds?: ProviderIds;
+}
+
+export interface SourceTrackEntry {
+  id: string;
+  albumId?: string;
+  title: string;
+  artist?: string;
+  albumTitle?: string;
+  trackNumber?: number;
+  discNumber?: number;
+  duration: number;
+  position: number;
+  streamUrl?: string;
+  contentType?: string;
+  replayGainDb?: number;
+  peak?: number;
+  isAudiobook?: boolean;
+  chapters?: readonly SourceChapter[];
+}
+
+export interface SourceLyricLine {
+  start: number;
+  end?: number;
+  text: string;
+}
+
 export interface SourceBookManifest {
   id: string;
   title: string;
-  format: 'epub' | 'cbz' | 'cbr' | 'pdf';
+  format: 'epub' | 'cbz' | 'cbr' | 'cb7' | 'pdf';
   url: string;
   pageCount?: number;
+  position?: number;
+  /** False when server RunTimeTicks is null/0 so reader never sends a progress payload that would wipe read status. */
+  durationKnown?: boolean;
+  posterUrl?: string;
+}
+
+export interface SourceBookProgressInput {
+  page?: number;
+  pageCount?: number;
+  fraction?: number;
+  finished?: boolean;
+}
+
+export interface SourcePhotoEntry {
+  id: string;
+  title: string;
+  imageUrl: string;
+  thumbnailUrl?: string;
+  width?: number;
+  height?: number;
+  takenAt?: string;
 }
 
 export interface SourceChannelEntry {
@@ -193,6 +268,66 @@ export interface SourceChannelEntry {
   streamUrl?: string;
   logoUrl?: string;
   currentProgramTitle?: string;
+}
+
+export interface SourceEpgProgram {
+  id: string;
+  channelId: string;
+  title: string;
+  overview?: string;
+  startIso: string;
+  endIso: string;
+  isSeries?: boolean;
+  timerId?: string;
+  seriesTimerId?: string;
+}
+
+export interface SourceRecordingScheduleRequest {
+  programId: string;
+  channelId: string;
+  series: boolean;
+  recordAnyTime: boolean;
+}
+
+export interface SourceSyncGroup {
+  groupId: string;
+  name: string;
+  participants: readonly string[];
+  state: 'playing' | 'paused' | 'idle';
+  positionSeconds: number;
+  itemId?: string;
+}
+
+export interface SourceVfsMountPreflight {
+  mountPath: string;
+  writable: boolean;
+  deliveryMode: StreamDeliveryMode;
+  hasDevIno: boolean;
+  hasAtomicReplace: boolean;
+  backupEligible: boolean;
+  reason?: string;
+}
+
+export interface SourceAdminState {
+  schema: UiSchemaDocument;
+  values: Readonly<Record<string, unknown>>;
+  baselineSnapshot: Readonly<Record<string, unknown>>;
+  asymmetricProtectedFields?: readonly string[];
+  vfsMounts?: readonly SourceVfsMountPreflight[];
+  legacySandboxPlugins?: readonly { id: string; name: string; url: string }[];
+}
+
+export interface CrossSourceWatchEvent {
+  eventId: string;
+  originServerId: string;
+  domain: MediaDomain;
+  providerIds: ProviderIds;
+  editionKey?: string;
+  positionSeconds: number;
+  durationSeconds: number;
+  played: boolean;
+  favorite?: boolean;
+  updatedAt: number;
 }
 
 export interface SourceSession {
@@ -205,6 +340,7 @@ export interface SourceSession {
   readonly accountKind?: SourceAccountKind;
   readonly isApiKeyAdmin?: boolean;
   readonly deliveryModes?: readonly StreamDeliveryMode[];
+  readonly websocketUrl?: string;
   browseMovies?(search: string, offset: number, resumeOnly?: boolean): Promise<SourceCatalogPage>;
   browseSeries?(search: string, offset: number): Promise<SourceCatalogPage>;
   seriesSeasons?(seriesId: string): Promise<SourceSeriesDetail>;
@@ -220,8 +356,26 @@ export interface SourceSession {
   ): Promise<SourcePreparedStream>;
   refreshStream?(sessionId: string): Promise<SourcePreparedStream>;
   listDirectory?(virtualPath: string): Promise<readonly SourceVfsEntry[]>;
+  browseAlbums?(search: string, offset: number): Promise<{ entries: readonly SourceAlbumEntry[]; next: number | null }>;
+  albumTracks?(albumId: string): Promise<readonly SourceTrackEntry[]>;
+  lyrics?(trackId: string): Promise<readonly SourceLyricLine[]>;
+  browseBooks?(search: string, offset: number): Promise<SourceCatalogPage>;
   bookManifest?(itemId: string): Promise<SourceBookManifest>;
+  reportBookProgress?(itemId: string, progress: SourceBookProgressInput): Promise<void>;
+  browsePhotos?(search: string, offset: number): Promise<{ entries: readonly SourcePhotoEntry[]; next: number | null }>;
   listChannels?(offset?: number): Promise<readonly SourceChannelEntry[]>;
+  epgGrid?(startIso: string, endIso: string, channelIds?: readonly string[]): Promise<readonly SourceEpgProgram[]>;
+  scheduleRecording?(request: SourceRecordingScheduleRequest): Promise<{ timerId: string; utcWindowNotice: boolean }>;
+  listSyncGroups?(): Promise<readonly SourceSyncGroup[]>;
+  createSyncGroup?(name: string): Promise<SourceSyncGroup>;
+  joinSyncGroup?(groupId: string): Promise<SourceSyncGroup>;
+  leaveSyncGroup?(): Promise<void>;
+  loadAdminState?(): Promise<SourceAdminState>;
+  saveAdminState?(
+    changes: Readonly<Record<string, unknown>>,
+    baselineSnapshot: Readonly<Record<string, unknown>>,
+  ): Promise<SourceAdminState>;
+  ingestCrossSourceWatchEvents?(events: readonly CrossSourceWatchEvent[]): Promise<{ accepted: number }>;
   update?(
     sessionId: string,
     event: 'start' | 'progress' | 'stop',
@@ -244,21 +398,196 @@ export interface DanmakuComment {
   color?: string;
 }
 
+export interface DanmakuFingerprint {
+  title: string;
+  durationSeconds?: number;
+  prefixMd5?: string;
+  fileSizeBytes?: number;
+  seasonNumber?: number;
+  episodeNumber?: number;
+  sidecarXmlText?: string;
+}
+
+export interface DanmakuFilterRule {
+  id: string;
+  kind: 'keyword' | 'regex' | 'mode';
+  pattern: string;
+  enabled: boolean;
+}
+
 export interface DanmakuPlugin {
   readonly manifest: PluginManifest;
-  fetchComments(fingerprint: {
-    title: string;
-    durationSeconds?: number;
-    prefixMd5?: string;
-    seasonNumber?: number;
-    episodeNumber?: number;
-  }, context: SourcePluginConnectContext): Promise<readonly DanmakuComment[]>;
+  fetchComments(
+    fingerprint: DanmakuFingerprint,
+    context: SourcePluginConnectContext,
+    values?: SourcePluginFieldValues,
+  ): Promise<readonly DanmakuComment[]>;
+  filterComments?(
+    comments: readonly DanmakuComment[],
+    rules: readonly DanmakuFilterRule[],
+  ): readonly DanmakuComment[];
+}
+
+export interface VideoMaskDescriptor {
+  modelAsset?: string;
+  shaderAssets?: readonly string[];
+  inputWidth: number;
+  inputHeight: number;
+  desktopHz: number;
+  mobileHz: number;
+  confidenceThreshold: number;
+  featherRadiusPx: number;
+  temporalAlpha: number;
+  outputFormat: 'r8-alpha';
+}
+
+export interface VideoMaskPlugin {
+  readonly manifest: PluginManifest;
+  describeMask(values: SourcePluginFieldValues, context: SourcePluginConnectContext): Promise<VideoMaskDescriptor> | VideoMaskDescriptor;
+}
+
+export interface SpatialDepthDescriptor {
+  modelMetadataAsset: string;
+  preprocessShaderAsset?: string;
+  inputWidth: number;
+  inputHeight: number;
+  outputLayout: 'nhwc-2x2-unshuffle' | 'nchw-direct';
+  relativeInverseDepth: boolean;
+  sceneCutReset: boolean;
+  targetDelayFrames: number;
+}
+
+export interface SpatialDepthPlugin {
+  readonly manifest: PluginManifest;
+  describeDepth(values: SourcePluginFieldValues, context: SourcePluginConnectContext): Promise<SpatialDepthDescriptor> | SpatialDepthDescriptor;
+}
+
+export interface VideoShaderPassDescriptor {
+  id: string;
+  name: string;
+  category: 'upscale' | 'sharpen' | 'denoise' | 'deband' | 'crop' | 'temporal';
+  tier: 'fast' | 'medium' | 'hq';
+  wgslAsset?: string;
+  glslAsset?: string;
+  scaleFactor?: number;
+  desktopOnly?: boolean;
+  hdrDowngradeToSdr?: boolean;
+}
+
+export interface VideoShaderPlugin {
+  readonly manifest: PluginManifest;
+  listPasses(values: SourcePluginFieldValues, context: SourcePluginConnectContext): Promise<readonly VideoShaderPassDescriptor[]> | readonly VideoShaderPassDescriptor[];
 }
 
 export interface DeclarativeGpuPlugin {
   readonly manifest: PluginManifest;
   readonly modelAsset?: string;
   readonly shaderAssets?: readonly string[];
+}
+
+export type WebEngineBackendKind = 'system-webview' | 'custom-chromium';
+
+export interface WebEngineProfile {
+  profileId: string;
+  label: string;
+  ephemeral: boolean;
+  builtInDefault?: boolean;
+}
+
+export interface WebEngineTabViewport {
+  tabId: string;
+  profileId: string;
+  url: string;
+  title: string;
+  loading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  adblockPaused: boolean;
+  scriptsPaused: boolean;
+  crashed?: boolean;
+}
+
+export interface WebEngineUserscriptRegistration {
+  id: string;
+  name: string;
+  matches: readonly string[];
+  connectDomains: readonly string[];
+  code: string;
+  runAt: 'document-start' | 'document-end';
+}
+
+export interface WebEngineController {
+  readonly backend: WebEngineBackendKind;
+  listProfiles(): Promise<readonly WebEngineProfile[]>;
+  ensureProfile(profileId: string, options?: { label?: string; ephemeral?: boolean }): Promise<WebEngineProfile>;
+  deleteProfile(profileId: string): Promise<void>;
+  openTab(input: { profileId?: string; url: string }): Promise<WebEngineTabViewport>;
+  navigateTab(tabId: string, url: string): Promise<WebEngineTabViewport>;
+  closeTab(tabId: string): Promise<void>;
+  hibernateInactiveProfiles(activeProfileId: string): Promise<void>;
+  setDomainShields(tabId: string, shields: { adblockPaused?: boolean; scriptsPaused?: boolean }): Promise<WebEngineTabViewport>;
+  setFilterRules(rulesText: string): Promise<{ ruleCount: number }>;
+  registerUserscript(script: WebEngineUserscriptRegistration): Promise<void>;
+  requestCrossOriginFetch(scriptId: string, targetUrl: string): Promise<{ allowed: boolean; reason?: string }>;
+  setFrameCaptureTarget(tabId: string, target: 'none' | 'webgpu-canvas' | 'openxr-surface'): Promise<{ active: boolean; protectedContentBypassed: boolean }>;
+}
+
+export interface WorkspaceBookmark {
+  id: string;
+  profileId: string;
+  title: string;
+  url: string;
+  folder?: string;
+  createdAt: number;
+}
+
+export interface WorkspaceHistoryItem {
+  id: string;
+  profileId: string;
+  title: string;
+  url: string;
+  visitedAt: number;
+}
+
+export interface WorkspaceDownloadItem {
+  id: string;
+  profileId: string;
+  fileName: string;
+  url: string;
+  mimeType?: string;
+  receivedBytes: number;
+  totalBytes?: number;
+  status: 'downloading' | 'completed' | 'cancelled' | 'failed';
+  playableInClient: boolean;
+}
+
+export interface WorkspaceSnapshot {
+  activeProfileId: string;
+  profiles: readonly WebEngineProfile[];
+  tabs: readonly WebEngineTabViewport[];
+  activeTabId?: string;
+  bookmarks: readonly WorkspaceBookmark[];
+  history: readonly WorkspaceHistoryItem[];
+  downloads: readonly WorkspaceDownloadItem[];
+  searchQuery?: string;
+}
+
+export interface WorkspaceSession {
+  getSnapshot(): Promise<WorkspaceSnapshot>;
+  executeAction(action: string, payload?: Readonly<Record<string, unknown>>): Promise<WorkspaceSnapshot>;
+  dispose(): Promise<void>;
+}
+
+export interface WorkspacePlugin {
+  readonly manifest: PluginManifest;
+  openWorkspace(values: SourcePluginFieldValues, context: SourcePluginConnectContext): Promise<WorkspaceSession>;
+}
+
+export interface WebViewportMatchRule {
+  matches: readonly string[];
+  cssAssets?: readonly string[];
+  jsAssets?: readonly string[];
+  runAt?: 'document-start' | 'document-end';
 }
 
 export type MediaDomain = 'movie' | 'series' | 'episode' | 'album' | 'track' | 'book' | 'photo' | 'channel';
@@ -347,6 +676,7 @@ export interface PluginManifest {
   sourceCapabilities?: readonly SourceDomainCapability[];
   requiredHostCapabilities?: readonly HostCapability[];
   assets?: readonly string[];
+  webMatches?: readonly WebViewportMatchRule[];
   uiSchema?: UiSchemaDocument;
 }
 
@@ -357,9 +687,9 @@ export interface ScopedStorage {
   listKeys(): Promise<string[]>;
 }
 
-const VALID_SLOTS = new Set<string>(['source', 'danmaku', 'video-mask', 'spatial-depth', 'video-shader']);
+const VALID_SLOTS = new Set<string>(['source', 'danmaku', 'video-mask', 'spatial-depth', 'video-shader', 'workspace']);
 const VALID_HOST_CAPS = new Set<string>([
-  'rawHttpHeaders', 'sidecarProcess', 'vulkanFp16', 'tfliteGpu', 'webgl2', 'webgpu', 'crossSourceSyncHub', 'localFilesystem',
+  'rawHttpHeaders', 'sidecarProcess', 'vulkanFp16', 'tfliteGpu', 'webgl2', 'webgpu', 'crossSourceSyncHub', 'localFilesystem', 'webEngine',
 ]);
 const VALID_SOURCE_CAPS = new Set<string>([
   'catalog', 'metadata', 'search', 'playback', 'vfs', 'urlResolver', 'streamExtractor',
@@ -370,7 +700,10 @@ const VALID_UI_KINDS = new Set<string>([
   'path-rules', 'directory-picker', 'status-card', 'danger-action', 'rule-io', 'sandbox-html-link',
 ]);
 const PORTABLE_ENTRY_EXT = /\.(?:mjs|js)$/i;
-const PORTABLE_ASSET_EXT = /\.(?:js|mjs|json|tflite|onnx|ncnn|param|bin|glsl|wgsl|vert|frag|comp)$/i;
+const PORTABLE_ASSET_EXT = /\.(?:js|mjs|json|css|tflite|onnx|ncnn|param|bin|glsl|wgsl|vert|frag|comp)$/i;
+const CSS_ASSET_EXT = /\.css$/i;
+const JS_ASSET_EXT = /\.(?:js|mjs)$/i;
+const HTTPS_MATCH_PATTERN_RE = /^https:\/\/[a-z0-9*.-]+\/\S*$/i;
 const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/;
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?$/i;
 
@@ -482,12 +815,15 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
     if (typeof raw.entry !== 'string' || !isSafeRelativePath(raw.entry) || !PORTABLE_ENTRY_EXT.test(raw.entry)) {
       errors.push('Manifest entry must be a safe relative .mjs or .js path.');
     }
-  } else if (raw.slot === 'source' || raw.slot === 'danmaku') {
+  } else if (raw.slot === 'source' || raw.slot === 'danmaku' || raw.slot === 'workspace') {
     errors.push(`Slot ${String(raw.slot)} requires a portable ES module entry.`);
   }
+  let hasWebEngineCapability = false;
   if (raw.requiredHostCapabilities !== undefined) {
     if (!Array.isArray(raw.requiredHostCapabilities) || raw.requiredHostCapabilities.some(c => typeof c !== 'string' || !VALID_HOST_CAPS.has(c))) {
       errors.push('Manifest contains unknown requiredHostCapabilities.');
+    } else {
+      hasWebEngineCapability = raw.requiredHostCapabilities.includes('webEngine');
     }
   }
   if (raw.sourceCapabilities !== undefined) {
@@ -501,6 +837,36 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
     else for (const asset of raw.assets) {
       if (typeof asset !== 'string' || !isSafeRelativePath(asset) || !PORTABLE_ASSET_EXT.test(asset)) {
         errors.push(`Non-portable or unsafe plugin asset: ${String(asset)}`);
+      } else if (CSS_ASSET_EXT.test(asset) && !hasWebEngineCapability) {
+        errors.push('CSS plugin assets are restricted to webEngine sub-viewport plugins and forbidden in host UI.');
+      }
+    }
+  }
+  if (raw.webMatches !== undefined) {
+    if (!hasWebEngineCapability) {
+      errors.push('Manifest webMatches requires webEngine in requiredHostCapabilities.');
+    } else if (!Array.isArray(raw.webMatches) || !raw.webMatches.length) {
+      errors.push('Manifest webMatches must be a non-empty array.');
+    } else {
+      for (const rule of raw.webMatches) {
+        if (!isPlainRecord(rule) || !Array.isArray(rule.matches) || !rule.matches.length
+          || rule.matches.some(pattern => typeof pattern !== 'string' || !HTTPS_MATCH_PATTERN_RE.test(pattern))) {
+          errors.push('Each webMatches rule requires HTTPS domain match patterns.');
+          continue;
+        }
+        if (rule.runAt !== undefined && rule.runAt !== 'document-start' && rule.runAt !== 'document-end') {
+          errors.push(`Unsupported webMatches runAt: ${String(rule.runAt)}`);
+        }
+        for (const css of Array.isArray(rule.cssAssets) ? rule.cssAssets : rule.cssAssets !== undefined ? [null] : []) {
+          if (typeof css !== 'string' || !isSafeRelativePath(css) || !CSS_ASSET_EXT.test(css)) {
+            errors.push('webMatches cssAssets must be safe relative .css paths.');
+          }
+        }
+        for (const js of Array.isArray(rule.jsAssets) ? rule.jsAssets : rule.jsAssets !== undefined ? [null] : []) {
+          if (typeof js !== 'string' || !isSafeRelativePath(js) || !JS_ASSET_EXT.test(js)) {
+            errors.push('webMatches jsAssets must be safe relative .js or .mjs paths.');
+          }
+        }
       }
     }
   }
@@ -525,7 +891,6 @@ function buildLocaleFallbacks(locale: string): string[] {
     // Keep raw normalized tag.
   }
   push(canonical);
-  // Progressive BCP-47 subtag stripping (e.g. zh-Hans-CN -> zh-Hans -> zh, sr-Cyrl-RS -> sr-Cyrl -> sr).
   const parts = canonical.split('-').filter(Boolean);
   for (let len = parts.length - 1; len >= 1; len--) {
     push(parts.slice(0, len).join('-'));

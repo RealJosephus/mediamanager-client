@@ -116,6 +116,20 @@ importers:
         specifier: 8.4.1
         version: 8.4.1(@types/node@24.12.0)(jiti@2.7.0)(terser@5.51.4)
 
+  packages/app-state:
+    dependencies:
+      '@mediamanager/host-core':
+        specifier: workspace:*
+        version: link:../host-core
+      '@mediamanager/plugin-sdk':
+        specifier: workspace:*
+        version: link:../plugin-sdk
+      '@mediamanager/sqlite-engine':
+        specifier: workspace:*
+        version: link:../sqlite-engine
+
+  packages/design-tokens: {}
+
   packages/host-core:
     dependencies:
       '@mediamanager/plugin-sdk':

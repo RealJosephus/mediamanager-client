@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const plugins = fileURLToPath(new URL('../../packages/plugins/', import.meta.url));
 const portable = new Set([
-  '.js', '.mjs', '.json',
+  '.js', '.mjs', '.json', '.css',
   '.tflite', '.onnx', '.ncnn', '.param', '.bin',
   '.glsl', '.wgsl', '.vert', '.frag', '.comp',
 ]);
