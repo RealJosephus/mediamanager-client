@@ -296,7 +296,8 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
     const readAudio = () => {
       if (seeking) return null;
       const stamp = software.getAudioOutputTimestamp();
-      if (!stamp) return null;
+      // The output timestamp can precede the first sample after starting or seeking to zero.
+      if (!stamp || stamp.mediaTime < 0) return null;
       // Output devices can still be playing queued PCM from before the demuxer seek.
       if (seekBoundary && (seekBoundary.forward ? stamp.mediaTime < seekBoundary.midpoint : stamp.mediaTime > seekBoundary.midpoint)) {
         return null;

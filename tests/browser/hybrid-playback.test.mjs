@@ -173,8 +173,11 @@ test('keeps native video aligned to independently decoded audio across pause, se
         audioSeconds: Number(players[1].currentTime) / 1000, audioDuration: Number(players[1].getDuration()) / 1000 };
       await session.play(id);
       const limit = performance.now() + 3500;
-      while (performance.now() < limit && !(surface.currentTime > 0.12 && surface.currentTime < 2
-        && players[1].getAudioOutputTimestamp()?.mediaTime < 2)) await sleep(30);
+      while (performance.now() < limit) {
+        const audio = players[1].getAudioOutputTimestamp()?.mediaTime;
+        if (surface.currentTime > 0.12 && surface.currentTime < 2 && audio !== undefined && audio >= 0 && audio < 2) break;
+        await sleep(30);
+      }
       const replay = { video: surface.currentTime, audio: players[1].getAudioOutputTimestamp()?.mediaTime, state: navigator.mediaSession.playbackState };
       return { samples, audible, pausedClock, atEnd, replay, delayedRead, packetBatches, frameBatches, native: players[0].isMSE(), software: !players[1].isMSE(),
         width: surface.videoWidth, height: surface.videoHeight, total: quality.totalVideoFrames, dropped: quality.droppedVideoFrames, color };
