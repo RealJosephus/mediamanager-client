@@ -21,29 +21,36 @@ final class TauriPlayerTests: XCTestCase {
         func control(_ label: String) -> XCUIElement {
             elements.matching(NSPredicate(format: "label == %@", label)).firstMatch
         }
-        let tracks = web.buttons["Audio and subtitles"]
+        func tapControl(_ element: XCUIElement) {
+            XCTAssertTrue(element.waitForExistence(timeout: 5), app.debugDescription)
+            element.tap()
+        }
+        // WebKit exposes both the flex <summary> and its inline text child with button traits.
+        let tracks = web.buttons["Audio and subtitles"].firstMatch
         XCTAssertTrue(tracks.waitForExistence(timeout: 8), app.debugDescription)
         tracks.tap()
         // WebKit exposes these listbox triggers as AX elements of type Other.
-        let audio = control("Audio track Main · English")
-        XCTAssertTrue(audio.waitForExistence(timeout: 5), app.debugDescription)
-        audio.tap()
-        control("Commentary · French").tap()
-        XCTAssertTrue(control("Audio track Commentary · French").waitForExistence(timeout: 5), app.debugDescription)
-        elements.matching(NSPredicate(format: "label BEGINSWITH 'Subtitle track '")).firstMatch.tap()
-        control("Right · French").tap()
+        tapControl(control("Audio track Main · English"))
+        tapControl(control("Commentary · French"))
+        let frenchAudio = control("Audio track Commentary · French")
+        XCTAssertTrue(frenchAudio.waitForExistence(timeout: 5), app.debugDescription)
+        tapControl(elements.matching(NSPredicate(format: "label BEGINSWITH 'Subtitle track '")).firstMatch)
+        tapControl(control("Right · French"))
         XCTAssertTrue(control("Subtitle track Right · French").waitForExistence(timeout: 5), app.debugDescription)
         tracks.tap()
+        XCTAssertTrue(frenchAudio.waitForNonExistence(timeout: 5), app.debugDescription)
         let viewport = web.frame, window = app.windows.firstMatch.frame
         let scale = min(viewport.width / 320, viewport.height / 180)
         let caption = CGPoint(x: (viewport.midX + 80 * scale - window.minX) / window.width,
                               y: (viewport.midY - 58 * scale - window.minY) / window.height)
         try waitForPixel("French subtitle on the paused Metal surface", at: caption) { $0[2] > 170 && max($0[0], $0[1]) < 65 }
         tracks.tap()
-        control("Subtitle track Right · French").tap()
-        control("Off").tap()
-        XCTAssertTrue(control("Subtitle track Off").waitForExistence(timeout: 5), app.debugDescription)
+        tapControl(control("Subtitle track Right · French"))
+        tapControl(control("Off"))
+        let subtitlesOff = control("Subtitle track Off")
+        XCTAssertTrue(subtitlesOff.waitForExistence(timeout: 5), app.debugDescription)
         tracks.tap()
+        XCTAssertTrue(subtitlesOff.waitForNonExistence(timeout: 5), app.debugDescription)
         try waitForPixel("Subtitle removed from the same frame", at: caption) { $0[1] > 170 && max($0[0], $0[2]) < 65 }
         let slider = app.sliders["Seek"]
         XCTAssertTrue(slider.waitForExistence(timeout: 5), app.debugDescription)
