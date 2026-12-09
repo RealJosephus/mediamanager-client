@@ -6,6 +6,7 @@
   "license": "GPL-3.0-or-later",
   "exports": {
     ".": "./src/index.ts",
+    "./admin": "./src/admin.ts",
     "./device-sign-in": "./src/device-sign-in.ts",
     "./library": "./src/library.ts",
     "./photos": "./src/photos.ts"

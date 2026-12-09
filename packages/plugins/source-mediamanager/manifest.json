@@ -27,8 +27,16 @@
         "title": "MediaManager Connection",
         "fields": [
           { "id": "address", "kind": "text", "format": "url", "label": "Server URL", "required": true },
-          { "id": "username", "kind": "text", "autocomplete": "username", "label": "Username", "required": true },
-          { "id": "password", "kind": "secret", "autocomplete": "current-password", "label": "Password" }
+          { "id": "loginMethod", "kind": "select", "label": "Sign-in method", "defaultValue": "password", "options": [
+            { "value": "password", "label": "Server account" },
+            { "value": "api-key", "label": "Administrator API key" }
+          ] },
+          { "id": "username", "kind": "text", "autocomplete": "username", "label": "Username", "required": true,
+            "visibleWhen": { "fieldId": "loginMethod", "equals": "password" } },
+          { "id": "password", "kind": "secret", "autocomplete": "current-password", "label": "Password",
+            "visibleWhen": { "fieldId": "loginMethod", "equals": "password" } },
+          { "id": "apiKey", "kind": "secret", "label": "API key", "required": true,
+            "visibleWhen": { "fieldId": "loginMethod", "equals": "api-key" } }
         ]
       }
     ]

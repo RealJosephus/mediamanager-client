@@ -277,7 +277,7 @@ function videoItem(item) {
   };
 }
 
-/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string }, ServerId?: string }} CatalogLogin */
+/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, Policy?: { IsAdministrator?: boolean } }, ServerId?: string }} CatalogLogin */
 
 /**
  * @param {string} deviceId
@@ -291,11 +291,11 @@ function authorizationHeader(deviceId, version) {
 /**
  * @param {string} root
  * @param {string} authorization
- * @param {typeof fetch} transport
+ * @param {import('../../plugin-sdk/src/index.ts').SourceFetch} transport
  * @param {() => string} [currentToken]
  */
 function createRequest(root, authorization, transport, currentToken = () => '') {
-  /** @param {string} path @param {RequestInit} [options] */
+  /** @param {string} path @param {import('../../plugin-sdk/src/index.ts').SourceRequestInit} [options] */
   return async function request(path, options) {
     const token = currentToken();
     const headers = new Headers({ 'Authorization': token ? authorization + ', Token="' + token + '"' : authorization });
@@ -304,7 +304,7 @@ function createRequest(root, authorization, transport, currentToken = () => '') 
     try {
       response = await transport(new URL(path, root), {
         ...options, headers, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
-        signal: options?.signal ?? AbortSignal.timeout(20000),
+        signal: options?.signal ?? AbortSignal.timeout(options?.timeoutMs ?? 20000),
       });
     } catch {
       throw new Error('request');
@@ -420,12 +420,14 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     /** @param {{ set(k: string, v: string): Promise<void> }} storage */
     persistSession: storage => storage.set('session', JSON.stringify({
       address,
-      login: { AccessToken: token, ServerId: login.ServerId, User: { Id: login.User.Id, Name: login.User.Name ?? username } },
+      login: { AccessToken: token, ServerId: login.ServerId,
+        User: { Id: login.User.Id, Name: login.User.Name ?? username, Policy: { IsAdministrator: login.User.Policy?.IsAdministrator } } },
     })),
     realtime,
     serverId: typeof login.ServerId === 'string' ? login.ServerId : '',
     userId: String(login.User.Id),
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
+    admin: login.User.Policy?.IsAdministrator === false ? undefined : adminOperations(request),
     /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
     async browse(search, offset, resumeOnly = false) {
       const query = new URLSearchParams({
@@ -871,7 +873,194 @@ export async function connectCatalog({ address, username, password, deviceId, ve
  * @param {import('../../plugin-sdk/src/index.ts').SourcePluginConnectContext} context
  */
 export async function connectSource(values, context) {
+  if (values.loginMethod === 'api-key') return openAdminKey(String(values.address ?? '').trim(), values.apiKey, context);
   return openSource(values, context);
+}
+
+/** @typedef {import('../../plugin-sdk/src/index.ts').SourceAdminState} AdminState */
+/** @typedef {import('../../plugin-sdk/src/index.ts').UiSchemaField} AdminField */
+/** @typedef {import('../../plugin-sdk/src/index.ts').UiSchemaSection} AdminSection */
+/** @typedef {{ pathPrefix: string, mode: string }} DeliveryRule */
+/** @typedef {{ path: string, instanceId: string, streamDelivery?: DeliveryRule[] }} StorageMount */
+/** @typedef {{ mounts: StorageMount[], instances: { id: string, config?: { writable?: boolean } }[] }} StorageDefinition */
+
+/** @type {AdminField[]} */
+const serverFields = [
+  { id: 'ServerName', kind: 'text', label: 'Server name', required: true },
+  { id: 'EnableMetrics', kind: 'switch', label: 'Expose server metrics' },
+  { id: 'QuickConnectAvailable', kind: 'switch', label: 'Allow device code sign-in' },
+];
+/** @type {AdminField[]} */
+const backupFields = [
+  { id: 'Database', kind: 'switch', label: 'Database' },
+  { id: 'Metadata', kind: 'switch', label: 'Metadata' },
+  { id: 'Subtitles', kind: 'switch', label: 'Subtitles' },
+  { id: 'Trickplay', kind: 'switch', label: 'Timeline previews' },
+  { id: 'createBackup', kind: 'danger-action', label: 'Create backup',
+    confirmMessage: 'Create a backup with the selected contents?' },
+];
+const deliveryOptions = [
+  { value: 'server', label: 'Stream through server' },
+  { value: 'proxy-via-server', label: 'Proxy through server' },
+  { value: 'redirect-302', label: 'Redirect to storage' },
+  { value: 'redirect-proxy', label: 'Redirect to proxy' },
+];
+
+/** @param {ReturnType<typeof createRequest>} request */
+function adminOperations(request) {
+  /** @param {string} resource */
+  async function get(resource) {
+    return (await request(resource)).json();
+  }
+  /** @param {string} resource @param {unknown} body @param {number} [timeoutMs] */
+  async function post(resource, body, timeoutMs) {
+    return request(resource, { method: 'POST', body: JSON.stringify(body), timeoutMs });
+  }
+
+  /** @returns {Promise<AdminState>} */
+  async function loadAdminState() {
+    const [configuration, status, storageDefinition, backups] = await Promise.all([
+      get('System/Configuration'), get('Storage/Status'), get('Storage/Configuration'), get('Backup'),
+    ]);
+    const storage = /** @type {StorageDefinition} */ (storageDefinition);
+    if (!configuration || typeof configuration !== 'object' || !Array.isArray(storage?.mounts)
+      || !Array.isArray(storage.instances) || !Array.isArray(backups)) throw new Error('response');
+    /** @type {Record<string, unknown>} */
+    const values = { Database: true, Metadata: false, Subtitles: false, Trickplay: false };
+    const fields = serverFields.filter(field => Object.hasOwn(configuration, field.id));
+    for (const field of fields) values[field.id] = configuration[field.id] ?? (field.kind === 'switch' ? true : '');
+    const editableFields = fields.map(field => field.id);
+    /** @type {AdminSection[]} */
+    const sections = fields.length ? [{ id: 'configuration', title: 'Server settings', fields }] : [];
+    /** @type {AdminField[]} */
+    const mountFields = [{ kind: 'status-card', id: 'storageStatus', label: 'Storage readiness' }];
+    const pending = Array.isArray(status?.instances) ? status.instances.filter(entry => entry.available !== true).length : 0;
+    values.storageStatus = pending ? `${pending} storage instances unavailable. All configured instances must be reachable to apply a storage change.`
+      : 'All configured storage instances must be reachable to apply a storage change.';
+    if (Object.hasOwn(status ?? {}, 'portableMountContract')) {
+      mountFields.push({ id: 'portableMountStatus', kind: 'status-card', label: 'Portable VFS mount contract' });
+      values.portableMountStatus = Array.isArray(status.portableMountContract?.mounts)
+        ? status.portableMountContract.mounts.map(mount => `${mount.mountId} · ${mount.accessRoot} · ${mount.returnPolicy}`).join('\n')
+        : 'No portable mount contract is configured.';
+    }
+    for (const [index, mount] of storage.mounts.entries()) {
+      const id = 'streamDelivery.' + mount.path;
+      const writable = storage.instances.find(instance => instance.id === mount.instanceId)?.config?.writable === true;
+      mountFields.push({ id: 'mountStatus.' + index, kind: 'status-card', label: mount.path });
+      values['mountStatus.' + index] = writable ? 'Storage instance permits writes, subject to mount capabilities.'
+        : 'Storage instance uses its default read-only setting.';
+      mountFields.push({ id, kind: 'path-rules', label: 'Delivery rules for ' + mount.path, options: deliveryOptions });
+      values[id] = (mount.streamDelivery ?? []).map(rule => ({ path: rule.pathPrefix, value: rule.mode }));
+      editableFields.push(id);
+    }
+    sections.push({ id: 'storage', title: 'Storage', fields: mountFields },
+      { id: 'create', title: 'Create a backup', fields: backupFields });
+    const filenames = [...new Set(backups.flatMap(entry => typeof entry?.Path === 'string' ? [entry.Path.split(/[\\/]/).at(-1)] : []))]
+      .filter(name => typeof name === 'string' && /\.zip$/i.test(name));
+    if (filenames.length) {
+      values.archive = filenames[0];
+      sections.push({ id: 'restore', title: 'Restore a backup', fields: [
+        { id: 'archive', kind: 'select', label: 'Backup archive', options: filenames.map(value => ({ value, label: value })) },
+        { id: 'restoreBackup', kind: 'danger-action', label: 'Restore backup',
+          confirmMessage: 'Replace the selected server data from this backup and reload the server?' },
+      ] });
+    }
+    return { schema: { version: 1, sections }, values, editableFields, baselineSnapshot: { configuration, storage } };
+  }
+
+  return {
+    loadAdminState,
+    /** @param {Readonly<Record<string, unknown>>} changes @param {Readonly<Record<string, unknown>>} baseline */
+    async saveAdminState(changes, baseline) {
+      const keys = Object.keys(changes);
+      if (!keys.length) return loadAdminState();
+      const storageChanges = keys.filter(key => key.startsWith('streamDelivery.'));
+      if (storageChanges.length && storageChanges.length !== keys.length) throw new Error('forbidden');
+      if (storageChanges.length) {
+        const latest = /** @type {StorageDefinition} */ (await get('Storage/Configuration'));
+        const original = /** @type {StorageDefinition} */ (baseline.storage);
+        for (const key of storageChanges) {
+          const path = key.slice('streamDelivery.'.length);
+          const mount = latest.mounts.find(mount => mount.path === path);
+          const before = original.mounts.find(mount => mount.path === path);
+          if (!mount || !before || JSON.stringify(mount) !== JSON.stringify(before)) throw new Error('configuration-changed');
+          const entries = changes[key];
+          if (!Array.isArray(entries)) throw new Error('response');
+          const seen = new Set();
+          mount.streamDelivery = entries.map(({ path, value }) => {
+            if (typeof path !== 'string' || !path.startsWith('/') || path.includes('\\')
+              || path.split('/').some(part => part === '.' || part === '..')
+              || !deliveryOptions.some(option => option.value === value)) throw new Error('invalid-path-rule');
+            const normalized = '/' + path.split('/').filter(Boolean).join('/');
+            if (seen.has(normalized)) throw new Error('invalid-path-rule');
+            seen.add(normalized);
+            return { pathPrefix: normalized, mode: value };
+          });
+        }
+        await post('Storage/Configuration', latest);
+      } else {
+        const latest = await get('System/Configuration');
+        const original = /** @type {Readonly<Record<string, unknown>>} */ (baseline.configuration);
+        for (const key of keys) {
+          const field = serverFields.find(field => field.id === key);
+          if (!field || !Object.hasOwn(original, key) || !Object.hasOwn(latest, key)) throw new Error('forbidden');
+          if (JSON.stringify(original[key]) !== JSON.stringify(latest[key])) throw new Error('configuration-changed');
+          const value = changes[key];
+          if (field.kind === 'switch' ? typeof value !== 'boolean' : typeof value !== 'string' || !value.trim()) throw new Error('response');
+          latest[key] = value;
+        }
+        await post('System/Configuration', latest);
+      }
+      return loadAdminState();
+    },
+    /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['performAdminAction']>} */
+    async performAdminAction(action, values) {
+      const timeoutMs = 15 * 60_000;
+      let payload;
+      if (action === 'createBackup') {
+        payload = { Operation: 'Create', Database: values.Database === true, Metadata: values.Metadata === true,
+          Subtitles: values.Subtitles === true, Trickplay: values.Trickplay === true };
+      } else if (action === 'restoreBackup' && typeof values.archive === 'string' && /\.zip$/i.test(values.archive)
+        && !/[\\/]/.test(values.archive)) {
+        payload = { Operation: 'Restore', ArchiveFileName: values.archive };
+      } else throw new Error('forbidden');
+      try { await post('MediaManager/Backup/Preflight', payload, timeoutMs); }
+      catch (error) {
+        const status = /** @type {{ status?: number }} */ (error)?.status;
+        if (status === 422) return { outcome: 'blocked', message: 'A managed backup volume failed the server’s identity or write checks.' };
+        if (status === 409) return { outcome: 'blocked', message: 'Wait for the library scan to finish before starting a backup.' };
+        if (status === 404 && action === 'createBackup') return { outcome: 'blocked', message: 'This server does not provide backup preflight.' };
+        throw error;
+      }
+      const { Operation, ...body } = payload;
+      await post(`Backup/${Operation}`, body, timeoutMs);
+      return { outcome: 'completed', message: Operation === 'Create' ? 'Backup created.' : 'Restore accepted. Reloading the server.' };
+    },
+  };
+}
+
+/**
+ * @param {string} address
+ * @param {unknown} token
+ * @param {Parameters<typeof connectSource>[1]} context
+ * @param {string} [storedServerId]
+ * @returns {Promise<import('../../plugin-sdk/src/index.ts').SourceSession>}
+ */
+async function openAdminKey(address, token, context, storedServerId) {
+  const root = serverRoot(address);
+  if (typeof token !== 'string' || !/^[\w.-]+$/.test(token)) throw new Error('unauthorized');
+  const request = createRequest(root, authorizationHeader(context.deviceId, context.appVersion), context.fetch ?? fetch, () => token);
+  let serverId = storedServerId;
+  if (!serverId) {
+    const permitted = await request('Auth/Keys');
+    await permitted.body?.cancel();
+    const info = await (await request('System/Info/Public')).json();
+    if (typeof info?.Id !== 'string' || !info.Id) throw new Error('response');
+    serverId = info.Id;
+    await context.storage.set('admin-key', JSON.stringify({ address, token, serverId }));
+  }
+  return { serverId: serverId ?? address, serverName: 'MediaManager (' + new URL(address).host + ')', address,
+    accountKind: 'admin-api-key', playable: false, ...adminOperations(request), async signOut() {} };
 }
 
 /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourcePlugin['beginDeviceSignIn']>} */
@@ -911,6 +1100,11 @@ export async function beginDeviceSignIn(values, context) {
 
 /** @param {Parameters<typeof connectSource>[1]} context */
 export async function restoreSource(context) {
+  const adminKey = await context.storage.get('admin-key');
+  if (adminKey) {
+    const saved = JSON.parse(adminKey);
+    return openAdminKey(saved.address, saved.token, context, saved.serverId);
+  }
   const serialized = await context.storage.get('session');
   if (!serialized) throw new Error('unauthorized');
   const saved = /** @type {{ address?: unknown, login?: CatalogLogin } | null} */ (JSON.parse(serialized));
@@ -942,6 +1136,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     username: client.name,
     playable: true,
     realtime: client.realtime,
+    ...client.admin,
     /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
     browseMovies: (search, offset, resumeOnly = false) => client.browse(search, offset, resumeOnly),
     /** @param {string} search @param {number} offset */

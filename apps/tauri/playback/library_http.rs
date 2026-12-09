@@ -18,6 +18,7 @@ pub struct LibraryHttpRequest {
     headers: Vec<(String, String)>,
     body: Option<String>,
     follow: bool,
+    timeout_ms: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -91,6 +92,9 @@ impl LibraryHttp {
                 | Method::PATCH
         ) || request.headers.len() > 16
             || request
+                .timeout_ms
+                .is_some_and(|timeout| !(1..=900_000).contains(&timeout))
+            || request
                 .body
                 .as_ref()
                 .is_some_and(|body| body.len() > MAX_BODY)
@@ -124,6 +128,9 @@ impl LibraryHttp {
             let mut outbound = client
                 .request(method.clone(), url.clone())
                 .headers(headers.clone());
+            if let Some(timeout) = request.timeout_ms {
+                outbound = outbound.timeout(Duration::from_millis(timeout));
+            }
             if let Some(ref body) = request.body {
                 outbound = outbound.body(body.clone());
             }

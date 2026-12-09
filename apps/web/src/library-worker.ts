@@ -32,6 +32,9 @@ async function execute(command: LibraryRequest) {
     case 'pollDeviceSignIn': return hub.pollDeviceSignIn(...command.args);
     case 'cancelDeviceSignIn': return hub.cancelDeviceSignIn(...command.args);
     case 'approveDeviceSignIn': return hub.approveDeviceSignIn(...command.args);
+    case 'loadAdminView': return hub.loadAdminView(...command.args);
+    case 'saveAdminView': return hub.saveAdminView(...command.args);
+    case 'performAdminAction': return hub.performAdminAction(...command.args);
     case 'listSlots': return hub.listSlots();
     case 'realtimeSlots': return hub.realtimeSlots();
     case 'browseBooks': return hub.browseBooks(...command.args);
@@ -83,6 +86,7 @@ self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePor
     return;
   }
   if (data.method === 'connectSlot' || data.method === 'beginDeviceSignIn' || data.method === 'pollDeviceSignIn'
+    || data.method === 'loadAdminView' || data.method === 'saveAdminView' || data.method === 'performAdminAction'
     || data.method === 'removeSlot' || data.method === 'signOut' || data.method === 'setPluginEnabled'
     || data.method === 'selectSlot' || data.method === 'moveSlot' || data.method === 'restorePersistedState' || data.method === 'setWatchSyncDestination') {
     // Finish an in-flight sign-in before a closing view relinquishes its session.

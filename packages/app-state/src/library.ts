@@ -6,8 +6,9 @@ import {
   type CatalogCandidate, type ConnectionSlot, type StreamRouteContext,
 } from '@mediamanager/host-core';
 import {
-  createMemoryBackend, createScopedStorage, type KeyValueBackend, type ProviderIds, type CrossSourceWatchState,
-  type SourceBookManifest, type SourceBookProgressInput, type SourceDeviceSignIn, type SourcePhotoPage,
+  createMemoryBackend, createScopedStorage, validateUiSchema, type KeyValueBackend, type ProviderIds, type CrossSourceWatchState,
+  type SourceAdminState,
+  type SourceBookManifest, type SourceBookProgressInput, type SourceDeviceSignIn, type SourceFetch, type SourcePhotoPage,
   type SourceCatalogPage, type SourceDomainCapability, type SourceEpisodeEntry, type SourceNextUpPage,
   type SourcePlugin, type SourcePluginFieldValues, type SourcePreparedStream, type SourcePrepareOptions,
   type SourceSeriesDetail, type SourceSession, type SourceVideoDetail, type UiSchemaDocument, type SourceRealtimeConnection,
@@ -112,6 +113,8 @@ interface SlotRuntime {
   session: SourceSession;
 }
 
+export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFields'> & { revision: string };
+
 interface PlaybackBinding {
   slotId: string;
   position: number;
@@ -130,7 +133,7 @@ export function createLibraryHub(
   plugins: readonly SourcePlugin[],
   version: string,
   options: { mediaStore?: LibraryPersistence; storageBackend?: KeyValueBackend; locale?: string;
-    fetchSource?: (address: string) => typeof fetch; createId?: () => string } = {},
+    fetchSource?: (address: string) => SourceFetch; createId?: () => string } = {},
 ) {
   const { mediaStore, createId = newLibraryId } = options;
   const storageBackend = options.storageBackend ?? createMemoryBackend();
@@ -149,6 +152,7 @@ export function createLibraryHub(
 
   const runtimes = new Map<string, SlotRuntime>();
   const pendingDeviceSignIns = new Map<string, PendingDeviceSignIn>();
+  const adminSnapshots = new Map<string, { revision: string; state: SourceAdminState }>();
   const priorityOrder: string[] = [];
   const playbackSessions = new Map<string, PlaybackBinding>();
   let activeSlotId: string | undefined;
@@ -170,6 +174,7 @@ export function createLibraryHub(
   }
 
   function removeRuntime(slotId: string) {
+    adminSnapshots.delete(slotId);
     runtimes.delete(slotId);
     const index = priorityOrder.indexOf(slotId);
     if (index >= 0) priorityOrder.splice(index, 1);
@@ -177,6 +182,14 @@ export function createLibraryHub(
       if (playback.slotId === slotId) playbackSessions.delete(sessionId);
     }
     if (activeSlotId === slotId) activeSlotId = priorityOrder.find(id => runtimes.get(id)?.slot.playable) ?? priorityOrder[0];
+  }
+
+  function sessionCapabilities(plugin: SourcePlugin, session: SourceSession) {
+    const declared = plugin.manifest.sourceCapabilities ?? [];
+    if (session.accountKind === 'admin-api-key' || session.isApiKeyAdmin) {
+      return declared.filter(capability => capability === 'declarativeAdmin' && session.loadAdminState);
+    }
+    return declared.filter(capability => capability !== 'declarativeAdmin' || session.loadAdminState);
   }
 
   async function restorePersistedState() {
@@ -197,7 +210,7 @@ export function createLibraryHub(
       try {
         const session = await plugin.restore(contextFor(slot.pluginId, slot.slotId, slot.deviceId, slot.address));
         if (session.serverId !== slot.serverId || session.userId !== slot.userId) continue;
-        const capabilities = plugin.manifest.sourceCapabilities ?? [];
+        const capabilities = sessionCapabilities(plugin, session);
         const restored = capabilities.length === slot.capabilities.length && capabilities.every(capability => slot.capabilities.includes(capability))
           ? slot : { ...slot, capabilities };
         if (restored !== slot) await mediaStore.upsertConnectionSlot(restored);
@@ -290,6 +303,27 @@ export function createLibraryHub(
     return runtime;
   }
 
+  function requireAdmin(slotId: string) {
+    const runtime = runtimes.get(slotId);
+    if (!runtime?.slot.enabled || !runtime.slot.capabilities.includes('declarativeAdmin') || !runtime.session.loadAdminState) {
+      throw new Error('forbidden');
+    }
+    return runtime.session;
+  }
+
+  function publishAdminView(slotId: string, state: SourceAdminState): AdminView {
+    if (!validateUiSchema(state.schema).valid) throw new Error('response');
+    const revision = createId();
+    adminSnapshots.set(slotId, { revision, state });
+    return { schema: state.schema, values: state.values, editableFields: state.editableFields, revision };
+  }
+
+  function adminSnapshot(slotId: string, revision: string) {
+    const snapshot = adminSnapshots.get(slotId);
+    if (!snapshot || snapshot.revision !== revision) throw new Error('configuration-changed');
+    return snapshot.state;
+  }
+
   async function disconnectSlotInternal(slotId: string) {
     const runtime = runtimes.get(slotId);
     await mediaStore?.deleteConnectionSlot(slotId);
@@ -314,7 +348,7 @@ export function createLibraryHub(
       userId: session.userId,
       username: session.username,
       deviceId: input.deviceId,
-      capabilities: plugin.manifest.sourceCapabilities ?? [],
+      capabilities: sessionCapabilities(plugin, session),
       playable: session.playable,
       accountKind: session.accountKind,
       isApiKeyAdmin: session.isApiKeyAdmin,
@@ -448,6 +482,28 @@ export function createLibraryHub(
       await session.approveDeviceSignIn(code.trim());
     },
 
+    async loadAdminView(slotId: string): Promise<AdminView> {
+      const session = requireAdmin(slotId);
+      return publishAdminView(slotId, await session.loadAdminState!());
+    },
+
+    async saveAdminView(slotId: string, revision: string, changes: Readonly<Record<string, unknown>>): Promise<AdminView> {
+      const session = requireAdmin(slotId);
+      const snapshot = adminSnapshot(slotId, revision);
+      if (!session.saveAdminState || Object.keys(changes).some(field => !snapshot.editableFields?.includes(field))) throw new Error('forbidden');
+      return publishAdminView(slotId, await session.saveAdminState(changes, snapshot.baselineSnapshot));
+    },
+
+    async performAdminAction(slotId: string, revision: string, actionId: string, values: Readonly<Record<string, unknown>>) {
+      const session = requireAdmin(slotId);
+      const snapshot = adminSnapshot(slotId, revision);
+      const section = snapshot.schema.sections.find(group => group.fields.some(field => field.id === actionId && field.kind === 'danger-action'));
+      if (!session.performAdminAction || !section
+        || Object.keys(values).some(key => !section.fields.some(field => field.id === key && field.kind !== 'danger-action'
+          && field.kind !== 'sandbox-html-link' && field.kind !== 'status-card'))) throw new Error('forbidden');
+      return session.performAdminAction(actionId, values);
+    },
+
     async listSlots(): Promise<{ slots: ConnectionSlot[]; activeSlotId?: string }> {
       return { slots: orderedSlots(), activeSlotId };
     },
@@ -496,6 +552,7 @@ export function createLibraryHub(
 
     async selectSlot(slotId: string): Promise<{ slots: ConnectionSlot[]; activeSlotId?: string }> {
       if (!runtimes.has(slotId)) throw new Error('unauthorized');
+      if (runtimes.get(slotId)?.slot.isApiKeyAdmin) throw new Error('forbidden');
       await mediaStore?.setActiveSlot(slotId);
       activeSlotId = slotId;
       return { slots: orderedSlots(), activeSlotId };
@@ -692,10 +749,11 @@ export function createLibraryHub(
       search = '',
       browseOptions: { excludeUnreleased?: boolean; nowMs?: number; offset?: number } = {},
     ): Promise<MergedBrowseResult> {
-      const activeRuntimes = priorityOrder
+      const enabledRuntimes = priorityOrder
         .map(id => runtimes.get(id))
         .filter((runtime): runtime is SlotRuntime => Boolean(runtime && runtime.slot.enabled));
-      if (!activeRuntimes.length) throw new Error('unauthorized');
+      if (!enabledRuntimes.length) throw new Error('unauthorized');
+      const activeRuntimes = enabledRuntimes.filter(runtime => !runtime.slot.isApiKeyAdmin);
 
       const offset = typeof browseOptions.offset === 'number' && Number.isFinite(browseOptions.offset) && browseOptions.offset >= 0
         ? Math.floor(browseOptions.offset) : 0;

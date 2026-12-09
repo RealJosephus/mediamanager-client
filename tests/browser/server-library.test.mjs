@@ -99,6 +99,59 @@ test('cancels a device code and restores the account paired with a new code', as
   assert.equal(redeems, 1);
 });
 
+test('administrator API keys open management and require backup preflight before creation', async t => {
+  const player = await listen(t, await createPlayerServer());
+  const token = 'isolated-admin-key';
+  let allowed = false, creations = 0;
+  const requests = [];
+  const api = await listen(t, createServer(async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', player);
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') return res.writeHead(204).end();
+    requests.push(req.url);
+    const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (!req.headers.authorization?.includes(`Token="${token}"`)) return json(401, {});
+    switch (req.url) {
+      case '/System/Info/Public': return json(200, { Id: 'admin-server' });
+      case '/Auth/Keys': return json(200, { Items: [] });
+      case '/System/Configuration': return json(200, { ServerName: 'Backup server' });
+      case '/Storage/Status': return json(200, { instances: [], portableMountContract: null });
+      case '/Storage/Configuration': return json(200, { instances: [], mounts: [] });
+      case '/Backup': return json(200, creations ? [{ Path: 'new-backup.zip' }] : []);
+      case '/MediaManager/Backup/Preflight': return json(allowed ? 200 : 422, {});
+      case '/Backup/Create': creations++; return json(200, { Path: 'new-backup.zip' });
+      default: return json(404, {});
+    }
+  }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await openTrackedPage(t, browser);
+  await page.goto(player);
+  await page.getByRole('button', { name: 'Media library' }).click();
+  await page.getByLabel('Server URL').fill(api);
+  await page.getByRole('button', { name: 'Sign-in method Server account' }).click();
+  await page.getByRole('option', { name: 'Administrator API key' }).click();
+  await page.getByLabel('API key', { exact: true }).fill(token);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('heading', { name: 'Server administration' }).waitFor();
+  await page.getByRole('button', { name: 'Settings section Server settings' }).click();
+  await page.getByRole('option', { name: 'Create a backup' }).click();
+  const start = () => page.getByRole('button', { name: 'Create backup', exact: true }).click();
+  const confirm = () => page.getByRole('alertdialog').getByRole('button', { name: 'Create backup' }).click();
+  await start();
+  assert.equal(requests.includes('/MediaManager/Backup/Preflight'), false);
+  await confirm();
+  await page.getByRole('alert').filter({ hasText: /failed the server/ }).waitFor();
+  assert.equal(creations, 0);
+  allowed = true;
+  await start();
+  await confirm();
+  await page.getByText('Backup created.', { exact: true }).waitFor();
+  assert.equal(creations, 1);
+  assert.equal(requests.some(url => /\/Items|\/PlaybackInfo|\/Sessions/i.test(url)), false);
+});
+
 test('switches between movie versions with independent resume positions and chapters', { timeout: 90000 }, async t => {
   const player = await listen(t, await createPlayerServer());
   const directory = await mkdtemp(join(tmpdir(), 'mm-library-versions-'));

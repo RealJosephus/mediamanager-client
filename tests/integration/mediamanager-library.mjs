@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { beginDeviceSignIn, connectCatalog, playbackTypes, restoreSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
+import { beginDeviceSignIn, connectCatalog, connectSource, playbackTypes, restoreSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 
@@ -245,5 +245,30 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.ok(windows.stats().strippedBytes > 0);
     } finally { await io.stop(); }
     await catalog.update(negotiated.id, 'stop', 0, true);
+
+    const adminContext = { deviceId: randomUUID(), appVersion: '1', locale: 'en-US',
+      storage: createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'admin-backup') };
+    const adminSession = await connectSource({ address, loginMethod: 'api-key', apiKey: admin }, adminContext);
+    assert.equal(adminSession.accountKind, 'admin-api-key');
+    assert.equal(adminSession.playable, false);
+    assert.equal(adminSession.realtime, undefined);
+    const reopenedAdmin = await restoreSource(adminContext);
+    assert.equal(reopenedAdmin.serverId, adminSession.serverId);
+    const settings = await reopenedAdmin.loadAdminState();
+    const edited = await reopenedAdmin.saveAdminState({ ServerName: 'Validated library' }, settings.baselineSnapshot);
+    assert.equal(edited.values.ServerName, 'Validated library');
+    assert.equal(edited.baselineSnapshot.configuration.UICulture, settings.baselineSnapshot.configuration.UICulture);
+    const deliveryField = 'streamDelivery./media-alist';
+    const deliveryRules = [...edited.values[deliveryField], { path: '/test-fixture', value: 'server' }];
+    const configured = await reopenedAdmin.saveAdminState({ [deliveryField]: deliveryRules }, edited.baselineSnapshot);
+    assert.deepEqual(configured.values[deliveryField], deliveryRules);
+    assert.deepEqual(await reopenedAdmin.performAdminAction('createBackup', { Database: false }),
+      { outcome: 'completed', message: 'Backup created.' });
+    const afterBackup = await reopenedAdmin.loadAdminState();
+    assert.match(afterBackup.values.archive, /^jellyfin-backup-.*\.zip$/);
+    await reopenedAdmin.signOut();
+    assert.equal((await fetch(address + '/Backup', {
+      headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },
+    })).status, 200);
   } finally { await catalog.signOut(); }
 });

@@ -2,7 +2,7 @@ import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
 import { formatPlaybackTime, i18n, type MessageKey } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import {
-  resolveSchemaText, type SourcePluginFieldValues, type UiSchemaDocument, type UiSchemaField,
+  isUiFieldVisible, resolveSchemaText, type SourcePluginFieldValues, type UiSchemaDocument, type UiSchemaField,
 } from '@mediamanager/plugin-sdk';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
@@ -20,6 +20,7 @@ type LibraryMessage = Extract<MessageKey, `library:${string}`>;
 type LibrarySection = 'movies' | 'resume' | 'shows' | 'nextUp' | 'books';
 const BookReader = lazy(() => import('./book-reader'));
 const LibraryPhotos = lazy(() => import('./library-photos').then(module => ({ default: module.LibraryPhotos })));
+const LibraryAdmin = lazy(() => import('./library-admin'));
 
 function formatEpisodeTag(t: ReturnType<typeof useMessages>, item: { seasonNumber?: number; episodeNumber?: number; episodeNumberEnd?: number }) {
   const { seasonNumber, episodeNumber, episodeNumberEnd } = item;
@@ -93,6 +94,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   const [mergedMode, setMergedMode] = useState(false);
   const [addingSource, setAddingSource] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [adminSlotId, setAdminSlotId] = useState<string>();
   const [section, setSection] = useState<LibrarySection>('movies');
   const [draft, setDraft] = useState(''), [search, setSearch] = useState('');
   const [seriesDraft, setSeriesDraft] = useState(''), [seriesSearch, setSeriesSearch] = useState('');
@@ -123,10 +125,13 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   const selectedPlugin = enabledPlugins.find(plugin => plugin.id === selectedPluginId) ?? enabledPlugins[0];
   const connected = slots.length > 0;
   const activeSlot = slots.find(slot => slot.slotId === activeSlotId) ?? slots.find(slot => slot.playable) ?? slots[0];
+  const adminSlot = slots.find(slot => slot.slotId === adminSlotId && slot.capabilities.includes('declarativeAdmin'));
   const accountLabel = activeSlot?.username || activeSlot?.serverName || null;
-  const hasMultipleSlots = slots.length > 1;
+  const mediaSlots = slots.filter(slot => !slot.isApiKeyAdmin);
+  const hasMultipleSlots = mediaSlots.length > 1;
+  const hasMetadataOnly = mediaSlots.length === 1 && !mediaSlots[0]?.playable;
   const effectiveMerged = mergedMode && hasMultipleSlots && (section === 'movies' || section === 'shows');
-  const mergedView = effectiveMerged || (slots.length === 1 && !slots[0]?.playable && (section === 'movies' || section === 'shows'));
+  const mergedView = effectiveMerged || (hasMetadataOnly && (section === 'movies' || section === 'shows'));
   const scopedSlotId = (section === 'books' ? bookPage?.slotId : section === 'shows' ? series?.slotId : undefined) ?? activeSlotId;
   const showId = series?.id;
   const visibleRows = (mergedView ? mergedPage : section === 'shows' ? seriesPage : section === 'books' ? bookPage
@@ -177,7 +182,13 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
           return;
         }
         if (!needsCatalog) return;
-        const useMerged = saved.slots.length > 1 || !saved.slots[0]?.playable;
+        const media = saved.slots.filter(slot => !slot.isApiKeyAdmin);
+        if (!media.length) {
+          setSourcesOpen(true);
+          if (firstLoad && saved.slots.length === 1) setAdminSlotId(saved.slots[0]?.slotId);
+          return;
+        }
+        const useMerged = media.length > 1 || !media[0]?.playable;
         setMergedMode(useMerged);
         if (useMerged) {
           const result = await worker.call('browseMerged', 'movie');
@@ -376,26 +387,28 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
       }, request) : await active.call('connectSlot', request);
       if (!created) return;
       const list = await active.call('listSlots');
-      const useMerged = list.slots.length > 1 || !created.playable;
+      if (created.isApiKeyAdmin) return { created, list, merged: undefined, single: undefined };
+      const useMerged = list.slots.filter(slot => !slot.isApiKeyAdmin).length > 1 || !created.playable;
       if (useMerged) {
         const merged = await active.call('browseMerged', 'movie', '');
-        return { list, merged, single: undefined as LibraryPage | undefined };
+        return { created, list, merged, single: undefined as LibraryPage | undefined };
       }
       const single = await active.call('browse', '', 0, false, created.slotId);
-      return { list, merged: undefined as MergedBrowseResult | undefined, single };
+      return { created, list, merged: undefined as MergedBrowseResult | undefined, single };
     }, result => {
       if (!result) return;
-      const { list, merged, single } = result;
+      const { created, list, merged, single } = result;
       resetForm();
       setAddingSource(false);
       setSlots(list.slots);
       setActiveSlotId(list.activeSlotId);
+      if (created.isApiKeyAdmin) { setAdminSlotId(created.slotId); setSourcesOpen(true); return; }
       setSection('movies');
       setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined);
       setMovie(undefined); setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
       setBook(undefined); setBookPage(undefined);
       if (merged) {
-        setMergedMode(list.slots.length > 1 || !list.slots[0]?.playable);
+        setMergedMode(true);
         setMergedPage(merged);
         setPage(undefined);
       } else {
@@ -407,7 +420,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   }
 
   function browseMovies(query: string, offset = 0, resumeList = section === 'resume', targetSlotId = activeSlotId, useMerged = mergedMode) {
-    if (!resumeList && (useMerged && slots.length > 1 || (slots.length === 1 && !slots[0]?.playable))) {
+    if (!resumeList && (useMerged && hasMultipleSlots || hasMetadataOnly)) {
       void run(active => active.call('browseMerged', 'movie', query, { offset }), result => {
         setSearch(query); setSection('movies');
         setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined);
@@ -438,7 +451,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   }
 
   function browseShows(query: string, offset = 0, targetSlotId = activeSlotId, useMerged = mergedMode) {
-    if (useMerged && slots.length > 1 || (slots.length === 1 && !slots[0]?.playable)) {
+    if (useMerged && hasMultipleSlots || hasMetadataOnly) {
       void run(active => active.call('browseMerged', 'series', query, { offset }), result => {
         setSeriesSearch(query); setSection('shows');
         setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined);
@@ -578,7 +591,9 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
       await release.current?.();
       const list = await active.call('removeSlot', slotId);
       if (!list.slots.length) return { list, merged: undefined, single: undefined };
-      const useMerged = list.slots.length > 1 || !list.slots[0]?.playable;
+      const media = list.slots.filter(slot => !slot.isApiKeyAdmin);
+      if (!media.length) return { list, merged: undefined, single: undefined };
+      const useMerged = media.length > 1 || !media[0]?.playable;
       if (useMerged) {
         const merged = await active.call('browseMerged', 'movie', '');
         return { list, merged, single: undefined };
@@ -723,7 +738,8 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
       }))}
       onChange={selectPlugin} />
     {selectedPlugin?.uiSchema?.sections.map(schemaSection => <div key={schemaSection.id} className="schema-section">
-      {schemaSection.fields.map(field => renderSchemaField(selectedPlugin.uiSchema!, field))}
+      {schemaSection.fields.filter(field => isUiFieldVisible(field, fieldValues))
+        .map(field => renderSchemaField(selectedPlugin.uiSchema!, field))}
     </div>)}
     {connected && <label>{t('library:sourceLabel')}<input value={sourceLabel} onChange={event => setSourceLabel(event.target.value)} /></label>}
     <div className="library-detail-actions">
@@ -734,6 +750,10 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
         onClick={() => { setAddingSource(false); resetForm(); }}>{t('library:cancelAddSource')}</button>}
     </div>
   </form>;
+
+  if (adminSlot && source.current) return <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
+    <LibraryAdmin key={adminSlot.slotId} slot={adminSlot} source={source.current} locale={locale} close={() => setAdminSlotId(undefined)} />
+  </Suspense>;
 
   if (book && source.current) return <section className="server-library">
     <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
@@ -788,7 +808,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
               <span className="source-rank">#{index + 1}</span>
               <span dir="auto">{slot.serverName}</span>
               {slot.username && <span dir="auto">{slot.username}</span>}
-              {!slot.playable && <span className="source-badge">{t('library:metadataOnlyBadge')}</span>}
+              {!slot.playable && <span className="source-badge">{slot.isApiKeyAdmin ? 'Administrator' : t('library:metadataOnlyBadge')}</span>}
             </div>
             <div className="source-actions">
               {watchDestination && <ChoiceMenu<string> label={`Sync watch history from ${slot.serverName}${slot.username ? ` (${slot.username})` : ''}`}
@@ -801,6 +821,8 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
                 <button type="button" className="secondary" disabled={busy || index === slots.length - 1}
                   onClick={() => reorderSlot(slot.slotId, 1)}>{t('library:moveDown')}</button>
               </>}
+              {slot.capabilities.includes('declarativeAdmin') && <button type="button" className="secondary" disabled={busy}
+                onClick={() => setAdminSlotId(slot.slotId)}>Manage server</button>}
               <button type="button" className="secondary" disabled={busy}
                 onClick={() => disconnectSingleSlot(slot.slotId)}>{t('library:removeSource')}</button>
             </div>

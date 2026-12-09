@@ -4,7 +4,7 @@ import { formatPlaybackTime, i18n } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, LibraryStream, MergedCatalogEntry, RegisteredSourcePluginInfo } from '@mediamanager/app-state/library';
 import type { ConnectionSlot } from '@mediamanager/host-core';
-import { resolveSchemaText, type SourceCatalogEntry, type SourcePluginFieldValues, type UiSchemaField } from '@mediamanager/plugin-sdk';
+import { isUiFieldVisible, resolveSchemaText, type SourceCatalogEntry, type SourcePluginFieldValues, type UiSchemaField } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState, type ComponentRef, type Ref } from 'react';
 import { AppState, BackHandler, Image, Platform, Pressable, ScrollView, Text, TextInput, TVEventControl, TVFocusGuideView, View } from 'react-native';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
@@ -12,6 +12,7 @@ import { Action } from './Action';
 import { createLibraryDeviceId, openLibrary } from './library';
 import { VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
 import { PhotoLibrary } from './PhotoLibrary';
+import { LibraryAdmin } from './LibraryAdmin';
 
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
 type TextInputHandle = ComponentRef<typeof TextInput>;
@@ -63,6 +64,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [sources, setSources] = useState(false);
+  const [adminSlotId, setAdminSlotId] = useState<string>();
   const [destinations, setDestinations] = useState<Awaited<ReturnType<Hub['watchSyncDestinations']>>>([]);
   const [login, setLogin] = useState<RegisteredSourcePluginInfo>();
   const [values, setValues] = useState<SourcePluginFieldValues>({});
@@ -77,11 +79,13 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   const mounted = useRef(false), operation = useRef(false), focus = useRef<string | null>(null);
   const playerRef = useRef<Run | null>(null), device = useRef<string | null>(null);
   const credentials = useRef(new Map<string, TextInputHandle>());
-  const loginFields = login?.uiSchema?.sections.flatMap(section => section.fields) ?? [];
+  const loginFields = login?.uiSchema?.sections.flatMap(section => section.fields)
+    .filter(field => isUiFieldVisible(field, values)) ?? [];
   const inputFields = loginFields.filter(field => field.kind !== 'switch' && !field.options?.length);
   const originSlots = slots.filter(slot => slot.playable && !slot.isApiKeyAdmin);
   const sourceSlot = originSlots.find(slot => slot.slotId === scope) ?? originSlots[0];
   const photoSlots = originSlots.filter(slot => slot.capabilities.includes('photos'));
+  const adminSlot = slots.find(slot => slot.slotId === adminSlotId && slot.capabilities.includes('declarativeAdmin'));
 
   async function load(target: Hub, kind: Shelf, slotId: string, term: string, offset: number): Promise<Catalog> {
     if (kind === 'next') {
@@ -120,7 +124,8 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
       return { target, registered, saved, watch };
     }, ({ target, registered, saved, watch }) => {
       setHub(target); setPlugins(registered); setSlots(saved.slots); setScope(saved.activeSlotId ?? ''); setDestinations(watch);
-      setSources(saved.slots.length === 0);
+      setSources(saved.slots.every(slot => slot.isApiKeyAdmin));
+      if (saved.slots.length === 1 && saved.slots[0]?.isApiKeyAdmin) setAdminSlotId(saved.slots[0].slotId);
     });
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'active') void openLibrary().then(target => target.flushWatchQueue()).catch(() => undefined);
@@ -214,6 +219,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
 
   const backAction = () => {
     if (playerRef.current) stopPlayback();
+    else if (adminSlot) setAdminSlotId(undefined);
     else if (login) {
       deviceSignIn.cancel();
       if (!deviceSignIn.challenge) { setLogin(undefined); setValues({}); }
@@ -251,6 +257,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
       if (!result) return;
       const { connected, saved } = result;
       applySlots(saved); setScope(connected.playable ? connected.slotId : ''); setLogin(undefined); setValues({}); setSources(false); device.current = null;
+      if (connected.isApiKeyAdmin) { setAdminSlotId(connected.slotId); setSources(true); }
     });
   };
   const startLogin = (plugin: RegisteredSourcePluginInfo) => {
@@ -260,6 +267,8 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     device.current = null; setLogin(plugin);
   };
 
+  if (adminSlot && hub) return <LibraryAdmin key={adminSlot.slotId} slot={adminSlot} hub={hub} insets={insets}
+    close={() => setAdminSlotId(undefined)} />;
   if (player) return <VideoPlayer key={player.stream.id} item={{ uri: player.stream.url, name: player.movie.title }}
     insets={insets} close={stopPlayback} network={player.network} />;
   if (photosOpen && hub && photoSlots.length) return <PhotoLibrary hub={hub} slots={photoSlots} insets={insets}
@@ -304,6 +313,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
             press={() => void run(() => hub.selectSlot(slot.slotId), () => { setScope(slot.slotId); setCatalog(undefined); setSources(false); })} />}
           {index > 0 && <Action label={t('library:moveUp')} press={() => void run(async () => { await hub.moveSlot(slot.slotId, -1); return refreshSlots(hub); }, applySlots)} />}
           {index < slots.length - 1 && <Action label={t('library:moveDown')} press={() => void run(async () => { await hub.moveSlot(slot.slotId, 1); return refreshSlots(hub); }, applySlots)} />}
+          {slot.capabilities.includes('declarativeAdmin') && <Action label="Manage server" press={() => setAdminSlotId(slot.slotId)} />}
           <Action label={t('library:removeSource')} press={() => void run(async () => { await hub.removeSlot(slot.slotId); return refreshSlots(hub); }, applySlots)} />
         </View>
         {slot.playable && slot.capabilities.includes('approveDeviceSignIn')
@@ -315,7 +325,8 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
               press={() => void run(() => hub.setWatchSyncDestination(slot.slotId, candidate.slotId), setDestinations)} />)}</View>
         </View>)}
       </View>)}
-      {slots.length > 1 && <Action label={t('library:allSources')} press={() => { setScope(''); setCatalog(undefined); setSources(false); }} />}
+      {slots.filter(slot => !slot.isApiKeyAdmin).length > 1
+        && <Action label={t('library:allSources')} press={() => { setScope(''); setCatalog(undefined); setSources(false); }} />}
       <Text className="text-ink text-xl">{t('library:addSource')}</Text>
       {plugins.map(plugin => <View key={plugin.id} className="flex-row gap-3">
         <Action label={plugin.name} checked={plugin.enabled} press={() => void run(async () => { await hub.setPluginEnabled(plugin.id, !plugin.enabled); return refreshSlots(hub); }, applySlots)} />

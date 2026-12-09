@@ -1,0 +1,109 @@
+import { useEffect, useRef, useState } from 'react';
+import type { SourceAdminActionResult, UiPathRule, UiSchemaSection } from '@mediamanager/plugin-sdk';
+import type { createLibraryHub } from './library.ts';
+
+type AdminHost = Pick<ReturnType<typeof createLibraryHub>, 'loadAdminView' | 'saveAdminView' | 'performAdminAction'>;
+type AdminView = Awaited<ReturnType<AdminHost['loadAdminView']>>;
+
+export function pathRules(value: unknown): UiPathRule[] {
+  return Array.isArray(value) ? value.filter(entry =>
+    entry && typeof entry.path === 'string' && typeof entry.value === 'string') : [];
+}
+
+export function useLibraryAdmin(host: AdminHost, slotId: string) {
+  const [view, setView] = useState<AdminView>();
+  const [draft, setDraft] = useState<Readonly<Record<string, unknown>>>({});
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState<string>();
+  const [result, setResult] = useState<SourceAdminActionResult>();
+  const operation = useRef(false);
+
+  function apply(next: AdminView) {
+    setView(next);
+    setDraft(next.values);
+  }
+
+  useEffect(() => {
+    let active = true;
+    setView(undefined);
+    setError(undefined);
+    setResult(undefined);
+    setBusy(true);
+    void host.loadAdminView(slotId).then(next => { if (active) apply(next); }, reason => {
+      if (active) setError(reason instanceof Error ? reason.message : 'request');
+    }).finally(() => { if (active) setBusy(false); });
+    return () => { active = false; };
+  }, [host, slotId]);
+
+  function setValue(id: string, value: unknown) {
+    setDraft(current => ({ ...current, [id]: value }));
+  }
+
+  function changes(section: UiSchemaSection) {
+    return Object.fromEntries(section.fields.flatMap(({ id }) =>
+      view?.editableFields?.includes(id) && JSON.stringify(view.values[id]) !== JSON.stringify(draft[id])
+        ? [[id, draft[id]]] : []));
+  }
+
+  async function run(perform: (snapshot: AdminView) => Promise<void>) {
+    if (!view || operation.current) return;
+    operation.current = true;
+    setBusy(true);
+    setError(undefined);
+    setResult(undefined);
+    try { await perform(view); }
+    catch (error) {
+      const code = error instanceof Error ? error.message : 'request';
+      setError(code);
+      if (code === 'configuration-changed') {
+        await host.loadAdminView(slotId).then(apply, () => undefined);
+      }
+    } finally { operation.current = false; setBusy(false); }
+  }
+
+  async function save(section: UiSchemaSection) {
+    const changed = changes(section);
+    if (Object.keys(changed).length) await run(async snapshot => {
+      const next = await host.saveAdminView(slotId, snapshot.revision, changed);
+      setView(next);
+      setDraft(current => {
+        const values = { ...next.values };
+        for (const id of next.editableFields ?? []) {
+          if (!Object.hasOwn(changed, id) && JSON.stringify(current[id]) !== JSON.stringify(snapshot.values[id])) {
+            values[id] = current[id];
+          }
+        }
+        return values;
+      });
+      setResult({ outcome: 'completed', message: 'Changes saved.' });
+    });
+  }
+
+  async function act(section: UiSchemaSection, actionId: string) {
+    const values = Object.fromEntries(section.fields.filter(field => field.kind !== 'danger-action'
+      && field.kind !== 'status-card' && field.kind !== 'sandbox-html-link').map(field => [field.id, draft[field.id]]));
+    await run(async snapshot => {
+      const outcome = await host.performAdminAction(slotId, snapshot.revision, actionId, values);
+      setResult(outcome);
+      if (outcome.outcome === 'completed') {
+        await host.loadAdminView(slotId).then(next => {
+          setView(next);
+          setDraft(current => ({ ...next.values, ...Object.fromEntries((next.editableFields ?? []).flatMap(id =>
+            JSON.stringify(current[id]) !== JSON.stringify(snapshot.values[id]) ? [[id, current[id]]] : [])) }));
+        }, () => undefined);
+      }
+    });
+  }
+
+  return { view, draft, busy, error, result, setValue, changes, save, act };
+}
+
+export function adminErrorMessage(code: string): string {
+  switch (code) {
+    case 'forbidden': return 'This connection does not have administrator access.';
+    case 'unauthorized': return 'The server no longer accepts this connection.';
+    case 'configuration-changed': return 'The server configuration changed. Review the refreshed settings before saving again.';
+    case 'invalid-path-rule': return 'Enter a unique absolute path prefix for every rule.';
+    default: return 'The server could not complete the request.';
+  }
+}

@@ -1,4 +1,5 @@
 import type { ConnectionSlot } from '@mediamanager/host-core';
+import type { SourceFetch } from '@mediamanager/plugin-sdk';
 import type { LibraryPersistence, WatchProgressRecord } from '@mediamanager/sqlite-engine';
 
 type Scope = { pluginId: string; slotId: string };
@@ -27,6 +28,7 @@ interface HttpRequest {
   headers: [string, string][];
   body?: string;
   follow: boolean;
+  timeoutMs?: number;
 }
 interface HttpReply {
   status: number;
@@ -113,14 +115,16 @@ export function libraryServicesFromPort(port: MessagePort) {
       };
     },
   };
-  function fetchSource(base: string): typeof fetch {
+  function fetchSource(base: string): SourceFetch {
     return async (input, init) => {
       const request = new Request(input, init);
       const reply = await call<HttpReply>({ operation: 'fetch', request: {
         base, url: request.url, method: request.method, headers: Array.from(request.headers.entries()),
         body: request.body && typeof init?.body === 'string' ? init.body : undefined, follow: request.redirect === 'follow',
+        timeoutMs: init?.timeoutMs,
       } }, request.signal);
-      const response = new Response(reply.body, { status: reply.status, headers: reply.headers });
+      const empty = request.method === 'HEAD' || [204, 205, 304].includes(reply.status);
+      const response = new Response(empty ? null : reply.body, { status: reply.status, headers: reply.headers });
       Object.defineProperty(response, 'redirected', { value: reply.redirected });
       return response;
     };

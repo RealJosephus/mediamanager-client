@@ -34,13 +34,19 @@ export type SourcePluginErrorCode = 'address' | 'unauthorized' | 'forbidden' | '
 
 export type SourcePluginFieldValues = Readonly<Record<string, string | number | boolean | undefined>>;
 
+export interface SourceRequestInit extends RequestInit {
+  timeoutMs?: number;
+}
+
+export type SourceFetch = (input: Parameters<typeof fetch>[0], options?: SourceRequestInit) => ReturnType<typeof fetch>;
+
 export interface SourcePluginConnectContext {
   deviceId: string;
   appVersion: string;
   locale: string;
   storage: ScopedStorage;
   /** HTTP transport scoped by the host to the address of this connection slot. */
-  fetch?: typeof fetch;
+  fetch?: SourceFetch;
   webEngine?: WebEngineController;
 }
 
@@ -362,9 +368,15 @@ export interface SourceAdminState {
   schema: UiSchemaDocument;
   values: Readonly<Record<string, unknown>>;
   baselineSnapshot: Readonly<Record<string, unknown>>;
+  editableFields?: readonly string[];
   asymmetricProtectedFields?: readonly string[];
   vfsMounts?: readonly SourceVfsMountPreflight[];
   legacySandboxPlugins?: readonly { id: string; name: string; url: string }[];
+}
+
+export interface SourceAdminActionResult {
+  readonly outcome: 'completed' | 'blocked';
+  readonly message: string;
 }
 
 export interface CrossSourceWatchEvent {
@@ -454,6 +466,7 @@ export interface SourceSession {
     changes: Readonly<Record<string, unknown>>,
     baselineSnapshot: Readonly<Record<string, unknown>>,
   ): Promise<SourceAdminState>;
+  performAdminAction?(actionId: string, values: Readonly<Record<string, unknown>>): Promise<SourceAdminActionResult>;
   ingestCrossSourceWatchEvents?(events: readonly CrossSourceWatchEvent[]): Promise<{ accepted: number }>;
   listCrossSourceWatchStates?(domain: MediaDomain, providerIds: ProviderIds, offset: number): Promise<{
     entries: readonly CrossSourceWatchState[]; next: number | null;
@@ -719,6 +732,11 @@ export interface UiSchemaOption {
   labelKey?: string;
 }
 
+export interface UiPathRule {
+  path: string;
+  value: string;
+}
+
 export interface UiSchemaField {
   id: string;
   kind: UiFieldKind;
@@ -736,6 +754,7 @@ export interface UiSchemaField {
   confirmMessage?: string;
   confirmMessageKey?: string;
   defaultValue?: unknown;
+  visibleWhen?: { fieldId: string; equals: string | number | boolean };
 }
 
 export interface UiSchemaSection {
@@ -749,6 +768,10 @@ export interface UiSchemaDocument {
   version: 1;
   sections: readonly UiSchemaSection[];
   i18n?: Readonly<Record<string, Readonly<Record<string, string>>>>;
+}
+
+export function isUiFieldVisible(field: UiSchemaField, values: Readonly<Record<string, unknown>>): boolean {
+  return !field.visibleWhen || values[field.visibleWhen.fieldId] === field.visibleWhen.equals;
 }
 
 export interface PluginManifest {
@@ -862,6 +885,11 @@ export function validateUiSchema(input: unknown): { valid: true; schema: UiSchem
         }
         if (field.kind === 'danger-action' && (typeof field.confirmMessage !== 'string' || !field.confirmMessage.trim())) {
           errors.push(`Danger action ${String(field.id)} requires a confirmMessage.`);
+        }
+        if (field.visibleWhen !== undefined && (!isPlainRecord(field.visibleWhen)
+          || typeof field.visibleWhen.fieldId !== 'string' || !field.visibleWhen.fieldId.trim()
+          || !['string', 'number', 'boolean'].includes(typeof field.visibleWhen.equals))) {
+          errors.push(`UI field ${String(field.id)} has an invalid visibility condition.`);
         }
       }
     }
