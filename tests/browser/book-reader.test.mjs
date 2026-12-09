@@ -79,13 +79,16 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' reads EPUB, rang
   await page.getByRole('button', { name: 'Books', exact: true }).click();
   const open = title => page.getByRole('button', { name: title, exact: true }).click();
   const next = () => page.getByRole('button', { name: 'Next page', exact: true }).click();
-  const back = () => page.getByRole('button', { name: 'Back to books' }).click();
+  const back = async () => {
+    await page.getByRole('button', { name: 'Back to books' }).click();
+    await page.getByRole('heading', { name: 'Books', exact: true }).waitFor();
+  };
   const content = page.locator('.reader-surface');
   async function chapter(text) {
     const deadline = Date.now() + 10000;
     while (Date.now() < deadline) {
       for (const frame of page.frames()) {
-        if (frame.url().startsWith('blob:') && await frame.getByRole('heading', { name: text }).isVisible()) return frame;
+        if (frame.url().startsWith('blob:') && await frame.getByRole('heading', { name: text }).isVisible().catch(() => false)) return frame;
       }
       await new Promise(resolve => setTimeout(resolve, 100));
     }
@@ -96,6 +99,7 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' reads EPUB, rang
   assert.match(await first.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content'), /script-src 'none'/u);
   await next();
   await chapter('The second chapter');
+  await page.getByText(/^[1-9]\d*% read$/).waitFor();
   await back();
   assert.ok(saves.some(entry => entry.format === 'epub' && entry.body.Fraction > 0));
   await open('EPUB Text');
