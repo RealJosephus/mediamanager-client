@@ -48,7 +48,9 @@ jobs:
         with:
           node-version: 24.16.0
           package-manager-cache: false
-      - run: sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends ffmpeg
       - run: npm ci --bin-links=false --ignore-scripts && npm run build
         working-directory: .test-input/server
       - run: node --test tests/integration/mediamanager-library.mjs
