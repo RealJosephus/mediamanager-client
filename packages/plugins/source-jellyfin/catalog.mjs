@@ -229,7 +229,7 @@ function createRequest(root, authBase, transport, currentToken = () => '') {
   /** @param {string} path @param {RequestInit} [options] */
   return async function request(path, options) {
     const token = currentToken();
-    const headers = new Headers({ 'X-Emby-Authorization': token ? authBase + ', Token="' + token + '"' : authBase });
+    const headers = new Headers({ Authorization: token ? authBase + ', Token="' + token + '"' : authBase });
     if (options?.body) headers.set('Content-Type', 'application/json');
     let response;
     try {
@@ -265,7 +265,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
   const syncPlay = groupPlayback(request, login.User);
   const socketUrl = new URL('socket', root);
   socketUrl.protocol = socketUrl.protocol === 'https:' ? 'wss:' : 'ws:';
-  socketUrl.searchParams.set('api_key', token);
+  socketUrl.searchParams.set('ApiKey', token);
   socketUrl.searchParams.set('deviceId', deviceId);
   /** @type {import('../../plugin-sdk/src/index.ts').SourceRealtimeConnection} */
   const realtime = {
@@ -640,7 +640,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
         /** @param {number} size */
         const image = size => {
           const url = new URL('Items/' + item.Id + '/Images/Primary', root);
-          url.search = new URLSearchParams({ MaxWidth: String(size), MaxHeight: String(size), api_key: token }).toString();
+          url.search = new URLSearchParams({ MaxWidth: String(size), MaxHeight: String(size), ApiKey: token }).toString();
           return url.href;
         };
         const thumbnailUrl = item.ImageTags?.Primary || item.Type === 'Photo' ? image(480) : undefined;
@@ -1364,7 +1364,7 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
       const extension = isHls ? 'm3u8' : (transcode ? source.TranscodingContainer : source.Container)?.toLowerCase();
       if (!isHls && (!useDecoder || !extension)) throw new Error('unsupported');
       if (transcode || source.DirectStreamUrl) {
-        if (![...url.searchParams.keys()].some(key => /^(api_?key|x-emby-token)$/i.test(key))) url.searchParams.set('api_key', token());
+        if (![...url.searchParams.keys()].some(key => /^(api_?key|x-emby-token)$/i.test(key))) url.searchParams.set('ApiKey', token());
         if (source.LiveStreamId && ![...url.searchParams.keys()].some(key => /^livestreamid$/i.test(key))) {
           url.searchParams.set('LiveStreamId', source.LiveStreamId);
         }

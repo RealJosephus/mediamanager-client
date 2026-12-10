@@ -242,7 +242,7 @@ test('library hub discovers plugins dynamically, enforces defaultEnabled=false, 
 
   const jfUrl = await listen(t, createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-    if (typeof req.headers['x-emby-authorization'] === 'string') jfAuthHeaders.push(req.headers['x-emby-authorization']);
+    if (typeof req.headers.authorization === 'string') jfAuthHeaders.push(req.headers.authorization);
     await readJson(req);
     const json = (status: number, value: unknown) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
     if (url.pathname === '/Users/AuthenticateByName') {

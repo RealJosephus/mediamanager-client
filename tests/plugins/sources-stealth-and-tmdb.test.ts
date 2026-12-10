@@ -88,7 +88,7 @@ test('source-jellyfin maintains strict official single-server stealth headers an
   // Wire-level stealth assertions: zero MediaManager leaks, zero /api/danmu blind probes, standard Jellyfin Web header.
   assert.ok(seen.length >= 6);
   for (const req of seen) {
-    const auth = String(req.headers['x-emby-authorization'] ?? '');
+    const auth = String(req.headers.authorization ?? '');
     assert.match(auth, /^MediaBrowser Client="Jellyfin Web"/);
     assert.ok(!auth.toLowerCase().includes('mediamanager'), 'Must never leak MediaManager in Jellyfin headers');
     assert.ok(!req.url.toLowerCase().includes('/api/danmu'), 'Must never blindly probe /api/danmu');

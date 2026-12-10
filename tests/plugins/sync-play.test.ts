@@ -21,7 +21,7 @@ for (const [manifest, connect, restore] of [[managerManifest, manager, restoreMa
         assert.equal(url.origin, 'https://movie.test');
         assert.ok(url.pathname.startsWith('/my-server/'));
         const headers = new Headers(init?.headers);
-        const authorization = headers.get(manifest === managerManifest ? 'Authorization' : 'X-Emby-Authorization');
+        const authorization = headers.get('Authorization');
         assert.match(authorization ?? '', /DeviceId="player"/);
         calls.push({ path, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : undefined });
         if (path === 'Users/AuthenticateByName') return Response.json({ AccessToken: 'my-token', User: { Id: id, Policy: policy }, ServerId: 'server' });

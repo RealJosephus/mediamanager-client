@@ -27,7 +27,7 @@ async function fixture(profile: typeof profiles[number], handler: (input: WireRe
     assert.equal(url.origin, 'https://guide.invalid');
     assert.ok(url.pathname.startsWith(prefix));
     const path = url.pathname.substring(prefix.length);
-    const auth = headers.get(profile.name === 'MediaManager' ? 'Authorization' : 'X-Emby-Authorization');
+    const auth = headers.get(profile.name === 'Emby' ? 'X-Emby-Authorization' : 'Authorization');
     assert.match(auth ?? '', /DeviceId="tv-test"/);
     if (path === 'Users/AuthenticateByName') return Response.json({ AccessToken: 'test-token', ServerId: 'guide-server',
       User: { Id: userId, Name: 'Viewer', Policy: policy } });
@@ -134,7 +134,7 @@ for (const profile of profiles) {
     const stream = await prepare(), url = new URL(stream.url);
     assert.equal(url.pathname, prefix + 'Videos/channel/master.m3u8');
     assert.equal(url.searchParams.get('LiveStreamId'), liveId);
-    assert.equal(url.searchParams.get('api_key'), 'test-token');
+    assert.equal(url.searchParams.get(profile.name === 'Jellyfin' ? 'ApiKey' : 'api_key'), 'test-token');
     assert.equal(stream.isLive, true);
     for (const event of ['start', 'progress', 'stop', 'stop'] as const) await session.update!(stream.id, event, 0, false);
     assert.equal(requests.filter(row => row.path === 'Sessions/Playing/Stopped').length, 1);

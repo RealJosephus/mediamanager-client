@@ -55,7 +55,7 @@ test('upstream server indexes, streams and resumes a movie through its source pl
   let token;
   const client = 'MediaBrowser Client="Integration fixture", Device="CI", DeviceId="' + randomUUID() + '", Version="1"';
   async function admin(path, method = 'GET', body) {
-    const headers = { 'X-Emby-Authorization': client + (token ? ', Token="' + token + '"' : '') };
+    const headers = { [kind === 'jellyfin' ? 'Authorization' : 'X-Emby-Authorization']: client + (token ? ', Token="' + token + '"' : '') };
     if (token) headers['X-Emby-Token'] = token;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     const response = await fetch(new URL(path, root), { method, headers, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) });
@@ -94,6 +94,12 @@ test('upstream server indexes, streams and resumes a movie through its source pl
       if (method !== 'GET' && method !== 'HEAD') writes.push(path);
       const response = await fetch(url, options);
       if (!response.ok) t.diagnostic(method + ' ' + path + ' returned HTTP ' + response.status);
+      if (path.endsWith('/PlaybackInfo') && response.ok) {
+        const info = await response.clone().json();
+        t.diagnostic(JSON.stringify({ session: typeof info.PlaySessionId, error: info.ErrorCode,
+          sources: info.MediaSources?.map(source => ({ id: typeof source.Id, opening: source.RequiresOpening,
+            direct: source.SupportsDirectPlay, openToken: Boolean(source.OpenToken) })) }));
+      }
       return response;
     },
   };
