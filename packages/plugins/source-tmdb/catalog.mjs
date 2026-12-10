@@ -180,7 +180,7 @@ export function createTmdbSource(config) {
 
 /**
  * Uniform plugin entry matching the protocol-neutral SourcePlugin contract (metadata-only, non-playable).
- * @param {Record<string, string | number | boolean | undefined>} values
+ * @param {import('../../plugin-sdk/src/index.ts').SourcePluginFieldValues} values
  * @param {{ deviceId: string, appVersion: string, locale: string, storage: { get(k: string): Promise<string | null>, set(k: string, v: string): Promise<void> } }} context
  */
 export async function connectSource(values, context) {

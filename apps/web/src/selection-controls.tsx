@@ -2,11 +2,12 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Icon } from './transport';
 
-export function ChoiceMenu<T extends string | number>({ label, hideLabel, choices, value, disabled, onChange }: {
+export function ChoiceMenu<T extends string | number>({ label, hideLabel, choices, value, selectedValues, disabled, onChange }: {
   label: string;
   hideLabel?: boolean;
   choices: readonly { value: T; label: string }[];
   value: T | undefined;
+  selectedValues?: readonly T[];
   disabled?: boolean;
   onChange(next: T): void;
 }) {
@@ -14,7 +15,9 @@ export function ChoiceMenu<T extends string | number>({ label, hideLabel, choice
   const id = useId(), root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null), start = useRef(0), search = useRef({ text: '', time: 0 });
   const [open, setOpen] = useState(false);
-  const selected = choices.findIndex(item => item.value === value);
+  const isSelected = (item: T) => selectedValues ? selectedValues.includes(item) : item === value;
+  const selected = choices.findIndex(item => isSelected(item.value));
+  const summary = selectedValues ? choices.filter(item => isSelected(item.value)).map(item => item.label).join(', ') : choices[selected]?.label;
   function show(fallback: number) {
     if (disabled) return;
     start.current = selected >= 0 ? selected : fallback;
@@ -72,18 +75,19 @@ export function ChoiceMenu<T extends string | number>({ label, hideLabel, choice
     <span className={hideLabel ? 'sr-only' : undefined} id={id + '-label'}>{label}</span>
     <button ref={trigger} type="button" className="choice-trigger" aria-haspopup="listbox" aria-expanded={open}
       aria-controls={open ? id : undefined} aria-labelledby={id + '-label ' + id + '-value'}
-      aria-disabled={disabled || undefined} disabled={!choices.length}
+      aria-disabled={disabled || undefined} disabled={disabled || !choices.length}
       onClick={() => open ? close() : show(0)} onKeyDown={event => {
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault(); show(event.key === 'ArrowUp' ? choices.length - 1 : 0);
         }
       }}>
-      <span id={id + '-value'}>{choices[selected]?.label ?? t('common:choose')}</span><Icon name="down" />
+      <span id={id + '-value'}>{summary || t('common:choose')}</span><Icon name="down" />
     </button>
-    {open && !disabled && <div ref={list} id={id} role="listbox" aria-labelledby={id + '-label'} className="choice-list" onKeyDown={move}>
+    {open && !disabled && <div ref={list} id={id} role="listbox" aria-multiselectable={selectedValues ? true : undefined}
+      aria-labelledby={id + '-label'} className="choice-list" onKeyDown={move}>
       {choices.map(item => <button key={item.value} type="button" role="option" tabIndex={-1}
-        aria-selected={value === item.value} onClick={() => { if (disabled) return; close(); onChange(item.value); }}>
-        <span>{item.label}</span>{value === item.value && <Icon name="check" />}
+        aria-selected={isSelected(item.value)} onClick={() => { if (disabled) return; if (!selectedValues) close(); onChange(item.value); }}>
+        <span>{item.label}</span>{isSelected(item.value) && <Icon name="check" />}
       </button>)}
     </div>}
   </div>;

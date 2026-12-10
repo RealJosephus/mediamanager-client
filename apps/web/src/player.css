@@ -75,8 +75,11 @@ h1 { font-weight: 600; line-height: 1.08; letter-spacing: -.045em; overflow-wrap
 .library-detail > p { font-variant-numeric: tabular-nums; }
 .schema-textarea { width: 100%; min-width: 0; padding: .5rem .75rem; border: 1px solid #494949; border-radius: 6px; background: transparent; color: inherit; font-family: inherit; }
 .schema-status-card { display: grid; gap: .25rem; padding: .6rem .75rem; border: 1px solid var(--color-line); border-radius: 8px; background: #1c1c1e; font-size: .9rem; }
-.schema-multiselect { border: 0; padding: 0; margin: 0; display: grid; gap: .4rem; }
-.schema-multiselect button[aria-pressed="true"] { background: white; color: #0a0a0a; }
+.schema-section { display: grid; min-width: 0; gap: .6rem; }
+fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); border-radius: 8px; }
+.schema-confirm { margin: auto; max-width: min(32rem, 90vw); padding: 1.5rem; border-radius: 16px; background: var(--admin-card, #1a1a1c); color: var(--color-ink); }
+.schema-confirm p { margin-block-end: 1rem; }
+.schema-confirm::backdrop { background: #000a; }
 .library-detail > p, .library-detail > dl, .server-library [role=status] { margin-block: 1rem; }
 .library-version { margin: 0 0 1rem; }
 .library-version .choice-trigger span, .library-version .choice-list button span { font-variant-numeric: tabular-nums; }

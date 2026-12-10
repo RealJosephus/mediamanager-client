@@ -47,6 +47,7 @@ async function execute(command: LibraryRequest) {
     case 'loadAdminView': return hub.loadAdminView(...command.args);
     case 'saveAdminView': return hub.saveAdminView(...command.args);
     case 'readAdminResource': return hub.readAdminResource(...command.args);
+    case 'browseAdminDirectory': return hub.browseAdminDirectory(...command.args);
     case 'performAdminAction': return hub.performAdminAction(...command.args);
     case 'listSlots': return hub.listSlots();
     case 'realtimeSlots': return hub.realtimeSlots();

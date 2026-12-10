@@ -267,6 +267,113 @@ test('cancels a device code and restores the account paired with a new code', as
   assert.equal(redeems, 1);
 });
 
+test('admin schema edits structured values, browses server directories and exchanges rule files', async t => {
+  const player = await listen(t, await createPlayerServer());
+  const token = 'schema-admin';
+  let encoding = { HardwareDecodingCodecs: ['h264'], TranscodingTempPath: '', Aliases: { name: 'first' },
+    Filters: [{ enabled: true }], Concurrent: 1 };
+  let storage = { instances: [], mounts: [{ path: '/media', instanceId: 'movies', streamDelivery: [] }] };
+  const browsed = [];
+  const api = await listen(t, createServer(async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', player);
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') return res.writeHead(204).end();
+    const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (!req.headers.authorization?.includes(`Token="${token}"`)) return json(401, {});
+    const url = new URL(req.url, 'http://localhost');
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
+    switch (url.pathname) {
+      case '/System/Info/Public': return json(200, { Id: 'schema-server' });
+      case '/Auth/Keys': return json(200, { Items: [] });
+      case '/Backup': return json(200, []);
+      case '/System/Configuration': return json(200, { ServerName: 'Schema server' });
+      case '/Storage/Status': return json(200, { instances: [] });
+      case '/Storage/Configuration':
+        if (body) storage = body;
+        return json(200, storage);
+      case '/System/Configuration/encoding':
+        if (body) encoding = body;
+        return json(200, encoding);
+      case '/Environment/Drives': browsed.push('roots'); return json(200, [{ Type: 'Directory', Name: 'Media volume', Path: '/media' }]);
+      case '/Environment/DirectoryContents':
+        if (url.searchParams.get('includeFiles') !== 'false') return json(400, {});
+        browsed.push(url.searchParams.get('path'));
+        return json(200, url.searchParams.get('path') === '/media' ? [
+          { Type: 'File', Name: 'Movie file', Path: '/media/movie' }, { Type: 'Directory', Name: 'Cache', Path: '/media/cache' },
+        ] : []);
+      default: return json(404, {});
+    }
+  }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await openTrackedPage(t, browser);
+  const button = name => page.getByRole('button', { name, exact: true });
+  const option = name => page.getByRole('option', { name, exact: true });
+  await page.goto(player);
+  await button('Media library').click();
+  await page.getByLabel('Server URL').fill(api);
+  await button('Sign-in method Server account').click();
+  await option('Administrator API key').click();
+  await page.getByLabel('API key', { exact: true }).fill(token);
+  await button('Sign in').click();
+  await button('Settings section Server settings').click();
+  await option('Storage').click();
+  await button('Add rule').click();
+  await page.getByLabel('Path prefix').fill('/cinema');
+  await button('Rule value Stream through server').click();
+  await option('Redirect to proxy').click();
+  await button('Apply changes').click();
+  await page.getByText('Changes saved.', { exact: true }).waitFor();
+  assert.deepEqual(storage.mounts[0].streamDelivery, [{ pathPrefix: '/cinema', mode: 'redirect-proxy' }]);
+
+  await button('Transcoding').click();
+  await button('Hardware Decoding Codecs h264').press('ArrowDown');
+  await page.keyboard.press('End');
+  await page.keyboard.press('Space');
+  assert.equal(await option('av1').getAttribute('aria-selected'), 'true');
+  assert.equal(await option('h264').getAttribute('aria-selected'), 'true');
+  await page.keyboard.press('Escape');
+  assert.equal(await button('Hardware Decoding Codecs h264, av1').evaluate(node => document.activeElement === node), true);
+  assert.deepEqual(browsed, []);
+  await button('Browse directories').click();
+  await page.getByRole('button', { name: /^Open directory/ }).click();
+  await option('Media volume').click();
+  await page.getByRole('button', { name: /^Open directory/ }).click();
+  assert.equal(await option('Movie file').count(), 0);
+  await option('Cache').click();
+  await button('Use this directory').click();
+  assert.deepEqual(browsed, ['roots', '/media', '/media/cache']);
+
+  await button('Edit name').click();
+  await page.getByLabel('Key', { exact: true }).fill('alias');
+  await page.getByLabel('Value', { exact: true }).fill('updated');
+  await button('Keep entry').click();
+  const importFile = async content => {
+    const chooser = page.waitForEvent('filechooser');
+    await button('Import rules').click();
+    await (await chooser).setFiles({ name: 'settings.json', mimeType: 'application/json', buffer: Buffer.from(content) });
+  };
+  await importFile('invalid');
+  await page.getByRole('alert').filter({ hasText: 'invalid JSON' }).waitFor();
+  assert.deepEqual(JSON.parse(await page.getByLabel('Filters (JSON)', { exact: true }).inputValue()), [{ enabled: true }]);
+  const rules = [{ enabled: false, pattern: 'ab+c' }];
+  await importFile(JSON.stringify(rules));
+  await page.getByText('Rules imported.', { exact: true }).waitFor();
+  const downloading = page.waitForEvent('download');
+  await button('Export rules').click();
+  const file = await downloading;
+  assert.equal(file.suggestedFilename(), 'rules.json');
+  assert.deepEqual(JSON.parse(await readFile(await file.path(), 'utf8')), rules);
+  encoding.Concurrent = 2;
+  await button('Apply changes').click();
+  await page.getByText('Changes saved.', { exact: true }).waitFor();
+  assert.deepEqual(encoding, { HardwareDecodingCodecs: ['h264', 'av1'], TranscodingTempPath: '/media/cache',
+    Aliases: { alias: 'updated' }, Filters: rules, Concurrent: 2 });
+});
+
 test('administrator API keys create backups through the native route and surface rejected volumes', async t => {
   const player = await listen(t, await createPlayerServer());
   const token = 'isolated-admin-key';

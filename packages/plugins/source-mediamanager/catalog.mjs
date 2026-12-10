@@ -1083,7 +1083,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
 
 /**
  * Uniform plugin entry matching the protocol-neutral SourcePlugin contract.
- * @param {Record<string, string | number | boolean | undefined>} values
+ * @param {import('../../plugin-sdk/src/index.ts').SourcePluginFieldValues} values
  * @param {import('../../plugin-sdk/src/index.ts').SourcePluginConnectContext} context
  */
 export async function connectSource(values, context) {
@@ -1136,6 +1136,10 @@ const fieldOptions = new Map(Object.entries({
   SubtitleMode: ['Default', 'Always', 'OnlyForced', 'None', 'Smart'], SyncPlayAccess: ['CreateAndJoinGroups', 'JoinGroups', 'None'],
 }));
 const adminGuid = /^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
+const directorySettings = new Map([
+  ['server', ['MetadataPath', 'CachePath']], ['encoding', ['TranscodingTempPath']],
+  ['LiveTv', ['RecordingPath', 'MovieRecordingPath', 'SeriesRecordingPath']],
+]);
 
 /** @param {string} name */
 function settingLabel(name) {
@@ -1148,8 +1152,8 @@ function settingsRecord(value) {
   return /** @type {Record<string, unknown>} */ (value);
 }
 
-/** @param {string} name @param {Record<string, unknown>} record @param {string} prefix @param {Record<string, unknown>} values */
-function settingsSection(name, record, prefix, values) {
+/** @param {string} name @param {Record<string, unknown>} record @param {string} prefix @param {Record<string, unknown>} values @param {string} [page] */
+function settingsSection(name, record, prefix, values, page) {
   /** @type {AdminField[]} */
   const fields = [];
   for (const [key, value] of Object.entries(record)) {
@@ -1164,6 +1168,16 @@ function settingsSection(name, record, prefix, values) {
         ] });
       values.lyricPolicyNotice = 'The server does not report the stored lyric permission. Choose its intended value before applying a policy change.';
       values[id] = 'choose';
+    } else if (page && directorySettings.get(page)?.includes(key) && (value == null || typeof value === 'string')) {
+      fields.push({ id, label, kind: 'directory-picker' });
+      values[id] = value ?? '';
+    } else if (page === 'encoding' && key === 'HardwareDecodingCodecs' && Array.isArray(value) && value.every(codec => typeof codec === 'string' && codec)) {
+      const codecs = new Set(['h264', 'hevc', 'mpeg2video', 'mpeg4', 'vc1', 'vp8', 'vp9', 'av1', ...value]);
+      fields.push({ id, label, kind: 'multiselect', options: Array.from(codecs, value => ({ value, label: value })) });
+      values[id] = value;
+    } else if (value && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every(item => typeof item === 'string')) {
+      fields.push({ id, label, kind: 'key-value-table' });
+      values[id] = value;
     } else if (fieldOptions.get(key)?.includes(String(value))) {
       fields.push({ id, label, kind: 'select', options: fieldOptions.get(key)?.map(value => ({ value, label: settingLabel(value) })) });
       values[id] = value;
@@ -1190,6 +1204,11 @@ function settingValue(field, value, before) {
     try { parsed = JSON.parse(value); } catch { throw new Error('invalid-setting'); }
     if (before === null || (parsed !== null && typeof parsed === 'object' && Array.isArray(parsed) === Array.isArray(before))) return parsed;
   }
+  if (field.kind === 'key-value-table' && value && typeof value === 'object' && !Array.isArray(value)
+    && Object.entries(value).every(([key, item]) => key.trim() && typeof item === 'string')) return value;
+  if (field.kind === 'multiselect' && Array.isArray(value) && new Set(value).size === value.length
+    && value.every(item => field.options?.some(option => option.value === item))) return value;
+  if (field.kind === 'directory-picker' && typeof value === 'string') return value;
   if (field.kind === 'select' && field.options?.some(option => option.value === value)
     || field.kind === 'switch' && typeof value === 'boolean'
     || field.kind === 'number' && typeof value === 'number' && Number.isFinite(value)
@@ -1229,8 +1248,8 @@ function adminOperations(request, root) {
     return request(resource, { method: 'POST', body: JSON.stringify(body), timeoutMs });
   }
 
-  /** @param {string} page @returns {Promise<AdminState>} */
-  async function loadPage(page) {
+  /** @param {string} page @param {'form'} [presentation] @returns {Promise<AdminState>} */
+  async function loadPage(page, presentation) {
     const configuration = configurationPages.get(page);
     if (page === 'users' || page === 'tasks' || page === 'plugins') {
       const users = page === 'users', plugins = page === 'plugins';
@@ -1256,6 +1275,13 @@ function adminOperations(request, root) {
       if (type === 'html') {
         const resource = owned.find(entry => encodeURIComponent(entry.Name) === name);
         if (!resource) throw new Error('forbidden');
+        if (presentation === 'form') {
+          /** @type {Record<string, unknown>} */
+          const values = {};
+          const section = settingsSection(resource.DisplayName || resource.Name, record, '', values);
+          return { schema: { version: 1, sections: [section] }, values, editableFields: section.fields.map(field => field.id),
+            baselineSnapshot: { page, presentation, record } };
+        }
         const response = await request('web/ConfigurationPage?' + new URLSearchParams({ name: resource.Name, pluginId: id }));
         if (response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'text/html') {
           await response.body?.cancel();
@@ -1273,10 +1299,17 @@ function adminOperations(request, root) {
       /** @type {Record<string, unknown>} */
       const values = {};
       const section = settingsSection('Plugin configuration', record, '', values);
-      return { schema: { version: 1, sections: [section] }, values, editableFields: section.fields.map(field => field.id),
-        pages: owned.filter(entry => !/\.(?:m?js|css)$/i.test(entry.Name)).map(entry => ({
+      const pages = owned.filter(entry => !/\.(?:m?js|css)$/i.test(entry.Name)).map(entry => ({
           value: 'html:' + id + ':' + encodeURIComponent(entry.Name), label: entry.DisplayName || entry.Name, requiresHtml: true,
-        })), baselineSnapshot: { page, record } };
+        }));
+      const editableFields = section.fields.map(field => field.id);
+      for (const entry of pages) {
+        let fieldId = entry.value;
+        while (Object.hasOwn(values, fieldId)) fieldId = '_' + fieldId;
+        section.fields.push({ id: fieldId, kind: 'sandbox-html-link', label: entry.label });
+        values[fieldId] = entry.value;
+      }
+      return { schema: { version: 1, sections: [section] }, values, editableFields, pages, baselineSnapshot: { page, record } };
     }
     /** @type {Record<string, unknown>} */
     const values = {};
@@ -1285,7 +1318,7 @@ function adminOperations(request, root) {
     let record;
     if (configuration) {
       record = await get('System/Configuration' + (page === 'server' ? '' : '/' + page));
-      sections.push(settingsSection(configuration, settingsRecord(record), '', values));
+      sections.push(settingsSection(configuration, settingsRecord(record), '', values, page));
     } else if (page.startsWith('user:') && adminGuid.test(page.slice(5))) {
       record = await get('Users/' + page.slice(5));
       if (!record?.Configuration || !record.Policy) throw new Error('response');
@@ -1310,9 +1343,9 @@ function adminOperations(request, root) {
     return { schema: { version: 1, sections }, values, editableFields, baselineSnapshot: { page, record } };
   }
 
-  /** @param {string} [page] @returns {Promise<AdminState>} */
-  async function loadAdminState(page) {
-    if (page !== undefined) return loadPage(page);
+  /** @param {string} [page] @param {'form'} [presentation] @returns {Promise<AdminState>} */
+  async function loadAdminState(page, presentation) {
+    if (page !== undefined) return loadPage(page, presentation);
     const [configuration, storageStatus, storageDefinition, backups] = await Promise.all([
       get('System/Configuration'), get('Storage/Status'), get('Storage/Configuration'), get('Backup'),
     ]);
@@ -1365,9 +1398,9 @@ function adminOperations(request, root) {
     return { schema: { version: 1, sections }, values, editableFields, pages, baselineSnapshot: { configuration, storage } };
   }
 
-  /** @param {string} page @param {Record<string, unknown>} original @param {Readonly<Record<string, unknown>>} changes */
-  async function savePage(page, original, changes) {
-    const latest = await loadPage(page);
+  /** @param {string} page @param {Record<string, unknown>} original @param {Readonly<Record<string, unknown>>} changes @param {'form'} [presentation] */
+  async function savePage(page, original, changes, presentation) {
+    const latest = await loadPage(page, presentation);
     const record = settingsRecord(latest.baselineSnapshot.record);
     const keys = Object.keys(changes);
     if (!keys.length) return latest;
@@ -1401,13 +1434,23 @@ function adminOperations(request, root) {
     }
     if (user) await post('Users/' + page.slice(5) + '/' + part, target);
     else if (schedule) await post('ScheduledTasks/' + page.slice(5) + '/Triggers', target.Triggers);
-    else if (page.startsWith('plugin:')) await post('Plugins/' + page.slice(7) + '/Configuration', target);
+    else if (page.startsWith('plugin:') || page.startsWith('html:')) await post('Plugins/' + page.split(':')[1] + '/Configuration', target);
     else await post('System/Configuration' + (page === 'server' ? '' : '/' + page), target);
-    return loadPage(page);
+    return loadPage(page, presentation);
   }
 
   return {
     loadAdminState,
+    /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['browseAdminDirectory']>} */
+    async browseAdminDirectory(baseline, fieldId, parent) {
+      if (typeof baseline.page !== 'string' || !directorySettings.get(baseline.page)?.includes(fieldId)
+        || !Object.hasOwn(settingsRecord(baseline.record), fieldId)) throw new Error('forbidden');
+      const entries = await get(parent === undefined ? 'Environment/Drives' : 'Environment/DirectoryContents?' +
+        new URLSearchParams({ path: parent, includeFiles: 'false', includeDirectories: 'true' }));
+      if (!Array.isArray(entries)) throw new Error('response');
+      return entries.filter(entry => entry?.Type === 'Directory' && typeof entry.Path === 'string' && entry.Path)
+        .map(entry => ({ value: entry.Path, label: typeof entry.Name === 'string' && entry.Name || entry.Path }));
+    },
     /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['readAdminResource']>} */
     async readAdminResource(baseline, reference, kind) {
       const endpoint = new URL('web/ConfigurationPage', root);
@@ -1425,7 +1468,8 @@ function adminOperations(request, root) {
     },
     /** @param {Readonly<Record<string, unknown>>} changes @param {Readonly<Record<string, unknown>>} baseline */
     async saveAdminState(changes, baseline) {
-      if (typeof baseline.page === 'string') return savePage(baseline.page, settingsRecord(baseline.record), changes);
+      if (typeof baseline.page === 'string') return savePage(baseline.page, settingsRecord(baseline.record), changes,
+        baseline.presentation === 'form' ? 'form' : undefined);
       const keys = Object.keys(changes);
       if (!keys.length) return loadAdminState();
       const storageChanges = keys.filter(key => key.startsWith('streamDelivery.'));

@@ -6,7 +6,7 @@ import {
   type CatalogCandidate, type ConnectionSlot, type StreamRouteContext,
 } from '@mediamanager/host-core';
 import {
-  createMemoryBackend, createScopedStorage, validateUiSchema, type KeyValueBackend, type ProviderIds, type CrossSourceWatchState,
+  createMemoryBackend, createScopedStorage, fieldValueError, isInputField, isUiFieldVisible, validateUiSchema, type KeyValueBackend, type ProviderIds, type CrossSourceWatchState,
   type SourceAdminState, type SyncAction,
   type SourceDirectAudioProfile,
   type SourceDownloadRequest,
@@ -126,7 +126,9 @@ interface SlotRuntime {
   session: SourceSession;
 }
 
-export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFields' | 'pages' | 'document'> & { revision: string };
+export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFields' | 'pages' | 'document'> & {
+  revision: string; canBrowseDirectories: boolean; canPerformActions: boolean;
+};
 
 interface PlaybackBinding {
   slotId: string;
@@ -166,7 +168,7 @@ export function createLibraryHub(
 
   const runtimes = new Map<string, SlotRuntime>();
   const pendingDeviceSignIns = new Map<string, PendingDeviceSignIn>();
-  const adminSnapshots = new Map<string, { revision: string; state: SourceAdminState }>();
+  const adminSnapshots = new Map<string, { revision: string; state: SourceAdminState; directories: Map<string, Set<string>> }>();
   const priorityOrder: string[] = [];
   const playbackSessions = new Map<string, PlaybackBinding>();
   let releaseGeneration = 0;
@@ -363,18 +365,29 @@ export function createLibraryHub(
     return runtime.session;
   }
 
-  function publishAdminView(slotId: string, state: SourceAdminState): AdminView {
+  function publishAdminView(slotId: string, state: SourceAdminState, session: SourceSession): AdminView {
+    if (requireAdmin(slotId) !== session) throw new Error('forbidden');
     if (!validateUiSchema(state.schema).valid) throw new Error('response');
     const revision = createId();
-    adminSnapshots.set(slotId, { revision, state });
-    return { schema: state.schema, values: state.values, editableFields: state.editableFields,
-      pages: state.pages, document: state.document, revision };
+    const editableFields = session.saveAdminState ? state.schema.sections.flatMap(section => section.fields.filter(field =>
+      isInputField(field) && state.editableFields?.includes(field.id) && !state.asymmetricProtectedFields?.includes(field.id)).map(field => field.id)) : [];
+    adminSnapshots.set(slotId, { revision, state: { ...state, editableFields }, directories: new Map() });
+    return { schema: state.schema, values: state.values, editableFields, pages: state.pages, document: state.document, revision,
+      canBrowseDirectories: !!directoryProvider(slotId, session), canPerformActions: !!session.performAdminAction };
+  }
+
+  function directoryProvider(slotId: string, session: SourceSession): SourceSession['browseAdminDirectory'] {
+    if (session.browseAdminDirectory) return session.browseAdminDirectory.bind(session);
+    if (session.listDirectory && runtimes.get(slotId)?.slot.capabilities.includes('vfs')) {
+      return async (_baseline, _field, parent) => (await session.listDirectory!(parent ?? '/'))
+        .filter(entry => entry.kind === 'directory').map(entry => ({ value: entry.path, label: entry.name }));
+    }
   }
 
   function adminSnapshot(slotId: string, revision: string) {
     const snapshot = adminSnapshots.get(slotId);
     if (!snapshot || snapshot.revision !== revision) throw new Error('configuration-changed');
-    return snapshot.state;
+    return snapshot;
   }
 
   async function disconnectSlotInternal(slotId: string) {
@@ -581,32 +594,67 @@ export function createLibraryHub(
       await session.approveDeviceSignIn(code.trim());
     },
 
-    async loadAdminView(slotId: string, page?: string): Promise<AdminView> {
+    async loadAdminView(slotId: string, page?: string, presentation?: 'form'): Promise<AdminView> {
       const session = requireAdmin(slotId);
-      return publishAdminView(slotId, await session.loadAdminState!(page));
+      const state = await session.loadAdminState!(page, presentation);
+      return publishAdminView(slotId, presentation === 'form' ? { ...state, document: undefined } : state, session);
+    },
+
+    async browseAdminDirectory(slotId: string, revision: string, fieldId: string, parent?: string) {
+      const session = requireAdmin(slotId);
+      const snapshot = adminSnapshot(slotId, revision);
+      const field = snapshot.state.schema.sections.flatMap(group => group.fields).find(field => field.id === fieldId);
+      const browse = directoryProvider(slotId, session);
+      if (!browse || field?.kind !== 'directory-picker' || field.options?.length
+        || (parent !== undefined && !snapshot.directories.get(fieldId)?.has(parent))) throw new Error('forbidden');
+      const entries = await browse(snapshot.state.baselineSnapshot, fieldId, parent);
+      adminSnapshot(slotId, revision);
+      if (!Array.isArray(entries) || entries.some(entry => typeof entry?.value !== 'string' || !entry.value
+        || typeof entry.label !== 'string' || !entry.label)) throw new Error('response');
+      const grants = snapshot.directories.get(fieldId) ?? new Set<string>();
+      for (const entry of entries) grants.add(entry.value);
+      snapshot.directories.set(fieldId, grants);
+      return entries;
     },
 
     async readAdminResource(slotId: string, revision: string, reference: string, kind: 'script' | 'style') {
       const session = requireAdmin(slotId);
-      const snapshot = adminSnapshot(slotId, revision);
+      const { state: snapshot } = adminSnapshot(slotId, revision);
       if (!session.readAdminResource || !snapshot.document || reference.length > 4096 || (kind !== 'script' && kind !== 'style')) throw new Error('forbidden');
       return session.readAdminResource(snapshot.baselineSnapshot, reference, kind);
     },
 
     async saveAdminView(slotId: string, revision: string, changes: Readonly<Record<string, unknown>>): Promise<AdminView> {
       const session = requireAdmin(slotId);
-      const snapshot = adminSnapshot(slotId, revision);
-      if (!session.saveAdminState || Object.keys(changes).some(field => !snapshot.editableFields?.includes(field))) throw new Error('forbidden');
-      return publishAdminView(slotId, await session.saveAdminState(changes, snapshot.baselineSnapshot));
+      const { state: snapshot, directories } = adminSnapshot(slotId, revision);
+      if (!session.saveAdminState) throw new Error('forbidden');
+      const fields = snapshot.schema.sections.flatMap(section => section.fields);
+      const values = { ...snapshot.values, ...changes };
+      for (const [key, value] of Object.entries(changes)) {
+        const field = fields.find(field => field.id === key);
+        if (!field || !snapshot.editableFields?.includes(key) || !isUiFieldVisible(field, values)) throw new Error('forbidden');
+        if (fieldValueError(field, value)) throw new Error(field.kind === 'path-rules' ? 'invalid-path-rule' : 'invalid-setting');
+        if (field.kind === 'directory-picker' && !field.options?.length && value && value !== snapshot.values[key]
+          && !directories.get(key)?.has(String(value))) throw new Error('forbidden');
+      }
+      return publishAdminView(slotId, await session.saveAdminState(changes, snapshot.baselineSnapshot), session);
     },
 
     async performAdminAction(slotId: string, revision: string, actionId: string, values: Readonly<Record<string, unknown>>) {
       const session = requireAdmin(slotId);
-      const snapshot = adminSnapshot(slotId, revision);
-      const section = snapshot.schema.sections.find(group => group.fields.some(field => field.id === actionId && field.kind === 'danger-action'));
-      if (!session.performAdminAction || !section
-        || Object.keys(values).some(key => !section.fields.some(field => field.id === key && field.kind !== 'danger-action'
-          && field.kind !== 'sandbox-html-link' && field.kind !== 'status-card'))) throw new Error('forbidden');
+      const { state: snapshot, directories } = adminSnapshot(slotId, revision);
+      const draft = { ...snapshot.values, ...values };
+      const section = snapshot.schema.sections.find(group => group.fields.some(field =>
+        field.id === actionId && field.kind === 'danger-action' && isUiFieldVisible(field, draft)));
+      if (!session.performAdminAction || !section) throw new Error('forbidden');
+      const inputs = section.fields.filter(field => isInputField(field) && isUiFieldVisible(field, draft));
+      if (Object.keys(values).some(key => !inputs.some(field => field.id === key))) throw new Error('forbidden');
+      for (const field of inputs) {
+        const value = values[field.id];
+        if (fieldValueError(field, value)) throw new Error('invalid-setting');
+        if (field.kind === 'directory-picker' && !field.options?.length && value && value !== snapshot.values[field.id]
+          && !directories.get(field.id)?.has(String(value))) throw new Error('forbidden');
+      }
       return session.performAdminAction(actionId, values);
     },
 

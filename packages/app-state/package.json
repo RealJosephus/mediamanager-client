@@ -13,6 +13,7 @@
     "./music": "./src/music.ts",
     "./music-playback": "./src/music-playback.ts",
     "./photos": "./src/photos.ts",
+    "./schema-fields": "./src/schema-fields.tsx",
     "./realtime-sockets": "./src/realtime-sockets.ts",
     "./sync-play": "./src/sync-play.ts",
     "./sync-play-view": "./src/sync-play-view.ts",

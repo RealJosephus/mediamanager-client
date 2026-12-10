@@ -926,7 +926,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
 /**
  * Uniform plugin entry matching the protocol-neutral SourcePlugin contract.
  * Plugin-specific switches (externalProxy, danmuProbe) default strictly to false and live in scoped storage.
- * @param {Record<string, string | number | boolean | undefined>} values
+ * @param {import('../../plugin-sdk/src/index.ts').SourcePluginFieldValues} values
  * @param {import('../../plugin-sdk/src/index.ts').SourcePluginConnectContext} context
  */
 export async function connectSource(values, context) {

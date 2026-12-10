@@ -1,9 +1,8 @@
 import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
 import { formatPlaybackTime, i18n, type MessageKey } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import {
-  isUiFieldVisible, resolveSchemaText, type SourcePluginFieldValues, type UiSchemaDocument, type UiSchemaField,
-} from '@mediamanager/plugin-sdk';
+import { pluginInputValues } from '@mediamanager/plugin-sdk';
+import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './plugin-fields';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   createDeviceId, openLibrarySource,
@@ -22,9 +21,9 @@ type LibrarySection = 'movies' | 'resume' | 'shows' | 'nextUp' | 'books';
 const BookReader = lazy(() => import('./book-reader'));
 const LibraryLiveTv = lazy(() => import('./library-live-tv'));
 const LibraryPhotos = lazy(() => import('./library-photos').then(module => ({ default: module.LibraryPhotos })));
+const LibraryAdmin = lazy(() => import('./library-admin'));
 const LibraryMusic = lazy(() => import('./library-music'));
 const LibrarySyncPlay = lazy(() => import('./library-sync-play'));
-const LibraryAdmin = lazy(() => import('./library-admin'));
 
 function formatEpisodeTag(t: ReturnType<typeof useMessages>, item: { seasonNumber?: number; episodeNumber?: number; episodeNumberEnd?: number }) {
   const { seasonNumber, episodeNumber, episodeNumberEnd } = item;
@@ -36,27 +35,6 @@ function formatEpisodeTag(t: ReturnType<typeof useMessages>, item: { seasonNumbe
   }
   if (episodeNumber !== undefined) return t('library:episodeNumber', { episode: episodeNumber });
   return '';
-}
-
-function defaultValuesForSchema(schema?: UiSchemaDocument): Record<string, string | number | boolean> {
-  const values: Record<string, string | number | boolean> = {};
-  if (!schema) return values;
-  for (const section of schema.sections) {
-    for (const field of section.fields) {
-      if (field.defaultValue !== undefined) {
-        if (typeof field.defaultValue === 'boolean' || typeof field.defaultValue === 'number' || typeof field.defaultValue === 'string') {
-          values[field.id] = field.defaultValue;
-        }
-      } else if (field.kind === 'switch') {
-        values[field.id] = false;
-      } else if (field.kind === 'select') {
-        values[field.id] = field.options?.[0]?.value ?? '';
-      } else {
-        values[field.id] = '';
-      }
-    }
-  }
-  return values;
 }
 
 async function refreshVisiblePages<T>(
@@ -88,7 +66,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
 
   const [plugins, setPlugins] = useState<RegisteredSourcePluginInfo[]>([]);
   const [selectedPluginId, setSelectedPluginId] = useState<string>('');
-  const [fieldValues, setFieldValues] = useState<Record<string, string | number | boolean>>({});
+  const [fieldValues, setFieldValues] = useState<PluginFieldValues>({});
   const [sourceLabel, setSourceLabel] = useState('');
   const [pluginsPanelOpen, setPluginsPanelOpen] = useState(false);
 
@@ -98,8 +76,8 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   const [mergedMode, setMergedMode] = useState(false);
   const [addingSource, setAddingSource] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
-  const [groupSlotId, setGroupSlotId] = useState<string>();
   const [adminSlotId, setAdminSlotId] = useState<string>();
+  const [groupSlotId, setGroupSlotId] = useState<string>();
   const [section, setSection] = useState<LibrarySection>('movies');
   const [draft, setDraft] = useState(''), [search, setSearch] = useState('');
   const [seriesDraft, setSeriesDraft] = useState(''), [seriesSearch, setSeriesSearch] = useState('');
@@ -135,9 +113,9 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   const selectedPlugin = enabledPlugins.find(plugin => plugin.id === selectedPluginId) ?? enabledPlugins[0];
   const connected = slots.length > 0;
   const activeSlot = slots.find(slot => slot.slotId === activeSlotId) ?? slots.find(slot => slot.playable) ?? slots[0];
+  const adminSlot = slots.find(slot => slot.slotId === adminSlotId && slot.capabilities.includes('declarativeAdmin'));
   const groupSlots = slots.filter(slot => slot.enabled && slot.playable && !slot.isApiKeyAdmin && slot.capabilities.includes('syncPlay'));
   const groupSlot = groupSlots.find(slot => slot.slotId === groupSlotId);
-  const adminSlot = slots.find(slot => slot.slotId === adminSlotId && slot.capabilities.includes('declarativeAdmin'));
   const accountLabel = activeSlot?.username || activeSlot?.serverName || null;
   const mediaSlots = slots.filter(slot => !slot.isApiKeyAdmin);
   const hasMultipleSlots = mediaSlots.length > 1;
@@ -184,11 +162,11 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
           setFieldValues(defaultValuesForSchema(initial.uiSchema));
         }
         setSlots(saved.slots);
+        if (!saved.slots.some(slot => slot.playable && !slot.isApiKeyAdmin && slot.capabilities.includes('music'))) setMusicOpen(false);
         setDownloadSlotId(id => saved.slots.some(slot => slot.slotId === id) ? id : undefined);
         setMovie(current => current?.slotId && !saved.slots.some(slot => slot.slotId === current.slotId) ? undefined : current);
         setCanStoreDownloads(canDownload);
         setActiveSlotId(saved.activeSlotId);
-        if (!saved.slots.some(slot => slot.playable && !slot.isApiKeyAdmin && slot.capabilities.includes('music'))) setMusicOpen(false);
         if (!saved.slots.length) {
           setPage(undefined);
           setMergedPage(undefined);
@@ -399,11 +377,10 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
 
   function connectSource(withCode = false) {
     if (!selectedPlugin) return;
-    const values: Record<string, string | number | boolean | undefined> = { ...fieldValues };
     void run(async active => {
       const request = {
         pluginId: selectedPlugin.id,
-        values: values as SourcePluginFieldValues,
+        values: pluginInputValues(selectedPlugin.uiSchema, fieldValues, !withCode),
         deviceId: pendingDeviceId.current ??= createDeviceId(),
         serverName: sourceLabel.trim() || undefined,
       };
@@ -657,74 +634,6 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
     });
   }
 
-  function renderSchemaField(schema: UiSchemaDocument, field: UiSchemaField) {
-    const label = resolveSchemaText(schema, field.labelKey, field.label, locale);
-    const current = fieldValues[field.id];
-    if (field.kind === 'switch') {
-      return <SettingSwitch key={field.id} label={label} checked={Boolean(current)} disabled={busy}
-        onChange={next => setFieldValues(prev => ({ ...prev, [field.id]: next }))} />;
-    }
-    if (field.kind === 'select' && field.options?.length) {
-      return <ChoiceMenu<string> key={field.id} label={label} value={typeof current === 'string' ? current : field.options[0]?.value}
-        disabled={busy}
-        choices={field.options.map(opt => ({ value: opt.value, label: resolveSchemaText(schema, opt.labelKey, opt.label, locale) }))}
-        onChange={next => setFieldValues(prev => ({ ...prev, [field.id]: next }))} />;
-    }
-    if (field.kind === 'multiselect' && field.options?.length) {
-      const selectedValues = new Set((typeof current === 'string' ? current.split(',') : []).filter(Boolean));
-      return <fieldset key={field.id} className="schema-multiselect" disabled={busy}>
-        <legend>{label}</legend>
-        <div role="group" aria-label={label} className="library-nav">
-          {field.options.map(opt => {
-            const active = selectedValues.has(opt.value);
-            return <button key={opt.value} type="button" className="secondary" aria-pressed={active} disabled={busy}
-              onClick={() => {
-                const next = new Set(selectedValues);
-                if (active) next.delete(opt.value);
-                else next.add(opt.value);
-                setFieldValues(prev => ({ ...prev, [field.id]: [...next].join(',') }));
-              }}>{resolveSchemaText(schema, opt.labelKey, opt.label, locale)}</button>;
-          })}
-        </div>
-      </fieldset>;
-    }
-    if (field.kind === 'key-value-table' || field.kind === 'path-rules' || field.kind === 'rule-io') {
-      return <label key={field.id}>{label}<textarea className="schema-textarea" rows={3} required={field.required} disabled={busy}
-        value={typeof current === 'string' ? current : ''}
-        onChange={event => setFieldValues(prev => ({ ...prev, [field.id]: event.target.value }))} /></label>;
-    }
-    if (field.kind === 'status-card') {
-      return <div key={field.id} className="schema-status-card" role="status">
-        <strong>{label}</strong>
-        <span>{typeof current === 'string' ? current : resolveSchemaText(schema, field.descriptionKey, field.description ?? '', locale)}</span>
-      </div>;
-    }
-    if (field.kind === 'danger-action') {
-      const confirmMsg = resolveSchemaText(schema, field.confirmMessageKey, field.confirmMessage ?? label, locale);
-      return <button key={field.id} type="button" className="secondary" disabled={busy}
-        onClick={() => { if (window.confirm(confirmMsg)) setFieldValues(prev => ({ ...prev, [field.id]: true })); }}>{label}</button>;
-    }
-    if (field.kind === 'sandbox-html-link') {
-      const href = typeof current === 'string' && /^https?:\/\//i.test(current) ? current : undefined;
-      return href ? <a key={field.id} className="secondary" href={href} target="_blank" rel="noopener noreferrer">{label}</a>
-        : <span key={field.id} className="schema-status-card">{label}</span>;
-    }
-    if (field.kind === 'number') {
-      return <label key={field.id}>{label}<input type="number" required={field.required} min={field.min} max={field.max} step={field.step}
-        value={current === undefined ? '' : String(current)}
-        onChange={event => setFieldValues(prev => ({ ...prev, [field.id]: event.target.value === '' ? '' : Number(event.target.value) }))} /></label>;
-    }
-    if (field.kind === 'secret') {
-      return <label key={field.id}>{label}<input type="password" required={field.required} autoComplete={field.autocomplete}
-        value={typeof current === 'string' ? current : ''}
-        onChange={event => setFieldValues(prev => ({ ...prev, [field.id]: event.target.value }))} /></label>;
-    }
-    return <label key={field.id}>{label}<input type={field.format === 'url' ? 'url' : 'text'} required={field.required}
-      autoComplete={field.autocomplete} autoCapitalize="none" spellCheck={false}
-      value={typeof current === 'string' ? current : ''}
-      onChange={event => setFieldValues(prev => ({ ...prev, [field.id]: event.target.value }))} /></label>;
-  }
-
   const currentEpisodeIndex = movie && episodes ? episodes.findIndex(entry => entry.id === movie.id) : -1;
   const followingEpisode = currentEpisodeIndex >= 0 && episodes ? episodes[currentEpisodeIndex + 1] : undefined;
   const headingKey: LibraryMessage = section === 'books' ? 'library:books' : section === 'resume' ? 'library:continueWatching'
@@ -769,10 +678,8 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
         label: plugin.playable ? plugin.name : `${plugin.name} · ${t('library:metadataOnlyBadge')}`,
       }))}
       onChange={selectPlugin} />
-    {selectedPlugin?.uiSchema?.sections.map(schemaSection => <div key={schemaSection.id} className="schema-section">
-      {schemaSection.fields.filter(field => isUiFieldVisible(field, fieldValues))
-        .map(field => renderSchemaField(selectedPlugin.uiSchema!, field))}
-    </div>)}
+    {selectedPlugin?.uiSchema && <PluginFields key={selectedPlugin.id} schema={selectedPlugin.uiSchema} locale={locale} scope={selectedPlugin.id}
+      values={fieldValues} change={(id, value) => setFieldValues(prev => ({ ...prev, [id]: value }))} busy={busy} />}
     {connected && <label>{t('library:sourceLabel')}<input value={sourceLabel} onChange={event => setSourceLabel(event.target.value)} /></label>}
     <div className="library-detail-actions">
       <button className="primary" disabled={busy}>{connected ? t('library:addSource') : t('library:signIn')}</button>
@@ -791,6 +698,10 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
     <LibraryAdmin key={adminSlot.slotId} slot={adminSlot} source={source.current} locale={locale} close={() => setAdminSlotId(undefined)} />
   </Suspense>;
 
+  if (musicOpen && source.current && musicSlots.length) return <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
+    <LibraryMusic source={source.current} slots={musicSlots} currentSlot={activeSlotId} playback={playback} close={() => setMusicOpen(false)} />
+  </Suspense>;
+
   if (downloadSlot && source.current) return <LibraryDownloads key={downloadSlot.slotId} source={source.current}
     slots={downloadSlots} slot={downloadSlot} choose={setDownloadSlotId} startFailed={failedDownloadSlot === downloadSlot.slotId}
     close={() => { setDownloadSlotId(undefined); setFailedDownloadSlot(undefined); }} />;
@@ -802,9 +713,6 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
     </Suspense>
   </section>;
 
-  if (musicOpen && source.current && musicSlots.length) return <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
-    <LibraryMusic source={source.current} slots={musicSlots} currentSlot={activeSlotId} playback={playback} close={() => setMusicOpen(false)} />
-  </Suspense>;
   if (liveOpen && source.current && liveSlots.length) return <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
     <LibraryLiveTv source={source.current} playback={playback} slots={liveSlots} currentSlot={activeSlotId}
       locale={locale} close={() => setLiveOpen(false)} />
@@ -895,13 +803,13 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
               onClick={() => browseNextUp(0)}>{t('library:nextUp')}</button>}
             {readerSlots.length > 0 && section !== 'books' && <button className="secondary" disabled={busy}
               onClick={() => browseBooks(bookSearch)}>{t('library:books')}</button>}
+            {photoSlots.length > 0 && <button className="secondary" disabled={busy} onClick={() => setPhotosOpen(true)}>{t('player:photos')}</button>}
             {groupSlots.map(slot => <button key={slot.slotId} className="secondary" disabled={busy} onClick={() => setGroupSlotId(slot.slotId)}>
               {t('library:syncPlay')}{groupSlots.length > 1 && ' · ' + [slot.serverName, slot.username].filter(Boolean).join(' · ')}
             </button>)}
             {downloadSlots.length > 0 && <button className="secondary" onClick={() => {
               setDownloadSlotId((downloadSlots.find(slot => slot.slotId === activeSlotId) ?? downloadSlots[0])!.slotId);
             }}>{t('library:downloads')}</button>}
-            {photoSlots.length > 0 && <button className="secondary" disabled={busy} onClick={() => setPhotosOpen(true)}>{t('player:photos')}</button>}
             {liveSlots.length > 0 && <button className="secondary" disabled={busy} onClick={() => setLiveOpen(true)}>{t('library:liveTv')}</button>}
             {musicSlots.length > 0 && <button className="secondary" disabled={busy} onClick={() => setMusicOpen(true)}>{t('library:music')}</button>}
           </div>
@@ -1070,6 +978,8 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
           {[movie.seriesName, detailEpisodeCode].filter(Boolean).join(' · ')}
         </p>}
         <h1 ref={title} tabIndex={-1} dir="auto">{movie.title}</h1>
+        {groupSlots.some(slot => slot.slotId === movie.slotId) && <button className="secondary" disabled={busy}
+          onClick={() => void run(async () => { await release.current?.(); return movie.slotId; }, setGroupSlotId)}>{t('library:syncPlay')}</button>}
         {activeMergedEntry && activeMergedEntry.playableSources.length > 1 && <fieldset className="audio-options library-version" disabled={busy}>
           <legend>{t('library:playableSource')}</legend>
           <ChoiceMenu<string> label={t('library:playableSource')} hideLabel value={movie.slotId} disabled={busy}
@@ -1138,8 +1048,6 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
             if (worker === source.current) setFailedDownloadSlot(download.slotId);
           });
         }}>{t('library:saveOffline')}</button>}
-        {groupSlots.some(slot => slot.slotId === movie.slotId) && <button className="secondary" disabled={busy}
-          onClick={() => void run(async () => { await release.current?.(); return movie.slotId; }, setGroupSlotId)}>{t('library:syncPlay')}</button>}
         {movie.favorite !== undefined && <button className="secondary" type="button" aria-pressed={movie.favorite} disabled={busy}
           onClick={() => void run(active => active.call('setFavorite', movie, !movie.favorite), setMovie)}>Favorite</button>}
         {movie.year && <p>{movie.year}</p>}

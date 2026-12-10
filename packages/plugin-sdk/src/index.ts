@@ -1,3 +1,5 @@
+import { fieldValueError, isInputField } from './ui-values.ts';
+
 export type PluginSlot = 'source' | 'danmaku' | 'video-mask' | 'spatial-depth' | 'video-shader' | 'workspace';
 
 export type HostCapability =
@@ -35,7 +37,10 @@ export type SourceDomainCapability =
 
 export type SourcePluginErrorCode = 'address' | 'unauthorized' | 'forbidden' | 'unsupported' | 'response' | 'request';
 
-export type SourcePluginFieldValues = Readonly<Record<string, string | number | boolean | undefined>>;
+export type UiFieldValue = string | number | boolean | readonly string[] | Readonly<Record<string, string>> | readonly UiPathRule[];
+export type SourcePluginFieldValues = Readonly<Record<string, UiFieldValue | undefined>>;
+export { defaultValuesForSchema, isInputField, isUiFieldVisible, schemaInputError, pluginInputValues, fieldValueError, validRuleText,
+  isStringMap, isPathRuleList, ruleFileLimit } from './ui-values.ts';
 
 export interface SourceRequestInit extends RequestInit {
   timeoutMs?: number;
@@ -563,7 +568,8 @@ export interface SourceSession {
   syncClock?(): Promise<{ receivedMs: number; sentMs: number }>;
   sendSyncAction?(action: SyncAction): Promise<void>;
   decodeSyncEvent?(message: unknown): SyncEvent | undefined;
-  loadAdminState?(page?: string): Promise<SourceAdminState>;
+  loadAdminState?(page?: string, presentation?: 'form'): Promise<SourceAdminState>;
+  browseAdminDirectory?(baseline: Readonly<Record<string, unknown>>, fieldId: string, parent?: string): Promise<readonly UiSchemaOption[]>;
   readAdminResource?(baseline: Readonly<Record<string, unknown>>, reference: string, kind: 'script' | 'style'): Promise<string>;
   saveAdminState?(
     changes: Readonly<Record<string, unknown>>,
@@ -849,6 +855,8 @@ export interface UiSchemaField {
   descriptionKey?: string;
   required?: boolean;
   format?: 'url';
+  /** rule-io exchanges JSON documents by default, or one regular expression per line. */
+  ruleFormat?: 'json' | 'regex';
   autocomplete?: 'username' | 'current-password';
   min?: number;
   max?: number;
@@ -871,10 +879,6 @@ export interface UiSchemaDocument {
   version: 1;
   sections: readonly UiSchemaSection[];
   i18n?: Readonly<Record<string, Readonly<Record<string, string>>>>;
-}
-
-export function isUiFieldVisible(field: UiSchemaField, values: Readonly<Record<string, unknown>>): boolean {
-  return !field.visibleWhen || values[field.visibleWhen.fieldId] === field.visibleWhen.equals;
 }
 
 export interface PluginManifest {
@@ -984,6 +988,17 @@ export function validateUiSchema(input: unknown): { valid: true; schema: UiSchem
         }
         if (field.format !== undefined && field.format !== 'url') {
           errors.push(`Unsupported field format: ${String(field.format)}`);
+        }
+        if (field.ruleFormat !== undefined && (field.kind !== 'rule-io' || !['json', 'regex'].includes(String(field.ruleFormat)))) {
+          errors.push(`Unsupported rule format: ${String(field.ruleFormat)}`);
+        }
+        if (field.kind === 'number' && ([field.min, field.max, field.step].some(n => n !== undefined && !Number.isFinite(n)) ||
+          (typeof field.min === 'number' && typeof field.max === 'number' && field.min > field.max) ||
+          (typeof field.step === 'number' && field.step <= 0))) errors.push(`Invalid numeric constraints for ${String(field.id)}.`);
+        const typed = field as unknown as UiSchemaField;
+        if (isInputField(typed) && typed.defaultValue !== undefined && !errors.length) {
+          const issue = fieldValueError({ ...typed, required: false }, typed.defaultValue);
+          if (issue) errors.push(`Invalid default for ${typed.id}: ${issue}`);
         }
         if (field.autocomplete !== undefined && field.autocomplete !== 'username' && field.autocomplete !== 'current-password') {
           errors.push(`Unsupported field autocomplete: ${String(field.autocomplete)}`);

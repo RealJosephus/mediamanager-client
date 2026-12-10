@@ -1,16 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import type { SourceAdminActionResult, UiPathRule, UiSchemaOption, UiSchemaSection } from '@mediamanager/plugin-sdk';
+import { isInputField, isUiFieldVisible, type SourceAdminActionResult, type UiSchemaOption, type UiSchemaSection } from '@mediamanager/plugin-sdk';
 import type { createLibraryHub } from './library.ts';
 
-type AdminHost = Pick<ReturnType<typeof createLibraryHub>, 'loadAdminView' | 'saveAdminView' | 'performAdminAction'>;
+type AdminHost = Pick<ReturnType<typeof createLibraryHub>, 'loadAdminView' | 'saveAdminView' | 'performAdminAction' | 'browseAdminDirectory'>;
 type AdminView = Awaited<ReturnType<AdminHost['loadAdminView']>>;
 
-export function pathRules(value: unknown): UiPathRule[] {
-  return Array.isArray(value) ? value.filter(entry =>
-    entry && typeof entry.path === 'string' && typeof entry.value === 'string') : [];
-}
-
-export function useLibraryAdmin(host: AdminHost, slotId: string) {
+export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 'form') {
   const [view, setView] = useState<AdminView>();
   const [draft, setDraft] = useState<Readonly<Record<string, unknown>>>({});
   const [busy, setBusy] = useState(true);
@@ -31,20 +26,19 @@ export function useLibraryAdmin(host: AdminHost, slotId: string) {
     setError(undefined);
     setResult(undefined);
     setBusy(true);
-    void host.loadAdminView(slotId, currentPage).then(next => { if (active) apply(next); }, reason => {
+    void host.loadAdminView(slotId, currentPage, presentation).then(next => { if (active) apply(next); }, reason => {
       if (active) setError(reason instanceof Error ? reason.message : 'request');
     }).finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
-  }, [host, slotId, currentPage]);
+  }, [host, slotId, currentPage, presentation]);
 
   function setValue(id: string, value: unknown) {
     setDraft(current => ({ ...current, [id]: value }));
   }
 
   function changes(section: UiSchemaSection) {
-    return Object.fromEntries(section.fields.flatMap(({ id }) =>
-      view?.editableFields?.includes(id) && JSON.stringify(view.values[id]) !== JSON.stringify(draft[id])
-        ? [[id, draft[id]]] : []));
+    return Object.fromEntries(section.fields.filter(field => isUiFieldVisible(field, draft)).flatMap(({ id }) =>
+      view?.editableFields?.includes(id) && JSON.stringify(view.values[id]) !== JSON.stringify(draft[id]) ? [[id, draft[id]]] : []));
   }
 
   async function run(perform: (snapshot: AdminView) => Promise<void>) {
@@ -58,7 +52,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string) {
       const code = error instanceof Error ? error.message : 'request';
       setError(code);
       if (code === 'configuration-changed') {
-        await host.loadAdminView(slotId, currentPage).then(apply, () => undefined);
+        await host.loadAdminView(slotId, currentPage, presentation).then(apply, () => undefined);
       }
       return false;
     } finally { operation.current = false; setBusy(false); }
@@ -83,13 +77,13 @@ export function useLibraryAdmin(host: AdminHost, slotId: string) {
   }
 
   async function act(section: UiSchemaSection, actionId: string) {
-    const values = Object.fromEntries(section.fields.filter(field => field.kind !== 'danger-action'
-      && field.kind !== 'status-card' && field.kind !== 'sandbox-html-link').map(field => [field.id, draft[field.id]]));
+    const values = Object.fromEntries(section.fields.filter(field => isInputField(field) && isUiFieldVisible(field, draft))
+      .map(field => [field.id, draft[field.id]]));
     await run(async snapshot => {
       const outcome = await host.performAdminAction(slotId, snapshot.revision, actionId, values);
       setResult(outcome);
       if (outcome.outcome === 'completed') {
-        await host.loadAdminView(slotId, currentPage).then(next => {
+        await host.loadAdminView(slotId, currentPage, presentation).then(next => {
           setView(next);
           setDraft(current => ({ ...next.values, ...Object.fromEntries((next.editableFields ?? []).flatMap(id =>
             JSON.stringify(current[id]) !== JSON.stringify(snapshot.values[id]) ? [[id, current[id]]] : [])) }));
@@ -98,7 +92,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string) {
     });
   }
 
-  const dirty = view?.editableFields?.some(id => JSON.stringify(view.values[id]) !== JSON.stringify(draft[id])) ?? false;
+  const dirty = view?.schema.sections.some(section => Object.keys(changes(section)).length > 0) ?? false;
   const saveDocument = (value: string) => run(async snapshot => {
     if (!snapshot.document) throw new Error('forbidden');
     apply(await host.saveAdminView(slotId, snapshot.revision, { [snapshot.document.valueField]: value }));
@@ -110,7 +104,23 @@ export function useLibraryAdmin(host: AdminHost, slotId: string) {
     setView(undefined);
     setTrail(next);
   }
-  return { view, draft, busy, error, result, setValue, changes, save, saveDocument, act, dirty, trail,
+  const documents = view?.pages?.filter(page => page.requiresHtml) ?? [];
+  const linked = new Set(view?.schema.sections.flatMap(section => section.fields.filter(field => field.kind === 'sandbox-html-link')
+    .map(field => view.values[field.id] ?? field.defaultValue)));
+  const pages = view?.pages?.filter(page => !page.requiresHtml || !linked.has(page.value));
+  function fieldActions(section: UiSchemaSection) {
+    const actionInputs = view?.canPerformActions && section.fields.some(field => field.kind === 'danger-action');
+    return {
+      canEdit: (id: string) => !!(view?.editableFields?.includes(id) || actionInputs),
+      act: view?.canPerformActions ? (id: string) => act(section, id) : undefined,
+      browse: view?.canBrowseDirectories ? (id: string, parent?: string) => host.browseAdminDirectory(slotId, view.revision, id, parent) : undefined,
+      document: (pageId: unknown) => {
+        const page = documents.find(entry => entry.value === pageId);
+        return page && !dirty ? () => navigate([...trail, page]) : undefined;
+      },
+    };
+  }
+  return { view, draft, busy, error, result, setValue, changes, save, saveDocument, fieldActions, dirty, trail, pages,
     discard: () => { if (view && !busy) setDraft(view.values); },
     openPage: (option: UiSchemaOption) => navigate([...trail, option]),
     parentPage: () => navigate(trail.slice(0, -1)) };

@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createLibraryHub } from '../../packages/app-state/src/library.ts';
+import { defaultValuesForSchema, pluginInputValues, validateUiSchema, validRuleText,
+  type SourceAdminState, type SourcePlugin, type UiSchemaDocument } from '../../packages/plugin-sdk/src/index.ts';
+import { connectSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
+
+test('form values retain structured defaults and submit visible declared inputs only', () => {
+  const options = [{ value: 'a,b', label: 'One option' }, { value: 'c', label: 'Another option' }];
+  const schema: UiSchemaDocument = { version: 1, sections: [{ id: 'options', title: 'Options', fields: [
+    { kind: 'text', id: 'name', label: 'Name' },
+    { kind: 'select', id: 'mode', label: 'Mode', options },
+    { kind: 'switch', id: 'advanced', label: 'Advanced' },
+    { kind: 'secret', id: 'secret', label: 'Secret', visibleWhen: { fieldId: 'advanced', equals: true } },
+    { kind: 'number', id: 'level', label: 'Level', min: 0.1, max: 1, step: 0.1, defaultValue: 0.3 },
+    { kind: 'multiselect', id: 'choices', label: 'Choices', options, defaultValue: ['a,b'] },
+    { kind: 'key-value-table', id: 'aliases', label: 'Aliases', defaultValue: { key: 'value' } },
+    { kind: 'path-rules', id: 'paths', label: 'Paths', defaultValue: [{ path: '/', value: 'root' }] },
+    { kind: 'directory-picker', id: 'mount', label: 'Mount', options },
+    { kind: 'rule-io', id: 'regex', label: 'Patterns', ruleFormat: 'regex', defaultValue: 'a.+' },
+    { kind: 'status-card', id: 'ready', label: 'Ready' },
+    { kind: 'danger-action', id: 'reset', label: 'Reset', confirmMessage: 'Reset?' },
+    { kind: 'sandbox-html-link', id: 'doc', label: 'Editor' },
+  ] }] };
+  assert.equal(validateUiSchema(schema).valid, true);
+  const defaults = defaultValuesForSchema(schema);
+  const inputs = pluginInputValues(schema, { ...defaults, ready: true, reset: true, doc: 'page', other: 'ignored', secret: 'private' });
+  assert.deepEqual(inputs, { name: '', mode: 'a,b', advanced: false, level: 0.3, choices: ['a,b'],
+    aliases: { key: 'value' }, paths: [{ path: '/', value: 'root' }], mount: '', regex: 'a.+' });
+  assert.throws(() => pluginInputValues(schema, { ...inputs, level: 0.32 }), /increments/);
+  assert.throws(() => pluginInputValues(schema, { ...inputs, choices: ['a', 'b'] }), /listed/);
+  assert.throws(() => pluginInputValues(schema, { ...inputs, aliases: 'key=value' }), /key/);
+  assert.throws(() => pluginInputValues(schema, { ...inputs, paths: [{ path: '/x', value: 'one' }, { path: '/x/', value: 'two' }] }), /unique absolute/);
+  assert.throws(() => pluginInputValues(schema, { ...inputs, mount: 'unknown' }), /listed directory/);
+  assert.equal(validRuleText('hello.*\n[abc]', 'regex'), true);
+  assert.equal(validRuleText('hello\n[a', 'regex'), false);
+  assert.equal(validRuleText('not JSON', undefined), false);
+});
+
+test('directory grants and confirmed action inputs belong to one field, slot and revision', async () => {
+  const state: SourceAdminState = { schema: { version: 1, sections: [
+    { id: 'edit', title: 'Settings', fields: [
+      { kind: 'directory-picker', id: 'one', label: 'First' }, { kind: 'directory-picker', id: 'two', label: 'Second' },
+      { kind: 'status-card', id: 'info', label: 'Status' },
+    ] }, { id: 'run', title: 'Task', fields: [
+      { kind: 'text', id: 'argument', label: 'Argument', required: true },
+      { kind: 'danger-action', id: 'run', label: 'Run', confirmMessage: 'Run task?' },
+    ] },
+  ] }, values: { info: 'ok' }, editableFields: ['one', 'two', 'info', 'undeclared'], baselineSnapshot: { preserved: true } };
+  const reads: string[] = [], actions: unknown[] = [];
+  const plugin: SourcePlugin = { manifest: { id: 'test-source', version: '1.0.0', slot: 'source', name: 'Test',
+    sourceCapabilities: ['declarativeAdmin', 'vfs'] }, async connect() {
+    return { serverId: 'server', serverName: 'Server', playable: true, signOut: async () => {},
+      loadAdminState: async () => state,
+      listDirectory: async path => {
+        reads.push(path);
+        return [{ kind: 'directory', name: 'Directory', path: '/dir' }, { kind: 'file', name: 'File', path: '/file' }];
+      },
+      saveAdminState: async (changes, baseline) => {
+        assert.deepEqual(baseline, { preserved: true });
+        return { ...state, values: { ...state.values, ...changes } };
+      },
+      performAdminAction: async (id, values) => { actions.push([id, values]); return { outcome: 'completed', message: 'Done' }; },
+    };
+  } };
+  const hub = createLibraryHub([plugin], '1');
+  const connect = async () => (await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'test', values: {} })).slotId;
+  const first = await connect(), second = await connect();
+  const a = await hub.loadAdminView(first), b = await hub.loadAdminView(second);
+  assert.deepEqual(a.editableFields, ['one', 'two']);
+  await assert.rejects(hub.browseAdminDirectory(first, a.revision, 'one', '/other'), /forbidden/);
+  assert.deepEqual(await hub.browseAdminDirectory(first, a.revision, 'one'), [{ value: '/dir', label: 'Directory' }]);
+  await assert.rejects(hub.browseAdminDirectory(first, a.revision, 'two', '/dir'), /forbidden/);
+  await assert.rejects(hub.browseAdminDirectory(second, b.revision, 'one', '/dir'), /forbidden/);
+  await assert.rejects(hub.saveAdminView(first, a.revision, { two: '/dir' }), /forbidden/);
+  await assert.rejects(hub.saveAdminView(first, a.revision, { info: 'override' }), /forbidden/);
+  await assert.rejects(hub.performAdminAction(first, a.revision, 'run', { one: '/dir' }), /forbidden/);
+  await assert.rejects(hub.performAdminAction(first, a.revision, 'run', {}), /invalid-setting/);
+  await hub.performAdminAction(first, a.revision, 'run', { argument: 'confirmed' });
+  assert.deepEqual(actions, [['run', { argument: 'confirmed' }]]);
+  const saved = await hub.saveAdminView(first, a.revision, { one: '/dir' });
+  assert.equal(saved.values.one, '/dir');
+  await assert.rejects(hub.browseAdminDirectory(first, a.revision, 'one', '/dir'), /configuration-changed/);
+  assert.deepEqual(reads, ['/']);
+});
+
+test('TV opens the authorized legacy document as native fields and merges an edit without fetching HTML', async () => {
+  const id = 'd'.repeat(32), page = 'html:' + id + ':example';
+  let configuration = { Name: 'Old', Enabled: true };
+  const plugin: SourcePlugin = { manifest: { id: 'source-mediamanager', name: 'Test', version: '1.0.0', slot: 'source',
+    sourceCapabilities: ['declarativeAdmin'] }, connect: connectSource };
+  const requests: string[] = [];
+  const hub = createLibraryHub([plugin], '1', { fetchSource: () => async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    requests.push(path);
+    switch (path) {
+      case '/Auth/Keys': return Response.json([]);
+      case '/System/Info/Public': return Response.json({ Id: 'server' });
+      case '/web/ConfigurationPages': return Response.json([{ PluginId: id, Name: 'example' }]);
+      case '/Plugins/' + id + '/Configuration':
+        if (init?.method === 'POST') configuration = JSON.parse(String(init.body));
+        return Response.json(configuration);
+      default: throw new Error('Unexpected request');
+    }
+  } });
+  const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'test',
+    values: { address: 'https://server.example', loginMethod: 'api-key', apiKey: 'key' } });
+  const view = await hub.loadAdminView(slotId, page, 'form');
+  assert.equal(view.document, undefined);
+  assert.deepEqual(view.schema.sections[0]?.fields.map(f => f.kind), ['text', 'switch']);
+  await assert.rejects(hub.readAdminResource(slotId, view.revision, 'example.js', 'script'), /forbidden/);
+  configuration.Enabled = false;
+  const saved = await hub.saveAdminView(slotId, view.revision, { Name: 'New' });
+  assert.deepEqual(saved.values, { Name: 'New', Enabled: false });
+  await assert.rejects(hub.loadAdminView(slotId, 'html:' + id + ':missing', 'form'), /forbidden/);
+  assert.equal(requests.includes('/web/ConfigurationPage'), false);
+});

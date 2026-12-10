@@ -4,18 +4,19 @@ import { formatPlaybackTime, i18n } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, LibraryStream, MergedCatalogEntry, RegisteredSourcePluginInfo } from '@mediamanager/app-state/library';
 import type { ConnectionSlot } from '@mediamanager/host-core';
-import { isUiFieldVisible, resolveSchemaText, type SourceCatalogEntry, type SourcePluginFieldValues, type UiSchemaField } from '@mediamanager/plugin-sdk';
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type Ref } from 'react';
+import { defaultValuesForSchema, isUiFieldVisible, pluginInputValues, type SourceCatalogEntry, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from 'react';
 import { AppState, BackHandler, findNodeHandle, Image, Platform, Pressable, ScrollView, Text, TextInput, TVEventControl, TVFocusGuideView, View } from 'react-native';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
 import { Action } from './Action';
 import { createLibraryDeviceId, openLibrary } from './library';
 import { VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
-import { LiveTv } from './LiveTv';
 import { PhotoLibrary } from './PhotoLibrary';
+import { LiveTv } from './LiveTv';
 import { MusicLibrary } from './MusicLibrary';
-import { SyncPlay } from './SyncPlay';
+import { PluginFields } from './PluginFields';
 import { LibraryAdmin } from './LibraryAdmin';
+import { SyncPlay } from './SyncPlay';
 
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
 type TextInputHandle = ComponentRef<typeof TextInput>;
@@ -31,31 +32,6 @@ function card(entry: SourceCatalogEntry, kind: Card['kind'], slotId?: string): C
   return { key: `${slotId ?? ''}:${entry.id}`, id: entry.id, title: entry.title, kind, slotId, poster: entry.posterUrl };
 }
 
-function ConnectionField({ field, plugin, value, change, inputRef, submit, last }: {
-  field: UiSchemaField; plugin: RegisteredSourcePluginInfo; value: string | number | boolean | undefined;
-  change: (value: string | number | boolean) => void;
-  inputRef: Ref<TextInputHandle>; submit(): void; last: boolean;
-}) {
-  const label = resolveSchemaText(plugin.uiSchema, field.labelKey, field.label, i18n.resolvedLanguage ?? 'en-US');
-  if (field.kind === 'switch') {
-    const enabled = value === true;
-    return <Action label={label} checked={enabled} press={() => change(!enabled)} />;
-  }
-  if (field.options?.length) return <View className="gap-2">
-    <Text className="text-ink text-lg">{label}</Text>
-    <View className="flex-row flex-wrap gap-2">{field.options.map(option => <Action key={`${option.value}`} label={option.label}
-      checked={option.value === value} press={() => change(option.value)} />)}</View>
-  </View>;
-  return <View className="gap-1">
-    <Text className="text-ink text-lg">{label}</Text>
-    <TextInput ref={inputRef} className="bg-stage text-ink border border-secondary focus:border-white rounded-lg px-4 py-2 text-xl"
-      accessibilityLabel={label} value={value === undefined ? '' : String(value)} autoCapitalize="none" autoCorrect={false}
-      secureTextEntry={field.kind === 'secret'} keyboardType={field.format === 'url' ? 'url' : field.kind === 'number' ? 'numeric' : 'default'}
-      returnKeyType={last ? 'go' : 'next'} submitBehavior={last ? 'blurAndSubmit' : 'submit'} onSubmitEditing={submit}
-      onChangeText={value => change(field.kind === 'number' && value.trim() !== '' && Number.isFinite(Number(value)) ? Number(value) : value)} />
-  </View>;
-}
-
 export function ServerLibrary({ insets, close }: { insets: Inset; close(): void }) {
   const t = useMessages();
   const [hub, setHub] = useState<Hub>();
@@ -67,8 +43,8 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [sources, setSources] = useState(false);
-  const [groupSlotId, setGroupSlotId] = useState<string>();
   const [adminSlotId, setAdminSlotId] = useState<string>();
+  const [groupSlotId, setGroupSlotId] = useState<string>();
   const [destinations, setDestinations] = useState<Awaited<ReturnType<Hub['watchSyncDestinations']>>>([]);
   const [login, setLogin] = useState<RegisteredSourcePluginInfo>();
   const [values, setValues] = useState<SourcePluginFieldValues>({});
@@ -93,7 +69,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     const first = firstFieldId && credentials.current.get(firstFieldId);
     setFormEntry(first ? findNodeHandle(first) ?? undefined : undefined);
   }, [login, firstFieldId, deviceSignIn.challenge]);
-  const inputFields = loginFields.filter(field => field.kind !== 'switch' && !field.options?.length);
+  const inputFields = loginFields.filter(field => field.kind === 'text' || field.kind === 'secret' || field.kind === 'number');
   const originSlots = slots.filter(slot => slot.playable && !slot.isApiKeyAdmin);
   const groupSlots = originSlots.filter(slot => slot.enabled && slot.capabilities.includes('syncPlay'));
   const groupSlot = groupSlots.find(slot => slot.slotId === groupSlotId);
@@ -157,7 +133,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
       if (active) setError(t('library:requestError'));
     });
     return () => { active = false; };
-  }, [hub, slots, shelf, scope, query, sources, movie, series, photosOpen, sourceSlot?.slotId, t]);
+  }, [hub, slots, shelf, scope, query, sources, movie, series, photosOpen, liveOpen, musicOpen, sourceSlot?.slotId, t]);
 
   function refreshSlots(target: Hub) {
     return Promise.all([target.listSlots(), target.listPlugins(), target.watchSyncDestinations()]);
@@ -263,11 +239,11 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   };
   const signIn = (withCode = false) => {
     if (!hub || !login) return;
-    if (!withCode && loginFields.some(field => field.required && (values[field.id] === undefined || values[field.id] === ''))) {
-      setError('Fill in the required fields.'); return;
-    }
+    let inputs: SourcePluginFieldValues;
+    try { inputs = pluginInputValues(login.uiSchema, values, !withCode); }
+    catch (error) { setError(error instanceof Error ? error.message : 'Check the form values.'); return; }
     device.current ??= createLibraryDeviceId();
-    const request = { pluginId: login.id, deviceId: device.current, values };
+    const request = { pluginId: login.id, deviceId: device.current, values: inputs };
     void run(async () => {
       const connected = withCode ? await deviceSignIn.connect(hub, request) : await hub.connectSlot(request);
       if (!connected) return;
@@ -281,9 +257,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     });
   };
   const startLogin = (plugin: RegisteredSourcePluginInfo) => {
-    const fields = plugin.uiSchema?.sections.flatMap(section => section.fields) ?? [];
-    setValues(Object.fromEntries(fields.flatMap(field => ['string', 'number', 'boolean'].includes(typeof field.defaultValue)
-      ? [[field.id, field.defaultValue as string | number | boolean]] : [])));
+    setValues(defaultValuesForSchema(plugin.uiSchema));
     device.current = null; setLogin(plugin);
   };
 
@@ -293,12 +267,12 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     close={() => setAdminSlotId(undefined)} />;
   if (player) return <VideoPlayer key={player.stream.id} item={{ uri: player.stream.url, name: player.movie.title }}
     insets={insets} close={stopPlayback} network={player.network} />;
-  if (musicOpen && hub && musicSlots.length) return <MusicLibrary hub={hub} slots={musicSlots} insets={insets}
-    currentSlot={sourceSlot?.slotId} close={() => setMusicOpen(false)} />;
   if (liveOpen && hub && liveSlots.length) return <LiveTv hub={hub} slots={liveSlots} insets={insets}
     currentSlot={sourceSlot?.slotId} close={() => setLiveOpen(false)} />;
   if (photosOpen && hub && photoSlots.length) return <PhotoLibrary hub={hub} slots={photoSlots} insets={insets}
     currentSlot={sourceSlot?.slotId} close={() => setPhotosOpen(false)} />;
+  if (musicOpen && hub && musicSlots.length) return <MusicLibrary hub={hub} slots={musicSlots} insets={insets}
+    currentSlot={sourceSlot?.slotId} close={() => setMusicOpen(false)} />;
 
   const heading = login?.name ?? (sources ? t('library:sources') : movie?.title ?? series?.detail.title ?? t('library:library'));
   const visibleError = error && <Text accessibilityRole="alert" className="text-lg text-red-200">{error}</Text>;
@@ -320,16 +294,16 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
       <Text className="text-secondary text-lg">{t('library:deviceSignInPending')}</Text>
       <Action label={t('common:cancel')} preferred press={deviceSignIn.cancel} />
     </View> : hub && login ? <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, padding: 3 }}>
-      {loginFields.map(field => {
-        const next = inputFields[inputFields.indexOf(field) + 1];
-        return <ConnectionField key={field.id} field={field} plugin={login} value={values[field.id]}
-          change={value => setValues(prev => ({ ...prev, [field.id]: value }))} last={!next}
-          inputRef={input => { if (input) credentials.current.set(field.id, input); else credentials.current.delete(field.id); }}
-          submit={() => { if (next) credentials.current.get(next.id)?.focus(); else signIn(); }} />;
-      })}
+      {login.uiSchema && <PluginFields key={login.id} scope={login.id} schema={login.uiSchema} locale={i18n.resolvedLanguage ?? 'en-US'}
+        values={values} busy={busy} change={(id, value) => setValues(prev => ({ ...prev, [id]: value }))}
+        inputRef={(id, input) => { if (input) credentials.current.set(id, input); else credentials.current.delete(id); }}
+        lastInput={inputFields.at(-1)?.id} submit={id => {
+          const next = inputFields[inputFields.findIndex(field => field.id === id) + 1];
+          if (next) credentials.current.get(next.id)?.focus(); else signIn();
+        }} />}
       <View className="flex-row gap-2">
-        <Action label={t('library:signIn')} press={() => signIn()} />
-        {login.capabilities.includes('deviceSignIn') && <Action label={t('library:deviceSignIn')} press={() => signIn(true)} />}
+        <Action label={t('library:signIn')} disabled={busy} press={() => signIn()} />
+        {login.capabilities.includes('deviceSignIn') && <Action label={t('library:deviceSignIn')} disabled={busy} press={() => signIn(true)} />}
       </View>
     </ScrollView> : hub && sources ? <ScrollView contentContainerStyle={{ gap: 14, padding: 3 }}>
       {Platform.OS === 'ios' && <Text className="text-secondary text-lg">Apple TV may clear the library database when storage runs low.</Text>}

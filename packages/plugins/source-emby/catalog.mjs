@@ -903,7 +903,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
 
 /**
  * Uniform plugin entry matching the protocol-neutral SourcePlugin contract.
- * @param {Record<string, string | number | boolean | undefined>} values
+ * @param {import('../../plugin-sdk/src/index.ts').SourcePluginFieldValues} values
  * @param {import('../../plugin-sdk/src/index.ts').SourcePluginConnectContext} context
  */
 export async function connectSource(values, context) {
