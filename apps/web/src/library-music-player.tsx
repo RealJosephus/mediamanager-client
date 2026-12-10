@@ -1,20 +1,31 @@
-import type { QueuedTrack } from '@mediamanager/app-state/music';
-import type { MusicClock, MusicOutput } from '@mediamanager/app-state/music-playback';
+import type { QueuedTrack, useMusicLibrary } from '@mediamanager/app-state/music';
+import type { MusicClock, useMusicListening } from '@mediamanager/app-state/music-playback';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { createPlaybackPresentation } from '@mediamanager/libmedia-custom/playback-presentation';
 import { useEffect, useRef, useState } from 'react';
 import type { LibraryPlaybackBackend } from './library-movie-player';
+import { MusicLyrics } from './library-music-lyrics';
+import { Icon } from './transport';
 
-const idle: MusicClock = { time: 0, duration: 0, paused: true, ended: false };
+const idle: MusicClock = { time: 0, duration: 0, paused: true, ended: false, seekable: false };
 type Controls = { play(): Promise<void>; pause(): Promise<void>; seek(time: number): Promise<void> };
 
-export function LibraryMusicPlayer({ entry, output, playback, previous, next, stop, failed, reportError, retry }: {
-  entry: QueuedTrack; output?: MusicOutput; playback?: LibraryPlaybackBackend;
-  previous?: () => void; next?: () => void; stop(): void; failed?: boolean; reportError?: boolean; retry(): void;
+export function LibraryMusicPlayer({ entry, library, listening, playback, compact, restore }: {
+  entry: QueuedTrack; library: ReturnType<typeof useMusicLibrary>; listening: ReturnType<typeof useMusicListening>;
+  playback?: LibraryPlaybackBackend; compact: boolean; restore(): void;
 }) {
   const t = useMessages();
+  const { output, failed, reportError, retry } = listening.player;
+  const { stop, controls: queue } = library;
+  const previous = library.previous ? () => queue.step(entry.key, -1) : undefined;
+  const next = library.next ? () => queue.step(entry.key, 1) : undefined;
   const audio = useRef<HTMLAudioElement>(null), surface = useRef<HTMLDivElement>(null), frame = useRef<HTMLElement>(null);
+  const restoreButton = useRef<HTMLButtonElement>(null), wasCompact = useRef(compact);
+  useEffect(() => {
+    if (compact && !wasCompact.current) restoreButton.current?.focus({ preventScroll: true });
+    wasCompact.current = compact;
+  }, [compact]);
   const controls = useRef<Controls | undefined>(undefined), nativeCleanup = useRef(Promise.resolve());
   const actions = useRef({ previous, next, stop });
   actions.current = { previous, next, stop };
@@ -22,7 +33,7 @@ export function LibraryMusicPlayer({ entry, output, playback, previous, next, st
   useEffect(() => {
     setClock(idle); setReady(false);
     if (!output) return;
-    const { stream, observe, failed } = output;
+    const { stream, startTime, observe, failed } = output;
     const controller = new AbortController(), { signal } = controller;
     const element = audio.current;
     function sample(state: MusicClock, seeked = false) {
@@ -35,15 +46,25 @@ export function LibraryMusicPlayer({ entry, output, playback, previous, next, st
       const container = surface.current, stage = frame.current;
       const opening = nativeCleanup.current.then(async () => {
         if (signal.aborted) return;
-        return playback.open(container, stage, { ...stream, title: entry.track.title, startTime: 0 }, signal,
+        return playback.open(container, stage, { ...stream, title: entry.track.title, startTime }, signal,
           () => { if (!signal.aborted) failed(); });
       });
       let timer: number | undefined;
       void opening.then(player => {
         if (!player || signal.aborted) return;
-        controls.current = player;
-        setReady(true); sample(player.state());
-        timer = window.setInterval(() => sample(player.state()), 250);
+        const refresh = (seeked = false) => {
+          if (signal.aborted) return;
+          sample(player.state(), seeked);
+        };
+        controls.current = {
+          async play() { await player.play(); refresh(); },
+          async pause() { await player.pause(); refresh(); },
+          async seek(time) { await player.seek(time); refresh(true); },
+        };
+        setReady(true);
+        refresh();
+        if ('onClock' in player && typeof player.onClock === 'function') player.onClock(() => refresh());
+        else timer = window.setInterval(refresh, 250);
       }, () => { if (!signal.aborted) failed(); });
       return () => {
         controller.abort();
@@ -58,6 +79,7 @@ export function LibraryMusicPlayer({ entry, output, playback, previous, next, st
       if (!playing && !usedFallback && stream.fallbackUrl) {
         usedFallback = true;
         element.src = stream.fallbackUrl;
+        if (startTime > 0) element.currentTime = startTime;
         void play();
       } else failed();
     };
@@ -76,15 +98,19 @@ export function LibraryMusicPlayer({ entry, output, playback, previous, next, st
     }, { title: entry.track.title, artist: entry.track.artist, album: entry.track.albumTitle });
     presentation.activate();
     const read = (seeked = false) => {
-      if (!playing) return;
-      presentation.setPlaying(!element.paused && !element.ended);
-      sample({ time: element.currentTime, duration: element.duration, paused: element.paused, ended: element.ended }, seeked);
+      if (element.readyState < HTMLMediaElement.HAVE_METADATA) return;
+      const paused = !playing || element.paused;
+      presentation.setPlaying(!paused && !element.ended);
+      sample({ time: element.currentTime, duration: element.duration, paused, ended: element.ended, seekable: element.seekable.length > 0 }, seeked);
     };
     element.addEventListener('playing', () => { playing = true; read(); }, { signal });
-    for (const event of ['timeupdate', 'pause', 'ended', 'durationchange']) element.addEventListener(event, () => read(), { signal });
+    for (const event of ['loadedmetadata', 'canplay', 'progress', 'timeupdate', 'pause', 'ended', 'durationchange']) {
+      element.addEventListener(event, () => read(), { signal });
+    }
     element.addEventListener('seeked', () => read(true), { signal });
     element.addEventListener('error', recover, { signal });
     element.src = stream.url;
+    if (startTime > 0) element.currentTime = startTime;
     setReady(true);
     void play();
     return () => {
@@ -98,31 +124,52 @@ export function LibraryMusicPlayer({ entry, output, playback, previous, next, st
   }, [output, entry, playback]);
 
   useEffect(() => {
-    const leave = () => actions.current.stop();
-    window.addEventListener('pagehide', leave);
-    return () => window.removeEventListener('pagehide', leave);
-  }, []);
+    window.addEventListener('pagehide', queue.suspend);
+    const checkpoint = () => { if (document.hidden) queue.flush(); };
+    document.addEventListener('visibilitychange', checkpoint);
+    return () => {
+      window.removeEventListener('pagehide', queue.suspend);
+      document.removeEventListener('visibilitychange', checkpoint);
+    };
+  }, [queue]);
 
-  const duration = Number.isFinite(clock.duration) && clock.duration > 0 ? clock.duration : entry.track.duration;
+  const time = ready && output ? clock.time : library.position;
+  const duration = ready && output && Number.isFinite(clock.duration) && clock.duration > 0 ? clock.duration : entry.track.duration;
   function command(run: (player: Controls) => Promise<void>) {
     if (controls.current && output) void run(controls.current).catch(output.failed);
   }
-  return <section className="music-player" aria-label={t('player:mediaPlayer')} ref={frame}>
+  const canSeek = !library.attached || (ready && output && clock.seekable !== false);
+  function seek(time: number) {
+    const target = Math.max(0, duration > 0 ? Math.min(duration, time) : time);
+    if (!library.attached) queue.seekWhileSuspended(target);
+    else command(player => player.seek(target));
+  }
+  const title = <><strong dir="auto">{entry.track.title}</strong>{entry.track.artist && <span dir="auto"> · {entry.track.artist}</span>}</>;
+  return <section className={'music-player' + (compact ? ' compact' : '')} aria-label={t('player:mediaPlayer')} ref={frame}
+    onKeyDown={event => event.stopPropagation()}>
     {playback ? <div ref={surface} /> : <audio ref={audio} preload="metadata" />}
-    <strong dir="auto">{entry.track.title}</strong>{entry.track.artist && <span dir="auto"> · {entry.track.artist}</span>}
+    {compact ? <button className="music-playing-title" ref={restoreButton} onClick={restore} title={t('library:nowPlaying')}>{title}</button>
+      : <div className="music-playing-title">{title}</div>}
     {failed ? <p role="alert">{t('player:playbackFailed')} <button className="secondary" onClick={retry}>{t('common:retry')}</button></p>
-      : !output && <p role="status">{t('library:loading')}</p>}
+      : library.attached && !output && <p role="status">{t('library:loading')}</p>}
+    {listening.readingLyrics && <MusicLyrics lyrics={listening.lyrics} time={time} seek={canSeek ? seek : undefined} />}
     <div className="library-nav">
-      <button className="secondary" disabled={!previous} onClick={previous}>{t('library:previousTrack')}</button>
-      <button className="primary" disabled={!ready || !output} onClick={() => command(player => clock.paused ? player.play() : player.pause())}>
-        {t(clock.paused ? 'common:play' : 'common:pause')}
+      <button className="secondary" disabled={!previous} onClick={previous} aria-label={t('library:previousTrack')}>
+        {compact ? <Icon name="previous" /> : t('library:previousTrack')}</button>
+      <button className="primary" disabled={library.attached && (!ready || !output)} onClick={() => {
+        if (!library.attached) queue.select(entry.key);
+        else command(player => clock.paused ? player.play() : player.pause());
+      }} aria-label={t(!library.attached || clock.paused ? 'common:play' : 'common:pause')}>
+        {compact ? <Icon name={!library.attached || clock.paused ? 'play' : 'pause'} /> : t(clock.paused || !library.attached ? 'common:play' : 'common:pause')}
       </button>
-      <button className="secondary" disabled={!next} onClick={next}>{t('library:nextTrack')}</button>
-      <button className="secondary" onClick={stop}>{t('player:stop')}</button>
+      <button className="secondary" disabled={!next} onClick={next} aria-label={t('library:nextTrack')}>{compact ? <Icon name="next" /> : t('library:nextTrack')}</button>
+      {!compact && <button className="secondary" onClick={stop}>{t('player:stop')}</button>}
+      {(compact || listening.readingLyrics) && <button className="secondary" onClick={listening.openQueue}>{t('library:musicQueue')} ({library.count})</button>}
+      {!listening.readingLyrics && <button className="secondary" onClick={listening.openLyrics}>{t('library:lyrics')}</button>}
     </div>
-    {ready && duration > 0 && <label>{t('player:seekPosition', { position: formatPlaybackTime(clock.time), duration: formatPlaybackTime(duration) })}
-      <input type="range" min={0} max={duration} step="any" value={Math.min(duration, clock.time)} aria-label={t('player:seek')}
-        onChange={event => command(player => player.seek(Number(event.target.value)))} />
+    {!compact && canSeek && duration > 0 && <label>{t('player:seekPosition', { position: formatPlaybackTime(time), duration: formatPlaybackTime(duration) })}
+      <input type="range" min={0} max={duration} step="any" value={Math.min(duration, time)} aria-label={t('player:seek')}
+        onChange={event => seek(Number(event.target.value))} />
     </label>}
     {reportError && <p role="alert">{t('library:reportError')}</p>}
   </section>;

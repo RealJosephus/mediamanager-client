@@ -4,6 +4,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import type { LibraryMovie, LibraryStream } from '@mediamanager/app-state/library';
 import type { GroupPlayback, SyncPlayRoom } from '@mediamanager/app-state/sync-play';
+import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import { syncStateLabel, useRoomHandle, useSyncPlayView, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
 import { Action } from './Action';
@@ -82,6 +83,7 @@ function GroupView({ hub, slot, seed, insets, close, api, room }: Props & { api:
 }
 
 function GroupVideo({ hub, movie, group, insets }: Pick<Props, 'hub' | 'insets'> & { movie: LibraryMovie; group: GroupPlayback }) {
+  useForegroundPlayback(true);
   const [network, setNetwork] = useState<NetworkPlayback>();
   useEffect(() => {
     let active = true, started = false, lastReport = 0;

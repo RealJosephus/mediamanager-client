@@ -9,6 +9,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
+import { createMusicFixture } from '../integration/music-source.mjs';
+import { playNativeMusic, restoreNativeMusic } from './windows-library-music.mjs';
 
 const [exe, mediaPath, dataDirectory] = process.argv.slice(2);
 assert.ok(exe && mediaPath && dataDirectory, 'Pass the test app, its media fixture and its isolated data directory');
@@ -17,6 +19,7 @@ const userId = 'a'.repeat(32), movieId = 'b'.repeat(32), token = 'c'.repeat(32),
 const title = 'Network Matroska';
 const info = { Id: movieId, Type: 'Movie', Name: title, ProductionYear: 2020, RunTimeTicks: 600_000_000 };
 const playing = [], requests = [];
+const music = createMusicFixture(userId, token);
 const pluginId = 'e'.repeat(32);
 let pluginTitle = 'Native settings';
 let savedPosition = 40_000_000;
@@ -30,6 +33,7 @@ const api = createServer(async (req, res) => {
   requests.push({ path, method: req.method, range: req.headers.range, origin: req.headers.origin });
   const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
   if (!url.pathname.startsWith('/library/')) return json(404, {});
+  if (music.respond(path, url.searchParams, req, res, body)) return;
   if (path === 'Users/AuthenticateByName' && body?.Username === 'Native tester' && body.Pw === 'test-passphrase') {
     return json(200, { User: { Id: userId, Name: 'Native tester', Policy: { IsAdministrator: true } }, AccessToken: token, ServerId: 'native-fixture' });
   }
@@ -209,11 +213,13 @@ try {
   assert.ok(requests.some(entry => entry.path === `Videos/${movieId}/stream` && entry.method === 'GET' && entry.range));
   assert.ok(requests.some(entry => entry.path.endsWith('/native-captions.srt')));
   assert.deepEqual(requests.filter(entry => entry.origin), [], 'API and media requests should be native');
+  await playNativeMusic(page, music);
   await stop();
   const database = new DatabaseSync(join(dataDirectory, 'library.sqlite3'), { readOnly: true });
   try { assert.equal(database.prepare('SELECT COUNT(*) AS count FROM connection_slot').get().count, 1); }
   finally { database.close(); }
   const reopened = await launch();
+  await restoreNativeMusic(reopened, music);
   await reopened.getByRole('button', { name: `${title} 2020`, exact: true }).waitFor();
   assert.equal(requests.filter(entry => entry.path === 'Users/AuthenticateByName').length, 1);
   await reopened.getByRole('button', { name: /^Sources \(/ }).click();

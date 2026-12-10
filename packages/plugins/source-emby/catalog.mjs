@@ -535,6 +535,44 @@ export async function connectEmby({ address, username, password, deviceId, clien
         offset = page.next;
       }
     },
+    /** @param {string} trackId @param {string} [mediaSourceId] */
+    async lyrics(trackId, mediaSourceId) {
+      if (!token) throw new Error('unauthorized');
+      if (!isSafePathSegment(trackId) || (mediaSourceId !== undefined && !isSafePathSegment(mediaSourceId))) throw new Error('response');
+      try {
+        const id = encodeURIComponent(trackId);
+        const item = await (await request(itemsPath + '/' + id + '?Fields=MediaSources,MediaStreams')).json();
+        if (item?.Id !== trackId || item.Type !== 'Audio') throw new Error('response');
+        /** @type {{ Id: string, DefaultSubtitleStreamIndex?: number, MediaStreams?: { Type: string, Index: number }[] }[]} */
+        const sources = Array.isArray(item.MediaSources) ? item.MediaSources : [];
+        const source = mediaSourceId ? sources.find(source => source.Id === mediaSourceId) : sources[0];
+        if (!source) return [];
+        if (!isSafePathSegment(source.Id)) throw new Error('response');
+        const tracks = Array.isArray(source.MediaStreams) ? source.MediaStreams.filter(stream =>
+          stream?.Type === 'Subtitle' && Number.isSafeInteger(stream.Index) && stream.Index >= 0) : [];
+        const preferred = source.DefaultSubtitleStreamIndex ?? item.DefaultSubtitleStreamIndex;
+        const track = tracks.find(stream => stream.Index === preferred) ?? tracks[0];
+        if (!track) return [];
+        const result = await (await request('Items/' + id + '/' + encodeURIComponent(source.Id) + '/Subtitles/' + track.Index + '/Stream.js')).json();
+        if (!Array.isArray(result?.TrackEvents)) throw new Error('response');
+        /** @param {unknown} ticks */
+        function time(ticks) {
+          const value = typeof ticks === 'string' && /^\d+$/.test(ticks) ? Number(ticks) : ticks;
+          return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value / 10_000_000 : undefined;
+        }
+        /** @type {import('../../plugin-sdk/src/index.ts').SourceLyricLine[]} */
+        const lines = [];
+        for (const event of result.TrackEvents) {
+          if (typeof event?.Text !== 'string') continue;
+          const start = time(event.StartPositionTicks), end = time(event.EndPositionTicks);
+          lines.push({ text: event.Text, start, end: start !== undefined && end !== undefined && end > start ? end : undefined });
+        }
+        return lines.some(line => line.text.trim()) ? lines : [];
+      } catch (error) {
+        if (/** @type {{ status?: number }} */ (error)?.status === 404) return [];
+        throw error;
+      }
+    },
     prepareTrack,
     realtime,
     serverId,
@@ -1054,6 +1092,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     browseAlbums: client.browseAlbums,
     browseTracks: client.browseTracks,
     albumTracks: client.albumTracks,
+    lyrics: client.lyrics,
     prepareTrack: client.prepareTrack,
     browsePhotos: client.browsePhotos,
     /** @param {string} itemId @param {number} position @param {readonly string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */

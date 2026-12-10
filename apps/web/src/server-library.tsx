@@ -1,9 +1,10 @@
 import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
+import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state/music-playback';
 import { formatPlaybackTime, i18n, type MessageKey } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { pluginInputValues, schemaInputError } from '@mediamanager/plugin-sdk';
 import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './plugin-fields';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   createDeviceId, openLibrarySource,
   type ConnectionSlot, type LibraryBook, type LibraryEpisode, type LibraryMovie, type LibraryNextUpPage, type LibraryPage,
@@ -91,6 +92,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   const [failedDownloadSlot, setFailedDownloadSlot] = useState<string>();
   const [liveOpen, setLiveOpen] = useState(false);
   const [musicOpen, setMusicOpen] = useState(false);
+  const musicPriority = usePlaybackPriority();
   const [page, setPage] = useState<LibraryPage>();
   const [seriesPage, setSeriesPage] = useState<LibrarySeriesPage>();
   const [nextUpPage, setNextUpPage] = useState<LibraryNextUpPage>();
@@ -654,7 +656,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   const downloadSlot = downloadSlots.find(slot => slot.slotId === downloadSlotId);
   const download = movie && downloadSlots.some(slot => slot.slotId === movie.slotId) ? downloadableEdition(movie) : undefined;
   const liveSlots = slots.filter(slot => slot.playable && slot.capabilities.includes('liveTvDvr'));
-  const musicSlots = mediaSlots.filter(slot => slot.playable && slot.capabilities.includes('music'));
+  const musicSlots = mediaSlots.filter(slot => slot.enabled && slot.playable && slot.capabilities.includes('music'));
   const showMergedList = Boolean(mergedPage && (effectiveMerged || (!hasPlayableSlot && (section === 'movies' || section === 'shows'))));
 
   const pluginTogglePanel = plugins.length > 0 && <section className="sources-panel" aria-label={t('library:installedPlugins')}>
@@ -697,37 +699,45 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
     </div>
   </form>;
 
-  if (groupSlot && source.current) return <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
+  function withMusic(page: ReactNode) {
+    const expanded = musicOpen && musicSlots.length > 0 && !musicPriority.occupied;
+    return <>
+      <ForegroundPlayback.Provider value={musicPriority.claim}>
+        <div hidden={expanded} inert={expanded} style={expanded ? undefined : { display: 'contents' }}>{page}</div>
+      </ForegroundPlayback.Provider>
+      {source.current && musicSlots.length > 0 && <Suspense fallback={musicOpen ? <p role="status">{t('library:loading')}</p> : null}>
+        <LibraryMusic source={source.current} slots={musicSlots} currentSlot={activeSlotId} playback={playback}
+          expanded={musicOpen} expand={setMusicOpen} occupied={musicPriority.occupied} />
+      </Suspense>}
+    </>;
+  }
+  if (groupSlot && source.current) return withMusic(<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
     <LibrarySyncPlay key={groupSlot.slotId} slot={groupSlot} source={source.current} playback={playback}
       seed={movie?.slotId === groupSlot.slotId ? movie : undefined} close={() => setGroupSlotId(undefined)} />
-  </Suspense>;
-  if (adminSlot && source.current) return <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
+  </Suspense>);
+  if (adminSlot && source.current) return withMusic(<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
     <LibraryAdmin key={adminSlot.slotId} slot={adminSlot} source={source.current} locale={locale} close={() => setAdminSlotId(undefined)} />
-  </Suspense>;
+  </Suspense>);
 
-  if (musicOpen && source.current && musicSlots.length) return <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
-    <LibraryMusic source={source.current} slots={musicSlots} currentSlot={activeSlotId} playback={playback} close={() => setMusicOpen(false)} />
-  </Suspense>;
-
-  if (downloadSlot && source.current) return <LibraryDownloads key={downloadSlot.slotId} source={source.current}
+  if (downloadSlot && source.current) return withMusic(<LibraryDownloads key={downloadSlot.slotId} source={source.current}
     slots={downloadSlots} slot={downloadSlot} choose={setDownloadSlotId} startFailed={failedDownloadSlot === downloadSlot.slotId}
-    close={() => { setDownloadSlotId(undefined); setFailedDownloadSlot(undefined); }} />;
+    close={() => { setDownloadSlotId(undefined); setFailedDownloadSlot(undefined); }} />);
 
-  if (book && source.current) return <section className="server-library">
+  if (book && source.current) return withMusic(<section className="server-library">
     <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
       <BookReader key={book.slotId + ':' + book.id} book={book} source={source.current} release={release}
         back={() => setBook(undefined)} />
     </Suspense>
-  </section>;
+  </section>);
 
-  if (liveOpen && source.current && liveSlots.length) return <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
+  if (liveOpen && source.current && liveSlots.length) return withMusic(<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
     <LibraryLiveTv source={source.current} playback={playback} slots={liveSlots} currentSlot={activeSlotId}
       locale={locale} close={() => setLiveOpen(false)} />
-  </Suspense>;
-  if (photosOpen && source.current && photoSlots.length) return <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
+  </Suspense>);
+  if (photosOpen && source.current && photoSlots.length) return withMusic(<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
     <LibraryPhotos source={source.current} slots={photoSlots} currentSlot={activeSlotId} close={() => setPhotosOpen(false)} />
-  </Suspense>;
-  return <section className="server-library" aria-busy={busy}>
+  </Suspense>);
+  return withMusic(<section className="server-library" aria-busy={busy}>
     {!connected ? <>
       <div className="library-heading">
         <h1>{t('library:connect')}</h1>
@@ -1069,7 +1079,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
     </>}
     {busy && <p role="status">{t('library:loading')}</p>}
     {error && <p role="alert" className="error">{t(error)}</p>}
-  </section>;
+  </section>);
 }
 
 function ApproveDeviceCode({ busy, approve }: { busy: boolean; approve(code: string): Promise<void> }) {

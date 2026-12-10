@@ -4,7 +4,7 @@ import { observeGroupPlayer } from './group-player';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { requireNativeView, requireOptionalNativeModule } from "expo";
-import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { AppState, Image, StyleSheet, Text, useTVEventHandler, View, type ViewProps } from "react-native";
 import { Action } from "./Action";
 import { PlaybackMenus, type TrackControls } from "./PlaybackMenus";
@@ -68,9 +68,11 @@ const styles = StyleSheet.create({
   tabularTime: { fontVariant: ["tabular-nums"], backgroundColor: "rgba(10, 10, 10, 0.72)", borderRadius: 10 },
 });
 
-export function VideoPlayer({ item, close, insets, network }: {
+export function VideoPlayer({ item, close, insets, network, compactAudio, audioContent }: {
   item: CachedMedia; close: () => void; insets: { paddingHorizontal: number; paddingVertical: number };
   network?: NetworkPlayback;
+  compactAudio?: boolean;
+  audioContent?: (time: number, seek?: (time: number) => void) => ReactNode;
 }) {
   const t = useMessages();
   const surface = useRef<PlaybackHandle>(null);
@@ -271,15 +273,16 @@ export function VideoPlayer({ item, close, insets, network }: {
     ? (state.outputNotice.startsWith("Direct playback failed") ? t('player:directOutputFallback') : state.outputNotice)
     : "";
 
-  if (network?.audioOnly) return <View className="gap-2">
+  if (network?.audioOnly) return <View className={audioContent ? 'flex-1 gap-2' : 'gap-2'}>
+    {audioContent?.(rawTime, canSeek ? seconds => seekTo(Math.max(0, Math.min(duration, seconds))) : undefined)}
     {Surface && <Surface ref={surface} onSurfaceAttached={onSurfaceAttached} style={styles.audioSurface} />}
     <View className="flex-row items-center gap-3">
       <Action label={t(playLabel)} press={() => command(handle => handle.setPaused(null))} />
-      {canSeek && <>
+      {canSeek && !compactAudio && <>
         <Action label={t('player:backThirty')} press={() => seekBy(-30)} />
         <Action label={t('player:forwardThirty')} press={() => seekBy(30)} />
       </>}
-      <Text style={styles.tabularTime} className="text-osd text-lg px-2 py-1">{formatPlaybackTime(displayTime)} / {formatPlaybackTime(duration || NaN)}</Text>
+      {!compactAudio && <Text style={styles.tabularTime} className="text-osd text-lg px-2 py-1">{formatPlaybackTime(displayTime)} / {formatPlaybackTime(duration || NaN)}</Text>}
     </View>
     {error && <Text accessibilityRole="alert" className="text-osd">{t('player:playbackFailed')}</Text>}
   </View>;

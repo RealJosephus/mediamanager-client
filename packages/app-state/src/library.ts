@@ -1,4 +1,5 @@
 import { WatchSyncEngine, type WatchProgressMutation } from './index.ts';
+import { readMusicQueue, type SavedMusicQueue } from './music-queue.ts';
 import {
   canReportPlaybackToSlot, canSyncCrossSourceStateToSlot, createConnectionSlot, isAdminApiKeyUserId, isPersonalMediaSlot, mergeCatalogEntries,
   normalizeProviderIds, resolveCardPresentation,
@@ -171,6 +172,7 @@ export function createLibraryHub(
   const adminSnapshots = new Map<string, { revision: string; state: SourceAdminState; presentation?: 'form'; directories: Map<string, Set<string>> }>();
   const priorityOrder: string[] = [];
   const playbackSessions = new Map<string, PlaybackBinding>();
+  let queueWrites = Promise.resolve();
   let releaseGeneration = 0;
   let activeSlotId: string | undefined;
   let watchFlush: Promise<unknown> | undefined;
@@ -208,7 +210,7 @@ export function createLibraryHub(
     }
     return declared.filter(capability => {
       if (capability === 'syncPlay') return hasGroupPlayback(session);
-      if (capability === 'music') return session.playable && !isAdminApiKeyUserId(session.userId)
+      if (capability === 'music') return session.playable && !!session.userId && session.accountKind !== 'anonymous' && !isAdminApiKeyUserId(session.userId)
         && session.browseArtists && session.browseAlbums && session.browseTracks && session.albumTracks && session.prepareTrack && session.update;
       if (capability === 'offlineDownload') return session.playable && !!session.userId && typeof session.openDownload === 'function';
       if (capability === 'liveTvDvr') return session.listChannels && session.epgGrid;
@@ -365,6 +367,29 @@ export function createLibraryHub(
     return runtime.session;
   }
 
+  function canQueue(slotId: string) {
+    const slot = runtimes.get(slotId)?.slot;
+    return !!slot && isPersonalMediaSlot(slot) && slot.capabilities.includes('music');
+  }
+
+  async function storedQueue(): Promise<unknown> {
+    const value = mediaStore ? await mediaStore.readMusicQueue() : await storageBackend.get('library.music_queue_v1');
+    try { return value ? JSON.parse(value) : undefined; }
+    catch { return undefined; }
+  }
+
+  async function writeQueue(queue: SavedMusicQueue) {
+    const value = JSON.stringify(queue);
+    if (mediaStore) await mediaStore.writeMusicQueue(value);
+    else await storageBackend.set('library.music_queue_v1', value);
+  }
+
+  function changeStoredQueue(change: () => Promise<void>) {
+    const saving = queueWrites.then(change);
+    queueWrites = saving.catch(() => undefined);
+    return saving;
+  }
+
   function readerSession(slotId: string) {
     const runtime = runtimes.get(slotId);
     if (!runtime || !isPersonalMediaSlot(runtime.slot) || !runtime.slot.capabilities.includes('reader')) throw new Error('forbidden');
@@ -410,7 +435,10 @@ export function createLibraryHub(
     const runtime = runtimes.get(slotId);
     await mediaStore?.deleteConnectionSlot(slotId);
     removeRuntime(slotId);
-    await runtime?.session.signOut().catch(() => undefined);
+    await Promise.all([runtime?.session.signOut().catch(() => undefined), changeStoredQueue(async () => {
+      const saved = readMusicQueue(await storedQueue(), () => true);
+      if (saved.entries.some(entry => entry.slotId === slotId)) await writeQueue(readMusicQueue(saved, id => id !== slotId));
+    })]);
   }
 
   async function clearConnectionStorage(pluginId: string, slotId: string) {
@@ -767,6 +795,23 @@ export function createLibraryHub(
       return session.albumTracks(albumId);
     },
 
+    async lyrics(trackId: string, slotId: string, mediaSourceId?: string) {
+      const session = musicSession(slotId);
+      if (!session.lyrics) return [];
+      const lines = await session.lyrics(trackId, mediaSourceId);
+      if (musicSession(slotId) !== session) throw new Error('forbidden');
+      return lines;
+    },
+
+    async loadMusicQueue(): Promise<SavedMusicQueue> {
+      await queueWrites;
+      return readMusicQueue(await storedQueue(), canQueue);
+    },
+
+    saveMusicQueue(queue: SavedMusicQueue) {
+      return changeStoredQueue(() => writeQueue(readMusicQueue(queue, canQueue)));
+    },
+
     async prepareTrack(trackId: string, profiles: readonly SourceDirectAudioProfile[], slotId: string): Promise<LibraryStream> {
       const session = musicSession(slotId);
       if (!session.prepareTrack || !session.update) throw new Error('unsupported');
@@ -996,6 +1041,7 @@ export function createLibraryHub(
 
     async release(): Promise<void> {
       releaseGeneration++;
+      await queueWrites;
       await Promise.all(Array.from(pendingDeviceSignIns.keys(), cancelDeviceSignIn));
       await Promise.allSettled(Array.from(playbackSessions, ([id, session]) =>
         hub.update(id, 'stop', session.position, session.paused, session.tracks)));

@@ -515,6 +515,38 @@ export async function connectJellyfin({ address, username, password, deviceId, c
         offset = page.next;
       }
     },
+    /** @param {string} trackId */
+    async lyrics(trackId) {
+      if (!token) throw new Error('unauthorized');
+      if (!guid.test(trackId)) throw new Error('response');
+      let result;
+      try { result = await (await request('Audio/' + encodeURIComponent(trackId) + '/Lyrics')).json(); }
+      catch (error) {
+        if (/** @type {{ status?: number }} */ (error)?.status === 404) return [];
+        throw error;
+      }
+      if (!Array.isArray(result?.Lyrics)) throw new Error('response');
+      /** @param {unknown} ticks */
+      function time(ticks) {
+        const value = typeof ticks === 'string' && /^\d+$/.test(ticks) ? Number(ticks) : ticks;
+        return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value / 10_000_000 : undefined;
+      }
+      /** @type {import('../../plugin-sdk/src/index.ts').SourceLyricLine[]} */
+      const lines = [];
+      for (const line of result.Lyrics) {
+        if (typeof line?.Text !== 'string') continue;
+        const start = result.Metadata?.IsSynced === false ? undefined : time(line.Start);
+        const cues = [];
+        for (const cue of start !== undefined && Array.isArray(line.Cues) ? line.Cues : []) {
+          const at = time(cue?.Start), end = time(cue?.End);
+          if (at === undefined || !Number.isSafeInteger(cue.Position) || !Number.isSafeInteger(cue.EndPosition)
+            || cue.Position < 0 || cue.EndPosition <= cue.Position || cue.EndPosition > line.Text.length) continue;
+          cues.push({ from: cue.Position, to: cue.EndPosition, start: at, end: end !== undefined && end > at ? end : undefined });
+        }
+        lines.push({ text: line.Text, start, ...(cues.length && { cues }) });
+      }
+      return lines.some(line => line.text.trim()) ? lines : [];
+    },
     prepareTrack,
     realtime,
     syncPlay,
@@ -1045,6 +1077,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     browseAlbums: client.browseAlbums,
     browseTracks: client.browseTracks,
     albumTracks: client.albumTracks,
+    lyrics: client.lyrics,
     prepareTrack: client.prepareTrack,
     browsePhotos: client.browsePhotos,
     /** @param {string} itemId @param {number} position @param {readonly string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */

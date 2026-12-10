@@ -1,24 +1,16 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
+import { createMusicFixture } from '../integration/music-source.mjs';
 
-function wave(seconds) {
-  const rate = 8000, samples = Math.round(rate * seconds), data = Buffer.alloc(44 + samples * 2);
-  data.write('RIFF'); data.writeUInt32LE(data.length - 8, 4); data.write('WAVEfmt ', 8);
-  data.writeUInt32LE(16, 16); data.writeUInt16LE(1, 20); data.writeUInt16LE(1, 22);
-  data.writeUInt32LE(rate, 24); data.writeUInt32LE(rate * 2, 28); data.writeUInt16LE(2, 32);
-  data.writeUInt16LE(16, 34); data.write('data', 36); data.writeUInt32LE(samples * 2, 40);
-  for (let i = 0; i < samples; i++) data.writeInt16LE(Math.round(1000 * Math.sin(i * 2 * Math.PI * 220 / rate)), 44 + i * 2);
-  return data;
-}
-
-test('browses an artist and a multi-disc release, plays audio, and advances to the next queue entry', { timeout: 60_000 }, async t => {
-  const [user, artist, album, intro, main] = [1, 2, 3, 4, 5].map(i => String(i).repeat(32));
-  const token = 'music-test-token', files = new Map([[intro, wave(0.7)], [main, wave(20)]]);
-  const reports = [], reads = [], opened = [], discReads = [];
-  let serial = 0;
+test('multi-disc playback survives library navigation, seeks to authorized lyrics and restores a paused queue', { timeout: 90_000 }, async t => {
+  const user = '1'.repeat(32), token = 'music-test-token', fixture = createMusicFixture(user, token);
+  const film = { Id: '9'.repeat(32), Type: 'Movie', Name: 'Listening room', RunTimeTicks: 600_000_000 };
+  const { intro, main, reports, reads, opened, discReads, lyricReads } = fixture;
+  fixture.lyrics = 'forbidden';
   const server = await createServer({ root: fileURLToPath(new URL('../../apps/web', import.meta.url)), logLevel: 'error',
     server: { host: '127.0.0.1', port: 0, hmr: false, watch: null }, plugins: [{
       name: 'music-source-fixture',
@@ -27,44 +19,17 @@ test('browses an artist and a multi-disc release, plays audio, and advances to t
           const url = new URL(req.url, 'http://localhost'), path = url.pathname, params = url.searchParams;
           const json = (body, status = 200) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
           if (path === '/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Listener' }, AccessToken: token, ServerId: 'music-server' });
-          const song = /^\/Audio\/(\d+)\/stream$/.exec(path)?.[1];
-          if (files.has(song) && params.get('ApiKey') === token && params.get('Static') === 'true') {
-            const file = files.get(song);
-            if (req.method === 'HEAD') return res.writeHead(200, { 'Content-Type': 'audio/wav' }).end();
-            reads.push(song);
-            const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
-            const start = range ? Number(range[1]) : 0, end = range?.[2] ? Math.min(Number(range[2]), file.length - 1) : file.length - 1;
-            if (start > end) return res.writeHead(416).end();
-            return res.writeHead(range ? 206 : 200, { 'Content-Type': 'audio/wav', 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1,
-              ...(range && { 'Content-Range': `bytes ${start}-${end}/${file.length}` }) }).end(file.subarray(start, end + 1));
-          }
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
+          if (fixture.respond(path.slice(1), params, req, res, body)) return;
           if (!req.headers.authorization?.includes('Token="' + token + '"')) return json({}, 401);
-          if (path === '/Artists') return json({ Items: [{ Id: artist, Type: 'MusicArtist', Name: 'The Quartet' }], TotalRecordCount: 1 });
           if (path === '/Users/' + user + '/Items') {
-            if (params.get('IncludeItemTypes') === 'MusicAlbum' && params.get('ArtistIds') === artist) {
-              return json({ Items: [{ Id: album, Type: 'MusicAlbum', Name: 'Two Sides', AlbumArtist: 'The Quartet' }], TotalRecordCount: 1 });
-            }
-            if (params.get('IncludeItemTypes') === 'Audio' && params.get('ParentId') === album) {
-              discReads.push(params.get('StartIndex'));
-              return json({ Items: [
-                { Id: main, Type: 'Audio', Name: 'Finale', IndexNumber: 1, ParentIndexNumber: 2, RunTimeTicks: 200_000_000 },
-                { Id: intro, Type: 'Audio', Name: 'Prelude', IndexNumber: 1, ParentIndexNumber: 1, RunTimeTicks: 7_000_000 },
-              ], TotalRecordCount: 2 });
-            }
-            return json({ Items: [], TotalRecordCount: 0 });
+            const items = params.get('IncludeItemTypes') === 'Movie' ? [film] : [];
+            return json({ Items: items, TotalRecordCount: items.length });
           }
-          const id = /^\/Items\/(\d+)\/PlaybackInfo$/.exec(path)?.[1];
-          if (files.has(id)) {
-            opened.push(id);
-            return json({ PlaySessionId: String(++serial).padStart(32, 'f'), MediaSources: [{ Id: id, Container: 'wav',
-              SupportsDirectPlay: true, MediaStreams: [{ Type: 'Audio', Index: 0, Codec: 'pcm_s16le' }] }] });
-          }
-          if (path.startsWith('/Sessions/Playing')) {
-            const chunks = [];
-            for await (const chunk of req) chunks.push(chunk);
-            reports.push({ path, ...JSON.parse(Buffer.concat(chunks).toString()) });
-            return res.writeHead(204).end();
-          }
+          if (path === '/Users/' + user + '/Items/' + film.Id) return json(film);
+          if (path === '/Items/' + film.Id + '/PlaybackInfo') return json({}, 403);
           return json({}, 404);
         });
       },
@@ -75,10 +40,12 @@ test('browses an artist and a multi-disc release, plays audio, and advances to t
   const origin = 'http://127.0.0.1:' + server.httpServer.address().port;
   browser = await chromium.launch();
   const page = await browser.newPage();
-  page.on('pageerror', error => t.diagnostic(error.message));
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(12_000);
   await page.goto(origin);
   const button = name => page.getByRole('button', { name, exact: true });
+  const stopped = () => once(fixture.events, 'Sessions/Playing/Stopped', { signal: AbortSignal.timeout(12_000) });
   await button('Media library').click();
   await page.getByLabel('Server URL').fill(origin + '/music-source');
   await page.getByLabel('Username').fill('Listener');
@@ -102,16 +69,75 @@ test('browses an artist and a multi-disc release, plays audio, and advances to t
   await button('Play album').click();
   await page.waitForFunction(() => document.querySelector('.music-player strong')?.textContent === 'Finale'
     && document.querySelector('audio')?.currentTime > 0);
+  const original = await page.locator('.music-player audio').elementHandle();
+  await button('Minimize player').click();
+  await button('Photos').click();
+  await page.getByRole('heading', { name: 'Photos' }).waitFor();
+  await page.getByRole('searchbox').fill('Studio');
+  await page.waitForFunction(audio => audio === document.querySelector('.music-player.compact audio') && !audio.paused && audio.currentTime > 0.3, original);
   await button('Pause').click();
+  assert.deepEqual(lyricReads, []);
+  await button('Lyrics').click();
+  await page.getByRole('alert').filter({ hasText: 'This account does not have access.' }).waitFor();
+  fixture.lyrics = 'timed';
+  await button('Retry').click();
+  await button('Last verse').click();
+  await page.waitForFunction(audio => audio === document.querySelector('audio') && audio.paused && Math.abs(audio.currentTime - 8.25) < 0.01, original);
+  assert.equal(await page.locator('.music-lyrics [aria-current="time"] .current-word').innerText(), 'Last');
+  await button('Play').click();
+  await page.locator('.music-lyrics [aria-current="time"]').filter({ hasText: 'Echo' }).waitFor();
+  await button('Pause').click();
+  await button('Last verse').click();
+  await page.locator('.music-lyrics .current-word').waitFor();
+  await button('Minimize player').click();
+  await page.getByRole('heading', { name: 'Photos' }).waitFor();
+  assert.equal(await page.getByRole('searchbox').inputValue(), 'Studio', 'Minimizing must restore the underlying library view');
   await button('Queue (2)').click();
-  await button('Stop playback').click();
+  assert.deepEqual(await page.locator('.music-item strong').allTextContents(), ['Prelude', 'Finale']);
+  assert.equal(await page.locator('.music-item[aria-current] strong').innerText(), 'Finale');
+  assert.equal(await original.evaluate(audio => audio === document.querySelector('audio') && audio.currentTime === 8.25), true);
+  assert.deepEqual(opened, [intro, main], 'Opening the mini-player, lyrics and queue must share the same playback session');
+  assert.deepEqual(reports.filter(event => event.path === '/Sessions/Playing/Stopped').map(event => event.ItemId), [intro]);
+
+  await Promise.all([stopped(), button('Local playback').click()]);
+  await page.reload();
+  await button('Media library').click();
+  await page.locator('.music-player.compact').waitFor();
+  await button('Queue (2)').click();
+  assert.deepEqual(await page.locator('.music-item strong').allTextContents(), ['Prelude', 'Finale']);
+  assert.equal(await page.locator('.music-item[aria-current] strong').innerText(), 'Finale');
+  assert.equal(await page.getByRole('slider').inputValue(), '8.25');
+  fixture.lyrics = 'plain';
+  await button('Lyrics').click();
+  await page.getByText('Unmetered verse', { exact: true }).waitFor();
+  assert.deepEqual(await page.locator('.music-lyrics p').allTextContents(), ['Unmetered verse', 'Second stanza']);
+  assert.equal(await page.locator('.music-lyrics button, .music-lyrics [aria-current]').count(), 0);
+  assert.equal(await page.locator('audio').getAttribute('src'), null);
+  assert.deepEqual(opened, [intro, main], 'Viewing the saved queue and plain lyrics must stay paused');
+  await button('Play').click();
+  await page.waitForFunction(() => {
+    const audio = document.querySelector('audio');
+    return audio && !audio.paused && audio.currentTime > 8.3;
+  });
+  await button('Minimize player').click();
+  await page.getByRole('button', { name: /Listening room/ }).click();
+  const mini = page.locator('.music-player.compact');
+  await mini.getByRole('button', { name: 'Pause' }).waitFor();
+  await Promise.all([stopped(), page.locator('.stage button.start').click()]);
+  await mini.getByRole('button', { name: 'Play' }).waitFor();
+  assert.equal(await mini.locator('audio').getAttribute('src'), null, 'Foreground playback must release the music decoder');
+  await mini.getByRole('button', { name: 'Play' }).click();
+  await mini.getByRole('button', { name: 'Pause' }).waitFor();
+  await mini.getByRole('button', { name: 'Queue (2)' }).click();
+  await Promise.all([stopped(), button('Stop playback').click()]);
   await page.locator('.music-player').waitFor({ state: 'detached' });
-  await t.waitFor(() => reports.filter(event => event.path === '/Sessions/Playing/Stopped').length === 2);
-  assert.deepEqual(opened, [intro, main]);
+  assert.deepEqual(opened, [intro, main, main, main]);
   assert.deepEqual([...new Set(reads)], [intro, main]);
   assert.deepEqual(discReads, ['0', '0']);
   const stops = reports.filter(event => event.path === '/Sessions/Playing/Stopped');
-  assert.deepEqual(stops.map(event => event.ItemId), [intro, main]);
+  assert.deepEqual(stops.map(event => event.ItemId), [intro, main, main, main]);
+  assert.equal(new Set(stops.map(event => event.PlaySessionId)).size, 4);
   assert.equal(stops[0].PositionTicks, 7_000_000);
-  assert.ok(reports.some(event => event.path === '/Sessions/Playing/Progress' && event.ItemId === main && event.IsPaused));
+  assert.ok(reports.some(event => event.path === '/Sessions/Playing/Progress' && event.ItemId === main && event.IsPaused && event.PositionTicks === 82_500_000));
+  assert.deepEqual(errors, []);
 });

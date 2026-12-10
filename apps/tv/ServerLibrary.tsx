@@ -1,11 +1,12 @@
 import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
+import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state/music-playback';
 import { FlashList } from '@shopify/flash-list';
 import { formatPlaybackTime, i18n } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, LibraryStream, MergedCatalogEntry, RegisteredSourcePluginInfo } from '@mediamanager/app-state/library';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { defaultValuesForSchema, isUiFieldVisible, pluginInputValues, type SourceCatalogEntry, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { AppState, BackHandler, findNodeHandle, Image, Platform, Pressable, ScrollView, Text, TextInput, TVEventControl, TVFocusGuideView, View } from 'react-native';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
 import { Action } from './Action';
@@ -57,6 +58,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   const [photosOpen, setPhotosOpen] = useState(false);
   const [liveOpen, setLiveOpen] = useState(false);
   const [musicOpen, setMusicOpen] = useState(false);
+  const musicPriority = usePlaybackPriority();
   const [booksOpen, setBooksOpen] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -79,7 +81,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   const sourceSlot = originSlots.find(slot => slot.slotId === scope) ?? originSlots[0];
   const photoSlots = originSlots.filter(slot => slot.capabilities.includes('photos'));
   const liveSlots = originSlots.filter(slot => slot.capabilities.includes('liveTvDvr'));
-  const musicSlots = originSlots.filter(slot => slot.capabilities.includes('music'));
+  const musicSlots = originSlots.filter(slot => slot.enabled && slot.capabilities.includes('music'));
   const readerSlots = originSlots.filter(slot => slot.enabled && slot.capabilities.includes('reader'));
   const adminSlot = slots.find(slot => slot.slotId === adminSlotId && slot.capabilities.includes('declarativeAdmin'));
 
@@ -194,9 +196,10 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   function play(target: LibraryMovie, position: number) {
     if (!hub) return;
     void run(async () => {
+      const release = musicPriority.claim();
       const stream = await hub.prepare(target.id, position, ['application/vnd.apple.mpegurl'], true, {
         mediaSourceId: target.versionId, slotId: target.slotId, directVideoProfiles: nativeDirectVideoProfiles, watchItem: target,
-      });
+      }).finally(release);
       const session: Run = { movie: target, stream, reportedAt: 0, running: Promise.resolve(), started: false, stopped: false,
         network: { stream, position, comments: libraryCommentMedia(hub, target),
           segments: stream.mediaSourceId === target.versionId ? target.segments : undefined,
@@ -266,25 +269,35 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     device.current = createLibraryDeviceId(); setLogin(plugin);
   };
 
-  if (groupSlot && hub) return <SyncPlay key={groupSlot.slotId} slot={groupSlot} hub={hub} insets={insets}
-    seed={movie?.slotId === groupSlot.slotId ? movie : undefined} close={() => setGroupSlotId(undefined)} />;
-  if (adminSlot && hub) return <LibraryAdmin key={adminSlot.slotId} slot={adminSlot} hub={hub} insets={insets}
-    close={() => setAdminSlotId(undefined)} />;
-  if (player) return <VideoPlayer key={player.stream.id} item={{ uri: player.stream.url, name: player.movie.title }}
-    insets={insets} close={stopPlayback} network={player.network} />;
-  if (liveOpen && hub && liveSlots.length) return <LiveTv hub={hub} slots={liveSlots} insets={insets}
-    currentSlot={sourceSlot?.slotId} close={() => setLiveOpen(false)} />;
-  if (photosOpen && hub && photoSlots.length) return <PhotoLibrary hub={hub} slots={photoSlots} insets={insets}
-    currentSlot={sourceSlot?.slotId} close={() => setPhotosOpen(false)} />;
-  if (musicOpen && hub && musicSlots.length) return <MusicLibrary hub={hub} slots={musicSlots} insets={insets}
-    currentSlot={sourceSlot?.slotId} close={() => setMusicOpen(false)} />;
-  if (booksOpen && hub && readerSlots.length) return <BookLibrary hub={hub} slots={readerSlots} insets={insets}
-    currentSlot={sourceSlot?.slotId} close={() => setBooksOpen(false)} />;
+  function withMusic(page: ReactNode) {
+    const occupied = musicPriority.occupied || !!player;
+    const expanded = musicOpen && musicSlots.length > 0 && !occupied;
+    return <View className="flex-1 bg-canvas">
+      <ForegroundPlayback.Provider value={musicPriority.claim}>
+        <View className="flex-1" style={expanded ? { display: 'none' } : undefined}
+          importantForAccessibility={expanded ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={expanded}>{page}</View>
+      </ForegroundPlayback.Provider>
+      {hub && musicSlots.length > 0 && <MusicLibrary hub={hub} slots={musicSlots} insets={insets} currentSlot={sourceSlot?.slotId}
+        expanded={musicOpen} expand={setMusicOpen} occupied={occupied} />}
+    </View>;
+  }
+  if (groupSlot && hub) return withMusic(<SyncPlay key={groupSlot.slotId} slot={groupSlot} hub={hub} insets={insets}
+    seed={movie?.slotId === groupSlot.slotId ? movie : undefined} close={() => setGroupSlotId(undefined)} />);
+  if (adminSlot && hub) return withMusic(<LibraryAdmin key={adminSlot.slotId} slot={adminSlot} hub={hub} insets={insets}
+    close={() => setAdminSlotId(undefined)} />);
+  if (player) return withMusic(<VideoPlayer key={player.stream.id} item={{ uri: player.stream.url, name: player.movie.title }}
+    insets={insets} close={stopPlayback} network={player.network} />);
+  if (liveOpen && hub && liveSlots.length) return withMusic(<LiveTv hub={hub} slots={liveSlots} insets={insets}
+    currentSlot={sourceSlot?.slotId} close={() => setLiveOpen(false)} />);
+  if (photosOpen && hub && photoSlots.length) return withMusic(<PhotoLibrary hub={hub} slots={photoSlots} insets={insets}
+    currentSlot={sourceSlot?.slotId} close={() => setPhotosOpen(false)} />);
+  if (booksOpen && hub && readerSlots.length) return withMusic(<BookLibrary hub={hub} slots={readerSlots} insets={insets}
+    currentSlot={sourceSlot?.slotId} close={() => setBooksOpen(false)} />);
 
   const heading = login?.name ?? (sources ? t('library:sources') : movie?.title ?? series?.detail.title ?? t('library:library'));
   const visibleError = error && <Text accessibilityRole="alert" className="text-lg text-red-200">{error}</Text>;
   const challenge = deviceSignIn.challenge;
-  return <View className="flex-1 gap-4 bg-canvas" style={insets}>
+  return withMusic(<View className="flex-1 gap-4 bg-canvas" style={insets}>
     <TVFocusGuideView autoFocus style={{ flexDirection: 'row', gap: 12, justifyContent: 'space-between', alignItems: 'center' }}>
       <Text accessibilityRole="header" className="flex-1 text-ink text-4xl font-semibold" numberOfLines={1}>{heading}</Text>
       {hub && !sources && !movie && !series && <Action label={t('library:sources')} press={() => setSources(true)} />}
@@ -401,7 +414,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
           <Text className="text-ink text-lg pt-1" numberOfLines={1}>{item.title}</Text>
         </Pressable>} />
     </>}
-  </View>;
+  </View>);
 }
 
 function ApproveDeviceCode({ approve }: { approve(code: string): Promise<void> }) {

@@ -1,5 +1,5 @@
 import { musicShelves, musicShelfLabel, useMusicLibrary, type MusicLibraryApi } from '@mediamanager/app-state/music';
-import { musicProfiles, useMusicPlayback } from '@mediamanager/app-state/music-playback';
+import { musicProfiles, useMusicListening } from '@mediamanager/app-state/music-playback';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useMemo, useRef } from 'react';
@@ -9,9 +9,9 @@ import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu } from './selection-controls';
 import './library-music.css';
 
-export default function LibraryMusic({ source, slots, currentSlot, playback, close }: {
+export default function LibraryMusic({ source, slots, currentSlot, playback, expanded, expand, occupied }: {
   source: ReturnType<typeof openLibrarySource>; slots: readonly ConnectionSlot[]; currentSlot?: string;
-  playback?: LibraryPlaybackBackend; close(): void;
+  playback?: LibraryPlaybackBackend; expanded: boolean; expand(value: boolean): void; occupied: boolean;
 }) {
   const t = useMessages(), heading = useRef<HTMLHeadingElement>(null);
   const api = useMemo<MusicLibraryApi>(() => ({
@@ -19,35 +19,55 @@ export default function LibraryMusic({ source, slots, currentSlot, playback, clo
     browseAlbums: (...args) => source.call('browseAlbums', ...args),
     browseTracks: (...args) => source.call('browseTracks', ...args),
     albumTracks: (...args) => source.call('albumTracks', ...args),
+    lyrics: (...args) => source.call('lyrics', ...args),
+    loadMusicQueue: () => source.call('loadMusicQueue'),
+    saveMusicQueue: queue => source.call('saveMusicQueue', queue),
     prepareTrack: (...args) => source.call('prepareTrack', ...args),
     update: (...args) => source.call('update', ...args),
+    retainPlaybackStop: source.retainPlaybackStop,
   }), [source]);
-  const library = useMusicLibrary(api, slots, currentSlot);
+  const library = useMusicLibrary(api, slots, currentSlot, expanded);
   const profiles = useMemo(() => {
     if (playback) return musicProfiles;
     const audio = document.createElement('audio');
     return musicProfiles.filter(profile => !!audio.canPlayType(profile.contentType));
   }, [playback]);
   const current = library.current;
-  const player = useMusicPlayback(api, profiles, current, library.ended);
+  const listening = useMusicListening(api, profiles, library, expanded, expand, occupied);
   const { route } = library;
   const cover = route.album?.posterUrl ?? route.artist?.posterUrl;
-  useEffect(() => { heading.current?.focus(); }, [route, library.slot.slotId]);
+  useEffect(() => { if (expanded) heading.current?.focus(); }, [expanded, route, library.slot.slotId, listening.readingLyrics, library.queueReady]);
 
-  return <section className="server-library music-library">
-    <header className="library-heading">
-      <div className="library-item-title">
-        {cover && <img className="music-cover" src={cover} alt="" referrerPolicy="no-referrer" />}
-        <div><h1 ref={heading} tabIndex={-1} dir="auto">{route.album?.title ?? route.artist?.title ?? t('library:music')}</h1>
-          {route.album?.artist && <p dir="auto">{route.album.artist}</p>}</div>
-      </div>
-      <div className="library-nav">
-        {slots.length > 1 && <ChoiceMenu<string> label={t('library:activeSource')} value={library.slot.slotId}
-          choices={slots.map(slot => ({ value: slot.slotId, label: [slot.serverName, slot.username].filter(Boolean).join(' · ') }))}
-          onChange={library.chooseSource} />}
-        <button className="secondary" onClick={library.nested ? library.back : close}>{t(library.nested ? 'library:musicBack' : 'common:close')}</button>
-      </div>
-    </header>
+  if (occupied || (!expanded && !current)) return null;
+  return <>
+    {expanded && <section className="server-library music-library" onKeyDown={event => event.stopPropagation()}>
+      <header className="library-heading">
+        <div className="library-item-title">
+          {cover && !listening.readingLyrics && <img className="music-cover" src={cover} alt="" referrerPolicy="no-referrer" />}
+          <div><h1 ref={heading} tabIndex={-1} dir="auto">{listening.readingLyrics ? t('library:lyrics') : route.album?.title ?? route.artist?.title ?? t('library:music')}</h1>
+            {!listening.readingLyrics && route.album?.artist && <p dir="auto">{route.album.artist}</p>}</div>
+        </div>
+        <div className="library-nav">
+          {!listening.readingLyrics && slots.length > 1 && <ChoiceMenu<string> label={t('library:activeSource')} value={library.slot.slotId}
+            choices={slots.map(slot => ({ value: slot.slotId, label: [slot.serverName, slot.username].filter(Boolean).join(' · ') }))}
+            onChange={library.chooseSource} />}
+          <button className="secondary" onClick={listening.readingLyrics ? listening.closeLyrics : library.nested ? library.back : listening.minimize}>
+            {t(listening.readingLyrics || library.nested ? 'library:musicBack' : 'common:close')}</button>
+          {current && <button className="secondary" onClick={listening.minimize}>{t('library:minimizePlayer')}</button>}
+        </div>
+      </header>
+      {library.storageError && <p role="alert">{t('library:musicStorageError')} <button className="secondary" onClick={library.retryStorage}>{t('common:retry')}</button></p>}
+      {!library.queueReady && !library.storageError && <p role="status">{t('library:loading')}</p>}
+      {library.queueReady && !listening.readingLyrics && <MusicCatalog library={library} />}
+    </section>}
+    {current && <LibraryMusicPlayer entry={current} library={library} listening={listening} playback={playback}
+      compact={!expanded} restore={() => expand(true)} />}
+  </>;
+}
+
+function MusicCatalog({ library }: { library: ReturnType<typeof useMusicLibrary> }) {
+  const t = useMessages(), { route, current } = library;
+  return <>
     <nav className="library-nav" aria-label={t('library:music')}>
       {musicShelves.map(shelf => <button key={shelf} className={route.shelf === shelf ? 'primary' : 'secondary'}
         aria-pressed={route.shelf === shelf} onClick={() => library.chooseShelf(shelf)}>
@@ -96,8 +116,5 @@ export default function LibraryMusic({ source, slots, currentSlot, playback, clo
       </li>;
     })}</ul>
     {library.canLoadMore && <button disabled={library.loading} className="secondary" onClick={library.loadMore}>{t('library:musicLoadMore')}</button>}
-    {current && <LibraryMusicPlayer entry={current} {...player} playback={playback} stop={library.stop}
-      previous={library.previous ? () => library.step(current.key, -1) : undefined}
-      next={library.next ? () => library.step(current.key, 1) : undefined} />}
-  </section>;
+  </>;
 }

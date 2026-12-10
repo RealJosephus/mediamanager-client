@@ -5,6 +5,8 @@ import type { LibraryPersistence, WatchProgressRecord } from '@mediamanager/sqli
 type Scope = { pluginId: string; slotId: string };
 type WatchProgressKey = Pick<WatchProgressRecord, 'slotId' | 'itemId' | 'mediaSourceId'>;
 export type StorageCommand =
+  | { operation: 'readMusicQueue' }
+  | { operation: 'writeMusicQueue'; value: string }
   | { operation: 'listSlots' | 'activeSlot' | 'pluginEnabledStates' | 'listUnsyncedWatchProgress' | 'watchSyncDestinations' }
   | { operation: 'upsertSlot'; slot: ConnectionSlot }
   | { operation: 'deleteSlot' | 'setActiveSlot'; slotId: string }
@@ -86,6 +88,8 @@ export function libraryServicesFromPort(port: MessagePort) {
     });
   }
   const store: LibraryPersistence = {
+    readMusicQueue: () => call({ operation: 'readMusicQueue' }),
+    writeMusicQueue: value => call({ operation: 'writeMusicQueue', value }),
     listConnectionSlots: () => call({ operation: 'listSlots' }),
     upsertConnectionSlot: slot => call({ operation: 'upsertSlot', slot }),
     deleteConnectionSlot: slotId => call({ operation: 'deleteSlot', slotId }),

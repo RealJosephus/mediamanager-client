@@ -49,6 +49,7 @@ test('music remains bound to its personal slot when item and server playback IDs
     await assert.rejects(hub.browseAlbums('', 0, id), /forbidden/);
     await assert.rejects(hub.browseTracks('', 0, id), /forbidden/);
     await assert.rejects(hub.albumTracks('album', id), /forbidden/);
+    await assert.rejects(hub.lyrics(track.id, id), /forbidden/);
     await assert.rejects(hub.prepareTrack(track.id, musicProfiles, id), /forbidden/);
   }
   await hub.browseAlbums('', 0, a.slotId);

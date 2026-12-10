@@ -102,6 +102,9 @@ async function execute(command: LibraryRequest) {
     case 'browseAlbums': return hub.browseAlbums(...command.args);
     case 'browseTracks': return hub.browseTracks(...command.args);
     case 'albumTracks': return hub.albumTracks(...command.args);
+    case 'lyrics': return hub.lyrics(...command.args);
+    case 'loadMusicQueue': return hub.loadMusicQueue();
+    case 'saveMusicQueue': return hub.saveMusicQueue(...command.args);
     case 'prepareTrack': return hub.prepareTrack(...command.args);
     case 'bookManifest': return hub.bookManifest(...command.args);
     case 'downloadsAvailable': return !!downloads;

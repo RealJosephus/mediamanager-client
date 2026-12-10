@@ -1,0 +1,99 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { lyricText, lyricTimeline } from '../../packages/app-state/src/music-lyrics.ts';
+import { createMusicQueue, readMusicQueue, type SavedMusicQueue } from '../../packages/app-state/src/music-queue.ts';
+
+const track = { id: 'same-song', title: 'Reprise', position: 0, duration: 120 };
+const collection = [1, 2, 3].map(key => ({ key, slotId: key === 2 ? 'guest' : 'listener', track }));
+
+test('restore validates occurrences and stores only display metadata for accessible accounts', () => {
+  const saved = { current: 3, position: 140, mediaSourceId: 'https://example.com/?token=secret', entries: [null, ...collection.map(entry => ({ ...entry, token: 'secret',
+    track: { ...entry.track, url: 'https://example.com/?token=secret', posterUrl: 'signed-url' } })), ...collection] };
+  const allowed = readMusicQueue(saved, id => id === 'listener');
+  assert.deepEqual(allowed.entries.map(({ key, track }) => [key, track.title]), [[1, 'Reprise'], [3, 'Reprise']]);
+  assert.doesNotMatch(JSON.stringify(allowed), /secret|signed-url/);
+  assert.equal(allowed.current, 3);
+  assert.equal(allowed.position, 120);
+  const removed = readMusicQueue(saved, id => id === 'guest');
+  assert.equal(removed.current, undefined);
+  assert.equal(removed.position, 0);
+  assert.deepEqual(readMusicQueue('invalid', () => true), { entries: [], position: 0 });
+});
+
+test('queue edits and account removal preserve a live decoder; suspend and restore use its last sampled position', async () => {
+  let saved: SavedMusicQueue = { current: 1, position: 7.25, entries: collection };
+  const writes: SavedMusicQueue[] = [];
+  const storage = { async loadMusicQueue() { return saved; },
+    async saveMusicQueue(value: SavedMusicQueue) { saved = structuredClone(value); writes.push(saved); } };
+  const queue = createMusicQueue(storage);
+  await Promise.all([queue.restore(), queue.restore()]);
+  assert.equal(queue.snapshot().attached, false);
+  assert.equal(writes.length, 0);
+  queue.select(1);
+  queue.bindEdition(1, 'studio-edition');
+  queue.observe(1, 8, false, false);
+  queue.observe(1, 8.125, true, false);
+  assert.equal(saved.position, 8.125);
+  queue.observe(1, 8.25, true, false);
+  assert.equal(saved.position, 8.25, 'A short paused native seek must checkpoint without a DOM seek event');
+  const current = queue.snapshot().entries[0];
+  queue.retain(new Set(['listener']));
+  queue.enqueue('listener', [track, track]);
+  queue.remove(3);
+  queue.ended(2);
+  assert.deepEqual(queue.snapshot().entries.map(e => e.key), [1, 4, 5]);
+  assert.equal(queue.snapshot().entries[0], current);
+  assert.equal(queue.snapshot().attached, true);
+  assert.equal(queue.snapshot().position, 7.25, 'Other queue edits must preserve the initial seek for this decoder');
+  assert.equal(saved.position, 8.25);
+  queue.suspend();
+  queue.observe(1, 0, true, true);
+  queue.ended(1);
+  const reopened = createMusicQueue(storage);
+  await reopened.restore();
+  assert.equal(reopened.snapshot().attached, false);
+  assert.equal(reopened.snapshot().current, 1);
+  assert.equal(reopened.snapshot().mediaSourceId, 'studio-edition');
+  assert.equal(reopened.snapshot().position, 8.25);
+  reopened.seekWhileSuspended(5);
+  reopened.select(1);
+  assert.equal(reopened.snapshot().position, 5);
+  reopened.remove(1);
+  assert.equal(reopened.snapshot().current, 4);
+  assert.equal(reopened.snapshot().mediaSourceId, undefined);
+  assert.equal(reopened.snapshot().position, 0);
+  reopened.ended(4);
+  assert.equal(reopened.snapshot().current, 5);
+  reopened.ended(5);
+  assert.equal(saved.current, undefined);
+  assert.equal(reopened.snapshot().attached, false);
+});
+
+test('timecoded lines follow the actual clock in either direction and plain text never acquires a seek target', () => {
+  const at = lyricTimeline([{ text: 'Intro' }, { text: 'Second', start: 4.5 }, { text: 'First', start: 0, end: 3 }]);
+  assert.deepEqual([-1, 0, 3, 4.5, 5, 1].map(at), [-1, 2, -1, 1, 1, 2]);
+  assert.equal(lyricTimeline([{ text: 'Plain' }, { text: '' }])(1000), -1);
+  const line = { text: '🎵 chorus', start: 1, cues: [{ from: 0, to: 2, start: 1, end: 2 }, { from: 3, to: 9, start: 2.5 }] };
+  assert.equal(lyricText(line, 1).find(p => p.current)?.text, '🎵');
+  assert.deepEqual(lyricText(line, 2), [{ text: line.text, current: false }]);
+  assert.equal(lyricText(line, 3).find(p => p.current)?.text, 'chorus');
+});
+
+test('a transient restore failure leaves the existing queue intact and can be retried', async () => {
+  let attempts = 0;
+  const queue = createMusicQueue({
+    async loadMusicQueue() {
+      if (!attempts++) throw new Error('busy');
+      return { entries: collection, current: 2, position: 12 };
+    },
+    async saveMusicQueue() { assert.fail('Overwrote the saved queue before its successful restore'); },
+  });
+  await queue.restore();
+  assert.equal(queue.snapshot().storageError, true);
+  queue.enqueue('guest', [track], 0);
+  await queue.restore();
+  assert.equal(queue.snapshot().storageError, false);
+  assert.equal(queue.snapshot().ready, true);
+  assert.equal(queue.snapshot().current, 2);
+  assert.equal(queue.snapshot().position, 12);
+});

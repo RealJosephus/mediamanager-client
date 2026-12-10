@@ -1,41 +1,96 @@
 import { musicShelves, musicShelfLabel, useMusicLibrary, type MusicLibraryApi } from '@mediamanager/app-state/music';
-import { musicProfiles, useMusicPlayback } from '@mediamanager/app-state/music-playback';
+import { musicProfiles, useMusicListening } from '@mediamanager/app-state/music-playback';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { FlashList } from '@shopify/flash-list';
 import { useEffect, useMemo, useRef } from 'react';
-import { BackHandler, Image, Pressable, Text, TextInput, TVFocusGuideView, View } from 'react-native';
+import { AppState, BackHandler, Image, Pressable, Text, TextInput, TVFocusGuideView, View } from 'react-native';
 import { Action } from './Action';
 import { VideoPlayer, type NetworkPlayback } from './VideoPlayer';
+import { MusicLyrics } from './MusicLyrics';
 
 type Insets = { paddingHorizontal: number; paddingVertical: number };
-export function MusicLibrary({ hub, slots, currentSlot, insets, close }: {
-  hub: MusicLibraryApi; slots: readonly ConnectionSlot[]; currentSlot?: string; insets: Insets; close(): void;
+export function MusicLibrary({ hub, slots, currentSlot, insets, expanded, expand, occupied }: {
+  hub: MusicLibraryApi; slots: readonly ConnectionSlot[]; currentSlot?: string; insets: Insets;
+  expanded: boolean; expand(value: boolean): void; occupied: boolean;
 }) {
   const t = useMessages();
-  const library = useMusicLibrary(hub, slots, currentSlot);
+  const library = useMusicLibrary(hub, slots, currentSlot, expanded);
   const { current, route } = library;
-  const player = useMusicPlayback(hub, musicProfiles, current, library.ended);
+  const listening = useMusicListening(hub, musicProfiles, library, expanded, expand, occupied);
+  const { player, readingLyrics } = listening;
   const { output } = player;
   const network = useMemo<NetworkPlayback | undefined>(() => output && ({
-    stream: output.stream, position: 0, audioOnly: true, failed: output.failed, observe: state => output.observe(state),
+    stream: output.stream, position: output.startTime, audioOnly: true, failed: output.failed, observe: state => output.observe(state),
   }), [output]);
-  const back = library.nested ? library.back : close;
+  const back = readingLyrics ? listening.closeLyrics : library.nested ? library.back : listening.minimize;
   const backRef = useRef(back);
   backRef.current = back;
   useEffect(() => {
+    if (!expanded) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => { backRef.current(); return true; });
     return () => subscription.remove();
-  }, []);
+  }, [expanded]);
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => { if (state !== 'active') library.controls.flush(); });
+    return () => subscription.remove();
+  }, [library.controls]);
 
-  return <View className="flex-1 bg-canvas gap-3" style={insets}>
-    <View className="flex-row items-center gap-3">
-      <Text accessibilityRole="header" className="flex-1 text-ink text-4xl font-semibold" numberOfLines={1}>
-        {route.album?.title ?? route.artist?.title ?? t('library:music')}
-      </Text>
-      <Action label={t(library.nested ? 'library:musicBack' : 'common:close')} press={back} />
-    </View>
+  if (occupied || (!expanded && !current)) return null;
+  return <View className={expanded ? 'flex-1 bg-canvas gap-3' : 'self-center'} style={expanded ? insets : {
+    marginHorizontal: insets.paddingHorizontal, marginBottom: insets.paddingVertical,
+  }}>
+    {expanded && <>
+      <View className="flex-row items-center gap-3">
+        <Text accessibilityRole="header" className="flex-1 text-ink text-4xl font-semibold" numberOfLines={1}>
+          {readingLyrics ? t('library:lyrics') : route.album?.title ?? route.artist?.title ?? t('library:music')}
+        </Text>
+        <Action label={t(readingLyrics || library.nested ? 'library:musicBack' : 'common:close')} press={back} />
+        {current && <Action label={t('library:minimizePlayer')} press={listening.minimize} />}
+      </View>
+      {library.storageError && <View className="flex-row items-center gap-3">
+        <Text accessibilityRole="alert" className="text-ink">{t('library:musicStorageError')}</Text>
+        <Action label={t('common:retry')} press={library.retryStorage} />
+      </View>}
+      {!library.queueReady && !library.storageError && <Text className="text-secondary">{t('library:loading')}</Text>}
+      {library.queueReady && !readingLyrics && <MusicCatalog library={library} slots={slots} />}
+    </>}
+    {current && <View className={expanded ? (readingLyrics ? 'flex-1 rounded-lg bg-stage p-3 gap-2' : 'rounded-lg bg-stage p-3 gap-2')
+      : 'flex-row flex-wrap justify-center items-center rounded-full bg-stage px-4 py-2 gap-2'}>
+      {expanded ? <Text className="text-ink text-xl" numberOfLines={1}>{[current.track.title, current.track.artist].filter(Boolean).join(' · ')}</Text>
+        : <Pressable accessibilityRole="button" accessibilityLabel={current.track.title} onPress={() => expand(true)} style={{ maxWidth: 250 }}
+          className="px-2 py-1 rounded-lg border-2 border-transparent focus:border-white">
+          <Text className="text-ink text-lg" numberOfLines={1}>{current.track.title}</Text>
+        </Pressable>}
+      {network && <VideoPlayer key={network.stream.id} item={{ uri: network.stream.url, name: current.track.title }}
+        network={network} insets={insets} close={library.stop} compactAudio={!expanded}
+        audioContent={readingLyrics ? (time, seek) => <MusicLyrics lyrics={listening.lyrics} time={time} seek={seek} /> : undefined} />}
+      {readingLyrics && !network && <MusicLyrics lyrics={listening.lyrics} time={library.position}
+        seek={!library.attached ? library.controls.seekWhileSuspended : undefined} />}
+      {!library.attached && <View className="flex-row items-center gap-3">
+        <Action label={t('common:play')} press={() => library.controls.select(current.key)} />
+        {expanded && <Text className="text-osd text-lg">{formatPlaybackTime(library.position)} / {formatPlaybackTime(current.track.duration || NaN)}</Text>}
+      </View>}
+      {player.failed && <View className="flex-row items-center gap-3">
+        <Text accessibilityRole="alert" className="text-osd">{t('player:playbackFailed')}</Text>
+        <Action label={t('common:retry')} press={player.retry} />
+      </View>}
+      {player.reportError && <Text accessibilityRole="alert" className="text-osd">{t('library:reportError')}</Text>}
+      <View className="flex-row items-center gap-3">
+        {library.previous && <Action label={t('library:previousTrack')} press={() => library.step(current.key, -1)} />}
+        {library.next && <Action label={t('library:nextTrack')} press={() => library.step(current.key, 1)} />}
+        {expanded && <Action label={t('player:stop')} press={library.stop} />}
+        {(!expanded || readingLyrics) && <Action label={t('library:musicQueue') + ' (' + library.count + ')'} press={listening.openQueue} />}
+        {!readingLyrics && <Action label={t('library:lyrics')} press={listening.openLyrics} />}
+      </View>
+    </View>}
+  </View>;
+}
+
+function MusicCatalog({ library, slots }: { library: ReturnType<typeof useMusicLibrary>; slots: readonly ConnectionSlot[] }) {
+  const t = useMessages(), { route, current } = library;
+  return <>
     {slots.length > 1 && <View className="flex-row flex-wrap gap-2">{slots.map(slot => <Action key={slot.slotId}
       label={[slot.serverName, slot.username].filter(Boolean).join(' · ')} checked={library.slot.slotId === slot.slotId}
       press={() => library.chooseSource(slot.slotId)} />)}</View>}
@@ -94,20 +149,5 @@ export function MusicLibrary({ hub, slots, currentSlot, insets, close }: {
           </View>
         </View>;
       }} />
-    {current && <View className="rounded-lg bg-stage p-3 gap-2">
-      <Text className="text-ink text-xl" numberOfLines={1}>{[current.track.title, current.track.artist].filter(Boolean).join(' · ')}</Text>
-      {network && <VideoPlayer key={network.stream.id} item={{ uri: network.stream.url, name: current.track.title }}
-        network={network} insets={insets} close={library.stop} />}
-      {player.failed && <View className="flex-row items-center gap-3">
-        <Text accessibilityRole="alert" className="text-osd">{t('player:playbackFailed')}</Text>
-        <Action label={t('common:retry')} press={player.retry} />
-      </View>}
-      {player.reportError && <Text accessibilityRole="alert" className="text-osd">{t('library:reportError')}</Text>}
-      <View className="flex-row items-center gap-3">
-        {library.previous && <Action label={t('library:previousTrack')} press={() => library.step(current.key, -1)} />}
-        {library.next && <Action label={t('library:nextTrack')} press={() => library.step(current.key, 1)} />}
-        <Action label={t('player:stop')} press={library.stop} />
-      </View>
-    </View>}
-  </View>;
+  </>;
 }

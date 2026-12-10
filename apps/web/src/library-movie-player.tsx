@@ -1,4 +1,5 @@
 import { activeMediaSegment, skipSegmentLabel } from '@mediamanager/app-state/timeline';
+import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { attachGroupPlayer, groupTransport } from './library-sync-player';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -77,6 +78,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
   const attempt = useRef<Attempt | null>(null);
   const mounted = useRef(false);
   const [phase, setPhase] = useState<'idle' | 'opening' | 'playing' | 'stopping'>('idle');
+  useForegroundPlayback(phase !== 'idle');
   const [state, setState] = useState<TransportState>(idle), [immersive, setImmersive] = useState(false);
   const [audioDelay, setAudioDelay] = useState(0), [subtitleDelay, setSubtitleDelay] = useState(0);
   const [error, setError] = useState<PlayerError>();

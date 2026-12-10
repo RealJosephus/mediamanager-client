@@ -134,6 +134,10 @@ const server = createServer(async (req, res) => {
     }] });
   }
   const track = tracks.find(track => path === `Items/${track.Id}/PlaybackInfo`);
+  if (req.method === 'GET' && path === 'Audio/' + tracks[1].Id + '/Lyrics') {
+    record({ item: tracks[1].Name });
+    return json(200, { Metadata: {}, Lyrics: [{ Text: 'Opening verse', Start: 0 }, { Text: 'Quiet room', Start: 250_000_000 }] });
+  }
   if (track && req.method === 'POST') {
     if (!body?.DeviceProfile?.DirectPlayProfiles?.some(p => p.Type === 'Audio' && p.Container.split(',').includes('wav'))) return json(400, {});
     record({ item: track.Name });

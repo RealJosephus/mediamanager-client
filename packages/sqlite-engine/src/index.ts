@@ -166,6 +166,16 @@ export class ClientMediaStore {
     return typeof row?.value === 'string' ? row.value : undefined;
   }
 
+  async readMusicQueue(): Promise<string | null> {
+    const [row] = await this.#db.query("SELECT value FROM library_preference WHERE name = 'music_queue_v1'");
+    return typeof row?.value === 'string' ? row.value : null;
+  }
+
+  async writeMusicQueue(value: string): Promise<void> {
+    await this.#db.run(`INSERT INTO library_preference (name, value) VALUES ('music_queue_v1', ?1)
+      ON CONFLICT(name) DO UPDATE SET value = excluded.value`, [value]);
+  }
+
   async setActiveSlot(slotId: string): Promise<void> {
     await this.#db.run(`INSERT INTO library_preference (name, value)
       SELECT 'active_slot', slot_id FROM connection_slot WHERE slot_id = ?1
@@ -390,6 +400,7 @@ export class ClientMediaStore {
 }
 
 export type LibraryPersistence = Pick<ClientMediaStore, 'listConnectionSlots' | 'deleteConnectionSlot'
+  | 'readMusicQueue' | 'writeMusicQueue'
   | 'swapConnectionPriorities' | 'activeSlot' | 'setActiveSlot' | 'listPluginEnabledStates' | 'setPluginEnabled'
   | 'scopedPluginStorage' | 'clearPluginStorage' | 'upsertWatchProgress' | 'getWatchProgress' | 'listUnsyncedWatchProgress'
   | 'markWatchProgressSynced' | 'enqueueWatchEvent' | 'pendingWatchEvents' | 'acknowledgeWatchEvents'

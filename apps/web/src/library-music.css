@@ -8,6 +8,24 @@
 .music-item:hover, .music-item[aria-current="true"] { background: #1d1d1f; }
 .music-item small { display: block; color: var(--color-secondary-ink); }
 .music-number, .music-player label { font-variant-numeric: tabular-nums; }
-.music-player { position: sticky; inset-block-end: 0; z-index: 1; margin-block-start: 1rem; border: 1px solid var(--color-line); border-radius: 1rem; background: #161616; padding: .85rem 1rem; }
+.music-player { position: sticky; inset-block-end: 0; z-index: 1; max-width: 48rem; margin: 1rem auto 0; border: 1px solid var(--color-line); border-radius: 1rem; background: #161616; padding: .85rem 1rem; }
 .music-player .library-nav { margin-block: .5rem; }
 .music-player input[type="range"] { accent-color: white; }
+.music-player.compact {
+  position: fixed; z-index: 3; inset-block-end: max(12px, env(safe-area-inset-bottom), var(--host-bottom, 0px));
+  left: max(env(safe-area-inset-left), var(--host-left, 0px)); right: max(env(safe-area-inset-right), var(--host-right, 0px));
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .5rem; width: fit-content;
+  max-width: calc(100% - 2rem); min-height: 58px; margin: 0 auto; border-radius: 9999px; padding: .5rem 1.125rem; background: #242426;
+  box-shadow: 0 12px 36px rgb(0 0 0 / 45%);
+}
+.music-player.compact .library-nav { margin: 0; justify-content: center; gap: .25rem; }
+.music-player.compact svg { width: 1.25rem; height: 1.25rem; }
+.music-player.compact button { min-width: 2.5rem; min-height: 2.5rem; padding: .3rem .6rem; }
+.music-playing-title { overflow-wrap: anywhere; }
+.compact .music-playing-title { max-width: min(18rem, 80vw); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.app:has(.music-player.compact) { padding-block-end: max(7rem, env(safe-area-inset-bottom)); }
+.music-lyrics { max-height: 48dvh; overflow-y: auto; overscroll-behavior: contain; margin-block: 1rem; }
+.music-lyrics > * { display: block; width: 100%; margin: 0; padding: .35rem .65rem; min-height: 1em;
+  font-size: 1.25rem; line-height: 1.35; color: var(--color-secondary-ink); white-space: pre-wrap; overflow-wrap: anywhere; text-align: start; }
+.music-lyrics [aria-current="time"] { color: #e5e5ea; font-size: 1.875rem; font-weight: 600; letter-spacing: -.018em; }
+.music-lyrics .current-word { color: white; text-decoration: underline; text-underline-offset: .15em; }

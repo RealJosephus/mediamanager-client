@@ -1,0 +1,176 @@
+import type { SourceTrackEntry } from '@mediamanager/plugin-sdk';
+
+export interface QueuedTrack {
+  key: number;
+  slotId: string;
+  track: SourceTrackEntry;
+}
+
+export interface MusicQueue {
+  entries: readonly QueuedTrack[];
+  current?: number;
+}
+
+export interface SavedMusicQueue extends MusicQueue {
+  position: number;
+  /** Stable edition of the current occurrence, used for lyrics even while the decoder is closed. */
+  mediaSourceId?: string;
+}
+
+export function stepMusicQueue(queue: MusicQueue, key: number, direction: -1 | 1): MusicQueue {
+  if (key !== queue.current) return queue;
+  const index = queue.entries.findIndex(entry => entry.key === key);
+  return { ...queue, current: queue.entries[index + direction]?.key };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function nonnegative(value: unknown) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
+/** Rebuild display metadata only. Stream URLs, tokens and negotiated session IDs never enter the queue store. */
+export function readMusicQueue(value: unknown, allowed: (slotId: string) => boolean): SavedMusicQueue {
+  const entries: QueuedTrack[] = [];
+  if (!isRecord(value) || !Array.isArray(value.entries)) return { entries, position: 0 };
+  const keys = new Set<number>();
+  for (const item of value.entries) {
+    if (!isRecord(item) || !isRecord(item.track) || typeof item.key !== 'number' || !Number.isSafeInteger(item.key)
+      || item.key < 1 || keys.has(item.key) || typeof item.slotId !== 'string' || !allowed(item.slotId)) continue;
+    const track = item.track;
+    if (typeof track.id !== 'string' || !track.id || typeof track.title !== 'string') continue;
+    keys.add(item.key);
+    entries.push({ key: item.key, slotId: item.slotId, track: {
+      id: track.id, title: track.title, duration: nonnegative(track.duration), position: nonnegative(track.position),
+      artist: typeof track.artist === 'string' ? track.artist : undefined,
+      albumTitle: typeof track.albumTitle === 'string' ? track.albumTitle : undefined,
+      albumId: typeof track.albumId === 'string' ? track.albumId : undefined,
+      discNumber: typeof track.discNumber === 'number' && Number.isSafeInteger(track.discNumber) ? track.discNumber : undefined,
+      trackNumber: typeof track.trackNumber === 'number' && Number.isSafeInteger(track.trackNumber) ? track.trackNumber : undefined,
+    } });
+  }
+  const current = entries.find(entry => entry.key === value.current);
+  const position = current ? nonnegative(value.position) : 0;
+  const mediaSourceId = current && typeof value.mediaSourceId === 'string' && !/[/\\?#\s]/.test(value.mediaSourceId)
+    ? value.mediaSourceId : undefined;
+  return { entries, current: current?.key, mediaSourceId, position: current && current.track.duration > 0 ? Math.min(position, current.track.duration) : position };
+}
+
+interface QueueStorage {
+  loadMusicQueue(): Promise<SavedMusicQueue>;
+  saveMusicQueue(queue: SavedMusicQueue): Promise<void>;
+}
+
+/** The live decoder owns the clock. Only queue edits, seeks, pauses and periodic checkpoints go to storage. */
+export function createMusicQueue(storage: QueueStorage) {
+  let state: SavedMusicQueue & { ready: boolean; attached: boolean; storageError: boolean } =
+    { entries: [], position: 0, ready: false, attached: false, storageError: false };
+  let serial = 0, position = 0, lastSaved = 0, revision = 0;
+  let dirty = false, paused = true;
+  let loading: Promise<void> | undefined;
+  const listeners = new Set<() => void>();
+  const notify = () => { for (const listener of listeners) listener(); };
+  function storageError(value: boolean) {
+    if (state.storageError === value) return;
+    state = { ...state, storageError: value };
+    notify();
+  }
+  function flush() {
+    if (!dirty) return;
+    dirty = false;
+    const saving = ++revision;
+    lastSaved = Date.now();
+    void storage.saveMusicQueue({ entries: state.entries, current: state.current, mediaSourceId: state.mediaSourceId, position }).then(() => {
+      if (saving === revision) storageError(false);
+    }, () => {
+      if (saving === revision) { dirty = true; storageError(true); }
+    });
+  }
+  function change(queue: MusicQueue, attached: boolean, start: number) {
+    position = start;
+    state = { ...state, entries: queue.entries, current: queue.current, mediaSourceId: queue.current === state.current ? state.mediaSourceId : undefined,
+      attached: attached && queue.current !== undefined, position: start };
+    dirty = true;
+    flush();
+    notify();
+  }
+  // Editing other occurrences must preserve the open decoder and its initial seek position.
+  function replaceEntries(entries: readonly QueuedTrack[]) {
+    state = { ...state, entries };
+    dirty = true;
+    flush();
+    notify();
+  }
+  function select(key: number) {
+    if (!state.entries.some(entry => entry.key === key) || (state.current === key && state.attached)) return;
+    change({ entries: state.entries, current: key }, true, key === state.current ? position : 0);
+  }
+  function step(key: number, direction: -1 | 1) {
+    const next = stepMusicQueue(state, key, direction);
+    if (next !== state) change(next, true, 0);
+  }
+  return {
+    snapshot: () => state,
+    resumePosition: () => position,
+    bindEdition(key: number, mediaSourceId: string | undefined) {
+      if (!state.attached || key !== state.current || state.mediaSourceId === mediaSourceId) return;
+      state = { ...state, mediaSourceId };
+      dirty = true;
+      flush();
+      notify();
+    },
+    subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    restore() {
+      loading ??= storage.loadMusicQueue().then(saved => {
+        for (const entry of saved.entries) serial = Math.max(serial, entry.key);
+        position = saved.position;
+        state = { ...state, ...saved, ready: true, storageError: false };
+        notify();
+      }, () => {
+        loading = undefined;
+        storageError(true);
+      });
+      return loading;
+    },
+    retain(allowed: ReadonlySet<string>) {
+      const entries = state.entries.filter(entry => allowed.has(entry.slotId));
+      if (entries.length === state.entries.length) return;
+      const current = entries.find(entry => entry.key === state.current)?.key;
+      if (current === state.current) replaceEntries(entries);
+      else change({ entries, current }, false, 0);
+    },
+    enqueue(slotId: string, tracks: readonly SourceTrackEntry[], start?: number) {
+      if (!state.ready || !tracks.length) return;
+      const added = tracks.map(track => ({ key: ++serial, slotId, track }));
+      if (start === undefined) replaceEntries([...state.entries, ...added]);
+      else if (added[start]) change({ entries: added, current: added[start].key }, true, 0);
+    },
+    select, step,
+    ended(key: number) { if (state.attached) step(key, 1); },
+    remove(key: number) {
+      const next = stepMusicQueue(state, key, 1);
+      const entries = next.entries.filter(entry => entry.key !== key);
+      if (entries.length === state.entries.length) return;
+      if (key === state.current) change({ entries, current: next.current }, state.attached, 0);
+      else replaceEntries(entries);
+    },
+    stop() { change({ entries: state.entries, current: undefined }, false, 0); },
+    suspend() { if (state.attached) change(state, false, position); },
+    seekWhileSuspended(time: number) {
+      if (state.current === undefined || state.attached || !Number.isFinite(time) || time < 0) return;
+      const duration = state.entries.find(entry => entry.key === state.current)?.track.duration;
+      change(state, false, duration !== undefined && duration > 0 ? Math.min(duration, time) : time);
+    },
+    observe(key: number, time: number, isPaused: boolean, seeked: boolean) {
+      if (!state.attached || key !== state.current || !Number.isFinite(time) || time < 0) return;
+      const moved = Math.abs(position - time) > 2 || (isPaused && time !== position);
+      dirty ||= time !== position;
+      position = time;
+      if (seeked || moved || isPaused !== paused || Date.now() - lastSaved >= 5000) flush();
+      paused = isPaused;
+    },
+    flush,
+  };
+}

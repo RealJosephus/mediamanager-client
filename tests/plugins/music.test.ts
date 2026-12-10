@@ -21,7 +21,7 @@ test('the administrator API key session exposes no personal music operations', a
     },
   });
   assert.equal(session.accountKind, 'admin-api-key');
-  for (const method of ['browseArtists', 'browseAlbums', 'browseTracks', 'albumTracks', 'prepareTrack']) assert.equal(method in session, false);
+  for (const method of ['browseArtists', 'browseAlbums', 'browseTracks', 'albumTracks', 'prepareTrack', 'lyrics']) assert.equal(method in session, false);
 });
 
 for (const { name, connect } of sources) {

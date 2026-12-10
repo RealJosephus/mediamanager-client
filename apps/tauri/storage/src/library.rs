@@ -43,6 +43,10 @@ pub enum LibraryStorageRequest {
         second: String,
     },
     ActiveSlot,
+    ReadMusicQueue,
+    WriteMusicQueue {
+        value: String,
+    },
     SetActiveSlot {
         slot_id: String,
     },
@@ -228,6 +232,25 @@ impl MediaStore {
                 )?;
                 Ok(Value::Null)
             }
+            ReadMusicQueue => {
+                let value: Option<String> = self
+                    .0
+                    .query_row(
+                        "SELECT value FROM library_preference WHERE name = 'music_queue_v1'",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                Ok(json!(value))
+            }
+            WriteMusicQueue { value } => {
+                self.0.execute(
+                    "INSERT INTO library_preference (name, value) VALUES ('music_queue_v1', ?1)
+                     ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+                    [value],
+                )?;
+                Ok(Value::Null)
+            }
             PluginEnabledStates => {
                 let mut statement = self
                     .0
@@ -399,6 +422,33 @@ impl MediaStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn music_queue_replaces_and_reopens_through_the_library_bridge() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("music.sqlite3");
+        let execute = |store: &mut MediaStore, request| {
+            store
+                .library_storage(serde_json::from_value(request).unwrap())
+                .unwrap()
+        };
+        let read = json!({ "operation": "readMusicQueue" });
+        let saved = json!({ "entries": [{ "slotId": "personal", "key": 1,
+            "track": { "id": "track", "title": "Coda", "duration": 120, "position": 0 } }],
+            "current": 1, "position": 8.25 })
+        .to_string();
+        {
+            let mut store = MediaStore::open(&path).unwrap();
+            assert_eq!(execute(&mut store, read.clone()), Value::Null);
+            for value in ["{}", saved.as_str()] {
+                execute(
+                    &mut store,
+                    json!({ "operation": "writeMusicQueue", "value": value }),
+                );
+            }
+        }
+        assert_eq!(execute(&mut MediaStore::open(&path).unwrap(), read), saved);
+    }
 
     #[test]
     fn reopens_slots_and_preferences_via_the_typed_library_bridge() {

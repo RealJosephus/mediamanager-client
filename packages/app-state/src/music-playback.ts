@@ -1,7 +1,8 @@
 import type { SourceDirectAudioProfile } from '@mediamanager/plugin-sdk';
-import { useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import type { LibraryStream } from './library.ts';
-import type { MusicLibraryApi, QueuedTrack } from './music.ts';
+import type { MusicLibraryApi, QueuedTrack, useMusicLibrary } from './music.ts';
+import { useTrackLyrics } from './music-lyrics.ts';
 
 export const musicProfiles: readonly SourceDirectAudioProfile[] = [
   { contentType: 'audio/mpeg', containers: ['mp3'], audioCodecs: ['mp3'] },
@@ -20,10 +21,12 @@ export interface MusicClock {
   duration: number;
   paused: boolean;
   ended: boolean;
+  seekable?: boolean;
 }
 
 export interface MusicOutput {
   stream: LibraryStream;
+  startTime: number;
   observe(state: MusicClock, seeked?: boolean): void;
   failed(): void;
 }
@@ -36,9 +39,9 @@ export function createMusicSessions(api: Pick<MusicLibraryApi, 'prepareTrack' | 
     lane = operation.then(() => undefined, () => undefined);
     return operation;
   }
-  return (entry: QueuedTrack, ended: (key: number) => void, reportError: () => void) => {
+  return (entry: QueuedTrack, ended: (key: number) => void, reportError: () => void, startTime = 0) => {
     let stream: LibraryStream | undefined;
-    let closed = false, started = false, position = 0, paused = true, lastReport = 0;
+    let closed = false, started = false, position = startTime, paused = true, lastReport = 0;
     let reportsInFlight = 0;
     let stopping: Promise<void> | undefined;
     const ready = run(async () => {
@@ -81,28 +84,80 @@ export function createMusicSessions(api: Pick<MusicLibraryApi, 'prepareTrack' | 
 }
 
 type Attempt = { entry: QueuedTrack; revision: number; output?: MusicOutput; failed?: boolean; reportError?: boolean };
-export function useMusicPlayback(api: MusicLibraryApi, profiles: readonly SourceDirectAudioProfile[], entry: QueuedTrack | undefined,
-  ended: (key: number) => void) {
+export function useMusicPlayback(api: Pick<MusicLibraryApi, 'prepareTrack' | 'update' | 'retainPlaybackStop'>, profiles: readonly SourceDirectAudioProfile[],
+  entry: QueuedTrack | undefined, ended: (key: number) => void, controls?: ReturnType<typeof useMusicLibrary>['controls']) {
   const open = useMemo(() => createMusicSessions(api, profiles), [api, profiles]);
   const [revision, setRevision] = useState(0);
   const [attempt, setAttempt] = useState<Attempt>();
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!entry) { setAttempt(undefined); return; }
     let active = true;
+    const startTime = controls?.resumePosition() ?? 0;
     const session = open(entry, ended, () => {
       if (active) setAttempt(previous => previous && { ...previous, reportError: true });
-    });
+    }, startTime);
     const failed = () => {
       if (!active) return;
+      active = false;
       void session.stop().catch(() => undefined);
       setAttempt({ entry, revision, failed: true });
     };
     void session.ready.then(stream => {
-      if (active && stream) setAttempt({ entry, revision, output: { stream, observe: session.observe, failed } });
+      if (!active || !stream) return;
+      controls?.bindEdition(entry.key, stream.mediaSourceId);
+      setAttempt({ entry, revision, output: { stream, startTime, failed,
+        observe(state, seeked = false) {
+          if (!active) return;
+          if (!state.ended) controls?.observe(entry.key, state.time, state.paused, seeked);
+          session.observe(state, seeked);
+        } } });
     }, failed);
-    return () => { active = false; void session.stop().catch(() => undefined); };
-  }, [open, entry, revision, ended]);
+    return () => {
+      active = false;
+      const done = session.stop().catch(() => undefined);
+      api.retainPlaybackStop?.(done);
+    };
+  }, [api, open, entry, revision, ended, controls]);
   const current = attempt?.entry === entry && attempt?.revision === revision ? attempt : undefined;
   return { output: current?.output, failed: current?.failed, reportError: current?.reportError,
     retry() { setRevision(value => value + 1); } };
+}
+
+/** A foreground video takes the output while its route is actually playing. Browsing keeps the music session alive. */
+export const ForegroundPlayback = createContext<() => () => void>(() => () => {});
+
+export function usePlaybackPriority() {
+  const [owners, setOwners] = useState(0);
+  const claim = useCallback(() => {
+    setOwners(n => n + 1);
+    return () => setOwners(n => n - 1);
+  }, []);
+  return { occupied: owners > 0, claim };
+}
+
+export function useForegroundPlayback(active: boolean) {
+  const claim = useContext(ForegroundPlayback);
+  useLayoutEffect(() => { if (active) return claim(); }, [claim, active]);
+}
+
+export function useMusicListening(api: MusicLibraryApi, profiles: readonly SourceDirectAudioProfile[], library: ReturnType<typeof useMusicLibrary>,
+  expanded: boolean, expand: (value: boolean) => void, occupied: boolean) {
+  const { current, controls, attached, mediaSourceId } = library;
+  const [reading, setReading] = useState(false);
+  useLayoutEffect(() => {
+    if (occupied) {
+      controls.suspend();
+      if (expanded) expand(false);
+    }
+  }, [occupied, controls, expanded, expand]);
+  const player = useMusicPlayback(api, profiles, attached && !occupied ? current : undefined, controls.ended, controls);
+  const readingLyrics = !!current && expanded && reading;
+  const lyrics = useTrackLyrics(api, current, mediaSourceId, readingLyrics && (!attached || !!player.output || !!player.failed));
+  useEffect(() => { if (!current) setReading(false); }, [current]);
+  return { player, readingLyrics, lyrics,
+    openLyrics() { setReading(true); expand(true); },
+    closeLyrics() { setReading(false); },
+    openQueue() { setReading(false); library.chooseShelf('queue'); expand(true); },
+    minimize() { setReading(false); expand(false); },
+  };
 }

@@ -1,3 +1,4 @@
+import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import { channelLabel, programTime, useLiveGuide, type LiveGuide } from '@mediamanager/app-state/live-tv';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { i18n } from '@mediamanager/i18n';
@@ -140,6 +141,7 @@ function Airtime({ guide, start }: { guide: LiveGuide; start?: string }) {
 }
 
 function LiveChannel({ hub, slotId, channel, insets, close }: { hub: Hub; slotId: string; channel: SourceChannelEntry; insets: Insets; close(): void }) {
+  useForegroundPlayback(true);
   const t = useMessages(), onClose = useRef(close);
   onClose.current = close;
   const [network, setNetwork] = useState<NetworkPlayback>();

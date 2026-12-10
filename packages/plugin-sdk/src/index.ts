@@ -306,9 +306,12 @@ export interface SourceTrackEntry {
 }
 
 export interface SourceLyricLine {
-  start: number;
+  /** Seconds on the audio timeline. Plain text lines have no start time. */
+  start?: number;
   end?: number;
   text: string;
+  /** UTF-16 offsets into text, with an exclusive end offset. */
+  cues?: readonly { from: number; to: number; start: number; end?: number }[];
 }
 
 export interface SourceBookManifest {
@@ -548,7 +551,7 @@ export interface SourceSession {
   browseTracks?(search: string, offset: number, artistId?: string): Promise<SourceMusicPage<SourceTrackEntry>>;
   albumTracks?(albumId: string): Promise<readonly SourceTrackEntry[]>;
   prepareTrack?(trackId: string, profiles: readonly SourceDirectAudioProfile[]): Promise<SourcePreparedStream>;
-  lyrics?(trackId: string): Promise<readonly SourceLyricLine[]>;
+  lyrics?(trackId: string, mediaSourceId?: string): Promise<readonly SourceLyricLine[]>;
   browseBooks?(search: string, offset: number): Promise<SourceCatalogPage>;
   bookManifest?(itemId: string): Promise<SourceBookManifest>;
   /** Open the authorized original for this edition, preserving status, byte headers and streaming body. */

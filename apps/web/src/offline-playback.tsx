@@ -1,4 +1,5 @@
 import { useMessages } from '@mediamanager/i18n/react';
+import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { playFile, type FilePlayback } from './file-player';
@@ -24,6 +25,7 @@ export function OfflinePlayback({ file, item, source, back }: {
   const [audioDelay, setAudioDelay] = useState(0), [subtitleDelay, setSubtitleDelay] = useState(0);
   const { stage, inactive } = useIdleControls(!state.paused && !state.ended ? item.title : null);
   const player = active.current?.player;
+  useForegroundPlayback(opening || !!player);
 
   useEffect(() => {
     let current = true;

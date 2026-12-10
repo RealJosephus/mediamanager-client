@@ -139,6 +139,12 @@ export function openLibrarySource(host?: LibraryHost) {
         void done.finally(() => retiring.delete(done));
       } };
     },
+    // Let the player report its final clock before the library worker shuts down.
+    retainPlaybackStop(done: Promise<void>) {
+      retiring.add(done);
+      const release = () => { retiring.delete(done); };
+      void done.then(release, release);
+    },
     subscribe(listener: () => void) { if (changes) changes.onmessage = listener; },
     subscribeRealtime(listener: (notice: LibraryRealtimeNotice) => void) { onRealtime = listener; },
     close() {
