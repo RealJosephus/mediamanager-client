@@ -5,7 +5,11 @@ interface Controls {
   position(): number;
   duration(): number;
   playbackRate?(): number;
+  previousTrack?(): void;
+  nextTrack?(): void;
+  stop?(): void;
 }
+export type PresentationTransport = Pick<Controls, 'play' | 'pause' | 'seek' | 'previousTrack' | 'nextTrack' | 'stop'>;
 
 const owners = new WeakMap<Navigator, () => void>();
 const viewportStyles = { position: 'fixed', top: '0', right: '0', bottom: '0', left: '0', width: '100dvw', height: '100dvh',
@@ -101,6 +105,9 @@ export function createPlaybackPresentation(container: HTMLElement, controls: Con
     updatePosition();
     const actions = {
       play: () => controls.play(), pause: () => controls.pause(),
+      ...(controls.previousTrack && { previoustrack: controls.previousTrack }),
+      ...(controls.nextTrack && { nexttrack: controls.nextTrack }),
+      ...(controls.stop && { stop: controls.stop }),
       seekto: (detail: MediaSessionActionDetails) => detail.seekTime,
       seekbackward: (detail: MediaSessionActionDetails) => controls.position() - (detail.seekOffset ?? 10),
       seekforward: (detail: MediaSessionActionDetails) => controls.position() + (detail.seekOffset ?? 10),
@@ -111,7 +118,7 @@ export function createPlaybackPresentation(container: HTMLElement, controls: Con
           if (owners.get(navigator) !== relinquish) return;
           void Promise.resolve().then(() => {
             if (owners.get(navigator) !== relinquish) return;
-            const result = actions[action](details);
+            const result = actions[action]?.(details);
             if (typeof result !== 'number') return result;
             const duration = controls.duration();
             if (Number.isFinite(result)) return controls.seek(Math.max(0, Math.min(Number.isFinite(duration) ? duration : Infinity, result)));

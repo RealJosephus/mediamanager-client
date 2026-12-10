@@ -12,6 +12,7 @@ import { Action } from './Action';
 import { createLibraryDeviceId, openLibrary } from './library';
 import { VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
 import { PhotoLibrary } from './PhotoLibrary';
+import { MusicLibrary } from './MusicLibrary';
 import { LibraryAdmin } from './LibraryAdmin';
 
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
@@ -73,6 +74,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   const [alternatives, setAlternatives] = useState<MergedCatalogEntry>();
   const [player, setPlayer] = useState<Run>();
   const [photosOpen, setPhotosOpen] = useState(false);
+  const [musicOpen, setMusicOpen] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const deviceSignIn = useDeviceSignIn();
@@ -91,6 +93,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   const originSlots = slots.filter(slot => slot.playable && !slot.isApiKeyAdmin);
   const sourceSlot = originSlots.find(slot => slot.slotId === scope) ?? originSlots[0];
   const photoSlots = originSlots.filter(slot => slot.capabilities.includes('photos'));
+  const musicSlots = originSlots.filter(slot => slot.capabilities.includes('music'));
   const adminSlot = slots.find(slot => slot.slotId === adminSlotId && slot.capabilities.includes('declarativeAdmin'));
 
   async function load(target: Hub, kind: Shelf, slotId: string, term: string, offset: number): Promise<Catalog> {
@@ -140,7 +143,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   }, []);
 
   useEffect(() => {
-    if (!hub || !slots.length || movie || series || sources || photosOpen) return;
+    if (!hub || !slots.length || movie || series || sources || photosOpen || musicOpen) return;
     let active = true;
     const slot = shelf === 'next' || shelf === 'resume' ? sourceSlot?.slotId : scope;
     load(hub, shelf, slot ?? '', query, 0).then(page => { if (active) setCatalog(page); }, () => {
@@ -280,6 +283,8 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     close={() => setAdminSlotId(undefined)} />;
   if (player) return <VideoPlayer key={player.stream.id} item={{ uri: player.stream.url, name: player.movie.title }}
     insets={insets} close={stopPlayback} network={player.network} />;
+  if (musicOpen && hub && musicSlots.length) return <MusicLibrary hub={hub} slots={musicSlots} insets={insets}
+    currentSlot={sourceSlot?.slotId} close={() => setMusicOpen(false)} />;
   if (photosOpen && hub && photoSlots.length) return <PhotoLibrary hub={hub} slots={photoSlots} insets={insets}
     currentSlot={sourceSlot?.slotId} close={() => setPhotosOpen(false)} />;
 
@@ -377,6 +382,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
         {!!sourceSlot && <Action label={t('library:continueWatching')} checked={shelf === 'resume'} press={() => changeShelf('resume')} />}
         {!!sourceSlot && <Action label={t('library:nextUp')} checked={shelf === 'next'} press={() => changeShelf('next')} />}
         {photoSlots.length > 0 && <Action label={t('player:photos')} press={() => setPhotosOpen(true)} />}
+        {musicSlots.length > 0 && <Action label={t('library:music')} press={() => setMusicOpen(true)} />}
       </View>
       {(shelf === 'movie' || shelf === 'series') && <TextInput accessibilityLabel={t('library:search')} value={search} onChangeText={setSearch}
         className="bg-stage text-ink rounded-lg px-4 py-2 text-xl" onSubmitEditing={() => {

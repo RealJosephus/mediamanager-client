@@ -36,6 +36,8 @@ export interface PlaybackState {
   statistics?: { output?: string; hardwareDecoder?: string; videoCodec?: string };
 }
 export interface NetworkPlayback {
+  audioOnly?: boolean;
+  failed?(): void;
   stream: SourcePreparedStream;
   position: number;
   segments?: readonly SourceMediaSegment[];
@@ -46,6 +48,7 @@ export const supportsVideo = requireOptionalNativeModule("TVPlayback") !== null;
 const Surface = supportsVideo ? requireNativeView<ViewProps & { ref?: Ref<PlaybackHandle>; source?: string }>("TVPlayback") : null;
 
 const styles = StyleSheet.create({
+  audioSurface: { position: 'absolute', width: 1, height: 1 },
   osdHidden: { opacity: 0 },
   headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16 },
   titleText: { flex: 1, flexShrink: 1, backgroundColor: "rgba(10, 10, 10, 0.72)", borderRadius: 10 },
@@ -119,8 +122,8 @@ export function VideoPlayer({ item, close, insets, network }: {
               ? { ...value, duration: previous.duration, seekable: previous.seekable }
               : value);
             if (value.error) throw new Error(value.error);
-            if (network && value.trackRevision) {
-              if (value.trackRevision !== trackRevision.current) {
+            if (network && (value.trackRevision || network.audioOnly && value.ended)) {
+              if (value.trackRevision && value.trackRevision !== trackRevision.current) {
                 trackRevision.current = value.trackRevision;
                 externalIds.current.clear();
               }
@@ -148,7 +151,10 @@ export function VideoPlayer({ item, close, insets, network }: {
           triedFallback.current = true;
           remoteOpen.current = handle.openNetwork(network.stream.fallbackUrl, item.name, network.position);
           void remoteOpen.current.catch(() => undefined);
-        } else if (active) setPollError(reason instanceof Error && reason.message ? reason.message : t('player:stateUnavailable'));
+        } else if (active) {
+          setPollError(reason instanceof Error && reason.message ? reason.message : t('player:stateUnavailable'));
+          network?.failed?.();
+        }
       }
       if (active) timer = setTimeout(read, 300);
     }
@@ -166,7 +172,7 @@ export function VideoPlayer({ item, close, insets, network }: {
   }, []);
 
   const error = commandError || pollError;
-  const shouldAutoHide = Boolean(osdVisible && state && !state.paused && !state.ended && !error && !statistics && !menuOpen && state.time >= 1);
+  const shouldAutoHide = Boolean(!network?.audioOnly && osdVisible && state && !state.paused && !state.ended && !error && !statistics && !menuOpen && state.time >= 1);
   useEffect(() => {
     if (!shouldAutoHide) {
       setOsdVisible(true);
@@ -232,6 +238,19 @@ export function VideoPlayer({ item, close, insets, network }: {
   const formattedNotice = state?.outputNotice
     ? (state.outputNotice.startsWith("Direct playback failed") ? t('player:directOutputFallback') : state.outputNotice)
     : "";
+
+  if (network?.audioOnly) return <View className="gap-2">
+    {Surface && <Surface ref={surface} style={styles.audioSurface} />}
+    <View className="flex-row items-center gap-3">
+      <Action label={t(playLabel)} press={() => command(handle => handle.setPaused(null))} />
+      {canSeek && <>
+        <Action label={t('player:backThirty')} press={() => seekBy(-30)} />
+        <Action label={t('player:forwardThirty')} press={() => seekBy(30)} />
+      </>}
+      <Text style={styles.tabularTime} className="text-osd text-lg px-2 py-1">{formatPlaybackTime(displayTime)} / {formatPlaybackTime(duration || NaN)}</Text>
+    </View>
+    {error && <Text accessibilityRole="alert" className="text-osd">{t('player:playbackFailed')}</Text>}
+  </View>;
 
   return <View className="flex-1 bg-black">
     {Surface ? <Surface ref={surface} source={network ? undefined : item.uri} style={StyleSheet.absoluteFill} /> : null}

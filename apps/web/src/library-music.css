@@ -1,0 +1,13 @@
+.music-library .library-search, .music-library .library-detail-actions, .music-library > p { margin-block: 1rem; }
+.music-cover { flex: none; width: 3rem; height: 3rem; object-fit: cover; border-radius: .65rem; }
+.music-cover.artist { border-radius: 50%; }
+.music-list { margin-block: 1rem; }
+.music-list h2 { margin-block: 1.25rem .4rem; font-weight: 600; }
+.music-row { display: flex; align-items: center; gap: .75rem; border-block-end: 1px solid var(--color-line); }
+.music-item { display: flex; align-items: center; gap: .85rem; flex: 1; min-width: 0; min-height: 48px; padding: .5rem; text-align: start; overflow-wrap: anywhere; }
+.music-item:hover, .music-item[aria-current="true"] { background: #1d1d1f; }
+.music-item small { display: block; color: var(--color-secondary-ink); }
+.music-number, .music-player label { font-variant-numeric: tabular-nums; }
+.music-player { position: sticky; inset-block-end: 0; z-index: 1; margin-block-start: 1rem; border: 1px solid var(--color-line); border-radius: 1rem; background: #161616; padding: .85rem 1rem; }
+.music-player .library-nav { margin-block: .5rem; }
+.music-player input[type="range"] { accent-color: white; }
