@@ -157,6 +157,8 @@ jobs:
           $env:MEDIAMANAGER_MPV_LOG = Join-Path (Resolve-Path .test-output).Path 'desktop-player.log'
           # WebView2 150+ ignores environment-supplied CDP flags in elevated applications.
           Copy-Item -LiteralPath '.test-input/native/Color change.mkv' -Destination '.test-input/native/library-fixture.mkv'
+          # The hosted runner has no WASAPI endpoint. Exercise mpv's decoded audio clock.
+          $env:MEDIAMANAGER_TEST_NULL_AUDIO = '1'
           gsudo.exe --integrity Medium node tests/native/windows-library.mjs apps/tauri/target/debug/mediamanager-desktop.exe .test-input/native/library-fixture.mkv $libraryTestData
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tests/native/windows-desktop.py apps/tauri/target/debug/mediamanager-desktop.exe '.test-input/native/Color change.mkv'

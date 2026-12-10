@@ -115,7 +115,10 @@ export function NativePlayerApp() {
       if (event.key === 'Escape' && !event.defaultPrevented && settingsOpen) {
         event.preventDefault(); setSettingsOpen(false); document.getElementById('native-settings-toggle')?.focus();
       }
-    }}><StatisticsPanel read={readNativeStatistics} />
+    }}>
+      {state.trackRevision ? <NativeTrackMenus key={state.trackRevision} revision={state.trackRevision}
+        tracks={media?.tracks ?? []} onRead={setTrackList} /> : null}
+      <StatisticsPanel read={readNativeStatistics} />
       <PlaybackFilterControls key={'filters-' + state.trackRevision} target={filterTarget} />
       <VideoShaderControls key={'shader-' + state.trackRevision} target={shaderTarget} />
       {state.trackRevision ? <DanmakuPanel key={'comments-' + state.trackRevision} stage={stage} host={nativeHost}
@@ -123,8 +126,6 @@ export function NativePlayerApp() {
         fingerprint={{ title: state.title.replace(/\.[^.]+$/, ''), fileName: state.title, durationSeconds: state.duration }}
         clock={state} readFingerprint={() => invoke('playback_fingerprint', { revision: state.trackRevision })}
         readLocalSidecar={state.canReadLocalCompanion ? () => invoke('playback_comment_sidecar', { revision: state.trackRevision }) : undefined} /> : null}
-      {state.trackRevision ? <NativeTrackMenus key={state.trackRevision} revision={state.trackRevision}
-        tracks={media?.tracks ?? []} onRead={setTrackList} /> : null}
       {state.pictureInPictureAvailable && <button className="secondary" onClick={() => void command('picture_in_picture')}>
         {t('player:pictureInPicture')}</button>}
       {state.immersiveAvailable && <HeadsetOptions key={state.documentRevision ?? state.title}

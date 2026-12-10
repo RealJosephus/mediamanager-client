@@ -47,14 +47,12 @@ export function MusicLibrary({ hub, slots, currentSlot, insets, expanded, expand
           {readingLyrics ? t('library:lyrics') : route.album?.title ?? route.artist?.title ?? t('library:music')}
         </Text>
         <Action label={t(readingLyrics || library.nested ? 'library:musicBack' : 'common:close')} press={back} />
-        {current && <Action label={t('library:minimizePlayer')} press={listening.minimize} />}
       </View>
       {library.storageError && <View className="flex-row items-center gap-3">
         <Text accessibilityRole="alert" className="text-ink">{t('library:musicStorageError')}</Text>
         <Action label={t('common:retry')} press={library.retryStorage} />
       </View>}
       {!library.queueReady && !library.storageError && <Text className="text-secondary">{t('library:loading')}</Text>}
-      {library.queueReady && !readingLyrics && <MusicCatalog library={library} slots={slots} />}
     </>}
     {current && <View className={expanded ? (readingLyrics ? 'flex-1 rounded-lg bg-stage p-3 gap-2' : 'rounded-lg bg-stage p-3 gap-2')
       : 'flex-row flex-wrap justify-center items-center rounded-full bg-stage px-4 py-2 gap-2'}>
@@ -78,6 +76,7 @@ export function MusicLibrary({ hub, slots, currentSlot, insets, expanded, expand
       </View>}
       {player.reportError && <Text accessibilityRole="alert" className="text-osd">{t('library:reportError')}</Text>}
       <View className="flex-row items-center gap-3">
+        {expanded && <Action label={t('library:minimizePlayer')} press={listening.minimize} />}
         {library.previous && <Action label={t('library:previousTrack')} press={() => library.step(current.key, -1)} />}
         {library.next && <Action label={t('library:nextTrack')} press={() => library.step(current.key, 1)} />}
         {expanded && <Action label={t('player:stop')} press={library.stop} />}
@@ -85,6 +84,7 @@ export function MusicLibrary({ hub, slots, currentSlot, insets, expanded, expand
         {!readingLyrics && <Action label={t('library:lyrics')} press={listening.openLyrics} />}
       </View>
     </View>}
+    {expanded && library.queueReady && !readingLyrics && <MusicCatalog library={library} slots={slots} />}
   </View>;
 }
 

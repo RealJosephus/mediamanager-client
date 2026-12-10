@@ -1,7 +1,7 @@
 import type { LibraryBook } from '@mediamanager/app-state/library';
 import type { SourceBookProgressInput } from '@mediamanager/plugin-sdk';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, BackHandler, Pressable, Text, TextInput, TVFocusGuideView, useTVEventHandler, View } from 'react-native';
+import { AppState, BackHandler, findNodeHandle, Pressable, Text, TextInput, TVFocusGuideView, useTVEventHandler, View, type PressableInstance } from 'react-native';
 import { Action } from '../Action';
 import { BookSurface, type SurfaceHandle } from './BookSurface';
 import { bookProgress, type Location, type ReaderEvent } from './session';
@@ -20,6 +20,10 @@ export function BookReader({ book, insets, save, close }: {
   const [password, setPassword] = useState(''), [prompt, setPrompt] = useState<'first' | 'wrong'>();
   const [attempt, setAttempt] = useState(0), [busy, setBusy] = useState(true);
   const [initial, setInitial] = useState(book);
+  const [footerEntry, setFooterEntry] = useState<number>();
+  const footerRef = useCallback((button: PressableInstance | null) => {
+    setFooterEntry(button ? findNodeHandle(button) ?? undefined : undefined);
+  }, []);
 
   const flush = useCallback(async () => {
     try { await reports.flush(); if (mounted.current) setSaveError(false); return true; }
@@ -84,18 +88,21 @@ export function BookReader({ book, insets, save, close }: {
     <TVFocusGuideView trapFocusLeft trapFocusRight style={{ flex: 1 }}>
       <Pressable focusable={!prompt && !failed} accessible accessibilityRole="button" accessibilityLabel={excerpt ? 'Reading page · ' + excerpt : 'Reading page'}
         hasTVPreferredFocus={!prompt && !failed} onFocus={() => { pageFocused.current = true; }} onBlur={() => { pageFocused.current = false; }}
+        nextFocusDown={footerEntry}
         onPress={() => turn(1)} className="flex-1 overflow-hidden rounded-lg border-2 border-transparent focus:border-white bg-stage">
-        <View pointerEvents="none" style={{ flex: 1 }}>
+        <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flex: 1 }}>
           <BookSurface key={attempt} ref={surface} book={initial} event={event} />
         </View>
       </Pressable>
     </TVFocusGuideView>
-    {prompt && <View className="flex-row items-center gap-2">
+    {prompt && <View className="gap-2">
       <Text className="text-ink text-lg">{prompt === 'wrong' ? 'Incorrect PDF password' : 'PDF password'}</Text>
-      <TextInput accessibilityLabel="PDF password" secureTextEntry autoFocus autoCapitalize="none" autoCorrect={false} value={password}
-        returnKeyType="go" submitBehavior="blurAndSubmit" onChangeText={setPassword} onSubmitEditing={e => unlock(e.nativeEvent.text)}
-        className="flex-1 bg-stage text-ink rounded-lg p-2 text-lg border-2 border-transparent focus:border-white" />
-      <Action label="Open PDF" press={() => unlock()} disabled={!password} />
+      <View className="flex-row items-center gap-2">
+        <Action label="Open PDF" press={() => unlock()} disabled={!password} />
+        <TextInput accessibilityLabel="PDF password" secureTextEntry autoFocus autoCapitalize="none" autoCorrect={false} value={password}
+          returnKeyType="go" submitBehavior="blurAndSubmit" onChangeText={setPassword} onSubmitEditing={e => unlock(e.nativeEvent.text)}
+          className="flex-1 bg-stage text-ink rounded-lg p-2 text-lg border-2 border-transparent focus:border-white" />
+      </View>
     </View>}
     {failed && <View className="flex-row gap-3 items-center">
       <Text accessibilityRole="alert" className="text-ink text-lg">This page could not be opened.</Text>
@@ -107,7 +114,7 @@ export function BookReader({ book, insets, save, close }: {
       <Action label="Leave without saving" press={() => { discard.current = true; leaving.current = true; close(); }} />
     </View>}
     <View className="flex-row gap-2">
-      <Action label="Back to books" press={() => void back()} />
+      <Action ref={footerRef} label="Back to books" press={() => void back()} />
       <Action label="Previous page" disabled={!previous || !!prompt || failed} press={() => turn(-1)} />
       <Action label="Next page" disabled={!next || !!prompt || failed} press={() => turn(1)} />
       <Action label={finished ? 'Finished' : 'Mark as read'} disabled={!location || finished || busy || failed} press={() => {

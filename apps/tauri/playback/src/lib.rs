@@ -262,6 +262,12 @@ impl<S> NativePlayer<S> {
                 mpv::mpv_set_option_string(core.as_ptr(), c"log-file".as_ptr(), path.as_ptr())
             })?;
         }
+        #[cfg(all(windows, debug_assertions))]
+        if std::env::var("MEDIAMANAGER_TEST_NULL_AUDIO").as_deref() == Ok("1") {
+            check(unsafe {
+                mpv::mpv_set_option_string(core.as_ptr(), c"ao".as_ptr(), c"null".as_ptr())
+            })?;
+        }
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         unsafe {
             mpv::mpv_request_log_messages(core.as_ptr(), c"v".as_ptr());
