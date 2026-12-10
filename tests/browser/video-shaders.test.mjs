@@ -15,7 +15,8 @@ import { listVideoShaderPasses } from '../../packages/plugins/shader-pack/shader
 const mesa = process.env.SHADER_TEST_VULKAN === 'mesa';
 const launchOptions = { channel: 'chromium', headless: !mesa, args: mesa ? [
   '--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--use-angle=vulkan', '--use-vulkan=native',
-  '--enable-features=Vulkan,DefaultANGLEVulkan,VulkanFromANGLE', '--disable-vulkan-surface', '--disable-gpu-watchdog',
+  '--enable-features=Vulkan,DefaultANGLEVulkan,VulkanFromANGLE', '--enable-skia-graphite',
+  '--skia-graphite-dawn-backend=vulkan', '--disable-vulkan-surface', '--disable-gpu-watchdog',
 ] : [] };
 
 async function shaderPage(t) {
