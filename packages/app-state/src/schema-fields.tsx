@@ -2,7 +2,7 @@ import { fieldValueError, isInputField, isPathRuleList, isStringMap, isUiFieldVi
   type UiFieldValue, type UiSchemaDocument, type UiSchemaField, type UiSchemaOption } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 
-type ButtonProps = { label: string; press(): void; disabled?: boolean };
+type ButtonProps = { label: string; press(): void; disabled?: boolean; preferred?: boolean };
 export interface FieldControls {
   Group: ComponentType<{ label?: string; children: ReactNode }>;
   Notice: ComponentType<{ label?: string; text: string; error?: boolean }>;
@@ -12,7 +12,9 @@ export interface FieldControls {
     field?: UiSchemaField; multiline?: boolean }>;
   Choices: ComponentType<{ label: string; choices: readonly UiSchemaOption[]; selected: readonly string[];
     choose(value: string): void; multiple?: boolean; disabled: boolean }>;
-  Confirm: ComponentType<{ label: string; message: string; cancel(): void; accept(): void }>;
+  Dialog: ComponentType<{ label: string; alert?: boolean; cancel(): void; children: ReactNode }>;
+  importLabel?: string;
+  exportLabel?: string;
   importRules(scope: string, field: UiSchemaField): Promise<string | undefined>;
   exportRules(scope: string, field: UiSchemaField, text: string): Promise<string | undefined>;
 }
@@ -21,6 +23,7 @@ interface FieldActions {
   canEdit?(id: string): boolean;
   act?(id: string): void;
   browse?(id: string, parent?: string): Promise<readonly UiSchemaOption[]>;
+  directoryChosen?(id: string, trail: readonly string[]): void;
   document?(pageId: unknown): (() => void) | undefined;
 }
 
@@ -34,7 +37,7 @@ interface FieldProps extends FieldActions {
   label: string; description: string; confirmation: string; choices: readonly UiSchemaOption[]; set(value: UiFieldValue): void;
 }
 
-function MapField({ controls: { Group, Input, Button, Notice }, value, label, set, disabled }: FieldProps) {
+function MapField({ controls: { Group, Input, Button, Notice, Dialog }, value, label, set, disabled }: FieldProps) {
   const [entry, edit] = useState<{ original?: string; key: string; text: string }>();
   const [error, setError] = useState('');
   const map = value ?? {};
@@ -43,11 +46,12 @@ function MapField({ controls: { Group, Input, Button, Notice }, value, label, se
   return <Group label={label}>
     {Object.entries(map).map(([key, text]) => <Group key={key}>
       <Notice label={key} text={text} />
-      <Button label={'Edit ' + key} disabled={disabled || !!entry} press={() => edit({ original: key, key, text })} />
-      <Button label={'Remove ' + key} disabled={disabled || !!entry} press={() =>
+      <Button label={'Edit ' + key} disabled={disabled} press={() => edit({ original: key, key, text })} />
+      <Button label={'Remove ' + key} disabled={disabled} press={() =>
         set(Object.fromEntries(Object.entries(map).filter(([id]) => id !== key)))} />
     </Group>)}
-    {entry ? <>
+    <Button label="Add entry" disabled={disabled} press={() => edit({ key: '', text: '' })} />
+    {entry && <Dialog label={label} cancel={finish}>
       <Input label="Key" value={entry.key} disabled={disabled} change={key => edit({ ...entry, key })} />
       <Input label="Value" value={entry.text} disabled={disabled} change={text => edit({ ...entry, text })} />
       {error && <Notice text={error} error />}
@@ -60,8 +64,8 @@ function MapField({ controls: { Group, Input, Button, Notice }, value, label, se
         next.set(entry.key, entry.text);
         set(Object.fromEntries(next)); finish();
       }} />
-      <Button label="Cancel edit" disabled={disabled} press={finish} />
-    </> : <Button label="Add entry" disabled={disabled} press={() => edit({ key: '', text: '' })} />}
+      <Button label="Cancel edit" press={finish} />
+    </Dialog>}
   </Group>;
 }
 
@@ -82,7 +86,7 @@ function PathRules({ controls: { Group, Input, Button, Choices, Notice }, value,
   </Group>;
 }
 
-function DirectoryField({ controls: { Group, Choices, Button, Notice }, field, choices, label, value, set, browse, disabled }: FieldProps) {
+function DirectoryField({ controls: { Group, Choices, Button, Notice, Dialog }, field, choices, label, value, set, browse, directoryChosen, disabled }: FieldProps) {
   const [entries, list] = useState<readonly UiSchemaOption[]>(), [trail, move] = useState<readonly UiSchemaOption[]>([]);
   const [loading, wait] = useState(false), [error, fail] = useState(false);
   const generation = useRef(0);
@@ -103,21 +107,23 @@ function DirectoryField({ controls: { Group, Choices, Button, Notice }, field, c
     {choices.length ? <Choices label="Directory" choices={choices} selected={typeof value === 'string' ? [value] : []}
       choose={set} disabled={disabled} /> : <>
       <Notice text={typeof value === 'string' && value ? value : 'No directory selected.'} />
-      {!entries && <Button label="Browse directories" disabled={disabled || loading || !browse} press={() => void visit([])} />}
+      <Button label="Browse directories" disabled={disabled || !browse} press={() => void visit([])} />
       {!browse && <Notice text="Directory browsing is unavailable for this provider." />}
-      {entries && <>
+      {(entries || loading || error) && <Dialog label={label} cancel={close}>
         <Notice label="Location" text={current?.value ?? 'Available directories'} />
-        {!!entries.length && <Choices label="Open directory" choices={entries} selected={[]} disabled={disabled || loading}
+        {!!entries?.length && <Choices label="Open directory" choices={entries} selected={[]} disabled={disabled || loading}
           choose={id => { const entry = entries.find(item => item.value === id); if (entry) void visit([...trail, entry]); }} />}
-        {!entries.length && <Notice text="No subdirectories." />}
+        {entries && !entries.length && <Notice text="No subdirectories." />}
         {current && <>
-          <Button label="Use this directory" disabled={disabled || loading} press={() => { set(current.value); close(); }} />
+          <Button label="Use this directory" disabled={disabled || loading} press={() => {
+            directoryChosen?.(field.id, trail.map(entry => entry.value)); set(current.value); close();
+          }} />
           <Button label="Parent directory" disabled={disabled || loading} press={() => void visit(trail.slice(0, -1))} />
         </>}
-        <Button label="Cancel browsing" disabled={disabled} press={close} />
-      </>}
-      {loading && <Notice text="Loading directories…" />}
-      {error && <Notice text="Could not list directories." error />}
+        {loading && <Notice text="Loading directories…" />}
+        {error && <Notice text="Could not list directories." error />}
+        <Button label="Cancel browsing" press={close} />
+      </Dialog>}
     </>}
     {!field.required && !!value && <Button label="Clear directory" disabled={disabled} press={() => { set(''); close(); }} />}
   </Group>;
@@ -150,15 +156,16 @@ function RuleEditor({ controls, scope, field, label, value, set, disabled }: Fie
   }
   return <Group>
     <Input field={field} label={label} value={text} multiline disabled={busy || disabled} change={next => { report(undefined); set(next); }} />
-    <Button label="Import rules" disabled={busy || disabled} press={() => void transfer(true)} />
-    <Button label="Export rules" disabled={busy || disabled || !validRuleText(text, field.ruleFormat)} press={() => void transfer(false)} />
+    {field.ruleFormat === 'regex' && <Notice text="Use one regular expression per line." />}
+    <Button label={controls.importLabel ?? 'Import rules'} disabled={busy || disabled} press={() => void transfer(true)} />
+    <Button label={controls.exportLabel ?? 'Export rules'} disabled={busy || disabled || !validRuleText(text, field.ruleFormat)} press={() => void transfer(false)} />
     {message && <Notice {...message} />}
   </Group>;
 }
 
 function SchemaField(props: FieldProps) {
   const { field, label, choices, confirmation, description, value, set, disabled, controls, act } = props;
-  const { Input, Choices, Switch, Notice, Confirm, Button } = controls;
+  const { Input, Choices, Switch, Notice, Dialog, Button } = controls;
   const [confirm, ask] = useState(false);
   switch (field.kind) {
     case 'text': case 'secret': case 'number':
@@ -167,7 +174,7 @@ function SchemaField(props: FieldProps) {
     case 'switch': return <Switch label={label} checked={value === true} disabled={disabled} press={() => set(value !== true)} />;
     case 'select': return <Choices label={label} choices={choices} disabled={disabled} selected={typeof value === 'string' ? [value] : []} choose={set} />;
     case 'multiselect': {
-      const selected: string[] = Array.isArray(value) ? value : [];
+      const selected: string[] = Array.isArray(value) ? value.filter(id => choices.some(option => option.value === id)) : [];
       return <Choices label={label} choices={choices} disabled={disabled} selected={selected} multiple
         choose={id => set(selected.includes(id) ? selected.filter(value => value !== id) : [...selected, id])} />;
     }
@@ -179,12 +186,19 @@ function SchemaField(props: FieldProps) {
       : typeof value === 'string' ? value : JSON.stringify(value, null, 2)} />;
     case 'danger-action': return <>
       <Button label={label} disabled={disabled || !act} press={() => ask(true)} />
-      {confirm && !disabled && act && <Confirm label={label} message={confirmation} cancel={() => ask(false)}
-        accept={() => { ask(false); act(field.id); }} />}
+      {!act && <Notice text="This provider has no action available here." />}
+      {confirm && !disabled && act && <Dialog alert label={label} cancel={() => ask(false)}>
+        <Notice text={confirmation} />
+        <Button label="Cancel" preferred press={() => ask(false)} />
+        <Button label={label} press={() => { ask(false); act(field.id); }} />
+      </Dialog>}
     </>;
     case 'sandbox-html-link': {
       const open = props.document?.(value);
-      return <Button label={label} disabled={disabled || !open} press={() => open?.()} />;
+      return <>
+        <Button label={label} disabled={disabled || !open} press={() => open?.()} />
+        {!props.document && <Notice text="This entry requires an authorized configuration page." />}
+      </>;
     }
     default: {
       const unsupported: never = field.kind;
@@ -197,7 +211,7 @@ export function SchemaFields({ controls, schema, sectionId, locale, scope, busy,
   const { Group, Notice } = controls;
   const text = (key: string | undefined, fallback: string) => resolveSchemaText(schema, key, fallback, locale);
   return <>{schema.sections.filter(group => sectionId === undefined || group.id === sectionId).map(group =>
-    <Group key={group.id} label={!sectionId && schema.sections.length > 1 ? text(group.titleKey, group.title) : undefined}>
+    <Group key={JSON.stringify([scope, group.id])} label={!sectionId && schema.sections.length > 1 ? text(group.titleKey, group.title) : undefined}>
       {group.fields.filter(field => isUiFieldVisible(field, values)).map(field => {
         const label = text(field.labelKey, field.label);
         const value = Object.hasOwn(values, field.id) ? values[field.id] : field.defaultValue;

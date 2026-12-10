@@ -51,9 +51,13 @@ export async function makeDepthFixture(work) {
   }));
   const entry = 'code/describe.js';
   const manifest = { id: fixtureId, name: 'Studio Depth', version: '1.0.0', slot: 'spatial-depth',
-    defaultEnabled: false, requiredHostCapabilities: ['vulkanFp16'], entry, assets: [...files].reverse() };
+    defaultEnabled: false, requiredHostCapabilities: ['vulkanFp16'], entry, assets: [...files].reverse(),
+    uiSchema: { version: 1, sections: [{ id: 'timing', title: 'Timing', fields: [
+      { id: 'delay', label: 'Model frame delay', kind: 'number', min: 1, max: 3, step: 1, defaultValue: d.targetDelayFrames },
+    ] }] } };
   await put(entry, 'if (!(self instanceof DedicatedWorkerGlobalScope) || typeof document !== "undefined" || self.__TAURI_INTERNALS__) throw Error("Expected an isolated worker");\n'
-    + 'export function describeSpatialDepth() { return ' + JSON.stringify(d) + '; }\n');
+    + 'export function describeSpatialDepth(values) { const descriptor = ' + JSON.stringify(d) + ';\n'
+    + '  return { ...descriptor, targetDelayFrames: values.delay ?? descriptor.targetDelayFrames }; }\n');
   await put('manifest.json', JSON.stringify(manifest));
   await stageDepthPackages(root, assets);
   // Expected descriptor for the JVM installation test. Plugin JS only runs in the browser worker.

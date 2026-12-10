@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
-import { defaultValuesForSchema, pluginInputValues, validateUiSchema, validRuleText,
+import { defaultValuesForSchema, pluginInputValues, restoreSchemaValues, validateUiSchema, validRuleText,
   type SourceAdminState, type SourcePlugin, type UiSchemaDocument } from '../../packages/plugin-sdk/src/index.ts';
 import { connectSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 
@@ -24,6 +24,7 @@ test('form values retain structured defaults and submit visible declared inputs 
   ] }] };
   assert.equal(validateUiSchema(schema).valid, true);
   const defaults = defaultValuesForSchema(schema);
+  assert.deepEqual(restoreSchemaValues(schema, null), defaults);
   const inputs = pluginInputValues(schema, { ...defaults, ready: true, reset: true, doc: 'page', other: 'ignored', secret: 'private' });
   assert.deepEqual(inputs, { name: '', mode: 'a,b', advanced: false, level: 0.3, choices: ['a,b'],
     aliases: { key: 'value' }, paths: [{ path: '/', value: 'root' }], mount: '', regex: 'a.+' });
@@ -35,6 +36,11 @@ test('form values retain structured defaults and submit visible declared inputs 
   assert.equal(validRuleText('hello.*\n[abc]', 'regex'), true);
   assert.equal(validRuleText('hello\n[a', 'regex'), false);
   assert.equal(validRuleText('not JSON', undefined), false);
+  const saved = restoreSchemaValues(schema, { choices: 'c', aliases: '{"old":"label"}', paths: '[{"path":"/old","value":"x"}]', ready: true });
+  assert.deepEqual(saved.choices, ['c']);
+  assert.deepEqual(saved.aliases, { old: 'label' });
+  assert.deepEqual(saved.paths, [{ path: '/old', value: 'x' }]);
+  assert.equal(Object.hasOwn(saved, 'ready'), false);
 });
 
 test('directory grants and confirmed action inputs belong to one field, slot and revision', async () => {
@@ -44,6 +50,7 @@ test('directory grants and confirmed action inputs belong to one field, slot and
       { kind: 'status-card', id: 'info', label: 'Status' },
     ] }, { id: 'run', title: 'Task', fields: [
       { kind: 'text', id: 'argument', label: 'Argument', required: true },
+      { kind: 'switch', id: 'notify', label: 'Notify when complete', defaultValue: true },
       { kind: 'danger-action', id: 'run', label: 'Run', confirmMessage: 'Run task?' },
     ] },
   ] }, values: { info: 'ok' }, editableFields: ['one', 'two', 'info', 'undeclared'], baselineSnapshot: { preserved: true } };
@@ -68,6 +75,7 @@ test('directory grants and confirmed action inputs belong to one field, slot and
   const first = await connect(), second = await connect();
   const a = await hub.loadAdminView(first), b = await hub.loadAdminView(second);
   assert.deepEqual(a.editableFields, ['one', 'two']);
+  assert.equal(a.values.notify, true);
   await assert.rejects(hub.browseAdminDirectory(first, a.revision, 'one', '/other'), /forbidden/);
   assert.deepEqual(await hub.browseAdminDirectory(first, a.revision, 'one'), [{ value: '/dir', label: 'Directory' }]);
   await assert.rejects(hub.browseAdminDirectory(first, a.revision, 'two', '/dir'), /forbidden/);

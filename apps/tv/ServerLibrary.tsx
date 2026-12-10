@@ -258,7 +258,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   };
   const startLogin = (plugin: RegisteredSourcePluginInfo) => {
     setValues(defaultValuesForSchema(plugin.uiSchema));
-    device.current = null; setLogin(plugin);
+    device.current = createLibraryDeviceId(); setLogin(plugin);
   };
 
   if (groupSlot && hub) return <SyncPlay key={groupSlot.slotId} slot={groupSlot} hub={hub} insets={insets}
@@ -294,7 +294,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
       <Text className="text-secondary text-lg">{t('library:deviceSignInPending')}</Text>
       <Action label={t('common:cancel')} preferred press={deviceSignIn.cancel} />
     </View> : hub && login ? <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, padding: 3 }}>
-      {login.uiSchema && <PluginFields key={login.id} scope={login.id} schema={login.uiSchema} locale={i18n.resolvedLanguage ?? 'en-US'}
+      {login.uiSchema && <PluginFields key={login.id} scope={JSON.stringify([login.id, device.current])} schema={login.uiSchema} locale={i18n.resolvedLanguage ?? 'en-US'}
         values={values} busy={busy} change={(id, value) => setValues(prev => ({ ...prev, [id]: value }))}
         inputRef={(id, input) => { if (input) credentials.current.set(id, input); else credentials.current.delete(id); }}
         lastInput={inputFields.at(-1)?.id} submit={id => {

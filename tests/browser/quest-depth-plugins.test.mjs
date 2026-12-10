@@ -43,10 +43,13 @@ test('a second packaged model can be selected from the headset panel and runs on
   assert.equal(await page.evaluate(() => window.headsetRequest.depth), undefined);
   await first.click(); await studio.click();
   assert.equal(await first.getAttribute('aria-checked'), 'false');
+  const delay = page.getByRole('spinbutton', { name: 'Model frame delay' });
+  assert.equal(await delay.inputValue(), String(fixtureDescriptor.targetDelayFrames));
+  await delay.fill('2');
   assert.deepEqual(scripts, []);
   await page.getByRole('button', { name: 'Enter headset view' }).click();
   await page.waitForFunction(() => window.headsetRequest?.depth);
-  assert.deepEqual(await page.evaluate(() => window.headsetRequest.depth), { ...fixtureDescriptor, pluginId: fixtureId, strength: 0.5 });
+  assert.deepEqual(await page.evaluate(() => window.headsetRequest.depth), { ...fixtureDescriptor, targetDelayFrames: 2, pluginId: fixtureId, strength: 0.5 });
   assert.deepEqual(scripts, ['spatial-depth/' + fixtureId + '/code/describe.js']);
   await page.evaluate(() => { window.movie = { title: 'Academy.mkv', documentRevision: 2, displayAspect: 4 / 3 }; });
   await page.getByRole('heading', { name: 'Academy.mkv' }).waitFor();

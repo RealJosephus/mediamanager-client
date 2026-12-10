@@ -10,7 +10,7 @@ const controls: FieldControls = {
   Group: ({ label, children }) => label
     ? <fieldset className="schema-section"><legend>{label}</legend>{children}</fieldset>
     : <div className="schema-section">{children}</div>,
-  Button: ({ label, press, disabled }) => <button type="button" className="secondary" disabled={disabled} onClick={press}>{label}</button>,
+  Button: ({ label, press, disabled, preferred }) => <button type="button" className="secondary" autoFocus={preferred} disabled={disabled} onClick={press}>{label}</button>,
   Switch: ({ label, checked, press, disabled }) => <SettingSwitch label={label} checked={checked} disabled={disabled} onChange={press} />,
   Choices: ({ label, choices, selected, multiple, disabled, choose }) => <ChoiceMenu label={label} choices={choices} value={selected[0]}
     selectedValues={multiple ? selected : undefined} disabled={disabled} onChange={choose} />,
@@ -24,19 +24,17 @@ const controls: FieldControls = {
       min={field?.min} max={field?.max} step={field?.kind === 'number' ? field.step ?? 'any' : undefined}
       required={field?.required} disabled={disabled} autoComplete={field?.autocomplete} autoCapitalize="none" spellCheck={false}
       value={value} onChange={event => change(event.currentTarget.value)} />}</label>,
-  Confirm: function Confirmation({ label, message, cancel, accept }) {
+  Dialog: function FieldDialog({ label, alert, cancel, children }) {
     const ref = useRef<HTMLDialogElement>(null);
     useLayoutEffect(() => {
       const dialog = ref.current!;
       dialog.showModal();
       return () => dialog.close();
     }, []);
-    return <dialog ref={ref} role="alertdialog" aria-label={label} className="schema-confirm"
-      onCancel={event => { event.preventDefault(); cancel(); }}>
-      <p>{message}</p><div className="library-detail-actions">
-        <button type="button" className="secondary" autoFocus onClick={cancel}>Cancel</button>
-        <button type="button" className="primary" onClick={accept}>{label}</button>
-      </div>
+    return <dialog ref={ref} role={alert ? 'alertdialog' : 'dialog'} aria-label={label} className="schema-dialog"
+      onCancel={event => { event.preventDefault(); cancel(); }}
+      onKeyDown={event => { if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault(); }}>
+      <div className="schema-section">{children}</div>
     </dialog>;
   },
   async importRules(_scope, field) {

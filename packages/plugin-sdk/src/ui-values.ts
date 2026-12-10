@@ -114,6 +114,25 @@ function visibleInputs(schema: UiSchemaDocument | undefined, values: SourcePlugi
   return schema?.sections.flatMap(section => section.fields.filter(field => isInputField(field) && isUiFieldVisible(field, values))) ?? [];
 }
 
+export function restoreSchemaValues(schema: UiSchemaDocument | undefined, saved: unknown) {
+  const values = defaultValuesForSchema(schema);
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return values;
+  const record = saved as Readonly<Record<string, unknown>>;
+  for (const section of schema?.sections ?? []) for (const field of section.fields) {
+    if (!isInputField(field) || !Object.hasOwn(record, field.id)) continue;
+    let value = record[field.id];
+    // Older option forms persisted multi-choice IDs as CSV and table drafts as text.
+    if (typeof value === 'string') {
+      if (field.kind === 'multiselect') value = field.options?.some(option => option.value === value) ? [value] : value.split(',').filter(Boolean);
+      else if (field.kind === 'key-value-table' || field.kind === 'path-rules') {
+        try { value = JSON.parse(value); } catch { continue; }
+      }
+    }
+    if (value !== undefined && !fieldValueError({ ...field, required: false }, value)) values[field.id] = value as UiFieldValue;
+  }
+  return values;
+}
+
 export function schemaInputError(schema: UiSchemaDocument | undefined, values: SourcePluginFieldValues) {
   for (const field of visibleInputs(schema, values)) {
     const error = fieldValueError(field, Object.hasOwn(values, field.id) ? values[field.id] : undefined);

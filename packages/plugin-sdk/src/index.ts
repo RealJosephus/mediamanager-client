@@ -38,9 +38,10 @@ export type SourceDomainCapability =
 
 export type SourcePluginErrorCode = 'address' | 'unauthorized' | 'forbidden' | 'unsupported' | 'response' | 'request';
 
+/** Multi-choice values are option IDs, key-value tables are string maps and path rules preserve row order. */
 export type UiFieldValue = string | number | boolean | readonly string[] | Readonly<Record<string, string>> | readonly UiPathRule[];
 export type SourcePluginFieldValues = Readonly<Record<string, UiFieldValue | undefined>>;
-export { defaultValuesForSchema, isInputField, isUiFieldVisible, schemaInputError, pluginInputValues, fieldValueError, validRuleText,
+export { defaultValuesForSchema, restoreSchemaValues, isInputField, isUiFieldVisible, schemaInputError, pluginInputValues, fieldValueError, validRuleText,
   isStringMap, isPathRuleList, ruleFileLimit } from './ui-values.ts';
 
 export interface SourceRequestInit extends RequestInit {
@@ -450,6 +451,7 @@ export type SyncEvent =
 
 export interface SourceAdminState {
   schema: UiSchemaDocument;
+  /** A sandbox-html-link value names a requiresHtml page in this view. Only the provider can supply its document. */
   pages?: readonly (UiSchemaOption & { requiresHtml?: boolean })[];
   document?: {
     origin: string;
@@ -571,7 +573,9 @@ export interface SourceSession {
   syncClock?(): Promise<{ receivedMs: number; sentMs: number }>;
   sendSyncAction?(action: SyncAction): Promise<void>;
   decodeSyncEvent?(message: unknown): SyncEvent | undefined;
+  /** Native forms use the same provider-owned configuration grant without loading page HTML. */
   loadAdminState?(page?: string, presentation?: 'form'): Promise<SourceAdminState>;
+  /** List roots, or children of a directory previously offered for this field and slot. Values are opaque to the renderer. */
   browseAdminDirectory?(baseline: Readonly<Record<string, unknown>>, fieldId: string, parent?: string): Promise<readonly UiSchemaOption[]>;
   readAdminResource?(baseline: Readonly<Record<string, unknown>>, reference: string, kind: 'script' | 'style'): Promise<string>;
   saveAdminState?(

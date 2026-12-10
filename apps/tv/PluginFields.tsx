@@ -1,9 +1,9 @@
 import { SchemaFields, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
 import { ruleFileLimit, type UiSchemaField } from '@mediamanager/plugin-sdk';
 import { CryptoDigestAlgorithm, digestStringAsync, randomUUID } from 'expo-crypto';
-import { Directory, File, Paths } from 'expo-file-system';
-import { createContext, useContext, useState, type ComponentRef } from 'react';
-import { Modal, Platform, Text, TextInput, TVFocusGuideView, View } from 'react-native';
+import { Directory, File, FileMode, Paths } from 'expo-file-system';
+import { createContext, useContext, useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
+import { Modal, Platform, ScrollView, Text, TextInput, TVFocusGuideView, View, type PressableInstance } from 'react-native';
 import { Action } from './Action';
 
 type NativeForm = {
@@ -12,7 +12,8 @@ type NativeForm = {
   submit?(id: string): void;
   lastInput?: string;
 };
-const FormContext = createContext<NativeForm>({});
+type FocusTarget = RefObject<(PressableInstance & { requestTVFocus?(): void }) | null>;
+const FormContext = createContext<NativeForm & { lastButton?: RefObject<FocusTarget | null> }>({});
 const ink = (light?: boolean) => light ? 'text-admin-ink text-xl' : 'text-ink text-xl';
 
 async function savedRules(scope: string, field: UiSchemaField) {
@@ -21,6 +22,8 @@ async function savedRules(scope: string, field: UiSchemaField) {
 }
 
 const controls: FieldControls = {
+  importLabel: Platform.OS === 'ios' ? 'Import last TV export' : undefined,
+  exportLabel: Platform.OS === 'ios' ? 'Export rules to TV cache' : undefined,
   Group: function Group({ label, children }) {
     const { light } = useContext(FormContext);
     return <View className="gap-2">{label && <Text accessibilityRole="header" className={ink(light)}>{label}</Text>}{children}</View>;
@@ -31,7 +34,14 @@ const controls: FieldControls = {
       <Text accessibilityRole={error ? 'alert' : undefined} accessibilityLiveRegion="polite" selectable
         className={light ? 'text-admin-secondary text-lg' : 'text-secondary text-lg'}>{text}</Text></View>;
   },
-  Button: function Button(props) { return <Action light={useContext(FormContext).light} {...props} />; },
+  Button: function Button({ press, ...props }) {
+    const { light, lastButton } = useContext(FormContext);
+    const ref = useRef<PressableInstance>(null);
+    return <Action ref={ref} light={light} {...props} press={() => {
+      if (lastButton) lastButton.current = ref;
+      press();
+    }} />;
+  },
   Switch: function Switch(props) { return <Action light={useContext(FormContext).light} toggle {...props} />; },
   Choices: function Choices({ label, choices, selected, multiple, disabled, choose }) {
     const { light } = useContext(FormContext);
@@ -48,14 +58,17 @@ const controls: FieldControls = {
     const [numericDraft, draft] = useState<string>();
     const id = field?.id, number = field?.kind === 'number';
     const advance = !!submit && !!id && !multiline;
-    function step(direction: number) {
-      if (!field) return;
-      const increment = field.step ?? 1, start = field.min ?? 0;
+    function nextNumber(direction: number) {
+      const increment = field?.step ?? 1, start = field?.min ?? 0;
       const n = Number(value);
-      const position = ((Number.isFinite(n) ? n : start) - start) / increment;
+      if (!value.trim() || !Number.isFinite(n)) return Math.min(field?.max ?? Infinity, start);
+      const position = (n - start) / increment;
       const index = direction > 0 ? Math.floor(position + 1e-9) + 1 : Math.ceil(position - 1e-9) - 1;
-      draft(undefined); change(String(Number((start + index * increment).toPrecision(15))));
+      const next = Number((start + index * increment).toPrecision(15));
+      return next >= (field?.min ?? -Infinity) && next <= (field?.max ?? Infinity) ? next : undefined;
     }
+    const adjust = (next: number | undefined) => { if (next !== undefined) { draft(undefined); change(String(next)); } };
+    const lower = number ? nextNumber(-1) : undefined, higher = number ? nextNumber(1) : undefined;
     return <View className="gap-1">
       <Text className={ink(light)}>{label}</Text>
       <TextInput ref={node => { if (id) inputRef?.(id, node); }} accessibilityLabel={label}
@@ -69,22 +82,25 @@ const controls: FieldControls = {
         onSubmitEditing={advance ? () => submit(id!) : undefined}
         onChangeText={text => { if (number) draft(text); change(text); }} onBlur={() => draft(undefined)} />
       {number && <View className="flex-row gap-2">
-        <Action light={light} label={'Decrease ' + label} disabled={disabled || (field.min !== undefined && Number(value) <= field.min)}
-          press={() => step(-1)} />
-        <Action light={light} label={'Increase ' + label} disabled={disabled || (field.max !== undefined && Number(value) >= field.max)}
-          press={() => step(1)} />
+        <Action light={light} label={'Decrease ' + label} disabled={disabled || lower === undefined} press={() => adjust(lower)} />
+        <Action light={light} label={'Increase ' + label} disabled={disabled || higher === undefined} press={() => adjust(higher)} />
       </View>}
     </View>;
   },
-  Confirm: function Confirm({ label, message, cancel, accept }) {
-    const { light } = useContext(FormContext);
+  Dialog: function FieldDialog({ label, cancel, children }) {
+    const { light, lastButton } = useContext(FormContext);
+    const opener = useRef(lastButton?.current);
+    useEffect(() => () => {
+      requestAnimationFrame(() => opener.current?.current?.requestTVFocus?.());
+    }, []);
     return <Modal transparent onRequestClose={cancel}>
       <View className="flex-1 justify-center items-center bg-black/70">
         <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
-          style={{ backgroundColor: light ? '#fff' : '#1a1a1c', padding: 32, gap: 16, borderRadius: 16 }}>
-          <Text accessibilityRole="header" className={light ? 'text-black text-xl' : 'text-white text-xl'}>{message}</Text>
-          <Action light={light} preferred label="Cancel" press={cancel} />
-          <Action light={light} label={label} press={accept} />
+          style={{ maxHeight: '85%', minWidth: '40%', maxWidth: '85%', backgroundColor: light ? '#fff' : '#1a1a1c', padding: 24, borderRadius: 16 }}>
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, padding: 4 }}>
+            <Text accessibilityRole="header" className={light ? 'text-black text-xl' : 'text-white text-xl'}>{label}</Text>
+            {children}
+          </ScrollView>
         </TVFocusGuideView>
       </View>
     </Modal>;
@@ -98,7 +114,17 @@ const controls: FieldControls = {
       file = pick.result;
     }
     if (!file.exists || file.size > ruleFileLimit) throw new Error('file');
-    return file.text();
+    let bytes: Uint8Array;
+    if (file.size > 0) {
+      // Some Android document providers offer a stream with a known size but no seekable handle.
+      bytes = await file.bytes();
+    } else {
+      const handle = file.open(FileMode.ReadOnly);
+      try { bytes = await handle.readBytes(ruleFileLimit + 1); }
+      finally { handle.close(); }
+    }
+    if (bytes.length > ruleFileLimit) throw new Error('size');
+    return new TextDecoder().decode(bytes);
   },
   async exportRules(scope, field, text) {
     if (new TextEncoder().encode(text).length > ruleFileLimit) throw new Error('size');
@@ -111,7 +137,12 @@ const controls: FieldControls = {
       } finally { if (temp.uri !== file.uri && temp.exists) temp.delete(); }
       return 'Rules saved in the TV cache. Import rules restores this field’s last export.';
     }
-    const dir = await Directory.pickDirectoryAsync();
+    let dir: Directory;
+    try { dir = await Directory.pickDirectoryAsync(); }
+    catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'ERR_PICKER_CANCELLED') return;
+      throw error;
+    }
     const regex = field.ruleFormat === 'regex';
     const file = dir.createFile('rules-' + Date.now() + (regex ? '.txt' : '.json'), regex ? 'text/plain' : 'application/json');
     await file.write(text);
@@ -119,8 +150,11 @@ const controls: FieldControls = {
   },
 };
 
+export const { importRules: importRuleFile, exportRules: exportRuleFile } = controls;
+
 export function PluginFields({ light, inputRef, lastInput, submit, ...props }: SchemaFieldsProps & NativeForm) {
-  return <FormContext.Provider value={{ light, inputRef, lastInput, submit }}>
+  const lastButton = useRef<FocusTarget | null>(null);
+  return <FormContext.Provider value={{ light, inputRef, lastInput, submit, lastButton }}>
     <SchemaFields controls={controls} {...props} />
   </FormContext.Provider>;
 }

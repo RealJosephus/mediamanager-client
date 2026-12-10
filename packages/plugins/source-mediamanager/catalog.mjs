@@ -1273,7 +1273,7 @@ function adminOperations(request, root) {
         && entry.PluginId.replaceAll('-', '').toLowerCase() === id.replaceAll('-', '').toLowerCase());
       const record = settingsRecord(await get('Plugins/' + id + '/Configuration'));
       if (type === 'html') {
-        const resource = owned.find(entry => encodeURIComponent(entry.Name) === name);
+        const resource = owned.find(entry => encodeURIComponent(entry.Name) === name && !/\.(?:m?js|css)$/i.test(entry.Name));
         if (!resource) throw new Error('forbidden');
         if (presentation === 'form') {
           /** @type {Record<string, unknown>} */

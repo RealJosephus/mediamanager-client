@@ -126,7 +126,7 @@ interface SlotRuntime {
   session: SourceSession;
 }
 
-export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFields' | 'pages' | 'document'> & {
+export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFields' | 'asymmetricProtectedFields' | 'pages' | 'document'> & {
   revision: string; canBrowseDirectories: boolean; canPerformActions: boolean;
 };
 
@@ -168,7 +168,7 @@ export function createLibraryHub(
 
   const runtimes = new Map<string, SlotRuntime>();
   const pendingDeviceSignIns = new Map<string, PendingDeviceSignIn>();
-  const adminSnapshots = new Map<string, { revision: string; state: SourceAdminState; directories: Map<string, Set<string>> }>();
+  const adminSnapshots = new Map<string, { revision: string; state: SourceAdminState; presentation?: 'form'; directories: Map<string, Set<string>> }>();
   const priorityOrder: string[] = [];
   const playbackSessions = new Map<string, PlaybackBinding>();
   let releaseGeneration = 0;
@@ -365,14 +365,18 @@ export function createLibraryHub(
     return runtime.session;
   }
 
-  function publishAdminView(slotId: string, state: SourceAdminState, session: SourceSession): AdminView {
+  function publishAdminView(slotId: string, state: SourceAdminState, session: SourceSession, presentation?: 'form'): AdminView {
     if (requireAdmin(slotId) !== session) throw new Error('forbidden');
     if (!validateUiSchema(state.schema).valid) throw new Error('response');
     const revision = createId();
-    const editableFields = session.saveAdminState ? state.schema.sections.flatMap(section => section.fields.filter(field =>
-      isInputField(field) && state.editableFields?.includes(field.id) && !state.asymmetricProtectedFields?.includes(field.id)).map(field => field.id)) : [];
-    adminSnapshots.set(slotId, { revision, state: { ...state, editableFields }, directories: new Map() });
-    return { schema: state.schema, values: state.values, editableFields, pages: state.pages, document: state.document, revision,
+    const fields = state.schema.sections.flatMap(section => section.fields);
+    const values = { ...Object.fromEntries(fields.filter(field => field.defaultValue !== undefined)
+      .map(field => [field.id, field.defaultValue])), ...state.values };
+    const editableFields = session.saveAdminState ? fields.filter(field => isInputField(field) &&
+      state.editableFields?.includes(field.id) && !state.asymmetricProtectedFields?.includes(field.id)).map(field => field.id) : [];
+    const document = presentation === 'form' ? undefined : state.document;
+    adminSnapshots.set(slotId, { revision, presentation, state: { ...state, values, editableFields, document }, directories: new Map() });
+    return { schema: state.schema, values, editableFields, asymmetricProtectedFields: state.asymmetricProtectedFields, pages: state.pages, document, revision,
       canBrowseDirectories: !!directoryProvider(slotId, session), canPerformActions: !!session.performAdminAction };
   }
 
@@ -597,20 +601,24 @@ export function createLibraryHub(
     async loadAdminView(slotId: string, page?: string, presentation?: 'form'): Promise<AdminView> {
       const session = requireAdmin(slotId);
       const state = await session.loadAdminState!(page, presentation);
-      return publishAdminView(slotId, presentation === 'form' ? { ...state, document: undefined } : state, session);
+      return publishAdminView(slotId, state, session, presentation);
     },
 
     async browseAdminDirectory(slotId: string, revision: string, fieldId: string, parent?: string) {
       const session = requireAdmin(slotId);
       const snapshot = adminSnapshot(slotId, revision);
-      const field = snapshot.state.schema.sections.flatMap(group => group.fields).find(field => field.id === fieldId);
+      const section = snapshot.state.schema.sections.find(group => group.fields.some(field => field.id === fieldId));
+      const field = section?.fields.find(field => field.id === fieldId);
       const browse = directoryProvider(slotId, session);
       if (!browse || field?.kind !== 'directory-picker' || field.options?.length
+        || snapshot.state.asymmetricProtectedFields?.includes(fieldId)
+        || !(snapshot.state.editableFields?.includes(fieldId) || (session.performAdminAction && section?.fields.some(f => f.kind === 'danger-action')))
         || (parent !== undefined && !snapshot.directories.get(fieldId)?.has(parent))) throw new Error('forbidden');
       const entries = await browse(snapshot.state.baselineSnapshot, fieldId, parent);
       adminSnapshot(slotId, revision);
       if (!Array.isArray(entries) || entries.some(entry => typeof entry?.value !== 'string' || !entry.value
-        || typeof entry.label !== 'string' || !entry.label)) throw new Error('response');
+        || typeof entry.label !== 'string' || !entry.label)
+        || new Set(entries.map(entry => entry.value)).size !== entries.length) throw new Error('response');
       const grants = snapshot.directories.get(fieldId) ?? new Set<string>();
       for (const entry of entries) grants.add(entry.value);
       snapshot.directories.set(fieldId, grants);
@@ -626,7 +634,7 @@ export function createLibraryHub(
 
     async saveAdminView(slotId: string, revision: string, changes: Readonly<Record<string, unknown>>): Promise<AdminView> {
       const session = requireAdmin(slotId);
-      const { state: snapshot, directories } = adminSnapshot(slotId, revision);
+      const { state: snapshot, directories, presentation } = adminSnapshot(slotId, revision);
       if (!session.saveAdminState) throw new Error('forbidden');
       const fields = snapshot.schema.sections.flatMap(section => section.fields);
       const values = { ...snapshot.values, ...changes };
@@ -637,7 +645,7 @@ export function createLibraryHub(
         if (field.kind === 'directory-picker' && !field.options?.length && value && value !== snapshot.values[key]
           && !directories.get(key)?.has(String(value))) throw new Error('forbidden');
       }
-      return publishAdminView(slotId, await session.saveAdminState(changes, snapshot.baselineSnapshot), session);
+      return publishAdminView(slotId, await session.saveAdminState(changes, snapshot.baselineSnapshot), session, presentation);
     },
 
     async performAdminAction(slotId: string, revision: string, actionId: string, values: Readonly<Record<string, unknown>>) {
@@ -647,7 +655,7 @@ export function createLibraryHub(
       const section = snapshot.schema.sections.find(group => group.fields.some(field =>
         field.id === actionId && field.kind === 'danger-action' && isUiFieldVisible(field, draft)));
       if (!session.performAdminAction || !section) throw new Error('forbidden');
-      const inputs = section.fields.filter(field => isInputField(field) && isUiFieldVisible(field, draft));
+      const inputs = section.fields.filter(field => isInputField(field) && isUiFieldVisible(field, draft) && !snapshot.asymmetricProtectedFields?.includes(field.id));
       if (Object.keys(values).some(key => !inputs.some(field => field.id === key))) throw new Error('forbidden');
       for (const field of inputs) {
         const value = values[field.id];

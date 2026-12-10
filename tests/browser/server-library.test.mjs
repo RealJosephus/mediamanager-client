@@ -267,7 +267,12 @@ test('cancels a device code and restores the account paired with a new code', as
   assert.equal(redeems, 1);
 });
 
-test('admin schema edits structured values, browses server directories and exchanges rule files', async t => {
+for (const engine of [chromium, firefox, webkit]) {
+  test(engine.name() + ' admin schema edits structured values, browses server directories and exchanges rule files',
+    t => editAdminSchema(t, engine));
+}
+
+async function editAdminSchema(t, engine) {
   const player = await listen(t, await createPlayerServer());
   const token = 'schema-admin';
   let encoding = { HardwareDecodingCodecs: ['h264'], TranscodingTempPath: '', Aliases: { name: 'first' },
@@ -307,7 +312,7 @@ test('admin schema edits structured values, browses server directories and excha
       default: return json(404, {});
     }
   }));
-  const browser = await chromium.launch();
+  const browser = await engine.launch();
   t.after(() => browser.close());
   const page = await openTrackedPage(t, browser);
   const button = name => page.getByRole('button', { name, exact: true });
@@ -372,7 +377,7 @@ test('admin schema edits structured values, browses server directories and excha
   await page.getByText('Changes saved.', { exact: true }).waitFor();
   assert.deepEqual(encoding, { HardwareDecodingCodecs: ['h264', 'av1'], TranscodingTempPath: '/media/cache',
     Aliases: { alias: 'updated' }, Filters: rules, Concurrent: 2 });
-});
+}
 
 test('administrator API keys create backups through the native route and surface rejected volumes', async t => {
   const player = await listen(t, await createPlayerServer());
@@ -463,6 +468,11 @@ test('administrator API keys create backups through the native route and surface
   const confirm = () => page.getByRole('alertdialog').getByRole('button', { name: 'Create backup' }).click();
   await start();
   assert.equal(requests.includes('/Backup/Create'), false);
+  assert.equal(await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).evaluate(node => document.activeElement === node), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.getByRole('button', { name: 'Create backup', exact: true }).evaluate(node => document.activeElement === node), true);
+  assert.equal(requests.includes('/Backup/Create'), false);
+  await start();
   await confirm();
   await page.getByRole('alert').filter({ hasText: /server rejected/ }).waitFor();
   assert.equal(creations, 0);

@@ -1,7 +1,7 @@
 import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
 import { formatPlaybackTime, i18n, type MessageKey } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import { pluginInputValues } from '@mediamanager/plugin-sdk';
+import { pluginInputValues, schemaInputError } from '@mediamanager/plugin-sdk';
 import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './plugin-fields';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
@@ -67,6 +67,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   const [plugins, setPlugins] = useState<RegisteredSourcePluginInfo[]>([]);
   const [selectedPluginId, setSelectedPluginId] = useState<string>('');
   const [fieldValues, setFieldValues] = useState<PluginFieldValues>({});
+  const [fieldError, setFieldError] = useState<string>();
   const [sourceLabel, setSourceLabel] = useState('');
   const [pluginsPanelOpen, setPluginsPanelOpen] = useState(false);
 
@@ -302,6 +303,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   }, [movie, metadataOnlyItem, showId, book]);
 
   function selectPlugin(nextId: string) {
+    setFieldError(undefined);
     pendingDeviceId.current = undefined;
     setSelectedPluginId(nextId);
     const plugin = plugins.find(item => item.id === nextId);
@@ -310,6 +312,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   }
 
   function resetForm() {
+    setFieldError(undefined);
     pendingDeviceId.current = undefined;
     setFieldValues(defaultValuesForSchema(selectedPlugin?.uiSchema));
     setSourceLabel('');
@@ -377,10 +380,13 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
 
   function connectSource(withCode = false) {
     if (!selectedPlugin) return;
+    const issue = withCode ? undefined : schemaInputError(selectedPlugin.uiSchema, fieldValues);
+    setFieldError(issue);
+    if (issue) return;
     void run(async active => {
       const request = {
         pluginId: selectedPlugin.id,
-        values: pluginInputValues(selectedPlugin.uiSchema, fieldValues, !withCode),
+        values: pluginInputValues(selectedPlugin.uiSchema, fieldValues, false),
         deviceId: pendingDeviceId.current ??= createDeviceId(),
         serverName: sourceLabel.trim() || undefined,
       };
@@ -679,7 +685,8 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
       }))}
       onChange={selectPlugin} />
     {selectedPlugin?.uiSchema && <PluginFields key={selectedPlugin.id} schema={selectedPlugin.uiSchema} locale={locale} scope={selectedPlugin.id}
-      values={fieldValues} change={(id, value) => setFieldValues(prev => ({ ...prev, [id]: value }))} busy={busy} />}
+      values={fieldValues} change={(id, value) => { setFieldError(undefined); setFieldValues(prev => ({ ...prev, [id]: value })); }} busy={busy} />}
+    {fieldError && <p role="alert">{fieldError}</p>}
     {connected && <label>{t('library:sourceLabel')}<input value={sourceLabel} onChange={event => setSourceLabel(event.target.value)} /></label>}
     <div className="library-detail-actions">
       <button className="primary" disabled={busy}>{connected ? t('library:addSource') : t('library:signIn')}</button>

@@ -14,6 +14,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   const [trail, setTrail] = useState<readonly UiSchemaOption[]>([]);
   const currentPage = trail.at(-1)?.value;
   const operation = useRef(false);
+  const directories = useRef(new Map<string, { revision: string; trail: readonly string[] }>());
 
   function apply(next: AdminView) {
     setView(next);
@@ -22,6 +23,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
 
   useEffect(() => {
     let active = true;
+    directories.current.clear();
     setView(undefined);
     setError(undefined);
     setResult(undefined);
@@ -39,6 +41,21 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   function changes(section: UiSchemaSection) {
     return Object.fromEntries(section.fields.filter(field => isUiFieldVisible(field, draft)).flatMap(({ id }) =>
       view?.editableFields?.includes(id) && JSON.stringify(view.values[id]) !== JSON.stringify(draft[id]) ? [[id, draft[id]]] : []));
+  }
+
+  // Saving another section or completing an action refreshes the snapshot while retaining other drafts.
+  // A directory retained that way needs a fresh grant from every parent, starting at the provider's roots.
+  async function checkDirectories(snapshot: AdminView, inputs: Readonly<Record<string, unknown>>) {
+    for (const [id, selection] of directories.current) {
+      if (selection.revision === snapshot.revision || inputs[id] !== selection.trail.at(-1)) continue;
+      let parent: string | undefined;
+      for (const path of selection.trail) {
+        const entries = await host.browseAdminDirectory(slotId, snapshot.revision, id, parent);
+        if (!entries.some(entry => entry.value === path)) throw new Error('directory-unavailable');
+        parent = path;
+      }
+      selection.revision = snapshot.revision;
+    }
   }
 
   async function run(perform: (snapshot: AdminView) => Promise<void>) {
@@ -61,6 +78,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   async function save(section: UiSchemaSection) {
     const changed = changes(section);
     if (Object.keys(changed).length) await run(async snapshot => {
+      await checkDirectories(snapshot, changed);
       const next = await host.saveAdminView(slotId, snapshot.revision, changed);
       setView(next);
       setDraft(current => {
@@ -77,9 +95,11 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   }
 
   async function act(section: UiSchemaSection, actionId: string) {
-    const values = Object.fromEntries(section.fields.filter(field => isInputField(field) && isUiFieldVisible(field, draft))
+    const values = Object.fromEntries(section.fields.filter(field => isInputField(field) && isUiFieldVisible(field, draft)
+      && !view?.asymmetricProtectedFields?.includes(field.id))
       .map(field => [field.id, draft[field.id]]));
     await run(async snapshot => {
+      await checkDirectories(snapshot, values);
       const outcome = await host.performAdminAction(slotId, snapshot.revision, actionId, values);
       setResult(outcome);
       if (outcome.outcome === 'completed') {
@@ -111,9 +131,10 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   function fieldActions(section: UiSchemaSection) {
     const actionInputs = view?.canPerformActions && section.fields.some(field => field.kind === 'danger-action');
     return {
-      canEdit: (id: string) => !!(view?.editableFields?.includes(id) || actionInputs),
+      canEdit: (id: string) => !view?.asymmetricProtectedFields?.includes(id) && !!(view?.editableFields?.includes(id) || actionInputs),
       act: view?.canPerformActions ? (id: string) => act(section, id) : undefined,
       browse: view?.canBrowseDirectories ? (id: string, parent?: string) => host.browseAdminDirectory(slotId, view.revision, id, parent) : undefined,
+      directoryChosen: (id: string, trail: readonly string[]) => { if (view) directories.current.set(id, { revision: view.revision, trail }); },
       document: (pageId: unknown) => {
         const page = documents.find(entry => entry.value === pageId);
         return page && !dirty ? () => navigate([...trail, page]) : undefined;
@@ -134,6 +155,7 @@ export function adminErrorMessage(code: string): string {
     case 'invalid-path-rule': return 'Enter a unique absolute path prefix for every rule.';
     case 'lyric-permission-required': return 'Choose whether this account can manage lyrics before saving its permissions.';
     case 'invalid-setting': return 'Check the value and format of the changed setting.';
+    case 'directory-unavailable': return 'The selected directory is no longer available. Browse again to choose a directory.';
     default: return 'The server could not complete the request.';
   }
 }
