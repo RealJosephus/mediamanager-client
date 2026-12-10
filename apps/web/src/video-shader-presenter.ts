@@ -28,7 +28,7 @@ export async function presentShader(input: HTMLVideoElement | HTMLCanvasElement,
     signal.throwIfAborted();
     void device.lost.then(fail);
     device.addEventListener('uncapturederror', fail, { signal: events.signal });
-    const graph = await compileShaderGraph(device, plan, signal);
+    const graph = await compileShaderGraph(device, plan, events.signal);
     signal.throwIfAborted();
     if (closed || !input.parentElement) throw new Error('Shader surface unavailable');
     context = canvas.getContext('webgpu');

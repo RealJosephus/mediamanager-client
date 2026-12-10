@@ -42,7 +42,10 @@ export async function videoAdapter() {
 
 export function webShaderTarget(source: HTMLVideoElement | HTMLCanvasElement | HTMLDivElement | null, lifetime: AbortSignal,
   frameNumber?: () => number): ShaderTarget | undefined {
-  if (!source || !navigator.gpu || lifetime.aborted || (source instanceof HTMLVideoElement && hasMediaKeys(source))) return;
+  if (!source || !navigator.gpu || lifetime.aborted) return;
+  const video = source instanceof HTMLVideoElement ? source
+    : source instanceof HTMLDivElement ? source.querySelector<HTMLVideoElement>(':scope > video') : null;
+  if (video && hasMediaKeys(video)) return;
   return {
     backend: 'webgpu', lifetime, tier: async () => (await videoAdapter()).tier,
     async apply(plan, allowSdr, signal, failed) {
@@ -58,7 +61,7 @@ export function webShaderTarget(source: HTMLVideoElement | HTMLCanvasElement | H
       const host = source;
       let previous: Element | null = null, rendering: AbortController | undefined;
       function attach() {
-        const next = host.querySelector<HTMLVideoElement | HTMLCanvasElement>('video,canvas:not(.video-shader-output)');
+        const next = host.querySelector<HTMLVideoElement | HTMLCanvasElement>(':scope > video, :scope > canvas:not(.video-shader-output)');
         if (next === previous) return;
         previous = next;
         rendering?.abort();

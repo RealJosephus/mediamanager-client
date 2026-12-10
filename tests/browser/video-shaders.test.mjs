@@ -6,8 +6,26 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
-import { build, createServer, preview } from 'vite';
+import { build, createServer } from 'vite';
+import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { listVideoShaderPasses } from '../../packages/plugins/shader-pack/shaders.mjs';
+
+// Linux CI has no physical GPU. Dawn's Vulkan SwiftShader backend still compiles
+// and executes the packaged shaders. Locally, use Chromium's chosen GPU.
+const launchOptions = { channel: 'chromium', args: process.platform === 'linux' && process.env.CI
+  ? ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--enable-unsafe-swiftshader'] : [] };
+
+async function shaderPage(t) {
+  const server = await createServer({ root: resolve('apps/web'), logLevel: 'error', server: { host: '127.0.0.1', port: 0 } });
+  await server.listen();
+  t.after(() => server.close());
+  const browser = await chromium.launch(launchOptions);
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route('**/shader-test', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html>' }));
+  await page.goto('http://127.0.0.1:' + server.httpServer.address().port + '/shader-test');
+  return page;
+}
 
 function delta(a, b) {
   const left = PNG.sync.read(a), right = PNG.sync.read(b);
@@ -25,15 +43,22 @@ test('packaged player applies selected WebGPU passes to decoded frames and resto
     '-t', '12', '-c:v', 'libvpx', '-threads', '1', '-an', movie]);
   const config = { root: resolve('apps/web'), build: { outDir: join(dir, 'dist') }, logLevel: 'error' };
   await build(config);
-  const server = await preview({ ...config, preview: { host: '127.0.0.1', port: 0 } });
-  t.after(() => server.close());
-  const browser = await chromium.launch({ channel: 'chromium' });
+  const server = await createPlayerServer(config.build.outDir);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const pinned = await fetch(origin + '/plugins/shader-pack/sources.json').then(r => r.json());
+  for (const notice of new Set(Object.values(pinned.upstream).map(s => s.notice))) {
+    const stored = await readFile(new URL('../../packages/plugins/shader-pack/' + notice, import.meta.url), 'utf8');
+    assert.equal(await fetch(origin + '/plugins/shader-pack/' + notice).then(r => r.text()), stored);
+  }
+  const browser = await chromium.launch(launchOptions);
   t.after(() => browser.close());
   const page = await browser.newPage({ serviceWorkers: 'block' });
   const assets = [], errors = [];
   page.on('request', r => { if (r.url().endsWith('.wgsl')) assets.push(r.url()); });
   page.on('pageerror', e => errors.push(e.message));
-  await page.goto('http://127.0.0.1:' + server.httpServer.address().port);
+  await page.goto(origin);
   await page.getByLabel('Media files').setInputFiles(movie);
   await page.getByRole('button', { name: 'Start playback' }).click();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
@@ -81,14 +106,7 @@ test('packaged player applies selected WebGPU passes to decoded frames and resto
 });
 
 test('all packaged compute graphs render; C4F16 agrees with the upstream ONNX model', async t => {
-  const server = await createServer({ root: resolve('apps/web'), logLevel: 'error', server: { host: '127.0.0.1', port: 0 } });
-  await server.listen();
-  t.after(() => server.close());
-  const browser = await chromium.launch({ channel: 'chromium' });
-  t.after(() => browser.close());
-  const page = await browser.newPage();
-  await page.route('**/shader-test', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html>' }));
-  await page.goto('http://127.0.0.1:' + server.httpServer.address().port + '/shader-test');
+  const page = await shaderPage(t);
   const frames = await page.evaluate(async passes => {
     const { compileShaderGraph } = await import('/src/video-shader-gpu.ts');
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
@@ -139,4 +157,59 @@ test('all packaged compute graphs render; C4F16 agrees with the upstream ONNX mo
   const mean = diffs.reduce((a,b) => a+b) / diffs.length;
   t.diagnostic('C4F16 GPU vs ONNX mean / max byte error ' + mean.toFixed(3) + ' / ' + Math.max(...diffs));
   assert.ok(mean < 0.6 && Math.max(...diffs) <= 3);
+});
+
+test('shader presentation follows late and replacement decoder canvases', async t => {
+  const page = await shaderPage(t);
+  await page.evaluate(async pass => {
+    const { webShaderTarget } = await import('/src/video-shader-target.ts');
+    const host = document.createElement('div');
+    host.style.position = 'relative';
+    document.body.append(host);
+    const shutdown = new AbortController();
+    window.stopShader = () => shutdown.abort();
+    const target = webShaderTarget(host, shutdown.signal, () => 1);
+    await target.apply({ ...pass, pluginId: 'shader-pack' }, true, shutdown.signal, () => { throw Error('Shader failed'); });
+    window.replaceDecoder = (size, color) => {
+      const next = document.createElement('canvas');
+      next.className = 'decoder';
+      next.width = next.height = size;
+      const ctx = next.getContext('2d');
+      ctx.fillStyle = color; ctx.fillRect(0, 0, size, size);
+      const old = host.querySelector('.decoder');
+      if (old) old.replaceWith(next); else host.append(next);
+    };
+  }, listVideoShaderPasses().find(p => p.id === 'fsr1'));
+  const output = page.locator('.video-shader-output');
+  assert.equal(await output.count(), 0);
+  for (const [size, color, rgb] of [[32, 'red', [255, 0, 0]], [24, 'blue', [0, 0, 255]]]) {
+    await page.evaluate(([size, color]) => window.replaceDecoder(size, color), [size, color]);
+    await page.waitForFunction(w => {
+      const el = document.querySelector('.video-shader-output');
+      return el && !el.hidden && el.width === w;
+    }, size * 2);
+    const img = PNG.sync.read(await output.screenshot());
+    const middle = Math.floor(img.height / 2) * img.width + Math.floor(img.width / 2);
+    assert.deepEqual([...img.data.subarray(middle * 4, middle * 4 + 3)], rgb);
+  }
+  await page.evaluate(() => window.stopShader());
+  await output.waitFor({ state: 'detached' });
+});
+
+test('declared protected streams and video with attached EME keys cannot start a shader', async t => {
+  const page = await shaderPage(t);
+  const gated = await page.evaluate(async () => {
+    const { shaderLifetime, webShaderTarget } = await import('/src/video-shader-target.ts');
+    const host = document.createElement('div'), video = document.createElement('video');
+    host.append(video); document.body.append(host);
+    const signal = new AbortController().signal;
+    const declared = shaderLifetime(host, signal, true);
+    const keys = await navigator.requestMediaKeySystemAccess('org.w3.clearkey', [{
+      initDataTypes: ['webm'], videoCapabilities: [{ contentType: 'video/webm; codecs="vp8"' }],
+    }]);
+    await video.setMediaKeys(await keys.createMediaKeys());
+    return [declared.aborted && !webShaderTarget(document.createElement('canvas'), declared),
+      !!video.mediaKeys && !webShaderTarget(video, signal), !webShaderTarget(host, signal)];
+  });
+  assert.deepEqual(gated, [true, true, true]);
 });
