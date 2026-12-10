@@ -5,14 +5,34 @@ import { appendFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-const [moviePath, output] = process.argv.slice(2);
-assert.ok(moviePath && output);
+const [moviePath, output, media] = process.argv.slice(2);
+assert.ok(moviePath && output && media);
 const video = await readFile(moviePath);
 await mkdir(output, { recursive: true });
 const log = join(output, 'requests.jsonl');
 await writeFile(log, '');
 const userId = '1'.repeat(32), movieId = '2'.repeat(32), playSessionId = '3'.repeat(32);
 const token = 'tv-fixture-token', title = 'Network television';
+const artist = { Id: '4'.repeat(32), Type: 'MusicArtist', Name: 'Studio Quartet' };
+const album = { Id: '5'.repeat(32), Type: 'MusicAlbum', Name: 'Two rooms', AlbumArtist: artist.Name };
+const tracks = [
+  { Id: '6'.repeat(32), Name: 'Prelude', ParentIndexNumber: 1, RunTimeTicks: 30_000_000 },
+  { Id: '7'.repeat(32), Name: 'Coda', ParentIndexNumber: 2, RunTimeTicks: 1_200_000_000 },
+].map(track => ({ ...track, Type: 'Audio', IndexNumber: 1, Artists: [artist.Name], AlbumId: album.Id, Album: album.Name }));
+const audio = new Map(await Promise.all(tracks.map(async track =>
+  [track.Id, await readFile(join(media, track.Name.toLowerCase() + '.wav'))])));
+const channel = { Id: '8'.repeat(32), Name: 'Studio TV', Number: '7' };
+const program = { Id: '9'.repeat(32), Name: 'Studio broadcast', ChannelId: channel.Id,
+  StartDate: new Date(Date.now() - 1800_000).toISOString(), EndDate: new Date(Date.now() + 3600_000).toISOString() };
+const [playlistHeader, ...segments] = (await readFile(join(media, 'live.m3u8'), 'utf8')).replaceAll('\r\n', '\n').split('#EXTINF:');
+assert.ok(segments.length >= 3 && !segments.at(-1).includes('#EXT-X-ENDLIST'));
+const liveSession = 'studio-live', lease = 'studio-tuner';
+const sessions = new Map([
+  [movieId, { id: playSessionId, source: movieId, name: title }],
+  ...tracks.map(track => [track.Id, { id: 'music-' + track.Id, source: track.Id, name: track.Name }]),
+  [channel.Id, { id: liveSession, source: 'studio-source', name: channel.Name }],
+]);
+let tunedAt, timer;
 let position = 32 * 10_000_000;
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
@@ -21,27 +41,58 @@ const server = createServer(async (req, res) => {
   const parts = [];
   for await (const part of req) parts.push(part);
   const body = parts.length ? JSON.parse(Buffer.concat(parts)) : undefined;
-  const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
   const record = (data = {}) => appendFileSync(log, JSON.stringify({ path, method: req.method, ...data }) + '\n');
-  if (path === 'Users/AuthenticateByName') {
+  const json = (status, data) => {
+    if (status >= 400) record({ status });
+    return res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+  };
+  const query = url.searchParams;
+  const list = rows => json(200, { Items: rows, TotalRecordCount: rows.length });
+  if (path === 'Users/AuthenticateByName' && req.method === 'POST') {
     if (body?.Username !== 'viewer' || body.Pw !== 'tv-fixture-password') return json(401, {});
     record();
-    return json(200, { User: { Id: userId, Name: 'viewer' }, AccessToken: token, ServerId: 'native-tv-library' });
+    return json(200, { User: { Id: userId, Name: 'viewer', Policy: { EnableLiveTvAccess: true, EnableLiveTvManagement: true } },
+      AccessToken: token, ServerId: 'native-tv-library' });
   }
-  if (path === `Videos/${movieId}/stream` && url.searchParams.get('ApiKey') === token) {
+  const song = /^Audio\/([0-9a-f]{32})\/stream$/.exec(path)?.[1];
+  if (path === `Videos/${movieId}/stream` || audio.has(song)) {
+    if (query.get('ApiKey') !== token) return json(401, {});
+    if (req.method !== 'GET' && req.method !== 'HEAD') return json(405, {});
+    if (song && (query.get('Static') !== 'true' || query.get('MediaSourceId') !== song ||
+        query.get('PlaySessionId') !== sessions.get(song).id)) return json(400, {});
+    const bytes = audio.get(song) ?? video;
     const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
     const start = range ? Number(range[1]) : 0;
-    const end = range?.[2] ? Math.min(Number(range[2]), video.length - 1) : video.length - 1;
-    if (start > end) return res.writeHead(416, { 'Content-Range': `bytes */${video.length}` }).end();
-    if (range) res.setHeader('Content-Range', `bytes ${start}-${end}/${video.length}`);
-    record({ range: req.headers.range });
-    return res.writeHead(range ? 206 : 200, { 'Content-Type': 'video/x-matroska', 'Accept-Ranges': 'bytes',
-      'Content-Length': end + 1 - start, 'X-Stream-Strip-Mode': 'server' }).end(req.method === 'HEAD' ? undefined : video.subarray(start, end + 1));
+    const end = range?.[2] ? Math.min(Number(range[2]), bytes.length - 1) : bytes.length - 1;
+    if (start > end) return res.writeHead(416, { 'Content-Range': `bytes */${bytes.length}` }).end();
+    if (range) res.setHeader('Content-Range', `bytes ${start}-${end}/${bytes.length}`);
+    record({ item: sessions.get(song ?? movieId).name, range: req.headers.range });
+    return res.writeHead(range ? 206 : 200, { 'Content-Type': song ? 'audio/wav' : 'video/x-matroska', 'Accept-Ranges': 'bytes',
+      'Content-Length': end + 1 - start, 'X-Stream-Strip-Mode': 'server' }).end(req.method === 'HEAD' ? undefined : bytes.subarray(start, end + 1));
+  }
+  if (path === 'live/live.m3u8' || /^live\/part\d\d\.ts$/.test(path)) {
+    if (query.get('api_key') !== token || query.get('LiveStreamId') !== lease || tunedAt === undefined) return json(403, {});
+    if (req.method !== 'GET') return json(405, {});
+    record();
+    if (path.endsWith('.m3u8')) {
+      const available = 3 + Math.floor((Date.now() - tunedAt) / 2000);
+      const body = playlistHeader + segments.slice(0, available).map(segment => '#EXTINF:' +
+        segment.replace(/part\d\d\.ts/, name => name + '?api_key=' + token + '&LiveStreamId=' + lease)).join('');
+      return res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' }).end(body);
+    }
+    return res.writeHead(200, { 'Content-Type': 'video/mp2t' }).end(await readFile(join(media, path.slice(5))));
   }
   if (!req.headers.authorization?.includes(`Token="${token}"`)) return json(401, {});
   const movie = { Id: movieId, Type: 'Movie', Name: title, ProductionYear: 2020, RunTimeTicks: 60 * 10_000_000,
     ProviderIds: { Tmdb: '221' }, UserData: { Played: false, IsFavorite: false, PlaybackPositionTicks: position } };
-  if (path === `Users/${userId}/Items`) { record(); return json(200, { Items: [movie], TotalRecordCount: 1 }); }
+  if (path === 'Artists' && req.method === 'GET') { record(); return list([artist]); }
+  if (path === `Users/${userId}/Items`) {
+    const type = query.get('IncludeItemTypes');
+    record({ type });
+    if (type === 'MusicAlbum') return list(query.get('ArtistIds') === artist.Id ? [album] : []);
+    if (type === 'Audio') return list(query.get('ParentId') === album.Id ? [...tracks].reverse() : []);
+    return list([movie]);
+  }
   if (path === `Users/${userId}/Items/${movieId}`) { record(); return json(200, movie); }
   if (path === `Items/${movieId}/PlaybackInfo`) {
     const profiles = body?.DeviceProfile?.DirectPlayProfiles;
@@ -49,14 +100,63 @@ const server = createServer(async (req, res) => {
     record({ position: body.StartTimeTicks });
     return json(200, { PlaySessionId: playSessionId, MediaSources: [{
       Id: movieId, Container: 'mkv', SupportsDirectPlay: true, MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' },
-        { Type: 'Audio', Index: 1, Codec: 'aac' }, { Type: 'Audio', Index: 2, Codec: 'aac' },
+        { Type: 'Audio', Index: 1, Codec: 'flac' }, { Type: 'Audio', Index: 2, Codec: 'flac' },
         { Type: 'Subtitle', Index: 3, Codec: 'ass' }, { Type: 'Subtitle', Index: 4, Codec: 'ass' }],
     }] });
   }
-  if (path.startsWith('Sessions/Playing')) {
-    if (body?.PlaySessionId !== playSessionId || body?.MediaSourceId !== movieId) return json(400, {});
-    record({ position: body.PositionTicks });
-    if (path.endsWith('/Stopped')) position = body.PositionTicks;
+  const track = tracks.find(track => path === `Items/${track.Id}/PlaybackInfo`);
+  if (track && req.method === 'POST') {
+    if (!body?.DeviceProfile?.DirectPlayProfiles?.some(p => p.Type === 'Audio' && p.Container.split(',').includes('wav'))) return json(400, {});
+    record({ item: track.Name });
+    return json(200, { PlaySessionId: sessions.get(track.Id).id, MediaSources: [{ Id: track.Id, Container: 'wav',
+      SupportsDirectPlay: true, MediaStreams: [{ Type: 'Audio', Index: 0, Codec: 'pcm_s16le' }] }] });
+  }
+  if (path === 'LiveTv/Channels' && req.method === 'GET') { record(); return list([channel]); }
+  if (path === 'LiveTv/Programs' && req.method === 'GET') {
+    record();
+    return list(query.get('ChannelIds') === channel.Id ? [{ ...program, TimerId: timer?.Id }] : []);
+  }
+  if (path === 'LiveTv/Timers/Defaults' && req.method === 'GET' && query.get('ProgramId') === program.Id) {
+    record();
+    return json(200, { ProgramId: program.Id, ChannelId: channel.Id, Name: program.Name, StartDate: program.StartDate,
+      EndDate: program.EndDate, PrePaddingSeconds: 30, PostPaddingSeconds: 90 });
+  }
+  if (path === 'LiveTv/Timers' && req.method === 'POST') {
+    if (timer || body?.Type !== 'Timer' || body.ProgramId !== program.Id || body.ChannelId !== channel.Id ||
+        body.StartDate !== program.StartDate || body.EndDate !== program.EndDate ||
+        body.PrePaddingSeconds !== 30 || body.PostPaddingSeconds !== 90) return json(400, {});
+    timer = { ...body, Id: 'studio-recording', Status: 'New', ChannelName: channel.Name };
+    record();
+    return res.writeHead(204).end();
+  }
+  if (path === 'LiveTv/Timers' && req.method === 'GET') { record({ count: timer ? 1 : 0 }); return list(timer ? [timer] : []); }
+  if (path === 'LiveTv/SeriesTimers' && req.method === 'GET') return list([]);
+  if (timer && path === 'LiveTv/Timers/' + timer.Id && req.method === 'DELETE') {
+    timer = undefined;
+    record();
+    return res.writeHead(204).end();
+  }
+  if (path === `Items/${channel.Id}/PlaybackInfo` && req.method === 'POST') {
+    record();
+    return json(200, { PlaySessionId: liveSession, MediaSources: [{ Id: 'studio-source', RequiresOpening: true, OpenToken: 'studio-open' }] });
+  }
+  if (path === 'LiveStreams/Open' && req.method === 'POST') {
+    if (body?.OpenToken !== 'studio-open' || body.ItemId !== channel.Id || body.PlaySessionId !== liveSession) return json(400, {});
+    if (tunedAt !== undefined) return json(409, {});
+    tunedAt = Date.now();
+    record();
+    return json(200, { MediaSource: { Id: 'studio-source', LiveStreamId: lease, RequiresClosing: true,
+      TranscodingSubProtocol: 'hls', TranscodingUrl: '/live/live.m3u8' } });
+  }
+  if (/^Sessions\/Playing(?:\/Progress|\/Stopped)?$/.test(path) && req.method === 'POST') {
+    const session = sessions.get(body?.ItemId);
+    if (!session || body.PlaySessionId !== session.id || body.MediaSourceId !== session.source) return json(400, {});
+    if (body.ItemId === channel.Id && (body.LiveStreamId !== lease || body.CanSeek !== false || tunedAt === undefined)) return json(400, {});
+    record({ item: session.name, position: body.PositionTicks, paused: body.IsPaused });
+    if (path.endsWith('/Stopped')) {
+      if (body.ItemId === movieId) position = body.PositionTicks;
+      if (body.ItemId === channel.Id) tunedAt = undefined;
+    }
     return res.writeHead(204).end();
   }
   return json(404, {});

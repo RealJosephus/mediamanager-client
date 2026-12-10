@@ -11,6 +11,8 @@ from PIL import Image
 from fixtures import color
 
 package = "dev.mediamanager.tv"
+if len(sys.argv) != 3:
+    raise SystemExit("usage: android-focus.py OUTPUT FIXTURE_URL")
 out = Path(sys.argv[1])
 out.mkdir(parents=True, exist_ok=True)
 
@@ -19,13 +21,12 @@ def adb(*args):
     return subprocess.check_output(["adb", *args], timeout=45)
 
 
-def window():
-    path = "/data/local/tmp/mm-tv.xml"
-    xml = adb("shell", f"rm -f {path}; uiautomator dump {path} >/dev/null 2>&1; test -s {path} && cat {path} || true")
-    marker = xml.find(b"<?xml")
-    if marker < 0:
-        return []
-    xml = xml[marker:]
+def window(settled_gallery=False):
+    flags = ["-e", "gallery", "true"] if settled_gallery else []
+    result = adb("shell", "am", "instrument", "-w", "-r", *flags, "dev.mediamanager.tv.fixtures/.ReadWindow")
+    match = re.search(rb"^INSTRUMENTATION_RESULT: window=(<hierarchy\b.*?>)\s*^INSTRUMENTATION_CODE:", result, re.M | re.S)
+    assert match and b"INSTRUMENTATION_CODE: -1" in result, result
+    xml = match[1].strip()
     (out / "window.xml").write_bytes(xml)
     return list(ET.fromstring(xml).iter("node"))
 
@@ -49,17 +50,66 @@ def remote(key):
     adb("shell", "input", "keyevent", "KEYCODE_" + key)
 
 
-def tap_label(pattern):
+def control_label(node):
+    return node.get("content-desc") or node.get("text") or " ".join(
+        child.get("text") for child in node.iter("node") if child.get("text"))
+
+
+def select_button(pattern):
+    """Follow rendered rows with the D-pad and select only after observing input focus."""
     deadline = time.monotonic() + 30
+    attempted = set()
     while time.monotonic() < deadline:
-        for node in window():
-            label = node.get("content-desc") or node.get("text") or ""
-            if not re.fullmatch(pattern, label):
-                continue
-            left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
-            adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+        controls = [node for node in window() if node.get("focusable") == "true"]
+        target = next((node for node in controls if re.fullmatch(pattern, control_label(node))), None)
+        if target is None:
+            continue
+        current = next((node for node in controls if node.get("focused") == "true"), None)
+        if current is target:
+            remote("DPAD_CENTER")
             return
-    raise AssertionError(f"Expected a visible {pattern}")
+        if current is None:
+            if "entry" not in attempted:
+                attempted.add("entry")
+                remote("DPAD_DOWN")
+            continue
+        left, top, right, bottom = map(int, re.findall(r"-?\d+", current.get("bounds")))
+        x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", target.get("bounds")))
+        directions = []
+        if y1 >= bottom:
+            directions.append("DOWN")
+        if y2 <= top:
+            directions.append("UP")
+        if x1 + x2 != left + right:
+            directions.append("RIGHT" if x1 + x2 > left + right else "LEFT")
+        for direction in directions:
+            step = (control_label(current), current.get("bounds"), direction)
+            if step not in attempted:
+                attempted.add(step)
+                remote("DPAD_" + direction)
+                break
+        else:
+            raise AssertionError(f"No D-pad route from {control_label(current)} to {pattern}: {attempted}")
+    raise AssertionError(f"Could not focus {pattern}; available controls: {[control_label(node) for node in controls]}")
+
+
+def wait_text(pattern, timeout=20):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        labels = [node.get("text") or node.get("content-desc") or "" for node in window()]
+        for label in labels:
+            if re.fullmatch(pattern, label):
+                return label
+    raise AssertionError(f"Expected {pattern}, found {list(filter(None, labels))}")
+
+
+def wait_button(pattern, present=True):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        controls = [control_label(node) for node in window() if node.get("focusable") == "true"]
+        if controls and any(re.fullmatch(pattern, label) for label in controls) == present:
+            return
+    raise AssertionError(f"Expected {pattern} present={present}, found {controls}")
 
 
 def wait_pixel(name, expected, point=(0.5, 0.5)):
@@ -104,12 +154,13 @@ def wait_transport(label, focus):
         active = next((node.get("content-desc") for node in nodes if node.get("focused") == "true"), None)
         if active == focus and any(node.get("content-desc") == label for node in nodes):
             return
-    raise AssertionError(f"Expected {label} with focus on {focus}, found focus on {active}")
+    labels = [node.get("content-desc") or node.get("text") for node in nodes]
+    raise AssertionError(f"Expected {label} with focus on {focus}, found focus on {active} in {list(filter(None, labels))}")
 
 
 def check_thumbnail(index, centered=False):
     label = f"Photo {index:03d}.png"
-    nodes = window()
+    nodes = window(settled_gallery=True)
     node = next(n for n in nodes if n.get("content-desc") == label and n.get("focused") == "true")
     left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
     adjacent_index = index + 1 if (index - 1) % 4 == 0 else index - 1
@@ -145,21 +196,28 @@ def check_thumbnail(index, centered=False):
     raise AssertionError(f"{label} did not display its cached thumbnail")
 
 
-def test_network_library(address):
-    def reopen_library():
-        adb("shell", "am", "force-stop", package)
-        adb("shell", "am", "start", "-W", "-n", package + "/.MainActivity")
-        tap_label("Media library")
+def reopen_library():
+    adb("shell", "am", "force-stop", package)
+    adb("shell", "am", "start", "-W", "-n", package + "/.MainActivity")
+    wait_focus(r"Photo 001\.png")
+    select_button("Media library")
 
+
+def test_network_library(address):
     reopen_library()
-    tap_label("Sign in to MediaManager Server")
+    select_button("Sign in to MediaManager Server")
     wait_focus("Close")
     remote("DPAD_DOWN")
     for label, credential in [("Server URL", address), ("Username", "viewer"), ("Password", "tv-fixture-password")]:
         wait_focus(label)
         adb("shell", "input", "text", credential)
         if label != "Password":
-            assert any(node.get("content-desc") == label and node.get("text") == credential for node in window()), label
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if any(node.get("content-desc") == label and node.get("text") == credential for node in window()):
+                    break
+            else:
+                raise AssertionError(f"The {label} field did not contain the entered value")
         remote("ENTER")
     wait_focus("Network television")
     remote("DPAD_CENTER")
@@ -173,12 +231,57 @@ def test_network_library(address):
     wait_focus("Network television")
 
 
+def test_music():
+    select_button("Music")
+    select_button("Studio Quartet")
+    select_button(r"Two rooms.*")
+    wait_text("Disc 2")
+    select_button("Play album")
+    wait_text(r"Coda · Studio Quartet")
+    wait_text(r"(?:0:(?:0[1-9]|[1-5]\d)|1:[0-5]\d) / 2:00")
+    select_button("Pause")
+    wait_transport("Play", "Play")
+    select_button("Stop playback")
+    wait_button("Stop playback", present=False)
+    wait_button("Play album")
+    remote("BACK")
+    wait_button(r"Two rooms.*")
+    remote("BACK")
+    wait_button("Studio Quartet")
+    remote("BACK")
+    wait_focus("Network television")
+
+
+def test_live_guide():
+    select_button("Live TV")
+    select_button(r".+ · Studio broadcast")
+    select_button("Watch live")
+    wait_focus("Pause")
+    wait_pixel("live-channel", (0, 255, 255))
+    remote("MEDIA_PAUSE")
+    wait_transport("Play", "Play")
+    controls = [node.get("content-desc") for node in window()]
+    assert "Play" in controls and not {"Back 30 s", "Forward 30 s"}.intersection(controls), controls
+    remote("BACK")
+    select_button("Record this program")
+    wait_text(r"Recording scheduled\.")
+    select_button("Recording timers")
+    select_button(r"Studio broadcast · .+")
+    select_button("Cancel recording")
+    wait_focus("Confirm cancellation")
+    remote("DPAD_CENTER")
+    wait_text(r"No recording timers\.")
+    remote("BACK")
+    wait_text(r".+ · Studio broadcast")
+    remote("BACK")
+    wait_focus("Network television")
+
+
 try:
     memory = adb("shell", "cat", "/proc/meminfo").decode()
     ram = int(re.search(r"^MemTotal:\s+(\d+)", memory, re.M)[1])
     assert 1024 * 1024 <= ram <= 2 * 1024 * 1024, ram
-    if len(sys.argv) > 2:
-        test_network_library(sys.argv[2])
+    test_network_library(sys.argv[2])
     adb("shell", "am", "force-stop", package)
     launch = adb("shell", "am", "start", "-W", "-n", package + "/.MainActivity").decode()
     assert "Status: ok" in launch, launch
@@ -284,9 +387,7 @@ try:
     remote("DPAD_RIGHT")
     wait_focus("Statistics")
     remote("DPAD_CENTER")
-    labels = [node.get("text", "") for node in window()]
-    stats = next((label for label in labels if re.search(r"gpu-next|mediacodec_embed", label) and "h264" in label), None)
-    assert stats, labels
+    stats = wait_text(r".*(?:gpu-next|mediacodec_embed).*h264.*", timeout=10)
     remote("DPAD_DOWN")
     wait_focus("Video output · Automatic")
     for mode, output in [("GPU", "gpu-next"), ("Decoder surface", "mediacodec_embed"), ("Automatic", "gpu-next")]:
@@ -325,6 +426,11 @@ try:
     remote("BACK")
     wait_focus(r"Television colors\.mkv")
     print(json.dumps({"video": "Television colors.mkv", "paused": green, "seek": magenta, "statistics": stats}), flush=True)
+
+    reopen_library()
+    wait_focus("Network television")
+    test_music()
+    test_live_guide()
 finally:
     (out / "device.log").write_bytes(adb("logcat", "-d", "-s", "ReactNativeJS:V", "ReactNative:W", "AndroidRuntime:E", "MMPlayback:I"))
     adb("shell", "am", "force-stop", package)

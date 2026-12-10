@@ -1,0 +1,74 @@
+package dev.mediamanager.tv.fixtures;
+
+import android.accessibilityservice.AccessibilityServiceInfo;
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.app.UiAutomation;
+import android.graphics.Rect;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.util.Xml;
+import android.view.accessibility.AccessibilityNodeInfo;
+import java.io.IOException;
+import java.io.StringWriter;
+import org.xmlpull.v1.XmlSerializer;
+
+/** Snapshot the foreground app without waiting for its playback clock to go idle. */
+public final class ReadWindow extends Instrumentation {
+    private boolean waitForGallery;
+
+    @Override public void onCreate(Bundle arguments) {
+        super.onCreate(arguments);
+        waitForGallery = arguments != null && "true".equals(arguments.getString("gallery"));
+        start();
+    }
+
+    @Override public void onStart() {
+        Bundle result = new Bundle();
+        try {
+            UiAutomation automation = getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+            AccessibilityServiceInfo info = automation.getServiceInfo();
+            info.flags |= AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
+            automation.setServiceInfo(info);
+            if (waitForGallery) automation.waitForIdle(1000, 10000);
+            AccessibilityNodeInfo root = automation.getRootInActiveWindow();
+            long deadline = SystemClock.uptimeMillis() + 2000;
+            while (root == null && SystemClock.uptimeMillis() < deadline) {
+                SystemClock.sleep(50);
+                root = automation.getRootInActiveWindow();
+            }
+            if (root == null) throw new IllegalStateException("No active accessibility window");
+            StringWriter output = new StringWriter();
+            XmlSerializer xml = Xml.newSerializer();
+            xml.setOutput(output);
+            xml.startTag(null, "hierarchy");
+            xml.attribute(null, "package", String.valueOf(root.getPackageName()));
+            writeNode(xml, root);
+            xml.endTag(null, "hierarchy");
+            xml.flush();
+            result.putString("window", output.toString());
+            finish(Activity.RESULT_OK, result);
+        } catch (Exception error) {
+            result.putString("stream", error.toString());
+            finish(Activity.RESULT_CANCELED, result);
+        }
+    }
+
+    private static void writeNode(XmlSerializer xml, AccessibilityNodeInfo node) throws IOException {
+        Rect bounds = new Rect();
+        node.getBoundsInScreen(bounds);
+        xml.startTag(null, "node");
+        xml.attribute(null, "class", String.valueOf(node.getClassName()));
+        xml.attribute(null, "bounds", bounds.toShortString());
+        xml.attribute(null, "focusable", Boolean.toString(node.isFocusable()));
+        xml.attribute(null, "focused", Boolean.toString(node.isFocused()));
+        xml.attribute(null, "checked", Boolean.toString(node.isChecked()));
+        if (node.getContentDescription() != null) xml.attribute(null, "content-desc", node.getContentDescription().toString());
+        if (node.getText() != null) xml.attribute(null, "text", node.getText().toString());
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null && child.isVisibleToUser()) writeNode(xml, child);
+        }
+        xml.endTag(null, "node");
+    }
+}

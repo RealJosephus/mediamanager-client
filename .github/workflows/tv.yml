@@ -137,9 +137,9 @@ jobs:
             ~/.gradle/caches/modules-2
             ~/.gradle/wrapper/dists
           key: ${{ steps.gradle.outputs.cache-primary-key }}
-      - name: Navigate photos and control libmpv playback on a 1.5 GB Android TV
+      - name: Navigate the gallery, music library and live guide on a 1.5 GB Android TV
         if: matrix.platform == 'android'
-        timeout-minutes: 16
+        timeout-minutes: 20
         run: |
           sudo apt-get install -y python3-pil
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
@@ -160,7 +160,8 @@ jobs:
           adb shell wm dismiss-keyguard
           bash tests/tv/android/install.sh "$TV_APK" dev.mediamanager.tv
           bash tests/tv/android/seed.sh .test-input/tv-fixtures
-          node tests/tv/library-fixture.mjs '.test-input/tv-fixtures/assets/videos/Television colors.mkv' .test-output/tv/network &
+          bash tests/tv/network-media.sh .test-input/tv-network-media
+          node tests/tv/library-fixture.mjs '.test-input/tv-fixtures/assets/videos/Television colors.mkv' .test-output/tv/network .test-input/tv-network-media &
           fixture_pid=$!
           trap 'kill "$fixture_pid" "$emulator_pid" 2>/dev/null || true; wait "$fixture_pid" "$emulator_pid" || true' EXIT
           for _ in {1..100}; do if [[ -s .test-output/tv/network/port ]]; then break; fi; sleep 0.1; done
@@ -179,4 +180,5 @@ jobs:
             .test-output/tv/
             .test-output/tvos/build.log
             .test-output/tvos/focus.xcresult
+            .test-output/tvos/network/requests.jsonl
           if-no-files-found: ignore

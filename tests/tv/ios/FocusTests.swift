@@ -30,21 +30,50 @@ final class FocusTests: XCTestCase {
     }
 
     @MainActor
+    private func openLibrary() {
+        let remote = XCUIRemote.shared
+        app.launch()
+        XCTAssertTrue(focused("Photo 001.png").waitForExistence(timeout: 45), app.debugDescription)
+        remote.press(.up)
+        for _ in 0..<4 {
+            if focused("Media library").waitForExistence(timeout: 1) { break }
+            remote.press(.right)
+        }
+        XCTAssertTrue(focused("Media library").waitForExistence(timeout: 5), app.debugDescription)
+        remote.press(.select)
+        XCTAssertTrue(focused("Network television").waitForExistence(timeout: 15), app.debugDescription)
+    }
+
+    @MainActor
+    private func selectButton(_ pattern: String, file: StaticString = #filePath, line: UInt = #line) {
+        let target = app.buttons.matching(NSPredicate(format: "label MATCHES %@", pattern)).firstMatch
+        let current = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == YES")).firstMatch
+        let remote = XCUIRemote.shared
+        XCTAssertTrue(target.waitForExistence(timeout: 15), app.debugDescription, file: file, line: line)
+        var attempted = Set<String>()
+        // The shelf can wrap on narrower TVs. Use the actual rows and let the remote move focus.
+        for _ in 0..<20 {
+            if target.hasFocus { remote.press(.select); return }
+            guard current.exists else {
+                if attempted.insert("entry").inserted { remote.press(.down); continue }
+                break
+            }
+            let origin = current.frame, end = target.frame
+            var directions: [XCUIRemote.Button] = []
+            if end.midY > origin.maxY { directions.append(.down) }
+            if end.midY < origin.minY { directions.append(.up) }
+            if abs(end.midX - origin.midX) > 1 { directions.append(end.midX > origin.midX ? .right : .left) }
+            let key = "\(current.label) \(Int(origin.midX)),\(Int(origin.midY))"
+            guard let next = directions.first(where: { attempted.insert("\(key) \($0.rawValue)").inserted }) else { break }
+            remote.press(next)
+        }
+        XCTFail("Could not reach \(pattern) with the remote. \(attempted)\n\(app.debugDescription)", file: file, line: line)
+    }
+
+    @MainActor
     func testNativeServerLibraryRestoresAndResumes() throws {
         continueAfterFailure = false
         let remote = XCUIRemote.shared
-        func openLibrary() {
-            app.launch()
-            XCTAssertTrue(focused("Photo 001.png").waitForExistence(timeout: 45), app.debugDescription)
-            remote.press(.up)
-            for _ in 0..<4 {
-                if focused("Media library").waitForExistence(timeout: 1) { break }
-                remote.press(.right)
-            }
-            XCTAssertTrue(focused("Media library").waitForExistence(timeout: 5), app.debugDescription)
-            remote.press(.select)
-            XCTAssertTrue(focused("Network television").waitForExistence(timeout: 15), app.debugDescription)
-        }
         openLibrary()
         remote.press(.select)
         XCTAssertTrue(focused("Resume playback · 0:32").waitForExistence(timeout: 15), app.debugDescription)
@@ -56,6 +85,56 @@ final class FocusTests: XCTestCase {
         XCTAssertTrue(resumed.waitForExistence(timeout: 10), app.debugDescription)
         app.terminate()
         openLibrary()
+    }
+
+    @MainActor
+    func testMusicPlaysBothDiscsAndPausesTheSecondTrack() {
+        continueAfterFailure = false
+        openLibrary()
+        selectButton("Music")
+        selectButton("Studio Quartet")
+        selectButton("Two rooms.*")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Disc 2'")).firstMatch
+            .waitForExistence(timeout: 10), app.debugDescription)
+        selectButton("Play album")
+        XCTAssertTrue(app.staticTexts["Coda · Studio Quartet"].waitForExistence(timeout: 20), app.debugDescription)
+        let clock = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", #"(?:0:(?:0[1-9]|[1-5]\d)|1:[0-5]\d) / 2:00"#)).firstMatch
+        XCTAssertTrue(clock.waitForExistence(timeout: 10), app.debugDescription)
+        selectButton("Pause")
+        XCTAssertTrue(focused("Play").waitForExistence(timeout: 5), app.debugDescription)
+        selectButton("Stop playback")
+        let stopped = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["Stop playback"])
+        XCTAssertEqual(XCTWaiter.wait(for: [stopped], timeout: 5), .completed, app.debugDescription)
+        XCTAssertTrue(app.buttons["Play album"].exists, app.debugDescription)
+    }
+
+    @MainActor
+    func testLiveGuideTunesAndManagesARecording() throws {
+        continueAfterFailure = false
+        let remote = XCUIRemote.shared
+        openLibrary()
+        selectButton("Live TV")
+        selectButton(".+ · Studio broadcast")
+        selectButton("Watch live")
+        XCTAssertTrue(focused("Pause").waitForExistence(timeout: 20), app.debugDescription)
+        _ = try pixel([0, 255, 255], name: "Live channel")
+        remote.press(.playPause)
+        XCTAssertTrue(focused("Play").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["Back 30 s"].exists, app.debugDescription)
+        XCTAssertFalse(app.buttons["Forward 30 s"].exists, app.debugDescription)
+        remote.press(.menu)
+        selectButton("Record this program")
+        XCTAssertTrue(app.staticTexts["Recording scheduled."].waitForExistence(timeout: 10), app.debugDescription)
+        selectButton("Recording timers")
+        selectButton("Studio broadcast · .+")
+        selectButton("Cancel recording")
+        XCTAssertTrue(focused("Confirm cancellation").waitForExistence(timeout: 5), app.debugDescription)
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["No recording timers."].waitForExistence(timeout: 10), app.debugDescription)
+        remote.press(.menu)
+        XCTAssertTrue(app.buttons["Watch live"].waitForExistence(timeout: 10), app.debugDescription)
+        remote.press(.menu)
+        XCTAssertTrue(focused("Network television").waitForExistence(timeout: 10), app.debugDescription)
     }
 
     @MainActor

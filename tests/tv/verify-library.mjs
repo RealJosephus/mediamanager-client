@@ -4,19 +4,56 @@ import { DatabaseSync } from 'node:sqlite';
 
 const [log, sqlite] = process.argv.slice(2);
 const requests = (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+const start = 'Sessions/Playing', progress = start + '/Progress', stop = start + '/Stopped';
+function session(item) {
+  const reports = requests.filter(r => r.item === item && r.path.startsWith(start));
+  assert.deepEqual(reports.filter(r => r.path !== progress).map(r => r.path), [start, stop], item);
+  assert.equal(reports[0].path, start, item);
+  assert.equal(reports.at(-1).path, stop, item);
+  return reports;
+}
+
 assert.equal(requests.filter(request => request.path === 'Users/AuthenticateByName').length, 1, 'The same account must survive restart');
-const browse = requests.filter(request => /\/Items$/.test(request.path));
-assert.ok(browse.length >= 2, 'The restarted app must re-open the server library');
-assert.ok(requests.some(request => /\/stream$/.test(request.path) && request.method === 'GET' && request.range), 'libmpv must perform an HTTP range read');
-const start = requests.findIndex(request => request.path === 'Sessions/Playing');
-const stop = requests.findIndex(request => request.path === 'Sessions/Playing/Stopped');
-assert.ok(start >= 0 && stop > start, 'The originating server must receive the ordered playback session');
-assert.ok(requests[start].position >= 310_000_000 && requests[stop].position >= requests[start].position, JSON.stringify({ start: requests[start], stop: requests[stop] }));
+const movie = session('Network television');
+const browse = requests.filter(r => /\/Items$/.test(r.path) && r.type === 'Movie');
+assert.ok(requests.indexOf(browse[0]) >= 0 && requests.indexOf(browse[0]) < requests.indexOf(movie[0]));
+assert.ok(requests.indexOf(browse.at(-1)) > requests.indexOf(movie.at(-1)), 'The restarted app must re-open the movie library');
+assert.ok(requests.some(r => r.item === 'Network television' && r.method === 'GET' && r.range), 'libmpv must perform a ranged movie read');
+assert.ok(movie[0].position >= 310_000_000 && movie.at(-1).position >= movie[0].position, JSON.stringify(movie));
+
+assert.ok(requests.some(r => r.path === 'Artists'));
+for (const type of ['MusicAlbum', 'Audio']) assert.ok(requests.some(r => r.type === type), type);
+const audioReads = requests.filter(r => r.method === 'GET' && r.path.startsWith('Audio/') && !r.status);
+assert.deepEqual([...new Set(audioReads.map(r => r.item))], ['Prelude', 'Coda'], 'Read both audio files in disc order');
+const prelude = session('Prelude'), coda = session('Coda');
+assert.equal(prelude.at(-1).position, 30_000_000, 'The first track must reach its native end');
+assert.ok(requests.indexOf(prelude.at(-1)) < requests.indexOf(coda[0]), 'Close the completed track before starting the next one');
+assert.ok(coda.some(r => r.path === progress && r.paused && r.position > 0), 'Report the remote pause on the second track');
+
+const live = session('Studio TV');
+assert.equal(live.at(-1).paused, true, 'Release the paused live channel');
+const open = requests.findIndex(r => r.path === 'LiveStreams/Open' && r.method === 'POST');
+const playlist = requests.findIndex(r => r.path === 'live/live.m3u8' && r.method === 'GET' && !r.status);
+const segment = requests.findIndex(r => /^live\/part\d+\.ts$/.test(r.path) && r.method === 'GET' && !r.status);
+assert.ok(open >= 0 && playlist > open && segment > playlist && requests.indexOf(live.at(-1)) > segment, 'Open, read and release the tuner');
+assert.ok(!requests.some(r => ['LiveStreams/Close', 'Videos/ActiveEncodings'].includes(r.path)), 'The stopped report releases the live lease');
+
+const timerWrites = requests.filter(r => r.path.startsWith('LiveTv/Timers') && r.method !== 'GET');
+assert.deepEqual(timerWrites.map(r => [r.method, r.path]), [['POST', 'LiveTv/Timers'], ['DELETE', 'LiveTv/Timers/studio-recording']]);
+const defaults = requests.findIndex(r => r.path === 'LiveTv/Timers/Defaults' && r.method === 'GET');
+assert.ok(defaults >= 0 && defaults < requests.indexOf(timerWrites[0]), 'Read recording defaults before scheduling');
+const timerLists = requests.filter(r => r.path === 'LiveTv/Timers' && r.method === 'GET');
+assert.ok(timerLists.some(r => r.count === 1 && requests.indexOf(r) > requests.indexOf(timerWrites[0])
+  && requests.indexOf(r) < requests.indexOf(timerWrites[1])), 'Read the newly scheduled program from the recorder');
+assert.ok(timerLists.some(r => r.count === 0 && requests.indexOf(r) > requests.indexOf(timerWrites[1])), 'Refresh timers after confirmed cancellation');
+const failures = requests.filter(r => r.status && /^(Audio\/|Sessions\/Playing|LiveTv\/|LiveStreams\/)/.test(r.path));
+assert.deepEqual(failures, [], 'The server rejected a playback or DVR request');
+
 if (sqlite) {
   const database = new DatabaseSync(sqlite, { readOnly: true });
   try {
-    const progress = database.prepare('SELECT slot_id, media_source_id, position_seconds, synced FROM watch_progress').get();
-    assert.ok(progress?.slot_id && progress.media_source_id === '2'.repeat(32) && progress.position_seconds >= 31 && progress.synced === 1, JSON.stringify(progress));
+    const saved = database.prepare('SELECT slot_id, position_seconds, synced FROM watch_progress WHERE media_source_id = ?').get('2'.repeat(32));
+    assert.ok(saved?.slot_id && saved.position_seconds >= 31 && saved.synced === 1, JSON.stringify(saved));
   } finally { database.close(); }
 }
-console.log('Resumed a ranged libmpv stream, reported the originating session, and restored the account after restart.');
+console.log('Verified movie resume, ordered album playback and pause, live segment reads and tuner release, and DVR creation and cancellation.');

@@ -37,7 +37,8 @@ data=$(xcrun simctl get_app_container "$device" dev.mediamanager.tv data)
 python3 tests/tv/fixtures.py "$data/Library/Caches/mediamanager-photos"
 command -v ffmpeg || brew install ffmpeg
 bash tests/tv/video-fixture.sh "$data/Library/Caches/mediamanager-videos"
-node tests/tv/library-fixture.mjs "$data/Library/Caches/mediamanager-videos/Television colors.mkv" "$out/network" &
+bash tests/tv/network-media.sh "$out/media"
+node tests/tv/library-fixture.mjs "$data/Library/Caches/mediamanager-videos/Television colors.mkv" "$out/network" "$out/media" &
 fixture_pid=$!
 for _ in {1..100}; do if [[ -s "$out/network/port" ]]; then break; fi; sleep 0.1; done
 library_db="$data/Library/Caches/mediamanager-library.sqlite3"
