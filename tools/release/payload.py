@@ -159,10 +159,11 @@ class Payload:
                                                       if self.target == "linux" else "mediamanager-desktop.exe")
             data = (product / binary).read_bytes()
         crate = "mediamanager-mobile" if self.target in ("android", "android-quest", "ios") else "mediamanager-desktop"
-        dirs = [ROOT / "apps/tauri"]
-        if os.environ.get("CARGO_TARGET_DIR"):
-            dirs.append(Path(os.environ["CARGO_TARGET_DIR"]))
-        packed = json.loads(subprocess.check_output(["node", ROOT / "tools/release/embedded-ui.mjs", web, crate, *dirs], input=data))
+        workspace = ROOT / "apps/tauri"
+        cargo = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--format-version", "1",
+                                                   "--no-deps", "--manifest-path", workspace / "Cargo.toml"]))
+        packed = json.loads(subprocess.check_output(["node", ROOT / "tools/release/embedded-ui.mjs", web, crate,
+                                                    cargo["target_directory"], workspace], input=data))
         return {"in": binary, "inputs": {name: {**info, "embedded": packed[name]} for name, info in inputs.items()}}
 
     def apk(self, path, abi):

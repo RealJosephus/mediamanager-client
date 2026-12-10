@@ -27,6 +27,7 @@ write_json(evidence / "checkout.json", info)
 gradle = temp / "gradle"
 (gradle / "init.d").mkdir(parents=True)
 shutil.copyfile(ROOT / "tools/release/android-dependencies.gradle", gradle / "init.d/release.gradle")
+(gradle / "gradle.properties").write_text("org.gradle.configuration-cache=false\n", encoding="utf-8")
 env = {"MM_RELEASE_ROOT": temp, "MM_RELEASE_EVIDENCE": evidence, "MM_RELEASE_MODULES": evidence / "vite",
        "GRADLE_USER_HOME": gradle, "npm_config_store_dir": temp / "pnpm-store",
        "npm_config_cache": temp / "npm-cache", "BASH_ENV": ROOT / "tools/release/trace.sh",

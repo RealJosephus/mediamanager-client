@@ -14,7 +14,7 @@ for (const entry of await readdir(dist, { recursive: true, withFileTypes: true }
   const file = join(entry.parentPath, entry.name);
   files.push({ path: relative(dist, file).split(sep).join('/'), sha256: sha(await readFile(file)) });
 }
-let matched;
+let matched, closest = files.map(file => file.path);
 search: for (const target of new Set(targetDirs.map(p => resolve(p)))) {
   for await (const dir of glob('**/build/' + crate + '-*/out/tauri-codegen-assets', { cwd: target })) {
     const hashes = new Map(), html = [];
@@ -22,11 +22,16 @@ search: for (const target of new Set(targetDirs.map(p => resolve(p)))) {
       const encoded = await readFile(join(target, dir, name));
       const offset = host.indexOf(encoded);
       if (offset < 0) continue;
-      let raw = encoded, encoding = 'identity';
-      try { raw = brotliDecompressSync(encoded); encoding = 'br'; } catch { /* Optional Tauri compression. */ }
-      const item = { encoding, offset, bytes: encoded.length, sha256: sha(encoded), decodedSha256: sha(raw) };
-      hashes.set(item.decodedSha256, item);
-      if (extname(name) === '.html') html.push(item);
+      const identity = { encoding: 'identity', offset, bytes: encoded.length, sha256: sha(encoded), decodedSha256: sha(encoded) };
+      hashes.set(identity.decodedSha256, identity);
+      let htmlAsset = identity;
+      try {
+        const decoded = brotliDecompressSync(encoded);
+        const item = { ...identity, encoding: 'br', decodedSha256: sha(decoded) };
+        hashes.set(item.decodedSha256, item);
+        htmlAsset = item;
+      } catch { /* Optional Tauri compression. */ }
+      if (extname(name) === '.html') html.push(htmlAsset);
     }
     const result = {};
     for (const file of files) {
@@ -39,7 +44,9 @@ search: for (const target of new Set(targetDirs.map(p => resolve(p)))) {
       matched = result;
       break search;
     }
+    const missing = files.filter(({ path }) => !Object.hasOwn(result, path)).map(({ path }) => path);
+    if (missing.length < closest.length) closest = missing;
   }
 }
-if (!matched) throw new Error('Final Tauri executable does not contain every frontend asset from a single Cargo build');
+if (!matched) throw new Error('Missing frontend assets in the final Tauri executable: ' + closest.join(', '));
 process.stdout.write(JSON.stringify(matched));

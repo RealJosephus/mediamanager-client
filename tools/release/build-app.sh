@@ -49,7 +49,7 @@ case "$target" in
     if [[ "$target" == android-tv ]]; then
       bash tools/prebuild-tv.sh android
       project="$root/apps/tv/android"
-      (cd "$project" && bash "$root/tools/retry-gradle-download.sh" ./gradlew --no-daemon :app:assembleRelease "-PreactNativeArchitectures=$variant")
+      (cd "$project" && bash "$root/tools/retry-gradle-download.sh" ./gradlew --no-daemon --info :app:assembleRelease "-PreactNativeArchitectures=$variant")
       web=(--web "$root/apps/tv/modules/book-reader/android/build/generated/bookAssets/reader")
       # Expo may redirect module build directories under the generated native project.
       if [[ ! -f "${web[1]}/index.html" ]]; then

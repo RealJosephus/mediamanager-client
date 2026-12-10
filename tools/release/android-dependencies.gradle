@@ -7,6 +7,16 @@ import org.gradle.language.base.artifact.SourcesArtifact
 import org.gradle.maven.MavenModule
 import org.gradle.maven.MavenPomArtifact
 
+gradle.beforeSettings { settings ->
+    settings.pluginManagement.repositories.gradlePluginPortal {
+        name = 'Toolchain Plugin Portal'
+        content {
+            includeGroup('org.gradle.toolchains')
+            includeGroup('org.gradle.toolchains.foojay-resolver-convention')
+        }
+    }
+}
+
 def evidence = new File(System.getenv('MM_RELEASE_EVIDENCE'), 'maven')
 def hash = { File f ->
     def sha = MessageDigest.getInstance('SHA-256')
@@ -35,12 +45,15 @@ gradle.beforeProject { project ->
                             .findAll { it instanceof ModuleComponentIdentifier }
                     def records = [:]
                     ids.each { id -> records[id.displayName] = [artifacts: [], sources: []] }
-                    config.resolvedConfiguration.resolvedArtifacts.each { artifact ->
-                        def key = artifact.id.componentIdentifier.displayName
-                        if (records[key] != null) {
-                            records[key].artifacts << [name: artifact.file.name, sha256: hash(artifact.file),
-                                                       path: artifact.file.absolutePath]
-                        }
+                    // AGP selects named artifact types for project components. The
+                    // provenance view only needs the original external Maven artifacts.
+                    def artifacts = config.incoming.artifactView {
+                        componentFilter { it instanceof ModuleComponentIdentifier }
+                    }.artifacts.artifacts
+                    artifacts.each { artifact ->
+                        def row = records[artifact.id.componentIdentifier.displayName]
+                        row.artifacts << [name: artifact.file.name, sha256: hash(artifact.file),
+                                          path: artifact.file.absolutePath]
                     }
                     [[JvmLibrary, SourcesArtifact], [MavenModule, MavenPomArtifact]].each { kind ->
                         def query = project.dependencies.createArtifactResolutionQuery()

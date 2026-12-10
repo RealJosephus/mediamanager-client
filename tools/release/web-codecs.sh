@@ -7,7 +7,7 @@ case "$variant" in
   baseline) suffix=; args=(0 0 0); cflags='-mno-bulk-memory -mno-sign-ext'; cpu=wasm32 ;;
   atomic) suffix=-atomic; args=(0 1 0); cflags='-pthread -mbulk-memory'; cpu=wasm32 ;;
   simd) suffix=-simd; args=(1 1 0); cflags='-pthread -mbulk-memory -msimd128'; cpu=wasm32 ;;
-  64) suffix=-64; args=(1 1 1); cflags='-sMEMORY64=1 -pthread -mbulk-memory -msimd128'; cpu=wasm64 ;;
+  64) suffix=-64; args=(1 1 1); cflags='-sMEMORY64=1 -Wno-error=experimental -pthread -mbulk-memory -msimd128'; cpu=wasm64 ;;
   *) exit 2 ;;
 esac
 export EMSDK=/emsdk LIBMEDIA_DIST=/work/output BUILD_JOBS=4
@@ -22,6 +22,24 @@ for dep in dav1d libvpx speex zlib ffmpeg; do
   mkdir -p "$lib/$dep$suffix"
   if [[ -n "$suffix" ]]; then ln -s "$dep$suffix" "$lib/$dep"; fi
 done
+if [[ "$variant" == baseline ]]; then
+  # Emscripten supplies single-threaded pthread stubs without the Wasm threads feature.
+  # Avoid Meson's implicit -pthread, which requires sign extension and bulk memory.
+  python3 - <<'PY'
+import difflib
+from pathlib import Path
+
+file = Path('/work/dav1d/meson.build')
+original = file.read_text()
+dependency = "    thread_dependency = dependency('threads')"
+if original.count(dependency) != 1:
+    raise ValueError('Review the baseline dav1d threading configuration for this revision')
+patched = original.replace(dependency, '    thread_dependency = declare_dependency()')
+file.write_text(patched)
+Path('/work/config/dav1d-single-thread.patch').write_text(''.join(difflib.unified_diff(
+    original.splitlines(True), patched.splitlines(True), fromfile='a/meson.build', tofile='b/meson.build')))
+PY
+fi
 (cat <<EOF
 [binaries]
 c = 'emcc'
@@ -50,10 +68,11 @@ cp /work/build/dav1d/meson-info/intro-buildoptions.json /work/config/dav1d-optio
   # The generic C target supports Emscripten's 32- and 64-bit pointer models.
   emconfigure ./configure --target=generic-gnu --prefix="$lib/libvpx$suffix" \
     --disable-examples --disable-unit-tests --disable-tools --disable-docs --disable-runtime-cpu-detect \
-    --disable-multithread --enable-vp9-highbitdepth --enable-pic --extra-cflags="$CFLAGS"
+    --disable-multithread --enable-vp9-highbitdepth --enable-pic --extra-cflags="$CFLAGS" || { tail -100 config.log; exit 1; }
   emmake make -j4
   emmake make install
   cp vpx_config.h /work/config/
+  cp config.log /work/config/libvpx-configure.log
 )
 (
   cd /work/speex
@@ -73,13 +92,13 @@ cp /work/build/dav1d/meson-info/intro-buildoptions.json /work/config/dav1d-optio
 mkdir /work/build/ffmpeg
 (
   cd /work/build/ffmpeg
-  features=(--disable-websimd128 --disable-wasmatomic)
-  if [[ "$variant" == baseline ]]; then features=(--disable-websimd128 --enable-wasmatomic); fi
-  if [[ "$variant" == simd || "$variant" == 64 ]]; then features=(--enable-websimd128 --disable-wasmatomic); fi
+  features=(--disable-websimd128 --disable-wasmatomic --enable-pthreads)
+  if [[ "$variant" == baseline ]]; then features=(--disable-websimd128 --enable-wasmatomic --disable-pthreads); fi
+  if [[ "$variant" == simd || "$variant" == 64 ]]; then features=(--enable-websimd128 --disable-wasmatomic --enable-pthreads); fi
   emconfigure /work/FFmpeg/configure --prefix="$lib/ffmpeg$suffix" --cc=emcc --cxx=em++ --ar=emar --ranlib=emranlib \
     --target-os=none --arch=webassembly --cpu=generic --enable-cross-compile --enable-pic --enable-gpl --enable-version3 \
     --disable-autodetect --disable-programs --disable-doc --disable-everything --disable-avdevice --disable-avfilter \
-    --disable-avformat --enable-avcodec --disable-postproc --enable-swscale --enable-swresample --enable-pthreads \
+    --disable-avformat --enable-avcodec --disable-postproc --enable-swscale --enable-swresample \
     --extra-cflags="-I/work/libmedia/packages/cheap/include $CFLAGS" --extra-ldflags="$LDFLAGS" "${features[@]}"
   emmake make -j4 install
   cp config.h /work/config/ffmpeg-utilities.h
