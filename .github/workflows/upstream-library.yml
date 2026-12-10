@@ -1,0 +1,73 @@
+name: Upstream library compatibility
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/upstream-library.yml'
+      - 'tests/integration/upstream-library.mjs'
+      - 'packages/plugins/source-emby/**'
+      - 'packages/plugins/source-jellyfin/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  library:
+    name: ${{ matrix.kind }} ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: jellyfin
+            version: '10.9.11'
+            image: jellyfin/jellyfin:10.9.11@sha256:fc1b51f4be3fba725e42dae2022d9c6a5b069acce01bef04d32fdee025dc511e
+          - kind: jellyfin
+            version: '10.10.7'
+            image: jellyfin/jellyfin:10.10.7@sha256:7ae36aab93ef9b6aaff02b37f8bb23df84bb2d7a3f6054ec8fc466072a648ce2
+          - kind: jellyfin
+            version: '10.11.11'
+            image: jellyfin/jellyfin:10.11.11@sha256:aefb67e6a7ff1debdd154a78a7bbb780fd0c873d8639210a7f6a2016ad2b35db
+          - kind: jellyfin
+            version: '12.4'
+            image: jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
+          - kind: emby
+            version: '4.8.11.0'
+            image: emby/embyserver:4.8.11.0@sha256:a051cf2efa3c6d1691e28678b7c01dfe5f1c20b17d0f6f0de94c89b12a3e178e
+          - kind: emby
+            version: '4.9.5.0'
+            image: emby/embyserver:4.9.5.0@sha256:734a6f03c7c783a9e566b08d09a2b6376f41229ff29f032a7e00302e0be98f8a
+          - kind: emby
+            version: '4.10.3.0'
+            image: emby/embyserver:4.10.3.0@sha256:b5c1a00316672f54d91fbc96b8e5376d6a06590ddf728fcb7dd59976bbf8bab5
+          - kind: emby
+            version: '4.11.0.24'
+            image: emby/embyserver:4.11.0.24@sha256:dc1c7bec1c086358274f5ec363f26d829593e05d566f75fb74c214d9a6e74202
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.16.0
+          package-manager-cache: false
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Start official release with a disposable library
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          mkdir "$RUNNER_TEMP/media"
+          docker run -d --name upstream -p 127.0.0.1::8096 -v "$RUNNER_TEMP/media:/media:ro" "$IMAGE"
+          echo "SOURCE_ADDRESS=http://$(docker port upstream 8096/tcp)" >> "$GITHUB_ENV"
+          echo "SOURCE_MEDIA=$RUNNER_TEMP/media" >> "$GITHUB_ENV"
+      - run: node --test tests/integration/upstream-library.mjs
+        env:
+          SOURCE_KIND: ${{ matrix.kind }}
+          SOURCE_VERSION: ${{ matrix.version }}
+      - if: always()
+        run: docker rm -f upstream
