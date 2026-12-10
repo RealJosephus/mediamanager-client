@@ -50,6 +50,13 @@ async function execute(command: LibraryRequest) {
     case 'performAdminAction': return hub.performAdminAction(...command.args);
     case 'listSlots': return hub.listSlots();
     case 'realtimeSlots': return hub.realtimeSlots();
+    case 'liveChannels': return hub.liveChannels(...command.args);
+    case 'livePrograms': return hub.livePrograms(...command.args);
+    case 'prepareLiveChannel': return hub.prepareLiveChannel(...command.args);
+    case 'recordingTimers': return hub.recordingTimers(...command.args);
+    case 'scheduleRecording': return hub.scheduleRecording(...command.args);
+    case 'editRecordingTimer': return hub.editRecordingTimer(...command.args);
+    case 'cancelRecordingTimer': return hub.cancelRecordingTimer(...command.args);
     case 'browseBooks': return hub.browseBooks(...command.args);
     case 'browsePhotos': return hub.browsePhotos(...command.args);
     case 'browseArtists': return hub.browseArtists(...command.args);
@@ -128,7 +135,8 @@ self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePor
     respond(data, () => next);
     return;
   }
-  if (data.method === 'prepare' || data.method === 'update' || data.method === 'reportBookProgress' || data.method === 'saveOfflinePosition' || data.method === 'release') {
+  if (data.method === 'prepareTrack' || data.method === 'prepareLiveChannel' || data.method === 'prepare' || data.method === 'update'
+    || data.method === 'reportBookProgress' || data.method === 'saveOfflinePosition' || data.method === 'release') {
     // Playback negotiation and stop/progress updates serialize on their own priority lane.
     const next = playbackLane.then(() => execute(data));
     playbackLane = next.then(() => undefined, () => undefined);

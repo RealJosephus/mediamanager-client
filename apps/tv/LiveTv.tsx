@@ -1,0 +1,191 @@
+import { channelLabel, programTime, useLiveGuide, type LiveGuide } from '@mediamanager/app-state/live-tv';
+import type { ConnectionSlot } from '@mediamanager/host-core';
+import { i18n } from '@mediamanager/i18n';
+import { useMessages } from '@mediamanager/i18n/react';
+import type { SourceChannelEntry } from '@mediamanager/plugin-sdk';
+import { FlashList } from '@shopify/flash-list';
+import { useEffect, useRef, useState } from 'react';
+import { AppState, BackHandler, ScrollView, Text, View } from 'react-native';
+import { Action } from './Action';
+import type { openLibrary } from './library';
+import { supportsVideo, VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
+
+type Hub = Awaited<ReturnType<typeof openLibrary>>;
+type Insets = { paddingHorizontal: number; paddingVertical: number };
+type Props = { hub: Hub; slots: readonly ConnectionSlot[]; currentSlot?: string; insets: Insets; close(): void };
+
+export function LiveTv(props: Props) {
+  const [chosen, choose] = useState(props.currentSlot);
+  const slot = props.slots.find(row => row.slotId === chosen) ?? props.slots[0];
+  if (!slot) return null;
+  return <Guide key={slot.slotId} {...props} slot={slot} choose={choose} />;
+}
+
+function Guide({ hub, slots, slot, insets, choose, close }: Props & { slot: ConnectionSlot; choose(id: string): void }) {
+  const t = useMessages(), guide = useLiveGuide(hub, slot.slotId, i18n.resolvedLanguage ?? 'en-US');
+  const [watching, watch] = useState<SourceChannelEntry>();
+  const [confirm, setConfirm] = useState(false);
+  const { channel, program, timer } = guide;
+  const canRecord = slot.capabilities.includes('manageRecordings');
+  const selectedChannel = program && guide.channels.find(row => row.id === program.channelId);
+  const back = () => {
+    if (watching) watch(undefined);
+    else if (confirm) setConfirm(false);
+    else if (!guide.back()) close();
+  };
+  const onBack = useRef(back);
+  onBack.current = back;
+  useEffect(() => {
+    const handler = BackHandler.addEventListener('hardwareBackPress', () => { onBack.current(); return true; });
+    return () => handler.remove();
+  }, []);
+  if (watching) return <LiveChannel key={watching.id} hub={hub} slotId={slot.slotId} channel={watching} insets={insets} close={back} />;
+  const title = program?.title ?? timer?.title ?? (guide.timersOpen ? t('library:recordingTimers') : channel ? channelLabel(channel) : t('library:programGuide'));
+  const detail = program ?? timer;
+  return <View style={insets} className="flex-1 bg-canvas gap-3">
+    <View className="flex-row items-center gap-3">
+      <Text accessibilityRole="header" className="flex-1 text-ink text-4xl font-semibold" numberOfLines={1}>{title}</Text>
+      <Action label={t(detail || channel || guide.timersOpen ? 'library:guideBack' : 'common:close')} press={back} preferred />
+    </View>
+    {!detail && !channel && slots.length > 1 && <View className="flex-row flex-wrap gap-2">{slots.map(row =>
+      <Action key={row.slotId} checked={slot.slotId === row.slotId} label={row.username ? row.serverName + ' · ' + row.username : row.serverName}
+        press={() => choose(row.slotId)} />)}</View>}
+    {guide.error && <View className="flex-row gap-2"><Text accessibilityRole="alert" className="text-ink text-lg">{t(guide.error)}</Text>
+      <Action label={t('common:retry')} press={guide.refresh} /></View>}
+    {guide.notice && <Text accessibilityLiveRegion="polite" className="text-ink text-lg">{t(guide.notice)}</Text>}
+    {detail ? <ScrollView contentContainerStyle={{ gap: 12, padding: 4 }}>
+      <Text className="text-secondary text-xl">{[selectedChannel && channelLabel(selectedChannel), timer?.channelName,
+        detail.startIso && guide.formats.date.format(new Date(detail.startIso)), programTime(guide, detail)].filter(Boolean).join(' · ')}</Text>
+      {!!program?.overview && <Text className="text-ink text-lg">{program.overview}</Text>}
+      {!!timer?.status && <Text className="text-ink text-lg">{timer.status}</Text>}
+      {timer?.series && <Text className="text-ink text-lg">{[t('library:seriesTimer'), timer.days?.join(', ')].filter(Boolean).join(' · ')}</Text>}
+      {selectedChannel && program && supportsVideo && Date.parse(program.startIso) <= Date.now() && Date.parse(program.endIso) > Date.now() &&
+        <Action label={t('library:watchChannel')} primary press={() => watch(selectedChannel)} />}
+      {!!program?.timerId && <Text className="text-ink text-lg">{t('library:recordingScheduled')}</Text>}
+      {canRecord && !guide.saving && program && Date.parse(program.endIso) > Date.now() && <>
+        {!program.timerId && <Action label={t('library:recordProgram')} press={() => void guide.schedule(false)} />}
+        {program.isSeries && !program.seriesTimerId && <>
+          <Airtime guide={guide} start={program.startIso} />
+          <Action label={t('library:recordSeries')} press={() => void guide.schedule(true)} />
+        </>}
+      </>}
+      {canRecord && !guide.saving && timer && <>
+        {timer.series && <Airtime guide={guide} start={timer.startIso} />}
+        {([[t('library:paddingBefore'), guide.before, guide.setBefore], [t('library:paddingAfter'), guide.after, guide.setAfter]] as const)
+          .map(([label, value, set]) => <View key={label} className="flex-row gap-3 items-center">
+            <Text className="text-ink text-lg flex-1">{label} · {value}</Text>
+            <Action label={'−60 s · ' + label} press={() => set(Math.max(0, value - 60))} />
+            <Action label={'+60 s · ' + label} press={() => set(Math.min(2147483647, value + 60))} />
+          </View>)}
+        <Action label={t('library:saveTimer')} press={() => void guide.save()} />
+        <Action label={t(confirm ? 'library:confirmCancelTimer' : timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')}
+          press={() => { if (!confirm) setConfirm(true); else { setConfirm(false); void guide.cancel(); } }} />
+      </>}
+      {guide.saving && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}
+    </ScrollView> : guide.timersOpen ? <>
+      <Action label={t('library:guideRefresh')} press={guide.refresh} />
+      {guide.loading ? <Text className="text-secondary text-lg">{t('library:loading')}</Text> : !guide.error && <FlashList
+        data={guide.timers} keyExtractor={row => String(row.series) + row.id}
+        ListEmptyComponent={<Text className="text-secondary text-lg">{t('library:noRecordingTimers')}</Text>}
+        renderItem={({ item }) => <View className="p-1"><Action label={[item.title, item.series ? t('library:seriesTimer') : item.status,
+          item.channelName, item.startIso && guide.formats.date.format(new Date(item.startIso)), programTime(guide, item)].filter(Boolean).join(' · ')}
+          press={() => { setConfirm(false); guide.chooseTimer(item); }} /></View>} />}
+    </> : <>
+      <View className="flex-row flex-wrap gap-2">
+        <Action label={t(channel ? 'library:guidePreviousDay' : 'library:guideEarlier')} press={() => guide.move(-1)} />
+        <Action label={t('library:guideNow')} press={guide.now} />
+        <Action label={t(channel ? 'library:guideNextDay' : 'library:guideLater')} press={() => guide.move(1)} />
+        <Action label={t('library:guideRefresh')} press={guide.refresh} />
+        <Action label={t('library:recordingTimers')} press={() => guide.setTimersOpen(true)} />
+        {channel && supportsVideo && <Action label={t('library:watchChannel')} primary press={() => watch(channel)} />}
+      </View>
+      <Text className="text-ink text-xl">{guide.formats.date.format(new Date(guide.startIso))} · {channel
+        ? t('library:channelSchedule') : programTime(guide, guide)}</Text>
+      {guide.loading && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}
+      {(!guide.loading && !guide.error || guide.channels.length > 0) && (channel
+        ? <FlashList data={guide.byChannel.get(channel.id) ?? []} keyExtractor={row => row.id}
+          ListEmptyComponent={guide.loading || guide.error ? undefined : <Text className="text-secondary text-lg">{t('library:noGuidePrograms')}</Text>}
+          renderItem={({ item }) => <View className="p-1"><Action label={programTime(guide, item) + ' · ' + item.title}
+            press={() => guide.chooseProgram(item)} /></View>} />
+        : <FlashList data={guide.channels} keyExtractor={row => row.id}
+          ListEmptyComponent={<Text className="text-secondary text-lg">{t('library:noLiveChannels')}</Text>}
+          renderItem={({ item }) => <View className="gap-2 py-2">
+            <View className="flex-row items-center gap-2">
+              <Text className="text-ink text-xl font-semibold">{channelLabel(item)}</Text>
+              <Action label={t('library:channelSchedule')} press={() => guide.setChannel(item)} />
+              {supportsVideo && <Action label={t('library:watchChannel')} press={() => watch(item)} />}
+            </View>
+            <View className="flex-row flex-wrap gap-2">{guide.byChannel.get(item.id)?.map(row => <Action key={row.id}
+              label={programTime(guide, row) + ' · ' + row.title} press={() => guide.chooseProgram(row)} />)
+              ?? (!guide.loading && !guide.error && <Text className="text-secondary text-lg">{t('library:noGuidePrograms')}</Text>)}</View>
+          </View>} />)}
+      {!channel && !guide.loading && <View className="flex-row gap-2">
+        {guide.hasPrevious && <Action label={t('library:previousChannels')} press={guide.previousPage} />}
+        {guide.next !== null && <Action label={t('library:nextChannels')} press={guide.nextPage} />}
+      </View>}
+    </>}
+  </View>;
+}
+
+function Airtime({ guide, start }: { guide: LiveGuide; start?: string }) {
+  const t = useMessages(), utc = guide.basis === 'utc';
+  return <>
+    <View className="flex-row gap-2">
+      <Action label={t('library:anyAirtime')} checked={guide.anyTime} press={() => guide.setAnyTime(true)} />
+      <Action label={t(utc ? 'library:originalUtcAirtime' : 'library:originalAirtime')} checked={!guide.anyTime} press={() => guide.setAnyTime(false)} />
+    </View>
+    {!guide.anyTime && <Text className="text-secondary text-lg">{utc && start ? guide.formats.utc.format(new Date(start)) + '. ' : ''}
+      {t(utc ? 'library:fixedUtcNotice' : 'library:fixedServerNotice')}</Text>}
+  </>;
+}
+
+function LiveChannel({ hub, slotId, channel, insets, close }: { hub: Hub; slotId: string; channel: SourceChannelEntry; insets: Insets; close(): void }) {
+  const t = useMessages(), onClose = useRef(close);
+  onClose.current = close;
+  const [network, setNetwork] = useState<NetworkPlayback>();
+  const [error, setError] = useState<'library:livePlaybackError' | 'library:tunerBusy'>();
+  useEffect(() => {
+    let active = true, stopped = false, started = false, lastReport = 0;
+    let id: string | undefined, previous: PlaybackState | undefined;
+    let reports = Promise.resolve();
+    function stop() {
+      if (!id || stopped) return;
+      stopped = true;
+      const session = id, state = previous;
+      void reports.catch(() => {}).then(() => hub.update(session, 'stop', state?.time ?? 0, state?.paused ?? true)).catch(() => {});
+    }
+    function failed(reason?: unknown) {
+      stop();
+      if (active) {
+        setNetwork(undefined);
+        setError(reason instanceof Error && reason.message === 'tuner-busy' ? 'library:tunerBusy' : 'library:livePlaybackError');
+      }
+    }
+    void hub.prepareLiveChannel(slotId, channel.id, ['application/vnd.apple.mpegurl'], true).then(async stream => {
+      id = stream.id;
+      if (!active) { stop(); return; }
+      await hub.update(stream.id, 'opening', 0, true);
+      if (!active) { stop(); return; }
+      setNetwork({ stream, position: 0, failed, observe(state) {
+        if (stopped || !active) return;
+        const now = Date.now(), changed = state.paused !== previous?.paused;
+        previous = state;
+        if (state.ended) { stop(); onClose.current(); return; }
+        if (started && !changed && now - lastReport < 10000) return;
+        const event = started ? 'progress' : 'start';
+        started = true; lastReport = now;
+        reports = reports.then(() => hub.update(stream.id, event, state.time, state.paused));
+        void reports.catch(failed);
+      } });
+    }).catch(failed);
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'background') { active = false; stop(); onClose.current(); }
+    });
+    return () => { active = false; subscription.remove(); stop(); };
+  }, [hub, slotId, channel.id]);
+  if (network) return <VideoPlayer item={{ uri: network.stream.url, name: channel.name }} network={network} insets={insets} close={close} />;
+  return <View style={insets} className="flex-1 bg-canvas gap-3">
+    <Text accessibilityRole={error ? 'alert' : 'header'} className="text-ink text-xl">{t(error ?? 'library:loading')}</Text>
+    <Action preferred label={t('library:guideBack')} press={close} />
+  </View>;
+}

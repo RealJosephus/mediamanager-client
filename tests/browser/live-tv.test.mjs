@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+import { createServer } from 'vite';
+
+test('opens the live guide, schedules a series, plays an event playlist and releases the tuner', { timeout: 90000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'mm-live-guide-'));
+  const root = fileURLToPath(new URL('../../apps/web', import.meta.url));
+  const user = '1'.repeat(32), channel = '2'.repeat(32), program = '3'.repeat(32), play = '4'.repeat(32);
+  const start = new Date(Date.now() - 1800000).toISOString(), end = new Date(Date.now() + 1800000).toISOString();
+  const item = { Id: program, ChannelId: channel, Name: 'Studio broadcast', IsSeries: true, StartDate: start, EndDate: end };
+  const requests = [];
+  let rule;
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=12', '-f', 'lavfi', '-i', 'sine=frequency=440',
+    '-t', '12', '-threads', '1', '-c:v', 'libx264', '-profile:v', 'baseline', '-preset', 'ultrafast', '-g', '12', '-sc_threshold', '0',
+    '-c:a', 'aac', '-f', 'hls', '-hls_time', '1', '-hls_list_size', '0', '-hls_playlist_type', 'event', '-hls_flags', 'omit_endlist',
+    '-hls_segment_filename', 'part%02d.ts', 'live.m3u8'], { cwd: directory });
+  const app = await createServer({ root, cacheDir: join(directory, 'vite'), logLevel: 'error',
+    server: { host: '127.0.0.1', port: 0, hmr: false }, plugins: [{ name: 'live-guide-fixture', configureServer(server) {
+      server.middlewares.use('/guide-fixture', async (req, res) => {
+        const url = new URL(req.url, 'http://localhost'), path = url.pathname.substring(1);
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
+        requests.push({ path, method: req.method, body });
+        const json = value => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+        if (path === 'Users/AuthenticateByName') return json({ User: { Id: user, Policy: { EnableLiveTvAccess: true,
+          EnableLiveTvManagement: true } }, ServerId: 'live-guide', AccessToken: 'guide-token' });
+        if (path === 'media/live.m3u8' || /^media\/part\d\d\.ts$/.test(path)) {
+          const bytes = await readFile(join(directory, path.slice(6)));
+          return res.writeHead(200, { 'Content-Type': path.endsWith('.ts') ? 'video/mp2t' : 'application/vnd.apple.mpegurl',
+            'Content-Length': bytes.length }).end(bytes);
+        }
+        if (!req.headers.authorization?.includes('Token="guide-token"')) return res.writeHead(401).end();
+        if (path === 'Users/' + user + '/Items') return json({ Items: [], TotalRecordCount: 0 });
+        if (path === 'LiveTv/Channels') return json({ Items: [{ Id: channel, Name: 'Studio TV', Number: '7' }], TotalRecordCount: 1 });
+        if (path === 'LiveTv/Programs') return json({ Items: [{ ...item, SeriesTimerId: rule?.Id }], TotalRecordCount: 1 });
+        if (path === 'LiveTv/Timers/Defaults') return json({ ...item, ProgramId: program, PrePaddingSeconds: 30, PostPaddingSeconds: 90 });
+        if (path === 'LiveTv/SeriesTimers' && req.method === 'POST') { rule = { ...body, Id: 'series-rule' }; return res.writeHead(204).end(); }
+        if (path === 'LiveTv/SeriesTimers') return json({ Items: rule ? [rule] : [] });
+        if (path === 'LiveTv/Timers') return json({ Items: [] });
+        if (path === 'LiveTv/SeriesTimers/series-rule' && req.method === 'DELETE') { rule = undefined; return res.writeHead(204).end(); }
+        if (path === 'Items/' + channel + '/PlaybackInfo') return json({ PlaySessionId: play,
+          MediaSources: [{ Id: 'tuner', RequiresOpening: true, OpenToken: 'opening' }] });
+        if (path === 'LiveStreams/Open') return json({ MediaSource: { Id: 'stream', LiveStreamId: 'lease', RequiresClosing: true,
+          TranscodingSubProtocol: 'hls', TranscodingUrl: '/media/live.m3u8' } });
+        if (path.startsWith('Sessions/Playing') || path === 'Videos/ActiveEncodings' || path === 'LiveStreams/Close') return res.writeHead(204).end();
+        res.writeHead(404).end();
+      });
+    } }] });
+  let browser;
+  try {
+    await app.listen();
+    const origin = 'http://127.0.0.1:' + app.httpServer.address().port;
+    browser = await chromium.launch({ args: ['--disable-background-networking', '--autoplay-policy=no-user-gesture-required'] });
+    const context = await browser.newContext({ serviceWorkers: 'block' });
+    await context.route(/^https?:/, route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+    const page = await context.newPage();
+    page.setDefaultTimeout(20000);
+    await page.goto(origin);
+    const button = name => page.getByRole('button', { name, exact: true });
+    await button('Media library').click();
+    await page.getByLabel('Server URL').fill(origin + '/guide-fixture');
+    await page.getByLabel('Username').fill('Viewer');
+    await button('Sign in').click();
+    await button('Live TV').click();
+    await page.getByRole('button', { name: /Studio broadcast/ }).click();
+    await button('Record series').click();
+    await page.getByRole('status').filter({ hasText: 'Recording scheduled' }).waitFor();
+    assert.equal(rule?.RecordAnyTime, true);
+    assert.equal(rule?.PostPaddingSeconds, 90);
+    await button('Recording timers').click();
+    await page.getByRole('button', { name: /Studio broadcast/ }).click();
+    await button('Cancel series recording').click();
+    await button('Confirm cancellation').click();
+    await page.getByText('No recording timers.').waitFor();
+    await button('Back').click();
+    await button('7 · Studio TV').click();
+    await page.getByRole('heading', { name: /Channel schedule/ }).waitFor();
+    await button('Watch live').click();
+    await button('Stop playback').waitFor();
+    assert.ok(requests.some(req => req.path === 'Sessions/Playing' && req.body.LiveStreamId === 'lease'));
+    assert.ok(requests.some(req => /^media\/part\d\d\.ts$/.test(req.path)));
+    await button('Stop playback').click();
+    await button('Watch live').waitFor();
+    assert.equal(requests.filter(req => req.path === 'Sessions/Playing/Stopped' && req.body.PlaySessionId === play).length, 1);
+    assert.equal(requests.filter(req => req.path === 'LiveStreams/Close').length, 0);
+    assert.equal(requests.filter(req => req.path === 'Videos/ActiveEncodings').length, 0);
+  } catch (error) {
+    t.diagnostic('Fixture requests: ' + requests.map(row => row.path).join(', '));
+    throw error;
+  } finally {
+    await browser?.close();
+    await app.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

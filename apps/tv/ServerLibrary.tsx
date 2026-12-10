@@ -11,6 +11,7 @@ import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
 import { Action } from './Action';
 import { createLibraryDeviceId, openLibrary } from './library';
 import { VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
+import { LiveTv } from './LiveTv';
 import { PhotoLibrary } from './PhotoLibrary';
 import { MusicLibrary } from './MusicLibrary';
 import { LibraryAdmin } from './LibraryAdmin';
@@ -74,6 +75,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   const [alternatives, setAlternatives] = useState<MergedCatalogEntry>();
   const [player, setPlayer] = useState<Run>();
   const [photosOpen, setPhotosOpen] = useState(false);
+  const [liveOpen, setLiveOpen] = useState(false);
   const [musicOpen, setMusicOpen] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -93,6 +95,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   const originSlots = slots.filter(slot => slot.playable && !slot.isApiKeyAdmin);
   const sourceSlot = originSlots.find(slot => slot.slotId === scope) ?? originSlots[0];
   const photoSlots = originSlots.filter(slot => slot.capabilities.includes('photos'));
+  const liveSlots = originSlots.filter(slot => slot.capabilities.includes('liveTvDvr'));
   const musicSlots = originSlots.filter(slot => slot.capabilities.includes('music'));
   const adminSlot = slots.find(slot => slot.slotId === adminSlotId && slot.capabilities.includes('declarativeAdmin'));
 
@@ -143,7 +146,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   }, []);
 
   useEffect(() => {
-    if (!hub || !slots.length || movie || series || sources || photosOpen || musicOpen) return;
+    if (!hub || !slots.length || movie || series || sources || photosOpen || liveOpen || musicOpen) return;
     let active = true;
     const slot = shelf === 'next' || shelf === 'resume' ? sourceSlot?.slotId : scope;
     load(hub, shelf, slot ?? '', query, 0).then(page => { if (active) setCatalog(page); }, () => {
@@ -285,6 +288,8 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     insets={insets} close={stopPlayback} network={player.network} />;
   if (musicOpen && hub && musicSlots.length) return <MusicLibrary hub={hub} slots={musicSlots} insets={insets}
     currentSlot={sourceSlot?.slotId} close={() => setMusicOpen(false)} />;
+  if (liveOpen && hub && liveSlots.length) return <LiveTv hub={hub} slots={liveSlots} insets={insets}
+    currentSlot={sourceSlot?.slotId} close={() => setLiveOpen(false)} />;
   if (photosOpen && hub && photoSlots.length) return <PhotoLibrary hub={hub} slots={photoSlots} insets={insets}
     currentSlot={sourceSlot?.slotId} close={() => setPhotosOpen(false)} />;
 
@@ -382,6 +387,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
         {!!sourceSlot && <Action label={t('library:continueWatching')} checked={shelf === 'resume'} press={() => changeShelf('resume')} />}
         {!!sourceSlot && <Action label={t('library:nextUp')} checked={shelf === 'next'} press={() => changeShelf('next')} />}
         {photoSlots.length > 0 && <Action label={t('player:photos')} press={() => setPhotosOpen(true)} />}
+        {liveSlots.length > 0 && <Action label={t('library:liveTv')} press={() => setLiveOpen(true)} />}
         {musicSlots.length > 0 && <Action label={t('library:music')} press={() => setMusicOpen(true)} />}
       </View>
       {(shelf === 'movie' || shelf === 'series') && <TextInput accessibilityLabel={t('library:search')} value={search} onChangeText={setSearch}

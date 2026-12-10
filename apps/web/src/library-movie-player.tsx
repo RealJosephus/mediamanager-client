@@ -36,7 +36,8 @@ interface Attempt {
   stoppedSessionId?: string;
 }
 interface StartOptions { position?: number; paused?: boolean; maxBitrate?: number; audioStreamIndex?: number }
-type PlayerError = 'library:unsupported' | 'library:playError' | 'library:reportError' | 'library:tapToPlay' | 'library:trackError' | 'library:outputError';
+type PlayerError = 'library:unsupported' | 'library:playError' | 'library:reportError' | 'library:tapToPlay' | 'library:trackError' | 'library:outputError'
+  | 'library:livePlaybackError' | 'library:tunerBusy' | 'library:liveTapToPlay';
 const idle = { time: 0, duration: 0, paused: true, ended: false };
 
 function selectedStream(tracks: { tracks: readonly { id: number; index?: number }[]; selected(): number }, indices: readonly number[]) {
@@ -59,7 +60,7 @@ function trackSelection(player: LibraryPlayer, stream: LibraryStream) {
 }
 
 export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped, playback = browserPlayback }: {
-  movie: LibraryMovie;
+  movie: LibraryMovie | { type: 'channel'; id: string; title: string; slotId: string };
   source: ReturnType<typeof openLibrarySource>;
   release: RefObject<(() => Promise<boolean>) | null>;
   disabled: boolean;
@@ -73,6 +74,9 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
   const [state, setState] = useState<TransportState>(idle), [immersive, setImmersive] = useState(false);
   const [audioDelay, setAudioDelay] = useState(0), [subtitleDelay, setSubtitleDelay] = useState(0);
   const [error, setError] = useState<PlayerError>();
+  const live = movie.type === 'channel';
+  const position = live ? 0 : movie.position;
+  const version = live ? undefined : movie.versionId;
   const { stage, inactive } = useIdleControls(phase === 'playing' && !state.paused && !attempt.current?.player?.nativeDisplay?.keepControlsVisible ? movie.title : null);
 
   function stop(finalPosition?: number, completed = false) {
@@ -81,13 +85,13 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     if (!active) return Promise.resolve(false);
     const snapshot = active.player?.state();
     // Both the media element and the decoder release their clocks during teardown.
-    const position = finalPosition ?? snapshot?.time ?? movie.position, paused = snapshot?.paused ?? true;
+    const lastPosition = finalPosition ?? snapshot?.time ?? position, paused = snapshot?.paused ?? true;
     const tracks = active.stream && active.player && trackSelection(active.player, active.stream);
     active.controller.abort();
     const shouldReport = active.stream && active.stoppedSessionId !== active.stream.id;
     if (shouldReport && active.stream) active.stoppedSessionId = active.stream.id;
     const report = shouldReport && active.stream
-      ? source.call('update', active.stream.id, 'stop', position, paused, tracks, completed || snapshot?.ended === true)
+      ? source.call('update', active.stream.id, 'stop', lastPosition, paused, tracks, completed || snapshot?.ended === true)
       : undefined;
     const cleanup = active.player?.destroy() ?? active.opening?.then(player => player.destroy(), () => {});
     return Promise.all([report, cleanup]).then(() => true);
@@ -106,14 +110,17 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     };
     window.addEventListener('pagehide', leaving);
     window.addEventListener('keydown', escape);
+    let active = true;
+    if (live) queueMicrotask(() => { if (active) void start(); });
     return () => {
+      active = false;
       mounted.current = false;
       release.current = null;
       window.removeEventListener('pagehide', leaving);
       window.removeEventListener('keydown', escape);
       void stop().catch(() => {});
     };
-  }, [movie.id, movie.versionId, source, release]);
+  }, [movie.id, movie.slotId, version, live, source, release]);
 
   async function finish(completedAt?: number) {
     setPhase('stopping'); setImmersive(false);
@@ -127,11 +134,13 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     const active: Attempt = attempt.current ?? { controller: new AbortController() };
     attempt.current = active;
     const signal = active.controller.signal;
-    const startPosition = options.position ?? movie.position;
+    const startPosition = options.position ?? position;
     setPhase('opening'); setError(undefined); setAudioDelay(0); setSubtitleDelay(0);
     try {
       if (!active.stream) {
-        const prepared = await source.call('prepare', movie.id, startPosition, playback.supportedTypes(),
+        const prepared = live
+          ? await source.call('prepareLiveChannel', movie.slotId, movie.id, playback.supportedTypes(), playback.decoderAvailable())
+          : await source.call('prepare', movie.id, startPosition, playback.supportedTypes(),
           playback.decoderAvailable(), {
             mediaSourceId: movie.versionId, maxBitrate: options.maxBitrate, audioStreamIndex: options.audioStreamIndex,
             directVideoProfiles: playback.directVideoProfiles,
@@ -150,14 +159,20 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       }
       if (signal.aborted) return;
       const stream = active.stream;
+      if (live) {
+        await source.call('update', stream.id, 'opening', 0, true);
+        if (signal.aborted) return;
+      }
       let failed = false;
       const playbackFailed = () => {
         if (signal.aborted) return;
-        failed = true; setError('library:playError');
-        if (active.player) void finish();
+        failed = true; setError(live ? 'library:livePlaybackError' : 'library:playError');
+        if (active.player && live) {
+          void stop().catch(() => {}).finally(() => { if (mounted.current) setPhase('idle'); });
+        } else if (active.player) void finish();
       };
       active.opening = playback.open(container, frame, { ...active.stream, title: movie.title, startTime: startPosition,
-        hasTimelinePreview: stream.mediaSourceId === movie.versionId && Boolean(movie.timelinePreview) },
+        hasTimelinePreview: 'timelinePreview' in movie && stream.mediaSourceId === movie.versionId && Boolean(movie.timelinePreview) },
         signal, playbackFailed, () => { if (!signal.aborted) setError('library:trackError'); });
       const player = await active.opening;
       active.opening = undefined;
@@ -180,7 +195,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       function progress(immediate: boolean) {
         if (signal.aborted) return;
         if (sending) { changed ||= immediate; return; }
-        if (!immediate && (previous.paused || performance.now() - lastCheck < 10000)) return;
+        if (!immediate && ((!live && previous.paused) || performance.now() - lastCheck < 10000)) return;
         sending = true; changed = false; lastCheck = performance.now();
         void source.call('update', stream.id, 'progress', previous.time, previous.paused, trackSelection(player, stream))
           .catch(() => { if (!signal.aborted) setError('library:reportError'); })
@@ -190,7 +205,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
         if (signal.aborted) return;
         // A completed stream can already have rewound its clock when WebKit dispatches ended.
         const reported = player.state().duration;
-        const duration = Number.isFinite(reported) && reported > 0 ? reported : movie.duration;
+        const duration = Number.isFinite(reported) && reported > 0 ? reported : live ? 0 : movie.duration;
         void finish(duration > 0 ? duration : undefined);
       }
       function sample(immediate = false) {
@@ -215,9 +230,13 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     } catch (reason) {
       if (signal.aborted) return;
       // Some mobile browsers require another gesture after asynchronous server negotiation.
-      if (reason instanceof DOMException && reason.name === 'NotAllowedError') setError('library:tapToPlay');
+      if (reason instanceof DOMException && reason.name === 'NotAllowedError') {
+        setError(live ? 'library:liveTapToPlay' : 'library:tapToPlay');
+        if (live) await stop().catch(() => {});
+      }
       else {
-        setError(reason instanceof Error && reason.message === 'unsupported' ? 'library:unsupported' : 'library:playError');
+        setError(live ? (reason instanceof Error && reason.message === 'tuner-busy' ? 'library:tunerBusy' : 'library:livePlaybackError')
+          : reason instanceof Error && reason.message === 'unsupported' ? 'library:unsupported' : 'library:playError');
         await stop().catch(() => {});
       }
       if (mounted.current) setPhase('idle');
@@ -236,7 +255,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     await start({ position: snapshot.time, paused: snapshot.paused, maxBitrate: next.maxBitrate, audioStreamIndex: audioIndex }, true);
   }
   const active = attempt.current, player = active?.player, stream = active?.stream;
-  const matchingVersion = stream?.mediaSourceId === movie.versionId;
+  const matchingVersion = !live && stream?.mediaSourceId === movie.versionId;
   const segment = matchingVersion && state.seekable !== false && !state.ended
     ? activeMediaSegment(movie.segments, state.time, state.duration) : undefined;
   function control(operation: Promise<void>) {
@@ -296,12 +315,12 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
         {phase === 'opening' && <button className="secondary" onClick={() => void finish()}>{t('player:stop')}</button>}
       </header>}
       {!nativeActive && phase !== 'playing' && <button className="start" disabled={disabled || phase !== 'idle'} onClick={() => void start()}
-        aria-label={t(movie.position > 0 ? 'library:resume' : 'player:start')}><Icon name="play" /></button>}
+        aria-label={t(position > 0 ? 'library:resume' : 'player:start')}><Icon name="play" /></button>}
       {phase === 'playing' && player && segment && <button className="skip-media-segment" type="button" onClick={event => {
         if (event.detail === 0) stage.current?.querySelector<HTMLInputElement>('.controls input[type="range"]')?.focus();
         control(player.seek(Math.min(state.duration, segment.end)));
       }}>{segment.label || t(skipSegmentLabel[segment.kind])}</button>}
-      {phase === 'playing' && player && <Transport state={state} video={player.video}
+      {phase === 'playing' && player && <Transport state={live ? { ...state, seekable: false } : state} video={player.video}
         cuePreview={player.cuePreview} chapters={matchingVersion && movie.chapters.length ? movie.chapters : player.chapters}
         mediaId={stream?.id} timelinePreview={matchingVersion ? movie.timelinePreview : undefined} immersive={immersive}
         onToggle={() => control(player.state().paused ? player.play() : player.pause())} onSeek={seconds => control(player.seek(seconds))}

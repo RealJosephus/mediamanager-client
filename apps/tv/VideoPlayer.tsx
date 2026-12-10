@@ -68,6 +68,7 @@ export function VideoPlayer({ item, close, insets, network }: {
   const surface = useRef<PlaybackHandle>(null);
   const [state, setState] = useState<PlaybackState>();
   const [pollError, setPollError] = useState("");
+  const liveDeadline = useRef(0);
   const [commandError, setCommandError] = useState("");
   const [statistics, setStatistics] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -111,6 +112,7 @@ export function VideoPlayer({ item, close, insets, network }: {
         const handle = surface.current;
         if (handle) {
           if (network) {
+            if (network.stream.isLive && !liveDeadline.current) liveDeadline.current = Date.now() + 30000;
             remoteOpen.current ??= handle.openNetwork(network.stream.url, item.name, network.position);
             await remoteOpen.current;
           }
@@ -122,6 +124,7 @@ export function VideoPlayer({ item, close, insets, network }: {
               ? { ...value, duration: previous.duration, seekable: previous.seekable }
               : value);
             if (value.error) throw new Error(value.error);
+            if (network?.stream.isLive && !value.trackRevision && Date.now() >= liveDeadline.current) throw new Error('playback');
             if (network && (value.trackRevision || network.audioOnly && value.ended)) {
               if (value.trackRevision && value.trackRevision !== trackRevision.current) {
                 trackRevision.current = value.trackRevision;
@@ -191,7 +194,7 @@ export function VideoPlayer({ item, close, insets, network }: {
       .catch(reason => setCommandError(reason instanceof Error && reason.message ? reason.message : t('player:playbackFailed')));
   }, [t, wakeOsd]);
 
-  const canSeek = Boolean(state && state.seekable !== false && Number.isFinite(state.duration) && state.duration > 0);
+  const canSeek = Boolean(!network?.stream.isLive && state && state.seekable !== false && Number.isFinite(state.duration) && state.duration > 0);
   const seekBy = useCallback((delta: number) => {
     if (!canSeek || !state) return;
     const now = Date.now();

@@ -1,0 +1,18 @@
+.live-guide { max-width: 70rem; }
+.live-guide h2 { margin: 1.25rem 0 .75rem; }
+.live-scroll { overflow-x: auto; margin-block: 1rem; }
+.live-grid { display: grid; grid-template-columns: 10rem minmax(42rem, 1fr); min-width: 52rem; gap: .25rem; }
+.live-row { display: contents; }
+.live-axis { display: grid; grid-template-columns: repeat(6, 1fr); }
+.live-axis time, .live-programs small { color: var(--color-secondary-ink); font-variant-numeric: tabular-nums; }
+.live-channel, .live-programs button { text-align: start; border: 1px solid var(--color-line); border-radius: .375rem; padding: .375rem .5rem; }
+.live-channel { position: sticky; inset-inline-start: 0; z-index: 1; background: var(--color-canvas); }
+.live-programs { position: relative; }
+.live-now { position: absolute; inset-block: 0; width: 2px; background: var(--color-ink); opacity: .7; pointer-events: none; }
+.live-programs > span { display: block; padding: .75rem; color: var(--color-secondary-ink); }
+.live-programs button { position: absolute; height: 3.125rem; overflow: hidden; background: #1c1c1e; }
+.live-programs b, .live-programs small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.live-programs button:focus-visible { z-index: 1; outline-offset: -3px; }
+.live-recording { display: grid; justify-items: start; gap: .75rem; margin-block: 1rem; border: 0; }
+.live-recording label { max-width: 14rem; }
+.live-recording p { max-width: 44rem; }

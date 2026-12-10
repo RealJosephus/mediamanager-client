@@ -20,6 +20,7 @@ type Source = ReturnType<typeof openLibrarySource>;
 type LibraryMessage = Extract<MessageKey, `library:${string}`>;
 type LibrarySection = 'movies' | 'resume' | 'shows' | 'nextUp' | 'books';
 const BookReader = lazy(() => import('./book-reader'));
+const LibraryLiveTv = lazy(() => import('./library-live-tv'));
 const LibraryPhotos = lazy(() => import('./library-photos').then(module => ({ default: module.LibraryPhotos })));
 const LibraryMusic = lazy(() => import('./library-music'));
 const LibraryAdmin = lazy(() => import('./library-admin'));
@@ -107,6 +108,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   const [canStoreDownloads, setCanStoreDownloads] = useState(false);
   const [downloadSlotId, setDownloadSlotId] = useState<string>();
   const [failedDownloadSlot, setFailedDownloadSlot] = useState<string>();
+  const [liveOpen, setLiveOpen] = useState(false);
   const [musicOpen, setMusicOpen] = useState(false);
   const [page, setPage] = useState<LibraryPage>();
   const [seriesPage, setSeriesPage] = useState<LibrarySeriesPage>();
@@ -246,7 +248,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
 
   useEffect(() => {
     const worker = source.current;
-    if (!worker || !visible || busy || movie || book || photosOpen || musicOpen || downloadSlotId || metadataOnlyItem || !invalidated.size) return;
+    if (!worker || !visible || busy || movie || book || photosOpen || liveOpen || musicOpen || downloadSlotId || metadataOnlyItem || !invalidated.size) return;
     const slotsToRefresh = mergedView && !showId ? [...invalidated.keys()] : scopedSlotId ? [scopedSlotId] : [];
     if (!slotsToRefresh.some(id => invalidated.has(id))) return;
     let active = true;
@@ -301,7 +303,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
       });
     }, 350);
     return () => { active = false; clearTimeout(timer); };
-  }, [visible, busy, movie, book, photosOpen, musicOpen, downloadSlotId, metadataOnlyItem, invalidated, mergedView, scopedSlotId, showId, section, seasonId,
+  }, [visible, busy, movie, book, photosOpen, liveOpen, musicOpen, downloadSlotId, metadataOnlyItem, invalidated, mergedView, scopedSlotId, showId, section, seasonId,
     search, seriesSearch, bookSearch, visibleRows]);
 
   useEffect(() => {
@@ -333,6 +335,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
 
   function reset() {
     setDownloadSlotId(undefined);
+    setLiveOpen(false);
     setSlots([]); setActiveSlotId(undefined); setMergedMode(false); setAddingSource(false); setSourcesOpen(false);
     setSection('movies'); setPage(undefined); setSeriesPage(undefined); setNextUpPage(undefined); setMergedPage(undefined);
     setActiveMergedEntry(undefined); setMetadataOnlyItem(undefined);
@@ -730,6 +733,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   const downloadSlots = canStoreDownloads ? slots.filter(slot => slot.playable && slot.capabilities.includes('offlineDownload')) : [];
   const downloadSlot = downloadSlots.find(slot => slot.slotId === downloadSlotId);
   const download = movie && downloadSlots.some(slot => slot.slotId === movie.slotId) ? downloadableEdition(movie) : undefined;
+  const liveSlots = slots.filter(slot => slot.playable && slot.capabilities.includes('liveTvDvr'));
   const musicSlots = mediaSlots.filter(slot => slot.playable && slot.capabilities.includes('music'));
   const showMergedList = Boolean(mergedPage && (effectiveMerged || (!hasPlayableSlot && (section === 'movies' || section === 'shows'))));
 
@@ -791,6 +795,10 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
 
   if (musicOpen && source.current && musicSlots.length) return <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
     <LibraryMusic source={source.current} slots={musicSlots} currentSlot={activeSlotId} playback={playback} close={() => setMusicOpen(false)} />
+  </Suspense>;
+  if (liveOpen && source.current && liveSlots.length) return <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
+    <LibraryLiveTv source={source.current} playback={playback} slots={liveSlots} currentSlot={activeSlotId}
+      locale={locale} close={() => setLiveOpen(false)} />
   </Suspense>;
   if (photosOpen && source.current && photoSlots.length) return <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
     <LibraryPhotos source={source.current} slots={photoSlots} currentSlot={activeSlotId} close={() => setPhotosOpen(false)} />
@@ -882,6 +890,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
               setDownloadSlotId((downloadSlots.find(slot => slot.slotId === activeSlotId) ?? downloadSlots[0])!.slotId);
             }}>{t('library:downloads')}</button>}
             {photoSlots.length > 0 && <button className="secondary" disabled={busy} onClick={() => setPhotosOpen(true)}>{t('player:photos')}</button>}
+            {liveSlots.length > 0 && <button className="secondary" disabled={busy} onClick={() => setLiveOpen(true)}>{t('library:liveTv')}</button>}
             {musicSlots.length > 0 && <button className="secondary" disabled={busy} onClick={() => setMusicOpen(true)}>{t('library:music')}</button>}
           </div>
         </div>

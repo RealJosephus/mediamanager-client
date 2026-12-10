@@ -237,6 +237,7 @@ function withOrderedSeeks(playback: FilePlayback, signal: AbortSignal, chapters 
 }
 
 export interface NetworkMovie {
+  isLive?: boolean;
   url: string; title: string; hasAudio: boolean; contentType?: string; extension?: string; startTime: number;
   fallbackUrl?: string; streamStripStats?: SourceStreamStripStats;
   matroskaWindows?: SourceMatroskaWindows;
@@ -262,11 +263,11 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
   async function open(input: string, filtered = cluster) {
     let opening = true;
     const playback = await openMedia(surface, stage, { input, title: movie.title, extension: movie.extension,
-      cuePreviewUrl: !movie.hasTimelinePreview && !movie.isHls && movie.playMethod === 'DirectPlay' && movie.extension === 'mkv'
+      cuePreviewUrl: !movie.isLive && !movie.hasTimelinePreview && !movie.isHls && movie.playMethod === 'DirectPlay' && movie.extension === 'mkv'
         && typeof VideoDecoder === 'function' && typeof EncodedVideoChunk === 'function'
         ? (filtered ? movie.matroskaWindows?.endpoint : input) : undefined,
       startTime: movie.startTime, audioIndex: movie.isHls ? undefined : movie.audioIndex, isHls: movie.isHls, playMethod: movie.playMethod,
-      cluster: filtered,
+      cluster: filtered, isLive: movie.isLive,
       native: movie.contentType ? { contentType: movie.contentType, hasAudio: movie.hasAudio, startTime: movie.startTime, crossOrigin: 'anonymous', preferredAudio } : undefined,
     }, signal, message => { if (!opening || !movie.fallbackUrl) onError(message); }, undefined, []);
     opening = false;
@@ -297,6 +298,7 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
 
 interface MediaInput {
   cuePreviewUrl?: string;
+  isLive?: boolean;
   input: File | string; title: string; startTime?: number; extension?: string; audioTrackCount?: number; audioIndex?: number;
   isHls?: boolean; playMethod?: 'DirectPlay' | 'DirectStream' | 'Transcode';
   cluster?: Awaited<ReturnType<typeof openMatroskaWindows>>;
@@ -320,7 +322,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
   const loadOptions: MediaLoadOptions | undefined = typeof input === 'string'
     ? {
         ext: media.extension,
-        isLive: media.isHls ? false : undefined,
+        isLive: media.isLive ?? (media.isHls ? false : undefined),
         nativeHlsUrl: media.isHls ? input : undefined,
         http: { credentials: 'omit', referrerPolicy: 'no-referrer' },
       }
@@ -328,7 +330,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
   const fontLoader = (streams: () => readonly { mediaType: string; metadata: Record<string, unknown> }[]) =>
     file
       ? (fontSignal: AbortSignal) => readSubtitleFonts(file, streams(), fontSignal)
-      : (typeof input === 'string' && !media.isHls
+      : (typeof input === 'string' && !media.isLive && !media.isHls
         ? (fontSignal: AbortSignal) => readRemoteSubtitleFonts(input, streams(), fontSignal)
         : undefined);
   const textTracks = captions.map(({ input, label, language }) => {
@@ -408,7 +410,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           if (media.audioIndex !== undefined) {
             initialAudioId = player.getStreams().find(stream => stream.mediaType === 'Audio' && stream.index === media.audioIndex)?.id;
           }
-          if (failure === undefined && !media.isHls && typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function') {
+          if (failure === undefined && !media.isLive && !media.isHls && typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function') {
             const id = player.getHybridAudioStreamId();
             if (id !== -1) embeddedIndex = initialAudioId !== undefined ? media.audioIndex : player.getStreams().find(stream => stream.id === id)?.index;
           }
