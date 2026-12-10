@@ -11,12 +11,16 @@ Pod::Spec.new do |s|
   s.platforms = { :tvos => '16.4' }
   s.static_framework = true
   s.swift_version = '5.9'
-  s.source_files = '*.swift'
+  s.source_files = '*.swift', 'TVDanmakuVM.{h,mm}'
+  s.public_header_files = 'TVDanmakuVM.h'
   s.dependency 'ExpoModulesCore'
+  s.dependency 'React-jsi'
+  s.dependency 'hermes-engine'
   bridge = File.expand_path('../../../../tauri/mobile/ios/Bridge', __dir__)
   swift_includes = %Q[$(inherited) "#{bridge}"]
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
+    'CLANG_CXX_LANGUAGE_STANDARD' => 'c++20',
     'SWIFT_INCLUDE_PATHS' => swift_includes
   }
   config = File.expand_path('../../../ios/PlaybackLinkFlags.json', __dir__)

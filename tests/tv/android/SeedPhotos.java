@@ -17,7 +17,7 @@ public final class SeedPhotos extends Instrumentation {
         Bundle result = new Bundle();
         try {
             copyFixtures("photos", 256);
-            copyFixtures("videos", 1);
+            copyFixtures("videos", 2);
             result.putString("stream", "Seeded 256 photos and one video");
             finish(Activity.RESULT_OK, result);
         } catch (Exception error) {

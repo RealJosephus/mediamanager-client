@@ -651,10 +651,10 @@ export async function connectJellyfin({ address, username, password, deviceId, c
       const next = offset + data.Items.length;
       return { entries, next: data.Items.length && next < data.TotalRecordCount ? next : null };
     },
-    /** @param {string} itemId */
-    async readDanmakuSidecar(itemId) {
+    /** @param {string} itemId @param {AbortSignal} [signal] */
+    async readDanmakuSidecar(itemId, signal) {
       if (!guid.test(itemId)) throw new Error('response');
-      const response = await request('api/danmu/' + itemId + '/raw');
+      const response = await request('api/danmu/' + itemId + '/raw', { signal });
       const limit = 16 * 1024 * 1024;
       const reader = response.body?.getReader();
       if (!reader) throw new Error('response');

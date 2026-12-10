@@ -1,4 +1,5 @@
 import { companionAudioFiles, type AssociatedAudioFile } from './companion-audio.ts';
+import { companionOwner, companionStem } from './companion-names.ts';
 export { readVobSubTracks, maxVobSubBytes } from './vobsub-index.ts';
 
 const video = /\.(?:mp4|m4v|mov|mkv|webm|avi|flv|m2?ts|ts|mpg|mpeg|vob|ogv)$/i;
@@ -8,7 +9,7 @@ const caption = /\.(?:vtt|srt|ass|ssa|sup|mks|idx|sub)$/i;
 const xml = /\.xml$/i;
 export interface LocalCaption { input: File; language: string; label: string; vobSubData?: File }
 
-const stem = (file: File) => file.name.replace(/\.[^.]+$/, '').normalize('NFC').toLowerCase();
+const stem = (file: File) => companionStem(file.name);
 
 function vobSubPairs(items: readonly { file: File }[], directorySelection: boolean) {
   const groups = new Map<string, { index?: File; data?: File; ambiguous?: boolean }>();
@@ -57,8 +58,7 @@ export function groupLocalMedia(files: readonly File[], directorySelection: bool
       const isXml = xml.test(file.name);
       if (!isCaption && !isXml && !(directorySelection && sidecar.test(file.name))) continue;
       const basename = stem(file);
-      let key = basename;
-      while (!byName.has(key) && key.includes('.')) key = key.slice(0, key.lastIndexOf('.'));
+      const key = companionOwner(basename, byName);
       const matches = byName.get(key);
       // Individually picked files expose no parent path to disambiguate equally named videos.
       if (!matches || (!directorySelection && matches.length !== 1)) continue;

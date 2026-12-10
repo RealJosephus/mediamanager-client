@@ -58,7 +58,7 @@ def control_label(node):
         child.get("text") for child in node.iter("node") if child.get("text"))
 
 
-def select_button(pattern):
+def select_button(pattern, activate=True, scroll=False):
     """Follow rendered rows with the D-pad and select only after observing input focus."""
     deadline = time.monotonic() + 30
     attempted = set()
@@ -66,10 +66,13 @@ def select_button(pattern):
         controls = [node for node in window() if node.get("focusable") == "true"]
         target = next((node for node in controls if re.fullmatch(pattern, control_label(node))), None)
         if target is None:
+            if scroll:
+                remote("DPAD_DOWN")
             continue
         current = next((node for node in controls if node.get("focused") == "true"), None)
         if current is target:
-            remote("DPAD_CENTER")
+            if activate:
+                remote("DPAD_CENTER")
             return
         if current is None:
             if "entry" not in attempted:
@@ -234,10 +237,75 @@ def test_network_library():
     remote("DPAD_CENTER")
     wait_focus("Pause")
     wait_pixel("network-resume", (255, 0, 254))
+    remote("MEDIA_PAUSE")
+    wait_focus("Play")
+    select_button("Danmaku")
+    select_button("Show danmaku")
+    select_button("Open comment XML")
+    select_button("Comment XML address")
+    adb("shell", "input", "text", address + "/comments.xml")
+    remote("ENTER")
+    select_button("Load XML address")
+    wait_text("17 comments")
+    select_button("Close")
+    wait_focus("Danmaku")
     remote("BACK")
     wait_focus(r"Resume playback · 0:3\d")
     reopen_library()
     wait_focus("Network television")
+
+
+def visible_comment(name, rgb, present=True, horizontal=(0.25, 0.75)):
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        image = Image.open(io.BytesIO(adb("exec-out", "screencap", "-p"))).convert("RGB")
+        band = image.crop((int(image.width * horizontal[0]), 0, int(image.width * horizontal[1]), image.height // 6))
+        ink = sum(all(abs(a - b) < 35 for a, b in zip(pixel, rgb)) for pixel in band.getdata())
+        if (ink >= 20) == present:
+            image.save(out / (name + ".png"))
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"{name}: expected {rgb} present={present}, found {ink} pixels")
+
+
+def local_comments():
+    red, cyan = (255, 0, 0), (0, 255, 255)
+    visible_comment("comments-default-off", red, False)
+    select_button("Danmaku")
+    select_button("Show danmaku")
+    wait_text("17 comments")
+    select_button("Close")
+    wait_focus("Danmaku")
+    visible_comment("comments-paused", red)
+    select_button("Forward 30 s")
+    visible_comment("comments-after-seek", cyan)
+    select_button("Back 30 s")
+    visible_comment("comments-after-rewind", red)
+    select_button("Back 30 s")
+    wait_text("0:00 / 1:00")
+    remote("MEDIA_PLAY")
+    visible_comment("scrolling-right", (255, 255, 0), horizontal=(0.75, 1))
+    visible_comment("scrolling-left", (255, 255, 0), horizontal=(0, 0.25))
+    remote("MEDIA_PAUSE")
+    wait_button("Play")
+    select_button("Back 30 s")
+    wait_text("0:00 / 1:00")
+    select_button("Danmaku")
+    select_button("Comment filters")
+    select_button("Comments later")
+    select_button("Comments earlier")
+    select_button("Position", scroll=True)
+    select_button("Top", scroll=True)
+    select_button("Add filter", scroll=True)
+    wait_text("2 comments")
+    select_button("Close")
+    visible_comment("comments-top-filtered", red, False)
+    select_button("Danmaku")
+    select_button("Show danmaku")
+    select_button("Close")
+    wait_focus("Danmaku")
+    visible_comment("comments-disabled", red, False)
+    select_button("Play", activate=False)
 
 
 def test_music():
@@ -360,6 +428,7 @@ def test_cached_media():
     remote("DPAD_CENTER")
     wait_focus("Play")
     green = wait_pixel("video-paused", (0, 255, 0))
+    local_comments()
     remote("DPAD_UP")
     wait_focus("Audio and subtitles")
     remote("DPAD_RIGHT")
@@ -411,6 +480,22 @@ def test_cached_media():
         else:
             raise AssertionError(f"{mode} did not select {output}")
         wait_pixel("video-" + output, (255, 0, 254))
+        if output == "mediacodec_embed":
+            select_button("Danmaku")
+            select_button("Show danmaku")
+            wait_text("2 comments")
+            select_button("Comment filters")
+            select_button("Remove filter", scroll=True)
+            wait_text("17 comments")
+            select_button("Close")
+            wait_focus("Danmaku")
+            visible_comment("comments-decoder-surface", (0, 255, 255))
+            wait_button("Keep comments off people.*", present=False)
+            select_button("Danmaku")
+            select_button("Show danmaku")
+            select_button("Close")
+            wait_focus("Danmaku")
+            select_button("Video output · " + mode, activate=False)
         wait_pixel("subtitle-" + output, (0, 0, 255), caption)
     remote("DPAD_UP")
     wait_focus("Play|Back 30 s")

@@ -11,6 +11,7 @@ import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
 import { Action } from './Action';
 import { createLibraryDeviceId, openLibrary } from './library';
 import { VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
+import { libraryCommentMedia } from './danmaku-media';
 import { PhotoLibrary } from './PhotoLibrary';
 import { LiveTv } from './LiveTv';
 import { MusicLibrary } from './MusicLibrary';
@@ -196,7 +197,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
         mediaSourceId: target.versionId, slotId: target.slotId, directVideoProfiles: nativeDirectVideoProfiles, watchItem: target,
       });
       const session: Run = { movie: target, stream, reportedAt: 0, running: Promise.resolve(), started: false, stopped: false,
-        network: { stream, position,
+        network: { stream, position, comments: libraryCommentMedia(hub, target),
           segments: stream.mediaSourceId === target.versionId ? target.segments : undefined,
           timelinePreview: stream.mediaSourceId === target.versionId ? target.timelinePreview : undefined,
           observe(state, tracks) {

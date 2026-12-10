@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { appendFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -9,6 +10,7 @@ import { readerFixture } from './reader/fixture.mjs';
 const [moviePath, output, media] = process.argv.slice(2);
 assert.ok(moviePath && output && media);
 const video = await readFile(moviePath);
+const commentsXml = await readFile(new URL('./comments.xml', import.meta.url));
 await mkdir(output, { recursive: true });
 const log = join(output, 'requests.jsonl');
 await writeFile(log, '');
@@ -49,6 +51,30 @@ const server = createServer(async (req, res) => {
     return res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
   };
   const query = url.searchParams;
+  if (path.startsWith('api/v1/tv-local/api/v2/')) {
+    if (req.headers.authorization || req.headers.cookie) return json(403, {});
+    record();
+    if (path.endsWith('/match') && body?.fileName === 'Television colors' && body.fileSize === video.length
+      && body.matchMode === 'hashAndFileName' && body.fileHash === createHash('md5').update(video.subarray(0, 16 * 1024 * 1024)).digest('hex'))
+      return json(200, { isMatched: true, matches: [{ animeTitle: title, episodeTitle: 'Local episode', episodeId: 8 }] });
+    if (path.endsWith('/comment/8')) return json(200, { comments: [{ p: '0,5,255,viewer', m: 'Matched original' }] });
+    return json(400, {});
+  }
+  if (path === 'comments.xml') {
+    if (req.headers.authorization || req.headers.cookie || [...query].length) return json(403, {});
+    record();
+    return res.writeHead(200, { 'Content-Type': 'application/xml' }).end(commentsXml);
+  }
+  if (path.startsWith('api/v1/tv-comments/api/v2/')) {
+    if (req.headers.authorization || req.headers.cookie) return json(403, {});
+    record();
+    if (path.endsWith('/match') && body?.fileName === title && body?.videoDuration === 60) return json(200, { matches: [] });
+    if (path.endsWith('/search/episodes') && query.get('anime') === title) return json(200, {
+      animes: [{ animeTitle: title, episodes: [{ episodeId: 7, episodeTitle: 'TV episode' }] }],
+    });
+    if (path.endsWith('/comment/7')) return json(200, { comments: [{ p: '32,5,65535,viewer', m: 'Network comments' }] });
+    return json(400, {});
+  }
   if (books({ req, res, path, query, body, record })) return;
   const list = rows => json(200, { Items: rows, TotalRecordCount: rows.length });
   if (path === 'Users/AuthenticateByName' && req.method === 'POST') {

@@ -19,4 +19,9 @@ try {
     address, username: 'viewer', password: 'tv-fixture-password',
   } });
   await hub.selectSlot(viewer.slotId);
+  const provider = JSON.parse(await readFile(new URL('../../packages/plugins/danmaku-dandanplay/manifest.json', import.meta.url), 'utf8'));
+  await new ClientMediaStore(sqlite).scopedPluginStorage(provider.id, viewer.slotId)
+    .set('connection', JSON.stringify({ service: 'misaka', address, token: 'tv-comments' }));
+  await new ClientMediaStore(sqlite).scopedPluginStorage(provider.id, 'local')
+    .set('connection', JSON.stringify({ service: 'misaka', address, token: 'tv-local' }));
 } finally { database.close(); }

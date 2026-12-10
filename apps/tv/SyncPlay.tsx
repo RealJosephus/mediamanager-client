@@ -10,6 +10,7 @@ import { Action } from './Action';
 import { openTvGroup } from './group-connection';
 import type { openLibrary } from './library';
 import { VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
+import { libraryCommentMedia } from './danmaku-media';
 
 type Props = { hub: Awaited<ReturnType<typeof openLibrary>>; slot: ConnectionSlot; seed?: LibraryMovie;
   insets: { paddingHorizontal: number; paddingVertical: number }; close(): void };
@@ -94,7 +95,7 @@ function GroupVideo({ hub, movie, group, insets }: Pick<Props, 'hub' | 'insets'>
     }).then(current => {
       if (!active || !group.active) { void stop(current); return; }
       stream = current;
-      setNetwork({ stream: current, position: group.position, group, failed: () => group.failed(),
+      setNetwork({ stream: current, position: group.position, group, failed: () => group.failed(), comments: libraryCommentMedia(hub, movie),
         segments: current.mediaSourceId === movie.versionId ? movie.segments : undefined,
         timelinePreview: current.mediaSourceId === movie.versionId ? movie.timelinePreview : undefined,
         observe(state, tracks) {

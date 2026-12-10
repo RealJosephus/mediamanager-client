@@ -1,5 +1,5 @@
 {
   "platforms": ["android", "apple"],
-  "apple": { "modules": ["TVPlaybackModule"], "podspecPath": "apple/TVPlayback.podspec" },
-  "android": { "modules": ["dev.mediamanager.tv.playback.TVPlaybackModule", "dev.mediamanager.tv.playback.TVThumbnailModule"] }
+  "apple": { "modules": ["TVPlaybackModule", "TVDanmakuModule"], "podspecPath": "apple/TVPlayback.podspec" },
+  "android": { "modules": ["dev.mediamanager.tv.playback.TVPlaybackModule", "dev.mediamanager.tv.playback.TVThumbnailModule", "dev.mediamanager.tv.playback.TVDanmakuModule"] }
 }

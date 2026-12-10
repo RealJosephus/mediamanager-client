@@ -8,9 +8,15 @@ version = '0.1.0'
 
 android {
   namespace 'dev.mediamanager.tv.playback'
+  buildFeatures { prefab true }
+  packagingOptions { jniLibs.excludes += ['**/libjsi.so', '**/libhermesvm.so', '**/libc++_shared.so'] }
+  externalNativeBuild { cmake { path file('CMakeLists.txt') } }
+  defaultConfig { externalNativeBuild { cmake { arguments '-DANDROID_STL=c++_shared' } } }
   sourceSets.main.java.srcDir new File(projectDir, '../../../../tauri/android/java')
 }
 
 dependencies {
+  implementation 'com.facebook.react:react-android'
+  implementation 'com.facebook.react:hermes-android'
   implementation 'com.facebook.fresco:fresco:3.7.0'
 }

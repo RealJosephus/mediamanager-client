@@ -515,7 +515,7 @@ export interface SourceRealtimeConnection {
 
 export interface SourceSession {
   /** Exposed only when this connection is configured to read comment sidecars. */
-  readDanmakuSidecar?(itemId: string): Promise<string>;
+  readDanmakuSidecar?(itemId: string, signal?: AbortSignal): Promise<string>;
   readonly serverId: string;
   readonly serverName: string;
   readonly address?: string;

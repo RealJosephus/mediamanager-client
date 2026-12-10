@@ -50,10 +50,18 @@ const failures = requests.filter(r => r.status && /^(Audio\/|Sessions\/Playing|L
 assert.deepEqual(failures, [], 'The server rejected a playback or DVR request');
 
 if (sqlite) {
+  for (const suffix of ['/match', '/comment/8']) {
+    assert.ok(requests.some(r => r.path === 'api/v1/tv-local/api/v2' + suffix && !r.status), suffix);
+  }
+  for (const suffix of ['/match', '/search/episodes', '/comment/7']) {
+    assert.ok(requests.some(r => r.path === 'api/v1/tv-comments/api/v2' + suffix && !r.status), suffix);
+  }
   const database = new DatabaseSync(sqlite, { readOnly: true });
   try {
     const saved = database.prepare('SELECT slot_id, position_seconds, synced FROM watch_progress WHERE media_source_id = ?').get('2'.repeat(32));
     assert.ok(saved?.slot_id && saved.position_seconds >= 31 && saved.synced === 1, JSON.stringify(saved));
+    const cache = database.prepare("SELECT instance_slot_id FROM plugin_storage WHERE storage_key LIKE 'response-comment-%'").all();
+    assert.deepEqual(cache.map(r => r.instance_slot_id).sort(), [saved.slot_id, 'local'].sort());
   } finally { database.close(); }
-}
+} else assert.equal(requests.filter(r => r.path === 'comments.xml' && !r.status).length, 1, 'Explicit XML is fetched only on demand');
 console.log('Verified movie resume, ordered album playback and pause, live segment reads and tuner release, and DVR creation and cancellation.');

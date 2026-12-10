@@ -1,11 +1,12 @@
+import { danmakuError as errorKey } from '@mediamanager/app-state/danmaku';
 import { i18n, type MessageKey } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { RegisteredPluginStatus } from '@mediamanager/host-core';
-import { pluginInputValues, type DanmakuComment, type DanmakuFingerprint, type DanmakuMatch } from '@mediamanager/plugin-sdk';
+import { pluginInputValues, restoreSchemaValues, type DanmakuComment, type DanmakuFingerprint, type DanmakuMatch } from '@mediamanager/plugin-sdk';
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { openPluginWorker } from './library-source';
 import type { LibraryHost } from './library-host-port';
-import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './plugin-fields';
+import { PluginFields, type PluginFieldValues } from './plugin-fields';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import { DanmakuLayer } from './video-mask-controls';
 import type { MaskFrameSource } from './video-mask-plan';
@@ -31,17 +32,6 @@ interface CurrentSelection {
   settings: DanmakuSettings;
   timeline?: readonly DanmakuComment[];
   match?: DanmakuMatch;
-}
-
-function errorKey(reason: unknown): MessageKey {
-  switch (reason instanceof Error ? reason.message : reason) {
-    case 'xml': return 'danmaku:badXml';
-    case 'size': return 'danmaku:tooLarge';
-    case 'unauthorized': case 'forbidden': return 'danmaku:access';
-    case 'address': return 'danmaku:badAddress';
-    case 'query': return 'danmaku:shortQuery';
-    default: return 'danmaku:failed';
-  }
 }
 
 function DanmakuSession({ stage, maskSource, fingerprint, clock, host, scope = 'local', media, sidecars, readLocalSidecar,
@@ -72,8 +62,7 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, host, scope = '
   async function activate(worker: ReturnType<typeof openPluginWorker>, next: RegisteredPluginStatus) {
     const saved = await worker.call('activateDanmaku', next.id, scope);
     if (client.current !== worker) return;
-    const fields = defaultValuesForSchema(next.manifest.uiSchema);
-    for (const [key, value] of Object.entries(saved)) if (value !== undefined && Object.hasOwn(fields, key)) fields[key] = value;
+    const fields = restoreSchemaValues(next.manifest.uiSchema, saved);
     setPlugin(next); setValues(fields); setComments(undefined); setMatches(undefined); setSelected(undefined);
     if (selection.current.pluginId !== next.id) selection.current = { pluginId: next.id, settings: initialDanmakuSettings };
     const { settings, timeline, match } = selection.current;

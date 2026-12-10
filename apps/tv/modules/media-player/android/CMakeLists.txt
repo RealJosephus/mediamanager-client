@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22)
+project(tvdanmaku)
+find_package(ReactAndroid REQUIRED CONFIG)
+find_package(hermes-engine REQUIRED CONFIG)
+add_library(tvdanmaku SHARED src/main/cpp/danmaku.cpp)
+target_compile_features(tvdanmaku PRIVATE cxx_std_20)
+target_link_libraries(tvdanmaku PRIVATE ReactAndroid::jsi hermes-engine::hermesvm)
+target_link_options(tvdanmaku PRIVATE "-Wl,-z,max-page-size=16384")

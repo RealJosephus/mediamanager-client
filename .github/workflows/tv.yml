@@ -7,6 +7,7 @@ on:
       - 'packages/i18n/**'
       - 'packages/app-state/**'
       - 'packages/host-core/**'
+      - 'packages/libmedia-custom/src/companion-names.ts'
       - 'packages/plugin-sdk/**'
       - 'packages/plugins/**'
       - '.github/workflows/tv.yml'
@@ -106,6 +107,8 @@ jobs:
           pnpm --filter @mediamanager/tv exec expo export --platform "${{ matrix.platform }}" --output-dir "$out" --max-workers 2
           bundle=$(find "$out" -name '*.hbc' -print -quit)
           node tests/tv/verify-bytecode.mjs "$bundle"
+          node tests/tv/verify-danmaku.mjs
+          node --test tests/tv/danmaku.test.ts
       - uses: ./.github/actions/apple-player
         if: matrix.platform == 'ios'
         with:
@@ -143,6 +146,7 @@ jobs:
           grep -q 'GNU GENERAL PUBLIC LICENSE' .test-output/tv-licenses.txt
           grep -q 'react-native-tvos 0.88.1-0' .test-output/tv-licenses.txt
           unzip -Z1 "$apk" | grep -Fx lib/x86_64/libmediamanager_android.so
+          unzip -Z1 "$apk" | grep -Fx lib/x86_64/libtvdanmaku.so
           unzip -Z1 "$apk" | grep -Fx assets/PlaybackLicenses/android-sources.json
           unzip -p "$apk" assets/PlaybackLicenses/Fresco-LICENSE.txt | cmp - apps/tv/modules/media-player/android/src/main/assets/PlaybackLicenses/Fresco-LICENSE.txt
           echo "TV_APK=$apk" >> "$GITHUB_ENV"

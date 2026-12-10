@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<i>
+  <d p="0,5,25,16711680">OPENING</d>
+  <d p="4,5,25,16711680">OPENING</d>
+  <d p="8,5,25,16711680">OPENING</d>
+  <d p="12,5,25,16711680">OPENING</d>
+  <d p="16,5,25,16711680">OPENING</d>
+  <d p="20,5,25,16711680">OPENING</d>
+  <d p="24,5,25,16711680">OPENING</d>
+  <d p="28,5,25,65535">FINALE</d>
+  <d p="32,5,25,65535">FINALE</d>
+  <d p="36,5,25,65535">FINALE</d>
+  <d p="40,5,25,65535">FINALE</d>
+  <d p="44,5,25,65535">FINALE</d>
+  <d p="48,5,25,65535">FINALE</d>
+  <d p="52,5,25,65535">FINALE</d>
+  <d p="56,5,25,65535">FINALE</d>
+  <d p="0,1,25,16776960">Crossing the screen</d>
+  <d p="32,4,25,16777215">Lower caption</d>
+</i>

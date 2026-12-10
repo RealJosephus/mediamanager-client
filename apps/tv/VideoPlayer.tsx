@@ -8,6 +8,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "rea
 import { AppState, Image, StyleSheet, Text, useTVEventHandler, View, type ViewProps } from "react-native";
 import { Action } from "./Action";
 import { PlaybackMenus, type TrackControls } from "./PlaybackMenus";
+import { DanmakuControls } from './DanmakuControls';
+import { DanmakuOverlay, type CommentDisplay } from './DanmakuOverlay';
+import type { CommentMedia } from './danmaku-media';
 import type { CachedMedia } from "./media-files";
 import type { SourceExternalSubtitle, SourceMediaSegment, SourcePreparedStream, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
 import type { PlaybackTracks } from '../tauri/playback/tracks';
@@ -39,6 +42,7 @@ export interface PlaybackState {
   statistics?: { output?: string; hardwareDecoder?: string; videoCodec?: string };
 }
 export interface NetworkPlayback {
+  comments?: CommentMedia;
   group?: GroupPlayback;
   failed?(): void;
   stream: SourcePreparedStream;
@@ -78,6 +82,15 @@ export function VideoPlayer({ item, close, insets, network }: {
   const [commandError, setCommandError] = useState("");
   const [statistics, setStatistics] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [comments, setComments] = useState<CommentDisplay>();
+  const [commentError, setCommentError] = useState(false);
+  const showComments = useCallback((display: CommentDisplay | undefined) => {
+    setCommentError(false); setComments(display);
+  }, []);
+  const commentFailed = useCallback(() => { setCommentError(true); setComments(undefined); }, []);
+  const commentMedia = useMemo<CommentMedia | undefined>(() => network ? network.comments : {
+    scope: 'local', localUri: item.uri, fingerprint: { title: item.name.replace(/\.[^.]+$/, ''), fileName: item.name },
+  }, [network, item.uri, item.name]);
   const [preferTransport, setPreferTransport] = useState(true);
   const [osdVisible, setOsdVisible] = useState(true);
   const [interactionTick, setInteractionTick] = useState(0);
@@ -273,6 +286,9 @@ export function VideoPlayer({ item, close, insets, network }: {
 
   return <View className="flex-1 bg-black">
     {Surface ? <Surface ref={surface} onSurfaceAttached={onSurfaceAttached} source={network ? undefined : item.uri} style={StyleSheet.absoluteFill} /> : null}
+    {comments && state?.trackRevision && !pollError && !(pendingSeek.current && Date.now() < pendingSeek.current.expiresAt
+      && Math.abs(state.time - pendingSeek.current.target) > 1)
+      ? <DanmakuOverlay display={comments} state={state} failed={commentFailed} /> : null}
     {segment && <View className="absolute z-10 items-end" style={{ bottom: 116 + insets.paddingVertical, end: insets.paddingHorizontal }}>
       <Action primary onFocus={wakeOsd} label={segment.label || t(skipSegmentLabel[segment.kind])} press={() => {
         setPreferTransport(true);
@@ -282,6 +298,8 @@ export function VideoPlayer({ item, close, insets, network }: {
     <View pointerEvents="box-none" className="flex-1 justify-between" style={[insets, !osdVisible && styles.osdHidden]}>
       <View style={styles.headerRow}>
         <Text numberOfLines={1} ellipsizeMode="tail" style={styles.titleText} className="text-osd text-lg px-3 py-1">{item.name}</Text>
+        {commentMedia && !network?.stream.isLive && <DanmakuControls key={commentMedia.scope + '/' + item.uri}
+          media={commentMedia} duration={duration} interact={wakeOsd} onOpen={setMenuOpen} show={showComments} rendererError={commentError} />}
         <Action overlay onFocus={wakeOsd} label={t(group ? 'player:stop' : 'player:backToVideos')} press={close} />
       </View>
       <View className="gap-2 items-start">

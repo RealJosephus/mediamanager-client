@@ -868,10 +868,10 @@ export function createLibraryHub(
         ...(runtime.session.readDanmakuSidecar && { canReadDanmakuSidecar: true }) };
     },
 
-    async readDanmakuSidecar(slotId: string, itemId: string) {
+    async readDanmakuSidecar(slotId: string, itemId: string, signal?: AbortSignal) {
       const { session } = requirePlayable(slotId);
       if (!session.readDanmakuSidecar) throw new Error('unsupported');
-      return session.readDanmakuSidecar(itemId);
+      return session.readDanmakuSidecar(itemId, signal);
     },
 
     async watchSyncDestinations(): Promise<readonly WatchSyncDestination[]> {
