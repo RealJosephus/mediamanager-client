@@ -199,7 +199,7 @@ function extractProviderIds(raw) {
   return ids;
 }
 
-/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, Policy?: { IsAdministrator?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean } }, ServerId?: string }} CatalogLogin */
+/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, ServerId?: string, Policy?: { IsAdministrator?: boolean, EnableMediaPlayback?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean } }, SessionInfo?: { ServerId?: string }, ServerId?: string }} CatalogLogin */
 
 const markers = /** @type {const} */ ({
   IntroStart: { kind: 'intro', end: 'IntroEnd' },
@@ -310,7 +310,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
     keepAlive: { requestType: 'ForceKeepAlive', timeoutField: 'Data', reply: '{"MessageType":"KeepAlive"}' },
   };
   const userId = String(login.User.Id);
-  const serverId = typeof login.ServerId === 'string' ? login.ServerId : '';
+  const serverId = [login.ServerId, login.User.ServerId, login.SessionInfo?.ServerId].find(id => typeof id === 'string' && id.trim()) ?? '';
   const itemsPath = 'Users/' + encodeURIComponent(userId) + '/Items';
 
   /** @param {string} itemId @param {Record<string, string | number | boolean | undefined>} options
@@ -379,6 +379,96 @@ export async function connectEmby({ address, username, password, deviceId, clien
     const settled = await Promise.allSettled(tasks);
     const failed = settled.find(item => item.status === 'rejected');
     if (failed && failed.status === 'rejected') throw failed.reason;
+  }
+
+  /**
+   * @param {import('../../plugin-sdk/src/index.ts').ScopedStorage} storage
+   * @returns {Required<Pick<import('../../plugin-sdk/src/index.ts').SourceSession, 'browseBooks' | 'bookManifest' | 'reportBookProgress'>>}
+   */
+  function bookReader(storage) {
+    const formats = /** @type {const} */ (['epub', 'pdf', 'cbz', 'cbr']);
+    /** @typedef {typeof formats[number]} Format */
+    /** @type {Map<string, { format: Format, localKey: string }>} */
+    const opened = new Map();
+    const prefix = 'book:' + encodeURIComponent(serverId || root) + ':' + encodeURIComponent(userId) + ':';
+
+    /** @param {Record<string, unknown>} item */
+    function bookCard(item) {
+      if (item?.Type !== 'Book' || (serverId && item.ServerId != null && item.ServerId !== serverId)) throw new Error('response');
+      const { type: _type, ...card } = mapEntry(item);
+      if (card.posterUrl) {
+        const poster = new URL(card.posterUrl);
+        poster.searchParams.set('api_key', token);
+        card.posterUrl = poster.href;
+      }
+      return { ...card, duration: 0, position: 0 };
+    }
+
+    /** @param {Format} format @param {unknown} value */
+    function validPosition(format, value) {
+      return typeof value === 'number' && Number.isFinite(value) && value >= 0 && (format === 'epub'
+        ? value <= 1 : Number.isSafeInteger(value) && Number.isSafeInteger(value * 10000));
+    }
+
+    return {
+      async browseBooks(search, offset) {
+        if (!token) throw new Error('unauthorized');
+        if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('response');
+        const query = new URLSearchParams({ IncludeItemTypes: 'Book', Recursive: 'true', Fields: 'Overview',
+          EnableUserData: 'true', EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1',
+          EnableTotalRecordCount: 'true', SortBy: 'SortName', StartIndex: String(offset), Limit: String(pageSize) });
+        if (search.trim()) query.set('SearchTerm', search.trim());
+        const page = await (await request(itemsPath + '?' + query)).json();
+        if (!Array.isArray(page?.Items) || !Number.isSafeInteger(page.TotalRecordCount) || page.TotalRecordCount < 0) throw new Error('response');
+        const entries = [];
+        for (const item of page.Items) if (item?.Type === 'Book') entries.push(bookCard(item));
+        const end = offset + page.Items.length;
+        return { entries, next: page.Items.length && end < page.TotalRecordCount ? end : null };
+      },
+      bookManifest(itemId) {
+        return serialized(async () => {
+          if (!token) throw new Error('unauthorized');
+          if (!isSafePathSegment(itemId)) throw new Error('response');
+          const id = itemId;
+          opened.delete(id);
+          const item = await (await request(itemsPath + '/' + encodeURIComponent(id) + '?Fields=Path,MediaSources')).json();
+          const card = bookCard(item);
+          if (card.id !== id) throw new Error('response');
+          const source = item.MediaSources?.[0];
+          const path = item.Path || source?.Path;
+          const filePath = typeof path === 'string' && path.includes('://') ? path.split(/[?#]/, 1)[0] : path;
+          const extension = typeof filePath === 'string' ? /\.([a-z0-9]+)$/i.exec(filePath)?.[1] : undefined;
+          const format = [item.Container, source?.Container, extension]
+            .map(hint => formats.find(value => value === String(hint ?? '').trim().toLowerCase()))
+            .find(value => value !== undefined);
+          if (!format) throw new Error('unsupported');
+          // Emby's book DTOs have no verified reader progress unit.
+          const localKey = prefix + encodeURIComponent(id) + ':' + format;
+          const [saved, finished] = await Promise.all([storage.get(localKey), storage.get(localKey + ':finished')]);
+          const value = Number(saved);
+          const position = saved === String(value) && validPosition(format, value) ? value : 0;
+          opened.set(id, { format, localKey });
+          const url = new URL('Items/' + encodeURIComponent(card.id) + '/File', root);
+          url.searchParams.set('api_key', token);
+          return { id: card.id, title: card.title, posterUrl: card.posterUrl, format, url: url.href,
+            durationKnown: false, position, finished: item.UserData?.Played === true || finished === 'true' };
+        });
+      },
+      reportBookProgress(itemId, progress) {
+        return serialized(async () => {
+          if (!token) throw new Error('unauthorized');
+          if (!isSafePathSegment(itemId)) throw new Error('response');
+          const id = itemId;
+          const book = opened.get(id);
+          if (!book) throw new Error('response');
+          const position = book.format === 'epub' ? progress.fraction : progress.page;
+          if (position === undefined || !validPosition(book.format, position)) throw new Error('response');
+          await storage.set(book.localKey, String(position));
+          // A position report from another reader must preserve an explicit completion.
+          if (progress.finished === true) await storage.set(book.localKey + ':finished', 'true');
+        });
+      },
+    };
   }
 
   /** @param {Record<string, unknown>} item */
@@ -515,7 +605,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
     /** @param {{ set(k: string, v: string): Promise<void> }} storage */
     persistSession: storage => storage.set('session', JSON.stringify({
       address,
-      login: { AccessToken: token, ServerId: login.ServerId, User: { Id: login.User.Id, Name: login.User.Name ?? username,
+      login: { AccessToken: token, ServerId: serverId, User: { Id: login.User.Id, Name: login.User.Name ?? username,
           Policy: { IsAdministrator: policy?.IsAdministrator, EnableLiveTvAccess: policy?.EnableLiveTvAccess,
             EnableLiveTvManagement: policy?.EnableLiveTvManagement } } },
     })),
@@ -605,6 +695,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
     realtime,
     serverId,
     userId,
+    bookReader,
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
     /** @param {'Movie' | 'Series'} itemType @param {string} search @param {number} offset */
     async browse(itemType, search, offset) {
@@ -1107,6 +1198,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     userId: client.userId,
     username: client.name,
     playable: true,
+    ...client.bookReader(context.storage),
     realtime: client.realtime,
     ...client.liveTv,
     /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */

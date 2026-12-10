@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
+import { verifyUpstreamBooks } from './upstream-books.mjs';
 import * as emby from '../../packages/plugins/source-emby/catalog.mjs';
 import * as jellyfin from '../../packages/plugins/source-jellyfin/catalog.mjs';
 
@@ -71,6 +72,12 @@ test('upstream source respects playback authorization and persists supported ses
   assert.ok(token);
   const guest = 'Library reader';
   await admin('Users/New', 'POST', { Name: guest });
+  if (process.env.SOURCE_BOOKS) {
+    await t.test('book ranges and reading state stay with the originating account', child => verifyUpstreamBooks(child, {
+      kind, version, root, serverId: info.Id, plugin, admin, eventually, guest, directory: process.env.SOURCE_BOOKS,
+      serverDirectory: process.env.SOURCE_SERVER_BOOKS,
+    }));
+  }
   await admin('Library/VirtualFolders?name=Movies&collectionType=movies&refreshLibrary=false', 'POST', {
     LibraryOptions: { PathInfos: [{ Path: '/media' }], EnableRealtimeMonitor: false, EnableInternetProviders: false,
       TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: [] }] },

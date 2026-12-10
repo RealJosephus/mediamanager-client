@@ -55,6 +55,7 @@ test('TV book catalog, manifests, server ticks and SQLite resume use the origina
   assert.equal((await hub.browseSlotBooks(a.slotId, '', 0)).entries[0]?.title, 'alice book');
   const before = calls.length;
   await assert.rejects(hub.browseSlotBooks('removed-slot', 'private search', 0));
+  await assert.rejects(hub.browseBooks('private search', 0, 'removed-slot'), /forbidden/);
   assert.equal(calls.length, before);
   assert.equal(new URL((await hub.bookManifest(epub, a.slotId)).url).searchParams.get('ApiKey'), 'alice');
   await hub.reportBookProgress(epub, { fraction: 0.375 }, a.slotId);

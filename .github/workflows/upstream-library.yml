@@ -6,6 +6,9 @@ on:
     paths:
       - '.github/workflows/upstream-library.yml'
       - 'tests/integration/upstream-library.mjs'
+      - 'tests/integration/upstream-books.mjs'
+      - 'tests/browser/book-fixtures.py'
+      - 'tests/browser/fixtures/password-protected.pdf'
       - 'packages/plugins/source-emby/**'
       - 'packages/plugins/source-jellyfin/**'
   workflow_dispatch:
@@ -56,14 +59,15 @@ jobs:
           package-manager-cache: false
       - run: |
           sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends ffmpeg
+          sudo apt-get install -y --no-install-recommends ffmpeg libarchive-tools p7zip-full
       - name: Start official release with a disposable library
         env:
           IMAGE: ${{ matrix.image }}
         run: |
-          mkdir "$RUNNER_TEMP/media"
-          docker run -d --name upstream -p 127.0.0.1::8096 -v "$RUNNER_TEMP/media:/media:ro" "$IMAGE"
+          mkdir "$RUNNER_TEMP/media" "$RUNNER_TEMP/books"
+          docker run -d --name upstream -p 127.0.0.1::8096 -v "$RUNNER_TEMP/media:/media:ro" -v "$RUNNER_TEMP/books:/books:ro" "$IMAGE"
           echo "SOURCE_ADDRESS=http://$(docker port upstream 8096/tcp)" >> "$GITHUB_ENV"
+          echo "SOURCE_BOOKS=$RUNNER_TEMP/books" >> "$GITHUB_ENV"
           echo "SOURCE_MEDIA=$RUNNER_TEMP/media" >> "$GITHUB_ENV"
       - run: node --test tests/integration/upstream-library.mjs
         env:

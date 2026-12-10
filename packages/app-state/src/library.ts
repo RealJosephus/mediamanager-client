@@ -399,7 +399,9 @@ export function createLibraryHub(
   async function browseSlotBooks(slotId: string, search: string, offset: number) {
     const session = readerSession(slotId);
     if (!session.browseBooks) throw new Error('unsupported');
-    return { ...await session.browseBooks(search, offset), slotId };
+    const page = await session.browseBooks(search, offset);
+    if (readerSession(slotId) !== session) throw new Error('forbidden');
+    return { ...page, slotId };
   }
 
   function publishAdminView(slotId: string, state: SourceAdminState, session: SourceSession, presentation?: 'form'): AdminView {
@@ -742,19 +744,21 @@ export function createLibraryHub(
     },
 
     browseSlotBooks,
-    async browseBooks(search: string, offset: number, preferredSlot?: string): Promise<LibraryPage & { slotId: string }> {
-      const reader = (preferredSlot ? runtimes.get(preferredSlot) : undefined)
-        ?? (activeSlotId ? runtimes.get(activeSlotId) : undefined);
-      const runtime = reader?.session.browseBooks ? reader
-        : priorityOrder.map(id => runtimes.get(id)).find(source => source?.session.browseBooks);
-      if (!runtime?.session.browseBooks) throw new Error('unsupported');
-      return browseSlotBooks(runtime.slot.slotId, search, offset);
+    async browseBooks(search: string, offset: number, slotId?: string): Promise<LibraryPage & { slotId: string }> {
+      if (slotId !== undefined) return browseSlotBooks(slotId, search, offset);
+      const readers = orderedSlots().filter(slot => isPersonalMediaSlot(slot) && slot.capabilities.includes('reader')
+        && runtimes.get(slot.slotId)?.session.browseBooks);
+      const reader = readers.find(slot => slot.slotId === activeSlotId) ?? readers[0];
+      if (!reader) throw new Error('unsupported');
+      return browseSlotBooks(reader.slotId, search, offset);
     },
 
     async bookManifest(itemId: string, slotId: string): Promise<LibraryBook> {
       const session = readerSession(slotId);
       if (!session.bookManifest) throw new Error('unsupported');
-      return { ...await session.bookManifest(itemId), slotId };
+      const book = await session.bookManifest(itemId);
+      if (readerSession(slotId) !== session) throw new Error('forbidden');
+      return { ...book, slotId };
     },
 
     async openDownload(slotId: string, itemId: string, versionId: string, request: SourceDownloadRequest) {

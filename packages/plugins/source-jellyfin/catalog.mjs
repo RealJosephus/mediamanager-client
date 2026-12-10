@@ -235,7 +235,7 @@ function readTrickplay(data, itemId, version, root, token) {
     intervalSeconds: interval / 1000, frameCount: count };
 }
 
-/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, Policy?: { IsAdministrator?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean, SyncPlayAccess?: string, EnableMediaPlayback?: boolean } }, ServerId?: string }} CatalogLogin */
+/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, ServerId?: string, Policy?: { IsAdministrator?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean, SyncPlayAccess?: string, EnableMediaPlayback?: boolean } }, SessionInfo?: { ServerId?: string }, ServerId?: string }} CatalogLogin */
 
 /**
  * @param {string} deviceId
@@ -304,7 +304,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
     keepAlive: { requestType: 'ForceKeepAlive', timeoutField: 'Data', reply: '{"MessageType":"KeepAlive"}' },
   };
   const userId = String(login.User.Id);
-  const serverId = typeof login.ServerId === 'string' ? login.ServerId : '';
+  const serverId = [login.ServerId, login.User.ServerId, login.SessionInfo?.ServerId].find(id => typeof id === 'string' && id.trim()) ?? '';
   const itemsPath = 'Users/' + encodeURIComponent(userId) + '/Items';
 
   /** @type {{ id: string, itemId: string, sourceId: string, playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode', isLive?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, paused: boolean, tracks?: { audio?: number, subtitle?: number } } | undefined} */
@@ -358,6 +358,114 @@ export async function connectJellyfin({ address, username, password, deviceId, c
     const settled = await Promise.allSettled(tasks);
     const failed = settled.find(item => item.status === 'rejected');
     if (failed && failed.status === 'rejected') throw failed.reason;
+  }
+
+  /**
+   * @param {import('../../plugin-sdk/src/index.ts').ScopedStorage} storage
+   * @returns {Required<Pick<import('../../plugin-sdk/src/index.ts').SourceSession, 'browseBooks' | 'bookManifest' | 'reportBookProgress'>>}
+   */
+  function bookReader(storage) {
+    const formats = /** @type {const} */ (['epub', 'pdf', 'cbz', 'cbr', 'cb7', 'cbt']);
+    /** @typedef {typeof formats[number]} Format */
+    /** @type {Map<string, { format: Format, localKey?: string }>} */
+    const opened = new Map();
+    const prefix = 'book:' + encodeURIComponent(serverId || root) + ':' + encodeURIComponent(userId) + ':';
+
+    /** @param {Record<string, unknown>} item */
+    function bookCard(item) {
+      if (item?.Type !== 'Book' || (serverId && item.ServerId != null && item.ServerId !== serverId)) throw new Error('response');
+      const { type: _type, ...card } = mapEntry(item);
+      if (card.posterUrl) {
+        const poster = new URL(card.posterUrl);
+        poster.searchParams.set('ApiKey', token);
+        card.posterUrl = poster.href;
+      }
+      // Catalog durations are in seconds. Book positions use pages or an EPUB fraction on the manifest.
+      return { ...card, duration: 0, position: 0 };
+    }
+
+    /** @param {Format} format @param {unknown} value */
+    function validPosition(format, value) {
+      return typeof value === 'number' && Number.isFinite(value) && value >= 0 && (format === 'epub'
+        ? value <= 1 : Number.isSafeInteger(value) && Number.isSafeInteger(value * 10000));
+    }
+
+    /** @param {unknown} value */
+    function bookTicks(value) {
+      const n = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+      return typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : 0;
+    }
+
+    return {
+      async browseBooks(search, offset) {
+        if (!token) throw new Error('unauthorized');
+        if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('response');
+        const query = new URLSearchParams({ IncludeItemTypes: 'Book', Recursive: 'true', Fields: 'Overview',
+          EnableUserData: 'true', EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1',
+          EnableTotalRecordCount: 'true', SortBy: 'SortName', StartIndex: String(offset), Limit: String(pageSize) });
+        if (search.trim()) query.set('SearchTerm', search.trim());
+        const page = await (await request(itemsPath + '?' + query)).json();
+        if (!Array.isArray(page?.Items) || !Number.isSafeInteger(page.TotalRecordCount) || page.TotalRecordCount < 0) throw new Error('response');
+        const entries = [];
+        for (const item of page.Items) if (item?.Type === 'Book') entries.push(bookCard(item));
+        const end = offset + page.Items.length;
+        return { entries, next: page.Items.length && end < page.TotalRecordCount ? end : null };
+      },
+      bookManifest(itemId) {
+        return serialized(async () => {
+          if (!token) throw new Error('unauthorized');
+          const id = syncId(itemId);
+          opened.delete(id);
+          const item = await (await request(itemsPath + '/' + encodeURIComponent(id) + '?Fields=Path,MediaSources')).json();
+          const card = bookCard(item);
+          if (!sameId(card.id, id)) throw new Error('response');
+          const source = item.MediaSources?.[0];
+          const path = item.Path || source?.Path;
+          const filePath = typeof path === 'string' && path.includes('://') ? path.split(/[?#]/, 1)[0] : path;
+          const extension = typeof filePath === 'string' ? /\.([a-z0-9]+)$/i.exec(filePath)?.[1] : undefined;
+          const format = [item.Container, source?.Container, extension]
+            .map(hint => formats.find(value => value === String(hint ?? '').trim().toLowerCase()))
+            .find(value => value !== undefined);
+          if (!format) throw new Error('unsupported');
+          const durationKnown = bookTicks(item.RunTimeTicks) > 0;
+          const localKey = durationKnown ? undefined : prefix + encodeURIComponent(id) + ':' + format;
+          const ticks = bookTicks(item.UserData?.PlaybackPositionTicks);
+          let position = format === 'epub' ? Math.min(1, ticks / 10000000) : Math.floor(ticks / 10000);
+          let localFinished = false;
+          if (localKey) {
+            const [saved, finished] = await Promise.all([storage.get(localKey), storage.get(localKey + ':finished')]);
+            const value = Number(saved);
+            if (saved === String(value) && validPosition(format, value)) position = value;
+            localFinished = finished === 'true';
+          }
+          opened.set(id, { format, localKey });
+          const url = new URL('Items/' + encodeURIComponent(card.id) + '/File', root);
+          url.searchParams.set('ApiKey', token);
+          return { id: card.id, title: card.title, posterUrl: card.posterUrl, format, url: url.href,
+            durationKnown, position, finished: item.UserData?.Played === true || localFinished };
+        });
+      },
+      reportBookProgress(itemId, progress) {
+        return serialized(async () => {
+          if (!token) throw new Error('unauthorized');
+          const id = syncId(itemId);
+          const book = opened.get(id);
+          if (!book) throw new Error('response');
+          const position = book.format === 'epub' ? progress.fraction : progress.page;
+          if (position === undefined || !validPosition(book.format, position)) throw new Error('response');
+          if (!book.localKey) {
+            // The one-second default on 10.x is not a page limit. On 12.x archive counts can include non-images.
+            const ticks = book.format === 'epub' ? Math.round(position * 10000000) : position * 10000;
+            await request('UserItems/' + encodeURIComponent(id) + '/UserData', { method: 'POST',
+              body: JSON.stringify({ PlaybackPositionTicks: ticks, ...(progress.finished === true && { Played: true }) }) });
+            return;
+          }
+          await storage.set(book.localKey, String(position));
+          // A position report from another reader must preserve an explicit completion.
+          if (progress.finished === true) await storage.set(book.localKey + ':finished', 'true');
+        });
+      },
+    };
   }
 
   /** @param {Record<string, unknown>} item */
@@ -494,7 +602,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
     /** @param {{ set(k: string, v: string): Promise<void> }} storage */
     persistSession: storage => storage.set('session', JSON.stringify({
       address,
-      login: { AccessToken: token, ServerId: login.ServerId, User: { Id: login.User.Id, Name: login.User.Name ?? username,
+      login: { AccessToken: token, ServerId: serverId, User: { Id: login.User.Id, Name: login.User.Name ?? username,
           Policy: { IsAdministrator: policy?.IsAdministrator, EnableLiveTvAccess: policy?.EnableLiveTvAccess,
             EnableLiveTvManagement: policy?.EnableLiveTvManagement, SyncPlayAccess: policy?.SyncPlayAccess ?? 'None',
             EnableMediaPlayback: policy?.EnableMediaPlayback } } },
@@ -580,6 +688,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
     syncPlay,
     serverId,
     userId,
+    bookReader,
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
     /** @param {'Movie' | 'Series'} itemType @param {string} search @param {number} offset */
     async browse(itemType, search, offset) {
@@ -1089,6 +1198,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     userId: client.userId,
     username: client.name,
     playable: true,
+    ...client.bookReader(context.storage),
     realtime: client.realtime,
     ...client.syncPlay,
     ...client.liveTv,

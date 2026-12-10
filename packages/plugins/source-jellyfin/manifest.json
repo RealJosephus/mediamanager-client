@@ -13,6 +13,7 @@
     "qualitySelection",
     "deviceSignIn",
     "approveDeviceSignIn",
+    "reader",
     "photos",
     "liveTvDvr",
     "manageRecordings",

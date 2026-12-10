@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import test from 'node:test';
 import { chromium, webkit } from 'playwright';
@@ -16,7 +17,9 @@ const samples = [
   ['pdf', 'Protected PDF', 'password-protected.pdf', true],
 ];
 
-for (const engine of [chromium, webkit]) test(engine.name() + ' reads EPUB, ranged CBZ, solid archives and PDF from the source library', async t => {
+const cases = [{ engine: chromium }, { engine: webkit }, { engine: chromium, crossOrigin: true }];
+for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ? ' reads a cross-origin Jellyfin library with hidden range headers'
+  : ' reads EPUB, ranged CBZ, solid archives and PDF from the source library'), async t => {
   const contents = new Map(await Promise.all(samples.map(async ([format, Name, file, encrypted], index) => {
     const Id = String(index + 1).repeat(32);
     const source = encrypted ? new URL('./fixtures/' + file, import.meta.url)
@@ -24,12 +27,19 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' reads EPUB, rang
     return [Id, { format, file, Id, Name, encrypted, bytes: await readFile(source), position: 0 }];
   })));
   const reads = [], saves = [];
-  const server = await createPlayerServer();
+  const server = await createPlayerServer(process.env.MM_WEB_DIST);
+  const library = crossOrigin ? createServer() : server;
+  let cancelledSizeReads = 0;
   const serveApp = server.listeners('request')[0];
-  server.off('request', serveApp);
-  server.on('request', async (request, response) => {
+  if (!crossOrigin) server.off('request', serveApp);
+  library.on('request', async (request, response) => {
     const url = new URL(request.url, 'http://localhost'), path = url.pathname;
     if (!path.startsWith('/media/')) return serveApp(request, response);
+    if (crossOrigin) {
+      response.setHeader('Access-Control-Allow-Origin', '*');
+      if (request.method === 'OPTIONS') return response.writeHead(204, { 'Access-Control-Allow-Methods': 'GET, POST',
+        'Access-Control-Allow-Headers': request.headers['access-control-request-headers'] ?? 'Range' }).end();
+    }
     const parts = [];
     for await (const part of request) parts.push(part);
     const body = parts.length ? JSON.parse(Buffer.concat(parts)) : undefined;
@@ -40,15 +50,21 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' reads EPUB, rang
     const progressRoute = /^\/media\/UserItems\/([0-9]+)\/UserData$/.exec(path);
     const book = contents.get((fileRoute ?? detailRoute ?? progressRoute)?.[1]);
     if (book && fileRoute && url.searchParams.get('ApiKey') === token) {
+      if (crossOrigin && request.method === 'HEAD') return response.writeHead(405).end();
       const { bytes, format } = book;
       const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '');
       const start = range ? Number(range[1]) : 0, end = range?.[2] ? Math.min(Number(range[2]), bytes.length - 1) : bytes.length - 1;
       if (start > end) return response.writeHead(416, { 'Content-Range': 'bytes */' + bytes.length }).end();
-      reads.push({ format, method: request.method, range: Boolean(range), length: end + 1 - start, size: bytes.length });
+      const sizeOnly = crossOrigin && request.headers.range === 'bytes=0-';
+      reads.push({ format, method: request.method, range: Boolean(range), sizeOnly, length: end + 1 - start, size: bytes.length });
       if (range) response.setHeader('Content-Range', 'bytes ' + start + '-' + end + '/' + bytes.length);
-      return response.writeHead(range ? 206 : 200, { 'Content-Length': end + 1 - start, 'Accept-Ranges': 'bytes', ETag: '"book-fixture"',
-        'Content-Type': format === 'pdf' ? 'application/pdf' : 'application/octet-stream' })
-        .end(request.method === 'HEAD' ? undefined : bytes.subarray(start, end + 1));
+      response.writeHead(range ? 206 : 200, { 'Content-Length': end + 1 - start, 'Accept-Ranges': 'bytes', ETag: '"book-fixture"',
+        'Content-Type': format === 'pdf' ? 'application/pdf' : 'application/octet-stream' });
+      if (sizeOnly) {
+        response.on('close', () => cancelledSizeReads++);
+        return response.flushHeaders();
+      }
+      return response.end(request.method === 'HEAD' ? undefined : bytes.subarray(start, end + 1));
     }
     if (!request.headers.authorization?.includes('Token="' + token + '"')) return json(401, {});
     if (path === '/media/Users/' + userId + '/Items') {
@@ -68,6 +84,11 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' reads EPUB, rang
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  if (crossOrigin) {
+    library.listen(0, '127.0.0.1');
+    await once(library, 'listening');
+    t.after(() => { library.closeAllConnections(); return new Promise(resolve => library.close(resolve)); });
+  }
   const origin = 'http://127.0.0.1:' + server.address().port;
   const browser = await engine.launch();
   t.after(() => browser.close());
@@ -77,7 +98,11 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' reads EPUB, rang
   page.on('console', message => { if (message.type() === 'error') t.diagnostic(message.text()); });
   await page.goto(origin);
   await page.getByRole('button', { name: 'Media library' }).click();
-  await page.getByLabel('Server URL').fill(origin + '/media');
+  if (crossOrigin) {
+    await page.getByRole('button', { name: /^Source plugin/ }).click();
+    await page.getByRole('option', { name: 'Jellyfin Server', exact: true }).click();
+  }
+  await page.getByLabel('Server URL').fill('http://127.0.0.1:' + library.address().port + '/media');
   await page.getByLabel('Username').fill('Reader');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('button', { name: 'Books', exact: true }).click();
@@ -145,7 +170,11 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' reads EPUB, rang
   await back();
   assert.ok(!saves.some(entry => contents.get(entry.id)?.encrypted));
   for (const format of ['epub', 'cbz']) {
-    const requests = reads.filter(entry => entry.format === format && entry.method === 'GET');
+    const requests = reads.filter(entry => entry.format === format && entry.method === 'GET' && !entry.sizeOnly);
     assert.ok(requests.length && requests.every(entry => entry.range && entry.length < entry.size), JSON.stringify(requests));
+  }
+  if (crossOrigin) {
+    assert.ok(cancelledSizeReads > 0);
+    assert.ok(reads.filter(entry => entry.format === 'pdf').every(entry => entry.range && entry.method === 'GET'));
   }
 });
