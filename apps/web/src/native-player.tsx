@@ -3,8 +3,9 @@ import { useCallback, useEffect, useState, type CSSProperties } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Icon, Transport, useIdleControls } from './transport';
 import { StatisticsPanel } from './playback-statistics';
-import { nativeLibraryPlayback, readNativeStatistics, stopNativePlayback, type NativePlaybackStatus } from './native-library-playback';
+import { nativeLibraryPlayback, readNativeStatistics, type NativePlaybackStatus } from './native-library-playback';
 import { openLibrarySource } from './library-source';
+import { leaveLocalStage, panelCommand, readPanelStatus } from './native-stage';
 import type { LibraryHost } from './library-host-port';
 import { DanmakuPanel } from './danmaku-panel';
 import { ServerLibrary } from './server-library';
@@ -14,6 +15,7 @@ import type { PlaybackTracks } from '../../tauri/playback/tracks';
 import type { SavedHeadsetLayout } from './headset-layout';
 
 interface Status extends NativePlaybackStatus {
+  immersiveActive?: boolean;
   canReadLocalCompanion?: boolean;
   immersiveAvailable?: boolean; spatialDepthAvailable?: boolean; notice?: string; documentRevision?: number;
   stereoMode?: string; projectionMode?: string; displayAspect?: number; hasSubtitles?: boolean; savedLayout?: SavedHeadsetLayout; layoutPending?: boolean;
@@ -39,7 +41,7 @@ export function NativePlayerApp() {
     let active = true;
     let timer: number;
     const poll = async () => {
-      try { const next = await invoke<Status>('playback_status'); if (active) setState(next); }
+      try { const next = await readPanelStatus<Status>(); if (active && next) setState(next); }
       catch (reason) { if (active) setError(String(reason)); }
       if (active) timer = window.setTimeout(poll, 200);
     };
@@ -48,7 +50,7 @@ export function NativePlayerApp() {
   }, [libraryOpen]);
 
   async function command(name: string, args?: Record<string, unknown>) {
-    try { setError(''); await invoke(name, args); setState(await invoke<Status>('playback_status')); return true; }
+    try { setError(''); setState(await panelCommand<Status>(name, args)); return true; }
     catch (reason) { setError(String(reason)); return false; }
   }
   async function toggle() {
@@ -56,7 +58,7 @@ export function NativePlayerApp() {
     await command('set_paused', { paused: !state.paused && !state.ended });
   }
   const full = useCallback(async (enabled: boolean) => {
-    try { await invoke('fullscreen', { enabled }); setImmersive(enabled); }
+    try { await panelCommand<Status>('fullscreen', { enabled }); setImmersive(enabled); }
     catch (reason) { setError(String(reason)); }
   }, []);
   useEffect(() => {
@@ -77,7 +79,7 @@ export function NativePlayerApp() {
     setSwitching(true);
     try {
       if (immersive) await full(false);
-      if (state.title) await stopNativePlayback();
+      await leaveLocalStage();
       setState(previous => ({ title: null, time: 0, duration: 0, paused: true, ended: false, safeAreaPixels: previous.safeAreaPixels }));
       setLibraryOpen(true);
     } catch (reason) { setError(String(reason)); }
@@ -87,7 +89,8 @@ export function NativePlayerApp() {
     <header className="top"><button className="secondary" onClick={() => setLibraryOpen(false)}>{t('player:localPlayback')}</button></header>
     <ServerLibrary openSource={openNativeLibrary} playback={nativeLibraryPlayback} />
   </main>;
-  return <main className={'native-stage' + (inactive ? ' inactive' : '')} style={safeArea} ref={stage} aria-label={t('player:mediaPlayer')}>
+  return <main className={'native-stage' + (inactive ? ' inactive' : '')} style={safeArea} ref={stage}
+    inert={state.immersiveActive} aria-label={t('player:mediaPlayer')}>
     <header className="native-header">
       {state.title && <h1 title={state.title}>{state.title}</h1>}
       <button className="secondary" disabled={switching} onClick={() => void enterLibrary()}>{t('library:library')}</button>

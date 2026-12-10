@@ -4,56 +4,7 @@ import {
 import type { CrossSourceWatchEvent, MediaDomain, ProviderIds } from '@mediamanager/plugin-sdk';
 import type { ClientMediaStore } from '@mediamanager/sqlite-engine';
 
-export type HostRenderStage = 'idle' | 'web-media' | 'native-mpv' | 'web-engine' | 'openxr';
-
-export interface StageTransitionHooks {
-  onLeaveStage?(previous: HostRenderStage, next: HostRenderStage): Promise<void> | void;
-  onEnterStage?(next: HostRenderStage, previous: HostRenderStage): Promise<void> | void;
-}
-
-/**
- * Enforces strict mutual exclusion between host rendering stages (native libmpv surface,
- * Web media canvas/element, built-in WebEngine sub-viewport, and OpenXR immersive session)
- * so two stages never compete for transparent Z-order overlays or output dual audio.
- */
-export class StageCoordinator {
-  #current: HostRenderStage = 'idle';
-  #transitionChain: Promise<HostRenderStage> = Promise.resolve('idle');
-  readonly #hooks: StageTransitionHooks;
-  readonly #listeners = new Set<(stage: HostRenderStage, previous: HostRenderStage) => void>();
-
-  constructor(hooks: StageTransitionHooks = {}) {
-    this.#hooks = hooks;
-  }
-
-  get current(): HostRenderStage {
-    return this.#current;
-  }
-
-  subscribe(listener: (stage: HostRenderStage, previous: HostRenderStage) => void): () => void {
-    this.#listeners.add(listener);
-    return () => { this.#listeners.delete(listener); };
-  }
-
-  switchTo(target: HostRenderStage): Promise<HostRenderStage> {
-    const run = async (): Promise<HostRenderStage> => {
-      const previous = this.#current;
-      if (previous === target) return previous;
-      if (previous !== 'idle') {
-        await this.#hooks.onLeaveStage?.(previous, target);
-      }
-      this.#current = target;
-      if (target !== 'idle') {
-        await this.#hooks.onEnterStage?.(target, previous);
-      }
-      for (const listener of this.#listeners) listener(target, previous);
-      return this.#current;
-    };
-    const next = this.#transitionChain.then(run, run);
-    this.#transitionChain = next;
-    return next;
-  }
-}
+export { StageCoordinator, type HostRenderStage, type StageBackend, type StageTransitionHooks } from './render-stage.ts';
 
 export interface WatchProgressMutation {
   originSlot: ConnectionSlot;

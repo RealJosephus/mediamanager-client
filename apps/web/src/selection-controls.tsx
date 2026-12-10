@@ -75,7 +75,7 @@ export function ChoiceMenu<T extends string | number>({ label, hideLabel, choice
     <span className={hideLabel ? 'sr-only' : undefined} id={id + '-label'}>{label}</span>
     <button ref={trigger} type="button" className="choice-trigger" aria-haspopup="listbox" aria-expanded={open}
       aria-controls={open ? id : undefined} aria-labelledby={id + '-label ' + id + '-value'}
-      aria-disabled={disabled || undefined} disabled={disabled || !choices.length}
+      aria-disabled={disabled || undefined} disabled={!choices.length}
       onClick={() => open ? close() : show(0)} onKeyDown={event => {
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault(); show(event.key === 'ArrowUp' ? choices.length - 1 : 0);

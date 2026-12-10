@@ -41,6 +41,28 @@ test('StageCoordinator enforces strict mutual exclusion between libmpv, web-engi
   ]);
 });
 
+test('stage changes leave a failed target idle, retain a failed release and ignore a retired player closing late', async () => {
+  const stages = new StageCoordinator();
+  const log: string[] = [];
+  const a = { kind: 'native-mpv' as const, enter: () => { log.push('open A'); }, leave: () => { log.push('stop A'); } };
+  let blocked = true;
+  const b = { kind: 'native-mpv' as const, enter: () => { log.push('open B'); }, leave: () => {
+    if (blocked) throw Error('still closing');
+    log.push('stop B');
+  } };
+  await Promise.all([stages.switchTo(a), stages.switchTo(b), stages.release(a)]);
+  assert.equal(stages.active, b);
+  assert.deepEqual(log, ['open A', 'stop A', 'open B']);
+  await assert.rejects(stages.switchTo('openxr'), /still closing/);
+  assert.equal(stages.active, b);
+  blocked = false;
+  await assert.rejects(stages.switchTo({ kind: 'openxr', enter() { throw Error('unavailable'); } }), /unavailable/);
+  assert.equal(stages.current, 'idle');
+  await stages.synchronize(a);
+  await Promise.all([stages.release(a), stages.release(a)]);
+  assert.deepEqual(log, ['open A', 'stop A', 'open B', 'stop B', 'stop A']);
+});
+
 test('WatchSyncEngine queues offline progress, sends zero cross-writes to stealth servers, and deduplicates hub editions', async t => {
   const raw = new DatabaseSync(':memory:');
   t.after(() => raw.close());

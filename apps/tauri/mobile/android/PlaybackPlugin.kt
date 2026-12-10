@@ -105,6 +105,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             video = surface
             val registry = (host as AppCompatActivity).savedStateRegistry
             val restored = registry.consumeRestoredStateForKey(savedDocumentKey)
+            @Suppress("DEPRECATION")
+            sentToHeadset = restored?.getParcelable<Intent>("immersiveMovie")
             restored?.getString("uri")?.let { document ->
                 val uri = Uri.parse(document)
                 surface.openDocument(uri, restored.getInt("audioTrack", -1), restored.getInt("flatSubtitleTrack", -1))
@@ -128,7 +130,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             registry.registerSavedStateProvider(savedDocumentKey) {
                 Bundle().apply {
                     // H-04: Skip invalid or failed documents instead of throwing during Activity state save.
-                    runCatching {
+                    if (sentToHeadset != null) putParcelable("immersiveMovie", sentToHeadset)
+                    else runCatching {
                         surface.currentDocument()?.let { document ->
                             val paused = surface.status().getBoolean("paused")
                             putString("uri", document.toString())
@@ -169,25 +172,10 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             if (headTracking) {
                 headset = (host as AppCompatActivity).activityResultRegistry.register("dev.mediamanager.playback.headset",
                     ActivityResultContracts.StartActivityForResult()) { result ->
-                    val data = result.data ?: sentToHeadset
+                    val data = result.data?.takeIf { it.data != null } ?: sentToHeadset
                     sentToHeadset = null
                     try {
-                        data?.data?.let { uri ->
-                            val changed = uri != surface.currentDocument()
-                            surface.openDocument(uri, data.getIntExtra("audioTrack", if (changed) -1 else surface.preferredAudioTrack()),
-                                data.getIntExtra("flatSubtitleTrack", if (changed) -1 else surface.preferredSubtitleTrack()))
-                            if (changed) {
-                                documentRevision++
-                                stereoMode = null
-                                projectionMode = null
-                                displayAspect = null
-                                subtitleTrack = 0
-                                mediaStatsProbed = false
-                                readLayout(uri)
-                            }
-                            surface.seek(data.getDoubleExtra("position", 0.0))
-                            surface.setPaused(data.getBooleanExtra("paused", true))
-                        }
+                        if (data != null) restoreHeadsetMovie(surface, data)
                         headsetNotice = data?.getStringExtra("error")
                     } catch (error: Exception) { headsetNotice = error.message }
                 }
@@ -233,9 +221,24 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         }
     }
 
+    private fun restoreHeadsetMovie(surface: PlaybackSurface, data: Intent) {
+        val uri = data.data ?: return
+        surface.openDocument(uri, data.getIntExtra("audioTrack", -1), data.getIntExtra("flatSubtitleTrack", -1))
+        documentRevision++
+        stereoMode = null
+        projectionMode = null
+        displayAspect = null
+        subtitleTrack = 0
+        mediaStatsProbed = false
+        readLayout(uri)
+        surface.seek(data.getDoubleExtra("position", 0.0))
+        surface.setPaused(data.getBooleanExtra("paused", true))
+    }
+
     @Command
     fun chooseFile(invoke: Invoke) {
         host.runOnUiThread {
+            if (sentToHeadset != null) { invoke.reject("Return from headset view first"); return@runOnUiThread }
             if (pendingChoice != null) { invoke.reject("A document picker is already open"); return@runOnUiThread }
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
@@ -293,6 +296,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             safeAreaPixels?.let { area -> put("safeAreaPixels", area) }
             put("keepControlsVisible", accessibility?.isTouchExplorationEnabled == true)
             put("immersiveAvailable", available)
+            put("immersiveActive", sentToHeadset != null)
             if (available) {
                 put("documentRevision", documentRevision)
                 put("layoutPending", layoutPending)
@@ -490,17 +494,19 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 .putExtra("depthStrength", args.getJSONObject("depth").getDouble("strength").toFloat())
         }
         headsetNotice = null
-        surface.setPaused(true)
+        // Release the flat decoder and Android window before the OpenXR process opens its own.
+        surface.stop()
         sentToHeadset = request
         try { launcher.launch(request) } catch (error: Exception) {
             sentToHeadset = null
-            surface.setPaused(paused)
+            restoreHeadsetMovie(surface, request)
             throw error
         }
         null
     }
     @Command fun tracks(invoke: Invoke) = withVideo(invoke) { JSObject(it.tracks()) }
     @Command fun openNetwork(invoke: Invoke) = withVideo(invoke) { surface ->
+        check(sentToHeadset == null) { "Return from headset view first" }
         val args = invoke.getArgs()
         selectionError = null
         headsetNotice = null

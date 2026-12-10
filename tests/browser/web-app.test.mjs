@@ -442,7 +442,11 @@ test('operates the headset panel with keyboard and touch and sends the selected 
         if (args.layout) saved.set(window.nativeMovie.title, args.layout); else saved.delete(window.nativeMovie.title);
         return;
       }
-      if (command === 'enter_immersive') { window.headsetRequest = args; return; }
+      if (command === 'enter_immersive') {
+        if (!window.headsetRequest) window.nativeMovie.immersiveActive = true;
+        window.headsetRequest = args;
+        return;
+      }
       throw Error('Unexpected native command ' + command);
     } };
   });
@@ -475,6 +479,13 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   assert.equal(await conversion.getAttribute('aria-checked'), 'false');
   await page.getByRole('button', { name: 'Enter headset view' }).tap();
   assert.equal(await page.evaluate(() => window.headsetRequest.depth), undefined);
+  await page.waitForFunction(() => document.querySelector('.native-stage')?.inert);
+  assert.equal(await page.locator('.native-header button').last().evaluate(button => {
+    button.focus();
+    return button === document.activeElement;
+  }), false);
+  await page.evaluate(() => { window.nativeMovie.immersiveActive = false; });
+  await page.waitForFunction(() => !document.querySelector('.native-stage')?.inert);
   await conversion.tap();
   await page.getByRole('slider', { name: /Depth strength/ }).press('End');
   await page.getByRole('button', { name: 'Enter headset view' }).tap();

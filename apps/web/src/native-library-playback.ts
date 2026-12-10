@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { nativeMovieStage } from './native-stage';
 import { mediaTrackLabel } from '@mediamanager/i18n';
 import { nativeDirectVideoProfiles } from '../../tauri/playback/library-profiles';
 import type { PlaybackTracks, TrackKind } from '../../tauri/playback/tracks';
@@ -27,17 +28,6 @@ function delay(signal: AbortSignal, milliseconds: number) {
     function abort() { clearTimeout(timer); reject(signal.reason); }
     signal.addEventListener('abort', abort, { once: true });
   });
-}
-
-let nativeCommands = Promise.resolve();
-function runNative<T>(operation: () => Promise<T>): Promise<T> {
-  const result = nativeCommands.then(operation);
-  nativeCommands = result.then(() => undefined, () => undefined);
-  return result;
-}
-
-export function stopNativePlayback() {
-  return runNative(() => invoke<void>('stop'));
 }
 
 export const nativeLibraryPlayback: LibraryPlaybackBackend = {
@@ -90,7 +80,7 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
       tracks = await invoke<PlaybackTracks>('playback_tracks');
     }
     function command(operation: () => Promise<void>) {
-      return runNative(async () => {
+      return session.command(async () => {
         if (!closed && !signal.aborted) { await operation(); await readStatus(); }
       });
     }
@@ -101,29 +91,30 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
         });
       }, 200);
     }
-    try {
-      await runNative(async () => {
-        try { await open(movie.url); }
-        catch (error) {
-          if (!movie.fallbackUrl || signal.aborted) throw error;
-          await invoke('stop');
-          await open(movie.fallbackUrl);
-          streamStripStats = { deliveryMode: 'server' };
-        }
-        if (movie.playMethod === 'DirectPlay' && movie.audioIndex !== undefined) {
-          const audio = tracks.tracks.filter(track => track.kind === 'audio');
-          const track = audio.find(track => track.sourceIndex === movie.audioIndex)
-            ?? (audio.length === movie.audioIndices.length ? audio[movie.audioIndices.indexOf(movie.audioIndex)] : undefined);
-          if (track && !track.selected) await setTrack('audio', track.id);
-        }
-        signal.throwIfAborted();
-        if (!movie.groupTransport) await invoke('set_paused', { paused: false });
-        await readStatus();
-      });
-    } catch (error) {
-      await stopNativePlayback().catch(() => {});
-      throw error;
-    }
+    const session = nativeMovieStage(async () => {
+      try { await open(movie.url); }
+      catch (error) {
+        if (!movie.fallbackUrl || signal.aborted) throw error;
+        await invoke('stop');
+        await open(movie.fallbackUrl);
+        streamStripStats = { deliveryMode: 'server' };
+      }
+      if (movie.playMethod === 'DirectPlay' && movie.audioIndex !== undefined) {
+        const audio = tracks.tracks.filter(track => track.kind === 'audio');
+        const track = audio.find(track => track.sourceIndex === movie.audioIndex)
+          ?? (audio.length === movie.audioIndices.length ? audio[movie.audioIndices.indexOf(movie.audioIndex)] : undefined);
+        if (track && !track.selected) await setTrack('audio', track.id);
+      }
+      signal.throwIfAborted();
+      if (!movie.groupTransport) await invoke('set_paused', { paused: false });
+      await readStatus();
+    }, async () => {
+      closed = true;
+      clearTimeout(timer);
+      try { if (fullscreen) await invoke('fullscreen', { enabled: false }); }
+      finally { await invoke('stop'); }
+    });
+    await session.open(signal);
 
     const delayTrack = (kind: TrackKind, milliseconds: number) => command(() => invoke('playback_track_delay', { revision: tracks.revision, kind, milliseconds }));
     poll();
@@ -177,13 +168,9 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
       },
       state: () => status,
       destroy() {
-        if (closed) return Promise.resolve();
         closed = true;
         clearTimeout(timer);
-        return runNative(async () => {
-          try { if (fullscreen) await invoke('fullscreen', { enabled: false }); }
-          finally { await invoke('stop'); }
-        });
+        return session.close();
       },
     };
   },
