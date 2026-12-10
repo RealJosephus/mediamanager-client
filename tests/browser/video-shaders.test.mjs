@@ -10,10 +10,13 @@ import { build, createServer } from 'vite';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { listVideoShaderPasses } from '../../packages/plugins/shader-pack/shaders.mjs';
 
-// Linux CI has no physical GPU. Dawn's Vulkan SwiftShader backend still compiles
-// and executes the packaged shaders. Locally, use Chromium's chosen GPU.
-const launchOptions = { channel: 'chromium', args: process.platform === 'linux' && process.env.CI
-  ? ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--enable-unsafe-swiftshader'] : [] };
+// In CI, ANGLE, the compositor and Dawn must share the selected Vulkan ICD
+// to import decoded frames and present the compute result to a canvas.
+const mesa = process.env.SHADER_TEST_VULKAN === 'mesa';
+const launchOptions = { channel: 'chromium', headless: !mesa, args: mesa ? [
+  '--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--use-angle=vulkan', '--use-vulkan=native',
+  '--enable-features=Vulkan,DefaultANGLEVulkan,VulkanFromANGLE', '--disable-vulkan-surface', '--disable-gpu-watchdog',
+] : [] };
 
 async function shaderPage(t) {
   const server = await createServer({ root: resolve('apps/web'), logLevel: 'error', server: { host: '127.0.0.1', port: 0 } });
@@ -110,6 +113,7 @@ test('all packaged compute graphs render; C4F16 agrees with the upstream ONNX mo
   const frames = await page.evaluate(async passes => {
     const { compileShaderGraph } = await import('/src/video-shader-gpu.ts');
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+    if (!adapter) throw new Error('Chromium did not expose a WebGPU adapter');
     const device = await adapter.requestDevice();
     try {
       const input = document.createElement('canvas');
