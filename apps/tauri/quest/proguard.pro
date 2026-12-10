@@ -2,5 +2,6 @@
     boolean startVideo(android.view.Surface, android.view.Surface, int, int);
     void stopVideo();
     boolean presentVideo(boolean);
+    void recordDepth(long, long);
     boolean shouldExit(boolean);
 }

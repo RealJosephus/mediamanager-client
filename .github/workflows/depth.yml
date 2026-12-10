@@ -37,6 +37,7 @@ jobs:
         run: |
           c++ -std=c++17 -Wall -Wextra -Werror -Iapps/tauri/depth tests/native/quest-depth-scene.cpp -o "$RUNNER_TEMP/scene"
           "$RUNNER_TEMP/scene"
+          python3 tests/native/quest-depth-soak-test.py
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.0.1
         with:
           node-version: 24.16.0

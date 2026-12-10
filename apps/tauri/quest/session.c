@@ -24,6 +24,10 @@ struct movie {
     JNIEnv *env;
     jobject activity, surface, subtitle_surface;
     jmethodID start_video, stop_video, present_video, should_exit;
+    jmethodID record_depth;
+    XrTime last_report;
+    jlong traced_frames, trace_interruptions;
+    bool tracing_visible;
     EGLDisplay display;
     EGLContext context;
     EGLSurface pbuffer;
@@ -390,6 +394,17 @@ static bool play(struct movie *m)
         XrFrameEndInfo end = {.type = XR_TYPE_FRAME_END_INFO, .displayTime = frame.predictedDisplayTime,
             .environmentBlendMode = m->blend, .layerCount = layer_count, .layers = layer_count ? layers : NULL};
         if (!checked(m, xrEndFrame(m->session, &end), "Frame presentation")) return false;
+        if (m->record_depth) {
+            bool visible = m->focused && m->depth_active && show && m->feeding && !m->requested_exit;
+            if (m->tracing_visible && !visible) ++m->trace_interruptions;
+            m->tracing_visible = visible;
+            if (visible) ++m->traced_frames;
+            if (visible && frame.predictedDisplayTime - m->last_report >= 1000000000) {
+                m->last_report = frame.predictedDisplayTime;
+                (*m->env)->CallVoidMethod(m->env, m->activity, m->record_depth, m->traced_frames, m->trace_interruptions);
+                if (!check_jni(m, "Depth trace")) return false;
+            }
+        }
         if (!position_ok) return false;
     }
     return true;
@@ -461,7 +476,7 @@ JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_runMovie(
     JNIEnv *env, jobject activity, jint width, jint height, jint projection, jint packing, jboolean swap,
     jfloat width_metres, jfloat distance_metres, jfloat arc_degrees, jfloat convergence_degrees, jfloat subtitle_distance,
     jfloat projection_yaw, jfloat projection_pitch, jfloat projection_roll, jfloat lens_degrees, jboolean surroundings, jboolean tone_map,
-    jboolean depth)
+    jboolean depth, jboolean trace_depth)
 {
     struct movie m = {.env = env, .activity = activity, .room_requested = surroundings, .subtitle_distance = subtitle_distance,
         .tone_mapped = tone_map, .depth = depth, .depth_active = depth,
@@ -479,6 +494,10 @@ JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_runMovie(
     if (!m.present_video) return NULL;
     m.should_exit = (*env)->GetMethodID(env, type, "shouldExit", "(Z)Z");
     if (!m.should_exit) return NULL;
+    if (depth && trace_depth) {
+        m.record_depth = (*env)->GetMethodID(env, type, "recordDepth", "(JJ)V");
+        if (!m.record_depth) return NULL;
+    }
     JavaVM *vm = NULL;
     if ((*env)->GetJavaVM(env, &vm) != JNI_OK) return (*env)->NewStringUTF(env, "The Java VM is unavailable");
     if (open_movie(&m, vm)) play(&m);

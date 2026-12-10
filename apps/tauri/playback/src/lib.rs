@@ -442,6 +442,11 @@ impl<S> NativePlayer<S> {
         self.property(c"hwdec-current")
     }
 
+    #[cfg(target_os = "android")]
+    pub fn audio_pts(&self) -> Option<f64> {
+        self.property(c"audio-pts")?.parse().ok()
+    }
+
     fn track_entries(&self) -> Vec<PlaybackTrack> {
         let mut tracks = Vec::new();
         if self.track_revision.get() != 0 {

@@ -8,10 +8,12 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.ParcelFileDescriptor;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.Surface;
 import android.view.WindowManager;
+import android.util.Log;
 import java.io.IOException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONException;
@@ -35,6 +37,7 @@ public final class QuestActivity extends Activity {
     private long depthModel, depthRenderer;
     private Surface depthSurface;
     private long depthEndTime;
+    private long depthSessionNs;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -85,7 +88,8 @@ public final class QuestActivity extends Activity {
                             request.getFloatExtra("convergenceDegrees", 0.0f), request.getFloatExtra("subtitleDistanceMetres", 0.0f),
                             request.getFloatExtra("poseYaw", 0.0f), request.getFloatExtra("posePitch", 0.0f), request.getFloatExtra("poseRoll", 0.0f),
                             request.getFloatExtra("lensDegrees", 180.0f),
-                            request.getBooleanExtra("surroundings", false), request.getBooleanExtra("toneMap", false), depthModel != 0);
+                            request.getBooleanExtra("surroundings", false), request.getBooleanExtra("toneMap", false), depthModel != 0,
+                            depthModel != 0 && Log.isLoggable("MMDepthSoak", Log.DEBUG));
                         if (result != null && failure == null) failure = result;
                     } finally {
                         if (depthModel != 0) { QuestDepth.closeModel(depthModel); depthModel = 0; }
@@ -124,6 +128,7 @@ public final class QuestActivity extends Activity {
                 if (depthSurface == null) throw new IllegalStateException("The depth decoder surface is unavailable");
                 input = depthSurface;
                 depthEndTime = 0;
+                depthSessionNs = SystemClock.elapsedRealtimeNanos();
             } else if (projection >= ProjectionMesh.FISHEYE) {
                 panorama = new PanoramaRenderer(getAssets(), surface, request.getIntExtra("width", 0), request.getIntExtra("height", 0),
                     request.getIntExtra("packing", 0), projection, request.getFloatExtra("lensDegrees", 180), request.getIntExtra("cubePadding", 0));
@@ -157,6 +162,28 @@ public final class QuestActivity extends Activity {
     private boolean presentVideo(boolean depthActive) {
         try { return depthRenderer != 0 ? QuestDepth.present(depthRenderer, depthActive) : panorama != null && panorama.present(); }
         catch (RuntimeException error) { failure = error.toString(); return false; }
+    }
+
+    // Called after xrEndFrame while the opt-in device recorder is attached. No paths or media titles are logged.
+    private void recordDepth(long xrFrames, long interruptions) {
+        if (depthRenderer == 0 || player == 0) return;
+        try {
+            long start = System.nanoTime();
+            double audio = PlaybackSurface.audioPts(player); // mpv's playback clock accounts for the audio driver's latency.
+            long end = System.nanoTime();
+            JSONObject row = new JSONObject(QuestDepth.diagnostics(depthRenderer));
+            PowerManager power = (PowerManager)getSystemService(POWER_SERVICE);
+            row.put("sessionNs", depthSessionNs).put("uptimeNs", SystemClock.elapsedRealtimeNanos())
+                .put("audioSampleNs", start + (end - start) / 2).put("audioSampleSpanNs", end - start)
+                .put("audioPtsUs", Double.isFinite(audio) ? (Object)Math.round(audio * 1000000) : JSONObject.NULL)
+                .put("plugin", getIntent().getStringExtra("depthPlugin")).put("xrFrames", xrFrames)
+                .put("interruptions", interruptions).put("paused", paused)
+                .put("sourceWidth", getIntent().getIntExtra("width", 0)).put("sourceHeight", getIntent().getIntExtra("height", 0))
+                .put("modelWidth", getIntent().getIntExtra("depthWidth", 0)).put("modelHeight", getIntent().getIntExtra("depthHeight", 0))
+                .put("hardwareDecoder", new JSONObject(PlaybackSurface.info(player)).optString("hardwareDecoder", ""))
+                .put("thermalStatus", Build.VERSION.SDK_INT >= 29 ? power.getCurrentThermalStatus() : JSONObject.NULL);
+            Log.d("MMDepthSoak", row.toString());
+        } catch (RuntimeException | JSONException error) { Log.w("MMDepthSoak", "Cannot read depth diagnostics", error); }
     }
 
     private void stopVideo() {
@@ -245,5 +272,5 @@ public final class QuestActivity extends Activity {
     private native String runMovie(int width, int height, int projection, int packing, boolean swapEyes,
                                    float widthMetres, float distanceMetres, float arcDegrees, float convergenceDegrees,
                                    float subtitleDistanceMetres, float projectionYaw, float projectionPitch, float projectionRoll, float lensDegrees,
-                                   boolean surroundings, boolean toneMap, boolean depth);
+                                   boolean surroundings, boolean toneMap, boolean depth, boolean traceDepth);
 }

@@ -169,6 +169,18 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_position(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_audioPts(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+) -> jdouble {
+    checked(
+        &mut env,
+        with_player(id, |p| Ok(p.audio_pts().unwrap_or(f64::NAN))),
+    )
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_resize(
     mut env: JNIEnv,
     _: JClass,

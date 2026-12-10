@@ -86,6 +86,11 @@ extern "C" JNIEXPORT jobject JNICALL Java_dev_mediamanager_playback_QuestDepth_i
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_mediamanager_playback_QuestDepth_present(JNIEnv* env, jclass, jlong renderer, jboolean active) {
     return checked(env, [&]() { return reinterpret_cast<spatial_depth::MovieRenderer*>(renderer)->present(active); });
 }
+extern "C" JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestDepth_diagnostics(JNIEnv* env, jclass, jlong renderer) {
+    return checked(env, [&]() {
+        return env->NewStringUTF(reinterpret_cast<spatial_depth::MovieRenderer*>(renderer)->diagnostics().c_str());
+    });
+}
 extern "C" JNIEXPORT void JNICALL Java_dev_mediamanager_playback_QuestDepth_closeRenderer(JNIEnv*, jclass, jlong renderer) {
     delete reinterpret_cast<spatial_depth::MovieRenderer*>(renderer);
 }

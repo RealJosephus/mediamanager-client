@@ -13,5 +13,6 @@ final class QuestDepth {
                                     Surface target, int width, int height, int periodUs, float strength);
     static native Surface inputSurface(long renderer);
     static native boolean present(long renderer, boolean depthActive);
+    static native String diagnostics(long renderer);
     static native void closeRenderer(long renderer);
 }

@@ -518,6 +518,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     static native void pause(long player, boolean paused);
     static native void seekTo(long player, double seconds);
     static native double position(long player);
+    static native double audioPts(long player);
     static native String snapshot(long player);
     private static native void delayTrack(long player, long revision, boolean subtitle, double milliseconds);
     private static native void setCertificateAuthorities(long player, String path);

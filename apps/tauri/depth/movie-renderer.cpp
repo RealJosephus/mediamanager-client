@@ -6,6 +6,8 @@
 #include <dlfcn.h>
 #include <cerrno>
 #include <poll.h>
+#include <sstream>
+#include <time.h>
 #include <unistd.h>
 #include <stdexcept>
 #include <string>
@@ -287,6 +289,11 @@ void MovieRenderer::draw(const Picture& picture) {
     }
     checkGl("Synthesizing stereo views");
     require(eglSwapBuffers(display, window), "Cannot queue the depth views for OpenXR");
+    if (shownPts != picture.pts) {
+        timespec queued;
+        clock_gettime(CLOCK_MONOTONIC, &queued);
+        pictureQueuedNs = int64_t(queued.tv_sec) * 1000000000 + queued.tv_nsec;
+    }
     require(eglMakeCurrent(display, previousDraw, previousRead, context), "Cannot restore the headset EGL surface");
     ++draws;
     const double delivery = period / 1000.0 + std::chrono::duration<double, std::milli>(Clock::now() - picture.due).count();
@@ -318,6 +325,18 @@ bool MovieRenderer::present(bool depthActive) {
     if (latest && (!shownPts || *latest->pts > *shownPts || (*latest->pts == *shownPts && mapsChanged))) draw(*latest);
     renderMs += std::chrono::duration<double, std::milli>(Clock::now() - now).count();
     return shownPts.has_value();
+}
+
+std::string MovieRenderer::diagnostics() const {
+    std::ostringstream json;
+    json << "{\"captured\":" << captured << ",\"submitted\":" << submitted << ",\"completed\":" << completed
+         << ",\"cuts\":" << cuts << ",\"lateResults\":" << discarded << ",\"eyePairs\":" << draws
+         << ",\"monoPairs\":" << mono << ",\"periodUs\":" << period << ",\"maxDepthAgeUs\":" << maxMapAge
+         << ",\"picturePtsUs\":" << (shownPts ? std::to_string(*shownPts) : "null")
+         << ",\"depthPtsUs\":" << (shownDepth ? std::to_string(*shownDepth) : "null")
+         << ",\"pictureQueuedNs\":" << pictureQueuedNs << ",\"totalInferenceMs\":" << inferenceMs
+         << ",\"totalDeliveryMs\":" << deliveryMs << ",\"maxDeliveryMs\":" << maxDeliveryMs << '}';
+    return json.str();
 }
 
 MovieRenderer::~MovieRenderer() {

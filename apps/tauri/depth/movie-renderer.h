@@ -16,6 +16,7 @@ public:
     void open(ANativeWindow* target, const char* sceneShader, const char* normalizeShader, const char* dibrShader);
     ANativeWindow* inputWindow() const;
     bool present(bool depthActive);
+    std::string diagnostics() const;
     std::optional<std::int64_t> displayedDepthPts() const { return shownDepth; }
 
 private:
@@ -56,5 +57,6 @@ private:
     double inferenceMs{}, renderMs{};
     double deliveryMs{}, maxDeliveryMs{};
     std::int64_t maxMapAge{};
+    std::int64_t pictureQueuedNs{};
 };
 }

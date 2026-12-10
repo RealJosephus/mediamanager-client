@@ -479,7 +479,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 "limited" -> MediaFormat.COLOR_RANGE_LIMITED
                 else -> 0
             }
-            request.putExtra("depthGraph", depth.graph.absolutePath).putExtra("depthWeights", depth.weights.absolutePath)
+            request.putExtra("depthPlugin", plugin.id)
+                .putExtra("depthGraph", depth.graph.absolutePath).putExtra("depthWeights", depth.weights.absolutePath)
                 .putExtra("depthWidth", plugin.width).putExtra("depthHeight", plugin.height)
                 .putExtra("depthPreprocess", plugin.preprocess).putExtra("depthScene", plugin.scene)
                 .putExtra("depthNormalize", plugin.normalize).putExtra("depthDibr", plugin.dibr)
