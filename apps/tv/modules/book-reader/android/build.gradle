@@ -11,17 +11,19 @@ android { namespace 'dev.mediamanager.tv.reader' }
 dependencies { implementation 'com.facebook.react:react-android' }
 
 def workspace = new File(projectDir, '../../../../..')
-def assetsDir = layout.buildDirectory.dir('generated/bookAssets')
-def buildBook = tasks.register('bundleBookReader', Exec) {
+abstract class BundleBookReader extends Exec {
+  @OutputDirectory abstract DirectoryProperty getAssetsDirectory()
+}
+def buildBook = tasks.register('bundleBookReader', BundleBookReader) {
+  assetsDirectory.set(layout.buildDirectory.dir('generated/bookAssets'))
   inputs.dir(new File(workspace, 'apps/tv/reader/android'))
   inputs.file(new File(workspace, 'apps/tv/reader/session.ts'))
   inputs.files(fileTree(new File(workspace, 'apps/web/src')) { include '*reader*.ts', 'pdf-text-layer.css' })
   inputs.file(new File(workspace, 'pnpm-lock.yaml'))
-  outputs.dir(assetsDir)
   workingDir workspace
-  commandLine 'node', 'apps/tv/reader/android/build.mjs', new File(assetsDir.get().asFile, 'reader')
+  commandLine 'node', 'apps/tv/reader/android/build.mjs', new File(assetsDirectory.get().asFile, 'reader')
   doLast {
-    def assets = assetsDir.get().asFile
+    def assets = assetsDirectory.get().asFile
     def notices = new File(assets, 'PlaybackLicenses')
     notices.mkdirs()
     new File(notices, 'BookReader.txt').text = ['THIRD-PARTY-NOTICES.md', 'readers/pdf/LICENSE', 'readers/archive/LICENSE'].collect {
@@ -29,5 +31,6 @@ def buildBook = tasks.register('bundleBookReader', Exec) {
     }.join('\n\n')
   }
 }
-android.sourceSets.main.assets.srcDir(assetsDir)
-tasks.named('preBuild').configure { dependsOn(buildBook) }
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+  variant.sources.assets.addGeneratedSourceDirectory(buildBook) { task -> task.assetsDirectory }
+}
