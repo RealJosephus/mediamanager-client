@@ -1,0 +1,215 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createLibraryHub } from '../../packages/app-state/src/library.ts';
+import { guideWindow, positionPrograms } from '../../packages/app-state/src/live-tv.ts';
+import { createMemoryBackend, createScopedStorage, type SourcePlugin, type SourceSession } from '../../packages/plugin-sdk/src/index.ts';
+import { connectSource as mediaManager, restoreSource as restoreMediaManager } from '../../packages/plugins/source-mediamanager/catalog.mjs';
+import { connectSource as jellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
+import { connectSource as emby } from '../../packages/plugins/source-emby/catalog.mjs';
+
+const userId = '1'.repeat(32), channelId = '2'.repeat(32), programId = '3'.repeat(32);
+const sourceId = 'tuner_source', playId = '4'.repeat(32), liveId = 'shared_tuner_source';
+const profiles = [{ name: 'MediaManager', connect: mediaManager }, { name: 'Jellyfin', connect: jellyfin }, { name: 'Emby', connect: emby }];
+const beforeDst = '2027-03-28T00:15:00+01:00'; // Saturday in UTC, Sunday on the guide.
+const guideStart = '2027-03-27T23:00:00.000Z', guideEnd = '2027-03-28T02:00:00.000Z';
+const defaultTimer = { Id: 'default', ProgramId: programId, ChannelId: channelId, Name: 'Night Edition', ServiceName: 'Recorder',
+  StartDate: beforeDst, EndDate: '2027-03-28T00:45:00+01:00', PrePaddingSeconds: 37, PostPaddingSeconds: 65,
+  Days: ['Sunday'], KeepUpTo: 4, RecordNewOnly: true, SkipEpisodesInLibrary: true };
+const empty = () => new Response(null, { status: 204 });
+
+type WireRequest = { path: string; url: URL; method: string; body: Record<string, any> };
+async function fixture(profile: typeof profiles[number], handler: (input: WireRequest) => Response | Promise<Response>,
+  policy = { EnableLiveTvAccess: true, EnableLiveTvManagement: true }) {
+  const address = 'https://guide.invalid/proxy', prefix = '/proxy/' + (profile.name === 'Emby' ? 'emby/' : '');
+  const requests: WireRequest[] = [];
+  const transport: typeof fetch = async (input, init) => {
+    const url = new URL(String(input)), headers = new Headers(init?.headers);
+    assert.equal(url.origin, 'https://guide.invalid');
+    assert.ok(url.pathname.startsWith(prefix));
+    const path = url.pathname.substring(prefix.length);
+    const auth = headers.get(profile.name === 'MediaManager' ? 'Authorization' : 'X-Emby-Authorization');
+    assert.match(auth ?? '', /DeviceId="tv-test"/);
+    if (path === 'Users/AuthenticateByName') return Response.json({ AccessToken: 'test-token', ServerId: 'guide-server',
+      User: { Id: userId, Name: 'Viewer', Policy: policy } });
+    assert.match(auth ?? '', /Token="test-token"/);
+    const request = { url, path, method: init?.method ?? 'GET', body: JSON.parse(String(init?.body ?? '{}')) };
+    requests.push(request);
+    return handler(request);
+  };
+  const context = { deviceId: 'tv-test', appVersion: 'test-version', locale: 'en-US',
+    storage: createScopedStorage(createMemoryBackend(), 'source-test', 'one'), fetch: transport };
+  const session: SourceSession = await profile.connect({ address, username: 'viewer', password: 'pass' }, context);
+  return { session, context, requests, prefix };
+}
+
+for (const profile of profiles) {
+  test(profile.name + ' pages overlapping guide programs, reads recorder defaults and manages both timer types', async () => {
+    const { session, requests } = await fixture(profile, ({ path, method, url }) => {
+      if (path === 'LiveTv/Channels') {
+        assert.equal(url.searchParams.get('UserId'), userId);
+        assert.equal(url.searchParams.get('Limit'), '13');
+        return Response.json({ Items: [{ Id: channelId, Number: '7.2', Name: 'News', CurrentProgram: { Name: 'Night Edition' } }] });
+      }
+      if (path === 'LiveTv/Programs') {
+        assert.equal(url.searchParams.get('MinEndDate'), guideStart);
+        assert.equal(url.searchParams.get('MaxStartDate'), guideEnd);
+        assert.equal(url.searchParams.get('ChannelIds'), channelId);
+        const row = { Id: programId, ChannelId: channelId, Name: 'Night Edition', IsSeries: true,
+          StartDate: '2027-03-27T22:30:00Z', EndDate: '2027-03-28T00:30:00Z' };
+        return Response.json({ TotalRecordCount: 3, Items: url.searchParams.get('StartIndex') === '0' ? [row] : [
+          { ...row, Id: 'overlapping', StartDate: beforeDst }, { ...row, Id: 'ended', EndDate: guideStart },
+        ] });
+      }
+      if (path === 'LiveTv/Timers/Defaults') {
+        assert.equal(url.searchParams.get('ProgramId'), programId);
+        return Response.json(defaultTimer);
+      }
+      if (path === 'LiveTv/Timers' || path === 'LiveTv/SeriesTimers') {
+        return method === 'POST' ? empty() : Response.json({ Items: [{ ...defaultTimer, Id: 'timer', Status: 'New' }] });
+      }
+      if (path === 'LiveTv/SeriesTimers/timer' && method === 'GET') return Response.json({ ...defaultTimer,
+        Id: 'timer', RecordAnyTime: false, Days: ['Tuesday', 'Thursday'] });
+      if (path.startsWith('LiveTv/SeriesTimers/timer') || path.startsWith('LiveTv/Timers/timer')) return empty();
+      throw new Error('Unexpected request ' + path);
+    });
+    assert.deepEqual(await session.listChannels!(0, 13), [{ id: channelId, name: 'News', number: '7.2', currentProgramTitle: 'Night Edition' }]);
+    const entries = await session.epgGrid!(guideStart, guideEnd, [channelId]);
+    assert.deepEqual(entries.map(row => row.id), [programId, 'overlapping']);
+    assert.deepEqual(positionPrograms(entries, guideStart, guideEnd).map(row => row.lane), [0, 1]);
+    assert.equal(positionPrograms(entries, guideStart, guideEnd)[0]?.left, 0);
+    assert.deepEqual(await session.epgGrid!(guideStart, guideEnd, []), []);
+    const single = await session.scheduleRecording!({ programId, channelId, series: false, recordAnyTime: true });
+    assert.equal(single.timerId, undefined);
+    assert.equal(requests.at(-1)?.path, 'LiveTv/Timers');
+    const fixed = await session.scheduleRecording!({ programId, channelId, series: true, recordAnyTime: false });
+    assert.equal(fixed.utcWindowNotice, profile.name === 'MediaManager');
+    assert.equal(requests.at(-1)?.path, 'LiveTv/SeriesTimers');
+    assert.equal(requests.at(-1)?.body.RecordAnyTime, false);
+    assert.equal(requests.at(-1)?.body.StartDate, beforeDst);
+    if (profile.name === 'MediaManager') assert.deepEqual(requests.at(-1)?.body.Days, ['Saturday']);
+    await session.scheduleRecording!({ programId, channelId, series: true, recordAnyTime: true });
+    assert.equal(requests.at(-1)?.body.Days.length, 7);
+    assert.equal(requests.at(-1)?.body.PrePaddingSeconds, 37);
+    assert.equal(requests.at(-1)?.body.RecordAnyTime, true);
+    assert.equal(requests.at(-1)?.body.RecordAnyChannel, false);
+    const timers = await session.listRecordingTimers!();
+    assert.deepEqual(timers.map(timer => [timer.id, timer.series, timer.startIso]), [
+      ['timer', false, '2027-03-27T23:15:00.000Z'], ['timer', true, '2027-03-27T23:15:00.000Z'],
+    ]);
+    await session.editRecordingTimer!('timer', true, { prePaddingSeconds: 2, postPaddingSeconds: 3, recordAnyTime: false });
+    assert.deepEqual(requests.at(-1)?.body.Days, ['Tuesday', 'Thursday']);
+    assert.equal(requests.at(-1)?.body.KeepUpTo, 4);
+    assert.equal(requests.at(-1)?.body.PostPaddingSeconds, 3);
+    await session.cancelRecordingTimer!('timer', true);
+    await session.cancelRecordingTimer!('timer', false);
+    assert.deepEqual(requests.slice(-2).map(row => [row.method, row.path]),
+      ['LiveTv/SeriesTimers/timer', 'LiveTv/Timers/timer'].map(path => profile.name === 'Emby' ? ['POST', path + '/Delete'] : ['DELETE', path]));
+  });
+
+  test(profile.name + ' binds a channel to its opened source and releases exactly one tuner lease', async () => {
+    let badUrl = false, conflict = false;
+    const { session, requests, prefix } = await fixture(profile, ({ path, method, body, url }) => {
+      if (path === 'Items/' + channelId + '/PlaybackInfo') {
+        assert.ok(!body.MediaSourceId && !url.searchParams.has('MediaSourceId'));
+        assert.equal(body.DeviceProfile.TranscodingProfiles[0].Protocol, 'hls');
+        return Response.json({ PlaySessionId: playId, MediaSources: [{ Id: 'candidate', RequiresOpening: true, OpenToken: 'opaque+token' }] });
+      }
+      if (path === 'LiveStreams/Open') {
+        assert.equal(body.OpenToken, 'opaque+token');
+        assert.equal(profile.name === 'Emby' ? url.searchParams.get('PlaySessionId') : body.PlaySessionId, playId);
+        if (conflict) return new Response(null, { status: 409 });
+        return Response.json({ MediaSource: { Id: sourceId, LiveStreamId: liveId, RequiresClosing: true, SupportsTranscoding: true,
+          TranscodingUrl: badUrl ? 'https://outside.invalid/live.m3u8' : '/Videos/channel/master.m3u8', TranscodingSubProtocol: 'hls' } });
+      }
+      if (path === 'LiveStreams/Close') { assert.equal(url.searchParams.get('LiveStreamId'), liveId); return empty(); }
+      if (path === 'Videos/ActiveEncodings') { assert.equal(method, 'DELETE'); return empty(); }
+      if (path.startsWith('Sessions/Playing')) {
+        assert.deepEqual([body.ItemId, body.MediaSourceId, body.PlaySessionId, body.LiveStreamId, body.CanSeek], [channelId, sourceId, playId, liveId, false]);
+        return empty();
+      }
+      if (path === 'Sessions/Logout') return empty();
+      throw new Error('Unexpected request ' + path);
+    });
+    const prepare = () => session.prepareLiveChannel!(channelId, ['application/vnd.apple.mpegurl'], false);
+    const stream = await prepare(), url = new URL(stream.url);
+    assert.equal(url.pathname, prefix + 'Videos/channel/master.m3u8');
+    assert.equal(url.searchParams.get('LiveStreamId'), liveId);
+    assert.equal(url.searchParams.get('api_key'), 'test-token');
+    assert.equal(stream.isLive, true);
+    for (const event of ['start', 'progress', 'stop', 'stop'] as const) await session.update!(stream.id, event, 0, false);
+    assert.equal(requests.filter(row => row.path === 'Sessions/Playing/Stopped').length, 1);
+    assert.equal(requests.filter(row => row.path === 'LiveStreams/Close').length, 0);
+    assert.equal(requests.filter(row => row.path === 'Videos/ActiveEncodings').length, 0);
+    await prepare();
+    await session.update!(stream.id, 'stop', 0, true);
+    assert.equal(requests.filter(row => row.path === 'LiveStreams/Close').length, 1);
+    await prepare();
+    session.beginLiveStreamRead!(stream.id);
+    await session.update!(stream.id, 'stop', 0, true);
+    assert.equal(requests.filter(row => row.path === 'Sessions/Playing/Stopped').length, 2);
+    assert.equal(requests.filter(row => row.path === 'LiveStreams/Close').length, 1);
+    badUrl = true;
+    await assert.rejects(prepare, /response/);
+    assert.equal(requests.filter(row => row.path === 'LiveStreams/Close').length, 2);
+    badUrl = false; conflict = true;
+    await assert.rejects(prepare, /tuner-busy/);
+    conflict = false;
+    await prepare();
+    await session.signOut();
+    assert.equal(requests.filter(row => row.path === 'LiveStreams/Close').length, 3);
+    assert.equal(requests.at(-1)?.path, 'Sessions/Logout');
+  });
+}
+
+test('guide day navigation spans both daylight-saving transitions in the device zone', () => {
+  const timezone = process.env.TZ;
+  try {
+    process.env.TZ = 'Europe/Berlin';
+    const spring = guideWindow(Date.parse('2027-03-28T18:00:00Z'), true);
+    const fall = guideWindow(Date.parse('2027-10-31T18:00:00Z'), true);
+    assert.deepEqual(spring, { startIso: '2027-03-27T23:00:00.000Z', endIso: '2027-03-28T22:00:00.000Z' });
+    assert.deepEqual(fall, { startIso: '2027-10-30T22:00:00.000Z', endIso: '2027-10-31T23:00:00.000Z' });
+  } finally { if (timezone === undefined) delete process.env.TZ; else process.env.TZ = timezone; }
+});
+
+test('live TV policy survives restore and the host rejects writes from a read-only slot', async () => {
+  const { session, context } = await fixture(profiles[0]!, () => { throw new Error('Unexpected network request'); },
+    { EnableLiveTvAccess: true, EnableLiveTvManagement: false });
+  assert.equal(session.scheduleRecording, undefined);
+  const restored = await restoreMediaManager(context);
+  assert.ok(restored.listChannels);
+  assert.equal(restored.scheduleRecording, undefined);
+  const plugin: SourcePlugin = { manifest: { id: 'guide-test', name: 'Guide', version: '1.0.0', slot: 'source',
+    sourceCapabilities: ['liveTvDvr', 'manageRecordings', 'playback'] }, connect: async () => restored };
+  const hub = createLibraryHub([plugin], '1');
+  const slot = await hub.connectSlot({ pluginId: 'guide-test', values: {}, deviceId: 'A' });
+  assert.ok(slot.capabilities.includes('liveTvDvr'));
+  assert.ok(!slot.capabilities.includes('manageRecordings'));
+  await assert.rejects(hub.cancelRecordingTimer(slot.slotId, 'test', true), /forbidden/);
+  const denied = await fixture(profiles[0]!, () => empty(), { EnableLiveTvAccess: false, EnableLiveTvManagement: false });
+  assert.equal(denied.session.prepareLiveChannel, undefined);
+  assert.equal(denied.session.listChannels, undefined);
+});
+
+test('identical server playback IDs on two sources keep their own reports even after the active source changes', async () => {
+  const updates: string[] = [];
+  const plugin: SourcePlugin = { manifest: { id: 'test-source', name: 'Guide', version: '1.0.0', slot: 'source',
+    sourceCapabilities: ['liveTvDvr', 'playback'] }, async connect(values) {
+    const name = String(values.name);
+    return { serverId: name, serverName: name, userId, playable: true, listChannels: async () => [], epgGrid: async () => [],
+      prepareLiveChannel: async () => ({ id: 'same', url: 'https://guide.invalid/live', hasAudio: false, audioIndices: [], subtitleIndices: [],
+        audioTracks: [], externalSubtitles: [], isHls: true, playMethod: 'Transcode', qualities: [], selectedQualityId: 'auto' }),
+      async update(id, event) { updates.push([name, id, event].join(':')); }, async signOut() {} };
+  } };
+  const hub = createLibraryHub([plugin], '1');
+  const connect = (name: string) => hub.connectSlot({ pluginId: 'test-source', values: { name }, deviceId: 'A' });
+  const a = await connect('a'), b = await connect('b');
+  const first = await hub.prepareLiveChannel(a.slotId, channelId, [], true), second = await hub.prepareLiveChannel(b.slotId, channelId, [], true);
+  assert.notEqual(first.id, second.id);
+  await hub.selectSlot(b.slotId);
+  await hub.update(first.id, 'start', 0, false);
+  await hub.update(second.id, 'start', 0, false);
+  await hub.update(first.id, 'stop', 0, true);
+  await hub.release();
+  assert.deepEqual(updates, ['a:same:start', 'b:same:start', 'a:same:stop', 'b:same:stop']);
+});

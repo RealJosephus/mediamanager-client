@@ -1,5 +1,4 @@
 // @ts-check
-// Portable single-file Emby 4.8-4.11 source plugin adhering to strict official single-server stealth.
 
 const pageSize = 40;
 const hlsMime = 'application/vnd.apple.mpegurl';
@@ -172,7 +171,7 @@ function extractProviderIds(raw) {
   return ids;
 }
 
-/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string }, ServerId?: string }} CatalogLogin */
+/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, Policy?: { IsAdministrator?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean } }, ServerId?: string }} CatalogLogin */
 
 const markers = /** @type {const} */ ({
   IntroStart: { kind: 'intro', end: 'IntroEnd' },
@@ -260,7 +259,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
     } catch {
       throw new Error('request');
     }
-    if (!response.ok) throw new Error(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' : 'request');
+    if (!response.ok) throw Object.assign(new Error(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' : 'request'), { status: response.status });
     return response;
   }
 
@@ -286,10 +285,14 @@ export async function connectEmby({ address, username, password, deviceId, clien
   const serverId = typeof login.ServerId === 'string' ? login.ServerId : '';
   const itemsPath = 'Users/' + encodeURIComponent(userId) + '/Items';
 
-  /** @type {{ id: string, itemId: string, sourceId: string, playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode', activeEncoding: boolean, started: boolean, position: number, paused: boolean, tracks?: { audio?: number, subtitle?: number } } | undefined} */
+  /** @type {{ id: string, itemId: string, sourceId: string, playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode', isLive?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, paused: boolean, tracks?: { audio?: number, subtitle?: number } } | undefined} */
   let playback;
   /** @type {Promise<void>} */
   let lifecycleLock = Promise.resolve();
+  const policy = login.User.Policy;
+  const liveTv = liveTelevision({ request, userId: login.User.Id, token: () => token,
+    resolveUrl: path => resolveEmbyUrl(path, root),
+    canRecord: policy?.IsAdministrator === true || policy?.EnableLiveTvManagement !== false });
   /**
    * @template T
    * @param {() => Promise<T>} fn
@@ -308,7 +311,8 @@ export async function connectEmby({ address, username, password, deviceId, clien
       method: 'POST', keepalive: event === 'stop',
       body: JSON.stringify({
         ItemId: session.itemId, MediaSourceId: session.sourceId, PlaySessionId: session.id,
-        PositionTicks: ticks(session.position), IsPaused: session.paused, PlayMethod: session.playMethod, CanSeek: true,
+        PositionTicks: ticks(session.position), IsPaused: session.paused, PlayMethod: session.playMethod,
+        CanSeek: !session.isLive, LiveStreamId: session.liveStreamId,
         AudioStreamIndex: session.tracks?.audio, SubtitleStreamIndex: session.tracks?.subtitle,
       }),
     });
@@ -320,8 +324,10 @@ export async function connectEmby({ address, username, password, deviceId, clien
     if (!current) return;
     /** @type {Promise<unknown>[]} */
     const tasks = [];
-    if (current.started) tasks.push(report(current, 'stop'));
-    if (current.activeEncoding) {
+    // The stopped report releases the live stream and its encoding together, even if the decoder failed to open.
+    if (current.started || current.readRequested) tasks.push(report(current, 'stop'));
+    else if (current.liveStreamId) tasks.push(liveTv.closeTuner(current.liveStreamId));
+    if (current.activeEncoding && !current.isLive) {
       const query = new URLSearchParams({ DeviceId: deviceId, PlaySessionId: current.id });
       tasks.push(request('Videos/ActiveEncodings?' + query, { method: 'DELETE', keepalive: true }).catch(reason => {
         if (!(reason instanceof Error && reason.message === 'unauthorized')) throw reason;
@@ -358,12 +364,163 @@ export async function connectEmby({ address, username, password, deviceId, clien
     };
   }
 
+  /** @typedef {{ Id: string, Name: string, Type: string, MediaType?: string, ImageTags?: { Primary?: string },
+   * AlbumArtist?: string, AlbumId?: string, Album?: string, Artists?: string[], ProductionYear?: number,
+   * ParentIndexNumber?: number, IndexNumber?: number, RunTimeTicks?: number, UserData?: { PlaybackPositionTicks?: number } }} MusicItem */
+  /** @typedef {{ artistId?: string, albumId?: string }} MusicFilter */
+  /** @param {'MusicArtist' | 'MusicAlbum' | 'Audio'} type @param {string} search @param {number} offset @param {MusicFilter} [filter] */
+  async function musicPage(type, search, offset, { artistId, albumId } = {}) {
+    if (!token) throw new Error('unauthorized');
+    if (!Number.isSafeInteger(offset) || offset < 0 || [artistId, albumId].some(id => id !== undefined && !isSafePathSegment(id))) throw new Error('response');
+    const artists = type === 'MusicArtist';
+    const query = new URLSearchParams({ UserId: userId, StartIndex: String(offset), Limit: String(pageSize),
+      SortBy: albumId ? 'ParentIndexNumber,IndexNumber,SortName' : 'SortName', SortOrder: 'Ascending',
+      EnableTotalRecordCount: 'true', EnableUserData: String(type === 'Audio'), EnableImages: String(type !== 'Audio') });
+    if (!artists) { query.set('Recursive', 'true'); query.set('IncludeItemTypes', type); }
+    if (artistId) query.set('ArtistIds', artistId);
+    if (albumId) query.set('ParentId', albumId);
+    if (search.trim()) query.set('SearchTerm', search.trim());
+    const result = await (await request((artists ? 'Artists' : itemsPath) + '?' + query)).json();
+    if (!Array.isArray(result?.Items) || !Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0) throw new Error('response');
+    const itemsOnPage = /** @type {MusicItem[]} */ (result.Items);
+    const rows = itemsOnPage.filter(item => item?.Type === type && typeof item.Name === 'string'
+      && typeof item.Id === 'string' && isSafePathSegment(item.Id) && (type !== 'Audio' || !item.MediaType || item.MediaType === 'Audio'));
+    const next = offset + itemsOnPage.length;
+    return { rows, next: itemsOnPage.length && next < result.TotalRecordCount ? next : null };
+  }
+
+  /** @param {MusicItem} item */
+  function musicCard(item) {
+    let posterUrl;
+    if (typeof item.ImageTags?.Primary === 'string' && item.ImageTags.Primary) {
+      const url = new URL('Items/' + encodeURIComponent(item.Id) + '/Images/Primary', root);
+      url.search = new URLSearchParams({ tag: item.ImageTags.Primary, maxWidth: '400', api_key: token }).toString();
+      posterUrl = url.href;
+    }
+    return { id: item.Id, title: item.Name, posterUrl };
+  }
+
+  /** @param {string} search @param {number} offset @param {MusicFilter} filter */
+  async function trackPage(search, offset, filter) {
+    const { rows, next } = await musicPage('Audio', search, offset, filter);
+    return { next, entries: rows.map(item => ({
+      id: item.Id, title: item.Name, albumId: item.AlbumId ?? filter.albumId, albumTitle: item.Album,
+      artist: Array.isArray(item.Artists) && item.Artists.length ? item.Artists.join(', ') : item.AlbumArtist,
+      discNumber: Number.isSafeInteger(item.ParentIndexNumber) ? item.ParentIndexNumber : undefined,
+      trackNumber: Number.isSafeInteger(item.IndexNumber) ? item.IndexNumber : undefined,
+      duration: seconds(item.RunTimeTicks), position: seconds(item.UserData?.PlaybackPositionTicks),
+    })) };
+  }
+
+  /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['prepareTrack']>} */
+  function prepareTrack(itemId, profiles) {
+    return serialized(async () => {
+      if (!token) throw new Error('unauthorized');
+      if (!isSafePathSegment(itemId)) throw new Error('response');
+      if (!profiles.length) throw new Error('unsupported');
+      await finish().catch(() => undefined);
+      const canTranscode = profiles.some(profile => profile.contentType === 'audio/mpeg');
+      const info = await (await request('Items/' + encodeURIComponent(itemId) + '/PlaybackInfo', {
+        method: 'POST', body: JSON.stringify({ UserId: userId, StartTimeTicks: 0, MaxStreamingBitrate: 2147483647,
+          EnableDirectPlay: true, EnableDirectStream: false, EnableTranscoding: canTranscode, DeviceProfile: {
+            DirectPlayProfiles: profiles.map(profile => ({ Type: 'Audio', Container: profile.containers.join(','), AudioCodec: profile.audioCodecs.join(',') })),
+            TranscodingProfiles: canTranscode ? [{ Type: 'Audio', Context: 'Streaming', Protocol: 'http', Container: 'mp3', AudioCodec: 'mp3' }] : [],
+          } }),
+      })).json();
+      if (typeof info?.PlaySessionId !== 'string' || !info.PlaySessionId.trim() || !Array.isArray(info.MediaSources)) throw new Error('response');
+      for (const source of info.MediaSources) {
+        if (typeof source?.Id !== 'string' || !source.Id || source.RequiresOpening) continue;
+        /** @type {{ Type: string, Codec?: string, Index?: number, IsAttachedPic?: boolean, IsDefault?: boolean }[]} */
+        const streams = Array.isArray(source.MediaStreams) ? source.MediaStreams : [];
+        const audioStreams = streams.filter(stream => stream?.Type === 'Audio');
+        const audio = audioStreams.find(stream => stream.Index === source.DefaultAudioStreamIndex)
+          ?? audioStreams.find(stream => stream.IsDefault) ?? audioStreams[0];
+        if (!audio || streams.some(stream => stream?.Type === 'Video' && !stream.IsAttachedPic)) continue;
+        const containers = String(source.Container ?? '').toLowerCase().split(',');
+        const direct = source.SupportsDirectPlay === true ? profiles.find(profile =>
+          profile.containers.some(container => containers.includes(container)) && profile.audioCodecs.includes(String(audio.Codec).toLowerCase())) : undefined;
+        let url;
+        if (direct) {
+          url = new URL('Audio/' + encodeURIComponent(itemId) + '/stream', root);
+          url.search = new URLSearchParams({ Static: 'true', MediaSourceId: source.Id, DeviceId: deviceId,
+            PlaySessionId: info.PlaySessionId, 'X-Emby-Token': token }).toString();
+        } else if (canTranscode && source.SupportsTranscoding && typeof source.TranscodingUrl === 'string' && source.TranscodingUrl) {
+          url = resolveEmbyUrl(source.TranscodingUrl, root);
+          if (url.username || url.password || url.hash) throw new Error('response');
+          const resource = url.pathname.slice(new URL(root).pathname.length);
+          if (!/^audio\//i.test(resource) || /\.m3u8$/i.test(resource)
+            || (source.TranscodingContainer && String(source.TranscodingContainer).toLowerCase() !== 'mp3')) continue;
+          if (![...url.searchParams.keys()].some(key => ['apikey', 'api_key', 'x-emby-token'].includes(key.toLowerCase()))) {
+            url.searchParams.set('X-Emby-Token', token);
+          }
+        } else continue;
+        const audioIndices = audioStreams.flatMap(stream => typeof stream.Index === 'number' && Number.isSafeInteger(stream.Index) && stream.Index >= 0 ? [stream.Index] : []);
+        const audioIndex = audio.Index !== undefined && audioIndices.includes(audio.Index) ? audio.Index : undefined;
+        playback = { id: info.PlaySessionId, itemId, sourceId: source.Id, playMethod: direct ? 'DirectPlay' : 'Transcode',
+          activeEncoding: !direct, started: false, position: 0, paused: true };
+        const quality = direct ? 'original' : 'auto';
+        return { id: playback.id, mediaSourceId: playback.sourceId, url: url.href, playMethod: playback.playMethod,
+          contentType: direct ? direct.contentType : 'audio/mpeg', isHls: false, hasAudio: true,
+          audioIndex, audioIndices, audioTracks: audioIndices.map(index => ({ index })),
+          externalSubtitles: [], subtitleIndices: [], selectedQualityId: quality, qualities: [{ id: quality, label: '', original: !!direct, auto: !direct }] };
+      }
+      throw new Error('unsupported');
+    });
+  }
+
   return {
     /** @param {{ set(k: string, v: string): Promise<void> }} storage */
     persistSession: storage => storage.set('session', JSON.stringify({
       address,
-      login: { AccessToken: token, ServerId: login.ServerId, User: { Id: login.User.Id, Name: login.User.Name ?? username } },
+      login: { AccessToken: token, ServerId: login.ServerId, User: { Id: login.User.Id, Name: login.User.Name ?? username,
+          Policy: { IsAdministrator: policy?.IsAdministrator, EnableLiveTvAccess: policy?.EnableLiveTvAccess,
+            EnableLiveTvManagement: policy?.EnableLiveTvManagement } } },
     })),
+    liveTv: policy?.EnableLiveTvAccess === false && !policy.IsAdministrator ? undefined : {
+      ...liveTv.guide,
+      /** @param {string} id */
+      beginLiveStreamRead(id) {
+        if (!playback?.isLive || playback.id !== id) throw new Error('request');
+        playback.readRequested = true;
+      },
+      /** @param {string} channelId @param {readonly string[]} supported @param {boolean} useDecoder */
+      prepareLiveChannel(channelId, supported, useDecoder) {
+        return serialized(async () => {
+          if (!token) throw new Error('unauthorized');
+          await finish();
+          const { stream, sourceId, liveStreamId, activeEncoding } = await liveTv.tune(channelId, supported, useDecoder);
+          playback = { id: stream.id, itemId: channelId, sourceId, playMethod: stream.playMethod,
+            isLive: true, liveStreamId, activeEncoding, started: false, position: 0, paused: true };
+          return stream;
+        });
+      },
+    },
+    /** @param {string} search @param {number} offset */
+    async browseArtists(search, offset) {
+      const { rows, next } = await musicPage('MusicArtist', search, offset);
+      return { next, entries: rows.map(musicCard) };
+    },
+    /** @param {string} search @param {number} offset @param {string} [artistId] */
+    async browseAlbums(search, offset, artistId) {
+      const { rows, next } = await musicPage('MusicAlbum', search, offset, { artistId });
+      return { next, entries: rows.map(item => ({ ...musicCard(item), artist: item.AlbumArtist, year: item.ProductionYear })) };
+    },
+    /** @param {string} search @param {number} offset @param {string} [artistId] */
+    browseTracks: (search, offset, artistId) => trackPage(search, offset, { artistId }),
+    /** @param {string} albumId */
+    async albumTracks(albumId) {
+      if (!isSafePathSegment(albumId)) throw new Error('response');
+      /** @type {Map<string, import('../../plugin-sdk/src/index.ts').SourceTrackEntry>} */
+      const tracks = new Map();
+      let offset = 0;
+      for (;;) {
+        const page = await trackPage('', offset, { albumId });
+        for (const track of page.entries) tracks.set(track.id, track);
+        if (page.next === null) return [...tracks.values()];
+        offset = page.next;
+      }
+    },
+    prepareTrack,
     realtime,
     serverId,
     userId,
@@ -719,12 +876,14 @@ export async function connectEmby({ address, username, password, deviceId, clien
     },
     /** @param {string} id @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {{ audio?: number, subtitle?: number }} [tracks] */
     async update(id, event, position, paused, tracks) {
-      if (!playback || playback.id !== id) return;
-      playback.position = position; playback.paused = paused;
-      if (tracks) playback.tracks = tracks;
-      if (event === 'stop') { await serialized(() => finish()); return; }
-      if (event === 'start') playback.started = true;
-      if (playback.started) await report(playback, event);
+      await serialized(async () => {
+        if (!playback || playback.id !== id) return;
+        playback.position = position; playback.paused = paused;
+        if (tracks) playback.tracks = tracks;
+        if (event === 'stop') return finish();
+        if (event === 'start') playback.started = true;
+        if (playback.started) await report(playback, event);
+      });
     },
     async signOut() {
       await serialized(async () => {
@@ -865,6 +1024,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     username: client.name,
     playable: true,
     realtime: client.realtime,
+    ...client.liveTv,
     /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
     browseMovies: (search, offset, resumeOnly = false) => client.browseMovies(search, offset, resumeOnly),
     /** @param {string} search @param {number} offset */
@@ -878,6 +1038,11 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     /** @param {string} itemId @param {string} [selectedVersionId] */
     details: (itemId, selectedVersionId) => client.details(itemId, selectedVersionId),
     setFavorite: client.setFavorite,
+    browseArtists: client.browseArtists,
+    browseAlbums: client.browseAlbums,
+    browseTracks: client.browseTracks,
+    albumTracks: client.albumTracks,
+    prepareTrack: client.prepareTrack,
     browsePhotos: client.browsePhotos,
     /** @param {string} itemId @param {number} position @param {readonly string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
     prepare: (itemId, position, supported, useDecoder, options) => client.prepare(itemId, position, [...supported], useDecoder, options),
@@ -885,4 +1050,206 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     update: (sessionId, event, position, paused, tracks) => client.update(sessionId, event, position, paused, tracks),
     signOut: () => client.signOut(),
   };
+}
+
+const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const hls = 'application/vnd.apple.mpegurl';
+
+/** @param {unknown} value */
+function identifier(value) {
+  if (typeof value !== 'string' || !value.trim() || value === '.' || value === '..' || /[/\\?#\s\x00-\x1f]/.test(value)) {
+    throw new Error('response');
+  }
+  return value;
+}
+
+/** @param {unknown} value */
+function instant(value) {
+  // Guide timestamps are instants. Reject an unqualified wall time instead of interpreting it in the device zone.
+  if (typeof value !== 'string' || !/(?:Z|[+-]\d\d:\d\d)$/i.test(value) || !Number.isFinite(Date.parse(value))) throw new Error('response');
+  return new Date(value).toISOString();
+}
+
+/** @param {unknown} value */
+function padding(value) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > 2147483647) throw new Error('response');
+  return value;
+}
+
+/** @param {boolean} series */
+const timerPath = series => series ? 'LiveTv/SeriesTimers' : 'LiveTv/Timers';
+
+/**
+ * @param {{ request(path: string, init?: RequestInit): Promise<Response>, userId: string,
+ *   resolveUrl(path: string): URL, token: () => string, canRecord: boolean }} context
+ */
+function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
+  /** @param {string} path @param {URLSearchParams} query */
+  const read = async (path, query) => {
+    const result = await (await request(path + '?' + query)).json();
+    if (!Array.isArray(result?.Items)) throw new Error('response');
+    return result;
+  };
+
+  /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['listChannels']>} */
+  const listChannels = async (offset = 0, limit = 40) => {
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1) throw new Error('response');
+    const page = await read('LiveTv/Channels', new URLSearchParams({ UserId: userId, AddCurrentProgram: 'true',
+      StartIndex: String(offset), Limit: String(limit) }));
+    return page.Items.map(/** @param {Record<string, any>} channel */ channel => {
+      if (typeof channel.Name !== 'string') throw new Error('response');
+      return { id: identifier(channel.Id), name: channel.Name, number: channel.ChannelNumber ?? channel.Number,
+        currentProgramTitle: channel.CurrentProgram?.Name };
+    });
+  };
+
+  /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['epgGrid']>} */
+  const epgGrid = async (startIso, endIso, channelIds) => {
+    const start = instant(startIso), end = instant(endIso);
+    if (end <= start) throw new Error('response');
+    if (channelIds && !channelIds.length) return [];
+    const query = new URLSearchParams({ UserId: userId, MinEndDate: start, MaxStartDate: end, Fields: 'Overview',
+      SortBy: 'StartDate', SortOrder: 'Ascending', Limit: '100', EnableTotalRecordCount: 'true' });
+    if (channelIds) query.set('ChannelIds', channelIds.map(identifier).join(','));
+    /** @type {Map<string, import('../../plugin-sdk/src/index.ts').SourceEpgProgram>} */
+    const programs = new Map();
+    const seenPages = new Set();
+    for (let offset = 0;;) {
+      query.set('StartIndex', String(offset));
+      const page = await read('LiveTv/Programs', query);
+      if (!page.Items.length) break;
+      const signature = JSON.stringify(page.Items.map(/** @param {{ Id: string }} row */ row => row.Id));
+      if (seenPages.has(signature)) throw new Error('response');
+      seenPages.add(signature);
+      for (const row of page.Items) {
+        const channelId = identifier(row.ChannelId), id = identifier(row.Id);
+        const first = instant(row.StartDate), last = instant(row.EndDate);
+        if (last <= first || first >= end || last <= start || (channelIds && !channelIds.includes(channelId))) continue;
+        if (typeof row.Name !== 'string') throw new Error('response');
+        programs.set(id, { id, channelId, title: row.Name, overview: row.Overview ?? undefined,
+          startIso: first, endIso: last, isSeries: row.IsSeries === true, timerId: row.TimerId || undefined,
+          seriesTimerId: row.SeriesTimerId || undefined });
+      }
+      offset += page.Items.length;
+      if (Number.isSafeInteger(page.TotalRecordCount) ? offset >= page.TotalRecordCount : page.Items.length < 100) break;
+    }
+    return [...programs.values()].sort((a, b) => a.startIso.localeCompare(b.startIso) || a.title.localeCompare(b.title));
+  };
+
+  /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['listRecordingTimers']>} */
+  const listRecordingTimers = async () => {
+    const groups = await Promise.all([false, true].map(async series => {
+      const page = await read(timerPath(series), new URLSearchParams());
+      return page.Items.map(/** @param {Record<string, any>} row */ row => ({
+        id: identifier(row.Id), series, title: String(row.Name ?? row.ProgramInfo?.Name ?? row.ChannelName ?? row.Id),
+        programId: row.ProgramId ?? undefined, channelName: row.ChannelName ?? undefined,
+        startIso: row.StartDate ? instant(row.StartDate) : undefined, endIso: row.EndDate ? instant(row.EndDate) : undefined,
+        status: row.Status ?? undefined, recordAnyTime: series ? row.RecordAnyTime === true : undefined,
+        days: series && Array.isArray(row.Days) ? row.Days.filter(/** @param {string} day */ day => weekdays.includes(day)) : undefined,
+        prePaddingSeconds: padding(row.PrePaddingSeconds ?? 0), postPaddingSeconds: padding(row.PostPaddingSeconds ?? 0),
+      }));
+    }));
+    return groups.flat();
+  };
+
+  /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['scheduleRecording']>} */
+  const scheduleRecording = async ({ programId, channelId, series, recordAnyTime }) => {
+    const defaults = await (await request('LiveTv/Timers/Defaults?' + new URLSearchParams({ ProgramId: identifier(programId) }))).json();
+    if (defaults?.ProgramId !== programId || defaults.ChannelId !== identifier(channelId)) throw new Error('response');
+    const start = instant(defaults.StartDate);
+    if (instant(defaults.EndDate) <= start) throw new Error('response');
+    // Keep provider identifiers, guide precision, recording padding and policy defaults supplied by the recorder.
+    const body = { ...defaults, Type: series ? 'SeriesTimer' : 'Timer' };
+    if (series) {
+      body.RecordAnyTime = recordAnyTime;
+      body.RecordAnyChannel = false;
+      body.ChannelIds = [channelId];
+      body.Days = weekdays;
+    }
+    await request(timerPath(series), { method: 'POST', body: JSON.stringify(body) });
+    // Creation may return 204. Timer identities come from a subsequent guide or timer list.
+    return { utcWindowNotice: false };
+  };
+
+  /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['editRecordingTimer']>} */
+  const editRecordingTimer = async (id, series, edit) => {
+    const path = timerPath(series) + '/' + encodeURIComponent(identifier(id));
+    const current = await (await request(path)).json();
+    if (current?.Id !== id) throw new Error('response');
+    current.PrePaddingSeconds = padding(edit.prePaddingSeconds);
+    current.PostPaddingSeconds = padding(edit.postPaddingSeconds);
+    if (series && edit.recordAnyTime !== undefined && current.RecordAnyTime !== edit.recordAnyTime) {
+      current.RecordAnyTime = edit.recordAnyTime;
+    }
+    await request(path, { method: 'POST', body: JSON.stringify(current) });
+  };
+  /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['cancelRecordingTimer']>} */
+  const cancelRecordingTimer = async (id, series) => {
+    await request(timerPath(series) + '/' + encodeURIComponent(identifier(id)) + '/Delete', { method: 'POST' });
+  };
+
+  /** @param {string} channelId @param {readonly string[]} supported @param {boolean} useDecoder */
+  async function tune(channelId, supported, useDecoder) {
+    identifier(channelId);
+    if (!useDecoder && !supported.includes(hls)) throw new Error('unsupported');
+    const DeviceProfile = {
+      MaxStreamingBitrate: 2147483647, DirectPlayProfiles: [],
+      TranscodingProfiles: [
+        { Type: 'Video', Context: 'Streaming', Protocol: 'hls', Container: 'ts', VideoCodec: 'h264', AudioCodec: 'aac', SegmentLength: 3 },
+        { Type: 'Audio', Context: 'Streaming', Protocol: 'hls', Container: 'ts', AudioCodec: 'aac', SegmentLength: 3 },
+      ],
+    };
+    const options = { UserId: userId, EnableDirectPlay: false, EnableDirectStream: true, MaxStreamingBitrate: DeviceProfile.MaxStreamingBitrate };
+    const info = await (await request('Items/' + encodeURIComponent(channelId) + '/PlaybackInfo' + '?' +
+      new URLSearchParams({ UserId: userId, IsPlayback: 'true', AutoOpenLiveStream: 'false', EnableDirectPlay: 'false',
+        EnableDirectStream: 'true', MaxStreamingBitrate: String(options.MaxStreamingBitrate) }), {
+      method: 'POST', body: JSON.stringify({ DeviceProfile }),
+    })).json();
+    let source = info.MediaSources?.[0];
+    try {
+      const id = identifier(info.PlaySessionId);
+      if (source?.RequiresOpening && !source.LiveStreamId) {
+        if (typeof source.OpenToken !== 'string' || !source.OpenToken) throw new Error('response');
+        source = (await (await request('LiveStreams/Open' + '?' + new URLSearchParams({
+          UserId: userId, ItemId: channelId, PlaySessionId: id, StartTimeTicks: '0', EnableDirectPlay: 'false' }), { method: 'POST', body: JSON.stringify({
+          DeviceProfile, OpenToken: source.OpenToken,
+        }) })).json()).MediaSource;
+      }
+      if (!source || (source.RequiresClosing && !source.LiveStreamId)) throw new Error('response');
+      const sourceId = identifier(source.Id);
+      const transcode = source.TranscodingUrl || source.StreamUrl;
+      const direct = source.DirectStreamUrl || (source.Protocol === 'Http' && source.Path);
+      if (!transcode && !direct) throw new Error('unsupported');
+      const url = resolveUrl(transcode || direct);
+      if (url.username || url.password || url.hash) throw new Error('response');
+      const isHls = /\.m3u8$/i.test(url.pathname) || (transcode && source.TranscodingSubProtocol?.toLowerCase() === 'hls');
+      const extension = isHls ? 'm3u8' : (transcode ? source.TranscodingContainer : source.Container)?.toLowerCase();
+      if (!isHls && (!useDecoder || !extension)) throw new Error('unsupported');
+      if (transcode || source.DirectStreamUrl) {
+        if (![...url.searchParams.keys()].some(key => /^(api_?key|x-emby-token)$/i.test(key))) url.searchParams.set('api_key', token());
+        if (source.LiveStreamId && ![...url.searchParams.keys()].some(key => /^livestreamid$/i.test(key))) {
+          url.searchParams.set('LiveStreamId', source.LiveStreamId);
+        }
+      }
+      /** @type {import('../../plugin-sdk/src/index.ts').SourcePreparedStream} */
+      const stream = { id, mediaSourceId: sourceId, url: url.href, contentType: isHls && supported.includes(hls) ? hls : undefined,
+        extension, isLive: true, isHls: Boolean(isHls), hasAudio: true, audioIndices: [], subtitleIndices: [], audioTracks: [],
+        externalSubtitles: [], playMethod: transcode ? 'Transcode' : 'DirectPlay', qualities: [], selectedQualityId: 'auto' };
+      return { stream, sourceId, liveStreamId: /** @type {string | undefined} */ (
+        source.RequiresClosing === false ? undefined : source.LiveStreamId || undefined), activeEncoding: Boolean(transcode) };
+    } catch (error) {
+      if (source?.LiveStreamId && source.RequiresClosing !== false) await closeTuner(source.LiveStreamId);
+      if (/** @type {{ status?: number }} */ (error)?.status === 409) throw new Error('tuner-busy');
+      throw error;
+    }
+  }
+
+  /** @param {string} liveStreamId */
+  async function closeTuner(liveStreamId) {
+    await request('LiveStreams/Close?' + new URLSearchParams({ LiveStreamId: liveStreamId }), { method: 'POST', keepalive: true });
+  }
+  return { tune, closeTuner, guide: {
+    seriesTimeBasis: /** @type {const} */ ('server'), listChannels, epgGrid, listRecordingTimers,
+    ...(canRecord ? { scheduleRecording, editRecordingTimer, cancelRecordingTimer } : {}),
+  } };
 }

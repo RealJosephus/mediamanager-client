@@ -13,6 +13,9 @@
     "qualitySelection",
     "deviceSignIn",
     "photos",
+    "liveTvDvr",
+    "manageRecordings",
+    "music",
     "userState"
   ],
   "uiSchema": {

@@ -14,7 +14,12 @@
     "deviceSignIn",
     "approveDeviceSignIn",
     "reader",
+    "offlineDownload",
     "photos",
+    "liveTvDvr",
+    "manageRecordings",
+    "music",
+    "syncPlay",
     "userState",
     "crossSourceSyncHub",
     "declarativeAdmin"

@@ -9,7 +9,13 @@
     "./admin": "./src/admin.ts",
     "./device-sign-in": "./src/device-sign-in.ts",
     "./library": "./src/library.ts",
+    "./live-tv": "./src/live-tv.ts",
+    "./music": "./src/music.ts",
+    "./music-playback": "./src/music-playback.ts",
     "./photos": "./src/photos.ts",
+    "./realtime-sockets": "./src/realtime-sockets.ts",
+    "./sync-play": "./src/sync-play.ts",
+    "./sync-play-view": "./src/sync-play-view.ts",
     "./timeline": "./src/timeline.ts"
   },
   "peerDependencies": {

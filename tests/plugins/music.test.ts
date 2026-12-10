@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { musicProfiles } from '../../packages/app-state/src/music-playback.ts';
+import { createMemoryBackend, createScopedStorage, type SourcePlugin, type SourceSession } from '../../packages/plugin-sdk/src/index.ts';
+import { connectSource as connectEmby } from '../../packages/plugins/source-emby/catalog.mjs';
+import { connectSource as connectJellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
+import { connectSource as connectMediaManager } from '../../packages/plugins/source-mediamanager/catalog.mjs';
+
+const sources: { name: string; connect: SourcePlugin['connect'] }[] = [
+  { name: 'MediaManager', connect: connectMediaManager }, { name: 'Jellyfin', connect: connectJellyfin }, { name: 'Emby', connect: connectEmby },
+];
+
+test('the administrator API key session exposes no personal music operations', async () => {
+  const session: SourceSession = await connectMediaManager({ address: 'https://music.example', loginMethod: 'api-key', apiKey: 'fixture-key' }, {
+    locale: 'en-US', deviceId: 'music-device', appVersion: '1', storage: createScopedStorage(createMemoryBackend(), 'music', 'admin'),
+    fetch: async input => {
+      const path = new URL(String(input)).pathname;
+      if (path === '/Auth/Keys') return Response.json([]);
+      if (path === '/System/Info/Public') return Response.json({ Id: 'music-server' });
+      throw new Error('Unexpected request ' + path);
+    },
+  });
+  assert.equal(session.accountKind, 'admin-api-key');
+  for (const method of ['browseArtists', 'browseAlbums', 'browseTracks', 'albumTracks', 'prepareTrack']) assert.equal(method in session, false);
+});
+
+for (const { name, connect } of sources) {
+  test(name + ' pages music on demand and negotiates authenticated audio for the selected track', async () => {
+    const root = name === 'Emby' ? '/base/emby/' : '/base/';
+    const [user, artist, album, song, alternate, last] = Array.from({ length: 6 }, (_, index) =>
+      name === 'Emby' ? String(index + 1) : String(index + 1).repeat(32)) as [string, string, string, string, string, string];
+    const sessionId = 'c'.repeat(32), token = 'music-account';
+    const queries: URL[] = [], reports: { path: string; body: Record<string, unknown> }[] = [];
+    let response: 'direct' | 'transcode' | 'foreign' = 'direct';
+    const client = await connect({ address: 'https://music.example/base', username: 'Listener', password: '' }, {
+      locale: 'en-US', deviceId: 'music-device', appVersion: '1', storage: createScopedStorage(createMemoryBackend(), 'music', 'slot'),
+      fetch: async (input, init) => {
+        const url = new URL(String(input)), params = url.searchParams, path = url.pathname.slice(root.length);
+        assert.ok(url.pathname.startsWith(root));
+        if (path === 'Users/AuthenticateByName') return Response.json({ AccessToken: token, User: { Id: user, Name: 'Listener' }, ServerId: 'music' });
+        if (init?.method === 'HEAD') {
+          assert.equal(path, 'Audio/' + song + '/stream'); return new Response(null);
+        }
+        assert.match(JSON.stringify(Object.fromEntries(new Headers(init?.headers))), /music-account/);
+        if (path === 'Artists') {
+          queries.push(url);
+          assert.equal(params.get('UserId'), user);
+          assert.equal(params.get('SearchTerm'), 'singer');
+          assert.equal(params.get('Limit'), '40');
+          return Response.json({ Items: [{ Type: 'MusicArtist', Name: 'A singer', Id: artist, ImageTags: { Primary: 'portrait' } }], TotalRecordCount: 2 });
+        }
+        if (path === (name === 'Jellyfin' ? 'Items' : 'Users/' + user + '/Items')) {
+          queries.push(url);
+          if (params.get('IncludeItemTypes') === 'MusicAlbum') {
+            assert.equal(params.get('ArtistIds'), artist);
+            return Response.json({ Items: [{ Id: album, Type: 'MusicAlbum', Name: 'A release', AlbumArtist: 'A singer', ProductionYear: 2020 }], TotalRecordCount: 1 });
+          }
+          assert.equal(params.get('IncludeItemTypes'), 'Audio');
+          if (!params.has('ParentId')) {
+            assert.equal(params.get('ArtistIds'), artist);
+            assert.equal(params.get('SearchTerm'), 'single');
+            return Response.json({ Items: [{ Id: last, Type: 'Audio', Name: 'A single' }], TotalRecordCount: 1 });
+          }
+          assert.equal(params.get('ParentId'), album);
+          assert.equal(params.get('SortBy'), 'ParentIndexNumber,IndexNumber,SortName');
+          const track = { Id: song, Type: 'Audio', Name: 'First side', Artists: ['A singer', 'Guest'], Album: 'A release',
+            ParentIndexNumber: 1, IndexNumber: 3, RunTimeTicks: 42_500_000, UserData: { PlaybackPositionTicks: 10_000_000 } };
+          return Response.json({ TotalRecordCount: 3, Items: params.get('StartIndex') === '2'
+            ? [{ ...track, Id: last, ParentIndexNumber: 2, IndexNumber: 1, Name: 'Second side' }]
+            : [{ ...track, Type: 'MusicVideo' }, track] });
+        }
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        if (path === 'Items/' + song + '/PlaybackInfo') {
+          const profile = body.DeviceProfile;
+          assert.equal(body.UserId, user);
+          assert.ok(profile.DirectPlayProfiles.length && profile.DirectPlayProfiles.every((p: { Type: string }) => p.Type === 'Audio'));
+          assert.equal(profile.TranscodingProfiles[0].Container, 'mp3');
+          const source = { Id: alternate, Container: 'flac', MediaStreams: [{ Type: 'Audio', Codec: 'flac', Index: 1 },
+            { Type: 'Video', Codec: 'mjpeg', Index: 0, IsAttachedPic: true }] };
+          return Response.json({ PlaySessionId: sessionId, MediaSources: [{ ...source, SupportsDirectPlay: response === 'direct',
+            SupportsTranscoding: true, TranscodingContainer: 'mp3', TranscodingUrl: response === 'foreign'
+              ? 'https://foreign.example/audio/' + song + '/stream.mp3' : '/Audio/' + song + '/stream.mp3?PlaySessionId=' + sessionId }] });
+        }
+        if (path.startsWith('Sessions/Playing') || path === 'Videos/ActiveEncodings') {
+          reports.push({ path, body });
+          if (path === 'Videos/ActiveEncodings') assert.ok([...params.values()].includes(sessionId));
+          return new Response(null, { status: 204 });
+        }
+        throw new Error('Unexpected request ' + path);
+      },
+    });
+    assert.equal(queries.length, 0);
+    const artists = await client.browseArtists!(' singer ', 0);
+    assert.equal(artists.next, 1);
+    assert.equal(new URL(artists.entries[0]!.posterUrl!).pathname, root + 'Items/' + artist + '/Images/Primary');
+    assert.equal((await client.browseAlbums!('', 0, artist)).entries[0]?.artist, 'A singer');
+    assert.equal((await client.browseTracks!('single', 0, artist)).entries[0]?.title, 'A single');
+    const tracks = await client.albumTracks!(album);
+    assert.deepEqual(tracks.map(track => [track.discNumber, track.trackNumber, track.id]), [[1, 3, song], [2, 1, last]]);
+    assert.equal(tracks[0]?.duration, 4.25);
+    assert.equal(tracks[0]?.position, 1);
+    assert.equal(tracks[0]?.artist, 'A singer, Guest');
+    assert.deepEqual(queries.slice(-2).map(url => url.searchParams.get('StartIndex')), ['0', '2']);
+    await assert.rejects(client.albumTracks!('../outside'));
+
+    const stream = await client.prepareTrack!(song, musicProfiles);
+    const url = new URL(stream.url);
+    assert.equal(stream.playMethod, 'DirectPlay');
+    assert.equal(stream.contentType, 'audio/flac');
+    assert.deepEqual(stream.audioIndices, [1]);
+    assert.equal(url.pathname, root + 'Audio/' + song + '/stream');
+    assert.deepEqual([url.searchParams.get('Static'), url.searchParams.get('MediaSourceId'), url.searchParams.get('PlaySessionId')],
+      ['true', alternate, sessionId]);
+    assert.ok([...url.searchParams.values()].includes(token));
+    await client.update!(stream.id, 'start', 0, false);
+    await client.update!(stream.id, 'progress', 2, true);
+    await client.update!(stream.id, 'stop', 4.25, true);
+    assert.deepEqual(reports.map(entry => entry.path), ['Sessions/Playing', 'Sessions/Playing/Progress', 'Sessions/Playing/Stopped']);
+    assert.equal(reports.at(-1)?.body.ItemId, song);
+    assert.equal(reports.at(-1)?.body.MediaSourceId, alternate);
+    assert.equal(reports.at(-1)?.body.PositionTicks, 42_500_000);
+
+    response = 'transcode';
+    const transcode = await client.prepareTrack!(song, musicProfiles);
+    assert.equal(transcode.playMethod, 'Transcode');
+    assert.equal(new URL(transcode.url).pathname, root + 'Audio/' + song + '/stream.mp3');
+    await client.update!(transcode.id, 'stop', 0, true);
+    assert.equal(reports.at(-1)?.path, 'Videos/ActiveEncodings');
+    response = 'foreign';
+    await assert.rejects(client.prepareTrack!(song, musicProfiles), /response/);
+  });
+}

@@ -14,6 +14,10 @@
     "deviceSignIn",
     "approveDeviceSignIn",
     "photos",
+    "liveTvDvr",
+    "manageRecordings",
+    "music",
+    "syncPlay",
     "userState"
   ],
   "uiSchema": {

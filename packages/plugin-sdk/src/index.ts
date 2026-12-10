@@ -23,8 +23,11 @@ export type SourceDomainCapability =
   | 'deviceSignIn'
   | 'approveDeviceSignIn'
   | 'liveTvDvr'
+  | 'manageRecordings'
   | 'reader'
+  | 'offlineDownload'
   | 'photos'
+  | 'music'
   | 'syncPlay'
   | 'userState'
   | 'crossSourceSyncHub'
@@ -78,6 +81,8 @@ export type SourceTimelinePreview =
 export interface SourceMediaVersion {
   id: string;
   name: string;
+  /** Explicit account and item permission for the backing original of this edition. */
+  downloadable?: boolean;
   duration: number;
   position: number;
   chapters: readonly SourceChapter[];
@@ -200,6 +205,7 @@ export interface SourceMatroskaWindows {
 
 export interface SourcePreparedStream {
   id: string;
+  isLive?: boolean;
   mediaSourceId?: string;
   url: string;
   fallbackUrl?: string;
@@ -233,6 +239,12 @@ export interface SourceDirectVideoProfile {
   audioCodecs: readonly string[];
 }
 
+export interface SourceDirectAudioProfile {
+  contentType: string;
+  containers: readonly string[];
+  audioCodecs: readonly string[];
+}
+
 export type SourceAccountKind = 'user' | 'admin-api-key' | 'anonymous';
 
 export interface SourceVfsEntry {
@@ -242,6 +254,17 @@ export interface SourceVfsEntry {
   size?: number;
   mimeType?: string;
   modifiedAt?: string;
+}
+
+export interface SourceArtistEntry {
+  id: string;
+  title: string;
+  posterUrl?: string;
+}
+
+export interface SourceMusicPage<T> {
+  entries: readonly T[];
+  next: number | null;
 }
 
 export interface SourceAlbumEntry {
@@ -298,6 +321,12 @@ export interface SourceBookProgressInput {
   finished?: boolean;
 }
 
+export interface SourceDownloadRequest {
+  /** A byte offset is only sent together with the original representation's validator. */
+  resume?: { offset: number; validator: string };
+  signal: AbortSignal;
+}
+
 export interface SourcePhotoEntry {
   kind: 'photo';
   id: string;
@@ -349,14 +378,67 @@ export interface SourceRecordingScheduleRequest {
   recordAnyTime: boolean;
 }
 
+export interface SourceRecordingTimer {
+  id: string;
+  series: boolean;
+  title: string;
+  channelName?: string;
+  programId?: string;
+  startIso?: string;
+  endIso?: string;
+  status?: string;
+  days?: readonly string[];
+  recordAnyTime?: boolean;
+  prePaddingSeconds: number;
+  postPaddingSeconds: number;
+}
+
+export interface SourceRecordingEdit {
+  prePaddingSeconds: number;
+  postPaddingSeconds: number;
+  recordAnyTime?: boolean;
+}
+
 export interface SourceSyncGroup {
   groupId: string;
   name: string;
   participants: readonly string[];
-  state: 'playing' | 'paused' | 'idle';
-  positionSeconds: number;
-  itemId?: string;
+  state: 'playing' | 'paused' | 'waiting' | 'idle';
 }
+
+/** An occurrence belongs to exactly one server queue, including repeated copies of one item. */
+export interface SyncQueueEntry { queueId: string; itemId: string }
+export type SyncRepeat = 'none' | 'one' | 'all';
+export type SyncAction =
+  | { type: 'setQueue'; itemIds: readonly string[]; index: number; position: number }
+  | { type: 'append'; itemIds: readonly string[]; next?: boolean }
+  | { type: 'select' | 'next' | 'previous' | 'remove'; queueId: string }
+  | { type: 'move'; queueId: string; index: number }
+  | { type: 'play' | 'pause' | 'stop' }
+  | { type: 'seek'; position: number }
+  | { type: 'ready' | 'buffering'; queueId: string; position: number; playing: boolean; serverTimeMs: number }
+  | { type: 'ping'; milliseconds: number }
+  | { type: 'repeat'; mode: SyncRepeat }
+  | { type: 'shuffle' | 'ignoreWait'; enabled: boolean };
+
+export interface SyncCommand {
+  type: 'command';
+  groupId: string;
+  queueId?: string;
+  operation: 'play' | 'pause' | 'seek' | 'stop';
+  position: number;
+  atMs: number;
+  emittedAtMs: number;
+}
+
+export type SyncEvent =
+  | { type: 'joined'; group: SourceSyncGroup }
+  | { type: 'left' | 'participants'; groupId: string }
+  | { type: 'error'; groupId?: string; reason: 'missing' | 'denied' | 'not-member' }
+  | { type: 'state'; groupId: string; state: SourceSyncGroup['state'] }
+  | { type: 'queue'; groupId: string; entries: readonly SyncQueueEntry[]; currentId?: string;
+      position: number; prepare: boolean; repeat: SyncRepeat; shuffled: boolean }
+  | SyncCommand;
 
 export interface SourceAdminState {
   schema: UiSchemaDocument;
@@ -412,6 +494,8 @@ export interface SourceRealtimeConnection {
   readonly url: string;
   readonly messageTypeField: string;
   readonly invalidationTypes: Readonly<Record<string, 'catalog' | 'user-state'>>;
+  /** Forward just these message types to the originating session's group event decoder. */
+  readonly syncMessageTypes?: readonly string[];
   readonly keepAlive?: {
     readonly requestType: string;
     readonly timeoutField: string;
@@ -420,6 +504,8 @@ export interface SourceRealtimeConnection {
 }
 
 export interface SourceSession {
+  /** Exposed only when this connection is configured to read comment sidecars. */
+  readDanmakuSidecar?(itemId: string): Promise<string>;
   readonly serverId: string;
   readonly serverName: string;
   readonly address?: string;
@@ -447,20 +533,36 @@ export interface SourceSession {
   ): Promise<SourcePreparedStream>;
   refreshStream?(sessionId: string): Promise<SourcePreparedStream>;
   listDirectory?(virtualPath: string): Promise<readonly SourceVfsEntry[]>;
-  browseAlbums?(search: string, offset: number): Promise<{ entries: readonly SourceAlbumEntry[]; next: number | null }>;
+  browseArtists?(search: string, offset: number): Promise<SourceMusicPage<SourceArtistEntry>>;
+  browseAlbums?(search: string, offset: number, artistId?: string): Promise<SourceMusicPage<SourceAlbumEntry>>;
+  browseTracks?(search: string, offset: number, artistId?: string): Promise<SourceMusicPage<SourceTrackEntry>>;
   albumTracks?(albumId: string): Promise<readonly SourceTrackEntry[]>;
+  prepareTrack?(trackId: string, profiles: readonly SourceDirectAudioProfile[]): Promise<SourcePreparedStream>;
   lyrics?(trackId: string): Promise<readonly SourceLyricLine[]>;
   browseBooks?(search: string, offset: number): Promise<SourceCatalogPage>;
   bookManifest?(itemId: string): Promise<SourceBookManifest>;
+  /** Open the authorized original for this edition, preserving status, byte headers and streaming body. */
+  openDownload?(itemId: string, versionId: string, request: SourceDownloadRequest): Promise<Response>;
   reportBookProgress?(itemId: string, progress: SourceBookProgressInput): Promise<void>;
   browsePhotos?(search: string, offset: number, albumId?: string): Promise<SourcePhotoPage>;
-  listChannels?(offset?: number): Promise<readonly SourceChannelEntry[]>;
+  readonly seriesTimeBasis?: 'utc' | 'server';
+  listChannels?(offset?: number, limit?: number): Promise<readonly SourceChannelEntry[]>;
   epgGrid?(startIso: string, endIso: string, channelIds?: readonly string[]): Promise<readonly SourceEpgProgram[]>;
-  scheduleRecording?(request: SourceRecordingScheduleRequest): Promise<{ timerId: string; utcWindowNotice: boolean }>;
+  prepareLiveChannel?(channelId: string, supported: readonly string[], useDecoder: boolean): Promise<SourcePreparedStream>;
+  /** Called before the player first requests stream bytes, so teardown can also release a pending encoding. */
+  beginLiveStreamRead?(sessionId: string): void;
+  scheduleRecording?(request: SourceRecordingScheduleRequest): Promise<{ timerId?: string; utcWindowNotice: boolean }>;
+  listRecordingTimers?(): Promise<readonly SourceRecordingTimer[]>;
+  editRecordingTimer?(id: string, series: boolean, edit: SourceRecordingEdit): Promise<void>;
+  cancelRecordingTimer?(id: string, series: boolean): Promise<void>;
   listSyncGroups?(): Promise<readonly SourceSyncGroup[]>;
+  getSyncGroup?(groupId: string): Promise<SourceSyncGroup>;
   createSyncGroup?(name: string): Promise<SourceSyncGroup>;
-  joinSyncGroup?(groupId: string): Promise<SourceSyncGroup>;
+  joinSyncGroup?(groupId: string): Promise<void>;
   leaveSyncGroup?(): Promise<void>;
+  syncClock?(): Promise<{ receivedMs: number; sentMs: number }>;
+  sendSyncAction?(action: SyncAction): Promise<void>;
+  decodeSyncEvent?(message: unknown): SyncEvent | undefined;
   loadAdminState?(page?: string): Promise<SourceAdminState>;
   readAdminResource?(baseline: Readonly<Record<string, unknown>>, reference: string, kind: 'script' | 'style'): Promise<string>;
   saveAdminState?(
@@ -801,8 +903,10 @@ const VALID_HOST_CAPS = new Set<string>([
   'rawHttpHeaders', 'sidecarProcess', 'vulkanFp16', 'tfliteGpu', 'webgl2', 'webgpu', 'crossSourceSyncHub', 'localFilesystem', 'webEngine',
 ]);
 const VALID_SOURCE_CAPS = new Set<string>([
+  'offlineDownload',
+  'manageRecordings',
   'catalog', 'metadata', 'search', 'playback', 'vfs', 'urlResolver', 'streamExtractor',
-  'qualitySelection', 'deviceSignIn', 'approveDeviceSignIn', 'liveTvDvr', 'reader', 'photos',
+  'qualitySelection', 'deviceSignIn', 'approveDeviceSignIn', 'liveTvDvr', 'reader', 'photos', 'music',
   'syncPlay', 'userState', 'crossSourceSyncHub', 'declarativeAdmin',
 ]);
 const VALID_UI_KINDS = new Set<string>([

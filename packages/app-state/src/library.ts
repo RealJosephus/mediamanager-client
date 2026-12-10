@@ -1,21 +1,34 @@
 import { WatchSyncEngine, type WatchProgressMutation } from './index.ts';
 import {
-  canReportPlaybackToSlot, canSyncCrossSourceStateToSlot, createConnectionSlot, isPersonalMediaSlot, mergeCatalogEntries,
+  canReportPlaybackToSlot, canSyncCrossSourceStateToSlot, createConnectionSlot, isAdminApiKeyUserId, isPersonalMediaSlot, mergeCatalogEntries,
   normalizeProviderIds, resolveCardPresentation,
   resolveDetailTarget, resolveStreamDeliveryRoute, sortByLatestRelease,
   type CatalogCandidate, type ConnectionSlot, type StreamRouteContext,
 } from '@mediamanager/host-core';
 import {
   createMemoryBackend, createScopedStorage, validateUiSchema, type KeyValueBackend, type ProviderIds, type CrossSourceWatchState,
-  type SourceAdminState,
+  type SourceAdminState, type SyncAction,
+  type SourceDirectAudioProfile,
+  type SourceDownloadRequest,
   type SourceBookManifest, type SourceBookProgressInput, type SourceDeviceSignIn, type SourceFetch, type SourcePhotoPage,
   type SourceCatalogPage, type SourceDomainCapability, type SourceEpisodeEntry, type SourceNextUpPage,
   type SourcePlugin, type SourcePluginFieldValues, type SourcePreparedStream, type SourcePrepareOptions,
   type SourceSeriesDetail, type SourceSession, type SourceVideoDetail, type UiSchemaDocument, type SourceRealtimeConnection,
 } from '@mediamanager/plugin-sdk';
 import type { LibraryPersistence } from '@mediamanager/sqlite-engine';
+import type { SourceRecordingEdit, SourceRecordingScheduleRequest } from '@mediamanager/plugin-sdk';
 
 export interface RealtimeSlot extends SourceRealtimeConnection { slotId: string }
+
+type GroupSession = SourceSession & Required<Pick<SourceSession, 'listSyncGroups' | 'getSyncGroup' | 'joinSyncGroup'
+  | 'leaveSyncGroup' | 'sendSyncAction' | 'decodeSyncEvent' | 'syncClock'>>;
+
+function hasGroupPlayback(session: SourceSession): session is GroupSession {
+  return Boolean(session.playable && session.userId && !isAdminApiKeyUserId(session.userId)
+    && !session.isApiKeyAdmin && session.accountKind !== 'admin-api-key' && session.accountKind !== 'anonymous'
+    && session.realtime?.syncMessageTypes?.length && session.listSyncGroups && session.getSyncGroup
+    && session.joinSyncGroup && session.leaveSyncGroup && session.sendSyncAction && session.decodeSyncEvent && session.syncClock);
+}
 
 export interface RegisteredSourcePluginInfo {
   id: string;
@@ -56,7 +69,7 @@ export type LibrarySeriesPage = SourceCatalogPage;
 export type LibrarySeries = SourceSeriesDetail & { slotId?: string };
 export type LibraryEpisode = SourceEpisodeEntry;
 export type LibraryNextUpPage = SourceNextUpPage;
-export type LibraryMovie = SourceVideoDetail & { slotId?: string };
+export type LibraryMovie = SourceVideoDetail & { slotId?: string; canReadDanmakuSidecar?: boolean };
 export type LibraryStream = SourcePreparedStream & { slotId?: string };
 export type LibraryBook = SourceBookManifest & { slotId: string };
 type WatchItem = Pick<SourceVideoDetail, 'type' | 'providerIds' | 'duration' | 'played'>;
@@ -117,6 +130,7 @@ export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFi
 
 interface PlaybackBinding {
   slotId: string;
+  sourceSessionId?: string;
   position: number;
   paused: boolean;
   tracks?: { audio?: number; subtitle?: number };
@@ -155,6 +169,7 @@ export function createLibraryHub(
   const adminSnapshots = new Map<string, { revision: string; state: SourceAdminState }>();
   const priorityOrder: string[] = [];
   const playbackSessions = new Map<string, PlaybackBinding>();
+  let releaseGeneration = 0;
   let activeSlotId: string | undefined;
   let watchFlush: Promise<unknown> | undefined;
   let watchFlushRequested = false;
@@ -166,9 +181,9 @@ export function createLibraryHub(
     },
   }, Date.now, createId);
 
-  function contextFor(pluginId: string, slotId: string, deviceId: string, address?: string) {
+  function contextFor(pluginId: string, slotId: string, deviceId: string, address?: string, restoring = false) {
     return { deviceId, appVersion: version, locale,
-      storage: mediaStore?.scopedPluginStorage(pluginId, slotId) ?? createScopedStorage(storageBackend, pluginId, slotId),
+      storage: mediaStore?.scopedPluginStorage(pluginId, slotId, restoring) ?? createScopedStorage(storageBackend, pluginId, slotId),
       fetch: address ? options.fetchSource?.(address) : undefined,
     };
   }
@@ -189,7 +204,15 @@ export function createLibraryHub(
     if (session.accountKind === 'admin-api-key' || session.isApiKeyAdmin) {
       return declared.filter(capability => capability === 'declarativeAdmin' && session.loadAdminState);
     }
-    return declared.filter(capability => capability !== 'declarativeAdmin' || session.loadAdminState);
+    return declared.filter(capability => {
+      if (capability === 'syncPlay') return hasGroupPlayback(session);
+      if (capability === 'music') return session.playable && !isAdminApiKeyUserId(session.userId)
+        && session.browseArtists && session.browseAlbums && session.browseTracks && session.albumTracks && session.prepareTrack && session.update;
+      if (capability === 'offlineDownload') return session.playable && !!session.userId && typeof session.openDownload === 'function';
+      if (capability === 'liveTvDvr') return session.listChannels && session.epgGrid;
+      if (capability === 'manageRecordings') return session.scheduleRecording && session.cancelRecordingTimer;
+      return capability !== 'declarativeAdmin' || session.loadAdminState;
+    });
   }
 
   async function restorePersistedState() {
@@ -202,18 +225,26 @@ export function createLibraryHub(
     const slots = await mediaStore.listConnectionSlots();
     const eligible = slots.filter(slot => slot.enabled && enabledPlugins.has(slot.pluginId));
     const ids = new Set(eligible.map(slot => slot.slotId));
-    for (const id of runtimes.keys()) if (!ids.has(id)) removeRuntime(id);
+    for (const id of runtimes.keys()) if (!ids.has(id)) {
+      await Promise.allSettled(Array.from(playbackSessions, ([key, binding]) => binding.slotId === id && binding.sourceSessionId
+        ? hub.update(key, 'stop', binding.position, binding.paused) : undefined));
+      removeRuntime(id);
+    }
     for (const slot of eligible) {
       if (runtimes.has(slot.slotId)) continue;
       const plugin = pluginMap.get(slot.pluginId);
       if (!plugin?.restore) continue;
       try {
-        const session = await plugin.restore(contextFor(slot.pluginId, slot.slotId, slot.deviceId, slot.address));
+        const session = await plugin.restore(contextFor(slot.pluginId, slot.slotId, slot.deviceId, slot.address, true));
         if (session.serverId !== slot.serverId || session.userId !== slot.userId) continue;
         const capabilities = sessionCapabilities(plugin, session);
         const restored = capabilities.length === slot.capabilities.length && capabilities.every(capability => slot.capabilities.includes(capability))
           ? slot : { ...slot, capabilities };
-        if (restored !== slot) await mediaStore.upsertConnectionSlot(restored);
+        if (restored !== slot) {
+          if (mediaStore.updateConnectionCapabilities) {
+            if (!await mediaStore.updateConnectionCapabilities(restored)) continue;
+          } else await mediaStore.upsertConnectionSlot(restored);
+        }
         runtimes.set(slot.slotId, { slot: restored, session });
       } catch { /* A missing plugin or invalid session does not block the rest of the library. */ }
     }
@@ -303,11 +334,32 @@ export function createLibraryHub(
     return runtime;
   }
 
+  function liveSession(slotId: string, write = false) {
+    const runtime = requirePlayable(slotId);
+    if (!isPersonalMediaSlot(runtime.slot) || !runtime.slot.capabilities.includes('liveTvDvr')
+      || (write && !runtime.slot.capabilities.includes('manageRecordings'))) throw new Error('forbidden');
+    return runtime.session;
+  }
+
+  function groupSession(slotId: string): GroupSession {
+    const runtime = runtimes.get(slotId);
+    if (!runtime || !isPersonalMediaSlot(runtime.slot) || !runtime.slot.capabilities.includes('syncPlay')
+      || !hasGroupPlayback(runtime.session)) throw new Error('forbidden');
+    return runtime.session;
+  }
+
   function requireAdmin(slotId: string) {
     const runtime = runtimes.get(slotId);
     if (!runtime?.slot.enabled || !runtime.slot.capabilities.includes('declarativeAdmin') || !runtime.session.loadAdminState) {
       throw new Error('forbidden');
     }
+    return runtime.session;
+  }
+
+  function musicSession(slotId: string) {
+    const runtime = runtimes.get(slotId);
+    if (!runtime || !isPersonalMediaSlot(runtime.slot)) throw new Error('forbidden');
+    if (!runtime.slot.capabilities.includes('music')) throw new Error('unsupported');
     return runtime.session;
   }
 
@@ -383,6 +435,52 @@ export function createLibraryHub(
   }
 
   const hub = {
+    async liveChannels(slotId: string, offset = 0) {
+      const session = liveSession(slotId);
+      if (!session.listChannels) throw new Error('unsupported');
+      const limit = 12;
+      const rows = await session.listChannels(offset, limit + 1);
+      return { entries: rows.slice(0, limit), next: rows.length > limit ? offset + limit : null,
+        seriesTimeBasis: session.seriesTimeBasis ?? 'server' };
+    },
+    async livePrograms(slotId: string, startIso: string, endIso: string, channelIds: readonly string[]) {
+      const session = liveSession(slotId);
+      if (!session.epgGrid) throw new Error('unsupported');
+      return channelIds.length ? session.epgGrid(startIso, endIso, channelIds) : [];
+    },
+    async recordingTimers(slotId: string) {
+      const session = liveSession(slotId);
+      if (!session.listRecordingTimers) throw new Error('unsupported');
+      return { entries: await session.listRecordingTimers(), seriesTimeBasis: session.seriesTimeBasis ?? 'server' };
+    },
+    async scheduleRecording(slotId: string, request: SourceRecordingScheduleRequest) {
+      const session = liveSession(slotId, true);
+      if (!session.scheduleRecording) throw new Error('unsupported');
+      return session.scheduleRecording(request);
+    },
+    async editRecordingTimer(slotId: string, id: string, series: boolean, edit: SourceRecordingEdit) {
+      const session = liveSession(slotId, true);
+      if (!session.editRecordingTimer) throw new Error('unsupported');
+      await session.editRecordingTimer(id, series, edit);
+    },
+    async cancelRecordingTimer(slotId: string, id: string, series: boolean) {
+      const session = liveSession(slotId, true);
+      if (!session.cancelRecordingTimer) throw new Error('unsupported');
+      await session.cancelRecordingTimer(id, series);
+    },
+    async prepareLiveChannel(slotId: string, channelId: string, supported: readonly string[], useDecoder: boolean): Promise<LibraryStream> {
+      const session = liveSession(slotId);
+      if (!session.prepareLiveChannel || !session.update) throw new Error('unsupported');
+      const generation = releaseGeneration;
+      const stream = await session.prepareLiveChannel(channelId, supported, useDecoder);
+      if (generation !== releaseGeneration || runtimes.get(slotId)?.session !== session) {
+        await session.update(stream.id, 'stop', 0, true);
+        throw new Error('request');
+      }
+      const id = createId();
+      playbackSessions.set(id, { slotId, sourceSessionId: stream.id, position: 0, paused: true });
+      return { ...stream, id, slotId, isLive: true };
+    },
     restorePersistedState,
     cancelDeviceSignIn,
     async setLocale(nextLocale: string): Promise<void> {
@@ -516,6 +614,21 @@ export function createLibraryHub(
       return { slots: orderedSlots(), activeSlotId };
     },
 
+    async listSyncGroups(slotId: string) {
+      const session = groupSession(slotId);
+      return { groups: await session.listSyncGroups(), canCreate: Boolean(session.createSyncGroup) };
+    },
+    getSyncGroup(slotId: string, groupId: string) { return groupSession(slotId).getSyncGroup(groupId); },
+    createSyncGroup(slotId: string, name: string) {
+      const session = groupSession(slotId);
+      if (!session.createSyncGroup) throw new Error('forbidden');
+      return session.createSyncGroup(name);
+    },
+    joinSyncGroup(slotId: string, groupId: string) { return groupSession(slotId).joinSyncGroup(groupId); },
+    leaveSyncGroup(slotId: string) { return groupSession(slotId).leaveSyncGroup(); },
+    syncClock(slotId: string) { return groupSession(slotId).syncClock(); },
+    sendSyncAction(slotId: string, action: SyncAction) { return groupSession(slotId).sendSyncAction(action); },
+    decodeSyncEvent(slotId: string, message: unknown) { return groupSession(slotId).decodeSyncEvent(message); },
     realtimeSlots(): RealtimeSlot[] {
       const slots: RealtimeSlot[] = [];
       for (const { slot, session } of runtimes.values()) {
@@ -546,10 +659,56 @@ export function createLibraryHub(
       return { ...await session.bookManifest(itemId), slotId };
     },
 
+    async openDownload(slotId: string, itemId: string, versionId: string, request: SourceDownloadRequest) {
+      const { slot, session } = requirePlayable(slotId);
+      if (!slot.userId || !isPersonalMediaSlot(slot) || !slot.capabilities.includes('offlineDownload') || !session.openDownload) {
+        throw new Error('forbidden');
+      }
+      return session.openDownload(itemId, versionId, request);
+    },
+
     async browsePhotos(search: string, offset: number, slotId: string, albumId?: string): Promise<SourcePhotoPage> {
       const { session, slot } = requirePlayable(slotId);
       if (!isPersonalMediaSlot(slot) || !session.browsePhotos) throw new Error('unsupported');
       return session.browsePhotos(search, offset, albumId);
+    },
+
+    async browseArtists(search: string, offset: number, slotId: string) {
+      const session = musicSession(slotId);
+      if (!session.browseArtists) throw new Error('unsupported');
+      return session.browseArtists(search, offset);
+    },
+
+    async browseAlbums(search: string, offset: number, slotId: string, artistId?: string) {
+      const session = musicSession(slotId);
+      if (!session.browseAlbums) throw new Error('unsupported');
+      return session.browseAlbums(search, offset, artistId);
+    },
+
+    async browseTracks(search: string, offset: number, slotId: string, artistId?: string) {
+      const session = musicSession(slotId);
+      if (!session.browseTracks) throw new Error('unsupported');
+      return session.browseTracks(search, offset, artistId);
+    },
+
+    async albumTracks(albumId: string, slotId: string) {
+      const session = musicSession(slotId);
+      if (!session.albumTracks) throw new Error('unsupported');
+      return session.albumTracks(albumId);
+    },
+
+    async prepareTrack(trackId: string, profiles: readonly SourceDirectAudioProfile[], slotId: string): Promise<LibraryStream> {
+      const session = musicSession(slotId);
+      if (!session.prepareTrack || !session.update) throw new Error('unsupported');
+      const generation = releaseGeneration;
+      const stream = await session.prepareTrack(trackId, profiles);
+      if (generation !== releaseGeneration || runtimes.get(slotId)?.session !== session) {
+        await session.update(stream.id, 'stop', 0, true);
+        throw new Error('request');
+      }
+      const id = createId();
+      playbackSessions.set(id, { slotId, sourceSessionId: stream.id, position: 0, paused: true });
+      return { ...stream, id, slotId };
     },
 
     async reportBookProgress(itemId: string, progress: SourceBookProgressInput, slotId: string) {
@@ -635,7 +794,14 @@ export function createLibraryHub(
         return { ...version, position: finished ? 0 : saved.positionSeconds };
       }));
       const active = versions.find(version => version.id === detail.versionId);
-      return { ...detail, versions, position: active?.position ?? detail.position, slotId: runtime.slot.slotId };
+      return { ...detail, versions, position: active?.position ?? detail.position, slotId: runtime.slot.slotId,
+        ...(runtime.session.readDanmakuSidecar && { canReadDanmakuSidecar: true }) };
+    },
+
+    async readDanmakuSidecar(slotId: string, itemId: string) {
+      const { session } = requirePlayable(slotId);
+      if (!session.readDanmakuSidecar) throw new Error('unsupported');
+      return session.readDanmakuSidecar(itemId);
     },
 
     async watchSyncDestinations(): Promise<readonly WatchSyncDestination[]> {
@@ -711,13 +877,18 @@ export function createLibraryHub(
 
     async update(
       id: string,
-      event: 'start' | 'progress' | 'stop',
+      event: 'opening' | 'start' | 'progress' | 'stop',
       position: number,
       paused: boolean,
       tracks?: { audio?: number; subtitle?: number },
       ended = false,
     ): Promise<void> {
       const binding = playbackSessions.get(id);
+      if (event === 'opening') {
+        if (!binding?.sourceSessionId) throw new Error('request');
+        liveSession(binding.slotId).beginLiveStreamRead?.(binding.sourceSessionId);
+        return;
+      }
       if (!binding) return;
       const runtime = runtimes.get(binding.slotId);
       if (!runtime || !runtime.slot.playable) return;
@@ -738,7 +909,7 @@ export function createLibraryHub(
         if (forward) { binding.lastForwardAt = updatedAt; flushWatchQueue(); }
       })() : undefined;
       try {
-        await Promise.all([runtime.session.update?.(id, event, position, paused, tracks), write]);
+        await Promise.all([runtime.session.update?.(binding.sourceSessionId ?? id, event, position, paused, tracks), write]);
         if (mutation && runtime.session.update) {
           await mediaStore?.markWatchProgressSynced(runtime.slot.slotId, mutation.itemId, mutation.mediaSourceId, updatedAt);
         }
@@ -747,6 +918,7 @@ export function createLibraryHub(
     },
 
     async release(): Promise<void> {
+      releaseGeneration++;
       await Promise.all(Array.from(pendingDeviceSignIns.keys(), cancelDeviceSignIn));
       await Promise.allSettled(Array.from(playbackSessions, ([id, session]) =>
         hub.update(id, 'stop', session.position, session.paused, session.tracks)));

@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
+import { createLibraryHub } from '../../packages/app-state/src/library.ts';
+import { createRealtimeSockets } from '../../packages/app-state/src/realtime-sockets.ts';
+import { SyncPlayRoom } from '../../packages/app-state/src/sync-play.ts';
+import { connectSource as mediaManager } from '../../packages/plugins/source-mediamanager/catalog.mjs';
+import { connectSource as jellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
+import managerManifest from '../../packages/plugins/source-mediamanager/manifest.json' with { type: 'json' };
+import jellyfinManifest from '../../packages/plugins/source-jellyfin/manifest.json' with { type: 'json' };
+
+async function until(description, check) {
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) { if (await check()) return; await delay(15); }
+  assert.fail(description);
+}
+
+// Two independent authenticated devices. HTTP, socket ownership, decoding, clock correction and
+// scheduling are the production paths. Only the decoder clock and buffer gate are controlled.
+async function participant(t, address, username, password, manifest, connect) {
+  const requests = [];
+  const hub = createLibraryHub([{ manifest, connect }], '1', { fetchSource: () => (url, init) => {
+    requests.push(new URL(url).pathname);
+    return fetch(url, init);
+  } });
+  const { slotId } = await hub.connectSlot({ pluginId: manifest.id, deviceId: randomUUID(), values: { address, username, password } });
+  const room = new SyncPlayRoom(slotId, hub, async () => () => {});
+  const sockets = createRealtimeSockets(room.notice);
+  const slots = hub.realtimeSlots();
+  sockets.replace(slots);
+  t.after(async () => { await room.close(); await sockets.close(); await hub.signOut(); });
+  await until('socket connected', () => room.snapshot().connected);
+  return { room, hub, slotId, requests, connect: () => sockets.replace(slots), disconnect: () => sockets.close() };
+}
+
+function decoder(room, buffering) {
+  const playback = room.snapshot().playback;
+  assert.ok(playback);
+  let time = playback.position, since, paused = true;
+  const state = () => ({ time: time + (paused ? 0 : (Date.now() - since) / 1000), paused, ended: false, buffering });
+  playback.attach({ state,
+    async pause() { time = state().time; paused = true; },
+    async play() { if (paused) { since = Date.now(); paused = false; } },
+    async seek(position) { time = position; since = Date.now(); },
+  });
+  return { state, ready() { buffering = false; playback.observe(); } };
+}
+
+test('two group players wait, follow scheduled commands and explicitly rejoin over MediaManager HTTP and WebSocket', { timeout: 60000 }, async t => {
+  const checkout = process.env.MEDIAMANAGER_SERVER_ROOT;
+  assert.ok(checkout && process.env.MEDIAMANAGER_TEST_POSTGRES, 'Set MEDIAMANAGER_SERVER_ROOT and MEDIAMANAGER_TEST_POSTGRES');
+  const load = path => import(pathToFileURL(resolve(checkout, path)).href);
+  const { createTestRuntime } = await load('tests/helpers/runtime.ts');
+  const { createPostgresTestDatabase, dropPostgresTestDatabase } = await load('tests/database/postgres-fixture.ts');
+  const { seedPostgresRuntime } = await load('tests/sessions/postgres-seed.ts');
+  const database = await createPostgresTestDatabase(null, 'client_groups');
+  const root = await mkdtemp(join(tmpdir(), 'mm-sync-play-'));
+  let runtime;
+  try {
+    const seed = JSON.parse(await readFile(resolve(checkout, 'tests/sessions/fixtures/syncplay/seed.json'), 'utf8'),
+      (_, value) => value && typeof value === 'object' && '$integer' in value ? BigInt(value.$integer) : value);
+    await seedPostgresRuntime(database, seed);
+    runtime = await createTestRuntime({ database, serverId: randomUUID().replaceAll('-', ''),
+      programDataPath: join(root, 'program'), configurationDirectoryPath: join(root, 'config'),
+      configuration: { UICulture: 'en-US', IsStartupWizardCompleted: true }, onError: error => t.diagnostic(String(error)) });
+    const address = 'http://127.0.0.1:' + runtime.networkHost.listeners.find(listener => listener.scheme === 'http').port;
+    const key = (await runtime.apiKeys.create('Group fixture setup')).AccessToken;
+    const provision = (path, body) => fetch(address + path, { method: 'POST', headers: {
+      Authorization: 'MediaBrowser Token="' + key + '"', 'Content-Type': 'application/json',
+    }, body: JSON.stringify(body) });
+    const password = randomUUID();
+    const added = await provision('/Users/New', { Name: 'Group viewer', Password: password });
+    assert.ok(added.ok);
+    const viewer = await added.json();
+    assert.equal((await provision('/Users/' + viewer.Id + '/Policy', { ...viewer.Policy, SyncPlayAccess: 'JoinGroups' })).status, 204);
+    await t.test('server session lifecycle', async t => {
+      const a = await participant(t, address, 'CoreFlowAdmin', 'isolated-core-flow-password', managerManifest, mediaManager);
+      const b = await participant(t, address, 'Group viewer', password, jellyfinManifest, jellyfin);
+      assert.equal((await b.room.list()).canCreate, false);
+      await a.room.create('Film night');
+      await until('create confirmed by socket', () => a.room.snapshot().group);
+      const id = a.room.snapshot().group.groupId;
+      assert.ok((await b.room.list()).groups.some(group => group.groupId === id));
+      await b.room.join(id);
+      await until('both members visible', () => b.room.snapshot().group?.groupId === id && a.room.snapshot().group?.participants.length === 2);
+      const itemId = '2'.repeat(32);
+      await a.room.request({ type: 'setQueue', itemIds: [itemId, itemId], index: 0, position: 3 });
+      await until('both received queue', () => a.room.snapshot().playback && b.room.snapshot().playback);
+      const [first, second] = a.room.snapshot().entries;
+      assert.deepEqual(b.room.snapshot().entries, [first, second]);
+      assert.equal(first.itemId, second.itemId);
+      assert.notEqual(first.queueId, second.queueId);
+      const pa = decoder(a.room, false), pb = decoder(b.room, true);
+      await until('decoder readiness and buffering reached server', () => a.requests.includes('/SyncPlay/Ready') && b.requests.includes('/SyncPlay/Buffering'));
+      assert.equal((await a.hub.getSyncGroup(a.slotId, id)).state, 'waiting');
+      assert.ok(pa.state().paused && pb.state().paused);
+      pb.ready();
+      await until('both scheduled players start', () => !pa.state().paused && !pb.state().paused);
+      assert.ok(Math.abs(pa.state().time - pb.state().time) < 0.3);
+      await b.room.request({ type: 'pause' });
+      await until('shared pause', () => pa.state().paused && pb.state().paused);
+      await b.room.request({ type: 'seek', position: 11 });
+      await until('both players seek and acknowledge readiness', () => pa.state().time === 11 && pb.state().time === 11 && a.room.snapshot().group.state === 'paused');
+      await a.room.request({ type: 'select', queueId: second.queueId });
+      await until('duplicate occurrence selected', () => a.room.snapshot().currentId === second.queueId && b.room.snapshot().currentId === second.queueId);
+      const next = decoder(a.room, false);
+      await b.disconnect();
+      await until('disconnect releases the waiting player', () => b.room.snapshot().rejoinId === id && !next.state().paused);
+      b.connect();
+      await until('socket restored', () => b.room.snapshot().connected);
+      assert.equal(b.room.snapshot().group, undefined);
+      assert.equal(b.requests.filter(path => path === '/SyncPlay/Join').length, 1);
+      await b.room.join(id);
+      await until('explicit join restores the selected occurrence', () => b.room.snapshot().currentId === second.queueId);
+      decoder(b.room, false);
+      await a.room.request({ type: 'remove', queueId: first.queueId });
+      await until('only one duplicate removed', () => b.room.snapshot().entries.length === 1 && b.room.snapshot().currentId === second.queueId);
+      await a.room.leave();
+      await b.disconnect();
+      await until('last socket destroys the group', async () => !(await a.room.list()).groups.some(group => group.groupId === id));
+      b.connect();
+      await until('last member reconnected', () => b.room.snapshot().connected);
+      await b.room.join(id);
+      await until('missing group reported by socket despite HTTP 204', () => b.room.snapshot().error === 'missing');
+      assert.equal(b.room.snapshot().rejoinId, undefined);
+    });
+  } finally {
+    try { await runtime?.close(); } finally {
+      try { await dropPostgresTestDatabase(database); } finally { await rm(root, { recursive: true, force: true }); }
+    }
+  }
+});
