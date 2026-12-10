@@ -15,7 +15,7 @@ targets:
   FocusTests:
     type: bundle.ui-testing
     platform: tvOS
-    sources: [FocusTests.swift]
+    sources: [FocusTests.swift, ReaderTests.swift]
     dependencies:
       - target: TestHost
     settings:

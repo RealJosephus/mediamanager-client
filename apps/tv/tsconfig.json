@@ -6,5 +6,5 @@
     "noUncheckedIndexedAccess": true,
     "types": ["react", "react-native", "uniwind/types"]
   },
-  "include": ["*.ts", "*.tsx"]
+  "include": ["*.ts", "*.tsx", "reader/*.ts", "reader/*.tsx"]
 }

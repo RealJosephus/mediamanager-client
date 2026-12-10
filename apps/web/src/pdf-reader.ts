@@ -5,7 +5,7 @@ import './pdf-text-layer.css';
 
 export interface PdfReader {
   count: number;
-  load(index: number, container: HTMLElement, width: number, signal: AbortSignal): Promise<void>;
+  load(index: number, container: HTMLElement, width: number, signal: AbortSignal, height?: number): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -33,11 +33,11 @@ export async function openPdf(book: SourceBookManifest, signal: AbortSignal, pas
   catch (error) { await close().catch(() => {}); throw error; }
   return {
     count: documentSource.numPages,
-    async load(index, container, available, localSignal) {
+    async load(index, container, available, localSignal, height = Infinity) {
       const page = await documentSource.getPage(index + 1);
       localSignal.throwIfAborted();
       const initial = page.getViewport({ scale: 1 });
-      const viewport = page.getViewport({ scale: available / initial.width });
+      const viewport = page.getViewport({ scale: Math.min(available / initial.width, height / initial.height) });
       const ratio = Math.min(window.devicePixelRatio || 1, 4096 / Math.max(viewport.height, viewport.width));
       const paper = document.createElement('div'), canvas = document.createElement('canvas'), text = document.createElement('div');
       paper.className = 'reader-pdf-page';

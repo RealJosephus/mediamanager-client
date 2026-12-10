@@ -1,0 +1,128 @@
+import CoreGraphics
+import Foundation
+
+// Core Graphics calls its provider synchronously. All document operations run on
+// the reader queue; URLSession delivers responses on a separate serial queue.
+final class PDFRanges: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let url: URL
+    private let io = NSLock()
+    private let lifetime = NSLock()
+    private var closed = false
+    private let blockSize = 256 * 1024
+    private var cache: [(Int, Data)] = []
+    private var size = 0
+    private(set) var unsupported = false
+    private(set) var failed = false
+    private var validator: String?
+    private var requested = 0...0
+    private var bytes = Data()
+    private var valid = false
+    private let completed = DispatchSemaphore(value: 0)
+    private var session: URLSession!
+
+    init(_ url: URL) throws {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil,
+              url.user == nil, url.password == nil else { throw BookError.invalid }
+        self.url = url
+        super.init()
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForResource = 60
+        let callbacks = OperationQueue()
+        callbacks.maxConcurrentOperationCount = 1
+        session = URLSession(configuration: config, delegate: self, delegateQueue: callbacks)
+    }
+
+    func cancel() {
+        lifetime.lock(); defer { lifetime.unlock() }
+        if !closed { closed = true; session.invalidateAndCancel() }
+    }
+
+    private func read(_ range: ClosedRange<Int>) -> Data? {
+        requested = range
+        valid = false
+        bytes = Data()
+        var request = URLRequest(url: url)
+        request.setValue("bytes=\(range.lowerBound)-\(range.upperBound)", forHTTPHeaderField: "Range")
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        if let validator { request.setValue(validator, forHTTPHeaderField: "If-Range") }
+        lifetime.lock()
+        if closed { lifetime.unlock(); return nil }
+        session.dataTask(with: request).resume()
+        lifetime.unlock()
+        completed.wait()
+        return valid && bytes.count == range.count ? bytes : nil
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        if size == 0 && (response as? HTTPURLResponse)?.statusCode == 200 { unsupported = true }
+        guard let http = response as? HTTPURLResponse, http.statusCode == 206,
+              let content = http.value(forHTTPHeaderField: "Content-Range")?.split(separator: "/"), content.count == 2,
+              content[0] == "bytes \(requested.lowerBound)-\(requested.upperBound)", let total = Int(content[1]),
+              total > requested.upperBound, size == 0 || size == total else { completionHandler(.cancel); return }
+        size = total
+        let tag = http.value(forHTTPHeaderField: "ETag")
+        let current = tag?.hasPrefix("W/") == false ? tag : http.value(forHTTPHeaderField: "Last-Modified")
+        guard validator == nil || validator == current else { completionHandler(.cancel); return }
+        validator = current
+        valid = true
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard valid, bytes.count + data.count <= requested.count else { valid = false; dataTask.cancel(); return }
+        bytes.append(data)
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if error != nil { valid = false }
+        completed.signal()
+    }
+
+    private func copy(to buffer: UnsafeMutableRawPointer, at position: Int64, count: Int) -> Int {
+        io.lock(); defer { io.unlock() }
+        guard position >= 0, position < size else { return 0 }
+        let offset = Int(position), length = min(count, size - offset)
+        var copied = 0
+        while copied < length {
+            let cursor = offset + copied, base = cursor / blockSize * blockSize
+            let block: Data
+            if let index = cache.firstIndex(where: { $0.0 == base }) {
+                block = cache.remove(at: index).1
+            } else {
+                guard let next = read(base...(base + min(blockSize, size - base) - 1)) else { failed = true; return 0 }
+                block = next
+            }
+            cache.append((base, block))
+            if cache.count > 4 { cache.removeFirst() }
+            let start = cursor - base, n = min(length - copied, block.count - start)
+            block.copyBytes(to: buffer.advanced(by: copied).assumingMemoryBound(to: UInt8.self), from: start..<(start + n))
+            copied += n
+        }
+        return copied
+    }
+
+    func document() throws -> CGPDFDocument {
+        guard read(0...0) != nil else { throw BookError.invalid }
+        var callbacks = CGDataProviderDirectCallbacks(version: 0, getBytePointer: nil, releaseBytePointer: nil,
+            getBytesAtPosition: { info, target, offset, count in
+                guard let info else { return 0 }
+                return Unmanaged<PDFRanges>.fromOpaque(info).takeUnretainedValue().copy(to: target, at: offset, count: count)
+            }, releaseInfo: { info in
+                if let info { Unmanaged<PDFRanges>.fromOpaque(info).release() }
+            })
+        let info = Unmanaged.passRetained(self).toOpaque()
+        guard let provider = CGDataProvider(directInfo: info, size: off_t(size), callbacks: &callbacks) else {
+            Unmanaged<PDFRanges>.fromOpaque(info).release()
+            throw BookError.invalid
+        }
+        guard let doc = CGPDFDocument(provider) else { throw BookError.invalid }
+        return doc
+    }
+}

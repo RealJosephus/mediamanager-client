@@ -36,14 +36,23 @@ xcrun simctl install "$device" "$app"
 data=$(xcrun simctl get_app_container "$device" dev.mediamanager.tv data)
 python3 tests/tv/fixtures.py "$data/Library/Caches/mediamanager-photos"
 command -v ffmpeg || brew install ffmpeg
+command -v 7zz || command -v 7z || brew install sevenzip
 bash tests/tv/video-fixture.sh "$data/Library/Caches/mediamanager-videos"
 bash tests/tv/network-media.sh "$out/media"
+mkdir -p "$out/network"
+: > "$out/network/port"
 node tests/tv/library-fixture.mjs "$data/Library/Caches/mediamanager-videos/Television colors.mkv" "$out/network" "$out/media" &
 fixture_pid=$!
-for _ in {1..100}; do if [[ -s "$out/network/port" ]]; then break; fi; sleep 0.1; done
+for _ in {1..100}; do
+  [[ -s "$out/network/port" ]] && break
+  kill -0 "$fixture_pid"
+  sleep 0.1
+done
+test -s "$out/network/port"
 library_db="$data/Library/Caches/mediamanager-library.sqlite3"
 node tests/tv/seed-library.mjs "$library_db" "http://127.0.0.1:$(cat "$out/network/port")/library"
 xcodegen generate --spec tests/tv/ios/project.yml
 xcodebuild -project tests/tv/ios/TelevisionTests.xcodeproj -scheme FocusTests -destination "id=$device" \
   -derivedDataPath "$out/tests" -parallel-testing-enabled NO -resultBundlePath "$out/focus.xcresult" test
 node tests/tv/verify-library.mjs "$out/network/requests.jsonl" "$library_db"
+node tests/tv/reader/verify.mjs "$out/network/requests.jsonl"

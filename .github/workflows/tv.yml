@@ -13,6 +13,10 @@ on:
       - '.github/actions/android-player/action.yml'
       - '.github/actions/apple-player/action.yml'
       - 'apps/tv/**'
+      - 'apps/web/src/*reader*.ts'
+      - 'apps/web/src/pdf-text-layer.css'
+      - 'tests/browser/book-fixtures.py'
+      - 'tests/browser/fixtures/password-protected.pdf'
       - 'apps/tauri/android/**'
       - 'apps/tauri/playback/**'
       - '!apps/tauri/playback/tests/**'
@@ -84,6 +88,18 @@ jobs:
           package-manager-cache: false
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
       - run: pnpm install --frozen-lockfile
+      - name: Check account-scoped book sessions and EPUB pagination
+        run: |
+          pnpm exec tsc -p apps/tv/reader/android/tsconfig.json
+          node --test tests/tv/reader/*.test.ts
+      - name: Exercise packaged Android book pages and PDF passwords
+        if: matrix.platform == 'android'
+        run: |
+          sudo apt-get install -y --no-install-recommends p7zip-full
+          python3 tests/browser/book-fixtures.py .test-input/tv-books --long-chapter
+          pnpm exec playwright install --with-deps chromium
+          node apps/tv/reader/android/build.mjs .test-output/reader-check/android
+          node --test tests/tv/reader/android-render.mjs
       - name: Export a bytecode bundle for the target television
         run: |
           out="$PWD/.test-output/tv-export"
@@ -137,9 +153,9 @@ jobs:
             ~/.gradle/caches/modules-2
             ~/.gradle/wrapper/dists
           key: ${{ steps.gradle.outputs.cache-primary-key }}
-      - name: Navigate the gallery, music library and live guide on a 1.5 GB Android TV
+      - name: Navigate the gallery, books, music library and live guide on a 1.5 GB Android TV
         if: matrix.platform == 'android'
-        timeout-minutes: 20
+        timeout-minutes: 26
         run: |
           sudo apt-get install -y python3-pil
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
@@ -161,12 +177,20 @@ jobs:
           bash tests/tv/android/install.sh "$TV_APK" dev.mediamanager.tv
           bash tests/tv/android/seed.sh .test-input/tv-fixtures
           bash tests/tv/network-media.sh .test-input/tv-network-media
+          mkdir -p .test-output/tv/network
+          : > .test-output/tv/network/port
           node tests/tv/library-fixture.mjs '.test-input/tv-fixtures/assets/videos/Television colors.mkv' .test-output/tv/network .test-input/tv-network-media &
           fixture_pid=$!
           trap 'kill "$fixture_pid" "$emulator_pid" 2>/dev/null || true; wait "$fixture_pid" "$emulator_pid" || true' EXIT
-          for _ in {1..100}; do if [[ -s .test-output/tv/network/port ]]; then break; fi; sleep 0.1; done
+          for _ in {1..100}; do
+            [[ -s .test-output/tv/network/port ]] && break
+            kill -0 "$fixture_pid"
+            sleep 0.1
+          done
+          test -s .test-output/tv/network/port
           /usr/bin/python3 tests/tv/android-focus.py .test-output/tv "http://10.0.2.2:$(cat .test-output/tv/network/port)/library"
           node tests/tv/verify-library.mjs .test-output/tv/network/requests.jsonl
+          node tests/tv/reader/verify.mjs .test-output/tv/network/requests.jsonl
       - name: Build and navigate the release app on Apple TV 4K
         if: matrix.platform == 'ios'
         run: |

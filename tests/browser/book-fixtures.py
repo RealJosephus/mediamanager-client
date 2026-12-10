@@ -1,8 +1,10 @@
 """Write original EPUB, CBZ, RAR, solid 7z and PDF fixtures for the reader."""
 import binascii
+import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 import zipfile
 from pathlib import Path
 
@@ -24,7 +26,7 @@ def image(color):
 pages = {"10.png": image((240, 16, 16)), "2.png": image((16, 240, 16))}
 with zipfile.ZipFile(root / "pages.cbz", "w") as archive:
     for name, data in pages.items():
-        archive.writestr(name, data)
+        archive.writestr(name, data, compress_type=zipfile.ZIP_DEFLATED)
     archive.writestr("ComicInfo.xml", b" " * 220_000)
 
 with zipfile.ZipFile(root / "text.epub", "w") as archive:
@@ -39,8 +41,12 @@ with zipfile.ZipFile(root / "text.epub", "w") as archive:
       <item id="second" media-type="application/xhtml+xml" href="second.xhtml"/></manifest>
       <spine><itemref idref="first"/><itemref idref="second"/></spine></package>""")
     for name, heading in [("first.xhtml", "The first chapter"), ("second.xhtml", "The second chapter")]:
+        passages = ""
+        if name == "second.xhtml" and "--long-chapter" in sys.argv[2:]:
+            passages = "".join(f"<p>Passage {i}. The reader follows the numbered paragraphs across several pages.</p>"
+                               for i in range(1, 81))
         archive.writestr(name, f"""<html xmlns="http://www.w3.org/1999/xhtml"><head><title>{heading}</title></head>
-          <body><h1>{heading}</h1><p>MediaManager reader fixture</p></body></html>""")
+          <body><h1>{heading}</h1><p>MediaManager reader fixture</p>{passages}</body></html>""", compress_type=zipfile.ZIP_DEFLATED)
 
 
 def rar_header(kind, flags, body=b""):
@@ -61,7 +67,12 @@ rar.extend(rar_header(0x7B, 0x4000))
 
 for name, data in pages.items():
     (root / name).write_bytes(data)
-subprocess.run(["7z", "a", "-t7z", "-ms=on", "pages.cb7", *pages], cwd=root, check=True, stdout=subprocess.DEVNULL)
+seven = shutil.which("7z") or shutil.which("7zz")
+command = [seven, "a", "-t7z", "-ms=on", "pages.cb7"] if seven else [shutil.which("bsdtar") or "tar", "--format", "7zip", "-cf", "pages.cb7"]
+subprocess.run([*command, *pages], cwd=root, check=True, stdout=subprocess.DEVNULL)
+with tarfile.open(root / "pages.cbt", "w") as archive:
+    for name in pages:
+        archive.add(root / name, arcname=name)
 
 pdf = bytearray(b"%PDF-1.6\n")
 objects = [
@@ -70,8 +81,8 @@ objects = [
     b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 175] /Resources << /Font << /F1 7 0 R >> >> /Contents 5 0 R >>",
     b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 175] /Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R >>",
 ]
-for caption in ["The first PDF page", "The second PDF page"]:
-    stream = f"BT /F1 24 Tf 20 80 Td ({caption}) Tj ET\n".encode("ascii")
+for caption, color in [("The first PDF page", "0 1 0"), ("The second PDF page", "1 0 0")]:
+    stream = f"{color} rg 0 0 300 175 re f 0 g BT /F1 24 Tf 20 130 Td ({caption}) Tj ET\n".encode("ascii")
     objects.append(f"<< /Length {len(stream)} >>\nstream\n".encode("ascii") + stream + b"endstream")
 objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
 offsets = [0]

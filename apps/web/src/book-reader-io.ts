@@ -1,4 +1,4 @@
-import { HttpRangeReader, ZipReader, type FileEntry } from '@zip.js/zip.js/external';
+import { HttpReader, ZipReader, type FileEntry } from '@zip.js/zip.js/external';
 import type { SourceBookManifest } from '@mediamanager/plugin-sdk';
 
 export const maxPageBytes = 64 * 1024 * 1024;
@@ -27,8 +27,17 @@ export function fetchBook(url: string, signal: AbortSignal, init?: RequestInit) 
 }
 
 export async function openBookZip(book: SourceBookManifest, signal: AbortSignal) {
-  const zip = new ZipReader(new HttpRangeReader(bookUrl(book.url), {
-    maximumRangeSize: 8 * 1024 * 1024, fetch: (url, init) => fetchBook(url, signal, init),
+  const zip = new ZipReader(new HttpReader(bookUrl(book.url), {
+    maximumRangeSize: 8 * 1024 * 1024, forceRangeRequests: true,
+    async fetch(url, init) {
+      if (!new Headers(init?.headers).has('Range')) throw new Error('This book requires byte-range support');
+      const response = await fetchBook(url, signal, init);
+      if (response.status !== 206 || !response.headers.get('Content-Range')) {
+        await response.body?.cancel();
+        throw new Error('The server did not return a book range');
+      }
+      return response;
+    },
   }), { useWebWorkers: false });
   const entries = new Map<string, FileEntry>();
   try {

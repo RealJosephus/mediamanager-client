@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import { createLibraryHub } from '../../../packages/app-state/src/library.ts';
+import { connectSource, restoreSource } from '../../../packages/plugins/source-mediamanager/catalog.mjs';
+import { ClientMediaStore, type SqlRow } from '../../../packages/sqlite-engine/src/index.ts';
+
+test('TV book catalog, manifests, server ticks and SQLite resume use the originating account even for identical item IDs', async t => {
+  const epub = '1'.repeat(32), comic = '2'.repeat(32), local = '3'.repeat(32);
+  const user = (name: string) => name[0]!.repeat(32);
+  const calls: string[] = [], saves: unknown[] = [];
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url!, 'http://localhost'), parts = [];
+    for await (const part of req) parts.push(part);
+    const data = parts.length ? JSON.parse(Buffer.concat(parts).toString()) : {};
+    const json = (status: number, value: unknown) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (url.pathname === '/Users/AuthenticateByName') {
+      return json(200, { User: { Id: user(data.Username), Name: data.Username, Policy: { SyncPlayAccess: 'None' } },
+        AccessToken: data.Username, ServerId: 'shared-library' });
+    }
+    const account = /Token="(alice|bob)"/.exec(req.headers.authorization ?? '')?.[1];
+    if (!account) return json(403, {});
+    calls.push(account + url.pathname);
+    const base = '/Users/' + user(account) + '/Items';
+    if (url.pathname === base && url.searchParams.get('IncludeItemTypes') === 'Book') {
+      return json(200, { Items: [{ Type: 'Book', Name: account + ' book', Id: local }], TotalRecordCount: 1 });
+    }
+    if (url.pathname.startsWith(base + '/')) {
+      const id = url.pathname.slice(base.length + 1);
+      return json(200, { Id: id, Type: 'Book', Name: account + ' book', Path: id === epub ? 'title.epub' : 'pages.cbz',
+        RunTimeTicks: id === local ? null : id === epub ? 10000000 : 40000, UserData: { PlaybackPositionTicks: 0 } });
+    }
+    if (req.method === 'POST' && url.pathname.startsWith('/UserItems/')) {
+      saves.push([account, url.pathname, data.PlaybackPositionTicks, data.Played]); return json(200, {});
+    }
+    return json(404, {});
+  });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const address = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+  const sqlite = new DatabaseSync(':memory:'); t.after(() => sqlite.close());
+  sqlite.exec(await readFile(new URL('../../../packages/sqlite-engine/schema/schema.sql', import.meta.url), 'utf8'));
+  const store = new ClientMediaStore({ query: (sql, params = []) => sqlite.prepare(sql).all(...params) as SqlRow[],
+    run(sql, params = []) { sqlite.prepare(sql).run(...params); } });
+  const manifest = JSON.parse(await readFile(new URL('../../../packages/plugins/source-mediamanager/manifest.json', import.meta.url), 'utf8'));
+  const start = () => createLibraryHub([{ manifest, connect: connectSource, restore: restoreSource }], '1', { mediaStore: store });
+  const hub = start();
+  const connect = (username: string) => hub.connectSlot({ pluginId: manifest.id, deviceId: 'tv', values: { address, username, password: '' } });
+  const a = await connect('alice'), b = await connect('bob');
+  await hub.selectSlot(b.slotId);
+  assert.equal((await hub.browseSlotBooks(a.slotId, '', 0)).entries[0]?.title, 'alice book');
+  const before = calls.length;
+  await assert.rejects(hub.browseSlotBooks('removed-slot', 'private search', 0));
+  assert.equal(calls.length, before);
+  assert.equal(new URL((await hub.bookManifest(epub, a.slotId)).url).searchParams.get('ApiKey'), 'alice');
+  await hub.reportBookProgress(epub, { fraction: 0.375 }, a.slotId);
+  await hub.bookManifest(comic, b.slotId);
+  await hub.reportBookProgress(comic, { page: 2, finished: true }, b.slotId);
+  await hub.bookManifest(local, a.slotId);
+  await hub.reportBookProgress(local, { page: 1, finished: true }, a.slotId);
+  await hub.release();
+  const restored = start(); await restored.restorePersistedState();
+  const mine = await restored.bookManifest(local, a.slotId), theirs = await restored.bookManifest(local, b.slotId);
+  assert.deepEqual([mine.position, mine.finished, theirs.position, theirs.finished], [1, true, 0, false]);
+  assert.deepEqual(saves, [['alice', '/UserItems/' + epub + '/UserData', 3750000, undefined],
+    ['bob', '/UserItems/' + comic + '/UserData', 20000, true]]);
+  await restored.release();
+});

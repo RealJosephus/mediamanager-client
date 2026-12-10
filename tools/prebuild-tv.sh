@@ -33,7 +33,9 @@ if [[ "$platform" == android ]]; then
   done
   if ((count == 0)); then echo "Build at least one Android playback ABI in $install_root" >&2; exit 1; fi
 else
+  python3 "$root/apps/tv/modules/book-reader/apple/stage.py" "$root/.test-input/tv-book-archive"
   install_root=${2:-"$root/.test-input/ios-player/install"}
   [[ "$install_root" = /* ]] || install_root="$root/$install_root"
   python3 "$root/tools/stage-apple-tv.py" "$install_root" ios
+  cat "$root/apps/tv/modules/book-reader/apple/Archive-LICENSE.txt" >> ios/MediaManager-Licenses.txt
 fi

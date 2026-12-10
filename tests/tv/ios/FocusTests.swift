@@ -3,14 +3,14 @@ import XCTest
 
 final class FocusTests: XCTestCase {
     @MainActor
-    private func focused(_ label: String) -> XCUIElement {
+    func focused(_ label: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ AND hasFocus == YES", label)).firstMatch
     }
 
-    @MainActor private lazy var app = XCUIApplication(bundleIdentifier: "dev.mediamanager.tv")
+    @MainActor lazy var app = XCUIApplication(bundleIdentifier: "dev.mediamanager.tv")
 
     @MainActor
-    private func pixel(_ expected: [Int], name: String, x: CGFloat = 0.5, y: CGFloat = 0.5) throws -> [UInt8] {
+    func pixel(_ expected: [Int], name: String, x: CGFloat = 0.5, y: CGFloat = 0.5) throws -> [UInt8] {
         let deadline = Date().addingTimeInterval(12)
         let context = CIContext()
         var pixel = [UInt8](repeating: 0, count: 4)
@@ -30,7 +30,7 @@ final class FocusTests: XCTestCase {
     }
 
     @MainActor
-    private func openLibrary() {
+    func openLibrary() {
         let remote = XCUIRemote.shared
         app.launch()
         XCTAssertTrue(focused("Photo 001.png").waitForExistence(timeout: 45), app.debugDescription)
@@ -76,6 +76,11 @@ final class FocusTests: XCTestCase {
             remote.press(next)
         }
         XCTFail("Could not reach \(pattern) with the remote. \(attempted)\n\(app.debugDescription)", file: file, line: line)
+    }
+
+    @MainActor
+    func testBooksRenderTurnAndResumeOnAppleTV() throws {
+        try exerciseBooks()
     }
 
     @MainActor

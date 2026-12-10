@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { bookProgress, epubPagePosition } from '../../../apps/tv/reader/session.ts';
+import { epubRuns, epubSpine, memberPath, resumeSection, sectionPage } from '../../../apps/tv/reader/epub.ts';
+
+test('slow and failed progress writes preserve the last visible page on exit', async () => {
+  const first = Promise.withResolvers<void>(), writes: unknown[] = [];
+  let fail = true;
+  const reports = bookProgress(async position => {
+    writes.push(position);
+    if (writes.length === 1) await first.promise;
+    if (position.finished && fail) { fail = false; throw Error('offline'); }
+  });
+  await reports.flush();
+  assert.deepEqual(writes, []);
+  reports.remember({ page: 1, count: 4 }, false);
+  const inFlight = reports.flush();
+  reports.remember({ page: 2, count: 4 }, false);
+  reports.remember({ page: 3, count: 4 }, true);
+  assert.equal(reports.flush(), inFlight);
+  first.resolve();
+  await assert.rejects(inFlight);
+  await reports.flush();
+  await reports.flush();
+  assert.deepEqual(writes, [{ page: 1, finished: false }, { page: 3, finished: true }, { page: 3, finished: true }]);
+});
+
+test('native EPUB follows the OPF spine, reflows XHTML runs and resumes within a chapter after server rounding', async () => {
+  const texts = new Map([
+    ['META-INF/container.xml', '<container><rootfiles><rootfile full-path="Book/package.opf"/></rootfiles></container>'],
+    ['Book/package.opf', '<opf:package xmlns:opf="pkg"><opf:manifest><opf:item id="two" href="Text/two.xhtml"/>' +
+      '<opf:item id="one" href="Text/Section%201.xhtml"/></opf:manifest><opf:spine><opf:itemref idref="one"/>' +
+      '<opf:itemref idref="one" linear="no"/><opf:itemref idref="two"/></opf:spine></opf:package>'],
+  ]);
+  const entries = new Map([...texts.keys(), 'Book/Text/Section 1.xhtml', 'Book/Text/two.xhtml'].map(path => [path, { uncompressedSize: path.endsWith('two.xhtml') ? 300 : 100 }]));
+  const spine = await epubSpine(entries, async name => texts.get(name)!);
+  assert.deepEqual(spine.map(({ path, start, end }) => [path, start, end]), [['Book/Text/Section 1.xhtml', 0, 0.25], ['Book/Text/two.xhtml', 0.25, 1]]);
+  for (const [index, section] of spine.entries()) for (let page = 0; page < 137; page++) {
+    const restored = Math.round(epubPagePosition(section.start, section.end, page, 137) * 10000000) / 10000000;
+    assert.equal(resumeSection(spine, restored), index);
+    assert.equal(sectionPage(section, restored, 137), page);
+    assert.equal(Math.round((restored - section.start) / (section.end - section.start) * 136), page);
+  }
+  assert.equal(sectionPage(spine[1]!, 1, 21), 20);
+  const runs = epubRuns(spine[0]!.path, '<html><head><title>Hidden</title></head><body><h1>Title</h1><p>A <em>word</em> &amp; a picture.</p>' +
+    '<svg><image href="../Images/1%202.png"/></svg><script>hidden</script><img src="https://other.invalid/i"/></body></html>');
+  assert.deepEqual(runs.filter(r => r.image), [{ image: 'Book/Images/1 2.png' }]);
+  assert.deepEqual(runs.find(r => r.italic), { text: 'word', italic: true });
+  assert.equal(runs.map(r => r.text ?? '').join(''), 'Title\nA word & a picture.\n');
+  assert.equal(epubRuns('page.xhtml', '<p>One&nbsp;chapter&mdash;two pages.</p>')[0]?.text, 'One\u00a0chapter—two pages.');
+  for (const path of ['//host/p', '../../outside', 'file:///x', 'a%2fb']) assert.equal(memberPath('Book/page', path), undefined);
+});

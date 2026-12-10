@@ -14,6 +14,7 @@ import { VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPl
 import { PhotoLibrary } from './PhotoLibrary';
 import { LiveTv } from './LiveTv';
 import { MusicLibrary } from './MusicLibrary';
+import { BookLibrary } from './reader/BookLibrary';
 import { PluginFields } from './PluginFields';
 import { LibraryAdmin } from './LibraryAdmin';
 import { SyncPlay } from './SyncPlay';
@@ -55,6 +56,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   const [photosOpen, setPhotosOpen] = useState(false);
   const [liveOpen, setLiveOpen] = useState(false);
   const [musicOpen, setMusicOpen] = useState(false);
+  const [booksOpen, setBooksOpen] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const deviceSignIn = useDeviceSignIn();
@@ -77,6 +79,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   const photoSlots = originSlots.filter(slot => slot.capabilities.includes('photos'));
   const liveSlots = originSlots.filter(slot => slot.capabilities.includes('liveTvDvr'));
   const musicSlots = originSlots.filter(slot => slot.capabilities.includes('music'));
+  const readerSlots = originSlots.filter(slot => slot.enabled && slot.capabilities.includes('reader'));
   const adminSlot = slots.find(slot => slot.slotId === adminSlotId && slot.capabilities.includes('declarativeAdmin'));
 
   async function load(target: Hub, kind: Shelf, slotId: string, term: string, offset: number): Promise<Catalog> {
@@ -126,14 +129,14 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   }, []);
 
   useEffect(() => {
-    if (!hub || !slots.length || movie || series || sources || photosOpen || liveOpen || musicOpen) return;
+    if (!hub || !slots.length || movie || series || sources || photosOpen || liveOpen || musicOpen || booksOpen) return;
     let active = true;
     const slot = shelf === 'next' || shelf === 'resume' ? sourceSlot?.slotId : scope;
     load(hub, shelf, slot ?? '', query, 0).then(page => { if (active) setCatalog(page); }, () => {
       if (active) setError(t('library:requestError'));
     });
     return () => { active = false; };
-  }, [hub, slots, shelf, scope, query, sources, movie, series, photosOpen, liveOpen, musicOpen, sourceSlot?.slotId, t]);
+  }, [hub, slots, shelf, scope, query, sources, movie, series, photosOpen, liveOpen, musicOpen, booksOpen, sourceSlot?.slotId, t]);
 
   function refreshSlots(target: Hub) {
     return Promise.all([target.listSlots(), target.listPlugins(), target.watchSyncDestinations()]);
@@ -273,6 +276,8 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     currentSlot={sourceSlot?.slotId} close={() => setPhotosOpen(false)} />;
   if (musicOpen && hub && musicSlots.length) return <MusicLibrary hub={hub} slots={musicSlots} insets={insets}
     currentSlot={sourceSlot?.slotId} close={() => setMusicOpen(false)} />;
+  if (booksOpen && hub && readerSlots.length) return <BookLibrary hub={hub} slots={readerSlots} insets={insets}
+    currentSlot={sourceSlot?.slotId} close={() => setBooksOpen(false)} />;
 
   const heading = login?.name ?? (sources ? t('library:sources') : movie?.title ?? series?.detail.title ?? t('library:library'));
   const visibleError = error && <Text accessibilityRole="alert" className="text-lg text-red-200">{error}</Text>;
@@ -373,6 +378,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
           [slot.serverName, slot.username].filter(Boolean).join(' · ') : '')} press={() => setGroupSlotId(slot.slotId)} />)}
         {liveSlots.length > 0 && <Action label={t('library:liveTv')} press={() => setLiveOpen(true)} />}
         {musicSlots.length > 0 && <Action label={t('library:music')} press={() => setMusicOpen(true)} />}
+        {readerSlots.length > 0 && <Action label="Books" press={() => setBooksOpen(true)} />}
       </View>
       {(shelf === 'movie' || shelf === 'series') && <TextInput accessibilityLabel={t('library:search')} value={search} onChangeText={setSearch}
         className="bg-stage text-ink rounded-lg px-4 py-2 text-xl" onSubmitEditing={() => {

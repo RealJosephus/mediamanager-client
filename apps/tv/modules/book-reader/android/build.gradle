@@ -1,0 +1,33 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'dev.mediamanager.tv'
+version = '0.1.0'
+android { namespace 'dev.mediamanager.tv.reader' }
+
+// React Android exports the same OkHttp API used by the rest of the TV app.
+dependencies { implementation 'com.facebook.react:react-android' }
+
+def workspace = new File(projectDir, '../../../../..')
+def assetsDir = layout.buildDirectory.dir('generated/bookAssets')
+def buildBook = tasks.register('bundleBookReader', Exec) {
+  inputs.dir(new File(workspace, 'apps/tv/reader/android'))
+  inputs.file(new File(workspace, 'apps/tv/reader/session.ts'))
+  inputs.files(fileTree(new File(workspace, 'apps/web/src')) { include '*reader*.ts', 'pdf-text-layer.css' })
+  inputs.file(new File(workspace, 'pnpm-lock.yaml'))
+  outputs.dir(assetsDir)
+  workingDir workspace
+  commandLine 'node', 'apps/tv/reader/android/build.mjs', new File(assetsDir.get().asFile, 'reader')
+  doLast {
+    def assets = assetsDir.get().asFile
+    def notices = new File(assets, 'PlaybackLicenses')
+    notices.mkdirs()
+    new File(notices, 'BookReader.txt').text = ['THIRD-PARTY-NOTICES.md', 'readers/pdf/LICENSE', 'readers/archive/LICENSE'].collect {
+      new File(assets, "reader/${it}").getText('UTF-8')
+    }.join('\n\n')
+  }
+}
+android.sourceSets.main.assets.srcDir(assetsDir)
+tasks.named('preBuild').configure { dependsOn(buildBook) }

@@ -1,0 +1,5 @@
+{
+  "platforms": ["android", "apple"],
+  "apple": { "modules": ["TVBookFilesModule"], "podspecPath": "apple/TVBookFiles.podspec" },
+  "android": { "modules": ["dev.mediamanager.tv.reader.TVBookModule"] }
+}

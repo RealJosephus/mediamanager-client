@@ -11,6 +11,7 @@ from pathlib import Path
 
 from PIL import Image
 from fixtures import color
+from reader.device import read_books
 
 package = "dev.mediamanager.tv"
 if len(sys.argv) != 3:
@@ -438,6 +439,12 @@ def test_cached_media():
     print(json.dumps({"video": "Television colors.mkv", "paused": green, "seek": magenta, "statistics": stats}), flush=True)
 
 
+def test_books():
+    open_saved_library()
+    read_books(select_button, wait_focus, wait_text, remote, wait_pixel, adb)
+    wait_focus("Network television")
+
+
 def save_window(case):
     snapshot = out / "window.xml"
     if snapshot.is_file():
@@ -447,7 +454,7 @@ def save_window(case):
 try:
     # Authenticate once through the remote. Each remaining case cold-launches the release app.
     suite = unittest.TestSuite()
-    for check in (test_network_library, test_cached_media, test_music, test_live_guide):
+    for check in (test_network_library, test_cached_media, test_music, test_live_guide, test_books):
         suite.addTest(unittest.FunctionTestCase(check, tearDown=partial(save_window, check.__name__)))
     if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
         sys.exit(1)

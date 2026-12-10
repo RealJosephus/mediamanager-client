@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { appendFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { readerFixture } from './reader/fixture.mjs';
 
 const [moviePath, output, media] = process.argv.slice(2);
 assert.ok(moviePath && output && media);
@@ -13,6 +14,7 @@ const log = join(output, 'requests.jsonl');
 await writeFile(log, '');
 const userId = '1'.repeat(32), movieId = '2'.repeat(32), playSessionId = '3'.repeat(32);
 const token = 'tv-fixture-token', title = 'Network television';
+const books = await readerFixture(join(media, 'books'), userId, token);
 const artist = { Id: '4'.repeat(32), Type: 'MusicArtist', Name: 'Studio Quartet' };
 const album = { Id: '5'.repeat(32), Type: 'MusicAlbum', Name: 'Two rooms', AlbumArtist: artist.Name };
 const tracks = [
@@ -47,6 +49,7 @@ const server = createServer(async (req, res) => {
     return res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
   };
   const query = url.searchParams;
+  if (books({ req, res, path, query, body, record })) return;
   const list = rows => json(200, { Items: rows, TotalRecordCount: rows.length });
   if (path === 'Users/AuthenticateByName' && req.method === 'POST') {
     if (body?.Username !== 'viewer' || body.Pw !== 'tv-fixture-password') return json(401, {});

@@ -1,0 +1,100 @@
+import { DOMParser, type Element, type Node } from '@xmldom/xmldom';
+
+type Entry = { uncompressedSize: number };
+export interface SpineItem { path: string; type: string; start: number; end: number }
+export interface EpubRun { text?: string; bold?: boolean; italic?: boolean; heading?: number; image?: string }
+type ReadText = (path: string) => Promise<string>;
+const xml = (text: string, type: 'application/xml' | 'application/xhtml+xml' | 'text/html' | 'image/svg+xml' = 'application/xml') => new DOMParser({ onError(level, message) {
+  if (level !== 'warning') throw new Error(message);
+} }).parseFromString(text, type);
+
+/** EPUB hrefs are URLs relative to the containing OPF/XHTML file. Only archive members may be read. */
+export function memberPath(base: string, href: string) {
+  if (!href || /^[a-z][a-z\d+.-]*:|^[/\\]|\\/i.test(href)) return;
+  const parts = base.split('/').slice(0, -1);
+  for (const encoded of href.split(/[?#]/, 1)[0]!.split('/')) {
+    const part = decodeURIComponent(encoded);
+    if (/[/\\\x00]/.test(part)) return;
+    if (part === '..') { if (!parts.length) return; parts.pop(); }
+    else if (part && part !== '.') parts.push(part);
+  }
+  return parts.join('/');
+}
+
+export async function epubSpine(entries: ReadonlyMap<string, Entry>, read: ReadText): Promise<SpineItem[]> {
+  const container = xml(await read('META-INF/container.xml'));
+  const roots = Array.from(container.getElementsByTagNameNS('*', 'rootfile'));
+  const opf = (roots.find(root => root.getAttribute('media-type') === 'application/oebps-package+xml') ?? roots[0])?.getAttribute('full-path');
+  if (!opf || !entries.has(opf)) throw new Error('Missing EPUB package');
+  const doc = xml(await read(opf));
+  const items = new Map(Array.from(doc.getElementsByTagNameNS('*', 'item'), item => [item.getAttribute('id'), item]));
+  const spine: SpineItem[] = [];
+  let total = 0;
+  for (const ref of Array.from(doc.getElementsByTagNameNS('*', 'itemref'))) {
+    if (ref.getAttribute('linear') === 'no') continue;
+    const item = items.get(ref.getAttribute('idref'));
+    const path = memberPath(opf, item?.getAttribute('href') ?? '');
+    const entry = path && entries.get(path);
+    if (!path || !entry) throw new Error('Missing EPUB spine item');
+    const start = total;
+    total += Math.max(1, entry.uncompressedSize);
+    spine.push({ path, type: item!.getAttribute('media-type') ?? '', start, end: total });
+  }
+  if (!spine.length) throw new Error('Empty EPUB');
+  return spine.map(item => ({ ...item, start: item.start / total, end: item.end / total }));
+}
+
+// Native text layout consumes only text and local image references. No book-supplied
+// markup is executed or passed to an HTML view.
+export function epubRuns(path: string, markup: string, type = 'application/xhtml+xml'): EpubRun[] {
+  const doc = xml(markup, type === 'text/html' || type === 'image/svg+xml' ? type : 'application/xhtml+xml');
+  const body = doc.getElementsByTagNameNS('*', 'body').item(0) ?? doc.documentElement;
+  const runs: EpubRun[] = [];
+  const skip = new Set(['head', 'script', 'style', 'iframe', 'object', 'embed', 'form', 'audio', 'video', 'noscript', 'foreignobject']);
+  const blocks = new Set(['p', 'div', 'section', 'article', 'li', 'blockquote', 'tr', 'pre', 'figcaption', 'dt', 'dd']);
+  let lineStart = true;
+  function newline() {
+    if (!lineStart) { runs.push({ text: '\n' }); lineStart = true; }
+  }
+  function visit(node: Node, style: EpubRun, pre: boolean, depth: number) {
+    if (depth > 128 || runs.length > 100_000) throw new Error('EPUB chapter is too complex');
+    if (node.nodeType === 3 || node.nodeType === 4) {
+      let text = node.nodeValue ?? '';
+      if (!pre) text = text.replace(/[\t\n\r ]+/g, ' ');
+      if (lineStart && !pre) text = text.trimStart();
+      if (text) { runs.push({ ...style, text }); lineStart = text.endsWith('\n'); }
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    const el = node as Element, tag = (el.localName ?? el.tagName).toLowerCase();
+    if (skip.has(tag) || el.hasAttribute('hidden')) return;
+    if (tag === 'img' || tag === 'image') {
+      const source = el.getAttribute('src') || el.getAttribute('href') || el.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
+      const image = memberPath(path, source ?? '');
+      if (image) { runs.push({ image }); lineStart = true; }
+      else if (el.getAttribute('alt')) runs.push({ text: el.getAttribute('alt')! });
+      return;
+    }
+    if (tag === 'br') { runs.push({ text: '\n' }); lineStart = true; return; }
+    const heading = /^h([1-6])$/.exec(tag);
+    const block = blocks.has(tag) || !!heading;
+    if (block) newline();
+    const next = { ...style };
+    if (heading) { next.heading = Number(heading[1]); next.bold = true; }
+    if (tag === 'strong' || tag === 'b') next.bold = true;
+    if (tag === 'em' || tag === 'i') next.italic = true;
+    if (tag === 'li') { runs.push({ text: '• ' }); lineStart = false; }
+    for (let child = el.firstChild; child; child = child.nextSibling) visit(child, next, pre || tag === 'pre', depth + 1);
+    if (block) newline();
+  }
+  if (body) visit(body, {}, false, 0);
+  return runs;
+}
+
+export function resumeSection(spine: SpineItem[], position: number) {
+  const index = spine.findIndex(item => position < item.end);
+  return index < 0 ? spine.length - 1 : index;
+}
+export function sectionPage(item: SpineItem, fraction: number, count: number) {
+  return Math.min(count - 1, Math.max(0, Math.floor((fraction - item.start) / (item.end - item.start) * count)));
+}
