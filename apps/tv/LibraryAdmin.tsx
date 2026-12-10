@@ -36,6 +36,12 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
         return <Action key={field.id} label={label(field)} press={() => { if (!admin.busy) confirm(field); }} />;
       case 'switch':
         return <Action key={field.id} label={label(field)} checked={value === true} press={() => set(value !== true)} />;
+      case 'rule-io':
+        return <View key={field.id} className="gap-2">
+          <Text className="text-ink text-xl">{label(field)}</Text>
+          <TextInput className={inputStyle} accessibilityLabel={label(field)} editable={!admin.busy} multiline
+            autoCorrect={false} autoCapitalize="none" value={String(value ?? '')} onChangeText={set} />
+        </View>;
       case 'select':
         return <View key={field.id} className="gap-2">
           <Text className="text-ink text-xl">{label(field)}</Text>
@@ -72,15 +78,23 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
 
   return <View className="flex-1 gap-4 bg-canvas" style={insets}>
     <TVFocusGuideView autoFocus style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-      <Text accessibilityRole="header" className="text-ink text-4xl font-semibold">Server administration</Text>
+      <Text accessibilityRole="header" className="flex-1 text-ink text-4xl font-semibold" numberOfLines={1}>
+        {admin.trail.at(-1)?.label ?? 'Server administration'}</Text>
       <Action label="Back to library" press={close} />
     </TVFocusGuideView>
     <Text className="text-secondary text-xl">{slot.serverName}</Text>
     {(admin.error || admin.result || admin.busy) && <Text accessibilityLiveRegion="polite" className="text-ink text-lg">
       {admin.error ? adminErrorMessage(admin.error) : admin.result?.message ?? 'Waiting for the server…'}
     </Text>}
-    {section && <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, padding: 3 }}>
-      <View className="flex-row flex-wrap gap-2">{schema?.sections.map(group => <Action key={group.id}
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, padding: 3 }}>
+      {admin.trail.length > 0 && <Action label={'Back to ' + (admin.trail.at(-2)?.label ?? 'server administration')}
+        press={() => { if (!admin.busy && !admin.dirty) { selectSection(undefined); confirm(undefined); admin.parentPage(); } }} />}
+      <View className="flex-row flex-wrap gap-2">{admin.view?.pages?.map(page => <Action key={page.value}
+        label={resolveSchemaText(schema, page.labelKey, page.label, locale)} press={() => {
+          if (!admin.busy && !admin.dirty) { selectSection(undefined); confirm(undefined); admin.openPage(page); }
+        }} />)}</View>
+      {section && <>
+      <View className="flex-row flex-wrap gap-2">{schema && schema.sections.length > 1 && schema.sections.map(group => <Action key={group.id}
         label={resolveSchemaText(schema, group.titleKey, group.title, locale)} checked={group.id === section.id}
         press={() => { if (!admin.busy) { selectSection(group.id); confirm(undefined); } }} />)}</View>
       {section.fields.map(render)}
@@ -88,6 +102,7 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
         <Text className="text-ink text-xl">Review changes</Text>
         {section.fields.filter(field => changed.includes(field.id)).map(field => <Text key={field.id} className="text-ink text-lg">{label(field)}</Text>)}
         <Action label="Apply changes" press={() => { if (!admin.busy) void admin.save(section); }} />
+        <Action label="Discard all changes" press={admin.discard} />
       </View>}
       {confirmation && <View className="items-start gap-2 rounded-lg bg-stage p-3">
         <Text className="text-ink text-xl">{resolveSchemaText(schema, confirmation.confirmMessageKey, confirmation.confirmMessage ?? '', locale)}</Text>
@@ -99,6 +114,7 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
           }} />
         </View>
       </View>}
-    </ScrollView>}
+      </>}
+    </ScrollView>
   </View>;
 }

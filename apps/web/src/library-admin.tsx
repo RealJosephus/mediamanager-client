@@ -10,7 +10,7 @@ export default function LibraryAdmin({ source, slot, locale, close }: {
   source: Source; slot: ConnectionSlot; locale: string; close(): void;
 }) {
   const host = useMemo(() => ({
-    loadAdminView: (id: string) => source.call('loadAdminView', id),
+    loadAdminView: (id: string, page?: string) => source.call('loadAdminView', id, page),
     saveAdminView: (id: string, revision: string, changes: Readonly<Record<string, unknown>>) =>
       source.call('saveAdminView', id, revision, changes),
     performAdminAction: (id: string, revision: string, action: string, values: Readonly<Record<string, unknown>>) =>
@@ -44,6 +44,9 @@ export default function LibraryAdmin({ source, slot, locale, close }: {
           disabled={admin.busy} onChange={set} />;
       case 'switch':
         return <SettingSwitch key={field.id} label={label} checked={value === true} disabled={admin.busy} onChange={set} />;
+      case 'rule-io':
+        return <label key={field.id}>{label}<textarea className="schema-textarea" rows={4} value={String(value ?? '')}
+          disabled={admin.busy} onChange={event => set(event.target.value)} /></label>;
       case 'path-rules': {
         const rules = pathRules(value);
         const defaultValue = choices[0]?.value;
@@ -71,22 +74,31 @@ export default function LibraryAdmin({ source, slot, locale, close }: {
 
   return <section className="server-library admin-panel">
     <div className="library-heading">
-      <h1>Server administration</h1>
+      <h1>{admin.trail.at(-1)?.label ?? 'Server administration'}</h1>
       <button type="button" className="secondary" onClick={close}>Back to library</button>
     </div>
     <p dir="auto">{slot.serverName}</p>
     {admin.error && <p role="alert">{adminErrorMessage(admin.error)}</p>}
     {admin.result && <p role={admin.result.outcome === 'blocked' ? 'alert' : 'status'}>{admin.result.message}</p>}
     {admin.busy && <p role="status">Waiting for the server…</p>}
+    {admin.trail.length > 0 && <button className="secondary" type="button" disabled={admin.busy || admin.dirty}
+      onClick={() => { setSelectedSection(undefined); setConfirmation(undefined); admin.parentPage(); }}>
+      Back to {admin.trail.at(-2)?.label ?? 'server administration'}</button>}
+    {!!admin.view?.pages?.length && <nav aria-label="Administration pages" className="library-detail-actions">
+      {admin.view.pages.map(page => <button key={page.value} type="button" className="secondary" disabled={admin.busy || admin.dirty}
+        onClick={() => { setSelectedSection(undefined); setConfirmation(undefined); admin.openPage(page); }}>
+        {resolveSchemaText(schema, page.labelKey, page.label, locale)}</button>)}
+    </nav>}
     {schema && section && <>
-      <ChoiceMenu label="Settings section" choices={schema.sections.map(group => ({
+      {schema.sections.length > 1 && <ChoiceMenu label="Settings section" choices={schema.sections.map(group => ({
         value: group.id, label: resolveSchemaText(schema, group.titleKey, group.title, locale),
-      }))} value={section.id} disabled={admin.busy} onChange={id => { setSelectedSection(id); setConfirmation(undefined); }} />
+      }))} value={section.id} disabled={admin.busy} onChange={id => { setSelectedSection(id); setConfirmation(undefined); }} />}
       <div className="admin-fields">{section.fields.map(render)}</div>
       {changed.length > 0 && <div className="schema-status-card">
         <strong>Review changes</strong>
         <ul>{section.fields.filter(field => changed.includes(field.id)).map(field => <li key={field.id}>{text(field)}</li>)}</ul>
         <button type="button" className="primary" disabled={admin.busy} onClick={() => void admin.save(section)}>Apply changes</button>
+        <button type="button" className="secondary" disabled={admin.busy} onClick={admin.discard}>Discard all changes</button>
       </div>}
       {confirmation && <section className="schema-status-card" role="alertdialog" aria-label={text(confirmation)}>
         <p>{resolveSchemaText(schema, confirmation.confirmMessageKey, confirmation.confirmMessage ?? '', locale)}</p>

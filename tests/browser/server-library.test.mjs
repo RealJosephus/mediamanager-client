@@ -102,6 +102,8 @@ test('cancels a device code and restores the account paired with a new code', as
 test('administrator API keys create backups through the native route and surface rejected volumes', async t => {
   const player = await listen(t, await createPlayerServer());
   const token = 'isolated-admin-key';
+  const accountId = 'c'.repeat(32);
+  let configuration = { PlayDefaultAudioTrack: true, AudioLanguagePreference: 'eng' };
   let allowed = false, creations = 0;
   const requests = [];
   const api = await listen(t, createServer(async (req, res) => {
@@ -115,6 +117,15 @@ test('administrator API keys create backups through the native route and surface
     switch (req.url) {
       case '/System/Info/Public': return json(200, { Id: 'admin-server' });
       case '/Auth/Keys': return json(200, { Items: [] });
+      case '/Users': return json(200, [{ Name: 'Library viewer', Id: accountId }]);
+      case '/Users/' + accountId: return json(200, { Name: 'Library viewer', Configuration: configuration,
+        Policy: { EnableMediaPlayback: true, EnableLyricManagement: false, BlockedChannels: [] } });
+      case '/Users/' + accountId + '/Configuration': {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        configuration = JSON.parse(Buffer.concat(chunks).toString());
+        return res.writeHead(204).end();
+      }
       case '/System/Configuration': return json(200, { ServerName: 'Backup server' });
       case '/Storage/Status': return json(200, { instances: [], portableMountContract: { mounts: [{ mountId: 'movies', accessRoot: '/movies', returnPolicy: 'required' }] } });
       case '/Storage/Configuration': return json(200, { instances: [], mounts: [] });
@@ -153,6 +164,14 @@ test('administrator API keys create backups through the native route and surface
   await confirm();
   await page.getByText('Backup created.', { exact: true }).waitFor();
   assert.equal(creations, 1);
+  await page.getByRole('button', { name: 'User accounts', exact: true }).click();
+  await page.getByRole('button', { name: 'Library viewer' }).click();
+  await page.getByRole('switch', { name: 'Play Default Audio Track' }).click();
+  await page.getByRole('button', { name: 'Apply changes' }).click();
+  await page.getByText('Changes saved.', { exact: true }).waitFor();
+  assert.deepEqual(configuration, { PlayDefaultAudioTrack: false, AudioLanguagePreference: 'eng' });
+  await page.getByRole('button', { name: 'Back to User accounts' }).click();
+  await page.getByRole('button', { name: 'Library viewer' }).waitFor();
   assert.equal(requests.some(url => /\/Items|\/PlaybackInfo|\/Sessions/i.test(url)), false);
 });
 

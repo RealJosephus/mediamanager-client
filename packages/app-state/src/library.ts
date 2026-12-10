@@ -113,7 +113,7 @@ interface SlotRuntime {
   session: SourceSession;
 }
 
-export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFields'> & { revision: string };
+export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFields' | 'pages'> & { revision: string };
 
 interface PlaybackBinding {
   slotId: string;
@@ -315,7 +315,7 @@ export function createLibraryHub(
     if (!validateUiSchema(state.schema).valid) throw new Error('response');
     const revision = createId();
     adminSnapshots.set(slotId, { revision, state });
-    return { schema: state.schema, values: state.values, editableFields: state.editableFields, revision };
+    return { schema: state.schema, values: state.values, editableFields: state.editableFields, pages: state.pages, revision };
   }
 
   function adminSnapshot(slotId: string, revision: string) {
@@ -482,9 +482,9 @@ export function createLibraryHub(
       await session.approveDeviceSignIn(code.trim());
     },
 
-    async loadAdminView(slotId: string): Promise<AdminView> {
+    async loadAdminView(slotId: string, page?: string): Promise<AdminView> {
       const session = requireAdmin(slotId);
-      return publishAdminView(slotId, await session.loadAdminState!());
+      return publishAdminView(slotId, await session.loadAdminState!(page));
     },
 
     async saveAdminView(slotId: string, revision: string, changes: Readonly<Record<string, unknown>>): Promise<AdminView> {

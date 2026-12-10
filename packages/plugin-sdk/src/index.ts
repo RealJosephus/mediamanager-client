@@ -360,6 +360,7 @@ export interface SourceSyncGroup {
 
 export interface SourceAdminState {
   schema: UiSchemaDocument;
+  pages?: readonly UiSchemaOption[];
   values: Readonly<Record<string, unknown>>;
   baselineSnapshot: Readonly<Record<string, unknown>>;
   editableFields?: readonly string[];
@@ -453,7 +454,7 @@ export interface SourceSession {
   createSyncGroup?(name: string): Promise<SourceSyncGroup>;
   joinSyncGroup?(groupId: string): Promise<SourceSyncGroup>;
   leaveSyncGroup?(): Promise<void>;
-  loadAdminState?(): Promise<SourceAdminState>;
+  loadAdminState?(page?: string): Promise<SourceAdminState>;
   saveAdminState?(
     changes: Readonly<Record<string, unknown>>,
     baselineSnapshot: Readonly<Record<string, unknown>>,

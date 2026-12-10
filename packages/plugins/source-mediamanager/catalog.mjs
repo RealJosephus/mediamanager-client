@@ -467,7 +467,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     serverId: typeof login.ServerId === 'string' ? login.ServerId : '',
     userId: String(login.User.Id),
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
-    admin: login.User.Policy?.IsAdministrator === false ? undefined : adminOperations(request),
+    admin: login.User.Policy?.IsAdministrator === true ? adminOperations(request) : undefined,
     /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
     async browse(search, offset, resumeOnly = false) {
       const query = new URLSearchParams({
@@ -941,6 +941,83 @@ const deliveryOptions = [
   { value: 'redirect-proxy', label: 'Redirect to proxy' },
 ];
 
+const configurationPages = new Map([
+  ['server', 'All server settings'], ['encoding', 'Transcoding'], ['network', 'Network'],
+  ['metadata', 'Metadata'], ['xbmcmetadata', 'NFO metadata'], ['LiveTv', 'Live TV settings'], ['Branding', 'Branding'],
+]);
+const fieldOptions = new Map(Object.entries({
+  ImageSavingConvention: ['Legacy', 'Compatible'],
+  ChapterImageResolution: ['MatchSource', 'P144', 'P240', 'P360', 'P480', 'P720', 'P1080', 'P1440', 'P2160'],
+  DownMixStereoAlgorithm: ['None', 'Dave750', 'NightmodeDialogue', 'Rfc7845', 'Ac4'],
+  HardwareAccelerationType: ['none', 'amf', 'qsv', 'nvenc', 'v4l2m2m', 'vaapi', 'videotoolbox', 'rkmpp'],
+  TonemappingAlgorithm: ['none', 'clip', 'linear', 'gamma', 'reinhard', 'hable', 'mobius', 'bt2390'],
+  TonemappingMode: ['auto', 'max', 'rgb', 'lum', 'itp'], TonemappingRange: ['auto', 'tv', 'pc'],
+  EncoderPreset: ['auto', 'placebo', 'veryslow', 'slower', 'slow', 'medium', 'fast', 'faster', 'veryfast', 'superfast', 'ultrafast'],
+  DeinterlaceMethod: ['yadif', 'bwdif'], HlsAudioSeekStrategy: ['TrimCopiedAudio', 'TranscodeAudio'],
+  SubtitleMode: ['Default', 'Always', 'OnlyForced', 'None', 'Smart'], SyncPlayAccess: ['CreateAndJoinGroups', 'JoinGroups', 'None'],
+}));
+const adminGuid = /^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
+
+/** @param {string} name */
+function settingLabel(name) {
+  return name.replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+}
+
+/** @param {unknown} value @returns {Record<string, unknown>} */
+function settingsRecord(value) {
+  if (!value || Array.isArray(value) || typeof value !== 'object') throw new Error('response');
+  return /** @type {Record<string, unknown>} */ (value);
+}
+
+/** @param {string} name @param {Record<string, unknown>} record @param {string} prefix @param {Record<string, unknown>} values */
+function settingsSection(name, record, prefix, values) {
+  /** @type {AdminField[]} */
+  const fields = [];
+  for (const [key, value] of Object.entries(record)) {
+    const id = prefix + key, label = settingLabel(key);
+    if (prefix === 'policy.' && (key === 'BlockedChannels' || key === 'BlockedMediaFolders')) {
+      fields.push({ id, label: label + ' (read only)', kind: 'status-card' });
+      values[id] = Array.isArray(value) && value.length ? value.join(', ') : 'None';
+    } else if (prefix === 'policy.' && key === 'EnableLyricManagement') {
+      fields.push({ id: 'lyricPolicyNotice', kind: 'status-card', label: 'Lyric management permission' },
+        { id, label: 'Allow this account to manage lyrics', kind: 'select', options: [
+          { value: 'choose', label: 'Choose permission' }, { value: 'allow', label: 'Allow' }, { value: 'deny', label: 'Deny' },
+        ] });
+      values.lyricPolicyNotice = 'The server does not report the stored lyric permission. Choose its intended value before applying a policy change.';
+      values[id] = 'choose';
+    } else if (fieldOptions.get(key)?.includes(String(value))) {
+      fields.push({ id, label, kind: 'select', options: fieldOptions.get(key)?.map(value => ({ value, label: settingLabel(value) })) });
+      values[id] = value;
+    } else if (typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') {
+      const kind = typeof value === 'boolean' ? 'switch' : typeof value === 'number' ? 'number' : /password|secret|token/i.test(key) ? 'secret' : 'text';
+      fields.push({ id, label, kind });
+      values[id] = value;
+    } else {
+      fields.push({ id, label: label + ' (JSON)', kind: 'rule-io' });
+      values[id] = JSON.stringify(value, null, 2);
+    }
+  }
+  return { id: prefix || 'settings', title: name, fields };
+}
+
+/** @param {AdminField} field @param {unknown} value @param {unknown} before */
+function settingValue(field, value, before) {
+  if (field.id === 'policy.EnableLyricManagement') {
+    if (value !== 'allow' && value !== 'deny') throw new Error('lyric-permission-required');
+    return value === 'allow';
+  }
+  if (field.kind === 'rule-io' && typeof value === 'string') {
+    let parsed;
+    try { parsed = JSON.parse(value); } catch { throw new Error('invalid-setting'); }
+    if (before === null || (parsed !== null && typeof parsed === 'object' && Array.isArray(parsed) === Array.isArray(before))) return parsed;
+  }
+  if (field.kind === 'select' && field.options?.some(option => option.value === value)
+    || field.kind === 'switch' && typeof value === 'boolean'
+    || field.kind === 'number' && typeof value === 'number' && Number.isFinite(value)
+    || (field.kind === 'text' || field.kind === 'secret') && typeof value === 'string') return value;
+  throw new Error('invalid-setting');
+}
+
 /** @param {ReturnType<typeof createRequest>} request */
 function adminOperations(request) {
   /** @param {string} resource */
@@ -952,8 +1029,56 @@ function adminOperations(request) {
     return request(resource, { method: 'POST', body: JSON.stringify(body), timeoutMs });
   }
 
-  /** @returns {Promise<AdminState>} */
-  async function loadAdminState() {
+  /** @param {string} page @returns {Promise<AdminState>} */
+  async function loadPage(page) {
+    const configuration = configurationPages.get(page);
+    if (page === 'users' || page === 'tasks') {
+      const users = page === 'users', title = users ? 'User accounts' : 'Scheduled tasks';
+      const items = await get(users ? 'Users' : 'ScheduledTasks');
+      if (!Array.isArray(items)) throw new Error('response');
+      const pages = items.map(entry => {
+        if (typeof entry?.Name !== 'string' || typeof entry.Id !== 'string' || !adminGuid.test(entry.Id)) throw new Error('response');
+        return { value: (users ? 'user:' : 'task:') + entry.Id, label: entry.Name };
+      });
+      return { schema: { version: 1, sections: [{ id: page, title, fields: pages.length ? [] : [
+        { id: 'empty', kind: 'status-card', label: title },
+      ] }] }, pages, values: pages.length ? {} : { empty: users ? 'No accounts found.' : 'No scheduled tasks found.' }, baselineSnapshot: { page } };
+    }
+    /** @type {Record<string, unknown>} */
+    const values = {};
+    /** @type {AdminSection[]} */
+    const sections = [];
+    let record;
+    if (configuration) {
+      record = await get('System/Configuration' + (page === 'server' ? '' : '/' + page));
+      sections.push(settingsSection(configuration, settingsRecord(record), '', values));
+    } else if (page.startsWith('user:') && adminGuid.test(page.slice(5))) {
+      record = await get('Users/' + page.slice(5));
+      if (!record?.Configuration || !record.Policy) throw new Error('response');
+      sections.push(settingsSection('Account settings', record.Configuration, 'preferences.', values),
+        settingsSection('Account permissions', record.Policy, 'policy.', values));
+    } else if (page.startsWith('task:') && adminGuid.test(page.slice(5))) {
+      record = await get('ScheduledTasks/' + page.slice(5));
+      if (!Array.isArray(record?.Triggers)) throw new Error('response');
+      const section = settingsSection('Schedule', { Triggers: record.Triggers }, '', values);
+      section.fields.unshift({ id: 'taskState', label: record.Name, kind: 'status-card' });
+      values.taskState = [record.State, record.Description, record.LastExecutionResult?.Status].filter(Boolean).join('\n');
+      if (record.State === 'Running' || record.State === 'Idle') {
+        const start = record.State === 'Idle';
+        section.fields.push({ id: (start ? 'startTask:' : 'stopTask:') + page.slice(5),
+          label: start ? 'Run task now' : 'Stop task', kind: 'danger-action',
+          confirmMessage: (start ? 'Run ' : 'Stop ') + record.Name + '?' });
+      }
+      sections.push(section);
+    } else throw new Error('forbidden');
+    const editableFields = sections.flatMap(section => section.fields.filter(field =>
+      field.kind !== 'status-card' && field.kind !== 'danger-action').map(field => field.id));
+    return { schema: { version: 1, sections }, values, editableFields, baselineSnapshot: { page, record } };
+  }
+
+  /** @param {string} [page] @returns {Promise<AdminState>} */
+  async function loadAdminState(page) {
+    if (page !== undefined) return loadPage(page);
     const [configuration, storageStatus, storageDefinition, backups] = await Promise.all([
       get('System/Configuration'), get('Storage/Status'), get('Storage/Configuration'), get('Backup'),
     ]);
@@ -1001,13 +1126,43 @@ function adminOperations(request) {
           confirmMessage: 'Replace the selected server data from this backup and reload the server?' },
       ] });
     }
-    return { schema: { version: 1, sections }, values, editableFields, baselineSnapshot: { configuration, storage } };
+    const pages = [{ value: 'users', label: 'User accounts' }, { value: 'tasks', label: 'Scheduled tasks' },
+      ...Array.from(configurationPages, ([value, label]) => ({ value, label }))];
+    return { schema: { version: 1, sections }, values, editableFields, pages, baselineSnapshot: { configuration, storage } };
+  }
+
+  /** @param {string} page @param {Record<string, unknown>} original @param {Readonly<Record<string, unknown>>} changes */
+  async function savePage(page, original, changes) {
+    const latest = await loadPage(page);
+    const record = settingsRecord(latest.baselineSnapshot.record);
+    const keys = Object.keys(changes);
+    if (!keys.length) return latest;
+    const section = latest.schema.sections.find(group => keys.every(key => group.fields.some(field => field.id === key)));
+    if (!section || !keys.every(key => latest.editableFields?.includes(key))) throw new Error('forbidden');
+    const user = page.startsWith('user:'), schedule = page.startsWith('task:');
+    const policy = user && section.id === 'policy.';
+    const part = policy ? 'Policy' : 'Configuration';
+    const target = user ? settingsRecord(record[part]) : record, before = user ? settingsRecord(original[part]) : original;
+    if (policy && Object.hasOwn(target, 'EnableLyricManagement') && !Object.hasOwn(changes, 'policy.EnableLyricManagement')) {
+      throw new Error('lyric-permission-required');
+    }
+    for (const field of section.fields) {
+      if (!Object.hasOwn(changes, field.id)) continue;
+      const key = user ? field.id.slice(section.id.length) : field.id;
+      if (!Object.hasOwn(before, key) || JSON.stringify(before[key]) !== JSON.stringify(target[key])) throw new Error('configuration-changed');
+      target[key] = settingValue(field, changes[field.id], before[key]);
+    }
+    if (user) await post('Users/' + page.slice(5) + '/' + part, target);
+    else if (schedule) await post('ScheduledTasks/' + page.slice(5) + '/Triggers', target.Triggers);
+    else await post('System/Configuration' + (page === 'server' ? '' : '/' + page), target);
+    return loadPage(page);
   }
 
   return {
     loadAdminState,
     /** @param {Readonly<Record<string, unknown>>} changes @param {Readonly<Record<string, unknown>>} baseline */
     async saveAdminState(changes, baseline) {
+      if (typeof baseline.page === 'string') return savePage(baseline.page, settingsRecord(baseline.record), changes);
       const keys = Object.keys(changes);
       if (!keys.length) return loadAdminState();
       const storageChanges = keys.filter(key => key.startsWith('streamDelivery.'));
@@ -1051,6 +1206,13 @@ function adminOperations(request) {
     },
     /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['performAdminAction']>} */
     async performAdminAction(action, values) {
+      if (action.startsWith('startTask:') || action.startsWith('stopTask:')) {
+        const [operation, id] = action.split(':');
+        if (!id || !adminGuid.test(id) || action !== operation + ':' + id) throw new Error('forbidden');
+        const start = operation === 'startTask';
+        await request('ScheduledTasks/Running/' + id, { method: start ? 'POST' : 'DELETE' });
+        return { outcome: 'completed', message: start ? 'Task start requested.' : 'Task cancellation requested.' };
+      }
       const timeoutMs = 15 * 60_000;
       const create = action === 'createBackup';
       const archive = values.archive;

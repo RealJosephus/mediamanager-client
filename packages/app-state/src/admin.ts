@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { SourceAdminActionResult, UiPathRule, UiSchemaSection } from '@mediamanager/plugin-sdk';
+import type { SourceAdminActionResult, UiPathRule, UiSchemaOption, UiSchemaSection } from '@mediamanager/plugin-sdk';
 import type { createLibraryHub } from './library.ts';
 
 type AdminHost = Pick<ReturnType<typeof createLibraryHub>, 'loadAdminView' | 'saveAdminView' | 'performAdminAction'>;
@@ -16,6 +16,8 @@ export function useLibraryAdmin(host: AdminHost, slotId: string) {
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState<string>();
   const [result, setResult] = useState<SourceAdminActionResult>();
+  const [trail, setTrail] = useState<readonly UiSchemaOption[]>([]);
+  const currentPage = trail.at(-1)?.value;
   const operation = useRef(false);
 
   function apply(next: AdminView) {
@@ -29,11 +31,11 @@ export function useLibraryAdmin(host: AdminHost, slotId: string) {
     setError(undefined);
     setResult(undefined);
     setBusy(true);
-    void host.loadAdminView(slotId).then(next => { if (active) apply(next); }, reason => {
+    void host.loadAdminView(slotId, currentPage).then(next => { if (active) apply(next); }, reason => {
       if (active) setError(reason instanceof Error ? reason.message : 'request');
     }).finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
-  }, [host, slotId]);
+  }, [host, slotId, currentPage]);
 
   function setValue(id: string, value: unknown) {
     setDraft(current => ({ ...current, [id]: value }));
@@ -56,7 +58,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string) {
       const code = error instanceof Error ? error.message : 'request';
       setError(code);
       if (code === 'configuration-changed') {
-        await host.loadAdminView(slotId).then(apply, () => undefined);
+        await host.loadAdminView(slotId, currentPage).then(apply, () => undefined);
       }
     } finally { operation.current = false; setBusy(false); }
   }
@@ -86,7 +88,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string) {
       const outcome = await host.performAdminAction(slotId, snapshot.revision, actionId, values);
       setResult(outcome);
       if (outcome.outcome === 'completed') {
-        await host.loadAdminView(slotId).then(next => {
+        await host.loadAdminView(slotId, currentPage).then(next => {
           setView(next);
           setDraft(current => ({ ...next.values, ...Object.fromEntries((next.editableFields ?? []).flatMap(id =>
             JSON.stringify(current[id]) !== JSON.stringify(snapshot.values[id]) ? [[id, current[id]]] : [])) }));
@@ -95,7 +97,17 @@ export function useLibraryAdmin(host: AdminHost, slotId: string) {
     });
   }
 
-  return { view, draft, busy, error, result, setValue, changes, save, act };
+  const dirty = view?.editableFields?.some(id => JSON.stringify(view.values[id]) !== JSON.stringify(draft[id])) ?? false;
+  function navigate(next: readonly UiSchemaOption[]) {
+    if (busy || dirty) return;
+    setBusy(true);
+    setView(undefined);
+    setTrail(next);
+  }
+  return { view, draft, busy, error, result, setValue, changes, save, act, dirty, trail,
+    discard: () => { if (view && !busy) setDraft(view.values); },
+    openPage: (option: UiSchemaOption) => navigate([...trail, option]),
+    parentPage: () => navigate(trail.slice(0, -1)) };
 }
 
 export function adminErrorMessage(code: string): string {
@@ -104,6 +116,8 @@ export function adminErrorMessage(code: string): string {
     case 'unauthorized': return 'The server no longer accepts this connection.';
     case 'configuration-changed': return 'The server configuration changed. Review the refreshed settings before saving again.';
     case 'invalid-path-rule': return 'Enter a unique absolute path prefix for every rule.';
+    case 'lyric-permission-required': return 'Choose whether this account can manage lyrics before saving its permissions.';
+    case 'invalid-setting': return 'Check the value and format of the changed setting.';
     default: return 'The server could not complete the request.';
   }
 }
