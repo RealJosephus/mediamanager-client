@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{action}} rules · MediaManager</title>
+<style>
+  :root { color-scheme: light dark; font: 110%/1.5 system-ui, sans-serif }
+  main { max-width: 32rem; margin: 8vh auto; padding: 1rem }
+  form, label { display: grid; gap: .5rem }
+  form { gap: 1.25rem }
+  input, button { font: inherit; max-width: 100%; padding: .5rem }
+</style>
+<main>
+  <h1>{{action}} rules</h1>
+  <form method="post" action="/download">
+    <label>Pairing code on your Apple TV
+      <input name="code" type="text" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="off" required>
+    </label>
+    {{fileInput}}
+    <button>{{action}} file</button>
+  </form>
+  <p role="status"></p>
+</main>
+<script>
+  const form = document.querySelector('form');
+  const file = form.elements.file;
+  if (file) form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const status = document.querySelector('[role=status]');
+    const selected = file.files[0];
+    if (!selected) return;
+    if (selected.size > {{limit}}) {
+      status.textContent = 'Choose a file up to 1 MiB.';
+      return;
+    }
+    const button = form.querySelector('button');
+    button.disabled = true;
+    status.textContent = 'Sending…';
+    try {
+      const response = await fetch('/upload', {
+        method: 'POST', credentials: 'omit',
+        headers: { 'X-Pairing-Code': form.elements.code.value }, body: selected
+      });
+      status.textContent = await response.text();
+      button.disabled = response.ok;
+    } catch {
+      status.textContent = 'Could not reach the TV. Check the transfer screen and try again.';
+      button.disabled = false;
+    }
+  });
+</script>
+</html>

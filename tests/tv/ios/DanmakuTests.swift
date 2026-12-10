@@ -71,6 +71,7 @@ extension FocusTests {
         selectButton("Comment filters")
         selectButton("Remove filter")
         XCTAssertTrue(app.staticTexts["17 comments"].waitForExistence(timeout: 10), app.debugDescription)
+        try exerciseRuleFiles()
         XCUIRemote.shared.press(.menu)
         selectButton("Find comments online")
         selectButton("Match this file")

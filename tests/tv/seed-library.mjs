@@ -1,4 +1,6 @@
-import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
 import { ClientMediaStore, initializeSchema } from '../../packages/sqlite-engine/src/index.ts';
@@ -24,4 +26,8 @@ try {
     .set('connection', JSON.stringify({ service: 'misaka', address, token: 'tv-comments' }));
   await new ClientMediaStore(sqlite).scopedPluginStorage(provider.id, 'local')
     .set('connection', JSON.stringify({ service: 'misaka', address, token: 'tv-local' }));
+  const legacy = createHash('sha256').update(JSON.stringify([provider.id + '/local', 'filters'])).digest('hex');
+  await writeFile(join(dirname(file), legacy + '.json'), JSON.stringify({
+    rules: [{ id: '0', kind: 'mode', enabled: true, pattern: 'scroll' }], offset: 0,
+  }));
 } finally { database.close(); }

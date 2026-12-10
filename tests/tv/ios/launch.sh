@@ -7,7 +7,14 @@ runtime=$(xcrun simctl list runtimes -j | jq -er '[.runtimes[] | select(.isAvail
 type=$(xcrun simctl list devicetypes -j | jq -er '[.devicetypes[] | select(.name | contains("Apple TV 4K") and contains("1080p"))] | last.identifier')
 device=$(xcrun simctl create "MediaManager Television" "$type" "$runtime")
 xcrun simctl bootstatus "$device" -b
-trap 'if [[ -n ${fixture_pid:-} ]]; then kill "$fixture_pid" 2>/dev/null || true; fi; xcrun simctl shutdown "$device" || true; xcrun simctl delete "$device" || true' EXIT
+cleanup() {
+  for pid in "${browser_pid:-}" "${fixture_pid:-}"; do
+    if [[ -n $pid ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+  done
+  xcrun simctl shutdown "$device" || true
+  xcrun simctl delete "$device" || true
+}
+trap cleanup EXIT
 test -s apps/tv/ios/MediaManager-Licenses.txt
 (cd apps/tv/ios && pod install)
 xcodebuild -workspace apps/tv/ios/MediaManager.xcworkspace -scheme MediaManager -configuration Release \
@@ -29,6 +36,7 @@ xcodebuild -workspace apps/tv/ios/MediaManager.xcworkspace -scheme MediaManager 
   -destination "id=$device" -derivedDataPath "$out/build" CODE_SIGNING_ALLOWED=NO build > "$out/build.log" || { tail -n 100 "$out/build.log"; exit 1; }
 app="$out/build/Build/Products/Release-appletvsimulator/MediaManager.app"
 node tests/tv/verify-bytecode.mjs "$app/main.jsbundle"
+cmp apps/tv/modules/rule-files/apple/Rules.html "$(find "$app" -path '*/TVRuleFiles.bundle/Rules.html' -print -quit)"
 grep -q 'GNU GENERAL PUBLIC LICENSE' "$app/MediaManager-Licenses.txt"
 grep -q 'ios-sources.json' "$app/MediaManager-Licenses.txt"
 cmp apps/tv/ios/MediaManager-Licenses.txt "$app/MediaManager-Licenses.txt"
@@ -52,7 +60,14 @@ test -s "$out/network/port"
 library_db="$data/Library/Caches/mediamanager-library.sqlite3"
 node tests/tv/seed-library.mjs "$library_db" "http://127.0.0.1:$(cat "$out/network/port")/library"
 xcodegen generate --spec tests/tv/ios/project.yml
+pnpm exec playwright install --only-shell chromium
+rules=$(mktemp -d "$out/rule-files.XXXXXXXX")
+node tests/tv/ios/rule-browser.mjs "$(dirname "$data")" "$rules" &
+browser_pid=$!
 xcodebuild -project tests/tv/ios/TelevisionTests.xcodeproj -scheme FocusTests -destination "id=$device" \
   -derivedDataPath "$out/tests" -parallel-testing-enabled NO -resultBundlePath "$out/focus.xcresult" test
+test -s "$rules/rules.json"
+wait "$browser_pid"
+unset browser_pid
 node tests/tv/verify-library.mjs "$out/network/requests.jsonl" "$library_db"
 node tests/tv/reader/verify.mjs "$out/network/requests.jsonl"

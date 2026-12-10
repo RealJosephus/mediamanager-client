@@ -209,4 +209,5 @@ jobs:
             .test-output/tvos/build.log
             .test-output/tvos/focus.xcresult
             .test-output/tvos/network/requests.jsonl
+            .test-output/tvos/rule-files.*/rules.json
           if-no-files-found: ignore

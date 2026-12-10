@@ -3,6 +3,9 @@ import { fieldValueError, isInputField, isPathRuleList, isStringMap, isUiFieldVi
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 
 type ButtonProps = { label: string; press(): void; disabled?: boolean; preferred?: boolean };
+/** Host-provided feedback safe to display in the rules editor. */
+export class RuleFileError extends Error {}
+
 export interface FieldControls {
   Group: ComponentType<{ label?: string; children: ReactNode }>;
   Notice: ComponentType<{ label?: string; text: string; error?: boolean }>;
@@ -15,8 +18,8 @@ export interface FieldControls {
   Dialog: ComponentType<{ label: string; alert?: boolean; cancel(): void; children: ReactNode }>;
   importLabel?: string;
   exportLabel?: string;
-  importRules(scope: string, field: UiSchemaField): Promise<string | undefined>;
-  exportRules(scope: string, field: UiSchemaField, text: string): Promise<string | undefined>;
+  importRules(scope: string, field: UiSchemaField, signal?: AbortSignal): Promise<string | undefined>;
+  exportRules(scope: string, field: UiSchemaField, text: string, signal?: AbortSignal): Promise<string | undefined>;
 }
 
 interface FieldActions {
@@ -132,27 +135,32 @@ function DirectoryField({ controls: { Group, Choices, Button, Notice, Dialog }, 
 function RuleEditor({ controls, scope, field, label, value, set, disabled }: FieldProps) {
   const { Group, Input, Button, Notice } = controls;
   const [busy, wait] = useState(false), [message, report] = useState<{ text: string; error?: boolean }>();
-  const active = useRef(true);
-  useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => { pending.current?.abort(); pending.current = null; }, []);
+  useEffect(() => { if (disabled) pending.current?.abort(); }, [disabled]);
   const text = typeof value === 'string' ? value : '';
   async function transfer(read: boolean) {
-    if (busy || disabled) return;
+    if (pending.current || disabled) return;
+    const operation = new AbortController();
+    pending.current = operation;
+    const { signal } = operation;
     wait(true); report(undefined);
     try {
       if (read) {
-        const imported = await controls.importRules(scope, field);
-        if (imported === undefined || !active.current) return;
+        const imported = await controls.importRules(scope, field, signal);
+        if (imported === undefined || signal.aborted) return;
         if (!validRuleText(imported, field.ruleFormat)) {
           report({ text: field.ruleFormat === 'regex' ? 'The file contains an invalid regular expression.' : 'The file contains invalid JSON.', error: true });
           return;
         }
         set(imported); report({ text: 'Rules imported.' });
       } else {
-        const result = await controls.exportRules(scope, field, text);
-        if (active.current && result) report({ text: result });
+        const result = await controls.exportRules(scope, field, text, signal);
+        if (!signal.aborted && result) report({ text: result });
       }
-    } catch { if (active.current) report({ text: 'Could not transfer the rules file.', error: true }); }
-    finally { if (active.current) wait(false); }
+    } catch (error) {
+      if (!signal.aborted) report({ text: error instanceof RuleFileError ? error.message : 'Could not transfer the rules file.', error: true });
+    } finally { if (pending.current === operation) { pending.current = null; wait(false); } }
   }
   return <Group>
     <Input field={field} label={label} value={text} multiline disabled={busy || disabled} change={next => { report(undefined); set(next); }} />

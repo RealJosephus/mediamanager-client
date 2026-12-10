@@ -1,0 +1,4 @@
+{
+  "platforms": ["apple"],
+  "apple": { "modules": ["TVRuleFilesModule"], "podspecPath": "apple/TVRuleFiles.podspec" }
+}

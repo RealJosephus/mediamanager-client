@@ -12,7 +12,7 @@
       "bundleIdentifier": "dev.mediamanager.tv",
       "infoPlist": {
         "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": false, "NSAllowsLocalNetworking": true },
-        "NSLocalNetworkUsageDescription": "Connect to media servers on your local network."
+        "NSLocalNetworkUsageDescription": "Connect to local media servers and transfer a rules file when you choose Import or Export on Apple TV."
       }
     },
     "plugins": [

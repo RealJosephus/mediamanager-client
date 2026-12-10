@@ -1,4 +1,5 @@
 import { danmakuError, initialDanmakuSettings, kinds, modes, readSettings, type DanmakuSettings } from '@mediamanager/app-state/danmaku';
+import { RuleFileError } from '@mediamanager/app-state/schema-fields';
 import { i18n, type MessageKey } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { pluginInputValues, restoreSchemaValues, schemaInputError, type DanmakuFilterRule, type DanmakuMatch,
@@ -42,6 +43,7 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
   const [ruleKind, setRuleKind] = useState<DanmakuFilterRule['kind']>('keyword'), [pattern, setPattern] = useState('');
   const [count, setCount] = useState<number>(), [busy, setBusy] = useState(false), [error, setError] = useState<MessageKey>();
   const client = useRef<CommentSession | undefined>(undefined), lifetime = useRef<AbortController | undefined>(undefined);
+  const fileTransfer = useRef<AbortController | undefined>(undefined);
   const locked = useRef(false), revision = useRef(0);
   const lastSource = useRef<{ provider: typeof provider; media: CommentMedia; source: CommentSource } | undefined>(undefined);
   const currentSettings = useRef(settings);
@@ -78,11 +80,13 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
     });
     return () => {
       lifetimeController.abort(); lifetime.current = undefined;
+      fileTransfer.current?.abort();
       client.current?.close(); client.current = undefined; locked.current = false;
       show(undefined); setBusy(false);
     };
   }, [enabled, provider, schema, media, locale, show]);
   useEffect(() => () => onOpen(false), [onOpen]);
+  useEffect(() => () => fileTransfer.current?.abort(), [panel]);
   function close() {
     setPanel(undefined); onOpen(false); interact();
     requestAnimationFrame(() => trigger.current?.requestTVFocus?.());
@@ -91,7 +95,11 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
     const session = client.current, signal = lifetime.current?.signal;
     if (!session || !signal || locked.current) return;
     locked.current = true; setBusy(true); setError(undefined);
-    void action(session, signal).catch(reason => { if (!signal.aborted) setError(danmakuError(reason)); }).finally(() => {
+    void action(session, signal).catch(reason => {
+      if (signal.aborted) return;
+      if (reason instanceof RuleFileError) setFileNotice(reason.message);
+      else setError(danmakuError(reason));
+    }).finally(() => {
       if (!signal.aborted) { locked.current = false; setBusy(false); }
     });
   }
@@ -139,6 +147,29 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
     try { next = readSettings({ ...settings, rules }); }
     catch { setError('danmaku:invalidFilter'); return; }
     run((session, signal) => applySettings(session, signal, next));
+  }
+  function transferSettings(importing: boolean) {
+    if (!provider) return;
+    const scope = provider.manifest.id + '/' + media.scope;
+    run(async (session, lifetimeSignal) => {
+      const operation = new AbortController();
+      fileTransfer.current = operation;
+      const { signal } = operation;
+      setFileNotice('');
+      try {
+        if (importing) {
+          const text = await importRuleFile(scope, settingsFile, signal);
+          if (text === undefined || signal.aborted) return;
+          let next;
+          try { next = readSettings(JSON.parse(text)); } catch { throw new Error('filter'); }
+          await applySettings(session, lifetimeSignal, next);
+          if (!signal.aborted) setFileNotice('Rules imported.');
+        } else {
+          const notice = await exportRuleFile(scope, settingsFile, JSON.stringify(settings, null, 2), signal);
+          if (!signal.aborted) setFileNotice(notice ?? '');
+        }
+      } finally { if (fileTransfer.current === operation) fileTransfer.current = undefined; }
+    });
   }
   function delay(offset: number) {
     if (!Number.isFinite(offset)) return;
@@ -207,6 +238,11 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
               {matches?.length === 0 && <Text className="text-ink text-lg">{t('danmaku:noMatches')}</Text>}
             </>}
             {panel === 'filters' && <>
+              <View className="flex-row flex-wrap gap-2">
+                <Action label={t('danmaku:import')} disabled={unavailable} press={() => transferSettings(true)} />
+                <Action label={t('danmaku:export')} disabled={unavailable} press={() => transferSettings(false)} />
+              </View>
+              {!!fileNotice && <Text accessibilityLiveRegion="polite" className="text-ink text-lg">{fileNotice}</Text>}
               <Input label={t('danmaku:delay')} value={offsetDraft ?? settings.offset.toFixed(1)} numeric disabled={busy}
                 change={text => { setOffsetDraft(text); if (text.trim()) delay(Number(text)); }} />
               <View className="flex-row gap-2">
@@ -226,18 +262,6 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
                   press={() => filters(settings.rules.map(r => r === rule ? { ...r, enabled: !r.enabled } : r))} />
                 <Action label={t('danmaku:removeRule')} disabled={unavailable} press={() => filters(settings.rules.filter(r => r !== rule))} />
               </View>)}
-              <Action label={t('danmaku:import')} disabled={unavailable} press={() => run(async (session, signal) => {
-                const text = await importRuleFile(provider!.manifest.id + '/' + media.scope, settingsFile);
-                if (text === undefined || signal.aborted) return;
-                let next;
-                try { next = readSettings(JSON.parse(text)); } catch { throw new Error('filter'); }
-                await applySettings(session, signal, next);
-              })} />
-              <Action label={t('danmaku:export')} disabled={unavailable} press={() => run(async (_, signal) => {
-                const notice = await exportRuleFile(provider!.manifest.id + '/' + media.scope, settingsFile, JSON.stringify(settings, null, 2));
-                if (!signal.aborted) setFileNotice(notice ?? '');
-              })} />
-              {!!fileNotice && <Text className="text-ink text-lg">{fileNotice}</Text>}
             </>}
           </ScrollView>
           {busy ? <Text className="text-ink text-lg">{t('danmaku:loading')}</Text> : count !== undefined &&

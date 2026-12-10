@@ -1,5 +1,6 @@
-import { SchemaFields, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
+import { RuleFileError, SchemaFields, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
 import { ruleFileLimit, type UiSchemaField } from '@mediamanager/plugin-sdk';
+import { requireNativeModule } from 'expo';
 import { CryptoDigestAlgorithm, digestStringAsync, randomUUID } from 'expo-crypto';
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
 import { createContext, useContext, useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
@@ -21,9 +22,30 @@ async function savedRules(scope: string, field: UiSchemaField) {
   return new File(Paths.cache, key + (field.ruleFormat === 'regex' ? '.txt' : '.json'));
 }
 
+const appleTV = Platform.OS === 'ios' && Platform.isTV;
+type TransferResult = { status: 'uploaded'; text: string } | { status: 'failed'; message: string }
+  | { status: 'downloaded' | 'restore' | 'cancelled' };
+
+async function transferOnTV(field: UiSchemaField, text: string | null, recover: boolean, signal?: AbortSignal) {
+  if (signal?.aborted) return;
+  const native = requireNativeModule<{
+    transfer(id: string, regex: boolean, text: string | null, recover: boolean): Promise<TransferResult>;
+    cancel(id: string): void;
+  }>('TVRuleFiles');
+  const id = randomUUID();
+  const cancel = () => native.cancel(id);
+  signal?.addEventListener('abort', cancel);
+  try {
+    const result = await native.transfer(id, field.ruleFormat === 'regex', text, recover);
+    if (signal?.aborted) return;
+    if (result.status === 'failed') throw new RuleFileError(result.message);
+    return result;
+  } catch (error) {
+    if (!signal?.aborted) throw error instanceof RuleFileError ? error : new RuleFileError('Could not open the rules file transfer.');
+  } finally { signal?.removeEventListener('abort', cancel); }
+}
+
 const controls: FieldControls = {
-  importLabel: Platform.OS === 'ios' ? 'Import last TV export' : undefined,
-  exportLabel: Platform.OS === 'ios' ? 'Export rules to TV cache' : undefined,
   Group: function Group({ label, children }) {
     const { light } = useContext(FormContext);
     return <View className="gap-2">{label && <Text accessibilityRole="header" className={ink(light)}>{label}</Text>}{children}</View>;
@@ -105,12 +127,16 @@ const controls: FieldControls = {
       </View>
     </Modal>;
   },
-  async importRules(scope, field) {
+  async importRules(scope, field, signal) {
     let file: File;
-    if (Platform.OS === 'ios') file = await savedRules(scope, field);
-    else {
+    if (appleTV) {
+      file = await savedRules(scope, field);
+      const result = await transferOnTV(field, null, file.exists, signal);
+      if (result?.status === 'uploaded') return result.text;
+      if (result?.status !== 'restore') return;
+    } else {
       const pick = await File.pickFileAsync({ mimeTypes: ['text/plain', 'application/json'] });
-      if (pick.canceled) return;
+      if (pick.canceled || signal?.aborted) return;
       file = pick.result;
     }
     if (!file.exists || file.size > ruleFileLimit) throw new Error('file');
@@ -126,16 +152,12 @@ const controls: FieldControls = {
     if (bytes.length > ruleFileLimit) throw new Error('size');
     return new TextDecoder().decode(bytes);
   },
-  async exportRules(scope, field, text) {
-    if (new TextEncoder().encode(text).length > ruleFileLimit) throw new Error('size');
-    if (Platform.OS === 'ios') {
-      const file = await savedRules(scope, field);
-      const temp = new File(Paths.cache, randomUUID());
-      try {
-        await temp.write(text);
-        await temp.move(file, { overwrite: true });
-      } finally { if (temp.uri !== file.uri && temp.exists) temp.delete(); }
-      return 'Rules saved in the TV cache. Import rules restores this field’s last export.';
+  async exportRules(_scope, field, text, signal) {
+    if (text.length > ruleFileLimit || new TextEncoder().encode(text).length > ruleFileLimit) throw new Error('size');
+    if (appleTV) {
+      const result = await transferOnTV(field, text, false, signal);
+      if (result?.status === 'downloaded') return 'Rules exported.';
+      return;
     }
     let dir: Directory;
     try { dir = await Directory.pickDirectoryAsync(); }
@@ -143,6 +165,7 @@ const controls: FieldControls = {
       if (error && typeof error === 'object' && 'code' in error && error.code === 'ERR_PICKER_CANCELLED') return;
       throw error;
     }
+    if (signal?.aborted) return;
     const regex = field.ruleFormat === 'regex';
     const file = dir.createFile('rules-' + Date.now() + (regex ? '.txt' : '.json'), regex ? 'text/plain' : 'application/json');
     await file.write(text);
