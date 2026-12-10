@@ -49,7 +49,7 @@ export interface NetworkPlayback {
   observe(state: PlaybackState, tracks: () => Promise<{ audio?: number; subtitle?: number }>): void;
 }
 export const supportsVideo = requireOptionalNativeModule("TVPlayback") !== null;
-const Surface = supportsVideo ? requireNativeView<ViewProps & { ref?: Ref<PlaybackHandle>; source?: string }>("TVPlayback") : null;
+const Surface = supportsVideo ? requireNativeView<ViewProps & { ref?: Ref<PlaybackHandle>; source?: string; onSurfaceAttached(): void }>("TVPlayback") : null;
 
 const styles = StyleSheet.create({
   audioSurface: { position: 'absolute', width: 1, height: 1 },
@@ -70,6 +70,8 @@ export function VideoPlayer({ item, close, insets, network }: {
 }) {
   const t = useMessages();
   const surface = useRef<PlaybackHandle>(null);
+  const [surfaceAttached, setSurfaceAttached] = useState(false);
+  const onSurfaceAttached = useCallback(() => setSurfaceAttached(true), []);
   const [state, setState] = useState<PlaybackState>();
   const [pollError, setPollError] = useState("");
   const liveDeadline = useRef(0);
@@ -109,6 +111,8 @@ export function VideoPlayer({ item, close, insets, network }: {
   }, []);
 
   useEffect(() => {
+    // Fabric can assign the React tag before Expo can resolve it to a native view.
+    if (!surfaceAttached) return;
     pendingSeek.current = null;
     setPollError("");
     setCommandError("");
@@ -171,7 +175,7 @@ export function VideoPlayer({ item, close, insets, network }: {
     }
     void read();
     return () => { active = false; clearTimeout(timer); };
-  }, [item.uri, item.name, network, statistics, t, group, groupPlayer]);
+  }, [surfaceAttached, item.uri, item.name, network, statistics, t, group, groupPlayer]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", nextState => {
@@ -255,7 +259,7 @@ export function VideoPlayer({ item, close, insets, network }: {
     : "";
 
   if (network?.audioOnly) return <View className="gap-2">
-    {Surface && <Surface ref={surface} style={styles.audioSurface} />}
+    {Surface && <Surface ref={surface} onSurfaceAttached={onSurfaceAttached} style={styles.audioSurface} />}
     <View className="flex-row items-center gap-3">
       <Action label={t(playLabel)} press={() => command(handle => handle.setPaused(null))} />
       {canSeek && <>
@@ -268,7 +272,7 @@ export function VideoPlayer({ item, close, insets, network }: {
   </View>;
 
   return <View className="flex-1 bg-black">
-    {Surface ? <Surface ref={surface} source={network ? undefined : item.uri} style={StyleSheet.absoluteFill} /> : null}
+    {Surface ? <Surface ref={surface} onSurfaceAttached={onSurfaceAttached} source={network ? undefined : item.uri} style={StyleSheet.absoluteFill} /> : null}
     {segment && <View className="absolute z-10 items-end" style={{ bottom: 116 + insets.paddingVertical, end: insets.paddingHorizontal }}>
       <Action primary onFocus={wakeOsd} label={segment.label || t(skipSegmentLabel[segment.kind])} press={() => {
         setPreferTransport(true);

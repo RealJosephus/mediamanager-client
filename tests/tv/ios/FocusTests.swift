@@ -45,15 +45,23 @@ final class FocusTests: XCTestCase {
     }
 
     @MainActor
-    private func selectButton(_ pattern: String, file: StaticString = #filePath, line: UInt = #line) {
-        let target = app.buttons.matching(NSPredicate(format: "label MATCHES %@", pattern)).firstMatch
+    func selectButton(_ pattern: String, type: XCUIElement.ElementType = .button, activate: Bool = true,
+                      file: StaticString = #filePath, line: UInt = #line) {
+        let target = app.descendants(matching: type).matching(NSPredicate(format: "label MATCHES %@", pattern)).firstMatch
         let current = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == YES")).firstMatch
         let remote = XCUIRemote.shared
         XCTAssertTrue(target.waitForExistence(timeout: 15), app.debugDescription, file: file, line: line)
+        if !target.isEnabled {
+            let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == YES"), object: target)
+            XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 10), .completed, app.debugDescription, file: file, line: line)
+        }
         var attempted = Set<String>()
         // The shelf can wrap on narrower TVs. Use the actual rows and let the remote move focus.
         for _ in 0..<20 {
-            if target.hasFocus { remote.press(.select); return }
+            if target.hasFocus {
+                if activate { remote.press(.select) }
+                return
+            }
             guard current.exists else {
                 if attempted.insert("entry").inserted { remote.press(.down); continue }
                 break
@@ -93,11 +101,13 @@ final class FocusTests: XCTestCase {
         openLibrary()
         selectButton("Music")
         selectButton("Studio Quartet")
-        selectButton("Two rooms.*")
+        selectButton("Two rooms · Studio Quartet")
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Disc 2'")).firstMatch
             .waitForExistence(timeout: 10), app.debugDescription)
         selectButton("Play album")
         XCTAssertTrue(app.staticTexts["Coda · Studio Quartet"].waitForExistence(timeout: 20), app.debugDescription)
+        let queue = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Queue (2)")).firstMatch
+        XCTAssertTrue(queue.waitForExistence(timeout: 5), app.debugDescription)
         let clock = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", #"(?:0:(?:0[1-9]|[1-5]\d)|1:[0-5]\d) / 2:00"#)).firstMatch
         XCTAssertTrue(clock.waitForExistence(timeout: 10), app.debugDescription)
         selectButton("Pause")

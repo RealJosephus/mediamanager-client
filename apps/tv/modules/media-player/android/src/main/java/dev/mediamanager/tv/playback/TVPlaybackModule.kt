@@ -9,10 +9,12 @@ import dev.mediamanager.playback.PlaybackSurface
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 import java.io.File
 
 class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+    private val onSurfaceAttached by EventDispatcher()
     val playback = PlaybackSurface(context, Build.HARDWARE in setOf("ranchu", "goldfish", "cuttlefish"))
     private var current: String? = null
     private var openError: String? = null
@@ -20,6 +22,11 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
 
     init {
         addView(playback, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        onSurfaceAttached(emptyMap())
     }
 
     private fun setAwake(active: Boolean) {
@@ -136,6 +143,7 @@ class TVPlaybackModule : Module() {
             parts.joinToString("\n\n")
         }
         View(TVPlaybackView::class) {
+            Events("onSurfaceAttached")
             Prop("source") { view: TVPlaybackView, uri: String? -> view.open(uri) }
             AsyncFunction("openNetwork") { view: TVPlaybackView, url: String, title: String, position: Double, paused: Boolean ->
                 view.openNetwork(url, title, position, paused)

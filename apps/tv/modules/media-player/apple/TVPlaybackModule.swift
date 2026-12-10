@@ -13,6 +13,7 @@ private final class MetalPicture: UIView {
 }
 
 final class TVPlaybackView: ExpoView {
+    let onSurfaceAttached = EventDispatcher()
     private let picture = MetalPicture()
     private var player: OpaquePointer?
     private var source: String?
@@ -106,7 +107,10 @@ final class TVPlaybackView: ExpoView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil { releasePlayer() } else { setNeedsLayout() }
+        if window == nil { releasePlayer() } else {
+            setNeedsLayout()
+            onSurfaceAttached([:])
+        }
     }
 
     func setSource(_ value: String?) {
@@ -271,6 +275,7 @@ public final class TVPlaybackModule: Module {
             return text
         }
         View(TVPlaybackView.self) {
+            Events("onSurfaceAttached")
             Prop("source") { (view: TVPlaybackView, value: String?) in view.setSource(value) }
             AsyncFunction("openNetwork") { (view: TVPlaybackView, url: String, _: String, position: Double, paused: Bool) in
                 try view.openNetwork(url, position: position, paused: paused)

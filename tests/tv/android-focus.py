@@ -4,7 +4,9 @@ import re
 import subprocess
 import sys
 import time
+import unittest
 import xml.etree.ElementTree as ET
+from functools import partial
 from pathlib import Path
 
 from PIL import Image
@@ -203,7 +205,13 @@ def reopen_library():
     select_button("Media library")
 
 
-def test_network_library(address):
+def open_saved_library():
+    reopen_library()
+    wait_focus("Network television")
+
+
+def test_network_library():
+    address = sys.argv[2]
     reopen_library()
     select_button("Sign in to MediaManager Server")
     wait_focus("Close")
@@ -232,12 +240,14 @@ def test_network_library(address):
 
 
 def test_music():
+    open_saved_library()
     select_button("Music")
     select_button("Studio Quartet")
-    select_button(r"Two rooms.*")
+    select_button("Two rooms · Studio Quartet")
     wait_text("Disc 2")
     select_button("Play album")
     wait_text(r"Coda · Studio Quartet")
+    wait_button(r"Queue \(2\)")
     wait_text(r"(?:0:(?:0[1-9]|[1-5]\d)|1:[0-5]\d) / 2:00")
     select_button("Pause")
     wait_transport("Play", "Play")
@@ -245,7 +255,7 @@ def test_music():
     wait_button("Stop playback", present=False)
     wait_button("Play album")
     remote("BACK")
-    wait_button(r"Two rooms.*")
+    wait_button("Two rooms · Studio Quartet")
     remote("BACK")
     wait_button("Studio Quartet")
     remote("BACK")
@@ -253,6 +263,7 @@ def test_music():
 
 
 def test_live_guide():
+    open_saved_library()
     select_button("Live TV")
     select_button(r".+ · Studio broadcast")
     select_button("Watch live")
@@ -277,11 +288,10 @@ def test_live_guide():
     wait_focus("Network television")
 
 
-try:
+def test_cached_media():
     memory = adb("shell", "cat", "/proc/meminfo").decode()
     ram = int(re.search(r"^MemTotal:\s+(\d+)", memory, re.M)[1])
     assert 1024 * 1024 <= ram <= 2 * 1024 * 1024, ram
-    test_network_library(sys.argv[2])
     adb("shell", "am", "force-stop", package)
     launch = adb("shell", "am", "start", "-W", "-n", package + "/.MainActivity").decode()
     assert "Status: ok" in launch, launch
@@ -427,10 +437,20 @@ try:
     wait_focus(r"Television colors\.mkv")
     print(json.dumps({"video": "Television colors.mkv", "paused": green, "seek": magenta, "statistics": stats}), flush=True)
 
-    reopen_library()
-    wait_focus("Network television")
-    test_music()
-    test_live_guide()
+
+def save_window(case):
+    snapshot = out / "window.xml"
+    if snapshot.is_file():
+        snapshot.replace(out / f"{case}-window.xml")
+
+
+try:
+    # Authenticate once through the remote. Each remaining case cold-launches the release app.
+    suite = unittest.TestSuite()
+    for check in (test_network_library, test_cached_media, test_music, test_live_guide):
+        suite.addTest(unittest.FunctionTestCase(check, tearDown=partial(save_window, check.__name__)))
+    if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
+        sys.exit(1)
 finally:
     (out / "device.log").write_bytes(adb("logcat", "-d", "-s", "ReactNativeJS:V", "ReactNative:W", "AndroidRuntime:E", "MMPlayback:I"))
     adb("shell", "am", "force-stop", package)

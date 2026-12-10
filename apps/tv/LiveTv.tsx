@@ -5,7 +5,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceChannelEntry } from '@mediamanager/plugin-sdk';
 import { FlashList } from '@shopify/flash-list';
 import { useEffect, useRef, useState } from 'react';
-import { AppState, BackHandler, ScrollView, Text, View } from 'react-native';
+import { AppState, BackHandler, ScrollView, Text, TVFocusGuideView, View } from 'react-native';
 import { Action } from './Action';
 import type { openLibrary } from './library';
 import { supportsVideo, VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
@@ -43,10 +43,10 @@ function Guide({ hub, slots, slot, insets, choose, close }: Props & { slot: Conn
   const title = program?.title ?? timer?.title ?? (guide.timersOpen ? t('library:recordingTimers') : channel ? channelLabel(channel) : t('library:programGuide'));
   const detail = program ?? timer;
   return <View style={insets} className="flex-1 bg-canvas gap-3">
-    <View className="flex-row items-center gap-3">
+    <TVFocusGuideView autoFocus style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
       <Text accessibilityRole="header" className="flex-1 text-ink text-4xl font-semibold" numberOfLines={1}>{title}</Text>
       <Action label={t(detail || channel || guide.timersOpen ? 'library:guideBack' : 'common:close')} press={back} preferred />
-    </View>
+    </TVFocusGuideView>
     {!detail && !channel && slots.length > 1 && <View className="flex-row flex-wrap gap-2">{slots.map(row =>
       <Action key={row.slotId} checked={slot.slotId === row.slotId} label={row.username ? row.serverName + ' · ' + row.username : row.serverName}
         press={() => choose(row.slotId)} />)}</View>}
@@ -91,14 +91,14 @@ function Guide({ hub, slots, slot, insets, choose, close }: Props & { slot: Conn
           item.channelName, item.startIso && guide.formats.date.format(new Date(item.startIso)), programTime(guide, item)].filter(Boolean).join(' · ')}
           press={() => { setConfirm(false); guide.chooseTimer(item); }} /></View>} />}
     </> : <>
-      <View className="flex-row flex-wrap gap-2">
+      <TVFocusGuideView autoFocus style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         <Action label={t(channel ? 'library:guidePreviousDay' : 'library:guideEarlier')} press={() => guide.move(-1)} />
         <Action label={t('library:guideNow')} press={guide.now} />
         <Action label={t(channel ? 'library:guideNextDay' : 'library:guideLater')} press={() => guide.move(1)} />
         <Action label={t('library:guideRefresh')} press={guide.refresh} />
         <Action label={t('library:recordingTimers')} press={() => guide.setTimersOpen(true)} />
         {channel && supportsVideo && <Action label={t('library:watchChannel')} primary press={() => watch(channel)} />}
-      </View>
+      </TVFocusGuideView>
       <Text className="text-ink text-xl">{guide.formats.date.format(new Date(guide.startIso))} · {channel
         ? t('library:channelSchedule') : programTime(guide, guide)}</Text>
       {guide.loading && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}

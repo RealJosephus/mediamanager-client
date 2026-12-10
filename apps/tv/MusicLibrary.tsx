@@ -72,19 +72,21 @@ export function MusicLibrary({ hub, slots, currentSlot, insets, close }: {
         const queueId = item.kind === 'track' ? item.queueId : undefined;
         const detail = item.kind === 'album' ? [item.artist, item.year] : item.kind === 'track'
           ? [item.artist, !route.album && item.albumTitle, item.duration > 0 && formatPlaybackTime(item.duration)] : [];
+        const subtitle = detail.filter(Boolean).join(' · ');
+        const trackNumber = route.album && item.kind === 'track' ? item.trackNumber : undefined;
         return <View>
           {disc !== undefined && <Text accessibilityRole="header" className="text-ink text-xl py-1">{t('library:musicDisc', { number: disc })}</Text>}
           <View className="flex-row items-center gap-3">
             <Pressable focusable={target === 'Cell'} accessibilityRole="button" onPress={() => library.open(item)}
+              accessibilityLabel={[trackNumber?.toString(), item.title, subtitle].filter(Boolean).join(' · ')}
               accessibilityState={{ selected: queueId !== undefined && queueId === current?.key }}
               className="flex-1 flex-row gap-3 items-center p-2 rounded-lg border-2 border-transparent focus:border-white">
               {target === 'Cell' && item.kind !== 'track' && item.posterUrl && <Image source={{ uri: item.posterUrl }}
                 style={{ width: 48, height: 48, borderRadius: item.kind === 'artist' ? 24 : 8 }} />}
-              {route.album && item.kind === 'track' && item.trackNumber !== undefined &&
-                <Text className="text-secondary text-lg">{item.trackNumber}</Text>}
+              {trackNumber !== undefined && <Text className="text-secondary text-lg">{trackNumber}</Text>}
               <View className="flex-1">
                 <Text className="text-ink text-xl" numberOfLines={1}>{item.title}</Text>
-                {!!detail.filter(Boolean).length && <Text className="text-secondary text-lg" numberOfLines={1}>{detail.filter(Boolean).join(' · ')}</Text>}
+                {!!subtitle && <Text className="text-secondary text-lg" numberOfLines={1}>{subtitle}</Text>}
               </View>
             </Pressable>
             {target === 'Cell' && item.kind === 'track' && <Action label={t(queueId === undefined ? 'library:queueTrack' : 'library:removeTrack')}
