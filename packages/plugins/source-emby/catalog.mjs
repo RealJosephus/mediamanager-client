@@ -285,6 +285,19 @@ export async function connectEmby({ address, username, password, deviceId, clien
   const serverId = typeof login.ServerId === 'string' ? login.ServerId : '';
   const itemsPath = 'Users/' + encodeURIComponent(userId) + '/Items';
 
+  /** @param {string} itemId @param {Record<string, string | number | boolean | undefined>} options
+   * @param {Record<string, unknown>} deviceProfile */
+  async function playbackInfo(itemId, options, deviceProfile) {
+    const query = new URLSearchParams({ UserId: userId, IsPlayback: 'true', AutoOpenLiveStream: 'false' });
+    for (const [key, value] of Object.entries(options)) {
+      if (value !== undefined) query.set(key, String(value));
+    }
+    const response = await request('Items/' + encodeURIComponent(itemId) + '/PlaybackInfo?' + query, {
+      method: 'POST', body: JSON.stringify({ DeviceProfile: deviceProfile }),
+    });
+    return response.json();
+  }
+
   /** @type {{ id: string, itemId: string, sourceId: string, playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode', isLive?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, paused: boolean, tracks?: { audio?: number, subtitle?: number } } | undefined} */
   let playback;
   /** @type {Promise<void>} */
@@ -420,13 +433,13 @@ export async function connectEmby({ address, username, password, deviceId, clien
       if (!profiles.length) throw new Error('unsupported');
       await finish().catch(() => undefined);
       const canTranscode = profiles.some(profile => profile.contentType === 'audio/mpeg');
-      const info = await (await request('Items/' + encodeURIComponent(itemId) + '/PlaybackInfo', {
-        method: 'POST', body: JSON.stringify({ UserId: userId, StartTimeTicks: 0, MaxStreamingBitrate: 2147483647,
-          EnableDirectPlay: true, EnableDirectStream: false, EnableTranscoding: canTranscode, DeviceProfile: {
-            DirectPlayProfiles: profiles.map(profile => ({ Type: 'Audio', Container: profile.containers.join(','), AudioCodec: profile.audioCodecs.join(',') })),
-            TranscodingProfiles: canTranscode ? [{ Type: 'Audio', Context: 'Streaming', Protocol: 'http', Container: 'mp3', AudioCodec: 'mp3' }] : [],
-          } }),
-      })).json();
+      const info = await playbackInfo(itemId, {
+        StartTimeTicks: 0, MaxStreamingBitrate: 2147483647, EnableDirectPlay: true,
+        EnableDirectStream: false, EnableTranscoding: canTranscode,
+      }, {
+        DirectPlayProfiles: profiles.map(profile => ({ Type: 'Audio', Container: profile.containers.join(','), AudioCodec: profile.audioCodecs.join(',') })),
+        TranscodingProfiles: canTranscode ? [{ Type: 'Audio', Context: 'Streaming', Protocol: 'http', Container: 'mp3', AudioCodec: 'mp3' }] : [],
+      });
       if (typeof info?.PlaySessionId !== 'string' || !info.PlaySessionId.trim() || !Array.isArray(info.MediaSources)) throw new Error('response');
       for (const source of info.MediaSources) {
         if (typeof source?.Id !== 'string' || !source.Id || source.RequiresOpening) continue;
@@ -669,18 +682,20 @@ export async function connectEmby({ address, username, password, deviceId, clien
       const baseChapters = extractChapters(item.Chapters, mapped.duration);
       const rawSources = Array.isArray(item.MediaSources) ? item.MediaSources.filter(/** @param {{ Id?: string }} s */ s => typeof s?.Id === 'string' && s.Id.trim()) : [];
       const fallback = { id: mapped.id, name: mapped.title, duration: mapped.duration, position: mapped.position, chapters: baseChapters };
+      const primary = rawSources.find(/** @param {{ Id: string, ItemId?: string }} s */ s => s.Id === mapped.id || s.ItemId === mapped.id)
+        ?? rawSources[0];
       const versions = rawSources.length ? rawSources.map(/** @param {Record<string, unknown>} s */ s => ({
         id: String(s.Id),
         name: typeof s.Name === 'string' && s.Name.trim() ? s.Name.trim() : mapped.title,
         duration: seconds(s.RunTimeTicks) || mapped.duration,
-        position: String(s.Id) === mapped.id ? mapped.position : 0,
-        chapters: String(s.Id) === mapped.id ? baseChapters : [],
+        position: s === primary ? mapped.position : 0,
+        chapters: s === primary ? baseChapters : [],
         container: typeof s.Container === 'string' ? s.Container : undefined,
         bitrate: typeof s.Bitrate === 'number' && s.Bitrate > 0 ? s.Bitrate : undefined,
       })) : [fallback];
       const active = (selectedVersionId ? versions.find(/** @param {{ id: string }} v */ v => v.id === selectedVersionId) : undefined) ?? versions[0] ?? fallback;
       const activeSource = rawSources.find(/** @param {{ Id: string }} source */ source => source.Id === active.id);
-      let activeItem = active.id === mapped.id ? item : undefined;
+      let activeItem = !activeSource || activeSource === primary ? item : undefined;
       if (!activeItem && !Array.isArray(activeSource?.Chapters) && isSafePathSegment(active.id)) {
         try { activeItem = await (await request(itemsPath + '/' + encodeURIComponent(active.id))).json(); }
         catch (reason) { if (reason instanceof Error && reason.message === 'unauthorized') throw reason; }
@@ -734,20 +749,15 @@ export async function connectEmby({ address, username, password, deviceId, clien
         if (!DirectPlayProfiles.length && !canPlayHls) throw new Error('unsupported');
         const maxBitrate = requestedBitrate ?? 2147483647;
         const allowDirectPlay = requestedBitrate === undefined;
-        const result = await (await request('Items/' + encodeURIComponent(itemId) + '/PlaybackInfo', {
-          method: 'POST',
-          body: JSON.stringify({
-            UserId: userId, MediaSourceId: options?.mediaSourceId, StartTimeTicks: ticks(position),
-            AudioStreamIndex: requestedAudio,
-            MaxStreamingBitrate: maxBitrate, EnableDirectPlay: allowDirectPlay,
-            EnableDirectStream: canPlayHls, EnableTranscoding: canPlayHls,
-            DeviceProfile: {
-              MaxStreamingBitrate: maxBitrate, DirectPlayProfiles,
-              TranscodingProfiles: canPlayHls ? transcodingProfiles : [],
-              SubtitleProfiles: useDecoder ? [...embeddedSubtitleProfiles, ...externalSubtitleProfiles] : externalSubtitleProfiles,
-            },
-          }),
-        })).json();
+        const result = await playbackInfo(itemId, {
+          MediaSourceId: options?.mediaSourceId, StartTimeTicks: ticks(position), AudioStreamIndex: requestedAudio,
+          MaxStreamingBitrate: maxBitrate, EnableDirectPlay: allowDirectPlay,
+          EnableDirectStream: canPlayHls, EnableTranscoding: canPlayHls,
+        }, {
+          MaxStreamingBitrate: maxBitrate, DirectPlayProfiles,
+          TranscodingProfiles: canPlayHls ? transcodingProfiles : [],
+          SubtitleProfiles: useDecoder ? [...embeddedSubtitleProfiles, ...externalSubtitleProfiles] : externalSubtitleProfiles,
+        });
         const requestedId = options?.mediaSourceId;
         const source = Array.isArray(result.MediaSources)
           ? (requestedId ? result.MediaSources.find(/** @param {{ Id?: string }} c */ c => c?.Id === requestedId) : result.MediaSources[0])

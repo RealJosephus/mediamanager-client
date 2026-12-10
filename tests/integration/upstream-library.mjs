@@ -40,7 +40,11 @@ test('upstream server indexes, streams and resumes a movie through its source pl
   const info = await eventually('startup', async () => {
     try {
       const response = await fetch(new URL('System/Info/Public', root), { signal: AbortSignal.timeout(3000) });
-      if (response.ok) return response.json();
+      if (response.ok) {
+        const info = await response.json();
+        // Jellyfin's temporary setup listener uses a different response format before the API starts.
+        if (typeof info.Version === 'string') return info;
+      }
     } catch (error) {
       if (!(error instanceof TypeError || error.name === 'TimeoutError')) throw error;
     }
@@ -115,7 +119,14 @@ test('upstream server indexes, streams and resumes a movie through its source pl
   await reader.update(stream.id, 'start', 0, false);
   await reader.update(stream.id, 'progress', 99, false);
   await reader.update(stream.id, 'stop', 135, true);
-  await eventually('server-side resume', async () => (await reader.details(id)).position === 135);
+  try {
+    await eventually('server-side resume', async () => (await reader.details(id)).position === 135);
+  } catch (error) {
+    const item = await (await admin('Users/' + reader.userId + '/Items/' + id)).json();
+    t.diagnostic(JSON.stringify({ readerTicks: item.UserData?.PlaybackPositionTicks, item: item.Id,
+      sources: item.MediaSources?.map(source => ({ id: source.Id, item: source.ItemId })) }));
+    throw error;
+  }
   const continuing = await reader.browseMovies('', 0, true);
   assert.deepEqual(continuing.entries.map(row => [row.id, row.position]), [[id, 135]]);
   const untouched = await (await admin('Users/' + login.User.Id + '/Items/' + id)).json();

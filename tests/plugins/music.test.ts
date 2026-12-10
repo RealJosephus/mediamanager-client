@@ -72,7 +72,11 @@ for (const { name, connect } of sources) {
         const body = init?.body ? JSON.parse(String(init.body)) : {};
         if (path === 'Items/' + song + '/PlaybackInfo') {
           const profile = body.DeviceProfile;
-          assert.equal(body.UserId, user);
+          if (name === 'Emby') {
+            assert.equal(params.get('IsPlayback'), 'true');
+            assert.equal(params.get('UserId'), user);
+            assert.deepEqual(Object.keys(body), ['DeviceProfile']);
+          } else assert.equal(body.UserId, user);
           assert.ok(profile.DirectPlayProfiles.length && profile.DirectPlayProfiles.every((p: { Type: string }) => p.Type === 'Audio'));
           assert.equal(profile.TranscodingProfiles[0].Container, 'mp3');
           const source = { Id: alternate, Container: 'flac', MediaStreams: [{ Type: 'Audio', Codec: 'flac', Index: 1 },
