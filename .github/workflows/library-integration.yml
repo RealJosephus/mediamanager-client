@@ -6,6 +6,11 @@ on:
     paths:
       - '.github/workflows/library-integration.yml'
       - 'tests/integration/mediamanager-library.mjs'
+      - 'tests/integration/mediamanager-sync-play.mjs'
+      - 'packages/app-state/src/sync-*.ts'
+      - 'packages/app-state/src/library.ts'
+      - 'packages/app-state/src/realtime-sockets.ts'
+      - 'packages/plugins/source-jellyfin/**'
       - 'packages/plugins/source-mediamanager/**'
       - 'packages/libmedia-custom/src/cluster-window.ts'
       - 'packages/libmedia-custom/src/matroska-cues.ts'
@@ -48,6 +53,8 @@ jobs:
         with:
           node-version: 24.16.0
           package-manager-cache: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - run: pnpm --filter @mediamanager/app-state... install --frozen-lockfile
       - run: |
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends ffmpeg
