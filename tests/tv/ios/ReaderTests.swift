@@ -58,9 +58,13 @@ extension FocusTests {
         for number in 1...2 {
             remote.press(.select)
             XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 15), app.debugDescription)
-            app.typeText("reader-fixture\n")
+            app.typeText("reader-fixture")
+            remote.press(.menu)
+            let keyboardClosed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
+                                                          object: app.keyboards.firstMatch)
+            XCTAssertEqual(XCTWaiter.wait(for: [keyboardClosed], timeout: 8), .completed, app.debugDescription)
+            selectButton("Open PDF")
             let status = app.staticTexts["Page \(number) of 2"]
-            if !status.waitForExistence(timeout: 4) { selectButton("Open PDF") }
             XCTAssertTrue(status.waitForExistence(timeout: 10), app.debugDescription)
             if number == 1 {
                 selectButton("Next page")

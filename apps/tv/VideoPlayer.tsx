@@ -5,7 +5,7 @@ import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
-import { AppState, Image, StyleSheet, Text, useTVEventHandler, View, type ViewProps } from "react-native";
+import { AppState, Image, StyleSheet, Text, TVFocusGuideView, useTVEventHandler, View, type ViewProps } from "react-native";
 import { Action } from "./Action";
 import { PlaybackMenus, type TrackControls } from "./PlaybackMenus";
 import { DanmakuControls } from './DanmakuControls';
@@ -58,6 +58,7 @@ const Surface = supportsVideo ? requireNativeView<ViewProps & { ref?: Ref<Playba
 const styles = StyleSheet.create({
   audioSurface: { position: 'absolute', width: 1, height: 1 },
   osdHidden: { opacity: 0 },
+  transportGroup: { alignItems: "flex-start", gap: 8 },
   headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16 },
   titleText: { flex: 1, flexShrink: 1, backgroundColor: "rgba(10, 10, 10, 0.72)", borderRadius: 10 },
   scrimPill: { backgroundColor: "rgba(10, 10, 10, 0.72)", borderRadius: 10 },
@@ -299,13 +300,13 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
       }} />
     </View>}
     <View pointerEvents="box-none" className="flex-1 justify-between" style={[insets, !osdVisible && styles.osdHidden]}>
-      <View style={styles.headerRow}>
+      <TVFocusGuideView autoFocus style={styles.headerRow}>
         <Text numberOfLines={1} ellipsizeMode="tail" style={styles.titleText} className="text-osd text-lg px-3 py-1">{item.name}</Text>
         {commentMedia && !network?.stream.isLive && <DanmakuControls key={commentMedia.scope + '/' + item.uri}
           media={commentMedia} duration={duration} interact={wakeOsd} onOpen={setMenuOpen} show={showComments} rendererError={commentError} />}
         <Action overlay onFocus={wakeOsd} label={t(group ? 'player:stop' : 'player:backToVideos')} press={close} />
-      </View>
-      <View className="gap-2 items-start">
+      </TVFocusGuideView>
+      <TVFocusGuideView autoFocus style={styles.transportGroup}>
         {error ? <View style={styles.errorBanner}>
           <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{error}</Text>
         </View> : null}
@@ -339,7 +340,7 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
         </View>
         {statistics && output ? <Action overlay onFocus={wakeOsd} label={t('player:outputMode', { mode: t(outputs[output]) })} press={() =>
           command(handle => handle.setVideoOutputMode(output === "auto" ? "gpu" : output === "gpu" ? "direct" : "auto"))} /> : null}
-      </View>
+      </TVFocusGuideView>
     </View>
   </View>;
 }
