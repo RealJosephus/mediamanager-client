@@ -1,4 +1,5 @@
 import type { SourceBookManifest } from '@mediamanager/plugin-sdk';
+import { fetchBook, type ReaderBook } from '../../../web/src/book-reader-io';
 import { openComic } from '../../../web/src/comic-reader';
 import { openEpub } from '../../../web/src/epub-reader';
 import { openPdf } from '../../../web/src/pdf-reader';
@@ -26,7 +27,17 @@ async function run(work: () => Promise<void>) {
 }
 async function open(format: SourceBookManifest['format'], position: number) {
   // Only the native request handler knows the signed file URL.
-  const book: SourceBookManifest = { id: 'book', title: '', format, position, durationKnown: true, url: new URL('/book', location.href).href };
+  const book: ReaderBook = { id: 'book', title: '', format, position, durationKnown: true, url: new URL('/book', location.href).href,
+    fetchRange(url, signal, init) {
+      // WebView seeks Range offsets on intercepted InputStreams. The native bridge
+      // already returns precisely those bytes, so it alone issues the HTTP Range.
+      const headers = new Headers(init?.headers);
+      const range = headers.get('Range');
+      if (!range) throw new Error('Missing book range');
+      headers.delete('Range');
+      headers.set('X-Reader-Range', range);
+      return fetchBook(url, signal, { ...init, headers });
+    } };
   if (format === 'epub') {
     host.className = 'epub';
     const epub = await openEpub(book, host, signal, () => {}, () => {});

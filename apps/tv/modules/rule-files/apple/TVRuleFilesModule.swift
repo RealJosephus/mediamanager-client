@@ -17,9 +17,9 @@ private final class RuleFileDialog: NSObject, UIAdaptivePresentationControllerDe
     }
 
     func present(from presenter: UIViewController, text: String?, regex: Bool, recover: Bool) {
-        let cancel = UIAlertAction(title: "Cancel transfer", style: .cancel) { [weak self] _ in self?.cancel() }
-        alert.addAction(cancel)
-        alert.preferredAction = cancel
+        let cancelAction = UIAlertAction(title: "Cancel transfer", style: .cancel) { [weak self] _ in self?.cancel() }
+        alert.addAction(cancelAction)
+        alert.preferredAction = cancelAction
         if text == nil && recover {
             alert.addAction(UIAlertAction(title: "Restore last TV export", style: .default) { [weak self] _ in
                 self?.finish(["status": "restore"])

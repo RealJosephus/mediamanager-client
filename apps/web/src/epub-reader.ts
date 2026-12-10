@@ -1,8 +1,7 @@
 import { BlobWriter, TextWriter } from '@zip.js/zip.js/external';
 import DOMPurify from 'dompurify';
 import { EPUB } from 'foliate-js/epub.js';
-import type { SourceBookManifest } from '@mediamanager/plugin-sdk';
-import { maxPageBytes, openBookZip } from './book-reader-io';
+import { maxPageBytes, openBookZip, type ReaderBook } from './book-reader-io';
 
 const maxTextBytes = 16 * 1024 * 1024;
 const sectionPolicy = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline' blob:; img-src blob: data:; font-src blob: data:; media-src blob:; frame-src 'none'; base-uri 'none'; form-action 'none'";
@@ -26,7 +25,7 @@ async function safeSection(data: unknown, type: string) {
   return '<!doctype html>' + parsed.documentElement.outerHTML;
 }
 
-export async function openEpub(book: SourceBookManifest, surface: HTMLElement, signal: AbortSignal,
+export async function openEpub(book: ReaderBook, surface: HTMLElement, signal: AbortSignal,
   position: (fraction: number) => void, navigate: (event: KeyboardEvent) => void) {
   const archive = await openBookZip(book, signal);
   const epub = new EPUB({

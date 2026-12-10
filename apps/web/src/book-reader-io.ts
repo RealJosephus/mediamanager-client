@@ -26,19 +26,46 @@ export function fetchBook(url: string, signal: AbortSignal, init?: RequestInit) 
     signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal });
 }
 
-export async function openBookZip(book: SourceBookManifest, signal: AbortSignal) {
-  const zip = new ZipReader(new HttpReader(bookUrl(book.url), {
+export class BookRangeUnavailable extends Error {}
+
+export type ReaderBook = SourceBookManifest & { fetchRange?: typeof fetchBook };
+
+export function bookHttpReader(book: ReaderBook, signal: AbortSignal) {
+  const fetchRange = book.fetchRange ?? fetchBook;
+  return new HttpReader(bookUrl(book.url), {
     maximumRangeSize: 8 * 1024 * 1024, forceRangeRequests: true,
     async fetch(url, init) {
-      if (!new Headers(init?.headers).has('Range')) throw new Error('This book requires byte-range support');
-      const response = await fetchBook(url, signal, init);
-      if (response.status !== 206 || !response.headers.get('Content-Range')) {
+      // zip.js requests the length separately when CORS hides Content-Range. The original-file routes
+      // accept GET. Read the safelisted length of the range starting at zero and cancel its body.
+      const sizeOnly = init?.method === 'HEAD';
+      const headers = new Headers(init?.headers);
+      if (sizeOnly) headers.set('Range', 'bytes=0-');
+      const range = headers.get('Range');
+      if (!range) throw new Error('This book requires byte-range support');
+      const response = await fetchRange(url, signal, { ...init, method: 'GET', headers });
+      if (response.status !== 206) {
         await response.body?.cancel();
-        throw new Error('The server did not return a book range');
+        if (response.status === 200) throw new BookRangeUnavailable('The server did not return a book range');
+        throw new Error('Book range request failed with HTTP ' + response.status);
+      }
+      const length = Number(response.headers.get('Content-Length'));
+      if (sizeOnly) {
+        await response.body?.cancel();
+        if (!Number.isSafeInteger(length) || length < 1) throw new Error('Missing book length');
+      } else if (!response.headers.get('Content-Range')) {
+        const bounds = /^bytes=(\d+)-(\d+)$/.exec(range);
+        if (response.type !== 'cors' || !bounds || length !== Number(bounds[2]) - Number(bounds[1]) + 1) {
+          await response.body?.cancel();
+          throw new Error('Invalid book range');
+        }
       }
       return response;
     },
-  }), { useWebWorkers: false });
+  });
+}
+
+export async function openBookZip(book: ReaderBook, signal: AbortSignal) {
+  const zip = new ZipReader(bookHttpReader(book, signal), { useWebWorkers: false });
   const entries = new Map<string, FileEntry>();
   try {
     let count = 0;

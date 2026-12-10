@@ -1,5 +1,4 @@
-import { bookUrl } from './book-reader-io';
-import type { SourceBookManifest } from '@mediamanager/plugin-sdk';
+import { bookHttpReader, BookRangeUnavailable, bookUrl, type ReaderBook } from './book-reader-io';
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
 import './pdf-text-layer.css';
 
@@ -9,32 +8,59 @@ export interface PdfReader {
   close(): Promise<void>;
 }
 
-export async function openPdf(book: SourceBookManifest, signal: AbortSignal, password: (wrong: boolean) => Promise<string>): Promise<PdfReader> {
+export async function openPdf(book: ReaderBook, signal: AbortSignal, password: (wrong: boolean) => Promise<string>): Promise<PdfReader> {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   if (!pdfjs.GlobalWorkerOptions.workerSrc) {
     pdfjs.GlobalWorkerOptions.workerSrc = new URL('readers/pdf/pdf.worker.mjs', document.baseURI).href;
   }
   const assets = (name: string) => new URL('readers/pdf/' + name + '/', document.baseURI).href;
-  const options = { url: bookUrl(book.url), isEvalSupported: false, rangeChunkSize: 64 * 1024,
+  const url = bookUrl(book.url);
+  const lifetime = new AbortController();
+  const readSignal = AbortSignal.any([signal, lifetime.signal]);
+  const failed = Promise.withResolvers<never>();
+  let range;
+  // PDF.js otherwise requires a CORS-exposed Accept-Ranges before it will request any slices.
+  if (book.fetchRange || new URL(url).origin !== location.origin) {
+    const bytes = bookHttpReader(book, readSignal);
+    try {
+      await bytes.init?.();
+      const transport = new pdfjs.PDFDataRangeTransport(bytes.size, null, true);
+      transport.abort = () => lifetime.abort();
+      transport.requestDataRange = (begin, end) => {
+        void Promise.resolve(bytes.readUint8Array(begin, end - begin)).then(data => {
+          if (!readSignal.aborted) transport.onDataRange(begin, data);
+        }).catch(error => { if (!readSignal.aborted) fail(error); });
+      };
+      range = transport;
+    } catch (error) {
+      if (!(error instanceof BookRangeUnavailable)) throw error;
+    }
+  }
+  const options = { url, range, isEvalSupported: false, rangeChunkSize: 64 * 1024,
     disableAutoFetch: true, disableStream: true, enableXfa: false, cMapPacked: true, cMapUrl: assets('cmaps'),
     standardFontDataUrl: assets('standard_fonts'), wasmUrl: assets('wasm'), iccUrl: assets('iccs'),
   };
   const task: PDFDocumentLoadingTask = pdfjs.getDocument(options);
   let closing: Promise<void> | undefined;
-  const close = () => closing ??= task.destroy();
-  function abort() { void close().catch(() => undefined); }
+  const close = () => {
+    signal.removeEventListener('abort', abort);
+    lifetime.abort();
+    return closing ??= task.destroy();
+  };
+  function fail(error: unknown) { failed.reject(error); void close().catch(() => undefined); }
+  function abort() { fail(signal.reason); }
   if (signal.aborted) abort();
   else signal.addEventListener('abort', abort, { once: true });
   task.onPassword = (provide: (password: string) => void, reason: number) => {
     void password(reason === pdfjs.PasswordResponses.INCORRECT_PASSWORD).then(provide, abort);
   };
   let documentSource: PDFDocumentProxy;
-  try { documentSource = await task.promise; signal.throwIfAborted(); }
+  try { documentSource = await Promise.race([task.promise, failed.promise]); signal.throwIfAborted(); }
   catch (error) { await close().catch(() => {}); throw error; }
   return {
     count: documentSource.numPages,
     async load(index, container, available, localSignal, height = Infinity) {
-      const page = await documentSource.getPage(index + 1);
+      const page = await Promise.race([documentSource.getPage(index + 1), failed.promise]);
       localSignal.throwIfAborted();
       const initial = page.getViewport({ scale: 1 });
       const viewport = page.getViewport({ scale: Math.min(available / initial.width, height / initial.height) });
@@ -55,7 +81,7 @@ export async function openPdf(book: SourceBookManifest, signal: AbortSignal, pas
       localSignal.addEventListener('abort', cancel, { once: true });
       try {
         render = page.render({ canvas, viewport, transform: [ratio, 0, 0, ratio, 0, 0] });
-        await Promise.all([render.promise, textLayer.render()]);
+        await Promise.race([Promise.all([render.promise, textLayer.render()]), failed.promise]);
         localSignal.throwIfAborted();
         container.replaceChildren(paper);
       } finally {

@@ -17,6 +17,8 @@ test('TV reader assets render real EPUB, ZIP, RAR, 7z, TAR and password-protecte
   const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://localhost');
     if (pathname === '/book') {
+      assert.equal(req.headers.range, undefined, 'WebView must not seek within the already ranged native response');
+      if (req.headers['x-reader-range']) req.headers.range = req.headers['x-reader-range'];
       serve({ req, res, path: 'Items/' + id + '/File', query: new URLSearchParams({ ApiKey: 'file-token' }), record: row => records.push(row) });
       return;
     }

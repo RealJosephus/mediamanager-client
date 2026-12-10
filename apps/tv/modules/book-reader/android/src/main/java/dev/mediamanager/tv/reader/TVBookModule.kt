@@ -88,13 +88,15 @@ class TVBookView(context: Context, appContext: AppContext) : ExpoView(context, a
     private fun bookResponse(request: WebResourceRequest): WebResourceResponse {
         val url = file ?: return denied()
         if (request.method !in setOf("GET", "HEAD")) return denied()
-        val range = request.requestHeaders.entries.firstOrNull { it.key.equals("Range", true) }?.value
+        val range = request.requestHeaders.entries.firstOrNull { it.key.equals("X-Reader-Range", true) }?.value
+        if (range != null && !range.matches(Regex("""bytes=(\d+-\d*|-\d+)"""))) return denied()
+        if (request.requestHeaders.keys.any { it.equals("Range", true) }) return denied()
         if (range == null && format in setOf("epub", "cbz")) return denied()
         val network = Request.Builder().url(url).method(request.method, null).header("Accept-Encoding", "identity")
         if (range != null) network.header("Range", range)
         val response = client.newCall(network.build()).execute()
         val stream = response.body
-        if (!response.isSuccessful || stream == null || (range != null && response.code != 206)) {
+        if (!response.isSuccessful || stream == null || (range != null && response.code != 206 && format != "pdf")) {
             response.close()
             return denied()
         }

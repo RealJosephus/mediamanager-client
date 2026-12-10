@@ -64,7 +64,8 @@ def select_button(pattern, activate=True, scroll=False):
     attempted = set()
     while time.monotonic() < deadline:
         controls = [node for node in window() if node.get("focusable") == "true"]
-        target = next((node for node in controls if re.fullmatch(pattern, control_label(node))), None)
+        target = next((node for node in controls if node.get("class") != "android.widget.ScrollView"
+                       and re.fullmatch(pattern, control_label(node))), None)
         if target is None:
             if scroll:
                 remote("DPAD_DOWN")
@@ -449,7 +450,7 @@ def test_cached_media():
     wait_focus("Audio and subtitles")
     remote("DPAD_RIGHT")
     wait_focus("Chapters")
-    for chapter, color in [("Finale", (255, 0, 254)), ("Opening", (0, 255, 0))]:
+    for chapter, expected_pixel in [("Finale", (255, 0, 254)), ("Opening", (0, 255, 0))]:
         remote("DPAD_CENTER")
         wait_focus("Close")
         track_below("0:00 · Opening")
@@ -457,7 +458,7 @@ def test_cached_media():
             track_below("0:30 · Finale")
         remote("DPAD_CENTER")
         wait_transport("Play", "Chapters")
-        wait_pixel("chapter-" + chapter.lower(), color)
+        wait_pixel("chapter-" + chapter.lower(), expected_pixel)
     remote("DPAD_LEFT")
     wait_focus("Audio and subtitles")
     remote("MEDIA_PLAY")

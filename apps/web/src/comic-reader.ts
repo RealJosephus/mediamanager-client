@@ -1,7 +1,7 @@
 import { BlobWriter } from '@zip.js/zip.js/external';
 import { proxy, wrap } from 'comlink';
 import type { SourceBookManifest } from '@mediamanager/plugin-sdk';
-import { comicPageType, comparePageNames, maxPageBytes, openBookZip, solidBookFile } from './book-reader-io';
+import { comicPageType, comparePageNames, maxPageBytes, openBookZip, solidBookFile, type ReaderBook } from './book-reader-io';
 
 export interface ComicReader {
   count: number;
@@ -69,7 +69,7 @@ async function openSolidComic(book: SourceBookManifest, signal: AbortSignal): Pr
   }
 }
 
-export async function openComic(book: SourceBookManifest, signal: AbortSignal): Promise<ComicReader> {
+export async function openComic(book: ReaderBook, signal: AbortSignal): Promise<ComicReader> {
   if (book.format !== 'cbz') return openSolidComic(book, signal);
   const archive = await openBookZip(book, signal);
   const pages = [...archive.entries.values()].filter(item => comicPageType(item.filename))
