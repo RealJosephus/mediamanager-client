@@ -515,8 +515,9 @@ test('M-43: Emby HLS transcode negotiation, quality ladder and ActiveEncodings t
       return;
     }
     if (url.pathname === '/proxy/emby/Items/vid1/PlaybackInfo') {
-      lastMaxBitrate = body?.MaxStreamingBitrate;
-      const directAllowed = body?.EnableDirectPlay !== false;
+      lastMaxBitrate = Number(url.searchParams.get('MaxStreamingBitrate'));
+      assert.equal(body?.DeviceProfile?.MaxStreamingBitrate, lastMaxBitrate);
+      const directAllowed = url.searchParams.get('EnableDirectPlay') !== 'false';
       json(200, {
         PlaySessionId: 'emby-ps-42',
         MediaSources: [{
