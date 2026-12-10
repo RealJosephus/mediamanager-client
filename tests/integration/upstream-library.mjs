@@ -213,7 +213,7 @@ async function checkProfileWindows(t, root, plugin, reader, username, mkv) {
     req.pipe(upstream);
   }));
   const api = gateway + root.pathname;
-  env.CLIENT_PROXY_PROFILES = JSON.stringify([{ source: api, userId: reader.userId, revision: randomUUID() }]);
+  env.CLIENT_PROXY_PROFILES = JSON.stringify([{ kind, source: api, userId: reader.userId, revision: randomUUID() }]);
   const context = { deviceId: randomUUID(), appVersion: '1.0', locale: 'en-US',
     storage: createScopedStorage(createMemoryBackend(), 'source-' + kind, 'opt-in'),
     async fetch(input, init) {

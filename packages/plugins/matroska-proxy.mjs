@@ -23,7 +23,8 @@ export function profileMatroskaProxy({ source, userId, deviceId, storage, token,
   /** @typedef {{selection: Selection, stream: string, lifetime: AbortController, initialEndpoint?: string, lease?: Descriptor, pending?: Promise<Descriptor | undefined>}} Active */
   /** @type {Active | undefined} */
   let active;
-  function stop() { active?.lifetime.abort(); active = undefined; }
+  let generation = 0;
+  function stop() { generation++; active?.lifetime.abort(); active = undefined; }
 
   async function consent() {
     const raw = await storage.get('externalProxy');
@@ -84,16 +85,18 @@ export function profileMatroskaProxy({ source, userId, deviceId, storage, token,
     /** @param {Selection} selection */
     async prepare(selection) {
       stop();
+      const currentGeneration = generation;
       try {
         const stream = await consent();
-        if (!stream) return;
-        active = { selection, stream, lifetime: new AbortController() };
-        const matroskaWindows = await issue(active);
-        if (matroskaWindows && active) {
-          active.initialEndpoint = matroskaWindows.endpoint;
+        if (!stream || currentGeneration !== generation) return;
+        const current = active = { selection, stream, lifetime: new AbortController() };
+        const matroskaWindows = await issue(current);
+        if (matroskaWindows && current === active) {
+          current.initialEndpoint = matroskaWindows.endpoint;
           return { matroskaWindows };
         }
       } catch { /* Continue with the source-authorized direct stream. */ }
+      if (currentGeneration !== generation) return;
       stop();
       return { streamStripStats: { deliveryMode: /** @type {const} */ ('server'), fallbackReason: 'External proxy authorization unavailable' } };
     },

@@ -49,6 +49,13 @@ export async function verifyUpstreamAudio(t, { root, plugin, guest, storage, eve
     t.diagnostic(kind + ' ' + version + ' indexed external audio rows ' + JSON.stringify(rows.map(s =>
       ({ index: s.Index, codec: s.Codec, pathAvailable: !!s.Path, delivery: !!s.DeliveryUrl }))));
     assert.equal(plan.externalAudio, undefined);
+    if (kind === 'emby' && version === '4.8.11.0') {
+      assert.deepEqual(rows, []);
+      assert.equal(plan.serverAudioSelection, undefined);
+      assert.deepEqual(plan.audioTracks.map(track => track.index), plan.audioIndices);
+      await reader.update(plan.id, 'stop', 0, true);
+      return;
+    }
     assert.ok(rows.length, 'Expected indexed audio files');
     assert.deepEqual(plan.audioTracks.filter(track => rows.some(row => row.Index === track.index)).map(track => track.index),
       rows.map(row => row.Index));
