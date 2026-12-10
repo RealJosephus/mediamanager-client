@@ -37,6 +37,7 @@ on:
       - 'apps/web/src/playback-statistics.tsx'
       - 'apps/web/src/player.css'
       - 'apps/tauri/Cargo.*'
+      - 'vendor/wry/**'
       - 'apps/tauri/playback/**'
       - '!apps/tauri/playback/tests/**'
       - 'apps/tauri/storage/**'

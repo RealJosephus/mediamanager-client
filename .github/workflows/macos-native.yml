@@ -12,6 +12,7 @@ on:
       - 'packages/plugins/**'
       - '.github/workflows/macos-native.yml'
       - 'apps/tauri/Cargo.*'
+      - 'vendor/wry/**'
       - 'apps/tauri/native-sources.json'
       - 'apps/tauri/desktop/**'
       - 'apps/tauri/playback/**'

@@ -12,10 +12,10 @@ mod platform;
 
 #[path = "../../playback/library_http.rs"]
 mod library_http;
-#[path = "../../playback/settings_frame.rs"]
-mod settings_frame;
 #[path = "../../playback/network.rs"]
 mod network;
+#[path = "../../playback/settings_frame.rs"]
+mod settings_frame;
 
 use mediamanager_native_playback::{NativePlayer, PlaybackTracks, TrackKind};
 use network::{NetworkMedia, RemoteSubtitle};
@@ -257,7 +257,9 @@ async fn library_http(
 
 fn main() {
     tauri::Builder::default()
-        .register_uri_scheme_protocol("settings-frame", |_context, request| settings_frame::serve(request))
+        .register_uri_scheme_protocol("settings-frame", |_context, request| {
+            settings_frame::serve(request)
+        })
         .manage(mediamanager_storage::LibraryDatabase::default())
         .manage(library_http::LibraryHttp::default())
         .invoke_handler(tauri::generate_handler![

@@ -175,7 +175,15 @@ try {
   await reopened.getByRole('button', { name: 'Native test plugin' }).click();
   await reopened.getByRole('button', { name: 'Native editor' }).click();
   const editor = reopened.frameLocator('iframe[title="Native editor"]');
-  await editor.locator('input:enabled').waitFor();
+  try { await editor.locator('input:enabled').waitFor(); }
+  catch (error) {
+    const frame = reopened.frames().find(frame => frame.url().includes('settings-frame'));
+    const state = frame && await frame.evaluate(() => ({
+      origin: self.origin, ready: document.readyState, bridge: '__TAURI_INTERNALS__' in self || 'ipc' in self,
+      form: !!document.querySelector('form'), editor: 'settingsDocument' in self,
+    }));
+    throw new Error('Native settings did not open: ' + JSON.stringify(state ?? 'frame missing'), { cause: error });
+  }
   assert.deepEqual(await editor.locator('body').evaluate(() => [self.origin, '__TAURI_INTERNALS__' in self]), ['null', false]);
   assert.equal(await editor.getByLabel('Title').inputValue(), 'Native settings');
   await editor.getByLabel('Title').fill('Revised native settings');
