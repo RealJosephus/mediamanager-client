@@ -174,6 +174,57 @@ function extractProviderIds(raw) {
 
 /** @typedef {{ AccessToken: string, User: { Id: string, Name?: string }, ServerId?: string }} CatalogLogin */
 
+const markers = /** @type {const} */ ({
+  IntroStart: { kind: 'intro', end: 'IntroEnd' },
+  CreditsStart: { kind: 'outro', end: 'CreditsEnd' },
+  CommercialsStart: { kind: 'commercial', end: 'CommercialsEnd' },
+});
+
+/** @param {unknown} entries @param {number} duration @returns {import('../../plugin-sdk/src/index.ts').SourceMediaSegment[]} */
+function readMarkers(entries, duration) {
+  if (!Array.isArray(entries)) return [];
+  const chapters = entries.flatMap(chapter => {
+    const ticks = Number(chapter?.StartPositionTicks);
+    return chapter?.StartPositionTicks != null && Number.isSafeInteger(ticks) && ticks >= 0
+      ? [{ time: seconds(ticks), type: typeof chapter.MarkerType === 'string' ? chapter.MarkerType : '' }] : [];
+  }).sort((a, b) => a.time - b.time);
+  return chapters.flatMap((chapter, index) => {
+    const rule = markers[/** @type {keyof typeof markers} */ (chapter.type)];
+    if (!rule?.kind) return [];
+    let end;
+    for (let next = index + 1; next < chapters.length; next++) {
+      const marker = chapters[next];
+      if (!marker) break;
+      if (marker.type === chapter.type) break;
+      if (marker.type === rule.end && marker.time > chapter.time) { end = marker.time; break; }
+    }
+    end ??= chapters[index + 1]?.time ?? duration;
+    if (duration > 0) end = Math.min(end, duration);
+    return end > chapter.time ? [{ kind: rule.kind, start: chapter.time, end }] : [];
+  });
+}
+
+/**
+ * @param {unknown} data @param {string} itemId @param {string} version
+ * @param {string} root @param {string} token
+ * @returns {import('../../plugin-sdk/src/index.ts').SourceTimelinePreview | undefined}
+ */
+function readThumbnails(data, itemId, version, root, token) {
+  const set = /** @type {{ AspectRatio?: number, Thumbnails?: { PositionTicks?: number, ImageTag?: string }[] }} */ (data);
+  if (!Array.isArray(set?.Thumbnails)) return;
+  const images = new Map();
+  for (const thumbnail of set.Thumbnails) {
+    const ticks = Number(thumbnail?.PositionTicks), tag = thumbnail?.ImageTag;
+    if (thumbnail?.PositionTicks == null || !Number.isSafeInteger(ticks) || ticks < 0 || typeof tag !== 'string' || !tag) continue;
+    const url = new URL('Items/' + encodeURIComponent(itemId) + '/Images/Thumbnail', root);
+    url.search = new URLSearchParams({ MaxWidth: '320', Tag: tag, PositionTicks: String(ticks), MediaSourceId: version, ApiKey: token }).toString();
+    images.set(ticks, { time: seconds(ticks), url: url.href });
+  }
+  const frames = [...images.values()].sort((a, b) => a.time - b.time);
+  const aspectRatio = Number(set.AspectRatio);
+  if (frames.length) return { kind: 'images', aspectRatio: Number.isFinite(aspectRatio) && aspectRatio > 0 ? aspectRatio : 16 / 9, frames };
+}
+
 /**
  * @param {string} deviceId
  * @param {string} [clientVersion]
@@ -472,6 +523,21 @@ export async function connectEmby({ address, username, password, deviceId, clien
         bitrate: typeof s.Bitrate === 'number' && s.Bitrate > 0 ? s.Bitrate : undefined,
       })) : [fallback];
       const active = (selectedVersionId ? versions.find(/** @param {{ id: string }} v */ v => v.id === selectedVersionId) : undefined) ?? versions[0] ?? fallback;
+      const activeSource = rawSources.find(/** @param {{ Id: string }} source */ source => source.Id === active.id);
+      let activeItem = active.id === mapped.id ? item : undefined;
+      if (!activeItem && !Array.isArray(activeSource?.Chapters) && isSafePathSegment(active.id)) {
+        try { activeItem = await (await request(itemsPath + '/' + encodeURIComponent(active.id))).json(); }
+        catch (reason) { if (reason instanceof Error && reason.message === 'unauthorized') throw reason; }
+      }
+      const segments = readMarkers(activeSource?.Chapters ?? activeItem?.Chapters, active.duration);
+      let timelinePreview;
+      if (activeSource?.HasThumbnailSet === true || activeItem?.HasThumbnailSet === true) {
+        try {
+          const query = new URLSearchParams({ MediaSourceId: active.id, Width: '320' });
+          const result = await (await request('Items/' + encodeURIComponent(mapped.id) + '/ThumbnailSet?' + query)).json();
+          timelinePreview = readThumbnails(result, mapped.id, active.id, root, token);
+        } catch (reason) { if (reason instanceof Error && reason.message === 'unauthorized') throw reason; }
+      }
       return {
         id: mapped.id,
         type: /** @type {'movie' | 'episode'} */ (mapped.type === 'episode' ? 'episode' : 'movie'),
@@ -483,7 +549,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
         seasonNumber: Number.isInteger(item.ParentIndexNumber) ? /** @type {number} */ (item.ParentIndexNumber) : undefined,
         episodeNumber: Number.isInteger(item.IndexNumber) ? /** @type {number} */ (item.IndexNumber) : undefined,
         episodeNumberEnd: Number.isInteger(item.IndexNumberEnd) ? /** @type {number} */ (item.IndexNumberEnd) : undefined,
-        versionId: active.id, chapters: active.chapters, versions,
+        versionId: active.id, chapters: active.chapters, segments, timelinePreview, versions,
       };
     },
     /** @param {string} itemId @param {number} position @param {string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */

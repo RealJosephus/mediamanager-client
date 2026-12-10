@@ -166,6 +166,48 @@ function extractProviderIds(raw) {
   return ids;
 }
 
+const segmentKinds = /** @type {const} */ (['commercial', 'preview', 'recap', 'outro', 'intro']);
+const segmentKindByNumber = /** @type {const} */ (['unknown', ...segmentKinds]);
+
+/** @param {unknown} payload @param {number} duration @returns {import('../../plugin-sdk/src/index.ts').SourceMediaSegment[]} */
+function readMediaSegments(payload, duration) {
+  const data = /** @type {{ Items?: unknown[] }} */ (payload);
+  if (!Array.isArray(data?.Items)) return [];
+  return data.Items.flatMap(raw => {
+    const row = /** @type {{ Type?: number | string, StartTicks?: number | string, EndTicks?: number | string }} */ (raw);
+    const type = typeof row?.Type === 'number' ? segmentKindByNumber[row.Type] : String(row?.Type).toLowerCase();
+    const kind = segmentKinds.find(value => value === type);
+    const rawStart = Number(row?.StartTicks), rawEnd = Number(row?.EndTicks);
+    if (!kind || row.StartTicks == null || !Number.isSafeInteger(rawStart) || rawStart < 0 || !Number.isSafeInteger(rawEnd)) return [];
+    const start = seconds(rawStart), end = duration > 0 ? Math.min(duration, seconds(rawEnd)) : seconds(rawEnd);
+    return end > start ? [{ kind, start, end }] : [];
+  }).sort((a, b) => a.start - b.start);
+}
+
+/**
+ * @param {unknown} data @param {string} itemId @param {string} version
+ * @param {string} root @param {string} token
+ * @returns {import('../../plugin-sdk/src/index.ts').SourceTimelinePreview | undefined}
+ */
+function readTrickplay(data, itemId, version, root, token) {
+  if (!data || typeof data !== 'object') return;
+  const set = Object.entries(data).find(([id]) => sameId(id, version))?.[1];
+  if (!set || typeof set !== 'object') return;
+  const variants = Object.entries(set).flatMap(([key, info]) => {
+    const width = Number(key), height = info?.Height, columns = info?.TileWidth, rows = info?.TileHeight;
+    const interval = info?.Interval, count = info?.ThumbnailCount;
+    if (![width, height, columns, rows, interval, count].every(value => Number.isSafeInteger(value) && value > 0)) return [];
+    return [{ width, height, columns, rows, interval, count }];
+  }).sort((a, b) => a.width - b.width);
+  const selected = variants.find(variant => variant.width >= 320) ?? variants[variants.length - 1];
+  if (!selected) return;
+  const { width, height, columns, rows, interval, count } = selected;
+  const base = new URL('Videos/' + encodeURIComponent(itemId) + '/Trickplay/' + width + '/', root);
+  const query = new URLSearchParams({ MediaSourceId: version, ApiKey: token });
+  return { kind: 'tiles', urlTemplate: base.href + '{index}.jpg?' + query, width, height, columns, rows,
+    intervalSeconds: interval / 1000, frameCount: count };
+}
+
 /** @typedef {{ AccessToken: string, User: { Id: string, Name?: string }, ServerId?: string }} CatalogLogin */
 
 /**
@@ -472,6 +514,18 @@ export async function connectJellyfin({ address, username, password, deviceId, c
         bitrate: typeof s.Bitrate === 'number' && s.Bitrate > 0 ? s.Bitrate : undefined,
       })) : [fallback];
       const active = (selectedVersionId ? versions.find(/** @param {{ id: string }} v */ v => sameId(v.id, selectedVersionId)) : undefined) ?? versions[0] ?? fallback;
+      const activeSource = rawSources.find(/** @param {{ Id: string }} source */ source => sameId(source.Id, active.id));
+      const hasSegments = activeSource?.HasSegments === true || (!activeSource && sameId(active.id, mapped.id) && item.HasSegments === true);
+      let segments;
+      if (hasSegments) {
+        try {
+          const result = await (await request('MediaSegments/' + encodeURIComponent(active.id))).json();
+          segments = readMediaSegments(result, active.duration);
+        } catch (reason) {
+          if (reason instanceof Error && reason.message === 'unauthorized') throw reason;
+        }
+      }
+      const timelinePreview = readTrickplay(item.Trickplay, mapped.id, active.id, root, token);
       return {
         id: mapped.id,
         type: /** @type {'movie' | 'episode'} */ (mapped.type === 'episode' ? 'episode' : 'movie'),
@@ -483,7 +537,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
         seasonNumber: Number.isInteger(item.ParentIndexNumber) ? /** @type {number} */ (item.ParentIndexNumber) : undefined,
         episodeNumber: Number.isInteger(item.IndexNumber) ? /** @type {number} */ (item.IndexNumber) : undefined,
         episodeNumberEnd: Number.isInteger(item.IndexNumberEnd) ? /** @type {number} */ (item.IndexNumberEnd) : undefined,
-        versionId: active.id, chapters: active.chapters, versions,
+        versionId: active.id, chapters: active.chapters, segments, timelinePreview, versions,
       };
     },
     /** @param {string} itemId @param {number} position @param {string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */

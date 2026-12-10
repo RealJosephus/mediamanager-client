@@ -9,7 +9,8 @@
     "./admin": "./src/admin.ts",
     "./device-sign-in": "./src/device-sign-in.ts",
     "./library": "./src/library.ts",
-    "./photos": "./src/photos.ts"
+    "./photos": "./src/photos.ts",
+    "./timeline": "./src/timeline.ts"
   },
   "peerDependencies": {
     "react": "19.3.1"

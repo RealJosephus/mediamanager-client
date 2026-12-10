@@ -1,3 +1,4 @@
+import { activeMediaSegment, skipSegmentLabel } from '@mediamanager/app-state/timeline';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { probeBrowserPlaybackTypes } from './playback-probe';
@@ -234,6 +235,9 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     await start({ position: snapshot.time, paused: snapshot.paused, maxBitrate: next.maxBitrate, audioStreamIndex: audioIndex }, true);
   }
   const active = attempt.current, player = active?.player, stream = active?.stream;
+  const matchingVersion = stream?.mediaSourceId === movie.versionId;
+  const segment = matchingVersion && state.seekable !== false && !state.ended
+    ? activeMediaSegment(movie.segments, state.time, state.duration) : undefined;
   function control(operation: Promise<void>) {
     void operation.then(() => active?.sample?.()).catch(() => { if (active === attempt.current) setError('library:playError'); });
   }
@@ -292,7 +296,13 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       </header>}
       {!nativeActive && phase !== 'playing' && <button className="start" disabled={disabled || phase !== 'idle'} onClick={() => void start()}
         aria-label={t(movie.position > 0 ? 'library:resume' : 'player:start')}><Icon name="play" /></button>}
-      {phase === 'playing' && player && <Transport state={state} video={player.video} chapters={movie.chapters.length ? movie.chapters : player.chapters} immersive={immersive}
+      {phase === 'playing' && player && segment && <button className="skip-media-segment" type="button" onClick={event => {
+        if (event.detail === 0) stage.current?.querySelector<HTMLInputElement>('.controls input[type="range"]')?.focus();
+        control(player.seek(Math.min(state.duration, segment.end)));
+      }}>{segment.label || t(skipSegmentLabel[segment.kind])}</button>}
+      {phase === 'playing' && player && <Transport state={state} video={player.video}
+        chapters={matchingVersion && movie.chapters.length ? movie.chapters : player.chapters}
+        mediaId={stream?.id} timelinePreview={matchingVersion ? movie.timelinePreview : undefined} immersive={immersive}
         onToggle={() => control(player.state().paused ? player.play() : player.pause())} onSeek={seconds => control(player.seek(seconds))}
         onFull={() => { player.setImmersive(!immersive); setImmersive(!immersive); }} onStop={() => void finish()} />}
       {nativeActive ? <><div className="native-statistics">{statistics}{trackOptions}</div>{alert}</> : statistics}

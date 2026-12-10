@@ -172,6 +172,11 @@ test('switches between movie versions with independent resume positions and chap
   ]);
   const user = 'a'.repeat(32), token = 'b'.repeat(32);
   const primaryId = '1'.repeat(32), extendedId = '2'.repeat(32);
+  const grid = new PNG({ width: 320, height: 180 });
+  for (let y = 0; y < grid.height; y++) for (let x = 0; x < grid.width; x++) {
+    grid.data.set(y >= 90 ? [0, 0, 255, 255] : [255, 0, 0, 255], (y * grid.width + x) * 4);
+  }
+  const sheet = PNG.sync.write(grid);
   const saved = new Map([[primaryId, 0], [extendedId, 150000000]]);
   const requests = [];
   let negotiations = 0;
@@ -200,6 +205,10 @@ test('switches between movie versions with independent resume positions and chap
       json(200, { User: { Id: user, Name: 'Version viewer' }, AccessToken: token });
       return;
     }
+    if (url.pathname === `/media/Videos/${primaryId}/Trickplay/160/0.jpg`
+      && url.searchParams.get('ApiKey') === token && url.searchParams.get('MediaSourceId') === extendedId) {
+      return res.writeHead(200, { 'Content-Type': 'image/png' }).end(sheet);
+    }
     if (!req.headers.authorization?.includes('Token="' + token + '"')) { json(401, {}); return; }
     if (url.pathname === '/media/Users/' + user + '/Items') {
       json(200, { Items: [{ Id: primaryId, Type: 'Movie', Name: 'Dual Cut', ProductionYear: 2026 }], TotalRecordCount: 1, StartIndex: 0 });
@@ -209,11 +218,15 @@ test('switches between movie versions with independent resume positions and chap
         RunTimeTicks: 250000000,
         Chapters: [{ StartPositionTicks: 0, Name: 'Prologue' }, { StartPositionTicks: 150000000, Name: 'Intermission' }],
         UserData: { PlaybackPositionTicks: saved.get(primaryId) ?? 0 },
+        Trickplay: { [extendedId]: { 160: { Width: 160, Height: 90, TileWidth: 2, TileHeight: 2,
+          Interval: 8000, ThumbnailCount: 4 } } },
         MediaSources: [
-          { Id: extendedId, Name: 'Extended Cut', RunTimeTicks: 350000000, Container: 'webm' },
+          { Id: extendedId, Name: 'Extended Cut', RunTimeTicks: 350000000, Container: 'webm', HasSegments: true },
           { Id: primaryId, Name: 'Theatrical', RunTimeTicks: 250000000, Container: 'webm' },
         ],
       });
+    } else if (url.pathname === '/media/MediaSegments/' + extendedId) {
+      json(200, { Items: [{ Type: 'Intro', StartTicks: 150000000, EndTicks: 210000000 }] });
     } else if (url.pathname === '/media/Users/' + user + '/Items/' + extendedId) {
       json(200, {
         Id: extendedId, Type: 'Movie', Name: 'Dual Cut', RunTimeTicks: 350000000,
@@ -256,8 +269,16 @@ test('switches between movie versions with independent resume positions and chap
   await pause.waitFor();
   await outputTone(page, 960);
   const slider = page.getByRole('slider', { name: 'Seek' });
+  assert.equal(requests.some(({ url }) => url.pathname.includes('/Trickplay/')), false);
+  await page.getByRole('button', { name: 'Skip intro' }).click();
+  await page.waitForFunction(() => Number(document.querySelector('input[type=range]')?.value) >= 21);
   await slider.press('PageUp');
   await page.waitForFunction(() => document.querySelector('input[type=range]')?.getAttribute('aria-valuetext')?.includes('Epilogue'));
+  const preview = page.locator('.seek-preview-tile');
+  await page.waitForFunction(() => document.querySelector('.seek-preview-tile img')?.naturalWidth === 320);
+  const rendered = PNG.sync.read(await preview.screenshot());
+  const pixel = (Math.floor(rendered.height / 2) * rendered.width + Math.floor(rendered.width / 2)) * 4;
+  assert.ok(rendered.data[pixel + 2] > 230 && rendered.data[pixel] < 30);
   await pause.click();
   await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
 
@@ -266,6 +287,8 @@ test('switches between movie versions with independent resume positions and chap
   assert.deepEqual(await page.locator('.library-detail dd').allTextContents(), ['0:25']);
   await page.getByRole('button', { name: 'Start playback', exact: true }).click();
   await pause.waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Skip intro' }).count(), 0);
+  assert.equal(requests.some(({ url }) => url.pathname === '/media/MediaSegments/' + primaryId), false);
   await outputTone(page, 480);
   await slider.press('PageUp');
   await page.waitForFunction(() => document.querySelector('input[type=range]')?.getAttribute('aria-valuetext')?.includes('Intermission'));

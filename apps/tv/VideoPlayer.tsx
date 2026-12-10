@@ -1,12 +1,13 @@
+import { activeMediaSegment, skipSegmentLabel, timelineFrame } from '@mediamanager/app-state/timeline';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { useCallback, useEffect, useRef, useState, type Ref } from "react";
-import { AppState, StyleSheet, Text, useTVEventHandler, View, type ViewProps } from "react-native";
+import { AppState, Image, StyleSheet, Text, useTVEventHandler, View, type ViewProps } from "react-native";
 import { Action } from "./Action";
 import { PlaybackMenus, type TrackControls } from "./PlaybackMenus";
 import type { CachedMedia } from "./media-files";
-import type { SourceExternalSubtitle, SourcePreparedStream } from '@mediamanager/plugin-sdk';
+import type { SourceExternalSubtitle, SourceMediaSegment, SourcePreparedStream, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
 import type { PlaybackTracks } from '../tauri/playback/tracks';
 
 const outputs = { auto: "common:automatic", gpu: "player:gpu", direct: "player:decoderSurface" } as const;
@@ -37,6 +38,8 @@ export interface PlaybackState {
 export interface NetworkPlayback {
   stream: SourcePreparedStream;
   position: number;
+  segments?: readonly SourceMediaSegment[];
+  timelinePreview?: SourceTimelinePreview;
   observe(state: PlaybackState, tracks: () => Promise<{ audio?: number; subtitle?: number }>): void;
 }
 export const supportsVideo = requireOptionalNativeModule("TVPlayback") !== null;
@@ -68,6 +71,8 @@ export function VideoPlayer({ item, close, insets, network }: {
   const [preferTransport, setPreferTransport] = useState(true);
   const [osdVisible, setOsdVisible] = useState(true);
   const [interactionTick, setInteractionTick] = useState(0);
+  const [previewTime, setPreviewTime] = useState<number>();
+  const [unavailableSheet, setUnavailableSheet] = useState<string>();
   const pendingSeek = useRef<{ target: number; expiresAt: number } | null>(null);
   const remoteOpen = useRef<Promise<void> | null>(null);
   const triedFallback = useRef(false);
@@ -212,6 +217,16 @@ export function VideoPlayer({ item, close, insets, network }: {
   const output = state?.outputMode;
   const duration = state && Number.isFinite(state.duration) && state.duration > 0 ? state.duration : 0;
   const rawTime = state && Number.isFinite(state.time) && state.time > 0 ? state.time : 0;
+  const segment = canSeek && !state?.ended ? activeMediaSegment(network?.segments, rawTime, duration) : undefined;
+  const preview = osdVisible && previewTime !== undefined ? timelineFrame(network?.timelinePreview, previewTime) : undefined;
+  const previewWidth = 160;
+  const previewHeight = preview ? previewWidth / preview.aspectRatio : 90;
+  function peek(delta: number) {
+    wakeOsd();
+    const pending = pendingSeek.current;
+    const from = pending && Date.now() < pending.expiresAt ? pending.target : rawTime;
+    setPreviewTime(Math.max(0, Math.min(duration, from + delta)));
+  }
   const displayTime = state?.ended && duration > 0 ? duration : Math.floor(rawTime);
   const progressPercent = osdVisible && duration > 0 ? Math.min(100, Math.max(0, (displayTime / duration) * 100)) : 0;
   const formattedNotice = state?.outputNotice
@@ -220,6 +235,12 @@ export function VideoPlayer({ item, close, insets, network }: {
 
   return <View className="flex-1 bg-black">
     {Surface ? <Surface ref={surface} source={network ? undefined : item.uri} style={StyleSheet.absoluteFill} /> : null}
+    {segment && <View className="absolute z-10 items-end" style={{ bottom: 116 + insets.paddingVertical, end: insets.paddingHorizontal }}>
+      <Action primary onFocus={wakeOsd} label={segment.label || t(skipSegmentLabel[segment.kind])} press={() => {
+        setPreferTransport(true);
+        seekTo(Math.min(duration, segment.end));
+      }} />
+    </View>}
     <View pointerEvents="box-none" className="flex-1 justify-between" style={[insets, !osdVisible && styles.osdHidden]}>
       <View style={styles.headerRow}>
         <Text numberOfLines={1} ellipsizeMode="tail" style={styles.titleText} className="text-osd text-lg px-3 py-1">{item.name}</Text>
@@ -236,6 +257,11 @@ export function VideoPlayer({ item, close, insets, network }: {
         <PlaybackMenus key={item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
           chapterTime={canSeek ? state?.time : undefined} seek={seekTo} onOpenChange={setMenuOpen} onInteract={wakeOsd}
           external={network?.stream.externalSubtitles} loadExternal={network ? loadExternal : undefined} />
+        {preview && unavailableSheet !== preview.url && <View pointerEvents="none" style={{ width: previewWidth, height: previewHeight, overflow: 'hidden' }}>
+          <Image source={{ uri: preview.url }} resizeMode="stretch" accessible={false} onError={() => setUnavailableSheet(preview.url)}
+            style={{ position: 'absolute', width: previewWidth * preview.columns, height: previewHeight * preview.rows,
+              left: -previewWidth * preview.column, top: -previewHeight * preview.row }} />
+        </View>}
         {duration > 0 ? <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants"
           accessibilityElementsHidden style={styles.progressTrack}>
           <View style={[styles.progressFill, { width: `${progressPercent}%` }]} />
@@ -244,8 +270,10 @@ export function VideoPlayer({ item, close, insets, network }: {
           <Action overlay label={t(playLabel)} preferred={preferTransport} onFocus={() => { setPreferTransport(false); wakeOsd(); }}
             press={() => command(handle => handle.setPaused(null))} />
           {canSeek && <>
-            <Action overlay onFocus={wakeOsd} label={t('player:backThirty')} press={() => seekBy(-30)} />
-            <Action overlay onFocus={wakeOsd} label={t('player:forwardThirty')} press={() => seekBy(30)} />
+            <Action overlay onFocus={() => peek(-30)} onBlur={() => setPreviewTime(undefined)} label={t('player:backThirty')}
+              press={() => { peek(-30); seekBy(-30); }} />
+            <Action overlay onFocus={() => peek(30)} onBlur={() => setPreviewTime(undefined)} label={t('player:forwardThirty')}
+              press={() => { peek(30); seekBy(30); }} />
           </>}
           <Action overlay onFocus={wakeOsd} label={t('common:statistics')} press={() => { wakeOsd(); setStatistics(value => !value); }} />
           <Text style={styles.tabularTime} className="text-osd text-lg px-2 py-1">{formatPlaybackTime(displayTime)} / {formatPlaybackTime(duration || NaN)}</Text>

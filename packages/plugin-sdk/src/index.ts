@@ -70,6 +70,11 @@ export interface SourceMediaSegment {
   label?: string;
 }
 
+export type SourceTimelinePreview =
+  | { kind: 'tiles'; urlTemplate: string; width: number; height: number; columns: number; rows: number;
+      intervalSeconds: number; frameCount: number }
+  | { kind: 'images'; aspectRatio: number; frames: readonly { time: number; url: string }[] };
+
 export interface SourceMediaVersion {
   id: string;
   name: string;
@@ -158,6 +163,7 @@ export interface SourceVideoDetail {
   chapters: readonly SourceChapter[];
   segments?: readonly SourceMediaSegment[];
   versions: readonly SourceMediaVersion[];
+  timelinePreview?: SourceTimelinePreview;
 }
 
 export interface SourceExternalSubtitle {

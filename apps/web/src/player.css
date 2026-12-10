@@ -112,6 +112,13 @@ h1 { font-weight: 600; line-height: 1.08; letter-spacing: -.045em; overflow-wrap
   pointer-events: none; overflow: hidden; border-radius: 8px; background: #171719; text-align: center;
 }
 .seek-preview img { width: min(144px, 30vw); height: auto; max-height: 90px; object-fit: contain; }
+.seek-preview-tile { position: relative; display: block; width: min(144px, 30vw); overflow: hidden; }
+.seek-preview-tile img { position: absolute; max-width: none; max-height: none; object-fit: fill; }
+.skip-media-segment {
+  position: absolute; z-index: 3; inset-inline-end: 1.5rem; inset-block-end: 5.5rem;
+  min-height: 40px; padding-inline: 22px; border-radius: 999px;
+  color: #0a0a0a; background: #ffffff; font-weight: 600;
+}
 .seek-preview .chapter { display: block; padding: 2px 6px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .seek-preview .time { display: block; padding: 2px 6px; }
 .time { font-variant-numeric: tabular-nums; font-size: 12px; }

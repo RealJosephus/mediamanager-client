@@ -1,6 +1,8 @@
+import { timelineFrame } from '@mediamanager/app-state/timeline';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { chapterTitleAt, type PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
+import type { SourceTimelinePreview } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { FilePlayback } from './file-player';
 import { watchPlayedFrames } from './played-frames';
@@ -55,6 +57,7 @@ interface Props {
   mediaId?: number | string;
   video?: HTMLVideoElement;
   chapters?: readonly PlaybackChapter[];
+  timelinePreview?: SourceTimelinePreview;
   immersive: boolean;
   onToggle(): void;
   onSeek(seconds: number): void;
@@ -71,16 +74,19 @@ function pageSeek(chapters: readonly PlaybackChapter[] | undefined, time: number
   return 0;
 }
 
-function SeekBar({ state, mediaId, video, chapters, onSeek }: Pick<Props, 'state' | 'mediaId' | 'video' | 'chapters' | 'onSeek'>) {
+function SeekBar({ state, mediaId, video, chapters, timelinePreview, onSeek }: Pick<Props,
+  'state' | 'mediaId' | 'video' | 'chapters' | 'timelinePreview' | 'onSeek'>) {
   const t = useMessages();
   const frames = useRef<ReturnType<typeof watchPlayedFrames> | null>(null);
   const source = video ?? mediaId;
   const keyboard = useRef<{ source: typeof source; from: number; to: number } | null>(null);
   const [preview, setPreview] = useState<{ source: typeof source; seconds: number; x: number; url?: string }>();
+  const [unavailableSheet, setUnavailableSheet] = useState<string>();
   const duration = Number.isFinite(state.duration) && state.duration > 0 ? state.duration : 0;
   const canSeek = duration > 0 && state.seekable !== false;
   useEffect(() => {
     setPreview(undefined);
+    setUnavailableSheet(undefined);
     keyboard.current = null;
     if (!video || !canSeek) return;
     const cache = watchPlayedFrames(video, (start, end, url) => {
@@ -103,6 +109,7 @@ function SeekBar({ state, mediaId, video, chapters, onSeek }: Pick<Props, 'state
   const hide = () => setPreview(undefined);
   const currentChapter = chapterTitleAt(chapters, state.time);
   const previewChapter = preview && chapterTitleAt(chapters, preview.seconds);
+  const tile = preview && timelineFrame(timelinePreview, preview.seconds);
   const times = { position: formatPlaybackTime(state.time), duration: formatPlaybackTime(duration) };
   const valueText = currentChapter ? t('player:seekChapterPosition', { ...times, chapter: currentChapter }) : t('player:seekPosition', times);
   return <><input aria-label={t('player:seek')} type="range" min="0" max={duration} step="0.05" value={state.time} disabled={!canSeek}
@@ -134,7 +141,12 @@ function SeekBar({ state, mediaId, video, chapters, onSeek }: Pick<Props, 'state
       onSeek(e.currentTarget.valueAsNumber);
     }} />
     {preview && preview.source === source && canSeek && <div className="seek-preview" aria-hidden="true" style={{ '--preview-x': preview.x + 'px' } as CSSProperties}>
-      {preview.url && <img src={preview.url} alt="" />}
+      {tile && unavailableSheet !== tile.url
+        ? <span className="seek-preview-tile" style={{ aspectRatio: tile.aspectRatio }}>
+          <img crossOrigin="anonymous" src={tile.url} alt="" referrerPolicy="no-referrer" onError={() => setUnavailableSheet(tile.url)}
+            style={{ width: tile.columns * 100 + '%', height: tile.rows * 100 + '%',
+              left: -tile.column * 100 + '%', top: -tile.row * 100 + '%' }} />
+        </span> : preview.url && <img src={preview.url} alt="" />}
       {previewChapter && <span className="chapter" dir="auto">{previewChapter}</span>}
       <span className="time">{formatPlaybackTime(preview.seconds)}</span>
     </div>}</>;
@@ -153,13 +165,13 @@ export function PlaybackOutput({ player, onError }: {
   </fieldset>;
 }
 
-export function Transport({ state, mediaId, video, chapters, immersive, onToggle, onSeek, onFull, onStop }: Props) {
+export function Transport({ state, mediaId, video, chapters, timelinePreview, immersive, onToggle, onSeek, onFull, onStop }: Props) {
   const t = useMessages();
   const playLabel = state.ended ? t('common:replay') : state.paused ? t('common:play') : t('common:pause');
   return <div className="controls">
     <button aria-label={playLabel} onClick={onToggle}><Icon name={state.paused || state.ended ? 'play' : 'pause'} /></button>
     <span className="time">{formatPlaybackTime(state.time)}</span>
-    <SeekBar state={state} mediaId={mediaId} video={video} chapters={chapters} onSeek={onSeek} />
+    <SeekBar state={state} mediaId={mediaId} video={video} chapters={chapters} timelinePreview={timelinePreview} onSeek={onSeek} />
     <span className="time">{formatPlaybackTime(state.duration > 0 ? state.duration : NaN)}</span>
     <button aria-label={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} onClick={onFull}><Icon name="expand" /></button>
     <button aria-label={t('player:stop')} onClick={onStop}><Icon name="close" /></button>

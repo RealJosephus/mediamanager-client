@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { beginDeviceSignIn, connectCatalog, connectSource, playbackTypes, restoreSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
+import { timelineFrame } from '../../packages/app-state/src/timeline.ts';
 
 async function listen(t, server) {
   server.listen(0, '127.0.0.1');
@@ -27,6 +28,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   const load = path => import(pathToFileURL(resolve(checkout, path)).href);
   const { createTestRuntime } = await load('tests/helpers/runtime.ts');
   const { createPostgresTestDatabase, dropPostgresTestDatabase } = await load('tests/database/postgres-fixture.ts');
+  const { nativeGuid } = await load('src/users/native.js');
+  const { mediaSegmentProviderId, embyMarkerProviderName } = await load('src/library/media-segment-service.js');
   const { waitForLibraryScan } = await load('tests/helpers/wait-for-reviewed-scan.ts');
   const { writeLocalFixtureStorage } = await load('tests/helpers/local-state-storage.ts');
   const { createNodeProxyServer } = await import(pathToFileURL(resolve(proxyCheckout, 'src/node-server.mjs')).href);
@@ -98,7 +101,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     returnAccess: 'The configured test library serves its Matroska file through AList.' });
   await writeFile(storageConfiguration, JSON.stringify(storage));
   database = await createPostgresTestDatabase(null, 'client_library');
-  runtime = await createTestRuntime({ database, serverId: randomUUID().replaceAll('-', ''),
+  runtime = await createTestRuntime({ database, importedMarkerReader: true, serverId: randomUUID().replaceAll('-', ''),
     programDataPath: join(root, 'program'), configurationDirectoryPath: join(root, 'config'), storageConfiguration,
     environment: { ...process.env, MEDIAMANAGER_STREAM_PROXY_URL: proxy,
       MEDIAMANAGER_STREAM_PROXY_SIGNING_SECRET: secret, MEDIAMANAGER_STREAM_PROXY_SEALING_SECRET: sealing },
@@ -179,7 +182,25 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     await catalog.update(original.id, 'stop', 0, true);
     const { entries } = await catalog.browse(title, 0);
     assert.deepEqual(entries.map(item => item.title), [title]);
+    const movieId = entries[0].id;
+    await database.insert('MediaSegments', { Id: randomUUID(), ItemId: nativeGuid(movieId), Type: 5, StartTicks: 10_000_000n,
+      EndTicks: 70_000_000n, SegmentProviderId: mediaSegmentProviderId(embyMarkerProviderName) });
+    await database.insert('TrickplayInfos', { ItemId: nativeGuid(movieId), Width: 160, Height: 90, Bandwidth: 3000,
+      Interval: 5000, ThumbnailCount: 4, TileWidth: 2, TileHeight: 2 });
+    const grid = join(runtime.applicationPaths.dataPath, 'trickplay', movieId.slice(0, 2), nativeGuid(movieId).toLowerCase(), '160 - 2x2');
+    await mkdir(grid, { recursive: true });
+    const tileFile = join(grid, '0.jpg');
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=red:size=320x180',
+      '-frames:v', '1', '-threads', '1', tileFile]);
     const movie = await catalog.details(entries[0].id);
+    assert.deepEqual(movie.segments, [{ kind: 'intro', start: 1, end: 7 }]);
+    const preview = timelineFrame(movie.timelinePreview, 12);
+    assert.equal(preview.row, 1);
+    assert.equal(preview.column, 0);
+    const previewResponse = await fetch(preview.url);
+    assert.equal(previewResponse.status, 200);
+    assert.match(previewResponse.headers.get('Content-Type'), /^image\/jpeg/i);
+    assert.deepEqual(Buffer.from(await previewResponse.arrayBuffer()), await readFile(tileFile));
     assert.equal(movie.position, 0);
     assert.equal(movie.duration, 60);
     assert.deepEqual(movie.chapters, [{ start: 0, title: 'Opening' }, { start: 30, title: 'Finale' }]);

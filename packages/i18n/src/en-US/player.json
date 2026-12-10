@@ -1,4 +1,9 @@
 {
+  "skipIntro": "Skip intro",
+  "skipOutro": "Skip credits",
+  "skipRecap": "Skip recap",
+  "skipPreview": "Skip preview",
+  "skipCommercial": "Skip commercial",
   "localPlayback": "Local playback",
   "dropMedia": "Drop video or audio files here to play them on this device.",
   "openFile": "Open file",

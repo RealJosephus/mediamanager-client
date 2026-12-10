@@ -201,7 +201,10 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
         mediaSourceId: target.versionId, slotId: target.slotId, directVideoProfiles: nativeDirectVideoProfiles, watchItem: target,
       });
       const session: Run = { movie: target, stream, reportedAt: 0, running: Promise.resolve(), started: false, stopped: false,
-        network: { stream, position, observe(state, tracks) {
+        network: { stream, position,
+          segments: stream.mediaSourceId === target.versionId ? target.segments : undefined,
+          timelinePreview: stream.mediaSourceId === target.versionId ? target.timelinePreview : undefined,
+          observe(state, tracks) {
           if (session.stopped) return;
           const previous = session.seen;
           session.seen = state; session.readTracks = tracks;
