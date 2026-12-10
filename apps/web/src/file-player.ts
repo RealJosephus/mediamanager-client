@@ -6,7 +6,7 @@ import { utf8WebVtt } from '@mediamanager/libmedia-custom/subtitle-text';
 import { createPlaybackPresentation, type PresentationTransport } from '@mediamanager/libmedia-custom/playback-presentation';
 import { engineChapters, type PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
 import type { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
-import { decodedPcmOutput, libraryAudioUrl, playerAudioTracks, waitForMedia, type AssociatedAudioFile, type MediaLoadOptions } from '@mediamanager/libmedia-custom/companion-audio';
+import { decodedPcmOutput, playerAudioTracks, waitForMedia, type AssociatedAudioFile, type MediaLoadOptions } from '@mediamanager/libmedia-custom/companion-audio';
 import { openHybridPlayback } from '@mediamanager/libmedia-custom/hybrid-playback';
 import { openMatroskaWindows, type SeekableMatroskaInput } from '@mediamanager/libmedia-custom/cluster-window';
 import type { MatroskaPreviewSource } from '@mediamanager/libmedia-custom/matroska-preview';
@@ -287,8 +287,8 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
       libraryAudio: files?.length ? [
         ...(movie.audioIndices.length ? [{ file: { directoryKey: '.', pathKey: 'video', input }, ext: movie.extension,
           tracks: movie.audioIndices.map(index => movie.audioTracks?.find(track => track.index === index) ?? { index }) }] : []),
-        ...files.map(({ format, tracks }) => ({ file: { directoryKey: '.', pathKey: String(tracks[0]!.index),
-          input: libraryAudioUrl(input, tracks[0]!.index, format) }, ext: format, tracks })),
+        ...files.map(({ format, tracks, url }) => ({ file: { directoryKey: '.', pathKey: String(tracks[0]!.index), input: url },
+          ext: format, tracks })),
       ] : undefined,
       startTime: movie.startTime, audioIndex: movie.isHls ? undefined : movie.audioIndex, isHls: movie.isHls, playMethod: movie.playMethod,
       cluster: filtered, isLive: movie.isLive, groupTransport: movie.groupTransport,

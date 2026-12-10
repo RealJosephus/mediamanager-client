@@ -34,7 +34,7 @@ interface PlaybackHandle extends TrackControls {
   updateForegroundMask(revision: number, update: string): Promise<void>;
   playbackFilter(revision: number, request: string): Promise<string>;
   setVideoShaders(revision: number, selection: string): Promise<void>;
-  loadLibraryAudio(revision: number, index: number, format: string): Promise<string>;
+  loadLibraryAudio(revision: number, url: string): Promise<string>;
   audioDelay(revision: number, milliseconds: number): Promise<void>;
   loadRemoteSubtitle(revision: number, url: string, title: string, language: string): Promise<number>;
   playbackState(includeStatistics: boolean): Promise<string>;
@@ -155,9 +155,9 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
   const nativeAudio = useMemo(() => {
     const s = network?.stream;
     if (s?.playMethod !== 'DirectPlay' || !s.externalAudio?.length || s.isLive || s.protectedContent) return;
-    return nativeLibraryAudio(s.externalAudio, s.audioIndices, s.audioTracks, async ({ revision, index, format }) => {
+    return nativeLibraryAudio(s.externalAudio, s.audioIndices, s.audioTracks, async ({ revision, url }) => {
       if (!surface.current) throw new Error(t('player:stateUnavailable'));
-      return surface.current.loadLibraryAudio(revision, index, format);
+      return surface.current.loadLibraryAudio(revision, url);
     });
   }, [network, t]);
   const audioControls = useMemo<LibraryAudioControls | undefined>(() => {

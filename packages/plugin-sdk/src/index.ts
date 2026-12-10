@@ -214,6 +214,8 @@ export interface SourceAudioTrack {
 
 /** One server-indexed sidecar. Tracks are in audio demux order, even when other stream types intervene. */
 export interface SourceExternalAudioFile {
+  /** Source-authorized HTTP(S) URL for the whole sidecar on the stream's origin. */
+  url: string;
   format: 'mka' | 'flac' | 'dts';
   tracks: readonly SourceAudioTrack[];
 }

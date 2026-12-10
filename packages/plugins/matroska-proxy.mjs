@@ -89,7 +89,9 @@ export function profileMatroskaProxy({ source, userId, deviceId, storage, token,
       try {
         const stream = await consent();
         if (!stream || currentGeneration !== generation) return;
-        const current = active = { selection, stream, lifetime: new AbortController() };
+        /** @type {Active} */
+        const current = { selection, stream, lifetime: new AbortController() };
+        active = current;
         const matroskaWindows = await issue(current);
         if (matroskaWindows && current === active) {
           current.initialEndpoint = matroskaWindows.endpoint;

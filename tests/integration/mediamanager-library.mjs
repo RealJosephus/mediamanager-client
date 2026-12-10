@@ -12,7 +12,6 @@ import { beginDeviceSignIn, connectCatalog, connectSource, playbackTypes, restor
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
-import { libraryAudioUrl } from '../../packages/libmedia-custom/src/companion-audio.ts';
 import { timelineFrame } from '../../packages/app-state/src/timeline.ts';
 
 async function listen(t, server) {
@@ -148,7 +147,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.equal(direct.playMethod, 'DirectPlay');
       assert.deepEqual(direct.externalAudio?.map(file => file.format).sort(), ['dts', 'flac', 'mka']);
       for (const file of direct.externalAudio) {
-        const url = libraryAudioUrl(direct.url, file.tracks[0].index, file.format);
+        const url = file.url;
         const response = await fetch(url, { headers: { Range: 'bytes=8-47' }, redirect: 'error' });
         assert.equal(response.status, 206);
         assert.deepEqual(Buffer.from(await response.arrayBuffer()), (await readFile(sidecars[file.format])).subarray(8, 48));

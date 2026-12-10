@@ -3,8 +3,7 @@ import type { PlaybackTracks } from './tracks';
 
 export interface LibraryAudioBinding {
   revision: number;
-  index: number;
-  format: SourceExternalAudioFile['format'];
+  url: string;
 }
 
 /** mpv IDs belong to one file load. Server indices belong to the negotiated edition. */
@@ -28,7 +27,7 @@ export function nativeLibraryAudio(files: readonly SourceExternalAudioFile[], em
       refresh(list);
       const file = files.find(entry => entry.tracks.some(track => track.index === index));
       if (!ids.has(index) && file && list.revision) {
-        const result: unknown = JSON.parse(await bind({ revision: list.revision, index: file.tracks[0]!.index, format: file.format }));
+        const result: unknown = JSON.parse(await bind({ revision: list.revision, url: file.url }));
         if (revision !== list.revision || !Array.isArray(result) || result.length !== file.tracks.length ||
           !result.every(id => Number.isSafeInteger(id) && id > 0) || new Set(result).size !== result.length)
           throw new Error('Library audio track list changed');

@@ -1075,7 +1075,15 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         const audioIndex = audio?.Index !== undefined && audioTracks.some(track => track.index === audio.Index) ? audio.Index : undefined;
         if (typeof result.PlaySessionId !== 'string' || !guid.test(result.PlaySessionId)) throw new Error('response');
         if (useDirectPlay) {
-          const externalAudio = localSidecars ? associated : [];
+          const externalAudio = localSidecars ? associated.flatMap(file => {
+            const first = file.tracks[0];
+            if (!first) return [];
+            const path = 'Videos/' + encodeURIComponent(itemId) + '/' + encodeURIComponent(String(source.Id))
+              + '/Audios/' + first.index + '/Stream.' + file.format;
+            const url = new URL(path, root);
+            url.searchParams.set('ApiKey', token);
+            return [{ ...file, url: url.href }];
+          }) : [];
           const externalSubtitles = collectExternalSubtitles(Boolean(decoder && !format));
           const subtitleIndices = [...new Set([...embeddedSubtitleIndices, ...externalSubtitles.map(entry => entry.index)])].sort((a, b) => a - b);
           const qualities = buildQualities(sourceBitrate, true, Boolean(source.SupportsTranscoding && canPlayHls), false, undefined);
@@ -1084,7 +1092,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
           const url = new URL('Videos/' + encodeURIComponent(itemId) + '/stream', root);
           url.search = new URLSearchParams({ Static: 'true', MediaSourceId: String(source.Id), DeviceId: deviceId,
             PlaySessionId: playback.id, ApiKey: token }).toString();
-          const delivery = await resolveDelivery(url);
+          const delivery = externalAudio.length ? { url: url.href } : await resolveDelivery(url);
           const matroskaWindows = !externalAudio.length && delivery.streamStripStats && containers.some(value => value === 'mkv' || value === 'matroska')
             ? { endpoint: delivery.url, fallbackEndpoint: delivery.fallbackUrl,
               windowParameter: 'mkvWindow', tracksParameter: 'mkvTracks' } : undefined;

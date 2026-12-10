@@ -156,9 +156,9 @@ async fn playback_track_delay(
 }
 
 #[tauri::command]
-async fn load_library_audio(webview: Webview, revision: u64, index: u32, format: String) -> Result<String, String> {
+async fn load_library_audio(webview: Webview, revision: u64, url: String) -> Result<String, String> {
     if webview.label() != "player" { return Err("Player window required".into()); }
-    let reply = call(webview, "loadLibraryAudio", json!({ "revision": revision, "index": index, "format": format })).await?;
+    let reply = call(webview, "loadLibraryAudio", json!({ "revision": revision, "url": url })).await?;
     reply["value"].as_str().map(str::to_owned).ok_or("Invalid library audio reply".into())
 }
 

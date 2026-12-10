@@ -188,9 +188,9 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         }
     }
 
-    func loadLibraryAudio(revision: UInt64, index: UInt32, format: String) throws -> String {
+    func loadLibraryAudio(revision: UInt64, url: String) throws -> String {
         guard !protectedSource, !usingMovieSamples, let player,
-              let ids = mm_ios_player_library_audio(player, revision, index, format) else { throw NativePlaybackError("Library audio unavailable") }
+              let ids = mm_ios_player_library_audio(player, revision, url) else { throw NativePlaybackError("Library audio unavailable") }
         defer { mm_ios_player_free_string(ids) }
         return String(cString: ids)
     }

@@ -484,13 +484,26 @@ export function createLibraryHub(
       ? hub.update(id, 'stop', binding.position, binding.paused, binding.tracks) : undefined));
   }
 
+  function sidecarsBelongToStream(stream: SourcePreparedStream) {
+    if (!stream.externalAudio?.length) return true;
+    try {
+      const { origin } = new URL(stream.url);
+      return stream.externalAudio.every(file => {
+        const url = new URL(file.url);
+        return (url.protocol === 'https:' || url.protocol === 'http:') && url.origin === origin
+          && !url.username && !url.password && !url.hash;
+      });
+    } catch { return false; }
+  }
+
   function preparePlayback(slotId: string, session: SourceSession, position: number,
     prepare: () => Promise<SourcePreparedStream>, watchFor?: (stream: SourcePreparedStream) => PlaybackBinding['watch']) {
     if (closed || disconnecting.has(slotId)) throw new Error('closed');
     const generation = releaseGeneration;
     const pending = (async () => {
       const stream = await prepare();
-      if (generation !== releaseGeneration || disconnecting.has(slotId) || runtimes.get(slotId)?.session !== session) {
+      if (generation !== releaseGeneration || disconnecting.has(slotId) || runtimes.get(slotId)?.session !== session
+        || !sidecarsBelongToStream(stream)) {
         await session.update?.(stream.id, 'stop', position, true);
         throw new Error('request');
       }
