@@ -12,6 +12,7 @@ import {
   type RegisteredSourcePluginInfo, type WatchSyncDestination,
 } from './library-source';
 import { LibraryWatchHistory } from './library-watch-history';
+import { downloadableEdition, LibraryDownloads } from './library-downloads';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 
@@ -103,6 +104,9 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   const [bookPage, setBookPage] = useState<LibraryPage & { slotId: string }>();
   const [book, setBook] = useState<LibraryBook>();
   const [photosOpen, setPhotosOpen] = useState(false);
+  const [canStoreDownloads, setCanStoreDownloads] = useState(false);
+  const [downloadSlotId, setDownloadSlotId] = useState<string>();
+  const [failedDownloadSlot, setFailedDownloadSlot] = useState<string>();
   const [musicOpen, setMusicOpen] = useState(false);
   const [page, setPage] = useState<LibraryPage>();
   const [seriesPage, setSeriesPage] = useState<LibrarySeriesPage>();
@@ -160,7 +164,8 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
       const request = ++revision;
       try {
         if (restore) await worker.call('restorePersistedState');
-        const [list, saved] = await Promise.all([worker.call('listPlugins'), worker.call('listSlots')]);
+        const [list, saved, hasOfflineStore] = await Promise.all([worker.call('listPlugins'), worker.call('listSlots'), worker.call('downloadsAvailable')]);
+        const canDownload = hasOfflineStore && (!import.meta.env.PROD || 'serviceWorker' in navigator);
         if (!active || request !== revision) return;
         const firstLoad = !loaded;
         const needsCatalog = firstLoad || !hadConnections;
@@ -173,6 +178,9 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
           setFieldValues(defaultValuesForSchema(initial.uiSchema));
         }
         setSlots(saved.slots);
+        setDownloadSlotId(id => saved.slots.some(slot => slot.slotId === id) ? id : undefined);
+        setMovie(current => current?.slotId && !saved.slots.some(slot => slot.slotId === current.slotId) ? undefined : current);
+        setCanStoreDownloads(canDownload);
         setActiveSlotId(saved.activeSlotId);
         if (!saved.slots.some(slot => slot.playable && !slot.isApiKeyAdmin && slot.capabilities.includes('music'))) setMusicOpen(false);
         if (!saved.slots.length) {
@@ -186,6 +194,13 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
         }
         if (!needsCatalog) return;
         const media = saved.slots.filter(slot => !slot.isApiKeyAdmin);
+        if (canDownload && !navigator.onLine) {
+          const eligible = media.filter(slot => slot.capabilities.includes('offlineDownload'));
+          if (eligible.length) {
+            setDownloadSlotId((eligible.find(slot => slot.slotId === saved.activeSlotId) ?? eligible[0])!.slotId);
+            return;
+          }
+        }
         if (!media.length) {
           setSourcesOpen(true);
           if (firstLoad && saved.slots.length === 1) setAdminSlotId(saved.slots[0]?.slotId);
@@ -231,7 +246,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
 
   useEffect(() => {
     const worker = source.current;
-    if (!worker || !visible || busy || movie || book || photosOpen || musicOpen || metadataOnlyItem || !invalidated.size) return;
+    if (!worker || !visible || busy || movie || book || photosOpen || musicOpen || downloadSlotId || metadataOnlyItem || !invalidated.size) return;
     const slotsToRefresh = mergedView && !showId ? [...invalidated.keys()] : scopedSlotId ? [scopedSlotId] : [];
     if (!slotsToRefresh.some(id => invalidated.has(id))) return;
     let active = true;
@@ -286,7 +301,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
       });
     }, 350);
     return () => { active = false; clearTimeout(timer); };
-  }, [visible, busy, movie, book, photosOpen, musicOpen, metadataOnlyItem, invalidated, mergedView, scopedSlotId, showId, section, seasonId,
+  }, [visible, busy, movie, book, photosOpen, musicOpen, downloadSlotId, metadataOnlyItem, invalidated, mergedView, scopedSlotId, showId, section, seasonId,
     search, seriesSearch, bookSearch, visibleRows]);
 
   useEffect(() => {
@@ -317,6 +332,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   }
 
   function reset() {
+    setDownloadSlotId(undefined);
     setSlots([]); setActiveSlotId(undefined); setMergedMode(false); setAddingSource(false); setSourcesOpen(false);
     setSection('movies'); setPage(undefined); setSeriesPage(undefined); setNextUpPage(undefined); setMergedPage(undefined);
     setActiveMergedEntry(undefined); setMetadataOnlyItem(undefined);
@@ -711,6 +727,9 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   const hasPlayableSlot = slots.some(slot => slot.playable);
   const readerSlots = slots.filter(slot => slot.playable && slot.capabilities.includes('reader'));
   const photoSlots = slots.filter(slot => slot.playable && slot.capabilities.includes('photos'));
+  const downloadSlots = canStoreDownloads ? slots.filter(slot => slot.playable && slot.capabilities.includes('offlineDownload')) : [];
+  const downloadSlot = downloadSlots.find(slot => slot.slotId === downloadSlotId);
+  const download = movie && downloadSlots.some(slot => slot.slotId === movie.slotId) ? downloadableEdition(movie) : undefined;
   const musicSlots = mediaSlots.filter(slot => slot.playable && slot.capabilities.includes('music'));
   const showMergedList = Boolean(mergedPage && (effectiveMerged || (!hasPlayableSlot && (section === 'movies' || section === 'shows'))));
 
@@ -758,6 +777,10 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   if (adminSlot && source.current) return <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
     <LibraryAdmin key={adminSlot.slotId} slot={adminSlot} source={source.current} locale={locale} close={() => setAdminSlotId(undefined)} />
   </Suspense>;
+
+  if (downloadSlot && source.current) return <LibraryDownloads key={downloadSlot.slotId} source={source.current}
+    slots={downloadSlots} slot={downloadSlot} choose={setDownloadSlotId} startFailed={failedDownloadSlot === downloadSlot.slotId}
+    close={() => { setDownloadSlotId(undefined); setFailedDownloadSlot(undefined); }} />;
 
   if (book && source.current) return <section className="server-library">
     <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
@@ -855,6 +878,9 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
               onClick={() => browseNextUp(0)}>{t('library:nextUp')}</button>}
             {readerSlots.length > 0 && section !== 'books' && <button className="secondary" disabled={busy}
               onClick={() => browseBooks(bookSearch)}>{t('library:books')}</button>}
+            {downloadSlots.length > 0 && <button className="secondary" onClick={() => {
+              setDownloadSlotId((downloadSlots.find(slot => slot.slotId === activeSlotId) ?? downloadSlots[0])!.slotId);
+            }}>{t('library:downloads')}</button>}
             {photoSlots.length > 0 && <button className="secondary" disabled={busy} onClick={() => setPhotosOpen(true)}>{t('player:photos')}</button>}
             {musicSlots.length > 0 && <button className="secondary" disabled={busy} onClick={() => setMusicOpen(true)}>{t('library:music')}</button>}
           </div>
@@ -1082,6 +1108,15 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
         </fieldset>}
         {source.current && <LibraryMoviePlayer key={(movie.slotId ?? '') + ':' + movie.id + ':' + movie.versionId} movie={movie} source={source.current} release={release} disabled={busy} playback={playback}
           onStopped={() => void run(active => active.call('details', movie.id, movie.versionId, movie.slotId), setMovie)} />}
+        {download && <button className="secondary" type="button" disabled={busy} onClick={() => {
+          const worker = source.current!;
+          void navigator.storage.persist?.().catch(() => undefined);
+          setFailedDownloadSlot(undefined);
+          setDownloadSlotId(download.slotId);
+          void worker.call('startDownload', download).catch(() => {
+            if (worker === source.current) setFailedDownloadSlot(download.slotId);
+          });
+        }}>{t('library:saveOffline')}</button>}
         {movie.favorite !== undefined && <button className="secondary" type="button" aria-pressed={movie.favorite} disabled={busy}
           onClick={() => void run(active => active.call('setFavorite', movie, !movie.favorite), setMovie)}>Favorite</button>}
         {movie.year && <p>{movie.year}</p>}

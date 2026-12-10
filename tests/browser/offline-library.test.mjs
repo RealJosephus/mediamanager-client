@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+import { preview } from 'vite';
+
+for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : 'pause in a second tab')
+  + ', resume and play a ' + (decoder ? 'decoder-backed Matroska' : 'native WebM')
+  + ' edition from OPFS on a cold offline launch', { timeout: 60000 }, async t => {
+  const tmp = await mkdtemp(join(tmpdir(), 'mm-offline-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const extension = decoder ? 'mkv' : 'webm', contentType = decoder ? 'video/x-matroska' : 'video/webm';
+  const file = join(tmp, 'sample.' + extension);
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=8', '-t', '6',
+    '-an', '-c:v', decoder ? 'libx264' : 'libvpx', '-threads', '1', '-pix_fmt', 'yuv420p', file]);
+  const bytes = await readFile(file), split = 2048;
+  assert.ok(bytes.length > split);
+  const installing = Promise.withResolvers(), installStopped = Promise.withResolvers();
+  const app = await preview({ root: fileURLToPath(new URL('../../apps/web', import.meta.url)), logLevel: 'error',
+    plugins: decoder ? [{ name: 'pause-offline-decoder-install', enforce: 'pre', configurePreviewServer(server) {
+      let held = false;
+      server.middlewares.use((req, res, next) => {
+        if (held || !req.url?.endsWith('/avplayer/avplayer.js')) return next();
+        held = true;
+        res.on('close', installStopped.resolve);
+        installing.resolve();
+      });
+    } }] : [],
+    build: { outDir: process.env.MM_OFFLINE_TEST_DIST || 'dist' }, preview: { host: '127.0.0.1', port: 0 } });
+  t.after(() => { app.httpServer.closeAllConnections(); return app.close(); });
+  const origin = 'http://127.0.0.1:' + app.httpServer.address().port;
+  const user = '1'.repeat(32), movie = '2'.repeat(32), edition = '3'.repeat(32);
+  const item = { Id: movie, Type: 'Movie', Name: 'Offline fixture', RunTimeTicks: 60000000 };
+  const downloads = [], unexpected = [];
+  const closed = Promise.withResolvers();
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost'), path = url.pathname;
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, ETag');
+    if (req.method === 'OPTIONS') {
+      res.setHeader('Access-Control-Allow-Headers', req.headers['access-control-request-headers'] ?? 'Authorization');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      return res.writeHead(204).end();
+    }
+    const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (path === '/sub/Users/AuthenticateByName') return json({ AccessToken: 'offline-fixture-token',
+      User: { Id: user, Name: 'Viewer', Policy: { EnableContentDownloading: true, SyncPlayAccess: 'None' } }, ServerId: 'offline-fixture' });
+    if (!req.headers.authorization?.includes('Token="offline-fixture-token"')) return res.writeHead(401).end();
+    if (path === '/sub/Users/' + user + '/Items') return json({ Items: [item], TotalRecordCount: 1 });
+    if (path === '/sub/Users/' + user + '/Items/' + movie) return json({ ...item, CanDownload: false,
+      MediaSources: [{ Id: edition, Name: 'Extended', Container: extension }, { Id: movie, Name: 'Original', Container: extension }] });
+    if (path === '/sub/Users/' + user + '/Items/' + edition) return json({ ...item, Id: edition, CanDownload: true });
+    if (path === '/sub/Items/' + edition + '/Download') {
+      downloads.push({ range: req.headers.range, validator: req.headers['if-range'], search: url.search });
+      if (downloads.length === 1) {
+        res.writeHead(200, { 'Content-Type': contentType, ETag: '"cut-1"', 'Content-Length': bytes.length });
+        res.on('close', closed.resolve);
+        return res.write(bytes.subarray(0, split));
+      }
+      res.writeHead(206, { 'Content-Type': contentType, ETag: '"cut-1"', 'Content-Length': bytes.length - split,
+        'Content-Range': `bytes ${split}-${bytes.length - 1}/${bytes.length}` });
+      return res.end(bytes.subarray(split));
+    }
+    if (path === '/sub/Sessions/Logout') return res.writeHead(204).end();
+    unexpected.push(path);
+    return res.writeHead(404).end();
+  });
+  server.on('upgrade', (_req, socket) => socket.destroy());
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const context = await browser.newContext();
+  await context.route(/^https?:\/\/(?!127\.0\.0\.1:)/, route => route.abort());
+  const button = (page, name) => page.getByRole('button', { name, exact: true });
+  async function library() {
+    const page = await context.newPage();
+    await page.goto(origin);
+    await button(page, 'Media library').click();
+    return page;
+  }
+  const page = await library();
+  await page.getByLabel('Server URL').fill('http://127.0.0.1:' + server.address().port + '/sub');
+  await page.getByLabel('Username').fill('Viewer');
+  await button(page, 'Sign in').click();
+  await button(page, item.Name).click();
+  const versions = page.getByRole('group', { name: 'Version' });
+  await versions.getByRole('button').click();
+  await versions.getByRole('option', { name: 'Original' }).click();
+  await versions.getByRole('button', { name: 'Version Original' }).waitFor();
+  assert.equal(await button(page, 'Save offline').count(), 0);
+  await versions.getByRole('button').click();
+  await versions.getByRole('option', { name: 'Extended' }).click();
+  await button(page, 'Save offline').click();
+  await page.waitForFunction(n => document.querySelector('progress')?.value === n, split);
+
+  const second = await library();
+  await button(second, 'Downloads').click();
+  if (decoder) await page.close();
+  else await button(second, 'Pause').click();
+  await closed.promise;
+  await button(second, 'Resume download').waitFor();
+  if (!page.isClosed()) await page.close();
+  await second.reload();
+  await button(second, 'Media library').click();
+  await button(second, 'Downloads').click();
+  await button(second, 'Resume download').click();
+  if (decoder) {
+    await installing.promise;
+    await button(second, 'Pause').click();
+    await installStopped.promise;
+    await button(second, 'Resume download').click();
+  }
+  await button(second, 'Play offline').waitFor();
+  assert.ok(await second.evaluate(async () => (await caches.keys()).some(name => name.startsWith('mediamanager-download-player:'))));
+  assert.equal(await second.evaluate(async () => (await caches.keys()).some(name => name.startsWith('mediamanager-download-decoder:'))), decoder);
+  assert.deepEqual(downloads, [{ range: undefined, validator: undefined, search: '' },
+    { range: 'bytes=' + split + '-', validator: '"cut-1"', search: '' }]);
+  await second.close();
+
+  await context.setOffline(true);
+  const offline = await library();
+  await button(offline, 'Play offline').click();
+  await button(offline, 'Start playback').click();
+  await offline.waitForFunction(() => document.querySelector('video')?.currentTime > 0.3
+    || Number(document.querySelector('input[aria-label="Seek"]')?.value) > 0.3);
+  await button(offline, 'Stop playback').click();
+  await button(offline, 'Play offline').click();
+  await button(offline, 'Resume playback').click();
+  await button(offline, 'Stop playback').waitFor();
+  await context.setOffline(false);
+  const account = await library();
+  await button(account, 'Sign out').click();
+  await button(offline, 'Sign in').waitFor();
+  assert.equal(await offline.locator('video').count(), 0);
+  assert.deepEqual(await offline.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    return Array.fromAsync((await root.getDirectoryHandle('offline-media')).keys());
+  }), []);
+  assert.deepEqual(unexpected, []);
+});

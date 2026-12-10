@@ -4,15 +4,20 @@ import { createLibraryHub } from '@mediamanager/app-state/library';
 import type { LibraryRequest } from './library-source';
 import { openWebMediaStore } from './web-sqlite';
 import { libraryServicesFromPort } from './library-host-port';
+import type { OfflineDownloads } from './offline-media';
+import { pinOfflinePlayer } from './offline-player-assets';
 
 const initialLocale = typeof navigator !== 'undefined' && typeof navigator.language === 'string' && navigator.language
   ? navigator.language : 'en-US';
 let hubReady: Promise<ReturnType<typeof createLibraryHub>> | undefined;
 let hostPort: MessagePort | undefined;
+let downloads: OfflineDownloads | undefined;
 
 async function initialize() {
   const host = hostPort ? libraryServicesFromPort(hostPort) : undefined;
-  const store = host?.store ?? (await openWebMediaStore()).store;
+  const webStore = host ? undefined : (await openWebMediaStore()).store;
+  downloads = webStore?.downloads;
+  const store = host?.store ?? webStore!;
   const hub = createLibraryHub(discoverSourcePlugins(), version, { locale: initialLocale, mediaStore: store, fetchSource: host?.fetchSource });
   await hub.restorePersistedState();
   return hub;
@@ -20,9 +25,16 @@ async function initialize() {
 
 async function execute(command: LibraryRequest) {
   const hub = await (hubReady ??= initialize());
+  async function offline(slotId: string) {
+    if (!downloads) throw new Error('unsupported');
+    const { slots } = await hub.listSlots();
+    if (!slots.some(slot => slot.slotId === slotId && slot.userId && slot.playable && !slot.isApiKeyAdmin
+      && slot.capabilities.includes('offlineDownload'))) throw new Error('forbidden');
+    return downloads;
+  }
   switch (command.method) {
     case 'restorePersistedState': return hub.restorePersistedState();
-    case 'release': return hub.release();
+    case 'release': await Promise.all([hub.release(), downloads?.close()]); return;
     case 'setLocale': return hub.setLocale(...command.args);
     case 'resolveDeliveryRoute': return hub.resolveDeliveryRoute(...command.args);
     case 'listPlugins': return hub.listPlugins();
@@ -46,6 +58,21 @@ async function execute(command: LibraryRequest) {
     case 'albumTracks': return hub.albumTracks(...command.args);
     case 'prepareTrack': return hub.prepareTrack(...command.args);
     case 'bookManifest': return hub.bookManifest(...command.args);
+    case 'downloadsAvailable': return !!downloads;
+    case 'listDownloads': return (await offline(command.args[0])).list(...command.args);
+    case 'startDownload':
+    case 'resumeDownload': {
+      const key = command.args[0];
+      return (await offline(key.slotId)).start(key, async request => {
+        await pinOfflinePlayer(request.signal);
+        return hub.openDownload(key.slotId, key.itemId, key.versionId, request);
+      },
+        command.method === 'startDownload' ? command.args[0] : undefined);
+    }
+    case 'pauseDownload': return (await offline(command.args[0].slotId)).pause(...command.args);
+    case 'removeDownload': return (await offline(command.args[0].slotId)).remove(...command.args);
+    case 'openDownloadedFile': return (await offline(command.args[0].slotId)).open(...command.args);
+    case 'saveOfflinePosition': return (await offline(command.args[0].slotId)).savePosition(...command.args);
     case 'reportBookProgress': return hub.reportBookProgress(...command.args);
     case 'selectSlot': return hub.selectSlot(...command.args);
     case 'moveSlot': return hub.moveSlot(...command.args);
@@ -101,7 +128,7 @@ self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePor
     respond(data, () => next);
     return;
   }
-  if (data.method === 'prepare' || data.method === 'update' || data.method === 'reportBookProgress' || data.method === 'release') {
+  if (data.method === 'prepare' || data.method === 'update' || data.method === 'reportBookProgress' || data.method === 'saveOfflinePosition' || data.method === 'release') {
     // Playback negotiation and stop/progress updates serialize on their own priority lane.
     const next = playbackLane.then(() => execute(data));
     playbackLane = next.then(() => undefined, () => undefined);

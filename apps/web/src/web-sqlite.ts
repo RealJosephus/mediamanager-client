@@ -1,9 +1,27 @@
 import { Factory, SQLITE_OPEN_CREATE, SQLITE_OPEN_READWRITE, SQLITE_ROW } from '@journeyapps/wa-sqlite';
 import SQLiteModule from '@journeyapps/wa-sqlite/dist/wa-sqlite-async.mjs';
 import wasmUrl from '@journeyapps/wa-sqlite/dist/wa-sqlite-async.wasm?url';
-import { ClientMediaStore, initializeSchema, selectWebSqliteVfs, type SqlRow, type SqlValue } from '@mediamanager/sqlite-engine';
+import { ClientMediaStore, initializeSchema, selectWebSqliteVfs, type SqlExecutor, type SqlRow, type SqlValue } from '@mediamanager/sqlite-engine';
 import schema from '@mediamanager/sqlite-engine/schema.sql?raw';
 import { IndexedDbLocks } from './indexeddb-locks';
+import { downloadChannel, OfflineDownloads } from './offline-media';
+import { opfsMediaFiles } from './offline-files';
+import { prepareOfflinePlayback } from './offline-player-assets';
+
+class WebMediaStore extends ClientMediaStore {
+  readonly downloads?: OfflineDownloads;
+
+  constructor(db: SqlExecutor, root?: FileSystemDirectoryHandle) {
+    super(db);
+    if (root && typeof BroadcastChannel === 'function') this.downloads = new OfflineDownloads(db, opfsMediaFiles(root),
+      this, navigator.locks, new BroadcastChannel(downloadChannel), prepareOfflinePlayback);
+  }
+
+  override deleteConnectionSlot(slotId: string) {
+    const remove = () => super.deleteConnectionSlot(slotId);
+    return this.downloads ? this.downloads.disconnect(slotId, remove) : remove();
+  }
+}
 
 type RegisteredVfs = Parameters<ReturnType<typeof Factory>['vfs_register']>[0];
 type IndexedDbVfsFactory = {
@@ -11,7 +29,7 @@ type IndexedDbVfsFactory = {
     Promise<RegisteredVfs & { close(): Promise<void> }>;
 };
 
-export async function openWebMediaStore() {
+export async function openWebMediaStore(withDownloads = true) {
   let { vfs } = selectWebSqliteVfs({
     isSecureContext: self.isSecureContext,
     hasOpfsSyncAccessHandle: typeof navigator.storage?.getDirectory === 'function'
@@ -84,7 +102,9 @@ export async function openWebMediaStore() {
       };
       await executor.exec('PRAGMA temp_store = MEMORY; PRAGMA synchronous = FULL;');
       await initializeSchema(executor, schema);
-      return { store: new ClientMediaStore(executor), vfs };
+      const store = new WebMediaStore(executor, withDownloads ? opfsRoot : undefined);
+      await store.downloads?.cleanDisconnectedSlots().catch(() => undefined);
+      return { store, vfs };
     } catch (error) {
       try { if (database !== undefined) await sqlite.close(database); }
       finally {

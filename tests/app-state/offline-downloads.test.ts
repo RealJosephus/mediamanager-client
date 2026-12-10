@@ -1,0 +1,277 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import test, { type TestContext } from 'node:test';
+import { OfflineDownloads, type DownloadItem } from '../../apps/web/src/offline-media.ts';
+import type { OfflineFiles } from '../../apps/web/src/offline-files.ts';
+import { openDownloadBody, writeDownloadBody } from '../../apps/web/src/offline-transfer.ts';
+import { createLibraryHub } from '../../packages/app-state/src/library.ts';
+import { createConnectionSlot } from '../../packages/host-core/src/index.ts';
+import { ClientMediaStore, type SqlExecutor, type SqlRow } from '../../packages/sqlite-engine/src/index.ts';
+import type { SourceDownloadRequest, SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
+
+const item: DownloadItem = { slotId: 'alice', itemId: 'movie', versionId: 'cut', title: 'A movie', edition: 'A cut',
+  extension: 'mp4', duration: 100, position: 0, type: 'movie', chapters: [] };
+const full = (body: string, etag = '"first"') => new Response(body, {
+  headers: { ETag: etag, 'Content-Type': 'video/mp4', 'Content-Length': String(body.length) },
+});
+
+async function waitForBytes(downloads: OfflineDownloads, bytes: number) {
+  const deadline = Date.now() + 3000;
+  while (!(await downloads.list('alice')).some(entry => entry.bytes === bytes)) {
+    if (Date.now() >= deadline) assert.fail('The transfer did not checkpoint ' + bytes + ' bytes.');
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+}
+
+async function fixture(t: TestContext) {
+  const sqlite = new DatabaseSync(':memory:');
+  t.after(() => sqlite.close());
+  sqlite.exec(await readFile(new URL('../../packages/sqlite-engine/schema/schema.sql', import.meta.url), 'utf8'));
+  const db: SqlExecutor = { exec: sql => sqlite.exec(sql),
+    run(sql, params = []) { sqlite.prepare(sql).run(...params); },
+    query: (sql, params = []) => sqlite.prepare(sql).all(...params) as SqlRow[] };
+  const store = new ClientMediaStore(db);
+  for (const id of ['alice', 'bob']) await store.upsertConnectionSlot(createConnectionSlot({ slotId: id, pluginId: 'fixture',
+    serverId: 'same-server', serverName: 'Server', userId: id, deviceId: 'device', capabilities: ['playback', 'offlineDownload'] }));
+  const chunks = new Map<string, File>();
+  const files: OfflineFiles = {
+    async slots() { return [...new Set([...chunks.keys()].map(path => path.split('/')[0]!))]; },
+    async write(slot, file, index, data) { chunks.set([slot, file, index].join('/'), new File([data.slice()], 'chunk')); },
+    async parts(slot, file, count, bytes) {
+      const parts = Array.from({ length: count }, (_, index) => {
+        const part = chunks.get([slot, file, index].join('/'));
+        if (!part) throw new Error('missing');
+        return part;
+      });
+      if (parts.reduce((sum, part) => sum + part.size, 0) !== bytes) throw new Error('missing');
+      return parts;
+    },
+    async remove(slot, file) {
+      const prefix = file ? slot + '/' + file + '/' : slot + '/';
+      for (const key of chunks.keys()) if (key.startsWith(prefix)) chunks.delete(key);
+    },
+  };
+  const channel = crypto.randomUUID();
+  function worker(preparePlayback?: (file: File, signal: AbortSignal) => Promise<void>) {
+    const downloads = new OfflineDownloads(db, files, store, navigator.locks, new BroadcastChannel(channel), preparePlayback);
+    t.after(() => downloads.close());
+    return downloads;
+  }
+  return { db, files, chunks, store, worker };
+}
+
+test('download rows, bytes and local playback positions stay with their account and edition through deletion and logout', async t => {
+  const { store, chunks, worker } = await fixture(t);
+  const downloads = worker(), anotherTab = worker();
+  const bob = { ...item, slotId: 'bob' }, alternate = { ...item, versionId: 'alternate' };
+  await Promise.all([downloads.start(item, async () => full('original'), item),
+    downloads.start(bob, async () => full('different account'), bob),
+    downloads.start(alternate, async () => full('different cut'), alternate)]);
+  assert.equal((await anotherTab.list(item.slotId)).length, 2);
+  assert.equal((await anotherTab.list(bob.slotId)).length, 1);
+  await anotherTab.savePosition(item, 14, 100, false);
+  assert.equal((await downloads.open(item)).item.position, 14);
+  assert.equal((await downloads.open(bob)).item.position, 0);
+  assert.equal((await downloads.open(alternate)).item.position, 0);
+  assert.equal(await (await downloads.open(item)).file.text(), 'original');
+  await anotherTab.remove(alternate);
+  await assert.rejects(downloads.open(alternate), /missing/);
+  assert.equal(await (await downloads.open(bob)).file.text(), 'different account');
+
+  const partial = { ...item, versionId: 'partial' };
+  const cancellation = Promise.withResolvers<void>();
+  const task = downloads.start(partial, async () => new Response(new ReadableStream({
+    start(controller) { controller.enqueue(new Uint8Array([0, 1, 2])); }, cancel() { cancellation.resolve(); },
+  }), { headers: { ETag: '"partial"', 'Content-Length': '8' } }), partial);
+  await waitForBytes(anotherTab, 3);
+  await anotherTab.disconnect('alice', () => store.deleteConnectionSlot('alice'));
+  await Promise.all([task, cancellation.promise]);
+  assert.equal([...chunks.keys()].some(path => path.startsWith('alice/')), false);
+  await assert.rejects(downloads.start(item, async () => { throw new Error('stale worker made a request'); }, item), /forbidden/);
+  await assert.rejects(downloads.open(item), /forbidden/);
+  await downloads.savePosition(item, 20, 100, false);
+  assert.equal(await store.getWatchProgress('alice', item.itemId, item.versionId), null);
+  assert.equal(await (await downloads.open(bob)).file.text(), 'different account');
+});
+
+test('denied, truncated, quota-limited and evicted downloads remain recoverable and never play as complete', async t => {
+  const { chunks, files, worker } = await fixture(t);
+  const downloads = worker();
+  await downloads.start(item, async () => new Response(null, { status: 403 }), item);
+  assert.equal((await downloads.list('alice'))[0]?.error, 'forbidden');
+  assert.equal(chunks.size, 0);
+  const bad = full('abc');
+  bad.headers.set('Content-Length', '8');
+  await downloads.start(item, async () => bad);
+  assert.equal((await downloads.list('alice'))[0]?.error, 'response');
+  await assert.rejects(downloads.open(item), /missing/);
+
+  const original = files.write;
+  files.write = async () => { throw new DOMException('Full', 'QuotaExceededError'); };
+  await downloads.start(item, async () => full('replacement', '"new"'));
+  assert.equal((await downloads.list('alice'))[0]?.error, 'space');
+  files.write = original;
+  await downloads.start(item, async () => full('replacement', '"new"'));
+  chunks.clear();
+  await assert.rejects(downloads.open(item), /missing/);
+  assert.equal((await downloads.list('alice'))[0]?.state, 'failed');
+  await downloads.start(item, async ({ resume }) => { assert.equal(resume, undefined); return full('restored'); });
+  assert.equal(await (await downloads.open(item)).file.text(), 'restored');
+});
+
+test('resume verifies strong validators, range boundaries, totals and body length, with at most one clean retry', async () => {
+  const checkpoint = { bytes: 3, total: 8, validator: '"first"' };
+  const signal = new AbortController().signal;
+  const partial = (range: string, etag: string, length = '5') => new Response('defgh', { status: 206,
+    headers: { ETag: etag, 'Content-Range': range, 'Content-Length': length, 'Content-Type': 'video/mp4' } });
+  const valid = await openDownloadBody(async ({ resume }) => {
+    assert.deepEqual(resume, { offset: 3, validator: '"first"' });
+    return partial('bytes 3-7/8', '"first"');
+  }, checkpoint, signal);
+  assert.equal(valid.append, true);
+  await valid.body.cancel();
+  for (const bad of [partial('bytes 0-7/8', '"first"'), partial('bytes 3-7/8', '"changed"'),
+    partial('bytes 3-7/8', 'W/"first"'), partial('bytes 3-8/9', '"first"'), partial('bytes 3-4/8', '"first"'),
+    new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */3' } })]) {
+    const requests: SourceDownloadRequest[] = [];
+    const restart = await openDownloadBody(async request => {
+      requests.push(request);
+      return request.resume ? bad : full('new-file', '"second"');
+    }, checkpoint, signal);
+    assert.equal(requests.length, 2);
+    assert.equal(restart.append, false);
+    assert.equal(restart.validator, '"second"');
+    const writes: number[] = [];
+    await writeDownloadBody(restart.body, { ...restart, bytes: 0 }, signal, async block => {
+      assert.ok(block.length <= 3);
+      writes.push(...block);
+    }, 3);
+    assert.equal(Buffer.from(writes).toString(), 'new-file');
+  }
+  const fresh = await openDownloadBody(async () => full('whole', 'W/"weak"'), checkpoint, signal);
+  assert.equal(fresh.validator, null);
+  assert.equal(fresh.append, false);
+  await fresh.body.cancel();
+  const modified = 'Tue, 01 Dec 2026 10:00:00 GMT', sent = 'Tue, 01 Dec 2026 10:02:00 GMT';
+  const dated = await openDownloadBody(async ({ resume }) => {
+    assert.equal(resume?.validator, modified);
+    const response = partial('bytes 3-7/8', '"unused"');
+    response.headers.delete('ETag');
+    response.headers.set('Last-Modified', modified);
+    response.headers.set('Date', sent);
+    return response;
+  }, { ...checkpoint, validator: modified }, signal);
+  assert.equal(dated.append, true);
+  await dated.body.cancel();
+  await assert.rejects(openDownloadBody(async () => partial('bytes 3-7/8', '"first"', '4'), checkpoint, signal), /response/);
+  await assert.rejects(openDownloadBody(async () => new Response('secret', { status: 403 }), checkpoint, signal), /forbidden/);
+  await assert.rejects(openDownloadBody(async () => new Response('<html>Login</html>', { headers: { 'Content-Type': 'text/html' } }), checkpoint, signal), /response/);
+});
+
+test('a full response replaces every old byte after an unvalidated or changed partial download', async t => {
+  const { worker } = await fixture(t);
+  const downloads = worker();
+  for (const validator of [null, 'W/"weak"', '"old"']) {
+    const partial = full('old');
+    partial.headers.set('Content-Length', '11');
+    if (validator) partial.headers.set('ETag', validator);
+    else partial.headers.delete('ETag');
+    await downloads.start(item, async () => partial, item);
+    assert.equal((await downloads.list('alice'))[0]?.bytes, 3);
+    const requests: SourceDownloadRequest[] = [];
+    await downloads.start(item, async request => {
+      requests.push(request);
+      return new Response('replacement', { headers: { ETag: '"new"', 'Content-Type': 'video/mp4' } });
+    });
+    assert.deepEqual(requests.map(request => request.resume), [validator === '"old"' ? { offset: 3, validator } : undefined]);
+    const [entry] = await downloads.list('alice');
+    assert.equal(entry?.total, 11);
+    assert.equal(await (await downloads.open(item)).file.text(), 'replacement');
+    await downloads.remove(item);
+  }
+});
+
+test('cancelling an active transfer in another tab removes its checkpoint and a stale writer cannot recreate it', async t => {
+  const { chunks, worker } = await fixture(t);
+  const writer = worker(), controls = worker();
+  const task = writer.start(item, async () => new Response(new ReadableStream({
+    start(controller) { controller.enqueue(new Uint8Array([5, 6])); },
+  }), { headers: { ETag: '"v1"', 'Content-Length': '8' } }), item);
+  await waitForBytes(controls, 2);
+  let duplicateRequests = 0;
+  await controls.start(item, async () => { duplicateRequests++; return full('duplicate'); }, item);
+  assert.equal(duplicateRequests, 0);
+  await controls.remove(item);
+  await task;
+  assert.deepEqual(await writer.list('alice'), []);
+  assert.equal(chunks.size, 0);
+  await controls.start(item, async ({ resume }) => { assert.equal(resume, undefined); return full('after cancel'); }, item);
+  assert.equal(await (await writer.open(item)).file.text(), 'after cancel');
+});
+
+test('a saved original survives a decoder installation failure and retries locally with zero media requests', async t => {
+  const { worker } = await fixture(t);
+  const first = worker(async () => { throw new Error('decoder'); });
+  await first.start(item, async () => full('original'), item);
+  const [entry] = await first.list('alice');
+  assert.equal(entry?.error, 'decoder');
+  assert.equal(entry?.bytes, 8);
+  const retry = worker(async file => { assert.equal(await file.text(), 'original'); });
+  let requests = 0;
+  await retry.start(item, async () => { requests++; return full('replacement'); });
+  assert.equal(requests, 0);
+  assert.equal(await (await first.open(item)).file.text(), 'original');
+});
+
+test('a failed OPFS unlink cannot keep a logged-out account alive, and the next open reclaims its directory', async t => {
+  const { chunks, files, store, worker } = await fixture(t);
+  const downloads = worker(), bob = { ...item, slotId: 'bob' };
+  await downloads.start(item, async () => full('original'), item);
+  await downloads.start(bob, async () => full('other account'), bob);
+  const remove = files.remove;
+  files.remove = async () => { throw new DOMException('Locked', 'InvalidStateError'); };
+  await downloads.disconnect('alice', () => store.deleteConnectionSlot('alice'));
+  await assert.rejects(downloads.open(item), /forbidden/);
+  files.remove = remove;
+  await worker().cleanDisconnectedSlots();
+  assert.equal([...chunks.keys()].some(path => path.startsWith('alice/')), false);
+  assert.equal(await (await downloads.open(bob)).file.text(), 'other account');
+});
+
+test('upgrading a saved download capability in another tab cannot restore a signed-out account or its credentials', async t => {
+  const { store, worker } = await fixture(t);
+  const alice = (await store.listConnectionSlots()).find(slot => slot.slotId === 'alice')!;
+  await store.upsertConnectionSlot({ ...alice, capabilities: ['playback'] });
+  for (const id of ['alice', 'bob']) await store.scopedPluginStorage('fixture', id).set('session', id);
+  const restoring = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const plugin: SourcePlugin = {
+    manifest: { id: 'fixture', name: 'Fixture', version: '1.0.0', slot: 'source', entry: 'source.mjs',
+      sourceCapabilities: ['playback', 'offlineDownload'] },
+    async connect() { throw new Error('Unexpected sign-in'); },
+    async restore({ storage }) {
+      const userId = await storage.get('session');
+      assert.ok(userId);
+      if (userId === 'alice') {
+        restoring.resolve();
+        await finish.promise;
+        await storage.set('session', userId);
+      }
+      return { userId, serverId: 'same-server', serverName: 'Server', playable: true,
+        async openDownload(itemId, versionId) { return full([userId, itemId, versionId].join('/')); },
+        async signOut() {} };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore: store });
+  const restored = hub.restorePersistedState();
+  await restoring.promise;
+  await worker().disconnect('alice', () => store.deleteConnectionSlot('alice'));
+  finish.resolve();
+  await restored;
+  assert.equal(await store.scopedPluginStorage('fixture', 'alice').get('session'), null);
+  assert.deepEqual((await store.listConnectionSlots()).map(slot => slot.slotId), ['bob']);
+  assert.deepEqual((await hub.listSlots()).slots.map(slot => slot.slotId), ['bob']);
+  const request = { signal: new AbortController().signal };
+  await assert.rejects(hub.openDownload('alice', 'movie', 'cut', request), /unauthorized/);
+  assert.equal(await (await hub.openDownload('bob', 'movie', 'cut', request)).text(), 'bob/movie/cut');
+});

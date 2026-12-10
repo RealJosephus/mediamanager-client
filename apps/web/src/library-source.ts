@@ -2,6 +2,8 @@ import type { ConnectionSlot } from '@mediamanager/host-core';
 import { attachLibraryHost, type LibraryHost } from './library-host-port';
 import { openLibraryRealtime } from './library-realtime';
 import type { LibraryRealtimeNotice } from './library-realtime-sockets';
+import type { DownloadEntry, DownloadItem, DownloadKey } from './offline-media';
+import { forwardOfflinePlayerRequest, type OfflinePlayerRequest } from './offline-player-assets';
 export { newLibraryId as createDeviceId } from '@mediamanager/app-state/library';
 import type {
   ConnectSlotRequest, createLibraryHub, LibraryBook, LibraryEpisode, LibraryMovie, LibraryNextUpPage,
@@ -10,7 +12,16 @@ import type {
 } from '@mediamanager/app-state/library';
 
 type Hub = ReturnType<typeof createLibraryHub>;
-type Commands = Hub;
+type Commands = Omit<Hub, 'openDownload'> & {
+  downloadsAvailable(): boolean;
+  listDownloads(slotId: string): Promise<DownloadEntry[]>;
+  startDownload(item: DownloadItem): Promise<void>;
+  resumeDownload(key: DownloadKey): Promise<void>;
+  pauseDownload(key: DownloadKey): Promise<void>;
+  removeDownload(key: DownloadKey): Promise<void>;
+  openDownloadedFile(key: DownloadKey): Promise<{ item: DownloadItem; file: File }>;
+  saveOfflinePosition(key: DownloadKey, position: number, duration: number, ended: boolean): Promise<void>;
+};
 
 export type {
   ConnectionSlot, ConnectSlotRequest, LibraryBook, LibraryEpisode, LibraryMovie, LibraryNextUpPage,
@@ -49,7 +60,8 @@ export function openLibrarySource(host?: LibraryHost) {
     worker.terminate();
   }
   worker.onerror = worker.onmessageerror = terminate;
-  worker.onmessage = ({ data }: MessageEvent<{ id: number; error?: string; value?: unknown }>) => {
+  worker.onmessage = ({ data }: MessageEvent<{ id: number; error?: string; value?: unknown } | OfflinePlayerRequest>) => {
+    if ('offlinePlayerPort' in data) { void forwardOfflinePlayerRequest(data); return; }
     const caller = pending.get(data.id);
     if (!caller) return;
     pending.delete(data.id);

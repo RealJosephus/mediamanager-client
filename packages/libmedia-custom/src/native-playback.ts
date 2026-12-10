@@ -120,7 +120,7 @@ export function attachVideoTextTracks(video: HTMLVideoElement, tracks: NativePla
   } catch (error) { release(); throw error; }
 }
 
-function supportsNative(video: HTMLVideoElement, type: string) {
+export function supportsNativePlaybackType(video: HTMLVideoElement, type: string) {
   // High 10, High 4:2:2 and High 4:4:4 must keep their actual profiles on the decoder route.
   return !/\bavc[13]\.(?:6e|7a|f4)[\da-f]{4}\b/i.test(type) && video.canPlayType(type) !== '';
 }
@@ -201,7 +201,7 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
     const document = container.ownerDocument;
     const video: SystemVideo = document.createElement('video');
     const preference = native.preferredAudio;
-    if (supportsNative(video, native.contentType) && (!preference?.decoderAvailable || video.audioTracks)) {
+    if (supportsNativePlaybackType(video, native.contentType) && (!preference?.decoderAvailable || video.audioTracks)) {
       const systemVideo = native.hasAudio && /^video\//i.test(native.contentType);
       let closed = false;
       let releaseText: (() => void) | undefined;

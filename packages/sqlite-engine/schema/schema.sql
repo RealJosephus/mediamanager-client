@@ -91,6 +91,18 @@ CREATE TRIGGER IF NOT EXISTS cleanup_watch_sync_destination AFTER DELETE ON conn
     UPDATE watch_sync_destination SET target_slot_id = NULL WHERE target_slot_id = OLD.slot_id;
 END;
 
+CREATE TABLE IF NOT EXISTS offline_download (
+    slot_id TEXT NOT NULL REFERENCES connection_slot(slot_id) ON DELETE CASCADE,
+    item_id TEXT NOT NULL,
+    version_id TEXT NOT NULL,
+    manifest TEXT NOT NULL,
+    PRIMARY KEY (slot_id, item_id, version_id)
+) WITHOUT ROWID;
+
+CREATE TRIGGER IF NOT EXISTS cleanup_offline_download AFTER DELETE ON connection_slot BEGIN
+    DELETE FROM offline_download WHERE slot_id = OLD.slot_id;
+END;
+
 CREATE TABLE IF NOT EXISTS source_plugin_preference (
     plugin_id TEXT PRIMARY KEY NOT NULL CHECK (length(plugin_id) > 0),
     enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))

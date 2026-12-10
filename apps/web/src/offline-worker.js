@@ -7,8 +7,66 @@ const home = new URL('index.html', scope).href;
 const runtime = new URL(enginePath, scope).href;
 const runtimePrefix = 'mediamanager-engine:' + scope + ':';
 const runtimeCache = runtimePrefix + enginePath;
+const downloadSupport = 'mediamanager-download-player:' + scope;
+const decoderSupport = 'mediamanager-download-decoder:' + scope;
+const pins = new Map();
+async function pinFiles(name, base, paths, signal) {
+  const cache = await caches.open(name);
+  for (let i = 0; i < paths.length; i += 4) {
+    signal?.throwIfAborted();
+    await Promise.all(paths.slice(i, i + 4).map(async path => {
+      const url = new URL(path, base).href;
+      if (await cache.match(url)) return;
+      const timeout = AbortSignal.timeout(60000);
+      const response = await fetch(url, { credentials: 'omit', redirect: 'error',
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+      const type = response.headers.get('Content-Type')?.split(';')[0].trim();
+      if (response.status !== 200 || (url.endsWith('.wasm') && type !== 'application/wasm')
+        || (url.endsWith('.js') && !/^(?:text|application)\/javascript$/.test(type ?? ''))) throw new Error('Offline playback asset unavailable');
+      await cache.put(url, response);
+    }));
+  }
+}
+async function pinDownloadPlayer(decoder, signal) {
+  signal?.throwIfAborted();
+  const marker = decoder ? decoderSupport : downloadSupport;
+  const pending = pins.get(marker);
+  if (pending) {
+    try { return await pending; }
+    catch (error) {
+      // Another download paused its install. Reuse its cached files if this download still needs them.
+      if (error.name !== 'AbortError') throw error;
+      return pinDownloadPlayer(decoder, signal);
+    }
+  }
+  const pin = (async () => {
+    if (decoder && !engineFiles.includes('avplayer/avplayer.js')) throw new Error('Offline decoder unavailable');
+    if (decoder) await pinFiles(runtimeCache, runtime, engineFiles, signal);
+    else await pinFiles(cacheName, scope, playbackFiles, signal);
+    signal?.throwIfAborted();
+    await caches.open(marker);
+  })().catch(error => { pins.delete(marker); signal?.throwIfAborted(); throw error; });
+  pins.set(marker, pin);
+  return pin;
+}
+self.addEventListener('message', event => {
+  const decoder = event.data === 'pin-download-decoder';
+  if ((!decoder && event.data !== 'pin-download-player') || !event.ports[0]) return;
+  const reply = event.ports[0];
+  const controller = new AbortController();
+  reply.onmessage = ({ data }) => { if (data === 'cancel') controller.abort(); };
+  reply.addEventListener('close', () => controller.abort(), { once: true });
+  reply.postMessage('pinning');
+  event.waitUntil(pinDownloadPlayer(decoder, controller.signal).then(() => reply.postMessage(true),
+    error => reply.postMessage(error.name === 'QuotaExceededError' ? 'space' : false)).finally(() => reply.close()));
+});
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(cacheName).then(cache => cache.addAll([...urls].map(url => new Request(url, { cache: 'reload' })))));
+  event.waitUntil((async () => {
+    const cache = await caches.open(cacheName);
+    await cache.addAll([...urls].map(url => new Request(url, { cache: 'reload' })));
+    if (await caches.has(downloadSupport)) await pinDownloadPlayer(false);
+    if (await caches.has(decoderSupport)) await pinDownloadPlayer(true);
+  })());
 });
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {

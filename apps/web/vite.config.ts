@@ -4,12 +4,13 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import tailwind from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
-import { attachEngine, enginePath } from './engine-assets.mjs';
+import { attachEngine, enginePath, offlineEngineFiles } from './engine-assets.mjs';
 
 const publicAssets = ['manifest.webmanifest', 'app-icon.svg', 'app-icon-180.png', 'app-icon-192.png', 'app-icon-512.png'];
 const resolve = createRequire(import.meta.url).resolve;
 const pdfDist = dirname(resolve('pdfjs-dist/package.json'));
 const archiveDist = dirname(resolve('libarchive.js'));
+const offlineWorkerFiles = new Set<string>();
 
 async function readerAssets() {
   const files = new Map([
@@ -29,7 +30,17 @@ async function readerAssets() {
 
 export default defineConfig({
   base: './',
-  worker: { format: 'es' },
+  worker: { format: 'es', plugins: () => [{
+    name: 'offline-library-worker-assets',
+    generateBundle(_, bundle) {
+      if (!Object.values(bundle).some(entry => entry.type === 'chunk' && entry.isEntry
+        && /(?:library-worker\.ts|bitmap-subtitle-worker\.[jt]s)$/.test(entry.facadeModuleId ?? ''))) return;
+      for (const entry of Object.values(bundle)) {
+        offlineWorkerFiles.add(entry.fileName);
+        if (entry.type === 'chunk') for (const asset of entry.viteMetadata?.importedAssets ?? []) offlineWorkerFiles.add(asset);
+      }
+    },
+  }] },
   build: { license: { fileName: 'THIRD-PARTY-NOTICES.md' } },
   define: { __MM_ENGINE_PATH__: JSON.stringify(enginePath) },
   server: {
@@ -85,10 +96,14 @@ export default defineConfig({
         } else hash.update(await readFile(new URL('./public/' + path, import.meta.url)));
       }
       const worker = await readFile(new URL('./src/offline-worker.js', import.meta.url), 'utf8');
-      hash.update(worker).update(enginePath);
+      const playbackFiles = lazy.filter(path => offlineWorkerFiles.has(path)
+        || /^assets\/(?:wa-sqlite-async|ass-overlay|bitmap-overlay|jassub|libbitsub|default)-/.test(path));
+      const engineFiles = await offlineEngineFiles();
+      hash.update(worker).update(enginePath).update(JSON.stringify([playbackFiles, engineFiles]));
       this.emitFile({ type: 'asset', fileName: 'sw.js', source:
         'const revision=' + JSON.stringify(hash.digest('hex')) + ', files=' + JSON.stringify(assets) +
-        ', lazyFiles=' + JSON.stringify(lazy) + ', enginePath=' + JSON.stringify(enginePath) + ';\n' + worker });
+        ', lazyFiles=' + JSON.stringify(lazy) + ', enginePath=' + JSON.stringify(enginePath)
+        + ', playbackFiles=' + JSON.stringify(playbackFiles) + ', engineFiles=' + JSON.stringify(engineFiles) + ';\n' + worker });
     },
   }],
 });

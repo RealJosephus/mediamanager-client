@@ -1,14 +1,35 @@
-import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { createReadStream, existsSync } from 'node:fs';
+import { readdir, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { playerRevision } from '../../packages/libmedia-custom/player-build.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const build = resolve(root, '.test-input/web-engine', playerRevision);
-const dist = process.env.LIBMEDIA_DIST ? resolve(process.env.LIBMEDIA_DIST) : resolve(build, 'libmedia/dist');
-const codecs = process.env.WASM_DIST ? resolve(process.env.WASM_DIST) : resolve(build, 'wasm');
+function installedDirectory(configured, fallback) {
+  if (!configured) return resolve(build, fallback);
+  return existsSync(resolve(configured)) ? resolve(configured) : resolve(root, configured);
+}
+const dist = installedDirectory(process.env.LIBMEDIA_DIST, 'libmedia/dist');
+const codecs = installedDirectory(process.env.WASM_DIST, 'wasm');
 export const enginePath = 'engine/' + playerRevision + '/';
+const playerAsset = /^(avplayer\/[\w.-]+\.js|(decode|resample|scale|stretchpitch)\/[\w.-]+\.wasm)$/;
+
+/** Inventory only the runtime files this installation actually serves. */
+export async function offlineEngineFiles() {
+  const files = new Set();
+  for (const dir of ['avplayer', 'decode', 'resample', 'scale', 'stretchpitch']) {
+    for (const base of dir === 'avplayer' ? [dist] : [dist, codecs]) {
+      try {
+        for (const entry of await readdir(resolve(base, dir), { withFileTypes: true })) {
+          const path = dir + '/' + entry.name;
+          if (entry.isFile() && playerAsset.test(path)) files.add(path);
+        }
+      } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+  }
+  return [...files].sort();
+}
 
 export async function sendFile(file, type, request, response) {
   let info;
@@ -32,7 +53,7 @@ export async function sendFile(file, type, request, response) {
 export async function serveEngine(path, request, response) {
   if (!path.startsWith('/' + enginePath)) return false;
   const asset = path.slice(enginePath.length + 1);
-  if (/^(avplayer\/[\w.-]+\.js|(decode|resample|scale|stretchpitch)\/[\w.-]+\.wasm)$/.test(asset) && ['HEAD', 'GET'].includes(request.method)) {
+  if (playerAsset.test(asset) && ['HEAD', 'GET'].includes(request.method)) {
     const wasm = asset.endsWith('.wasm');
     const mime = wasm ? 'application/wasm' : 'text/javascript';
     response.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
