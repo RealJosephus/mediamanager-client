@@ -6,11 +6,12 @@ import { utf8WebVtt } from '@mediamanager/libmedia-custom/subtitle-text';
 import { createPlaybackPresentation, type PresentationTransport } from '@mediamanager/libmedia-custom/playback-presentation';
 import { engineChapters, type PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
 import type { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
-import { playerAudioTracks, waitForMedia, type AssociatedAudioFile, type MediaLoadOptions } from '@mediamanager/libmedia-custom/companion-audio';
+import { decodedPcmOutput, playerAudioTracks, waitForMedia, type AssociatedAudioFile, type MediaLoadOptions } from '@mediamanager/libmedia-custom/companion-audio';
 import { openHybridPlayback } from '@mediamanager/libmedia-custom/hybrid-playback';
 import { openMatroskaWindows, type SeekableMatroskaInput } from '@mediamanager/libmedia-custom/cluster-window';
 import type { MatroskaPreviewSource } from '@mediamanager/libmedia-custom/matroska-preview';
 import type { PlaybackStatistics } from './playback-statistics';
+import { browserPlaybackFilters } from './playback-filter-target';
 import { browserMaskSource } from './video-mask-source';
 import { shaderLifetime, webShaderTarget, type ShaderTarget } from './video-shader-target';
 import type { MaskFrameSource } from './video-mask-plan';
@@ -73,6 +74,7 @@ export function audioTrackLabel(track: AudioTrack) {
 }
 
 export interface FilePlayback {
+  filterTarget?: import('@mediamanager/host-core/playback-filters').FilterTarget;
   shaderTarget?: ShaderTarget;
   video?: HTMLVideoElement;
   maskSource?: MaskFrameSource;
@@ -321,6 +323,10 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
   onError: (message: string) => void, companion: AssociatedAudioFile<File> | undefined, captions: readonly LocalCaption[]): Promise<FilePlayback> {
   const { input, title, native } = media;
   const shaderSignal = shaderLifetime(surface, signal, media.protectedContent);
+  const filterLife = new AbortController();
+  const stopFilters = () => filterLife.abort();
+  if (shaderSignal.aborted) stopFilters();
+  else shaderSignal.addEventListener('abort', stopFilters, { once: true, signal: filterLife.signal });
   function cuePreview(player?: EnginePlayer): MatroskaPreviewSource | undefined {
     if (!media.cuePreviewUrl || !player) return;
     const selected = player.getSelectedVideoStreamId();
@@ -386,7 +392,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       } });
     let releaseText: (() => void) | undefined;
     const abort = () => { void destroy().catch(error => onError(error instanceof Error ? error.message : String(error))); };
-    const destroy = async () => { signal.removeEventListener('abort', abort); releaseText?.(); await hybrid.destroy(); };
+    const destroy = async () => { stopFilters(); signal.removeEventListener('abort', abort); releaseText?.(); await hybrid.destroy(); };
     signal.addEventListener('abort', abort, { once: true });
     try {
       signal.throwIfAborted();
@@ -404,7 +410,8 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       if (!choices) releaseText = attachVideoTextTracks(video, textTracks);
       const audioTracks = { tracks: hybrid.tracks, selected: () => selected,
         async select(id: number) { await hybrid.selectAudio(id); selected = id; }, delay: hybrid.setAudioDelay };
-      return { video, shaderTarget: webShaderTarget(video, shaderSignal), maskSource: browserMaskSource(video, shaderSignal), chapters: hybrid.chapters, cuePreview: cuePreview(prepared?.player), destroy,
+      return { filterTarget: browserPlaybackFilters({ video, pcm: hybrid.getPcmOutput, lifetime: filterLife.signal }),
+        video, shaderTarget: webShaderTarget(video, shaderSignal), maskSource: browserMaskSource(video, shaderSignal), chapters: hybrid.chapters, cuePreview: cuePreview(prepared?.player), destroy,
         loadSubtitleFonts: fontLoader(() => hybrid.getVideoStreams()), statistics() {
         return { ...surfaceStatistics(video, t('player:companionAudio')), syncErrorMs: hybrid.getSyncErrorMs(),
           audioTrack: selectedAudioLabel(audioTracks) };
@@ -459,7 +466,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           playbackRate: () => player.getPlaybackRate(),
         }, { title });
         const destroy = () => closing ??= (async () => {
-          presentation.destroy();
+          stopFilters(); presentation.destroy();
           try { await destroyPlayer(); } finally { host.remove(); }
         })();
         try {
@@ -477,7 +484,11 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           signal.throwIfAborted();
           const audio = playerAudioTracks(player);
           destroyPlayer = audio.destroy;
-          return { video: player.isMSE() ? host.querySelector('video') ?? undefined : undefined, cuePreview: cuePreview(player),
+          const video = player.isMSE() ? host.querySelector('video') ?? undefined : undefined;
+          return { video, cuePreview: cuePreview(player),
+            filterTarget: browserPlaybackFilters({ video, lifetime: filterLife.signal,
+              elementAudio: player.isMSE() && player.getSelectedAudioStreamId() >= 0 ? video : undefined,
+              pcm: player.isMSE() ? undefined : () => decodedPcmOutput(player) }),
             shaderTarget: player.getSelectedVideoStreamId() >= 0
               ? webShaderTarget(host, shaderSignal, () => Number(player.getStats().videoFrameRenderCount)) : undefined,
             maskSource: player.getSelectedVideoStreamId() >= 0 ? browserMaskSource(host, shaderSignal) : undefined,
@@ -497,6 +508,8 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
         } catch (error) { await destroy(); throw error; }
       } });
     const session: FilePlayback = selected.route === 'engine' ? selected.session : {
+      filterTarget: browserPlaybackFilters({ video: native?.contentType.startsWith('video/') ? selected.video : undefined,
+        elementAudio: native?.hasAudio ? selected.video : undefined, lifetime: filterLife.signal }),
       video: native?.contentType.startsWith('video/') ? selected.video : undefined,
       shaderTarget: native?.contentType.startsWith('video/') ? webShaderTarget(selected.video, shaderSignal) : undefined,
       maskSource: native?.contentType.startsWith('video/') ? browserMaskSource(selected.video, shaderSignal) : undefined,
@@ -507,7 +520,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       captions: videoCaptions(selected.video, signal),
       play: () => selected.video.play(), pause: async () => selected.video.pause(), seek: async t => { selected.video.currentTime = t; },
       state: () => ({ time: selected.video.currentTime, duration: selected.video.duration, paused: selected.video.paused, ended: selected.video.ended }),
-      setImmersive: selected.setImmersive, destroy: async () => selected.destroy(),
+      setImmersive: selected.setImmersive, destroy: async () => { stopFilters(); selected.destroy(); },
       systemFullscreen: selected.supportsSystemFullscreen ? selected.systemFullscreen : undefined,
       pictureInPicture: selected.supportsPictureInPicture ? selected.pictureInPicture : undefined,
     };

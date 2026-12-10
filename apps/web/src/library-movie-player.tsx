@@ -13,6 +13,7 @@ import { StatisticsPanel, type PlaybackStatistics } from './playback-statistics'
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
 import { ChoiceMenu } from './selection-controls';
 import { DanmakuPanel } from './danmaku-panel';
+import { PlaybackFilterControls } from './playback-filter-controls';
 import { VideoShaderControls } from './video-shader-controls';
 import { Icon, PlaybackOutput, Transport, useIdleControls, type TransportState } from './transport';
 
@@ -317,6 +318,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       durationSeconds: state.duration || movie.duration }} clock={nativeActive ? state : () => player.state().time}
     readSidecar={movie.canReadDanmakuSidecar && movie.slotId ? () => source.call('readDanmakuSidecar', movie.slotId!, movie.id) : undefined} />;
   const trackOptions = phase === 'playing' && player && <>
+      <PlaybackFilterControls target={player.filterTarget} />
       <VideoShaderControls target={player.shaderTarget} scope={movie.slotId} />
       {!group && <PlaybackOutput player={player} onError={() => { if (active === attempt.current) setError('library:outputError'); }} />}
       {stream && stream.qualities.length > 1 && <fieldset className="audio-options" disabled={disabled}>

@@ -7,6 +7,7 @@ import type { openLibrarySource } from './library-source';
 import type { DownloadItem } from './offline-media';
 import { StatisticsPanel } from './playback-statistics';
 import { DanmakuPanel } from './danmaku-panel';
+import { PlaybackFilterControls } from './playback-filter-controls';
 import { VideoShaderControls } from './video-shader-controls';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
 import { Icon, PlaybackOutput, Transport, useIdleControls } from './transport';
@@ -122,6 +123,7 @@ export function OfflinePlayback({ file, item, source, back }: {
       {player && <StatisticsPanel read={player.statistics} source={t('library:downloads')} />}
     </section>
     {player && <PlaybackOutput player={player} onError={() => setError(t('library:outputError'))} />}
+    {player && <PlaybackFilterControls target={player.filterTarget} />}
     {player && <VideoShaderControls target={player.shaderTarget} scope={item.slotId} />}
     {player?.captions && <SubtitleTracks captions={player.captions} select={control} delay={subtitleDelay}
       onDelay={setSubtitleDelay} onError={() => setError(t('library:trackError'))} />}

@@ -1,6 +1,8 @@
 import { fieldValueError, isInputField } from './ui-values.ts';
 
-export type PluginSlot = 'source' | 'danmaku' | 'video-mask' | 'spatial-depth' | 'video-shader' | 'workspace';
+export type * from './playback-filters.ts';
+
+export type PluginSlot = 'source' | 'danmaku' | 'video-mask' | 'spatial-depth' | 'video-shader' | 'playback-filter' | 'workspace';
 
 export type HostCapability =
   | 'rawHttpHeaders'
@@ -9,6 +11,7 @@ export type HostCapability =
   | 'tfliteGpu'
   | 'webgl2'
   | 'webgpu'
+  | 'playbackFilter'
   | 'videoShader'
   | 'crossSourceSyncHub'
   | 'localFilesystem'
@@ -969,9 +972,9 @@ export interface ScopedStorage {
   listKeys(): Promise<string[]>;
 }
 
-const VALID_SLOTS = new Set<string>(['source', 'danmaku', 'video-mask', 'spatial-depth', 'video-shader', 'workspace']);
+const VALID_SLOTS = new Set<string>(['source', 'danmaku', 'video-mask', 'spatial-depth', 'video-shader', 'playback-filter', 'workspace']);
 const VALID_HOST_CAPS = new Set<string>([
-  'rawHttpHeaders', 'sidecarProcess', 'vulkanFp16', 'tfliteGpu', 'webgl2', 'webgpu', 'videoShader', 'crossSourceSyncHub', 'localFilesystem', 'webEngine',
+  'rawHttpHeaders', 'sidecarProcess', 'vulkanFp16', 'tfliteGpu', 'webgl2', 'webgpu', 'videoShader', 'playbackFilter', 'crossSourceSyncHub', 'localFilesystem', 'webEngine',
 ]);
 const VALID_SOURCE_CAPS = new Set<string>([
   'offlineDownload',

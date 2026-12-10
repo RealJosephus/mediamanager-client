@@ -6,7 +6,7 @@ import {
   type SourcePluginConnectContext, type SourcePluginFieldValues, type SpatialDepthDescriptor,
   type SpatialDepthPlugin, type StreamDeliveryMode, type VideoMaskDescriptor, type VideoMaskPlugin,
   type VideoShaderPassDescriptor, type VideoShaderPlugin, type WebEngineController, type WorkspacePlugin,
-  type WorkspaceSession,
+  type PlaybackFilterPlugin, type VideoEdgeProfile, type WorkspaceSession,
 } from '@mediamanager/plugin-sdk';
 
 export interface ConnectionSlot {
@@ -510,6 +510,8 @@ export interface RawPluginModuleExports {
   filterDanmakuComments?: DanmakuPlugin['filterComments'];
   describeVideoMask?: VideoMaskPlugin['describeMask'];
   describeSpatialDepth?: SpatialDepthPlugin['describeDepth'];
+  listPlaybackFilters?: PlaybackFilterPlugin['listPlaybackFilters'];
+  detectPlaybackCrop?: PlaybackFilterPlugin['detectPlaybackCrop'];
   listVideoShaderPasses?: VideoShaderPlugin['listPasses'];
   openWorkspace?: WorkspacePlugin['openWorkspace'];
 }
@@ -642,6 +644,7 @@ export function createPluginRuntimeRegistry(
     const gate = checkHostCapabilities(manifest, hostCaps);
     const mustDefaultOff =
       manifest.slot === 'spatial-depth'
+      || manifest.slot === 'playback-filter'
       || manifest.slot === 'video-shader'
       || manifest.slot === 'video-mask'
       || (manifest.slot === 'source' && !(manifest.sourceCapabilities?.includes('playback') ?? false));
@@ -796,6 +799,18 @@ export function createPluginRuntimeRegistry(
         descriptor.normalizeShaderAsset, descriptor.dibrShaderAsset];
       if (!roles.every(asset => rec.manifest.assets?.includes(asset))) throw new Error('Undeclared depth asset');
       return descriptor;
+    },
+
+    async listPlaybackFilters(pluginId: string) {
+      const module = await requireActiveRecord(pluginId, 'playback-filter').loadModule?.();
+      if (!module?.listPlaybackFilters) throw new Error('Unsupported playback filter provider');
+      return module.listPlaybackFilters();
+    },
+
+    async detectPlaybackCrop(pluginId: string, preset: string, frame: VideoEdgeProfile) {
+      const module = await requireActiveRecord(pluginId, 'playback-filter').loadModule?.();
+      if (!module?.detectPlaybackCrop) throw new Error('Unsupported crop detector');
+      return module.detectPlaybackCrop(preset, frame);
     },
 
     async listVideoShaderPasses(

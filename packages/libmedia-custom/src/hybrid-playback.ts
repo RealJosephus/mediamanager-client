@@ -1,4 +1,4 @@
-import { openCompanionAudio, waitForMedia, type AssociatedAudioFile, type CompanionPlayer, type MediaLoadOptions } from './companion-audio.ts';
+import { decodedPcmOutput, openCompanionAudio, waitForMedia, type AssociatedAudioFile, type CompanionPlayer, type MediaLoadOptions } from './companion-audio.ts';
 import { createPlaybackPresentation, type PresentationTransport } from './playback-presentation.ts';
 import { engineChapters, type EngineChapter } from './chapters.ts';
 
@@ -344,6 +344,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
       tracks: session.tracks,
       chapters: engineChapters(native.getChapters?.()),
       getVideoStreams: () => native.getStreams(),
+      getPcmOutput: () => decodedPcmOutput(software),
       duration,
       getSyncErrorMs: () => sync?.getSyncErrorMs(),
       play(id: number) {

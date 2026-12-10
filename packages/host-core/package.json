@@ -6,6 +6,7 @@
   "license": "GPL-3.0-or-later",
   "exports": {
     ".": "./src/index.ts",
+    "./playback-filters": "./src/playback-filters.ts",
     "./video-shaders": "./src/video-shaders.ts"
   },
   "dependencies": {

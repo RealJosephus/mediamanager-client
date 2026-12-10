@@ -1,5 +1,6 @@
 import { version } from '../package.json';
 import { detectWebHostCapabilities, discoverPluginEntries, discoverSourcePlugins } from './plugin-loader';
+import { createPlaybackFilterCatalog } from '@mediamanager/host-core/playback-filters';
 import { createVideoShaderCatalog, type ShaderBackend } from '@mediamanager/host-core/video-shaders';
 import { createLibraryHub } from '@mediamanager/app-state/library';
 import type { LibraryRequest } from './library-source';
@@ -38,9 +39,15 @@ async function initialize() {
   return hub;
 }
 
+let filters: ReturnType<typeof createPlaybackFilterCatalog> | undefined;
+const filterCatalog = () => filters ??= createPlaybackFilterCatalog(discoverPluginEntries());
+
 async function execute(command: LibraryRequest) {
   const danmaku = () => danmakuReady ??= initializeDanmaku();
   switch (command.method) {
+    case 'playbackFilterProviders': return filterCatalog().providers;
+    case 'playbackFilterPlans': return filterCatalog().plans(...command.args);
+    case 'detectPlaybackCrop': return filterCatalog().detect(...command.args);
     case 'shaderProviders': return shaderCatalog(command.args[0]).providers;
     case 'shaderPasses': {
       const [backend, provider, tier, values, slotId] = command.args;

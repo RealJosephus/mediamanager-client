@@ -47,6 +47,8 @@ jobs:
           export VK_DRIVER_FILES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)"
           test -f "$VK_DRIVER_FILES"
           xvfb-run -a node --test tests/browser/video-shaders.test.mjs
+      - name: Measure playback crop, PCM filters and picture-in-picture restoration
+        run: xvfb-run -a node --test tests/browser/playback-filters.test.mjs
   library-storage:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -146,7 +148,9 @@ jobs:
       - name: Measure native video against the FLAC output clock
         env:
           LIBMEDIA_DIST: .test-input/libmedia/dist
-        run: node --test tests/browser/hybrid-playback.test.mjs
+        run: |
+          node --test tests/browser/hybrid-playback.test.mjs
+          node --test tests/browser/playback-filter-decoder.test.mjs
       - name: Check controlled streaming demand on a native SourceBuffer
         env:
           LIBMEDIA_DIST: .test-input/libmedia/dist

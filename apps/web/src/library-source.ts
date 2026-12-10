@@ -33,7 +33,11 @@ export type {
   MergedSourceRef, RegisteredSourcePluginInfo, LibraryWatchStates, WatchSyncDestination,
 };
 
+type FilterCatalog = import('@mediamanager/host-core/playback-filters').FilterCatalog;
 type WorkerCommands = Commands & ReturnType<typeof createDanmakuRuntime> & {
+  playbackFilterProviders(): FilterCatalog['providers'];
+  playbackFilterPlans: FilterCatalog['plans'];
+  detectPlaybackCrop: FilterCatalog['detect'];
   shaderProviders(backend: ShaderBackend): ShaderProvider[];
   shaderPasses(backend: ShaderBackend, provider: string, tier: ShaderTier, values?: SourcePluginFieldValues, instanceSlotId?: string): Promise<ShaderPlan[]>;
 };

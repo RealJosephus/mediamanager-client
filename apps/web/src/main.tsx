@@ -11,6 +11,7 @@ import { StatisticsPanel } from './playback-statistics';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
 import { ChoiceMenu } from './selection-controls';
 import { DanmakuPanel } from './danmaku-panel';
+import { PlaybackFilterControls } from './playback-filter-controls';
 import { VideoShaderControls } from './video-shader-controls';
 import { ServerLibrary } from './server-library';
 import './player.css';
@@ -226,6 +227,7 @@ function PlayerApp() {
           {session.current && <StatisticsPanel read={session.current.statistics} />}
         </section>
         {session.current && <PlaybackOutput player={session.current} onError={reason => setError(String(reason))} />}
+        {phase === 'playing' && <PlaybackFilterControls target={session.current?.filterTarget} />}
         {phase === 'playing' && <VideoShaderControls target={session.current?.shaderTarget} />}
         {!!title.companions.length && <fieldset className="audio-options" disabled={phase === 'opening' || loadingAudioTracks}
           aria-busy={loadingAudioTracks}><legend>{t('player:audioSource')}</legend>

@@ -94,6 +94,7 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 }
 .surface, .engine-surface { position: absolute; inset: 0; width: 100%; height: 100%; }
 .surface { overflow: clip; }
+[style*="--mm-filter-view-box:"] > :is(video, canvas.video-shader-output) { object-view-box: var(--mm-filter-view-box); }
 .danmaku-overlay, .danmaku-overlay canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .danmaku-overlay { z-index: 0; overflow: hidden; }
 .stage:not(.inactive) > .danmaku-overlay, .native-stage:not(.inactive) > .danmaku-overlay { height: auto; bottom: calc(var(--safe-bottom, 0px) + 64px); }

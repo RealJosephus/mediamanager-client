@@ -1,0 +1,9 @@
+{
+  "id": "standard-playback-filters",
+  "name": "Standard playback filters",
+  "version": "1.0.0",
+  "slot": "playback-filter",
+  "entry": "filters.mjs",
+  "defaultEnabled": false,
+  "requiredHostCapabilities": ["playbackFilter"]
+}

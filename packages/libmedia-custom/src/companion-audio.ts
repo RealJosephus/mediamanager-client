@@ -54,12 +54,22 @@ export function waitForMedia<T>(operation: Promise<T>, signal?: AbortSignal): Pr
   });
 }
 export interface CompanionPlayer<T> {
+  getAudioOutputNode?(): AudioNode | undefined;
   load(input: T, options?: MediaLoadOptions): Promise<unknown>;
   getStreams(): readonly EngineStream[];
   getSelectedAudioStreamId(): number;
   play(options: { audio: true; video: false; subtitle: false; audioStreamId: number }): Promise<unknown>;
   selectAudio(id: number): Promise<unknown>;
   destroy(): Promise<unknown>;
+}
+
+/** Only the decoded PCM pipeline has an engine-owned gain node wired to the device. */
+export function decodedPcmOutput<T>(player: CompanionPlayer<T>) {
+  const node = player.getAudioOutputNode?.();
+  const stream = node && player.getStreams().find(s => s.id === player.getSelectedAudioStreamId());
+  const channels = stream?.codecparProxy.chLayout.nbChannels;
+  if (!node || node.context.state === 'closed' || !channels || !Number.isInteger(channels) || channels < 1) return;
+  return { node, channels };
 }
 
 /** Keep track changes on a loaded player ordered, including when it is closed during a switch. */

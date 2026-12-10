@@ -13,6 +13,7 @@
     "./live-tv": "./src/live-tv.ts",
     "./music": "./src/music.ts",
     "./music-playback": "./src/music-playback.ts",
+    "./playback-filters": "./src/playback-filters.ts",
     "./photos": "./src/photos.ts",
     "./render-stage": "./src/render-stage.ts",
     "./schema-fields": "./src/schema-fields.tsx",

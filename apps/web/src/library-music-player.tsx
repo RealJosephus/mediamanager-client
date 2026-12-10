@@ -6,6 +6,10 @@ import { createPlaybackPresentation } from '@mediamanager/libmedia-custom/playba
 import { useEffect, useRef, useState } from 'react';
 import type { LibraryPlaybackBackend } from './library-movie-player';
 import { MusicLyrics } from './library-music-lyrics';
+import { PlaybackFilterControls } from './playback-filter-controls';
+import { browserPlaybackFilters } from './playback-filter-target';
+import { shaderLifetime } from './video-shader-target';
+import type { FilterTarget } from '@mediamanager/host-core/playback-filters';
 import { Icon } from './transport';
 
 const idle: MusicClock = { time: 0, duration: 0, paused: true, ended: false, seekable: false };
@@ -29,9 +33,10 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
   const controls = useRef<Controls | undefined>(undefined), nativeCleanup = useRef(Promise.resolve());
   const actions = useRef({ previous, next, stop });
   actions.current = { previous, next, stop };
+  const [filterTarget, setFilterTarget] = useState<FilterTarget>();
   const [clock, setClock] = useState(idle), [ready, setReady] = useState(false);
   useEffect(() => {
-    setClock(idle); setReady(false);
+    setClock(idle); setReady(false); setFilterTarget(undefined);
     if (!output) return;
     const { stream, startTime, observe, failed } = output;
     const controller = new AbortController(), { signal } = controller;
@@ -54,6 +59,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
         if (!player || signal.aborted) return;
         const refresh = (seeked = false) => {
           if (signal.aborted) return;
+          setFilterTarget(stream.protectedContent ? undefined : player.filterTarget);
           sample(player.state(), seeked);
         };
         controls.current = {
@@ -109,6 +115,8 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
     }
     element.addEventListener('seeked', () => read(true), { signal });
     element.addEventListener('error', recover, { signal });
+    setFilterTarget(browserPlaybackFilters({ elementAudio: element,
+      lifetime: shaderLifetime(frame.current, signal, stream.protectedContent) }));
     element.src = stream.url;
     if (startTime > 0) element.currentTime = startTime;
     setReady(true);
@@ -152,6 +160,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
       : <div className="music-playing-title">{title}</div>}
     {failed ? <p role="alert">{t('player:playbackFailed')} <button className="secondary" onClick={retry}>{t('common:retry')}</button></p>
       : library.attached && !output && <p role="status">{t('library:loading')}</p>}
+    {filterTarget && <div hidden={compact}><PlaybackFilterControls target={filterTarget} /></div>}
     {listening.readingLyrics && <MusicLyrics lyrics={listening.lyrics} time={time} seek={canSeek ? seek : undefined} />}
     <div className="library-nav">
       <button className="secondary" disabled={!previous} onClick={previous} aria-label={t('library:previousTrack')}>
