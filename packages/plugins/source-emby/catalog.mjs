@@ -295,7 +295,9 @@ export async function connectEmby({ address, username, password, deviceId, clien
     const response = await request('Items/' + encodeURIComponent(itemId) + '/PlaybackInfo?' + query, {
       method: 'POST', body: JSON.stringify({ DeviceProfile: deviceProfile }),
     });
-    return response.json();
+    const info = await response.json();
+    if (info.ErrorCode === 'PlanLimitExceeded') throw new Error('playback-limit');
+    return info;
   }
 
   /** @type {{ id: string, itemId: string, sourceId: string, playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode', isLive?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, paused: boolean, tracks?: { audio?: number, subtitle?: number } } | undefined} */
@@ -1215,6 +1217,7 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
         EnableDirectStream: 'true', MaxStreamingBitrate: String(options.MaxStreamingBitrate) }), {
       method: 'POST', body: JSON.stringify({ DeviceProfile }),
     })).json();
+    if (info.ErrorCode === 'PlanLimitExceeded') throw new Error('playback-limit');
     let source = info.MediaSources?.[0];
     try {
       const id = identifier(info.PlaySessionId);

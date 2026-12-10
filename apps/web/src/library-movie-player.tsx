@@ -40,7 +40,7 @@ interface Attempt {
   stoppedSessionId?: string;
 }
 interface StartOptions { position?: number; paused?: boolean; maxBitrate?: number; audioStreamIndex?: number }
-type PlayerError = 'library:unsupported' | 'library:playError' | 'library:reportError' | 'library:tapToPlay' | 'library:trackError' | 'library:outputError'
+type PlayerError = 'library:playbackLimit' | 'library:unsupported' | 'library:playError' | 'library:reportError' | 'library:tapToPlay' | 'library:trackError' | 'library:outputError'
   | 'library:livePlaybackError' | 'library:tunerBusy' | 'library:liveTapToPlay';
 const idle = { time: 0, duration: 0, paused: true, ended: false };
 
@@ -250,8 +250,10 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       }
       else {
         group?.failed();
-        setError(live ? (reason instanceof Error && reason.message === 'tuner-busy' ? 'library:tunerBusy' : 'library:livePlaybackError')
-          : reason instanceof Error && reason.message === 'unsupported' ? 'library:unsupported' : 'library:playError');
+        const code = reason instanceof Error ? reason.message : '';
+        setError(code === 'playback-limit' ? 'library:playbackLimit'
+          : live ? (code === 'tuner-busy' ? 'library:tunerBusy' : 'library:livePlaybackError')
+          : code === 'unsupported' ? 'library:unsupported' : 'library:playError');
         await stop().catch(() => {});
       }
       if (mounted.current) setPhase('idle');

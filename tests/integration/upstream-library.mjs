@@ -23,7 +23,7 @@ async function eventually(description, read) {
   assert.fail('Timed out waiting for ' + description);
 }
 
-test('upstream server indexes, streams and resumes a movie through its source plugin', { timeout: 330_000 }, async t => {
+test('upstream source respects playback authorization and persists supported sessions', { timeout: 330_000 }, async t => {
   assert.ok(Object.hasOwn(plugins, kind) && version && media, 'Expected a server kind, version and media directory');
   const root = new URL(address);
   assert.equal(root.hostname, '127.0.0.1', 'Provision only a disposable loopback server');
@@ -83,6 +83,7 @@ test('upstream server indexes, streams and resumes a movie through its source pl
   });
 
   const writes = [];
+  let planDenied = false;
   const context = {
     appVersion: '1.0', locale: 'en-US', deviceId: randomUUID(),
     storage: createScopedStorage(createMemoryBackend(), 'source-' + kind, 'reader'),
@@ -96,9 +97,7 @@ test('upstream server indexes, streams and resumes a movie through its source pl
       if (!response.ok) t.diagnostic(method + ' ' + path + ' returned HTTP ' + response.status);
       if (path.endsWith('/PlaybackInfo') && response.ok) {
         const info = await response.clone().json();
-        t.diagnostic(JSON.stringify({ session: typeof info.PlaySessionId, error: info.ErrorCode,
-          sources: info.MediaSources?.map(source => ({ id: typeof source.Id, opening: source.RequiresOpening,
-            direct: source.SupportsDirectPlay, openToken: Boolean(source.OpenToken) })) }));
+        planDenied = info.ErrorCode === 'PlanLimitExceeded' && !info.MediaSources?.length;
       }
       return response;
     },
@@ -115,7 +114,19 @@ test('upstream server indexes, streams and resumes a movie through its source pl
   const movie = await reader.details(id);
   assert.equal(movie.position, 0);
   assert.ok(Math.abs(movie.duration - 600) < 1);
-  const stream = await reader.prepare(id, 0, plugin.playbackTypes);
+  let stream;
+  try {
+    stream = await reader.prepare(id, 0, plugin.playbackTypes);
+  } catch (error) {
+    if (kind !== 'emby' || version !== '4.11.0.24' || !planDenied) throw error;
+    await t.test('server plan denial reaches the client without a media read or playback report', async () => {
+      assert.equal(error.message, 'playback-limit');
+      assert.deepEqual(writes, ['Users/AuthenticateByName', 'Items/' + id + '/PlaybackInfo']);
+      assert.equal((await reader.details(id)).position, 0);
+    });
+    t.diagnostic('This Emby beta declined the disposable account. Authorized streaming requires an eligible server plan.');
+    return;
+  }
   assert.equal(stream.playMethod, 'DirectPlay');
   const url = new URL(stream.url);
   assert.equal(url.origin, root.origin);

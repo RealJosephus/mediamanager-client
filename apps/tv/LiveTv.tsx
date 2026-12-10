@@ -143,7 +143,7 @@ function LiveChannel({ hub, slotId, channel, insets, close }: { hub: Hub; slotId
   const t = useMessages(), onClose = useRef(close);
   onClose.current = close;
   const [network, setNetwork] = useState<NetworkPlayback>();
-  const [error, setError] = useState<'library:livePlaybackError' | 'library:tunerBusy'>();
+  const [error, setError] = useState<'library:livePlaybackError' | 'library:tunerBusy' | 'library:playbackLimit'>();
   useEffect(() => {
     let active = true, stopped = false, started = false, lastReport = 0;
     let id: string | undefined, previous: PlaybackState | undefined;
@@ -158,7 +158,8 @@ function LiveChannel({ hub, slotId, channel, insets, close }: { hub: Hub; slotId
       stop();
       if (active) {
         setNetwork(undefined);
-        setError(reason instanceof Error && reason.message === 'tuner-busy' ? 'library:tunerBusy' : 'library:livePlaybackError');
+        const code = reason instanceof Error ? reason.message : '';
+        setError(code === 'playback-limit' ? 'library:playbackLimit' : code === 'tuner-busy' ? 'library:tunerBusy' : 'library:livePlaybackError');
       }
     }
     void hub.prepareLiveChannel(slotId, channel.id, ['application/vnd.apple.mpegurl'], true).then(async stream => {

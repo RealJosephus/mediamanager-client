@@ -107,6 +107,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     catch (reason) {
       const code = reason instanceof Error ? reason.message : '';
       if (mounted.current) setError(t(code === 'unauthorized' ? 'library:loginError'
+        : code === 'playback-limit' ? 'library:playbackLimit'
         : code === 'device-sign-in-expired' ? 'library:deviceSignInExpired'
         : code === 'device-sign-in-unavailable' ? 'library:deviceSignInUnavailable' : 'library:requestError'));
     } finally { operation.current = false; if (mounted.current) setBusy(false); }
