@@ -27,6 +27,7 @@ interface EngineStream {
   index: number;
   mediaType: string;
   styledSubtitle?: boolean;
+  matroskaPreview?: import('./matroska-preview.ts').MatroskaPreviewIndex;
   metadata: Record<string, unknown>;
   codecparProxy: {
     codecId: number; sampleRate: number; chLayout: { nbChannels: number };
@@ -39,7 +40,7 @@ export interface MediaLoadOptions {
   isLive?: boolean;
   nativeHlsUrl?: string;
   http?: { credentials: RequestCredentials; referrerPolicy: ReferrerPolicy };
-  formatOptions?: { deferFontAttachments: boolean };
+  formatOptions?: { deferFontAttachments: boolean; collectCuePreviews?: boolean };
 }
 
 /** Return control to the owner so it can destroy a decoder still opening its input. */

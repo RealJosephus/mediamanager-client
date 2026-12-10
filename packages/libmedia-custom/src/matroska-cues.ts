@@ -22,28 +22,32 @@ const CUE_TRACK_ID = 0xf7;
 const CUE_CLUSTER_POSITION_ID = 0xf1;
 const CUE_RELATIVE_POSITION_ID = 0xf0;
 
-function* ebmlElements(data: Uint8Array, bounds: Bounds = { start: 0, end: data.length }): Generator<EbmlElement> {
-  let at = bounds.start;
-  function readVint(isId: boolean) {
-    if (at >= bounds.end || !data[at]) return;
-    let mask = 128, width = 1;
-    while (!(data[at]! & mask)) { mask >>= 1; width++; }
-    if (width > (isId ? 4 : 8) || at + width > bounds.end) return;
-    let value = isId ? data[at++]! : data[at++]! & (mask - 1);
-    let unknown = !isId && value === mask - 1;
-    for (let i = 1; i < width; i++) {
-      const byte = data[at++]!;
-      value = value * 256 + byte;
-      unknown &&= byte === 255;
-    }
-    return unknown ? Infinity : Number.isSafeInteger(value) ? value : undefined;
+function readVint(bytes: Uint8Array, at: number, end: number, kind: 'id' | 'size' | 'number') {
+  const first = bytes[at];
+  if (!first) return;
+  const width = 1 + Math.clz32(first << 24);
+  if (at + width > end || (kind === 'id' && width > 4)) return;
+  const mask = 255 >> width;
+  let value = kind === 'id' ? first : first & mask;
+  let unknown = kind === 'size' && value === mask;
+  for (let i = 1; i < width; i++) {
+    const byte = bytes[at + i]!;
+    value = value * 256 + byte;
+    unknown &&= byte === 255;
   }
-  while (at < bounds.end) {
-    const offset = at, id = readVint(true), size = readVint(false);
-    if (id === undefined || size === undefined) return;
-    yield { id, offset, start: at, end: Math.min(bounds.end, at + size), size, complete: size <= bounds.end - at };
-    if (!Number.isFinite(size)) return;
-    at += size;
+  if (unknown || Number.isSafeInteger(value)) return { value: unknown ? Infinity : value, next: at + width };
+}
+
+function* ebmlElements(data: Uint8Array, bounds: Bounds = { start: 0, end: data.length }): Generator<EbmlElement> {
+  let offset = bounds.start;
+  while (offset < bounds.end) {
+    const id = readVint(data, offset, bounds.end, 'id');
+    if (!id) return;
+    const length = readVint(data, id.next, bounds.end, 'size');
+    if (!length) return;
+    const { value: size, next: start } = length;
+    yield { id: id.value, offset, start, end: Math.min(bounds.end, start + size), size, complete: size <= bounds.end - start };
+    offset = start + size;
   }
 }
 
@@ -182,6 +186,78 @@ export interface CueByteRange {
   timeSeconds: number;
   start: number;
   end: number;
+  relativePosition?: number;
+}
+
+function independentBlock(bytes: Uint8Array, group: EbmlElement) {
+  let block: EbmlElement | undefined, end = group.start;
+  for (const field of ebmlElements(bytes, group)) {
+    // Both ReferenceBlock and CodecState can follow the Block payload.
+    if (!field.complete || field.id === 0xfb || field.id === 0xa4) return;
+    if (field.id === 0xa1) block = field;
+    end = field.end;
+  }
+  if (end === group.end) return block;
+}
+
+function firstBlockFrame<T extends ArrayBufferLike>(bytes: Uint8Array<T>, start: number, end: number, lacing: number) {
+  if (!lacing) return bytes.subarray(start, end);
+  const count = bytes[start++]! + 1;
+  if (count < 2) return;
+  if (lacing === 2) {
+    const length = (end - start) / count;
+    if (Number.isInteger(length) && length > 0) return bytes.subarray(start, start + length);
+    return;
+  }
+  // Xiph records each length. EBML records the first length followed by signed deltas.
+  let first = 0, length = 0, total = 0;
+  for (let i = 0; i < count - 1; i++) {
+    if (lacing === 1) {
+      length = 0;
+      let byte: number;
+      do {
+        if (start >= end) return;
+        byte = bytes[start++]!;
+        length += byte;
+      } while (byte === 255);
+    } else {
+      const field = readVint(bytes, start, end, 'number');
+      if (!field) return;
+      const width = field.next - start;
+      start = field.next;
+      length = i === 0 ? field.value : length + field.value - (2 ** (7 * width - 1) - 1);
+    }
+    if (length <= 0 || length > end - start - total) return;
+    if (i === 0) first = length;
+    total += length;
+  }
+  if (total < end - start) return bytes.subarray(start, start + first);
+}
+
+/** Read one complete video keyframe from a possibly truncated Cluster. */
+export function matroskaCuePacket<T extends ArrayBufferLike>(bytes: Uint8Array<T>, range: CueByteRange, track: number, timestampScaleNs: number) {
+  const cluster = ebmlElements(bytes).next().value;
+  if (cluster?.id !== CLUSTER_ID) return;
+  const position = range.relativePosition === undefined ? undefined : cluster.start + range.relativePosition;
+  const cueTicks = Math.round(range.timeSeconds * 1e9 / timestampScaleNs);
+  let timestamp: number | undefined;
+  for (const element of ebmlElements(bytes, cluster)) {
+    if (!element.complete || element.id === CLUSTER_ID) break;
+    if (element.id === 0xe7) timestamp = readUint(bytes, element);
+    if (position !== undefined && element.offset !== position) continue;
+    if (element.id !== 0xa3 && element.id !== 0xa0) continue;
+    const block = element.id === 0xa0 ? independentBlock(bytes, element) : element;
+    if (!block) continue;
+    const number = readVint(bytes, block.start, block.end, 'number');
+    if (number?.value !== track) continue;
+    const timeAt = number.next;
+    if (timeAt + 3 >= block.end) continue;
+    const flags = bytes[timeAt + 2]!;
+    if (element.id === 0xa3 && !(flags & 0x80)) continue;
+    const delta = new DataView(bytes.buffer, bytes.byteOffset + timeAt, 2).getInt16(0);
+    if (timestamp === undefined ? position === undefined : timestamp + delta !== cueTicks) continue;
+    return firstBlockFrame(bytes, timeAt + 3, block.end, (flags >> 1) & 3);
+  }
 }
 
 /**
@@ -193,27 +269,28 @@ export function lookupCueByteRange(
   fileSize: number,
   options: { preferredTrack?: number; minWindowBytes?: number; maxWindowBytes?: number } = {},
 ): CueByteRange | undefined {
-  if (!cues.length || !Number.isFinite(targetSeconds) || targetSeconds < 0 || fileSize <= 0) return;
-  const filtered = options.preferredTrack !== undefined
+  if (!Number.isFinite(targetSeconds) || targetSeconds < 0 || !Number.isSafeInteger(fileSize) || fileSize <= 0) return;
+  const list = options.preferredTrack !== undefined
     ? cues.filter(c => c.trackNumber === options.preferredTrack)
     : cues;
-  const list = filtered.length ? filtered : cues;
-  let low = 0, high = list.length - 1, best = 0;
+  let low = 0, high = list.length - 1, best = -1;
   while (low <= high) {
     const mid = (low + high) >> 1;
     if (list[mid]!.timeSeconds <= targetSeconds) { best = mid; low = mid + 1; }
     else high = mid - 1;
   }
-  const cue = list[best]!;
-  if (cue.clusterOffset >= fileSize) return;
+  const cue = list[best];
+  if (!cue || !Number.isSafeInteger(cue.clusterOffset) || cue.clusterOffset < 0 || cue.clusterOffset >= fileSize) return;
   const minWindow = options.minWindowBytes ?? 256 * 1024;
-  const maxWindow = options.maxWindowBytes ?? 512 * 1024;
+  const maxWindow = Math.min(options.maxWindowBytes ?? 512 * 1024, 512 * 1024);
+  if (!Number.isSafeInteger(minWindow) || minWindow <= 0 || !Number.isSafeInteger(maxWindow) || maxWindow <= 0) return;
   const nextOffset = list[best + 1]?.clusterOffset;
-  const span = nextOffset && nextOffset > cue.clusterOffset
-    ? Math.min(maxWindow, Math.max(minWindow, nextOffset - cue.clusterOffset))
-    : minWindow;
+  const limit = nextOffset !== undefined && nextOffset > cue.clusterOffset ? nextOffset : fileSize;
+  const span = Math.min(maxWindow, Math.max(minWindow, limit - cue.clusterOffset,
+    cue.relativePosition === undefined ? 0 : cue.relativePosition + minWindow));
   const end = Math.min(fileSize - 1, cue.clusterOffset + span - 1);
-  return { timeSeconds: cue.timeSeconds, start: cue.clusterOffset, end };
+  return { timeSeconds: cue.timeSeconds, start: cue.clusterOffset, end,
+    ...(cue.relativePosition === undefined ? {} : { relativePosition: cue.relativePosition }) };
 }
 
 export interface CuesThumbnailSchedulerOptions<TFrame> {
@@ -221,11 +298,14 @@ export interface CuesThumbnailSchedulerOptions<TFrame> {
   fileSize: number;
   preferredTrack?: number;
   debounceMs?: number;
+  minIntervalMs?: number;
   maxLatencyMs?: number;
   maxCacheEntries?: number;
   isBuffered?: (seconds: number) => boolean;
+  /** undefined permits a remote probe. null is a local miss that must not use the network. */
+  readBuffered?: (range: CueByteRange, signal: AbortSignal) => Promise<TFrame | null | undefined>;
   fetchRange: (range: CueByteRange, signal: AbortSignal) => Promise<{ status: number; frame: TFrame | null }>;
-  onFrame: (timeSeconds: number, frame: TFrame) => void;
+  onFrame: (timeSeconds: number, frame: TFrame, targetSeconds: number) => void;
   now?: () => number;
   schedule?: (fn: () => void, ms: number) => unknown;
   cancelSchedule?: (handle: unknown) => void;
@@ -240,65 +320,81 @@ export interface CuesThumbnailSchedulerOptions<TFrame> {
  */
 export function createCuesThumbnailScheduler<TFrame>(options: CuesThumbnailSchedulerOptions<TFrame>) {
   const debounceMs = options.debounceMs ?? 220;
+  const minIntervalMs = options.minIntervalMs ?? 500;
   const maxLatencyMs = options.maxLatencyMs ?? 800;
   const maxCache = options.maxCacheEntries ?? 64;
   const now = options.now ?? (() => performance.now());
   const schedule = options.schedule ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
   const cancelSchedule = options.cancelSchedule ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>));
-  const cache = new Map<number, TFrame>();
+  const cues = options.preferredTrack === undefined ? options.cues : options.cues.filter(cue => cue.trackNumber === options.preferredTrack);
+  const cache = new Map<number, TFrame | null>();
   let timer: unknown;
+  let deadline: unknown;
   let active: AbortController | undefined;
-  let tripped = options.cues.length === 0;
+  let tripped = cues.length === 0;
   let closed = false;
   let requestCount = 0;
+  let lastRequest = -Infinity;
 
   function cancelPending() {
     if (timer !== undefined) { cancelSchedule(timer); timer = undefined; }
+    if (deadline !== undefined) { cancelSchedule(deadline); deadline = undefined; }
     if (active) { active.abort(); active = undefined; }
   }
 
   function hover(targetSeconds: number): TFrame | undefined {
     cancelPending();
-    if (closed || tripped) return;
-    const range = lookupCueByteRange(options.cues, targetSeconds, options.fileSize, {
-      preferredTrack: options.preferredTrack,
-    });
+    if (closed) return;
+    const range = lookupCueByteRange(cues, targetSeconds, options.fileSize);
     if (!range) return;
-    const cached = cache.get(range.start);
-    if (cached !== undefined) {
-      cache.delete(range.start);
-      cache.set(range.start, cached);
+    // Several video cues may share the same Cluster offset.
+    const key = range.timeSeconds, cached = cache.get(key);
+    if (cached != null) {
+      cache.delete(key);
+      cache.set(key, cached);
       return cached;
     }
-    if (options.isBuffered?.(targetSeconds)) return;
+    // CueRelativePosition is measured after the Cluster's 4-byte ID and size field.
+    const reachable = range.relativePosition === undefined || range.relativePosition + 5 <= range.end - range.start;
+    const canFetch = () => reachable && !tripped && cached !== null && !options.isBuffered?.(targetSeconds) && !options.isBuffered?.(key);
+    if (!options.readBuffered && !canFetch()) return;
 
-    timer = schedule(() => {
+    timer = schedule(async () => {
       timer = undefined;
-      if (closed || tripped) return;
+      if (closed) return;
       const controller = active = new AbortController();
-      const started = now();
-      requestCount++;
-      void options.fetchRange(range, controller.signal).then(result => {
-        if (controller.signal.aborted || closed) return;
-        const elapsed = now() - started;
-        if (result.status === 429 || result.status === 503 || elapsed > maxLatencyMs) {
-          tripped = true;
-          return;
+      const { signal } = controller;
+      try {
+        let frame: TFrame | null | undefined = options.readBuffered ? await options.readBuffered(range, signal) : undefined;
+        if (signal.aborted || frame === null) return;
+        if (frame === undefined) {
+          // Both sampling and playback prefetch can advance during the debounce or the demuxer read.
+          if (!canFetch()) return;
+          lastRequest = now();
+          requestCount++;
+          deadline = schedule(() => { tripped = true; controller.abort(); }, maxLatencyMs);
+          const result = await options.fetchRange(range, signal);
+          if (signal.aborted) return;
+          if (result.status !== 206 || now() - lastRequest > maxLatencyMs) { tripped = true; return; }
+          frame = result.frame;
         }
-        if (result.status >= 200 && result.status < 300 && result.frame !== null) {
-          if (cache.size >= maxCache) {
-            const oldest = cache.keys().next();
-            if (!oldest.done) cache.delete(oldest.value);
-          }
-          cache.set(range.start, result.frame);
-          options.onFrame(range.timeSeconds, result.frame);
+        cache.delete(key);
+        if (cache.size >= maxCache) {
+          const oldest = cache.keys().next();
+          if (!oldest.done) cache.delete(oldest.value);
         }
-      }).catch(() => {
-        if (!controller.signal.aborted && !closed) tripped = true;
-      }).finally(() => {
-        if (active === controller) active = undefined;
-      });
-    }, debounceMs);
+        cache.set(key, frame);
+        if (frame !== null) options.onFrame(key, frame, targetSeconds);
+      } catch {
+        if (!signal.aborted) tripped = true;
+      } finally {
+        if (active === controller) {
+          if (deadline !== undefined) cancelSchedule(deadline);
+          deadline = undefined;
+          active = undefined;
+        }
+      }
+    }, Math.max(debounceMs, lastRequest + minIntervalMs - now()));
     return undefined;
   }
 

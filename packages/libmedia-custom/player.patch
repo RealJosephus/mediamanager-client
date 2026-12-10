@@ -62,7 +62,81 @@
    public async stop() {
 --- a/packages/avformat/src/formats/IMatroskaFormat.ts
 +++ b/packages/avformat/src/formats/IMatroskaFormat.ts
-@@ -1077,6 +1077,8 @@
+@@ -56,6 +56,7 @@
+   avFree,
+   createAVPacket,
+   getAVPacketData,
++  getVideoCodec,
+   addAVPacketData,
+   addAVPacketSideData,
+   AVPacketFlags,
+@@ -105,6 +106,7 @@
+ 
+ export interface IMatroskaFormatOptions {
+   deferFontAttachments?: boolean
++  collectCuePreviews?: boolean
+ }
+ 
+ export default class IMatroskaFormat extends IFormat {
+@@ -113,11 +115,41 @@
+ 
+   private context: MatroskaContext
+   private seekSubtitles: IndexedSubtitle[] = []
++  private previewPackets?: Map<string, Uint8Array>
+ 
+   private blockReader: BufferReader
+ 
+   constructor(private options: IMatroskaFormatOptions = {}) {
+     super()
++  }
++
++  public videoCueIndex(stream: AVStream, fileSize: number) {
++    const track = stream.privData as TrackEntry
++    if (stream.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_VIDEO || !track?.number
++      || track.encodings || track.codecDelay || (track.timeScale && track.timeScale !== 1)
++      || !Number.isSafeInteger(fileSize) || fileSize <= 0 || !this.context.cues?.entry?.length) return
++    const timestampScaleNs = this.context.info?.timestampScale || 1000000
++    const cues = []
++    for (const point of this.context.cues.entry) {
++      const position = point.pos?.find(p => p.track === track.number)
++      if (position?.pos == null) continue
++      const clusterOffset = Number(this.context.segmentStart + position.pos)
++      if (!Number.isSafeInteger(clusterOffset) || clusterOffset < 0 || clusterOffset >= fileSize) continue
++      cues.push({ trackNumber: track.number, clusterOffset, timeSeconds: Number(point.time || 0n) * timestampScaleNs / 1e9,
++        relativePosition: position.relative == null ? undefined : Number(position.relative) })
++    }
++    if (!cues.length || stream.codecpar.extradataSize > 512 * 1024) return
++    const description = stream.codecpar.extradata && !(stream.codecpar.flags & AVCodecParameterFlags.AV_CODECPAR_FLAG_H26X_ANNEXB)
++      ? mapUint8Array(stream.codecpar.extradata, reinterpret_cast<size>(stream.codecpar.extradataSize)).slice() : undefined
++    return { fileSize, trackNumber: track.number, timestampScaleNs,
++      cues: cues.sort((a, b) => a.timeSeconds - b.timeSeconds),
++      config: { codec: getVideoCodec(addressof(stream.codecpar)), description,
++        codedWidth: stream.codecpar.width, codedHeight: stream.codecpar.height } }
++  }
++
++  public bufferedCuePacket(streamIndex: number, timeSeconds: number, clusterOffset: number) {
++    const key = streamIndex + '/' + timeSeconds
++    return this.previewPackets?.get(key) ?? (this.context.clusterIndexesPosMap.has(BigInt(clusterOffset)) ? 'buffered' : undefined)
+   }
+ 
+   public init(formatContext: AVIFormatContext): void {
+@@ -930,6 +962,15 @@
+ 
+       addAVPacketData(avpacket, data, size)
+ 
++      if (this.options.collectCuePreviews && isKey && i === 0 && track.type === MATROSKATrackType.VIDEO
++        && this.context.cues?.entry?.length && size <= 512 * 1024) {
++        const key = stream.index + '/' + (Number(blockTime) * this.context.info.timestampScale / 1e9)
++        this.previewPackets ??= new Map()
++        this.previewPackets.delete(key)
++        if (this.previewPackets.size >= 16) this.previewPackets.delete(this.previewPackets.keys().next().value)
++        this.previewPackets.set(key, getAVPacketData(avpacket).slice())
++      }
++
+       if (stream.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_VIDEO) {
+         avpacket.flags |= AVPacketFlags.AV_PKT_FLAG_KEY
+         avpacket.dts = pts
+@@ -1081,6 +1122,8 @@
        || id === EBMLId.INFO
        || id === EBMLId.TRACKS
        || id === EBMLId.SEEK_HEAD
@@ -71,3 +145,65 @@
      ) {
        await formatContext.ioReader.skip(static_cast<int32>(length))
        return this.readAVPacket_(formatContext, avpacket)
+--- a/packages/avpipeline/src/DemuxPipeline.ts
++++ b/packages/avpipeline/src/DemuxPipeline.ts
+@@ -111,6 +111,7 @@
+ import type { IHevcFormatOptions } from '@libmedia/avformat/IHevcFormat'
+ import type { IVvcFormatOptions } from '@libmedia/avformat/IVvcFormat'
+ import type { IAviFormatOptions } from '@libmedia/avformat/IAviFormat'
++import type IMatroskaFormat from '@libmedia/avformat/IMatroskaFormat'
+ import type { IMatroskaFormatOptions } from '@libmedia/avformat/IMatroskaFormat'
+ 
+ import type { TaskOptions } from './Pipeline'
+@@ -591,9 +592,13 @@
+ 
+       const streams: AVStreamInterface[] = []
+       const streamGroups: AVStreamGroupInterface[] = []
++      const matroska = task.realFormat === AVFormat.MATROSKA && task.formatOptions?.collectCuePreviews
++        ? task.formatContext.iformat as IMatroskaFormat : undefined
++      const fileSize = matroska ? Number(await task.ioReader.fileSize()) : 0
+       for (let i = 0; i < task.formatContext.streams.length; i++) {
+         const stream = task.formatContext.streams[i]
+         streams.push({
++          ...(matroska ? { matroskaPreview: matroska.videoCueIndex(stream, fileSize) } : {}),
+           index: stream.index,
+           id: stream.id,
+           codecpar: addressof(stream.codecpar),
+@@ -633,6 +638,22 @@
+     }
+     else {
+       logger.fatal('task not found')
++    }
++  }
++
++  public async bufferedCue(taskId: string, streamIndex: number, timeSeconds: number, clusterOffset: number, length: number) {
++    const task = this.tasks.get(taskId)
++    if (task?.realFormat === AVFormat.MATROSKA) {
++      const packet = (task.formatContext.iformat as IMatroskaFormat).bufferedCuePacket(streamIndex, timeSeconds, clusterOffset)
++      if (packet && packet !== 'buffered') return { packet }
++      // The next keyframe may still be in the reader's read-ahead window, before demux.
++      const reader = task.ioReader
++      const start = Number(BigInt(clusterOffset) - reader.getPos()) + reader.getPointer()
++      const end = reader.getPointer() + reader.remainingLength()
++      if (start >= 0 && start < end && length > 0) {
++        return { cluster: reader.getBuffer().slice(start, Math.min(end, start + Math.min(length, 512 * 1024))) }
++      }
++      return packet
+     }
+   }
+ 
+--- a/packages/avplayer/src/AVPlayer.ts
++++ b/packages/avplayer/src/AVPlayer.ts
+@@ -3160,6 +3160,12 @@
+     })
+   }
+ 
++  public async bufferedCue(timeSeconds: number, clusterOffset: number, length: number) {
++    if (this.selectedVideoStream) {
++      return AVPlayer.DemuxerThread.bufferedCue(this.taskId, this.selectedVideoStream.index, timeSeconds, clusterOffset, length)
++    }
++  }
++
+   /** Preferred embedded audio stream for independent playback beside native video, or -1. */
+   public getHybridAudioStreamId(): number {
+     if (defined(ENABLE_MSE) && support.mse && support.audioWorklet && this.formatContext

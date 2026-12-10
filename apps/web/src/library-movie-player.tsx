@@ -156,7 +156,8 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
         failed = true; setError('library:playError');
         if (active.player) void finish();
       };
-      active.opening = playback.open(container, frame, { ...active.stream, title: movie.title, startTime: startPosition },
+      active.opening = playback.open(container, frame, { ...active.stream, title: movie.title, startTime: startPosition,
+        hasTimelinePreview: stream.mediaSourceId === movie.versionId && Boolean(movie.timelinePreview) },
         signal, playbackFailed, () => { if (!signal.aborted) setError('library:trackError'); });
       const player = await active.opening;
       active.opening = undefined;
@@ -301,7 +302,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
         control(player.seek(Math.min(state.duration, segment.end)));
       }}>{segment.label || t(skipSegmentLabel[segment.kind])}</button>}
       {phase === 'playing' && player && <Transport state={state} video={player.video}
-        chapters={matchingVersion && movie.chapters.length ? movie.chapters : player.chapters}
+        cuePreview={player.cuePreview} chapters={matchingVersion && movie.chapters.length ? movie.chapters : player.chapters}
         mediaId={stream?.id} timelinePreview={matchingVersion ? movie.timelinePreview : undefined} immersive={immersive}
         onToggle={() => control(player.state().paused ? player.play() : player.pause())} onSeek={seconds => control(player.seek(seconds))}
         onFull={() => { player.setImmersive(!immersive); setImmersive(!immersive); }} onStop={() => void finish()} />}

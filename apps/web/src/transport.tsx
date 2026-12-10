@@ -2,6 +2,7 @@ import { timelineFrame } from '@mediamanager/app-state/timeline';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { chapterTitleAt, type PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
+import { watchMatroskaPreviews, type MatroskaPreviewSource } from '@mediamanager/libmedia-custom/matroska-preview';
 import type { SourceTimelinePreview } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { FilePlayback } from './file-player';
@@ -58,6 +59,7 @@ interface Props {
   video?: HTMLVideoElement;
   chapters?: readonly PlaybackChapter[];
   timelinePreview?: SourceTimelinePreview;
+  cuePreview?: MatroskaPreviewSource;
   immersive: boolean;
   onToggle(): void;
   onSeek(seconds: number): void;
@@ -74,11 +76,12 @@ function pageSeek(chapters: readonly PlaybackChapter[] | undefined, time: number
   return 0;
 }
 
-function SeekBar({ state, mediaId, video, chapters, timelinePreview, onSeek }: Pick<Props,
-  'state' | 'mediaId' | 'video' | 'chapters' | 'timelinePreview' | 'onSeek'>) {
+function SeekBar({ state, mediaId, video, chapters, timelinePreview, cuePreview, onSeek }: Pick<Props,
+  'state' | 'mediaId' | 'video' | 'chapters' | 'timelinePreview' | 'cuePreview' | 'onSeek'>) {
   const t = useMessages();
   const frames = useRef<ReturnType<typeof watchPlayedFrames> | null>(null);
-  const source = video ?? mediaId;
+  const cues = useRef<ReturnType<typeof watchMatroskaPreviews> | undefined>(undefined);
+  const source = mediaId ?? video;
   const keyboard = useRef<{ source: typeof source; from: number; to: number } | null>(null);
   const [preview, setPreview] = useState<{ source: typeof source; seconds: number; x: number; url?: string }>();
   const [unavailableSheet, setUnavailableSheet] = useState<string>();
@@ -88,14 +91,28 @@ function SeekBar({ state, mediaId, video, chapters, timelinePreview, onSeek }: P
     setPreview(undefined);
     setUnavailableSheet(undefined);
     keyboard.current = null;
-    if (!video || !canSeek) return;
-    const cache = watchPlayedFrames(video, (start, end, url) => {
-      setPreview(p => p?.source === video && p.seconds >= start && p.seconds < end ? { ...p, url } : p);
-    });
+    if (!canSeek) return;
+    const cache = video ? watchPlayedFrames(video, (start, end, url) => {
+      setPreview(p => p && p.source === source && p.seconds >= start && p.seconds < end ? { ...p, url } : p);
+    }) : null;
     frames.current = cache;
-    return () => { frames.current = null; cache.close(); };
-  }, [source, video, canSeek]);
-  function show(input: HTMLInputElement, clientX?: number, time = input.valueAsNumber) {
+    if (cuePreview && !timelinePreview) {
+      cues.current = watchMatroskaPreviews(cuePreview, seconds => {
+        if (cache?.at(seconds)) return true;
+        const buffered = video?.buffered;
+        for (let i = 0; buffered && i < buffered.length; i++) {
+          if (buffered.start(i) <= seconds && seconds < buffered.end(i)) return true;
+        }
+        return false;
+      }, (seconds, url) => setPreview(p => p && p.source === source && p.seconds === seconds && !p.url ? { ...p, url } : p));
+    }
+    return () => {
+      frames.current = null; cache?.close();
+      cues.current?.close(); cues.current = undefined;
+    };
+  }, [source, video, canSeek, cuePreview, timelinePreview]);
+  function show(input: HTMLInputElement, { clientX, time = input.valueAsNumber, hover = false }:
+    { clientX?: number; time?: number; hover?: boolean } = {}) {
     if (!canSeek) return;
     const bounds = input.getBoundingClientRect();
     if (!bounds.width) return;
@@ -104,9 +121,12 @@ function SeekBar({ state, mediaId, video, chapters, timelinePreview, onSeek }: P
     const position = clientX === undefined ? (rtl ? 1 - progress : progress)
       : Math.max(0, Math.min(1, (clientX - bounds.left) / bounds.width));
     const seconds = clientX === undefined ? time : (rtl ? 1 - position : position) * duration;
-    setPreview({ source, seconds, x: input.offsetLeft + position * input.offsetWidth, url: frames.current?.at(seconds) });
+    let url = frames.current?.at(seconds);
+    if (hover && !url) url = cues.current?.hover(seconds);
+    else cues.current?.cancel();
+    setPreview({ source, seconds, x: input.offsetLeft + position * input.offsetWidth, url });
   }
-  const hide = () => setPreview(undefined);
+  const hide = () => { cues.current?.cancel(); setPreview(undefined); };
   const currentChapter = chapterTitleAt(chapters, state.time);
   const previewChapter = preview && chapterTitleAt(chapters, preview.seconds);
   const tile = preview && timelineFrame(timelinePreview, preview.seconds);
@@ -128,11 +148,11 @@ function SeekBar({ state, mediaId, video, chapters, timelinePreview, onSeek }: P
         ? last.to : state.time;
       const time = e.key === 'Home' ? 0 : e.key === 'End' ? duration : pageSeek(chapters, current, duration, e.key === 'PageUp');
       keyboard.current = { source, from: state.time, to: time };
-      show(e.currentTarget, undefined, time);
+      show(e.currentTarget, { time });
       onSeek(time);
     }}
-    onPointerMove={e => { if (e.pointerType !== 'touch' || e.buttons) show(e.currentTarget, e.clientX); }}
-    onPointerDown={e => { keyboard.current = null; show(e.currentTarget, e.clientX); }} onPointerLeave={hide} onPointerCancel={hide}
+    onPointerMove={e => { if (e.pointerType !== 'touch' || e.buttons) show(e.currentTarget, { clientX: e.clientX, hover: !e.buttons }); }}
+    onPointerDown={e => { keyboard.current = null; show(e.currentTarget, { clientX: e.clientX }); }} onPointerLeave={hide} onPointerCancel={hide}
     onPointerUp={e => { if (e.pointerType === 'touch') hide(); }}
     onBlur={() => { keyboard.current = null; hide(); }} onFocus={e => { if (e.currentTarget.matches(':focus-visible')) show(e.currentTarget); }}
     onChange={e => {
@@ -165,13 +185,13 @@ export function PlaybackOutput({ player, onError }: {
   </fieldset>;
 }
 
-export function Transport({ state, mediaId, video, chapters, timelinePreview, immersive, onToggle, onSeek, onFull, onStop }: Props) {
+export function Transport({ state, mediaId, video, chapters, timelinePreview, cuePreview, immersive, onToggle, onSeek, onFull, onStop }: Props) {
   const t = useMessages();
   const playLabel = state.ended ? t('common:replay') : state.paused ? t('common:play') : t('common:pause');
   return <div className="controls">
     <button aria-label={playLabel} onClick={onToggle}><Icon name={state.paused || state.ended ? 'play' : 'pause'} /></button>
     <span className="time">{formatPlaybackTime(state.time)}</span>
-    <SeekBar state={state} mediaId={mediaId} video={video} chapters={chapters} timelinePreview={timelinePreview} onSeek={onSeek} />
+    <SeekBar state={state} mediaId={mediaId} video={video} chapters={chapters} timelinePreview={timelinePreview} cuePreview={cuePreview} onSeek={onSeek} />
     <span className="time">{formatPlaybackTime(state.duration > 0 ? state.duration : NaN)}</span>
     <button aria-label={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} onClick={onFull}><Icon name="expand" /></button>
     <button aria-label={t('player:stop')} onClick={onStop}><Icon name="close" /></button>

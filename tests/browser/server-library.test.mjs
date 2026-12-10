@@ -8,6 +8,7 @@ import test from 'node:test';
 import { chromium, firefox, webkit } from 'playwright';
 import { PNG } from 'pngjs';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
+import { parseMatroskaCues, parseMatroskaHeaderIndex } from '../../packages/libmedia-custom/src/matroska-cues.ts';
 import { chooseTrack, outputTone } from './playback-controls.mjs';
 
 async function listen(t, server) {
@@ -43,6 +44,173 @@ for (const engine of [chromium, webkit]) {
     { timeout: 90000 }, t => playFromLibrary(t, engine, multiMp4));
 }
 
+test('previews indexed library video with one bounded Range and leaves the paused movie in place', { timeout: 90000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'mm-library-cues-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, 'colors.mkv'), duration = 180;
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i',
+    "color=lime:s=160x90:r=8,drawbox=w=iw:h=ih:color=red:t=fill:enable='gte(t,5)',drawbox=w=iw:h=ih:color=blue:t=fill:enable='gte(t,60)'",
+    '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono', '-c:a', 'flac',
+    '-t', String(duration), '-c:v', 'libx264', '-profile:v', 'baseline', '-threads', '1', '-g', '8', '-sc_threshold', '0',
+    '-b:v', '500k', '-minrate', '500k', '-maxrate', '500k', '-bufsize', '500k', '-x264-params', 'nal-hrd=cbr', file]);
+  const bytes = await readFile(file);
+  const header = parseMatroskaHeaderIndex(bytes);
+  const cues = parseMatroskaCues(header.cuesInline, header.segmentDataOffset, header.timestampScaleNs);
+  const cueTimes = new Map(cues.map(cue => [cue.clusterOffset, cue.timeSeconds]));
+  const user = 'a'.repeat(32), id = 'b'.repeat(32), token = 'c'.repeat(32);
+  const movie = { Id: id, Type: 'Movie', Name: 'Cue colors', RunTimeTicks: duration * 1e7 };
+  const probes = [], mediaReads = [];
+  let stall, sessions = 0, withSheet = false, sheets = 0;
+  const png = new PNG({ width: 160, height: 90 });
+  png.data.fill(255);
+  const sheet = PNG.sync.write(png);
+  const server = await createPlayerServer(), app = server.listeners('request')[0];
+  server.off('request', app);
+  server.on('request', (req, res) => {
+    const url = new URL(req.url, 'http://localhost'), path = url.pathname;
+    if (!path.startsWith('/media/')) return app(req, res);
+    const json = body => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+    if (path === '/media/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Viewer' }, AccessToken: token });
+    if (path === '/media/Videos/' + id + '/stream' && url.searchParams.get('ApiKey') === token) {
+      const range = /^bytes=(\d+)-(\d*)$/u.exec(req.headers.range ?? '');
+      const start = Number(range?.[1] ?? 0), end = Math.min(Number(range?.[2] || bytes.length - 1), bytes.length - 1);
+      mediaReads.push([req.method, start, end]);
+      if (range) res.setHeader('Content-Range', `bytes ${start}-${end}/${bytes.length}`);
+      res.writeHead(range ? 206 : 200, { 'Content-Type': 'video/x-matroska', 'Accept-Ranges': 'bytes', 'Content-Length': end + 1 - start });
+      if (cueTimes.has(start) && range?.[2] && end - start + 1 <= 512 * 1024) {
+        probes.push({ start, end });
+        if (stall) {
+          res.once('close', stall.closed.resolve);
+          res.write(bytes.subarray(start, start + 1));
+          stall.opened.resolve();
+          return;
+        }
+      }
+      return res.end(req.method === 'HEAD' ? undefined : bytes.subarray(start, end + 1));
+    }
+    if (path === '/media/Videos/' + id + '/Trickplay/160/0.jpg' && url.searchParams.get('ApiKey') === token) {
+      sheets++;
+      return res.writeHead(200, { 'Content-Type': 'image/png' }).end(sheet);
+    }
+    if (!req.headers.authorization?.includes('Token="' + token + '"')) return res.writeHead(401).end();
+    if (path === '/media/Users/' + user + '/Items') return json({ Items: [movie], TotalRecordCount: 1 });
+    if (path === '/media/Users/' + user + '/Items/' + id) return json({ ...movie, Trickplay: withSheet
+      ? { [id]: { 160: { Width: 160, Height: 90, TileWidth: 1, TileHeight: 1, Interval: 180000, ThumbnailCount: 1 } } } : undefined });
+    if (path === '/media/Items/' + id + '/PlaybackInfo') return json({ PlaySessionId: String(++sessions).padStart(32, 'f'),
+      MediaSources: [{ Id: id, Container: 'mkv', SupportsDirectPlay: true, DefaultAudioStreamIndex: 1,
+        MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' }, { Type: 'Audio', Index: 1, Codec: 'flac' }] }] });
+    if (path.startsWith('/media/Sessions/Playing')) return res.writeHead(204).end();
+    res.writeHead(404).end();
+  });
+  const origin = await listen(t, server);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await openTrackedPage(t, browser);
+  await page.goto(origin);
+  await page.getByRole('button', { name: 'Media library' }).click();
+  await page.getByLabel('Server URL').fill(origin + '/media');
+  await page.getByLabel('Username').fill('Viewer');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  const title = page.getByRole('button', { name: movie.Name, exact: true });
+  await title.click();
+  const start = page.getByRole('button', { name: 'Start playback', exact: true });
+  const stop = page.getByRole('button', { name: 'Stop playback', exact: true });
+  const slider = page.getByRole('slider', { name: 'Seek', exact: true });
+  const video = page.locator('.surface video');
+  async function playAndPause(bufferUntil = 0) {
+    await start.click();
+    await page.waitForFunction(end => {
+      const v = document.querySelector('.surface video');
+      return v?.currentTime > 0 && v.buffered.length && v.buffered.end(0) >= end;
+    }, bufferUntil);
+    await page.getByRole('button', { name: 'Pause', exact: true }).press('Enter');
+    await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
+  }
+  async function hover(seconds) {
+    const box = await slider.boundingBox();
+    await page.mouse.move(box.x + box.width * seconds / duration, box.y + box.height / 2);
+  }
+  async function color(channel) {
+    await page.waitForFunction(channel => {
+      const img = document.querySelector('.seek-preview img');
+      if (!img?.complete || !img.naturalWidth) return false;
+      const ctx = document.createElement('canvas').getContext('2d');
+      ctx.drawImage(img, 0, 0, 1, 1);
+      const rgb = ctx.getImageData(0, 0, 1, 1).data;
+      return rgb[channel] > 175 && rgb[(channel + 1) % 3] < 50 && rgb[(channel + 2) % 3] < 50;
+    }, channel, { timeout: 5000 });
+  }
+  await playAndPause(5.75);
+  const pausedAt = await video.evaluate(v => {
+    window.previewSeeks = 0;
+    v.addEventListener('seeking', () => window.previewSeeks++);
+    return v.currentTime;
+  });
+  const reads = mediaReads.length;
+  assert.ok(pausedAt < 5);
+  await hover(1);
+  await color(1);
+  await hover(5.5);
+  await color(0);
+  await hover(100);
+  await page.waitForTimeout(140);
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(300);
+  assert.equal(mediaReads.length, reads);
+  assert.deepEqual(probes, []);
+
+  await hover(110.5);
+  await color(2);
+  assert.equal(mediaReads.length, reads + 1);
+  assert.equal(probes.length, 1);
+  assert.ok(Math.abs(cueTimes.get(probes[0].start) - 110) <= 1);
+  assert.ok(probes[0].end - probes[0].start + 1 >= 256 * 1024);
+  await page.mouse.move(0, 0);
+  await hover(110.5);
+  await color(2);
+  assert.equal(probes.length, 1);
+
+  stall = { opened: Promise.withResolvers(), closed: Promise.withResolvers() };
+  await hover(125);
+  await stall.opened.promise;
+  await hover(1);
+  await stall.closed.promise;
+  await color(1);
+  stall = { opened: Promise.withResolvers(), closed: Promise.withResolvers() };
+  await hover(140);
+  await stall.opened.promise;
+  await stall.closed.promise; // The deadline cancels even a server that never finishes the response.
+  stall = undefined;
+  await hover(150);
+  await page.waitForTimeout(650);
+  assert.equal(probes.length, 3);
+  assert.equal(await page.locator('.seek-preview img').count(), 0);
+  assert.equal(await video.evaluate(v => v.currentTime), pausedAt);
+  assert.equal(await page.evaluate(() => window.previewSeeks), 0);
+  assert.equal(await page.locator('video').count(), 1);
+  await stop.click();
+  await playAndPause();
+  await hover(150);
+  await color(2);
+  assert.equal(probes.length, 4);
+
+  stall = { opened: Promise.withResolvers(), closed: Promise.withResolvers() };
+  await hover(125);
+  await stall.opened.promise;
+  withSheet = true;
+  await stop.click();
+  await stall.closed.promise;
+  stall = undefined;
+  await page.getByRole('button', { name: 'Back to movies' }).click();
+  await title.click();
+  await playAndPause();
+  await hover(110);
+  await page.waitForFunction(() => document.querySelector('.seek-preview-tile img')?.naturalWidth === 160);
+  await page.waitForTimeout(600);
+  assert.equal(sheets, 1);
+  assert.equal(probes.length, 5);
+  await stop.click();
+});
 test('cancels a device code and restores the account paired with a new code', async t => {
   const player = await listen(t, await createPlayerServer());
   const user = 'a'.repeat(32);

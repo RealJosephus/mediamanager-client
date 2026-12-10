@@ -9,6 +9,7 @@ import type { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-medi
 import { playerAudioTracks, waitForMedia, type AssociatedAudioFile, type MediaLoadOptions } from '@mediamanager/libmedia-custom/companion-audio';
 import { openHybridPlayback } from '@mediamanager/libmedia-custom/hybrid-playback';
 import { openMatroskaWindows, type SeekableMatroskaInput } from '@mediamanager/libmedia-custom/cluster-window';
+import type { MatroskaPreviewSource } from '@mediamanager/libmedia-custom/matroska-preview';
 import type { PlaybackStatistics } from './playback-statistics';
 import { prepareSubtitleFiles, readRemoteSubtitleFonts, readSubtitleFonts, withSubtitleOverlays, type RemoteCaption } from './subtitle-overlays';
 import type { AssDialogueUpdate } from '@mediamanager/libmedia-custom/ass-overlay';
@@ -26,6 +27,7 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
   getDuration(): bigint;
   getPlaybackRate(): number;
   getSelectedVideoStreamId(): number;
+  bufferedCue: MatroskaPreviewSource['bufferedCue'];
   getStats(): { width: number; height: number; videocodec: string; videoFrameRenderCount: bigint; videoFrameDropCount: number };
   getHybridAudioStreamId(): number;
   readonly currentTime: bigint;
@@ -67,6 +69,7 @@ export function audioTrackLabel(track: AudioTrack) {
 
 export interface FilePlayback {
   video?: HTMLVideoElement;
+  cuePreview?: MatroskaPreviewSource;
   subtitleFrame?(): { time: number; width: number; height: number };
   chapters?: readonly PlaybackChapter[];
   statistics(): PlaybackStatistics;
@@ -237,6 +240,7 @@ export interface NetworkMovie {
   url: string; title: string; hasAudio: boolean; contentType?: string; extension?: string; startTime: number;
   fallbackUrl?: string; streamStripStats?: SourceStreamStripStats;
   matroskaWindows?: SourceMatroskaWindows;
+  hasTimelinePreview?: boolean;
   audioIndex?: number; audioIndices: readonly number[]; isHls?: boolean; playMethod?: 'DirectPlay' | 'DirectStream' | 'Transcode';
   externalSubtitles?: readonly { index: number; url: string; format: RemoteCaption['format']; title?: string; language?: string }[];
 }
@@ -258,6 +262,9 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
   async function open(input: string, filtered = cluster) {
     let opening = true;
     const playback = await openMedia(surface, stage, { input, title: movie.title, extension: movie.extension,
+      cuePreviewUrl: !movie.hasTimelinePreview && !movie.isHls && movie.playMethod === 'DirectPlay' && movie.extension === 'mkv'
+        && typeof VideoDecoder === 'function' && typeof EncodedVideoChunk === 'function'
+        ? (filtered ? movie.matroskaWindows?.endpoint : input) : undefined,
       startTime: movie.startTime, audioIndex: movie.isHls ? undefined : movie.audioIndex, isHls: movie.isHls, playMethod: movie.playMethod,
       cluster: filtered,
       native: movie.contentType ? { contentType: movie.contentType, hasAudio: movie.hasAudio, startTime: movie.startTime, crossOrigin: 'anonymous', preferredAudio } : undefined,
@@ -289,6 +296,7 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
 }
 
 interface MediaInput {
+  cuePreviewUrl?: string;
   input: File | string; title: string; startTime?: number; extension?: string; audioTrackCount?: number; audioIndex?: number;
   isHls?: boolean; playMethod?: 'DirectPlay' | 'DirectStream' | 'Transcode';
   cluster?: Awaited<ReturnType<typeof openMatroskaWindows>>;
@@ -298,6 +306,12 @@ interface MediaInput {
 async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: MediaInput, signal: AbortSignal,
   onError: (message: string) => void, companion: AssociatedAudioFile<File> | undefined, captions: readonly LocalCaption[]): Promise<FilePlayback> {
   const { input, title, native } = media;
+  function cuePreview(player?: EnginePlayer): MatroskaPreviewSource | undefined {
+    if (!media.cuePreviewUrl || !player) return;
+    const selected = player.getSelectedVideoStreamId();
+    const index = player.getStreams().find(stream => stream.id === selected)?.matroskaPreview;
+    if (index) return { url: media.cuePreviewUrl, index, signal, bufferedCue: player.bufferedCue.bind(player) };
+  }
   const decoderInput = (Engine: EngineConstructor) => media.cluster && Engine.IOLoader?.CustomIOLoader
     ? media.cluster.createLoader(Engine.IOLoader.CustomIOLoader) : input;
   const file = typeof input === 'string' ? undefined : input;
@@ -334,7 +348,8 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     surface.append(host);
     const player = new Engine({ container: host, wasmBaseUrl: engineBase.href.replace(/\/$/, ''), checkUseMSE });
     try {
-      await waitForMedia(player.load(decoderInput(Engine), { ...loadOptions, formatOptions: { deferFontAttachments: true }, externalSubtitles }), signal);
+      await waitForMedia(player.load(decoderInput(Engine), { ...loadOptions,
+        formatOptions: { deferFontAttachments: true, collectCuePreviews: Boolean(media.cuePreviewUrl) }, externalSubtitles }), signal);
       signal.throwIfAborted();
       return { host, player };
     } catch (error) {
@@ -364,7 +379,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       if (!choices) releaseText = attachVideoTextTracks(video, textTracks);
       const audioTracks = { tracks: hybrid.tracks, selected: () => selected,
         async select(id: number) { await hybrid.selectAudio(id); selected = id; }, delay: hybrid.setAudioDelay };
-      return { video, chapters: hybrid.chapters, destroy,
+      return { video, chapters: hybrid.chapters, cuePreview: cuePreview(prepared?.player), destroy,
         loadSubtitleFonts: fontLoader(() => hybrid.getVideoStreams()), statistics() {
         return { ...surfaceStatistics(video, t('player:companionAudio')), syncErrorMs: hybrid.getSyncErrorMs(),
           audioTrack: selectedAudioLabel(audioTracks) };
@@ -433,7 +448,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           signal.throwIfAborted();
           const audio = playerAudioTracks(player);
           destroyPlayer = audio.destroy;
-          return { video: player.isMSE() ? host.querySelector('video') ?? undefined : undefined,
+          return { video: player.isMSE() ? host.querySelector('video') ?? undefined : undefined, cuePreview: cuePreview(player),
             subtitleFrame: player.isMSE() ? undefined : softwareSubtitleFrame(player), chapters: engineChapters(player.getChapters?.()),
             destroy, loadSubtitleFonts: fontLoader(() => player.getStreams()), statistics() {
             const audioTrack = selectedAudioLabel(audio);

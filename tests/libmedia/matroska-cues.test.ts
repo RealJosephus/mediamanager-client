@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readMatroskaRange } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import {
-  createCuesThumbnailScheduler, lookupCueByteRange, parseMatroskaCues, parseMatroskaHeaderIndex,
+  createCuesThumbnailScheduler, lookupCueByteRange, matroskaCuePacket, parseMatroskaCues, parseMatroskaHeaderIndex,
 } from '../../packages/libmedia-custom/src/matroska-cues.ts';
 
 function ebmlVintSize(value: number): Uint8Array {
@@ -76,6 +77,87 @@ test('parses Matroska SeekHead, Info TimestampScale and Cues into bounded keyfra
   assert.equal(range.start, index.segmentDataOffset + 300_000);
   // Clamped to <= 512 KiB even though next cluster is 900 KiB away.
   assert.equal(range.end - range.start + 1, 512 * 1024);
+  assert.equal(lookupCueByteRange(cues, 7.2, 2_000_000, { preferredTrack: 2 }), undefined);
+});
+
+test('extracts the cued video block when multiple tracks and keyframes share a partial Cluster', () => {
+  const track = 130, scale = 1_000_000;
+  const timestamp = ebmlElement([0xe7], ebmlUint(1000));
+  const packet = (id: number, number: number, delta: number, flags: number, data: number) =>
+    ebmlElement([id], concat(ebmlVintSize(number), Uint8Array.of(0, delta, flags, data)));
+  const other = packet(0xa3, 1, 0, 0x80, 1), delta = packet(0xa3, track, 10, 0, 2);
+  const first = packet(0xa3, track, 10, 0x80, 3), second = packet(0xa1, track, 20, 0, 4);
+  const dependent = ebmlElement([0xa0], concat(second, ebmlElement([0xfb], Uint8Array.of(255))));
+  const independent = ebmlElement([0xa0], second);
+  const prefix = concat(timestamp, other, delta, first, dependent);
+  const bytes = ebmlElement([0x1f, 0x43, 0xb6, 0x75], concat(prefix, independent, packet(0xa3, track, 30, 0x82, 5)));
+  const range = { start: 100, end: 100 + bytes.length - 1, timeSeconds: 1.02 };
+  assert.deepEqual(matroskaCuePacket(bytes, range, track, scale), Uint8Array.of(4));
+  assert.deepEqual(matroskaCuePacket(bytes.subarray(0, -2), { ...range, relativePosition: prefix.length }, track, scale), Uint8Array.of(4));
+  assert.deepEqual(matroskaCuePacket(bytes, { ...range, timeSeconds: 1.01 }, track, scale), Uint8Array.of(3));
+  assert.equal(matroskaCuePacket(bytes, { ...range, relativePosition: prefix.length - dependent.length }, track, scale), undefined);
+  assert.equal(matroskaCuePacket(bytes.subarray(0, -9), range, track, scale), undefined);
+  assert.equal(matroskaCuePacket(bytes, { ...range, timeSeconds: 1.03 }, track, scale), undefined);
+});
+
+test('rejects ignored, mismatched and oversized Range responses without consuming a whole file', async () => {
+  for (const [status, extent] of [[200, ''], [429, ''], [503, ''], [206, 'bytes 1-3/10'], [206, 'bytes 2-4/20']] as const) {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull() { assert.fail('Invalid response body was read'); },
+      cancel() { cancelled = true; },
+    }, { highWaterMark: 0 });
+    await assert.rejects(readMatroskaRange(new Response(body, { status, headers: { 'Content-Range': extent } }), 2, 4, { size: 10 }));
+    assert.equal(cancelled, true);
+  }
+  const response = (bytes: number) => new Response(new Uint8Array(bytes), { status: 206, headers: { 'Content-Range': 'bytes 2-4/10' } });
+  await assert.rejects(readMatroskaRange(response(4), 2, 4), /exceeded/);
+  await assert.rejects(readMatroskaRange(response(2), 2, 4), /incomplete/);
+  assert.equal((await readMatroskaRange(response(3), 2, 4)).bytes.length, 3);
+});
+
+test('extracts only the first packet of fixed, Xiph and EBML laces', () => {
+  const first = Uint8Array.of(10, 11), timestamp = ebmlElement([0xe7], Uint8Array.of(0));
+  const range = { start: 0, end: 100, timeSeconds: 0 };
+  for (const [mode, sizes, remaining] of [
+    [2, [], [12, 13, 14, 15]],
+    [1, [2, 1], [12, 13, 14]],
+    [3, [0x82, 0xbe], [12, 13, 14]], // Two bytes followed by a one-byte frame (delta -1).
+  ] as const) {
+    const block = ebmlElement([0xa3], concat(Uint8Array.of(0x81, 0, 0, 0x80 | (mode << 1), 2, ...sizes), first, Uint8Array.from(remaining)));
+    const cluster = ebmlElement([0x1f, 0x43, 0xb6, 0x75], concat(timestamp, block));
+    assert.deepEqual(matroskaCuePacket(cluster, range, 1, 1_000_000), first);
+  }
+});
+
+test('checks buffering again before dispatch and caches each keyframe in a shared Cluster separately', async () => {
+  const requests: number[] = [];
+  let dispatch!: () => void, buffered = false;
+  const scheduler = createCuesThumbnailScheduler<number>({
+    cues: [0, 4, 8, 12].map(timeSeconds => ({ timeSeconds, trackNumber: 1, clusterOffset: 500 })),
+    fileSize: 1_000_000, isBuffered: () => buffered,
+    schedule(fn) { dispatch = fn; return fn; }, cancelSchedule() {},
+    async fetchRange({ timeSeconds }) {
+      requests.push(timeSeconds);
+      return { status: timeSeconds === 12 ? 429 : 206, frame: timeSeconds === 8 ? null : timeSeconds };
+    },
+    onFrame() {},
+  });
+  scheduler.hover(1);
+  buffered = true;
+  await dispatch();
+  assert.equal(requests.length, 0);
+  buffered = false;
+  for (const seconds of [1, 5, 9]) { scheduler.hover(seconds); await dispatch(); }
+  assert.equal(scheduler.hover(1), 0);
+  assert.equal(scheduler.hover(5), 4);
+  assert.equal(scheduler.hover(9), undefined); // A frame that did not fit does not trigger a retry.
+  scheduler.hover(13);
+  await dispatch();
+  assert.deepEqual(requests, [0, 4, 8, 12]);
+  assert.equal(scheduler.isCircuitBroken(), true);
+  assert.equal(scheduler.hover(5), 4);
+  scheduler.close();
 });
 
 test('debounces hovers, skips buffered intervals, aborts superseded ranges and silently trips circuit breaker > 800ms', async () => {
@@ -153,7 +235,9 @@ test('debounces hovers, skips buffered intervals, aborts superseded ranges and s
 
   // Moving during an in-flight request aborts the old request (single concurrency).
   scheduler.hover(12);
-  await advance(25);
+  await advance(449);
+  assert.equal(pendingFetches.length, 0);
+  await advance(1);
   assert.equal(pendingFetches.length, 1);
   scheduler.cancel();
   pendingFetches.shift();
@@ -162,11 +246,10 @@ test('debounces hovers, skips buffered intervals, aborts superseded ranges and s
 
   // Slow response (> 800 ms) silently trips the circuit breaker; further hovers make zero requests.
   scheduler.hover(12);
-  await advance(25);
+  await advance(500);
   assert.equal(pendingFetches.length, 1);
-  clock += 950;
-  pendingFetches.shift()!.resolve({ status: 206, frame: 'thumb@10' });
-  await flushMicrotasks();
+  await advance(801);
+  assert.equal(pendingFetches.shift()!.signal.aborted, true);
   assert.equal(scheduler.isCircuitBroken(), true);
   const countBefore = scheduler.getRequestCount();
   scheduler.hover(15);

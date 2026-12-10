@@ -48,6 +48,21 @@ function parseContentRange(header: string | null) {
   return { start, end, size };
 }
 
+export async function readMatroskaRange(response: Response, start: number, end: number, expected?: { size: number; etag?: string | null }) {
+  const range = parseContentRange(response.headers.get('Content-Range'));
+  const etag = response.headers.get('ETag');
+  const length = response.headers.get('Content-Length');
+  if (response.status !== 206 || !range || range.start !== start || range.end !== Math.min(end, range.size - 1)
+    || (length !== null && !response.headers.get('Content-Encoding') && Number(length) !== range.end - range.start + 1)
+    || (expected && (range.size !== expected.size || (expected.etag !== undefined && expected.etag !== etag)))) {
+    await response.body?.cancel();
+    throw new Error('The Matroska origin did not return the expected byte range');
+  }
+  const bytes = await boundedBody(response, range.end - range.start + 1);
+  if (bytes.length !== range.end - range.start + 1) throw new Error('The Matroska byte range was incomplete');
+  return { ...range, etag, bytes };
+}
+
 function ebmlVoid(length: number) {
   for (let width = 1; width <= 5 && width + 1 <= length; width++) {
     let payload = length - width - 1;
@@ -93,16 +108,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     const headers = new Headers({ Range: 'bytes=' + start + '-' + end });
     if (expected?.etag && !expected.etag.startsWith('W/')) headers.set('If-Range', expected.etag);
     const response = await fetchMedia(initialUrl, { headers });
-    const range = parseContentRange(response.headers.get('Content-Range'));
-    const etag = response.headers.get('ETag');
-    if (response.status !== 206 || !range || range.start !== start || range.end !== Math.min(end, range.size - 1)
-      || (expected && (range.size !== expected.size || expected.etag !== etag))) {
-      await response.body?.cancel();
-      throw new Error('The Matroska origin did not return the expected byte range');
-    }
-    const bytes = await boundedBody(response, range.end - range.start + 1);
-    if (bytes.length !== range.end - range.start + 1) throw new Error('The Matroska byte range was incomplete');
-    return { ...range, etag, bytes };
+    return readMatroskaRange(response, start, end, expected);
   }
   const prefix = await raw(0, sizeProbe - 1);
   let header = parseMatroskaHeaderIndex(prefix.bytes);
