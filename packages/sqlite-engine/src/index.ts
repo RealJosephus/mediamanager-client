@@ -118,6 +118,14 @@ export class ClientMediaStore {
     );
   }
 
+  /** A delayed plugin restore may refresh an existing account, but cannot recreate one after logout. */
+  async updateConnectionCapabilities(slot: ConnectionSlot): Promise<boolean> {
+    const rows = await this.#db.query(`UPDATE connection_slot SET capabilities_json = ?1
+      WHERE slot_id = ?2 AND plugin_id = ?3 AND server_id = ?4 AND user_id IS ?5 AND enabled = 1 RETURNING slot_id`,
+    [JSON.stringify(slot.capabilities), slot.slotId, slot.pluginId, slot.serverId, slot.userId ?? null]);
+    return rows.length === 1;
+  }
+
   async listConnectionSlots(): Promise<(ConnectionSlot & { priorityRank: number })[]> {
     const rows = await this.#db.query(
       `SELECT slot_id, plugin_id, server_id, server_name, address, user_id, username,
@@ -178,7 +186,7 @@ export class ClientMediaStore {
     await this.#db.run('DELETE FROM plugin_storage WHERE plugin_id = ?1 AND instance_slot_id = ?2', [pluginId, instanceSlotId]);
   }
 
-  scopedPluginStorage(pluginId: string, instanceSlotId: string): ScopedStorage {
+  scopedPluginStorage(pluginId: string, instanceSlotId: string, requireConnection = false): ScopedStorage {
     if (!SCOPE_PLUGIN_ID_RE.test(pluginId)) throw new Error('Invalid pluginId for scoped storage.');
     if (!instanceSlotId || /[:\s]/.test(instanceSlotId)) throw new Error('Invalid instanceSlotId for scoped storage.');
     const validateKey = (key: string) => {
@@ -196,10 +204,11 @@ export class ClientMediaStore {
       set: async (key, value) => {
         await this.#db.run(
           `INSERT INTO plugin_storage (plugin_id, instance_slot_id, storage_key, value, updated_at)
-           VALUES (?1, ?2, ?3, ?4, ?5)
+           SELECT ?1, ?2, ?3, ?4, ?5 WHERE ?6 = 0 OR EXISTS
+             (SELECT 1 FROM connection_slot WHERE plugin_id = ?1 AND slot_id = ?2 AND enabled = 1)
            ON CONFLICT(plugin_id, instance_slot_id, storage_key) DO UPDATE SET
              value = excluded.value, updated_at = excluded.updated_at`,
-          [pluginId, instanceSlotId, validateKey(key), value, this.#now()],
+          [pluginId, instanceSlotId, validateKey(key), value, this.#now(), requireConnection ? 1 : 0],
         );
       },
       delete: async key => {
@@ -385,4 +394,5 @@ export type LibraryPersistence = Pick<ClientMediaStore, 'listConnectionSlots' | 
   | 'scopedPluginStorage' | 'clearPluginStorage' | 'upsertWatchProgress' | 'getWatchProgress' | 'listUnsyncedWatchProgress'
   | 'markWatchProgressSynced' | 'enqueueWatchEvent' | 'pendingWatchEvents' | 'acknowledgeWatchEvents'
   | 'watchSyncDestinations' | 'setWatchSyncDestination'>
+  & Partial<Pick<ClientMediaStore, 'updateConnectionCapabilities'>>
   & { upsertConnectionSlot(slot: ConnectionSlot): Promise<void> };
