@@ -76,13 +76,18 @@ self.addEventListener('activate', event => {
     await self.clients.claim();
   })());
 });
+// Download installation stores the app's immutable files under URL-only requests.
+// Browser subresource requests can carry a User-Agent that participates in HTTP Vary.
+async function installedAsset(cache, request) {
+  return await cache.match(request) ?? await cache.match(request.url);
+}
 self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET' || event.request.headers.has('Range')) return;
   const url = new URL(event.request.url);
   if (lazy.has(url.href)) {
     event.respondWith((async () => {
       const cache = await caches.open(cacheName);
-      const saved = await cache.match(event.request);
+      const saved = await installedAsset(cache, event.request);
       if (saved) return saved;
       const response = await fetch(event.request);
       if (response.status === 200 && !response.redirected) event.waitUntil(cache.put(event.request, response.clone()).catch(() => {}));
@@ -93,7 +98,7 @@ self.addEventListener('fetch', event => {
   if (url.href.startsWith(runtime) && /^(avplayer\/[\w.-]+\.js|(decode|resample|scale|stretchpitch)\/[\w.-]+\.wasm)$/.test(url.href.slice(runtime.length))) {
     event.respondWith((async () => {
       const cache = await caches.open(runtimeCache);
-      const saved = await cache.match(event.request);
+      const saved = await installedAsset(cache, event.request);
       if (saved) return saved;
       const response = await fetch(event.request);
       const type = response.headers.get('Content-Type')?.split(';')[0].trim();
