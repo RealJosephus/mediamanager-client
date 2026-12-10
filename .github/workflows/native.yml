@@ -148,6 +148,7 @@ jobs:
           export NATIVE_HDR_FIXTURES="$PWD/.test-input/hdr"
           (cd "$NATIVE_HDR_FIXTURES" && sha256sum -c SHA256SUMS)
           export NATIVE_MULTIVIEW_FIXTURE="$PWD/.test-input/multiview/movie/spatial.mov"
+          export PATH="$prefix/bin:$PATH"
           export PKG_CONFIG_PATH="$prefix/lib/pkgconfig"
           bash tests/native/foreground-mask.sh "$PWD/.test-input/native/mask" "$prefix/bin/ffmpeg"
           export NATIVE_MASK_FIXTURE="$PWD/.test-input/native/mask/portrait.mkv"
