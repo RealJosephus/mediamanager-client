@@ -71,7 +71,9 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           json="$RUNNER_TEMP/quest-json.jar"
-          curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/org/json/json/20250517/json-20250517.jar -o "$json"
+          artifact=org/json/json/20250517/json-20250517.jar
+          curl -fsSL --retry 2 "https://repo.maven.apache.org/maven2/$artifact" -o "$json" ||
+            curl -fsSL --retry 2 "https://maven-central.storage-download.googleapis.com/maven2/$artifact" -o "$json"
           echo "3ea61b2a06e31edf1c91134fe9106b0ebb16628be169f3db75bc7a2b06b45796  $json" | sha256sum --check
           node tests/native/quest-depth-fixture.mjs "$RUNNER_TEMP/packages-test"
           javac --release 8 -cp "$json" -d "$RUNNER_TEMP" apps/tauri/quest/{DepthPluginAssets,DepthModelFiles}.java tests/native/quest-depth-install.java

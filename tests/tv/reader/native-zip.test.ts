@@ -23,7 +23,7 @@ test('Apple TV ZIP bundle decodes a ranged DEFLATE entry without browser codecs 
 
   // Match Metro's tvOS resolution for the shared EPUB/CBZ range loader.
   const hook = registerHooks({ resolve(name, context, next) {
-    return name === '@zip.js/zip.js/external' ? { url: pathToFileURL(bundle).href, shortCircuit: true } : next(name, context);
+    return next(name === '@zip.js/zip.js/external' ? pathToFileURL(bundle).href : name, context);
   } });
   t.after(() => hook.deregister());
   const { openBookZip } = await import('../../../apps/web/src/book-reader-io.ts');
