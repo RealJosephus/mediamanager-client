@@ -103,6 +103,8 @@ test('administrator API keys create backups through the native route and surface
   const player = await listen(t, await createPlayerServer());
   const token = 'isolated-admin-key';
   const accountId = 'c'.repeat(32);
+  const pluginId = 'd'.repeat(32);
+  let pluginConfiguration = { title: 'First title', preserve: 1 };
   let configuration = { PlayDefaultAudioTrack: true, AudioLanguagePreference: 'eng' };
   let allowed = false, creations = 0;
   const requests = [];
@@ -117,6 +119,32 @@ test('administrator API keys create backups through the native route and surface
     switch (req.url) {
       case '/System/Info/Public': return json(200, { Id: 'admin-server' });
       case '/Auth/Keys': return json(200, { Items: [] });
+      case '/Plugins': return json(200, [{ Id: pluginId, Name: 'Example plugin' }]);
+      case '/web/ConfigurationPages': return json(200, [
+        { PluginId: pluginId, Name: 'Example', DisplayName: 'Example editor' },
+        { PluginId: pluginId, Name: 'Example.js', DisplayName: 'Controller' },
+      ]);
+      case '/web/ConfigurationPage?name=Example&pluginId=' + pluginId:
+        return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<form data-role="page"><label>Title<input id="title" disabled></label><button>Submit title</button></form><script src="configurationpage?name=Example.js"></script>');
+      case '/web/ConfigurationPage?name=Example.js&pluginId=' + pluginId:
+        return res.writeHead(200, { 'Content-Type': 'application/javascript' }).end([
+          'let configuration;',
+          'document.querySelector("form").addEventListener("pageshow", async () => {',
+          '  configuration = await ApiClient.getPluginConfiguration("' + pluginId + '");',
+          '  document.querySelector("input").value = configuration.title;',
+          '  document.querySelector("input").disabled = false;',
+          '});',
+          'document.querySelector("form").onsubmit = async event => { event.preventDefault();',
+          '  await ApiClient.updatePluginConfiguration("' + pluginId + '", { ...configuration, title: document.querySelector("input").value });',
+          '};',
+        ].join('\n'));
+      case '/Plugins/' + pluginId + '/Configuration': {
+        if (req.method === 'GET') return json(200, pluginConfiguration);
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        pluginConfiguration = JSON.parse(Buffer.concat(chunks).toString());
+        return res.writeHead(204).end();
+      }
       case '/Users': return json(200, [{ Name: 'Library viewer', Id: accountId }]);
       case '/Users/' + accountId: return json(200, { Name: 'Library viewer', Configuration: configuration,
         Policy: { EnableMediaPlayback: true, EnableLyricManagement: false, BlockedChannels: [] } });
@@ -147,6 +175,10 @@ test('administrator API keys create backups through the native route and surface
   await page.getByLabel('API key', { exact: true }).fill(token);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('heading', { name: 'Server administration' }).waitFor();
+  const appearance = page.getByRole('switch', { name: 'Light appearance' });
+  const initialLight = await appearance.getAttribute('aria-checked') === 'true';
+  await appearance.click();
+  assert.equal(await page.locator('.admin-panel').getAttribute('data-theme'), initialLight ? 'dark' : 'light');
   await page.getByRole('button', { name: 'Settings section Server settings' }).click();
   await page.getByRole('option', { name: 'Storage', exact: true }).click();
   await page.getByText('Portable VFS mount contract', { exact: true }).waitFor();
@@ -167,11 +199,42 @@ test('administrator API keys create backups through the native route and surface
   await page.getByRole('button', { name: 'User accounts', exact: true }).click();
   await page.getByRole('button', { name: 'Library viewer' }).click();
   await page.getByRole('switch', { name: 'Play Default Audio Track' }).click();
+  assert.equal(await page.getByRole('region', { name: 'Review changes' }).evaluate(node => getComputedStyle(node).position), 'sticky');
   await page.getByRole('button', { name: 'Apply changes' }).click();
   await page.getByText('Changes saved.', { exact: true }).waitFor();
   assert.deepEqual(configuration, { PlayDefaultAudioTrack: false, AudioLanguagePreference: 'eng' });
   await page.getByRole('button', { name: 'Back to User accounts' }).click();
   await page.getByRole('button', { name: 'Library viewer' }).waitFor();
+  await page.getByRole('button', { name: 'Back to server administration' }).click();
+  await page.getByRole('button', { name: 'Server plugins' }).click();
+  await page.getByRole('button', { name: 'Example plugin' }).click();
+  await page.getByRole('button', { name: 'Example editor' }).click();
+  const editor = page.frameLocator('iframe[title="Example editor"]');
+  await editor.locator('input:enabled').waitFor();
+  assert.equal(await editor.getByLabel('Title').inputValue(), 'First title');
+  assert.equal(await page.locator('iframe').getAttribute('sandbox'), 'allow-scripts allow-forms');
+  assert.equal(await editor.locator('body').evaluate(() => self.origin), 'null');
+  await editor.getByLabel('Title').fill('Revised title');
+  pluginConfiguration.preserve = 2;
+  await editor.getByRole('button', { name: 'Submit title' }).click();
+  const review = page.getByRole('alertdialog', { name: 'Review plugin changes' });
+  await review.waitFor();
+  assert.equal(pluginConfiguration.title, 'First title');
+  await review.getByRole('button', { name: 'Apply changes' }).click();
+  await page.getByText('Changes saved.', { exact: true }).waitFor();
+  assert.deepEqual(pluginConfiguration, { title: 'Revised title', preserve: 2 });
+  await editor.getByLabel('Title').fill('Second edit');
+  await editor.getByRole('button', { name: 'Submit title' }).click();
+  await review.getByRole('button', { name: 'Apply changes' }).click();
+  await page.waitForFunction(() => !document.querySelector('[aria-label="Review plugin changes"]'));
+  assert.deepEqual(pluginConfiguration, { title: 'Second edit', preserve: 2 });
+  await editor.getByLabel('Title').fill('Conflicting title');
+  pluginConfiguration.title = 'Changed by another administrator';
+  await editor.getByRole('button', { name: 'Submit title' }).click();
+  await review.getByRole('button', { name: 'Apply changes' }).click();
+  await page.getByRole('alert').filter({ hasText: 'configuration changed' }).waitFor();
+  await editor.locator('input:enabled').waitFor();
+  assert.equal(await editor.getByLabel('Title').inputValue(), 'Changed by another administrator');
   assert.equal(requests.some(url => /\/Items|\/PlaybackInfo|\/Sessions/i.test(url)), false);
 });
 

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>html { color-scheme: light dark; font: 1rem/1.5 system-ui,sans-serif } body { padding: .5rem } input,select,button { font: inherit }</style>
+</head><body><script>
+'use strict';
+async function start(event) {
+  if (event.source !== parent || parent === window || event.data?.type !== 'settings-open' || event.ports.length !== 1) return;
+  window.removeEventListener('message', start);
+  const port = event.ports[0];
+  if (self.origin !== 'null' || '__TAURI_INTERNALS__' in self || '__TAURI__' in self || 'ipc' in self) {
+    port.postMessage({ type: 'blocked' });
+    port.close();
+    return;
+  }
+  const waiting = new Map();
+  let serial = 0;
+  function call(method, value) {
+    if (waiting.size >= 8) return Promise.reject(new Error('Too many pending requests.'));
+    const id = ++serial;
+    return new Promise((resolve, reject) => {
+      waiting.set(id, { resolve, reject });
+      port.postMessage({ id, method, value });
+    });
+  }
+  port.onmessage = ({ data }) => {
+    const pending = waiting.get(data.id);
+    if (!pending) return;
+    waiting.delete(data.id);
+    if (data.error) pending.reject(new Error(data.error));
+    else pending.resolve(data.value);
+  };
+  Object.defineProperty(window, 'settingsDocument', { value: Object.freeze({
+    read: () => call('read'), save: value => call('save', value),
+  }) });
+  const page = new DOMParser().parseFromString(event.data.html, 'text/html');
+  const scripts = [...page.querySelectorAll('script')].filter(node => !node.type || /^(text|application)\/javascript$/i.test(node.type));
+  const stylesheets = [...page.querySelectorAll('link[rel~=stylesheet][href]')].map(link => link.getAttribute('href'));
+  page.querySelectorAll('script,base,meta,link,iframe,object,embed').forEach(node => node.remove());
+  for (const style of page.head.querySelectorAll('style')) document.head.append(style);
+  function run(code) {
+    const script = document.createElement('script');
+    script.textContent = code;
+    document.body.append(script);
+  }
+  run(event.data.adapter);
+  document.body.append(...page.body.childNodes);
+  try {
+    for (const reference of stylesheets) {
+      const style = document.createElement('style');
+      style.textContent = await call('resource', { reference, kind: 'style' });
+      document.head.append(style);
+    }
+    for (const script of scripts) {
+      const reference = script.getAttribute('src');
+      run(reference ? await call('resource', { reference, kind: 'script' }) : script.textContent);
+    }
+    document.dispatchEvent(new Event('settings-ready'));
+  } catch (error) {
+    const notice = document.createElement('p');
+    notice.setAttribute('role', 'alert');
+    notice.textContent = error.message;
+    document.body.prepend(notice);
+  }
+}
+window.addEventListener('message', start);
+if (parent !== window) parent.postMessage('settings-ready', '*');
+</script></body></html>

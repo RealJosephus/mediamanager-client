@@ -2,6 +2,8 @@
 
 #[path = "../../playback/library_http.rs"]
 mod library_http;
+#[path = "../../playback/settings_frame.rs"]
+mod settings_frame;
 #[path = "../../playback/network.rs"]
 mod network;
 
@@ -203,6 +205,7 @@ pub fn run() {
         })
         .build();
     tauri::Builder::default()
+        .register_uri_scheme_protocol("settings-frame", |_context, request| settings_frame::serve(request))
         .manage(mediamanager_storage::LibraryDatabase::default())
         .manage(library_http::LibraryHttp::default())
         .plugin(playback)

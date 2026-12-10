@@ -3,6 +3,8 @@ import { resolveSchemaText, type UiSchemaField } from '@mediamanager/plugin-sdk'
 import { useMemo, useState } from 'react';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
+import { AdminDocument } from './admin-document';
+import './library-admin.css';
 
 type Source = ReturnType<typeof openLibrarySource>;
 
@@ -17,6 +19,17 @@ export default function LibraryAdmin({ source, slot, locale, close }: {
       source.call('performAdminAction', id, revision, action, values),
   }), [source]);
   const admin = useLibraryAdmin(host, slot.slotId);
+  const [light, setLight] = useState(() => {
+    try {
+      const saved = localStorage.getItem('admin-theme');
+      if (saved === 'light' || saved === 'dark') return saved === 'light';
+    } catch { /* Storage is optional in private windows. */ }
+    return matchMedia('(prefers-color-scheme: light)').matches;
+  });
+  function changeTheme(next: boolean) {
+    setLight(next);
+    try { localStorage.setItem('admin-theme', next ? 'light' : 'dark'); } catch { /* Keep the window preference. */ }
+  }
   const [selectedSection, setSelectedSection] = useState<string>();
   const [confirmation, setConfirmation] = useState<UiSchemaField>();
   const schema = admin.view?.schema;
@@ -72,10 +85,13 @@ export default function LibraryAdmin({ source, slot, locale, close }: {
     }
   }
 
-  return <section className="server-library admin-panel">
+  return <section className="server-library admin-panel" data-theme={light ? 'light' : 'dark'}>
     <div className="library-heading">
       <h1>{admin.trail.at(-1)?.label ?? 'Server administration'}</h1>
-      <button type="button" className="secondary" onClick={close}>Back to library</button>
+      <div className="library-detail-actions">
+        <SettingSwitch label="Light appearance" checked={light} onChange={changeTheme} />
+        <button type="button" className="secondary" disabled={admin.busy || admin.dirty} onClick={close}>Back to library</button>
+      </div>
     </div>
     <p dir="auto">{slot.serverName}</p>
     {admin.error && <p role="alert">{adminErrorMessage(admin.error)}</p>}
@@ -93,12 +109,17 @@ export default function LibraryAdmin({ source, slot, locale, close }: {
       {schema.sections.length > 1 && <ChoiceMenu label="Settings section" choices={schema.sections.map(group => ({
         value: group.id, label: resolveSchemaText(schema, group.titleKey, group.title, locale),
       }))} value={section.id} disabled={admin.busy} onChange={id => { setSelectedSection(id); setConfirmation(undefined); }} />}
-      <div className="admin-fields">{section.fields.map(render)}</div>
-      {changed.length > 0 && <div className="schema-status-card">
+      {admin.view?.document
+        ? <AdminDocument key={admin.view.revision} editor={admin.view.document} value={admin.view.values[admin.view.document.valueField]} save={admin.saveDocument}
+          resource={(reference, kind) => source.call('readAdminResource', slot.slotId, admin.view!.revision, reference, kind)} />
+        : <div className="admin-fields">{section.fields.map(render)}</div>}
+      {changed.length > 0 && <div className="schema-status-card admin-save-bar" role="region" aria-label="Review changes">
         <strong>Review changes</strong>
         <ul>{section.fields.filter(field => changed.includes(field.id)).map(field => <li key={field.id}>{text(field)}</li>)}</ul>
-        <button type="button" className="primary" disabled={admin.busy} onClick={() => void admin.save(section)}>Apply changes</button>
-        <button type="button" className="secondary" disabled={admin.busy} onClick={admin.discard}>Discard all changes</button>
+        <div className="library-detail-actions">
+          <button type="button" className="primary" disabled={admin.busy} onClick={() => void admin.save(section)}>Apply changes</button>
+          <button type="button" className="secondary" disabled={admin.busy} onClick={admin.discard}>Discard all changes</button>
+        </div>
       </div>}
       {confirmation && <section className="schema-status-card" role="alertdialog" aria-label={text(confirmation)}>
         <p>{resolveSchemaText(schema, confirmation.confirmMessageKey, confirmation.confirmMessage ?? '', locale)}</p>

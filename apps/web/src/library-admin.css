@@ -1,0 +1,39 @@
+.admin-panel {
+  --admin-card: #1a1a1c;
+  --admin-input: #242426;
+  --admin-border: #494949;
+}
+.admin-panel .admin-fields { background: var(--admin-card); border-radius: 12px; padding: 24px clamp(14px, 3vw, 28px); }
+.admin-panel .schema-status-card { background: var(--admin-card); }
+.admin-panel .admin-save-bar {
+  position: sticky;
+  inset-block-end: max(.75rem, env(safe-area-inset-bottom));
+  z-index: 2;
+  box-shadow: 0 4px 20px #0003;
+  border-color: var(--admin-border);
+}
+.admin-save-bar ul { max-height: 18vh; overflow-y: auto; overflow-wrap: anywhere; }
+.admin-panel input, .admin-panel textarea { background-color: var(--admin-input); border-color: var(--admin-border); }
+:root:has(.admin-panel[data-theme=light]) {
+  color-scheme: light;
+  --color-canvas: #f5f5f7;
+  --color-ink: #1d1d1f;
+  --color-secondary-ink: #515154;
+  --color-line: #e5e5ea;
+}
+.admin-panel[data-theme=light] {
+  --admin-card: #fff;
+  --admin-input: #ebebed;
+  --admin-border: #c7c7cc;
+}
+:root:has(.admin-panel[data-theme=light]) .primary { background: #1d1d1f; color: white; }
+:root:has(.admin-panel[data-theme=light]) .primary:hover { background: #333336; }
+:root:has(.admin-panel[data-theme=light]) .secondary,
+.admin-panel[data-theme=light] .choice-trigger { color: #1d1d1f; background: #ebebed; }
+.admin-panel[data-theme=light] .choice-list { background: white; color: #1d1d1f; border-color: var(--admin-border); }
+:root:has(.admin-panel[data-theme=light]) .secondary:hover,
+.admin-panel[data-theme=light] .choice-list button:is(:hover, :focus) { background: #dfdfe3; }
+:root:has(.admin-panel[data-theme=light]) :focus-visible { outline-color: #1d1d1f; }
+.admin-panel[data-theme=light] .switch-track { background: #ebebed; }
+.admin-panel[data-theme=light] [aria-checked=true] .switch-track { background: #1d1d1f; }
+.admin-panel[data-theme=light] [aria-checked=true] .switch-track::before { background: white; }

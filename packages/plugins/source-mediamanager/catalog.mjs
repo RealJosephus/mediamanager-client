@@ -467,7 +467,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     serverId: typeof login.ServerId === 'string' ? login.ServerId : '',
     userId: String(login.User.Id),
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
-    admin: login.User.Policy?.IsAdministrator === true ? adminOperations(request) : undefined,
+    admin: login.User.Policy?.IsAdministrator === true ? adminOperations(request, root) : undefined,
     /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
     async browse(search, offset, resumeOnly = false) {
       const query = new URLSearchParams({
@@ -1018,8 +1018,29 @@ function settingValue(field, value, before) {
   throw new Error('invalid-setting');
 }
 
-/** @param {ReturnType<typeof createRequest>} request */
-function adminOperations(request) {
+/** @param {string} id */
+function configurationPageAdapter(id) {
+  return [
+    'const owner = ' + JSON.stringify(id.replaceAll('-', '').toLowerCase()) + ';',
+    'function check(id) { if (typeof id !== "string" || id.replace(/-/g, "").toLowerCase() !== owner) throw new Error("Permission denied"); }',
+    'window.ApiClient = Object.freeze({',
+    '  async getPluginConfiguration(id) { check(id); return window.settingsDocument.read(); },',
+    '  async updatePluginConfiguration(id, value) { check(id); await window.settingsDocument.save(value); }',
+    '});',
+    'const busy = value => document.body.setAttribute("aria-busy", String(value));',
+    'window.Dashboard = Object.freeze({ showLoadingMsg: () => busy(true), hideLoadingMsg: () => busy(false),',
+    '  processPluginConfigurationUpdateResult: () => busy(false) });',
+    'document.addEventListener("settings-ready", () => {',
+    '  const views = document.querySelectorAll("[data-role=page], .type-interior");',
+    '  for (const view of views.length ? views : [document]) {',
+    '    for (const type of ["viewbeforeshow", "pageshow", "viewshow"]) view.dispatchEvent(new Event(type, { bubbles: true }));',
+    '  }',
+    '}, { once: true });',
+  ].join('\n');
+}
+
+/** @param {ReturnType<typeof createRequest>} request @param {string} root */
+function adminOperations(request, root) {
   /** @param {string} resource */
   async function get(resource) {
     return (await request(resource)).json();
@@ -1032,17 +1053,51 @@ function adminOperations(request) {
   /** @param {string} page @returns {Promise<AdminState>} */
   async function loadPage(page) {
     const configuration = configurationPages.get(page);
-    if (page === 'users' || page === 'tasks') {
-      const users = page === 'users', title = users ? 'User accounts' : 'Scheduled tasks';
-      const items = await get(users ? 'Users' : 'ScheduledTasks');
+    if (page === 'users' || page === 'tasks' || page === 'plugins') {
+      const users = page === 'users', plugins = page === 'plugins';
+      const title = users ? 'User accounts' : plugins ? 'Server plugins' : 'Scheduled tasks';
+      const items = await get(users ? 'Users' : plugins ? 'Plugins' : 'ScheduledTasks');
       if (!Array.isArray(items)) throw new Error('response');
       const pages = items.map(entry => {
         if (typeof entry?.Name !== 'string' || typeof entry.Id !== 'string' || !adminGuid.test(entry.Id)) throw new Error('response');
-        return { value: (users ? 'user:' : 'task:') + entry.Id, label: entry.Name };
+        return { value: (users ? 'user:' : plugins ? 'plugin:' : 'task:') + entry.Id, label: entry.Name };
       });
       return { schema: { version: 1, sections: [{ id: page, title, fields: pages.length ? [] : [
         { id: 'empty', kind: 'status-card', label: title },
-      ] }] }, pages, values: pages.length ? {} : { empty: users ? 'No accounts found.' : 'No scheduled tasks found.' }, baselineSnapshot: { page } };
+      ] }] }, pages, values: pages.length ? {} : { empty: 'No entries available.' }, baselineSnapshot: { page } };
+    }
+    if (page.startsWith('plugin:') || page.startsWith('html:')) {
+      const [type, id, name] = page.split(':');
+      if (!id || !adminGuid.test(id) || page !== [type, id, ...(name ? [name] : [])].join(':')) throw new Error('forbidden');
+      const resources = await get('web/ConfigurationPages');
+      if (!Array.isArray(resources)) throw new Error('response');
+      const owned = resources.filter(entry => typeof entry?.PluginId === 'string' && typeof entry.Name === 'string'
+        && entry.PluginId.replaceAll('-', '').toLowerCase() === id.replaceAll('-', '').toLowerCase());
+      const record = settingsRecord(await get('Plugins/' + id + '/Configuration'));
+      if (type === 'html') {
+        const resource = owned.find(entry => encodeURIComponent(entry.Name) === name);
+        if (!resource) throw new Error('forbidden');
+        const response = await request('web/ConfigurationPage?' + new URLSearchParams({ name: resource.Name, pluginId: id }));
+        if (response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'text/html') {
+          await response.body?.cancel();
+          throw new Error('unsupported');
+        }
+        const title = resource.DisplayName || resource.Name;
+        return { schema: { version: 1, sections: [{ id: 'editor', title, fields: [
+          { id: 'configuration', kind: 'rule-io', label: 'Plugin configuration' },
+        ] }] }, document: { title, valueField: 'configuration', origin: new URL(root).origin,
+          adapterScript: configurationPageAdapter(id), html: await response.text() },
+        values: { configuration: JSON.stringify(record, null, 2) }, editableFields: ['configuration'],
+        baselineSnapshot: { page, record, pluginId: id, resources: owned.map(entry => entry.Name) } };
+      }
+      if (name) throw new Error('forbidden');
+      /** @type {Record<string, unknown>} */
+      const values = {};
+      const section = settingsSection('Plugin configuration', record, '', values);
+      return { schema: { version: 1, sections: [section] }, values, editableFields: section.fields.map(field => field.id),
+        pages: owned.filter(entry => !/\.(?:m?js|css)$/i.test(entry.Name)).map(entry => ({
+          value: 'html:' + id + ':' + encodeURIComponent(entry.Name), label: entry.DisplayName || entry.Name, requiresHtml: true,
+        })), baselineSnapshot: { page, record } };
     }
     /** @type {Record<string, unknown>} */
     const values = {};
@@ -1126,7 +1181,7 @@ function adminOperations(request) {
           confirmMessage: 'Replace the selected server data from this backup and reload the server?' },
       ] });
     }
-    const pages = [{ value: 'users', label: 'User accounts' }, { value: 'tasks', label: 'Scheduled tasks' },
+    const pages = [{ value: 'users', label: 'User accounts' }, { value: 'tasks', label: 'Scheduled tasks' }, { value: 'plugins', label: 'Server plugins' },
       ...Array.from(configurationPages, ([value, label]) => ({ value, label }))];
     return { schema: { version: 1, sections }, values, editableFields, pages, baselineSnapshot: { configuration, storage } };
   }
@@ -1139,6 +1194,19 @@ function adminOperations(request) {
     if (!keys.length) return latest;
     const section = latest.schema.sections.find(group => keys.every(key => group.fields.some(field => field.id === key)));
     if (!section || !keys.every(key => latest.editableFields?.includes(key))) throw new Error('forbidden');
+    if (latest.document) {
+      if (typeof changes.configuration !== 'string') throw new Error('invalid-setting');
+      const next = settingsRecord(JSON.parse(changes.configuration));
+      const merged = new Map(Object.entries(record));
+      for (const key of new Set([...Object.keys(original), ...Object.keys(next)])) {
+        if (JSON.stringify(original[key]) === JSON.stringify(next[key])) continue;
+        if (JSON.stringify(original[key]) !== JSON.stringify(record[key])) throw new Error('configuration-changed');
+        if (Object.hasOwn(next, key)) merged.set(key, next[key]);
+        else merged.delete(key);
+      }
+      await post('Plugins/' + page.split(':')[1] + '/Configuration', Object.fromEntries(merged));
+      return loadPage(page);
+    }
     const user = page.startsWith('user:'), schedule = page.startsWith('task:');
     const policy = user && section.id === 'policy.';
     const part = policy ? 'Policy' : 'Configuration';
@@ -1154,12 +1222,28 @@ function adminOperations(request) {
     }
     if (user) await post('Users/' + page.slice(5) + '/' + part, target);
     else if (schedule) await post('ScheduledTasks/' + page.slice(5) + '/Triggers', target.Triggers);
+    else if (page.startsWith('plugin:')) await post('Plugins/' + page.slice(7) + '/Configuration', target);
     else await post('System/Configuration' + (page === 'server' ? '' : '/' + page), target);
     return loadPage(page);
   }
 
   return {
     loadAdminState,
+    /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['readAdminResource']>} */
+    async readAdminResource(baseline, reference, kind) {
+      const endpoint = new URL('web/ConfigurationPage', root);
+      const target = new URL(reference, endpoint);
+      const name = target.searchParams.get('name');
+      if (!name || target.origin !== endpoint.origin || target.pathname.toLowerCase() !== endpoint.pathname.toLowerCase()
+        || typeof baseline.pluginId !== 'string' || !Array.isArray(baseline.resources) || !baseline.resources.includes(name)) throw new Error('forbidden');
+      const response = await request('web/ConfigurationPage?' + new URLSearchParams({ name, pluginId: baseline.pluginId }));
+      const mime = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+      if (kind === 'style' ? mime !== 'text/css' : !/^(?:text|application)\/(?:x-)?javascript$/.test(mime ?? '')) {
+        await response.body?.cancel();
+        throw new Error('unsupported');
+      }
+      return response.text();
+    },
     /** @param {Readonly<Record<string, unknown>>} changes @param {Readonly<Record<string, unknown>>} baseline */
     async saveAdminState(changes, baseline) {
       if (typeof baseline.page === 'string') return savePage(baseline.page, settingsRecord(baseline.record), changes);
@@ -1174,7 +1258,8 @@ function adminOperations(request) {
           const path = key.slice('streamDelivery.'.length);
           const mount = latest.mounts.find(mount => mount.path === path);
           const before = original.mounts.find(mount => mount.path === path);
-          if (!mount || !before || JSON.stringify(mount) !== JSON.stringify(before)) throw new Error('configuration-changed');
+          if (!mount || !before || mount.instanceId !== before.instanceId
+            || JSON.stringify(mount.streamDelivery ?? []) !== JSON.stringify(before.streamDelivery ?? [])) throw new Error('configuration-changed');
           const entries = changes[key];
           if (!Array.isArray(entries)) throw new Error('response');
           const seen = new Set();
@@ -1224,8 +1309,8 @@ function adminOperations(request) {
       try { await post(create ? 'Backup/Create' : 'Backup/Restore', payload, timeoutMs); }
       catch (error) {
         const status = /** @type {{ status?: number }} */ (error)?.status;
-        if (status === 422) return { outcome: 'blocked', message: 'The server rejected the backup archive or its storage volume.' };
-        if (status === 409) return { outcome: 'blocked', message: 'The backup conflicts with another operation or a changed source file.' };
+        if (status === 422) return { outcome: 'blocked', message: 'The server rejected the backup archive or its storage volume (HTTP 422).' };
+        if (status === 409) return { outcome: 'blocked', message: 'The backup conflicts with another operation or a changed source file (HTTP 409).' };
         throw error;
       }
       return { outcome: 'completed', message: create ? 'Backup created.' : 'Restore accepted. Reloading the server.' };
@@ -1254,7 +1339,7 @@ async function openAdminKey(address, token, context, storedServerId) {
     await context.storage.set('admin-key', JSON.stringify({ address, token, serverId }));
   }
   return { serverId: serverId ?? address, serverName: 'MediaManager (' + new URL(address).host + ')', address,
-    accountKind: 'admin-api-key', playable: false, ...adminOperations(request), async signOut() {} };
+    accountKind: 'admin-api-key', playable: false, ...adminOperations(request, root), async signOut() {} };
 }
 
 /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourcePlugin['beginDeviceSignIn']>} */

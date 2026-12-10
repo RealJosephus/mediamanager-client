@@ -113,7 +113,7 @@ interface SlotRuntime {
   session: SourceSession;
 }
 
-export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFields' | 'pages'> & { revision: string };
+export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFields' | 'pages' | 'document'> & { revision: string };
 
 interface PlaybackBinding {
   slotId: string;
@@ -315,7 +315,8 @@ export function createLibraryHub(
     if (!validateUiSchema(state.schema).valid) throw new Error('response');
     const revision = createId();
     adminSnapshots.set(slotId, { revision, state });
-    return { schema: state.schema, values: state.values, editableFields: state.editableFields, pages: state.pages, revision };
+    return { schema: state.schema, values: state.values, editableFields: state.editableFields,
+      pages: state.pages, document: state.document, revision };
   }
 
   function adminSnapshot(slotId: string, revision: string) {
@@ -485,6 +486,13 @@ export function createLibraryHub(
     async loadAdminView(slotId: string, page?: string): Promise<AdminView> {
       const session = requireAdmin(slotId);
       return publishAdminView(slotId, await session.loadAdminState!(page));
+    },
+
+    async readAdminResource(slotId: string, revision: string, reference: string, kind: 'script' | 'style') {
+      const session = requireAdmin(slotId);
+      const snapshot = adminSnapshot(slotId, revision);
+      if (!session.readAdminResource || !snapshot.document || reference.length > 4096 || (kind !== 'script' && kind !== 'style')) throw new Error('forbidden');
+      return session.readAdminResource(snapshot.baselineSnapshot, reference, kind);
     },
 
     async saveAdminView(slotId: string, revision: string, changes: Readonly<Record<string, unknown>>): Promise<AdminView> {

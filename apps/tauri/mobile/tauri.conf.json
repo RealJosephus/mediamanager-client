@@ -5,7 +5,7 @@
   "build": { "frontendDist": "../../web/dist" },
   "app": {
     "windows": [{ "label": "player", "title": "MediaManager", "url": "index.html?native", "transparent": true }],
-    "security": { "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; frame-src blob:; connect-src 'self' ipc: http://ipc.localhost http: https: ws: wss:; img-src 'self' blob: data: http: https:; style-src 'self' 'unsafe-inline' blob:; font-src 'self' blob: data:" }
+    "security": { "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; frame-src blob: settings-frame: http://settings-frame.localhost https://settings-frame.localhost; connect-src 'self' ipc: http://ipc.localhost http: https: ws: wss:; img-src 'self' blob: data: http: https:; style-src 'self' 'unsafe-inline' blob:; font-src 'self' blob: data:" }
   },
   "bundle": { "icon": ["../../web/public/app-icon-192.png"], "android": { "minSdkVersion": 24 }, "iOS": { "minimumSystemVersion": "15.0" } }
 }

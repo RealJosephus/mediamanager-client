@@ -48,18 +48,19 @@ export function useLibraryAdmin(host: AdminHost, slotId: string) {
   }
 
   async function run(perform: (snapshot: AdminView) => Promise<void>) {
-    if (!view || operation.current) return;
+    if (!view || operation.current) return false;
     operation.current = true;
     setBusy(true);
     setError(undefined);
     setResult(undefined);
-    try { await perform(view); }
+    try { await perform(view); return true; }
     catch (error) {
       const code = error instanceof Error ? error.message : 'request';
       setError(code);
       if (code === 'configuration-changed') {
         await host.loadAdminView(slotId, currentPage).then(apply, () => undefined);
       }
+      return false;
     } finally { operation.current = false; setBusy(false); }
   }
 
@@ -98,13 +99,18 @@ export function useLibraryAdmin(host: AdminHost, slotId: string) {
   }
 
   const dirty = view?.editableFields?.some(id => JSON.stringify(view.values[id]) !== JSON.stringify(draft[id])) ?? false;
+  const saveDocument = (value: string) => run(async snapshot => {
+    if (!snapshot.document) throw new Error('forbidden');
+    apply(await host.saveAdminView(slotId, snapshot.revision, { [snapshot.document.valueField]: value }));
+    setResult({ outcome: 'completed', message: 'Changes saved.' });
+  });
   function navigate(next: readonly UiSchemaOption[]) {
     if (busy || dirty) return;
     setBusy(true);
     setView(undefined);
     setTrail(next);
   }
-  return { view, draft, busy, error, result, setValue, changes, save, act, dirty, trail,
+  return { view, draft, busy, error, result, setValue, changes, save, saveDocument, act, dirty, trail,
     discard: () => { if (view && !busy) setDraft(view.values); },
     openPage: (option: UiSchemaOption) => navigate([...trail, option]),
     parentPage: () => navigate(trail.slice(0, -1)) };

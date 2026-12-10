@@ -15,6 +15,8 @@ const userId = 'a'.repeat(32), movieId = 'b'.repeat(32), token = 'c'.repeat(32),
 const title = 'Network Matroska';
 const info = { Id: movieId, Type: 'Movie', Name: title, ProductionYear: 2020, RunTimeTicks: 600_000_000 };
 const playing = [], requests = [];
+const pluginId = 'e'.repeat(32);
+let pluginTitle = 'Native settings';
 let savedPosition = 40_000_000;
 
 const api = createServer(async (req, res) => {
@@ -27,7 +29,7 @@ const api = createServer(async (req, res) => {
   const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
   if (!url.pathname.startsWith('/library/')) return json(404, {});
   if (path === 'Users/AuthenticateByName' && body?.Username === 'Native tester' && body.Pw === 'test-passphrase') {
-    return json(200, { User: { Id: userId, Name: 'Native tester' }, AccessToken: token, ServerId: 'native-fixture' });
+    return json(200, { User: { Id: userId, Name: 'Native tester', Policy: { IsAdministrator: true } }, AccessToken: token, ServerId: 'native-fixture' });
   }
   if (path === `Videos/${movieId}/stream` && url.searchParams.get('ApiKey') === token) {
     const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
@@ -43,6 +45,25 @@ const api = createServer(async (req, res) => {
       .end('1\n00:00:04,000 --> 00:01:00,000\nNative remote subtitles\n');
   }
   if (!req.headers.authorization?.includes(`Token="${token}"`)) return json(401, {});
+  switch (path) {
+    case 'System/Configuration': return json(200, { ServerName: 'Native fixture' });
+    case 'Storage/Status': return json(200, { instances: [] });
+    case 'Storage/Configuration': return json(200, { instances: [], mounts: [] });
+    case 'Backup': return json(200, []);
+    case 'Plugins': return json(200, [{ Id: pluginId, Name: 'Native test plugin' }]);
+    case 'web/ConfigurationPages': return json(200, [{ PluginId: pluginId, Name: 'Editor', DisplayName: 'Native editor' }]);
+    case 'web/ConfigurationPage':
+      if (url.searchParams.get('name') !== 'Editor' || url.searchParams.get('pluginId') !== pluginId) return json(404, {});
+      return res.writeHead(200, { 'Content-Type': 'text/html' }).end(
+        '<form><label>Title<input disabled></label><button>Submit title</button></form><script>' +
+        'const input = document.querySelector("input");' +
+        'settingsDocument.read().then(value => { input.value = value.title; input.disabled = false });' +
+        'document.querySelector("form").onsubmit = event => { event.preventDefault(); settingsDocument.save({ title: input.value }); };' +
+        '</script>');
+    case 'Plugins/' + pluginId + '/Configuration':
+      if (req.method === 'POST') pluginTitle = body.title;
+      return json(200, { title: pluginTitle });
+  }
   if (path === `Users/${userId}/Items`) return json(200, { Items: [info], TotalRecordCount: 1 });
   if (path === `Users/${userId}/Items/${movieId}`) return json(200, { ...info, UserData: { PlaybackPositionTicks: savedPosition } });
   if (path === `Items/${movieId}/PlaybackInfo`) {
@@ -148,6 +169,20 @@ try {
   const reopened = await launch();
   await reopened.getByRole('button', { name: `${title} 2020`, exact: true }).waitFor();
   assert.equal(requests.filter(entry => entry.path === 'Users/AuthenticateByName').length, 1);
+  await reopened.getByRole('button', { name: /^Sources \(/ }).click();
+  await reopened.getByRole('button', { name: 'Manage server' }).click();
+  await reopened.getByRole('button', { name: 'Server plugins' }).click();
+  await reopened.getByRole('button', { name: 'Native test plugin' }).click();
+  await reopened.getByRole('button', { name: 'Native editor' }).click();
+  const editor = reopened.frameLocator('iframe[title="Native editor"]');
+  await editor.locator('input:enabled').waitFor();
+  assert.deepEqual(await editor.locator('body').evaluate(() => [self.origin, '__TAURI_INTERNALS__' in self]), ['null', false]);
+  assert.equal(await editor.getByLabel('Title').inputValue(), 'Native settings');
+  await editor.getByLabel('Title').fill('Revised native settings');
+  await editor.getByRole('button', { name: 'Submit title' }).click();
+  await reopened.getByRole('alertdialog').getByRole('button', { name: 'Apply changes' }).click();
+  await reopened.getByText('Changes saved.', { exact: true }).waitFor();
+  assert.equal(pluginTitle, 'Revised native settings');
   console.log('The Tauri library restored its SQLite account, played a ranged Matroska stream and reported its selected server subtitle.');
 } finally {
   await stop();
