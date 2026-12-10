@@ -1,18 +1,31 @@
-import { access } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sendFile, serveEngine } from './engine-assets.mjs';
 import { setIsolationHeaders } from './isolation-headers.mjs';
 
-const dist = fileURLToPath(new URL('./dist/', import.meta.url));
+const defaultDist = fileURLToPath(new URL('./dist/', import.meta.url));
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
-  '.wasm': 'application/wasm', '.woff2': 'font/woff2', '.md': 'text/plain; charset=utf-8',
+  '.wasm': 'application/wasm', '.woff2': 'font/woff2', '.md': 'text/plain; charset=utf-8', '.json': 'application/json',
+  '.glsl': 'text/plain; charset=utf-8', '.wgsl': 'text/plain; charset=utf-8',
   '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml' };
 const shell = new Set(['/index.html', '/sw.js', '/manifest.webmanifest', '/LICENSE', '/THIRD-PARTY-NOTICES.md', '/app-icon.svg', '/app-icon-180.png', '/app-icon-192.png', '/app-icon-512.png']);
 
-export async function createPlayerServer() {
+export async function createPlayerServer(dist = defaultDist) {
   await access(join(dist, 'index.html'));
+  const inventory = await readFile(join(dist, 'plugins', 'assets.json'), 'utf8').catch(error => {
+    if (error.code === 'ENOENT') return '[]';
+    throw error;
+  });
+  const pluginFiles = new Map();
+  for (const path of JSON.parse(inventory)) {
+    if (typeof path !== 'string' || !path.startsWith('plugins/') ||
+      path.split('/').some(part => !part || part === '.' || part === '..' || /[\\:\x00-\x1f]/.test(part))) {
+      throw new Error('Invalid packaged plugin asset path');
+    }
+    pluginFiles.set('/' + path.split('/').map(encodeURIComponent).join('/'), path);
+  }
   return createServer(async (request, response) => {
     setIsolationHeaders(request, response);
     response.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
@@ -27,6 +40,11 @@ export async function createPlayerServer() {
       const { pathname } = new URL(request.url, 'http://localhost');
       if (await serveEngine(pathname, request, response)) return;
       const path = pathname === '/' ? '/index.html' : pathname;
+      const pluginFile = pluginFiles.get(path);
+      if (pluginFile) {
+        response.setHeader('Cache-Control', 'no-cache');
+        if (await sendFile(join(dist, pluginFile), types[extname(pluginFile)] ?? 'application/octet-stream', request, response)) return;
+      }
       const asset = /^\/assets\/[\w.-]+\.(js|css|wasm|woff2)$/.test(path);
       const reader = /^\/readers\/(?:pdf|archive)\/(?:[\w.-]+\/)?[\w.-]+$/.test(path);
       if (asset || reader || shell.has(path)) {

@@ -1,9 +1,11 @@
 import { version } from '../package.json';
-import { discoverSourcePlugins } from './plugin-loader';
+import { detectWebHostCapabilities, discoverPluginEntries, discoverSourcePlugins } from './plugin-loader';
+import { createVideoShaderCatalog, type ShaderBackend } from '@mediamanager/host-core/video-shaders';
 import { createLibraryHub } from '@mediamanager/app-state/library';
 import type { LibraryRequest } from './library-source';
 import { openWebMediaStore } from './web-sqlite';
 import { libraryServicesFromPort } from './library-host-port';
+import type { createDanmakuRuntime } from './danmaku-runtime';
 import type { OfflineDownloads } from './offline-media';
 import { pinOfflinePlayer } from './offline-player-assets';
 
@@ -11,19 +13,47 @@ const initialLocale = typeof navigator !== 'undefined' && typeof navigator.langu
   ? navigator.language : 'en-US';
 let hubReady: Promise<ReturnType<typeof createLibraryHub>> | undefined;
 let hostPort: MessagePort | undefined;
+let servicesReady: ReturnType<typeof openServices> | undefined;
+let danmakuReady: Promise<ReturnType<typeof createDanmakuRuntime>> | undefined;
 let downloads: OfflineDownloads | undefined;
 
+
+async function openServices(withDownloads = true) {
+  if (hostPort) return libraryServicesFromPort(hostPort);
+  const { store } = await openWebMediaStore(withDownloads);
+  downloads = store.downloads;
+  return { store, fetchSource: undefined };
+}
+
+async function initializeDanmaku() {
+  const { createDanmakuRuntime } = await import('./danmaku-runtime');
+  const services = await (servicesReady ??= openServices(false)).catch(() => undefined);
+  return createDanmakuRuntime(services?.store, services?.fetchSource);
+}
+
 async function initialize() {
-  const host = hostPort ? libraryServicesFromPort(hostPort) : undefined;
-  const webStore = host ? undefined : (await openWebMediaStore()).store;
-  downloads = webStore?.downloads;
-  const store = host?.store ?? webStore!;
-  const hub = createLibraryHub(discoverSourcePlugins(), version, { locale: initialLocale, mediaStore: store, fetchSource: host?.fetchSource });
+  const { store, fetchSource } = await (servicesReady ??= openServices());
+  const hub = createLibraryHub(discoverSourcePlugins(), version, { locale: initialLocale, mediaStore: store, fetchSource });
   await hub.restorePersistedState();
   return hub;
 }
 
 async function execute(command: LibraryRequest) {
+  const danmaku = () => danmakuReady ??= initializeDanmaku();
+  switch (command.method) {
+    case 'shaderProviders': return shaderCatalog(command.args[0]).providers;
+    case 'shaderPasses': {
+      const [backend, provider, tier, values, slotId] = command.args;
+      return shaderCatalog(backend).passes(provider, tier, values, slotId);
+    }
+    case 'listVideoMasks': return (await danmaku()).listVideoMasks(...command.args);
+    case 'configureVideoMask': return (await danmaku()).configureVideoMask(...command.args);
+    case 'listDanmakuPlugins': return (await danmaku()).listDanmakuPlugins();
+    case 'activateDanmaku': return (await danmaku()).activateDanmaku(...command.args);
+    case 'findDanmaku': return (await danmaku()).findDanmaku(...command.args);
+    case 'loadDanmaku': return (await danmaku()).loadDanmaku(...command.args);
+    case 'filterDanmaku': return (await danmaku()).filterDanmaku(...command.args);
+  }
   const hub = await (hubReady ??= initialize());
   async function offline(slotId: string) {
     if (!downloads) throw new Error('unsupported');
@@ -100,6 +130,7 @@ async function execute(command: LibraryRequest) {
     case 'seasonEpisodes': return hub.seasonEpisodes(...command.args);
     case 'nextUp': return hub.nextUp(...command.args);
     case 'details': return hub.details(...command.args);
+    case 'readDanmakuSidecar': return hub.readDanmakuSidecar(...command.args);
     case 'watchSyncDestinations': return hub.watchSyncDestinations();
     case 'setWatchSyncDestination': return hub.setWatchSyncDestination(...command.args);
     case 'listWatchStates': return hub.listWatchStates(...command.args);
@@ -110,6 +141,10 @@ async function execute(command: LibraryRequest) {
     case 'browseMerged': return hub.browseMerged(...command.args);
     case 'resolvePlayableSources': return hub.resolvePlayableSources(...command.args);
   }
+}
+
+function shaderCatalog(backend: ShaderBackend) {
+  return createVideoShaderCatalog(discoverPluginEntries(), backend, backend === 'webgpu' ? detectWebHostCapabilities() : new Set());
 }
 
 // H-40: Separate slot-lifecycle & playback control lanes from slow browse/search queries so a
@@ -126,7 +161,7 @@ function respond(data: LibraryRequest, run: () => Promise<unknown>) {
 
 self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePort }>) => {
   if ('hostPort' in data) {
-    if (!hubReady && !hostPort) hostPort = data.hostPort;
+    if (!hubReady && !danmakuReady && !hostPort) hostPort = data.hostPort;
     else data.hostPort.close();
     return;
   }

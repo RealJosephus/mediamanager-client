@@ -3,6 +3,9 @@ import { SyncPlayRoom } from '@mediamanager/app-state/sync-play';
 import { attachLibraryHost, type LibraryHost } from './library-host-port';
 import { openLibraryRealtime } from './library-realtime';
 import type { LibraryRealtimeNotice } from './library-realtime-sockets';
+import type { createDanmakuRuntime } from './danmaku-runtime';
+import type { ShaderBackend, ShaderPlan, ShaderProvider, ShaderTier } from '@mediamanager/host-core/video-shaders';
+import type { SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import type { DownloadEntry, DownloadItem, DownloadKey } from './offline-media';
 import { forwardOfflinePlayerRequest, type OfflinePlayerRequest } from './offline-player-assets';
 export { newLibraryId as createDeviceId } from '@mediamanager/app-state/library';
@@ -30,9 +33,13 @@ export type {
   MergedSourceRef, RegisteredSourcePluginInfo, LibraryWatchStates, WatchSyncDestination,
 };
 
+type WorkerCommands = Commands & ReturnType<typeof createDanmakuRuntime> & {
+  shaderProviders(backend: ShaderBackend): ShaderProvider[];
+  shaderPasses(backend: ShaderBackend, provider: string, tier: ShaderTier, values?: SourcePluginFieldValues, instanceSlotId?: string): Promise<ShaderPlan[]>;
+};
 export type LibraryRequest = {
-  [K in keyof Commands]: { id: number; method: K; args: Parameters<Commands[K]> }
-}[keyof Commands];
+  [K in keyof WorkerCommands]: { id: number; method: K; args: Parameters<WorkerCommands[K]> }
+}[keyof WorkerCommands];
 
 export function openPluginWorker(host?: LibraryHost, onClosed?: () => void) {
   const worker = new Worker(new URL('./library-worker.ts', import.meta.url), { type: 'module' });
@@ -62,11 +69,11 @@ export function openPluginWorker(host?: LibraryHost, onClosed?: () => void) {
     if (data.error) caller.reject(new Error(data.error));
     else caller.resolve(data.value);
   };
-  function call<K extends keyof Commands>(method: K, ...args: Parameters<Commands[K]>) {
-    return new Promise<Awaited<ReturnType<Commands[K]>>>((resolve, reject) => {
+  function call<K extends keyof WorkerCommands>(method: K, ...args: Parameters<WorkerCommands[K]>) {
+    return new Promise<Awaited<ReturnType<WorkerCommands[K]>>>((resolve, reject) => {
       if (closed) { reject(new Error('request')); return; }
       const id = ++serial;
-      pending.set(id, { resolve: value => resolve(value as Awaited<ReturnType<Commands[K]>>), reject });
+      pending.set(id, { resolve: value => resolve(value as Awaited<ReturnType<WorkerCommands[K]>>), reject });
       worker.postMessage({ id, method, args });
     });
   }

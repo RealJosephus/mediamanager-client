@@ -1,0 +1,142 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+import { chromium } from 'playwright';
+import { PNG } from 'pngjs';
+import { build, createServer, preview } from 'vite';
+import { listVideoShaderPasses } from '../../packages/plugins/shader-pack/shaders.mjs';
+
+function delta(a, b) {
+  const left = PNG.sync.read(a), right = PNG.sync.read(b);
+  assert.equal(left.data.length, right.data.length);
+  let sum = 0;
+  for (let i = 0; i < left.data.length; i++) sum += Math.abs(left.data[i] - right.data[i]);
+  return sum / left.data.length;
+}
+
+test('packaged player applies selected WebGPU passes to decoded frames and restores direct playback', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'mm-shader-player-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const movie = join(dir, 'Edges.webm');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=8',
+    '-t', '12', '-c:v', 'libvpx', '-threads', '1', '-an', movie]);
+  const config = { root: resolve('apps/web'), build: { outDir: join(dir, 'dist') }, logLevel: 'error' };
+  await build(config);
+  const server = await preview({ ...config, preview: { host: '127.0.0.1', port: 0 } });
+  t.after(() => server.close());
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ serviceWorkers: 'block' });
+  const assets = [], errors = [];
+  page.on('request', r => { if (r.url().endsWith('.wgsl')) assets.push(r.url()); });
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto('http://127.0.0.1:' + server.httpServer.address().port);
+  await page.getByLabel('Media files').setInputFiles(movie);
+  await page.getByRole('button', { name: 'Start playback' }).click();
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  const video = page.locator('.surface video'), output = page.locator('.video-shader-output');
+  const shot = () => video.screenshot({ style: '.stage > :not(.surface) {visibility:hidden!important}' });
+  const original = await shot();
+  async function choose(label, name) {
+    await page.getByRole('button', { name: new RegExp('^' + label + ' ') }).click();
+    await page.getByRole('option', { name, exact: true }).click();
+  }
+  await page.locator('summary').filter({ hasText: /^Video shaders$/ }).click();
+  await choose('Shader pack', 'Standard video shaders');
+  const allow = page.getByRole('switch', { name: 'Allow SDR output' });
+  await allow.waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Video shader Off', exact: true }).getAttribute('aria-disabled'), 'true');
+  assert.equal(assets.length, 0);
+  assert.equal(await output.count(), 0);
+  await allow.click();
+  await choose('Video shader', 'AMD FSR 1.0');
+  await output.waitFor({ state: 'visible' });
+  assert.deepEqual(await output.evaluate(el => [el.width, el.height]), [256, 144]);
+  const sharpened = await shot();
+  const difference = delta(original, sharpened);
+  assert.ok(difference > 0.4 && difference < 20, 'FSR / direct mean byte difference ' + difference);
+  assert.deepEqual(assets.map(url => url.split('/').pop()).sort(), ['easu.wgsl', 'rcas.wgsl']);
+  await choose('Video shader', 'Off');
+  await output.waitFor({ state: 'detached' });
+  assert.ok(delta(original, await shot()) < 0.15);
+  await choose('Video shader', 'Anime4K v4 Fast');
+  await output.waitFor({ state: 'visible' });
+  const cnn = await shot();
+  assert.ok(delta(sharpened, cnn) > 0.25);
+  await video.evaluate(el => { el.currentTime = 6; });
+  await page.waitForFunction(() => !document.querySelector('.surface video').seeking && !document.querySelector('.video-shader-output').hidden);
+  assert.ok(delta(cnn, await shot()) > 1);
+  await choose('Video shader', 'Deband');
+  await page.waitForFunction(() => document.querySelector('.video-shader-output')?.width === 128);
+  // Receipt of init data blocks sampling even before keys have been attached.
+  await video.evaluate(el => el.dispatchEvent(new Event('encrypted')));
+  await output.waitFor({ state: 'detached' });
+  assert.equal(await page.getByText('Video shaders', { exact: true }).count(), 0);
+  assert.equal(await video.evaluate(el => el.readyState >= 2), true);
+  assert.deepEqual(errors, []);
+  t.diagnostic('FSR / direct mean byte difference ' + difference.toFixed(3));
+});
+
+test('all packaged compute graphs render; C4F16 agrees with the upstream ONNX model', async t => {
+  const server = await createServer({ root: resolve('apps/web'), logLevel: 'error', server: { host: '127.0.0.1', port: 0 } });
+  await server.listen();
+  t.after(() => server.close());
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route('**/shader-test', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html>' }));
+  await page.goto('http://127.0.0.1:' + server.httpServer.address().port + '/shader-test');
+  const frames = await page.evaluate(async passes => {
+    const { compileShaderGraph } = await import('/src/video-shader-gpu.ts');
+    const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+    const device = await adapter.requestDevice();
+    try {
+      const input = document.createElement('canvas');
+      input.width = 32; input.height = 24;
+      const brush = input.getContext('2d'), pixels = brush.createImageData(32, 24);
+      for (let y = 0; y < 24; y++) for (let x = 0; x < 32; x++) {
+        const n = 32 + (x*13 + y*7 + (x^y)*3) % 190;
+        pixels.data.set([n, n, n, 255], 4 * (y*32 + x));
+      }
+      brush.putImageData(pixels, 0, 0);
+      const results = [];
+      for (const pass of passes) {
+        device.pushErrorScope('validation');
+        const graph = await compileShaderGraph(device, { ...pass, pluginId: 'shader-pack' }, new AbortController().signal);
+        const images = graph.allocate(32, 24), canvas = document.createElement('canvas');
+        canvas.width = images.outputWidth; canvas.height = images.outputHeight;
+        const context = canvas.getContext('webgpu');
+        context.configure({ device, format: graph.format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+        images.draw(input, context);
+        const size = [canvas.width, canvas.height], stride = 256;
+        const readback = device.createBuffer({ size: stride*canvas.height, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+        const encoder = device.createCommandEncoder();
+        encoder.copyTextureToBuffer({ texture: context.getCurrentTexture() }, { buffer: readback, bytesPerRow: stride }, size);
+        device.queue.submit([encoder.finish()]);
+        await readback.mapAsync(GPUMapMode.READ);
+        const data = new Uint8Array(readback.getMappedRange());
+        const red = Array.from({ length: canvas.width * canvas.height }, (_, i) =>
+          data[Math.floor(i / canvas.width)*stride + (i % canvas.width)*4 + (graph.format.startsWith('bgra') ? 2 : 0)]);
+        readback.unmap(); readback.destroy(); context.unconfigure(); images.destroy();
+        const error = await device.popErrorScope();
+        if (error) throw Error(pass.id + ': ' + error.message);
+        results.push(red);
+      }
+      return results;
+    } finally { device.destroy(); }
+  }, listVideoShaderPasses());
+  assert.equal(new Set(frames.map(f => Buffer.from(f).toString('base64'))).size, frames.length);
+  for (const frame of frames) assert.ok(Math.max(...frame) - Math.min(...frame) > 160);
+  // CPUExecutionProvider, pinned ONNX/ArtCNN_C4F16.onnx, input n/255 above;
+  // round the clipped NCHW luma output to the nearest byte.
+  const reference = PNG.sync.read(await readFile(new URL('./fixtures/shader-artcnn-c4f16.png', import.meta.url)));
+  const art = frames[listVideoShaderPasses().findIndex(p => p.id === 'artcnn')];
+  assert.equal(art.length, reference.width * reference.height);
+  const diffs = art.map((n, i) => Math.abs(reference.data[i*4] - n));
+  const mean = diffs.reduce((a,b) => a+b) / diffs.length;
+  t.diagnostic('C4F16 GPU vs ONNX mean / max byte error ' + mean.toFixed(3) + ' / ' + Math.max(...diffs));
+  assert.ok(mean < 0.6 && Math.max(...diffs) <= 3);
+});

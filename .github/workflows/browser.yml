@@ -145,10 +145,16 @@ jobs:
           cmp LICENSE apps/web/dist/LICENSE
           node --test tests/browser/cluster-playback.test.mjs
           node --test tests/browser/server-library.test.mjs
-          node --test tests/browser/sync-play.test.mjs
           node --test tests/browser/live-tv.test.mjs
+          node --test tests/browser/sync-play.test.mjs
           node --test tests/browser/offline-library.test.mjs
           node --test tests/browser/web-app.test.mjs
+          node --test tests/browser/danmaku.test.mjs
+          node --test tests/browser/video-mask.test.mjs
+          node --test tests/browser/video-shaders.test.mjs
+          for engine in firefox webkit; do
+            MASK_TEST_BROWSER=$engine xvfb-run -a node --test tests/browser/video-mask.test.mjs
+          done
       - name: Verify the browser heap limit and worker imports
         env:
           LIBMEDIA_DIST: .test-input/libmedia/dist

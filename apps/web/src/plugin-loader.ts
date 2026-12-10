@@ -10,25 +10,25 @@ const entryModules = import.meta.glob<RawPluginModuleExports>(
   '../../../packages/plugins/*/**/*.{mjs,js}',
 );
 
-function detectWebHostCapabilities(): ReadonlySet<HostCapability> {
+export function detectWebHostCapabilities(): ReadonlySet<HostCapability> {
   const caps = new Set<HostCapability>();
   if (typeof WebGL2RenderingContext !== 'undefined') caps.add('webgl2');
   if (typeof navigator !== 'undefined' && 'gpu' in navigator) caps.add('webgpu');
   return caps;
 }
 
-/**
- * Dynamically discover installed source plugins from their manifest.json and entry script.
- * Supports nested relative entry paths and enforces requiredHostCapabilities gating.
- */
-export function discoverSourcePlugins(availableHostCapabilities: ReadonlySet<HostCapability> = detectWebHostCapabilities()): SourcePlugin[] {
+/** Keep executable entries lazy. The registry validates manifests and gates each slot. */
+export function discoverPluginEntries(): RawDiscoveredPlugin[] {
   const raw: RawDiscoveredPlugin[] = [];
   for (const [manifestPath, manifest] of Object.entries(manifestModules)) {
     const entry = typeof manifest?.entry === 'string' ? manifest.entry : '';
     const directory = manifestPath.slice(0, manifestPath.lastIndexOf('/') + 1);
     const loadModule = entry ? entryModules[directory + entry] : undefined;
-    if (!loadModule) continue;
     raw.push({ manifest, loadModule });
   }
-  return buildDiscoveredSourcePlugins(raw, { availableHostCapabilities });
+  return raw;
+}
+
+export function discoverSourcePlugins(availableHostCapabilities: ReadonlySet<HostCapability> = detectWebHostCapabilities()): SourcePlugin[] {
+  return buildDiscoveredSourcePlugins(discoverPluginEntries(), { availableHostCapabilities });
 }

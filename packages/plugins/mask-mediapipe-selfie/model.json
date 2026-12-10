@@ -1,0 +1,13 @@
+{
+  "file": "selfie_segmenter_landscape.tflite",
+  "release": "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter_landscape/float16/1/selfie_segmenter_landscape.tflite",
+  "storageGeneration": "1683436452064647",
+  "modelCard": "https://storage.googleapis.com/mediapipe-assets/Model%20Card%20MediaPipe%20Selfie%20Segmentation.pdf",
+  "bytes": 250177,
+  "sha256": "490e9ea734313e0de10fa0cd9e3c6133e36ea4db2b7a49bde9ef019f72796b8e",
+  "license": "Apache-2.0",
+  "licenseSource": "https://raw.githubusercontent.com/google-ai-edge/mediapipe/v0.10.35/LICENSE",
+  "licenseSha256": "8707eef0533987efc5b155d64761eeb6e20793f50b9bd1a68dad1cf4719d0ed8",
+  "input": { "shape": [1, 144, 256, 3], "layout": "NHWC", "dtype": "float32", "color": "RGB", "range": [0, 1] },
+  "output": { "shape": [1, 144, 256, 1], "layout": "NHWC", "dtype": "float32", "range": [0, 1], "channels": ["person"] }
+}

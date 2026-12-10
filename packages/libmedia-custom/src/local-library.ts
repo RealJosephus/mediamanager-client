@@ -5,6 +5,7 @@ const video = /\.(?:mp4|m4v|mov|mkv|webm|avi|flv|m2?ts|ts|mpg|mpeg|vob|ogv)$/i;
 const audio = /\.(?:mka|flac|dts|truehd|ac3|eac3|wav|mp3|m4[ab]|aac|oga|ogg|opus|alac|aiff?)$/i;
 const sidecar = /\.(?:mka|flac|dts)$/i;
 const caption = /\.(?:vtt|srt|ass|ssa|sup|mks|idx|sub)$/i;
+const xml = /\.xml$/i;
 export interface LocalCaption { input: File; language: string; label: string; vobSubData?: File }
 
 const stem = (file: File) => file.name.replace(/\.[^.]+$/, '').normalize('NFC').toLowerCase();
@@ -27,9 +28,9 @@ function vobSubPairs(items: readonly { file: File }[], directorySelection: boole
 
 /** Match sidecars by the most specific video basename. Audio requires a known directory. */
 export function groupLocalMedia(files: readonly File[], directorySelection: boolean) {
-  const media = files.filter(file => !directorySelection || video.test(file.name) || audio.test(file.name) || caption.test(file.name)
+  const media = files.filter(file => !directorySelection || video.test(file.name) || audio.test(file.name) || caption.test(file.name) || xml.test(file.name)
     || /^(audio|video)\//.test(file.type));
-  const titles = media.map(file => ({ file, companions: [] as AssociatedAudioFile<File>[], captions: [] as LocalCaption[] }));
+  const titles = media.map(file => ({ file, companions: [] as AssociatedAudioFile<File>[], captions: [] as LocalCaption[], commentFiles: [] as File[] }));
   const directories = new Map<string, typeof titles>();
   const attached = new Set<File>();
   for (const title of titles) {
@@ -42,7 +43,7 @@ export function groupLocalMedia(files: readonly File[], directorySelection: bool
   }
   for (const [directoryKey, items] of directories) {
     const pairs = vobSubPairs(items, directorySelection);
-    const videos = items.filter(({ file }) => !caption.test(file.name) && (video.test(file.name) || file.type.startsWith('video/')));
+    const videos = items.filter(({ file }) => !caption.test(file.name) && !xml.test(file.name) && (video.test(file.name) || file.type.startsWith('video/')));
     const byName = new Map<string, typeof titles>();
     for (const title of videos) {
       const key = stem(title.file);
@@ -53,7 +54,8 @@ export function groupLocalMedia(files: readonly File[], directorySelection: bool
     for (const { file } of items) {
       if (/\.sub$/i.test(file.name) || (/\.idx$/i.test(file.name) && !pairs.has(file))) continue;
       const isCaption = caption.test(file.name);
-      if (!isCaption && !(directorySelection && sidecar.test(file.name))) continue;
+      const isXml = xml.test(file.name);
+      if (!isCaption && !isXml && !(directorySelection && sidecar.test(file.name))) continue;
       const basename = stem(file);
       let key = basename;
       while (!byName.has(key) && key.includes('.')) key = key.slice(0, key.lastIndexOf('.'));
@@ -65,7 +67,8 @@ export function groupLocalMedia(files: readonly File[], directorySelection: bool
       if (seen.has(identity)) continue;
       seen.add(identity);
       for (const title of matches) {
-        if (isCaption) {
+        if (isXml) title.commentFiles.push(file);
+        else if (isCaption) {
           const suffix = basename.slice(key.length + 1).split('.');
           const tag = suffix.find(part => /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/.test(part) && !['sdh', 'cc'].includes(part));
           title.captions.push({ input: file, language: tag || 'und', label: file.name, vobSubData: pairs.get(file) });
@@ -74,5 +77,5 @@ export function groupLocalMedia(files: readonly File[], directorySelection: bool
     }
     for (const title of videos) title.companions = companionAudioFiles(directoryKey, title.companions);
   }
-  return titles.filter(title => !attached.has(title.file) && !caption.test(title.file.name));
+  return titles.filter(title => !attached.has(title.file) && !caption.test(title.file.name) && !xml.test(title.file.name));
 }

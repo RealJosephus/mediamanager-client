@@ -1,0 +1,22 @@
+{
+  "id": "mask-mediapipe-selfie",
+  "name": "MediaPipe Selfie Segmentation",
+  "version": "1.0.0",
+  "slot": "video-mask",
+  "entry": "mask.mjs",
+  "defaultEnabled": false,
+  "requiredHostCapabilities": ["tfliteGpu"],
+  "assets": ["model.json", "selfie_segmenter_landscape.tflite"],
+  "uiSchema": {
+    "version": 1,
+    "sections": [{
+      "id": "segmentation", "title": "Foreground mask",
+      "fields": [
+        { "id": "desktopHz", "kind": "number", "label": "Desktop samples per second", "min": 8, "max": 12, "step": 1, "defaultValue": 10 },
+        { "id": "mobileHz", "kind": "number", "label": "Mobile samples per second", "min": 6, "max": 8, "step": 1, "defaultValue": 7 },
+        { "id": "confidenceThreshold", "kind": "number", "label": "Foreground confidence", "min": 0.05, "max": 0.95, "step": 0.05, "defaultValue": 0.5 },
+        { "id": "featherRadiusPx", "kind": "number", "label": "Edge feather (mask pixels)", "min": 0, "max": 4, "step": 0.5, "defaultValue": 1.5 }
+      ]
+    }]
+  }
+}

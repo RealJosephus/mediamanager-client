@@ -1,14 +1,15 @@
 import common from './en-US/common.json' with { type: 'json' };
+import danmaku from './en-US/danmaku.json' with { type: 'json' };
 import library from './en-US/library.json' with { type: 'json' };
 import player from './en-US/player.json' with { type: 'json' };
 import vr from './en-US/vr.json' with { type: 'json' };
 
-export const english = { common, library, player, vr };
+export const english = { common, danmaku, library, player, vr };
 type Namespace = keyof typeof english;
 export type MessageKey = { [N in Namespace]: `${N}:${keyof typeof english[N] & string}` }[Namespace];
 
 export const messageFields = {
-  'library:musicDisc': ["number"],
+  'danmaku:loaded': ["count"],
   'library:deviceSignInOnline': ["address"],
   'library:episodeCode': ["episode", "season"],
   'library:episodeNumber': ["episode"],
@@ -16,6 +17,7 @@ export const messageFields = {
   'library:groupAdd': ["name"],
   'library:groupJoin': ["name"],
   'library:groupQueueItem': ["number"],
+  'library:musicDisc': ["number"],
   'library:readerPage': ["total"],
   'library:readerPageImage': ["page"],
   'library:readerPercent': ["percent"],

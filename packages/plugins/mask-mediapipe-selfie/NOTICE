@@ -1,0 +1,9 @@
+MediaPipe Selfie Segmentation, landscape model
+Model authors: Tingbo Hou, Siargey Pisarchyk and Karthik Raveendran, Google.
+Distributed unmodified under the Apache License, Version 2.0 (see LICENSE).
+
+Model card (May 6, 2021):
+https://storage.googleapis.com/mediapipe-assets/Model%20Card%20MediaPipe%20Selfie%20Segmentation.pdf
+
+MediaPipe Tasks Image Segmenter, float16 release 1:
+https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter_landscape/float16/1/selfie_segmenter_landscape.tflite

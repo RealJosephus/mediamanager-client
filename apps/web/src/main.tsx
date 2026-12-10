@@ -10,6 +10,8 @@ import { Icon, PlaybackOutput, Transport, useIdleControls } from './transport';
 import { StatisticsPanel } from './playback-statistics';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
 import { ChoiceMenu } from './selection-controls';
+import { DanmakuPanel } from './danmaku-panel';
+import { VideoShaderControls } from './video-shader-controls';
 import { ServerLibrary } from './server-library';
 import './player.css';
 
@@ -192,7 +194,7 @@ function PlayerApp() {
       }}>{t(libraryOpen ? 'player:localPlayback' : 'library:library')}</button>
         {file && !libraryOpen && <><button className="secondary" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
           <button className="secondary" onClick={() => picker.current?.click()}><Icon name="folder" />{t('player:openFiles')}</button></>}</div></header>
-    <input ref={picker} type="file" multiple accept="video/*,audio/*,.mkv,.mka,.avi,.flv,.m2ts,.ts,.dts,.truehd,.aac,.m4b,.oga,.ogg,.opus,.vtt,.srt,.ass,.ssa,.sup,.mks,.idx,.sub" className="hidden"
+    <input ref={picker} type="file" multiple accept="video/*,audio/*,.mkv,.mka,.avi,.flv,.m2ts,.ts,.dts,.truehd,.aac,.m4b,.oga,.ogg,.opus,.vtt,.srt,.ass,.ssa,.sup,.mks,.idx,.sub,.xml" className="hidden"
       aria-label={t('player:mediaFiles')} onChange={e => { if (e.target.files) choose(e.target.files); e.target.value = ''; }} />
     <input type="file" ref={folder} multiple {...{ webkitdirectory: '' }} className="hidden" aria-label={t('player:mediaFolder')}
       onChange={e => { if (e.target.files) choose(e.target.files, true); e.target.value = ''; }} />
@@ -209,6 +211,10 @@ function PlayerApp() {
       {!libraryOpen && file && <div className="content"><section className="now"><h1>{file.name}</h1>
         <section className={'stage' + (inactive ? ' inactive' : '')} ref={stage} aria-label={t('player:mediaPlayer')}>
           <div className="surface" ref={surface} />
+          {phase === 'playing' && <DanmakuPanel stage={stage} media={file} sidecars={title.commentFiles}
+            maskSource={session.current?.maskSource}
+            fingerprint={{ title: file.name.replace(/\.[^.]+$/, ''), fileName: file.name, durationSeconds: state.duration }}
+            clock={() => session.current?.state().time ?? 0} />}
           {phase !== 'playing' && <button className="start" disabled={phase === 'opening' || prepared?.file !== file}
             aria-label={phase === 'opening' ? t('player:opening') : t('player:start')} onClick={() => void toggle()}><Icon name="play" /></button>}
           {phase === 'playing' && <Transport state={state} video={session.current?.video} chapters={session.current?.chapters}
@@ -220,6 +226,7 @@ function PlayerApp() {
           {session.current && <StatisticsPanel read={session.current.statistics} />}
         </section>
         {session.current && <PlaybackOutput player={session.current} onError={reason => setError(String(reason))} />}
+        {phase === 'playing' && <VideoShaderControls target={session.current?.shaderTarget} />}
         {!!title.companions.length && <fieldset className="audio-options" disabled={phase === 'opening' || loadingAudioTracks}
           aria-busy={loadingAudioTracks}><legend>{t('player:audioSource')}</legend>
           <ChoiceMenu<number> label={t('player:audioSource')} hideLabel value={audioIndex}

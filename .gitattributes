@@ -2,4 +2,7 @@
 * text=auto
 *.patch text eol=lf whitespace=-blank-at-eol
 *.pdf binary
+*.tflite binary
 packages/plugins/zipdepth/LICENSE text eol=lf
+packages/plugins/mask-mediapipe-selfie/LICENSE text eol=lf
+packages/plugins/shader-pack/** text eol=lf

@@ -1,0 +1,174 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { chromium } from 'playwright';
+import { PNG } from 'pngjs';
+import { build, preview } from 'vite';
+
+async function listen(t, server) {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  return 'http://127.0.0.1:' + server.address().port;
+}
+
+test('real playback renders XML at the media clock, matches a file, selects an episode and tears down on disable', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'mediamanager-danmaku-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const movie = join(dir, 'Night Sky.webm');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=black:s=320x180:r=8:d=16',
+    '-an', '-c:v', 'libvpx', '-threads', '1', movie]);
+  const media = await readFile(movie);
+  const xml = '<i><d p="0,5,25,16711680,0,0,user,1">FIRST COMMENT</d>'
+    + '<d p="8,4,25,65280,0,0,user,2">LATER COMMENT</d></i>';
+  const title = 'Night Sky';
+  const requests = [];
+  const service = await listen(t, createServer(async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'content-type');
+    if (req.method === 'OPTIONS') return res.writeHead(204).end();
+    const url = new URL(req.url, 'http://localhost'), body = [];
+    for await (const chunk of req) body.push(chunk);
+    requests.push({ path: url.pathname, query: Object.fromEntries(url.searchParams), body: body.length && JSON.parse(Buffer.concat(body)) });
+    const root = '/configured/api/v1/local-token/api/v2/';
+    res.setHeader('Content-Type', 'application/json');
+    if (url.pathname === root + 'match') return res.end(JSON.stringify({ isMatched: false, matches: [] }));
+    if (url.pathname === root + 'search/episodes') return res.end(JSON.stringify({ animes: [
+      { animeTitle: title, episodes: [{ episodeId: 31, episodeTitle: 'Episode 1' }, { episodeId: 32, episodeTitle: 'Episode 2' }] },
+    ] }));
+    if (url.pathname === root + 'comment/32') return res.end(JSON.stringify({ comments: [{ p: '0,5,16711680,[local]', m: 'Online chorus' }] }));
+    res.writeHead(404).end();
+  }));
+  const config = { root: resolve('apps/web'), build: { outDir: join(dir, 'dist') }, logLevel: 'error' };
+  await build(config);
+  const app = await preview({ ...config, preview: { host: '127.0.0.1', port: 0 } });
+  t.after(() => app.close());
+  const origin = 'http://127.0.0.1:' + app.httpServer.address().port;
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(origin);
+  await page.getByLabel('Media files').setInputFiles([
+    { name: title + '.webm', mimeType: 'video/webm', buffer: media },
+    { name: title + '.xml', mimeType: 'text/xml', buffer: Buffer.from(xml) },
+  ]);
+  await page.getByRole('button', { name: 'Start playback' }).click();
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  const stage = page.locator('.stage'), video = stage.locator('video').first();
+  const panel = stage.locator('.danmaku-panel'), summary = panel.locator(':scope > summary');
+  const toggle = panel.getByRole('switch', { name: 'Show danmaku' });
+  const workerCount = page.workers().length;
+  assert.equal(await stage.locator('.danmaku-overlay').count(), 0);
+  assert.deepEqual(requests, []);
+  await summary.click();
+  assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+  await toggle.click();
+  await panel.getByText('2 comments', { exact: true }).waitFor();
+  assert.deepEqual(requests, []);
+  await summary.click();
+  async function seek(time) {
+    await video.evaluate((v, t) => new Promise(resolve => {
+      v.addEventListener('seeked', resolve, { once: true });
+      v.currentTime = t;
+    }), time);
+  }
+  async function colorFrame(channel) {
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const { data } = PNG.sync.read(await stage.screenshot());
+      let pixels = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + channel] > 170 && data[i + 1 - channel] < 60 && data[i + 2] < 60) pixels++;
+      }
+      if (pixels > 40) return;
+      await delay(50);
+    }
+    assert.fail('Missing rendered comment color ' + channel);
+  }
+  await seek(1); await colorFrame(0);
+  assert.ok(page.workers().some(worker => worker.url().includes('danmaku-render-worker')));
+  await seek(8.5); await colorFrame(1);
+  await seek(2); await colorFrame(0);
+  await summary.click();
+  const filters = panel.getByText('Comment filters', { exact: true });
+  await filters.click();
+  const offset = panel.getByLabel('Comment delay (seconds)');
+  await offset.fill('-6.5');
+  await summary.click();
+  await colorFrame(1);
+  await summary.click();
+  await offset.fill('0');
+  await filters.click();
+  await panel.getByText('Find comments online', { exact: true }).click();
+  await panel.getByRole('button', { name: /Service DandanPlay/ }).click();
+  await panel.getByRole('option', { name: 'Misaka Danmu Server' }).click();
+  await panel.getByLabel('Server URL').fill(service + '/configured');
+  await panel.getByLabel('Server API token').fill('local-token');
+  await panel.getByRole('button', { name: 'Match this file' }).click();
+  await panel.getByRole('button', { name: /Choose an episode/ }).click();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].body.fileHash, createHash('md5').update(media).digest('hex'));
+  assert.equal(requests[0].body.fileSize, media.length);
+  assert.deepEqual(requests[1].query, { anime: title });
+  await panel.getByRole('option', { name: title + ' · Episode 2' }).click();
+  await panel.getByText('1 comment', { exact: true }).waitFor();
+  assert.equal(requests[2].path, '/configured/api/v1/local-token/api/v2/comment/32');
+  await filters.click();
+  await panel.getByLabel('Filter value').fill('CHORUS');
+  await panel.getByRole('button', { name: 'Add filter' }).click();
+  await panel.getByText('0 comments', { exact: true }).waitFor();
+  assert.equal(await stage.locator('.danmaku-overlay').count(), 0);
+  await panel.getByRole('button', { name: 'Remove filter' }).click();
+  await panel.getByText('1 comment', { exact: true }).waitFor();
+  const rules = [{ id: '0', kind: 'source', pattern: 'LOCAL', enabled: false }];
+  const settings = { offset: -0.5, rules };
+  await panel.getByLabel('Import filter settings').setInputFiles({
+    name: 'filters.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(settings)),
+  });
+  const sourceRule = panel.getByRole('switch', { name: 'Source name · LOCAL' });
+  await sourceRule.click();
+  await panel.getByText('0 comments', { exact: true }).waitFor();
+  await sourceRule.click();
+  await panel.getByText('1 comment', { exact: true }).waitFor();
+  const downloading = page.waitForEvent('download');
+  await panel.getByRole('button', { name: 'Export filter settings' }).click();
+  const download = await downloading;
+  assert.deepEqual(JSON.parse(await readFile(await download.path(), 'utf8')), settings);
+  await toggle.click();
+  await stage.locator('.danmaku-overlay').waitFor({ state: 'detached' });
+  for (let i = 0; i < 30 && page.workers().length > workerCount; i++) await delay(50);
+  assert.equal(page.workers().length, workerCount);
+  // Reopen the chosen timeline without network or OffscreenCanvas, as on older webviews.
+  await page.evaluate(() => { HTMLCanvasElement.prototype.transferControlToOffscreen = undefined; });
+  await toggle.click();
+  await panel.getByText('1 comment', { exact: true }).waitFor();
+  await summary.click();
+  await colorFrame(0);
+  assert.ok(!page.workers().some(worker => worker.url().includes('danmaku-render-worker')));
+  assert.equal(requests.length, 3);
+
+  // A new playback has no in-memory selection. Reopen the episode from the worker's scoped SQLite cache.
+  await page.reload();
+  await page.getByLabel('Media files').setInputFiles({ name: title + '.webm', mimeType: 'video/webm', buffer: media });
+  await page.getByRole('button', { name: 'Start playback' }).click();
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await summary.click();
+  assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+  await toggle.click();
+  await panel.getByText('Find comments online', { exact: true }).click();
+  assert.equal(await panel.getByLabel('Server URL').inputValue(), service + '/configured');
+  await panel.getByRole('button', { name: 'Search episodes' }).click();
+  await panel.getByRole('button', { name: /Choose an episode/ }).click();
+  await panel.getByRole('option', { name: title + ' · Episode 2' }).click();
+  await panel.getByText('1 comment', { exact: true }).waitFor();
+  assert.equal(requests.length, 3);
+  assert.deepEqual(errors, []);
+});

@@ -9,6 +9,7 @@ export type HostCapability =
   | 'tfliteGpu'
   | 'webgl2'
   | 'webgpu'
+  | 'videoShader'
   | 'crossSourceSyncHub'
   | 'localFilesystem'
   | 'webEngine';
@@ -210,6 +211,8 @@ export interface SourceMatroskaWindows {
 
 export interface SourcePreparedStream {
   id: string;
+  /** Secure output only. Hosts must bypass frame sampling and shader presentation. */
+  protectedContent?: boolean;
   isLive?: boolean;
   mediaSourceId?: string;
   url: string;
@@ -603,10 +606,13 @@ export interface DanmakuComment {
   text: string;
   mode?: 'scroll' | 'top' | 'bottom';
   color?: string;
+  source?: string;
+  level?: number;
 }
 
 export interface DanmakuFingerprint {
   title: string;
+  fileName?: string;
   durationSeconds?: number;
   prefixMd5?: string;
   fileSizeBytes?: number;
@@ -617,17 +623,35 @@ export interface DanmakuFingerprint {
 
 export interface DanmakuFilterRule {
   id: string;
-  kind: 'keyword' | 'regex' | 'mode';
+  kind: 'keyword' | 'regex' | 'mode' | 'source' | 'below-level';
   pattern: string;
   enabled: boolean;
 }
 
+export interface DanmakuMatch {
+  id: string;
+  label: string;
+  shiftSeconds?: number;
+}
+
+export interface DanmakuMatches {
+  exact: boolean;
+  matches: readonly DanmakuMatch[];
+}
+
 export interface DanmakuPlugin {
   readonly manifest: PluginManifest;
+  findMatches?(
+    fingerprint: DanmakuFingerprint,
+    context: SourcePluginConnectContext,
+    values: SourcePluginFieldValues,
+    method: 'match' | 'search',
+  ): Promise<DanmakuMatches>;
   fetchComments(
     fingerprint: DanmakuFingerprint,
     context: SourcePluginConnectContext,
     values?: SourcePluginFieldValues,
+    match?: DanmakuMatch,
   ): Promise<readonly DanmakuComment[]>;
   filterComments?(
     comments: readonly DanmakuComment[],
@@ -637,6 +661,10 @@ export interface DanmakuPlugin {
 
 export interface VideoMaskDescriptor {
   modelAsset?: string;
+  /** Local model inventory containing the file name, byte length, SHA-256 and tensor shapes. */
+  modelMetadataAsset?: string;
+  /** Index in the model's confidence masks. A single-channel model uses zero. */
+  foregroundChannel?: number;
   shaderAssets?: readonly string[];
   inputWidth: number;
   inputHeight: number;
@@ -669,6 +697,16 @@ export interface SpatialDepthPlugin {
   describeDepth(values: SourcePluginFieldValues, context: SourcePluginConnectContext): Promise<SpatialDepthDescriptor> | SpatialDepthDescriptor;
 }
 
+/** WebGPU computeMain, 8x8 workgroup. Group 0 binds these inputs in order,
+ * followed by one write-only rgba16float storage texture. Numeric inputs
+ * reference earlier stages. The optional frame uniform is a u32 counter. */
+export interface VideoShaderStage {
+  asset: string;
+  inputs: readonly (number | 'source' | 'sampler' | 'frame')[];
+  scale?: 1 | 2;
+  pixelsPerInvocation?: 1 | 2;
+}
+
 export interface VideoShaderPassDescriptor {
   id: string;
   name: string;
@@ -676,6 +714,9 @@ export interface VideoShaderPassDescriptor {
   tier: 'fast' | 'medium' | 'hq';
   wgslAsset?: string;
   glslAsset?: string;
+  /** Ordered mpv hook files and WebGPU graph for the same selectable effect. */
+  glslAssets?: readonly string[];
+  stages?: readonly VideoShaderStage[];
   scaleFactor?: number;
   desktopOnly?: boolean;
   hdrDowngradeToSdr?: boolean;
@@ -904,7 +945,7 @@ export interface ScopedStorage {
 
 const VALID_SLOTS = new Set<string>(['source', 'danmaku', 'video-mask', 'spatial-depth', 'video-shader', 'workspace']);
 const VALID_HOST_CAPS = new Set<string>([
-  'rawHttpHeaders', 'sidecarProcess', 'vulkanFp16', 'tfliteGpu', 'webgl2', 'webgpu', 'crossSourceSyncHub', 'localFilesystem', 'webEngine',
+  'rawHttpHeaders', 'sidecarProcess', 'vulkanFp16', 'tfliteGpu', 'webgl2', 'webgpu', 'videoShader', 'crossSourceSyncHub', 'localFilesystem', 'webEngine',
 ]);
 const VALID_SOURCE_CAPS = new Set<string>([
   'offlineDownload',
@@ -1069,7 +1110,8 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
   if (raw.assets !== undefined) {
     if (!Array.isArray(raw.assets)) errors.push('Manifest assets must be an array.');
     else for (const asset of raw.assets) {
-      if (typeof asset !== 'string' || !isSafeRelativePath(asset) || !PORTABLE_ASSET_EXT.test(asset)) {
+      if (typeof asset !== 'string' || !isSafeRelativePath(asset) || !(PORTABLE_ASSET_EXT.test(asset)
+        || /^(?:licen[cs]e|notice|copying)(?:[-_][\w-]+)?(?:\.(?:txt|md))?$/i.test(asset.split('/').pop()!))) {
         errors.push(`Non-portable or unsafe plugin asset: ${String(asset)}`);
       } else if (CSS_ASSET_EXT.test(asset) && !hasWebEngineCapability) {
         errors.push('CSS plugin assets are restricted to webEngine sub-viewport plugins and forbidden in host UI.');

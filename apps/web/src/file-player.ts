@@ -11,6 +11,9 @@ import { openHybridPlayback } from '@mediamanager/libmedia-custom/hybrid-playbac
 import { openMatroskaWindows, type SeekableMatroskaInput } from '@mediamanager/libmedia-custom/cluster-window';
 import type { MatroskaPreviewSource } from '@mediamanager/libmedia-custom/matroska-preview';
 import type { PlaybackStatistics } from './playback-statistics';
+import { browserMaskSource } from './video-mask-source';
+import { shaderLifetime, webShaderTarget, type ShaderTarget } from './video-shader-target';
+import type { MaskFrameSource } from './video-mask-plan';
 import { prepareSubtitleFiles, readRemoteSubtitleFonts, readSubtitleFonts, withSubtitleOverlays, type RemoteCaption } from './subtitle-overlays';
 import type { AssDialogueUpdate } from '@mediamanager/libmedia-custom/ass-overlay';
 import type { SourceMatroskaWindows, SourceStreamStripStats } from '@mediamanager/plugin-sdk';
@@ -70,7 +73,9 @@ export function audioTrackLabel(track: AudioTrack) {
 }
 
 export interface FilePlayback {
+  shaderTarget?: ShaderTarget;
   video?: HTMLVideoElement;
+  maskSource?: MaskFrameSource;
   cuePreview?: MatroskaPreviewSource;
   subtitleFrame?(): { time: number; width: number; height: number };
   chapters?: readonly PlaybackChapter[];
@@ -239,6 +244,7 @@ function withOrderedSeeks(playback: FilePlayback, signal: AbortSignal, chapters 
 }
 
 export interface NetworkMovie {
+  protectedContent?: boolean;
   groupTransport?: PresentationTransport;
   isLive?: boolean;
   url: string; title: string; hasAudio: boolean; contentType?: string; extension?: string; startTime: number;
@@ -265,7 +271,7 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
   }
   async function open(input: string, filtered = cluster) {
     let opening = true;
-    const playback = await openMedia(surface, stage, { input, title: movie.title, extension: movie.extension,
+    const playback = await openMedia(surface, stage, { input, title: movie.title, extension: movie.extension, protectedContent: movie.protectedContent,
       cuePreviewUrl: !movie.isLive && !movie.hasTimelinePreview && !movie.isHls && movie.playMethod === 'DirectPlay' && movie.extension === 'mkv'
         && typeof VideoDecoder === 'function' && typeof EncodedVideoChunk === 'function'
         ? (filtered ? movie.matroskaWindows?.endpoint : input) : undefined,
@@ -301,6 +307,7 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
 }
 
 interface MediaInput {
+  protectedContent?: boolean;
   groupTransport?: PresentationTransport;
   cuePreviewUrl?: string;
   isLive?: boolean;
@@ -313,6 +320,7 @@ interface MediaInput {
 async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: MediaInput, signal: AbortSignal,
   onError: (message: string) => void, companion: AssociatedAudioFile<File> | undefined, captions: readonly LocalCaption[]): Promise<FilePlayback> {
   const { input, title, native } = media;
+  const shaderSignal = shaderLifetime(surface, signal, media.protectedContent);
   function cuePreview(player?: EnginePlayer): MatroskaPreviewSource | undefined {
     if (!media.cuePreviewUrl || !player) return;
     const selected = player.getSelectedVideoStreamId();
@@ -396,7 +404,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       if (!choices) releaseText = attachVideoTextTracks(video, textTracks);
       const audioTracks = { tracks: hybrid.tracks, selected: () => selected,
         async select(id: number) { await hybrid.selectAudio(id); selected = id; }, delay: hybrid.setAudioDelay };
-      return { video, chapters: hybrid.chapters, cuePreview: cuePreview(prepared?.player), destroy,
+      return { video, shaderTarget: webShaderTarget(video, shaderSignal), maskSource: browserMaskSource(video, shaderSignal), chapters: hybrid.chapters, cuePreview: cuePreview(prepared?.player), destroy,
         loadSubtitleFonts: fontLoader(() => hybrid.getVideoStreams()), statistics() {
         return { ...surfaceStatistics(video, t('player:companionAudio')), syncErrorMs: hybrid.getSyncErrorMs(),
           audioTrack: selectedAudioLabel(audioTracks) };
@@ -470,6 +478,9 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           const audio = playerAudioTracks(player);
           destroyPlayer = audio.destroy;
           return { video: player.isMSE() ? host.querySelector('video') ?? undefined : undefined, cuePreview: cuePreview(player),
+            shaderTarget: player.getSelectedVideoStreamId() >= 0
+              ? webShaderTarget(host, shaderSignal, () => Number(player.getStats().videoFrameRenderCount)) : undefined,
+            maskSource: player.getSelectedVideoStreamId() >= 0 ? browserMaskSource(host, shaderSignal) : undefined,
             subtitleFrame: player.isMSE() ? undefined : softwareSubtitleFrame(player), chapters: engineChapters(player.getChapters?.()),
             destroy, loadSubtitleFonts: fontLoader(() => player.getStreams()), statistics() {
             const audioTrack = selectedAudioLabel(audio);
@@ -487,6 +498,8 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       } });
     const session: FilePlayback = selected.route === 'engine' ? selected.session : {
       video: native?.contentType.startsWith('video/') ? selected.video : undefined,
+      shaderTarget: native?.contentType.startsWith('video/') ? webShaderTarget(selected.video, shaderSignal) : undefined,
+      maskSource: native?.contentType.startsWith('video/') ? browserMaskSource(selected.video, shaderSignal) : undefined,
       statistics: () => ({ ...surfaceStatistics(selected.video, serverPipeline ?? t('player:browserElement')), mediaType: native?.contentType,
         audioTrack: selectedAudioLabel(selected.audio) }),
       hasUnlistedAudioTracks: () => (media.audioTrackCount ?? 0) > Math.max(1, selected.audio?.tracks.length ?? 0),

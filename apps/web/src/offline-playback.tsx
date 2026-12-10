@@ -5,6 +5,8 @@ import { playFile, type FilePlayback } from './file-player';
 import type { openLibrarySource } from './library-source';
 import type { DownloadItem } from './offline-media';
 import { StatisticsPanel } from './playback-statistics';
+import { DanmakuPanel } from './danmaku-panel';
+import { VideoShaderControls } from './video-shader-controls';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
 import { Icon, PlaybackOutput, Transport, useIdleControls } from './transport';
 
@@ -105,6 +107,9 @@ export function OfflinePlayback({ file, item, source, back }: {
     <h1 dir="auto">{item.title}</h1>
     <section className={'stage' + (inactive ? ' inactive' : '')} ref={stage} aria-label={t('player:mediaPlayer')}>
       <div className="surface" ref={surface} />
+      {player && <DanmakuPanel stage={stage} host={source.host} scope={item.slotId} media={file}
+        maskSource={player.maskSource}
+        fingerprint={{ title: item.title, fileName: file.name, durationSeconds: state.duration }} clock={() => player.state().time} />}
       {!player && <button className="start" disabled={opening || prepared?.file !== file} aria-label={t(position.current > 0 ? 'library:resume' : 'player:start')}
         onClick={() => void start()}><Icon name="play" /></button>}
       {player && <Transport state={state} video={player.video} chapters={item.chapters.length ? item.chapters : player.chapters}
@@ -115,6 +120,7 @@ export function OfflinePlayback({ file, item, source, back }: {
       {player && <StatisticsPanel read={player.statistics} source={t('library:downloads')} />}
     </section>
     {player && <PlaybackOutput player={player} onError={() => setError(t('library:outputError'))} />}
+    {player && <VideoShaderControls target={player.shaderTarget} scope={item.slotId} />}
     {player?.captions && <SubtitleTracks captions={player.captions} select={control} delay={subtitleDelay}
       onDelay={setSubtitleDelay} onError={() => setError(t('library:trackError'))} />}
     <AudioTracks audio={player?.audio} select={control} delay={audioDelay} onDelay={setAudioDelay} />

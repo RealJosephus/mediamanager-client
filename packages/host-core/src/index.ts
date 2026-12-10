@@ -1,7 +1,7 @@
 import {
   checkHostCapabilities, createMemoryBackend, createScopedStorage, validatePluginManifest,
   type CrossSourceWatchEvent, type DanmakuComment, type DanmakuFilterRule, type DanmakuFingerprint,
-  type DanmakuPlugin, type HostCapability, type KeyValueBackend, type MediaDomain, type PluginManifest,
+  type DanmakuMatch, type DanmakuPlugin, type HostCapability, type KeyValueBackend, type MediaDomain, type PluginManifest,
   type PluginSlot, type ProviderIds, type SourceAccountKind, type SourceDomainCapability, type SourcePlugin,
   type SourcePluginConnectContext, type SourcePluginFieldValues, type SpatialDepthDescriptor,
   type SpatialDepthPlugin, type StreamDeliveryMode, type VideoMaskDescriptor, type VideoMaskPlugin,
@@ -506,6 +506,7 @@ export interface RawPluginModuleExports {
   restoreSource?: SourcePlugin['restore'];
   beginDeviceSignIn?: SourcePlugin['beginDeviceSignIn'];
   fetchDanmakuComments?: DanmakuPlugin['fetchComments'];
+  findDanmakuMatches?: DanmakuPlugin['findMatches'];
   filterDanmakuComments?: DanmakuPlugin['filterComments'];
   describeVideoMask?: VideoMaskPlugin['describeMask'];
   describeSpatialDepth?: SpatialDepthPlugin['describeDepth'];
@@ -593,6 +594,8 @@ export interface RegisteredPluginStatus {
 export interface PluginRuntimeRegistryOptions {
   availableHostCapabilities?: ReadonlySet<HostCapability>;
   storageBackend?: KeyValueBackend;
+  scopedStorage?: (pluginId: string, instanceSlotId: string) => SourcePluginConnectContext['storage'];
+  fetchSource?: (address: string) => NonNullable<SourcePluginConnectContext['fetch']>;
   deviceId?: string;
   appVersion?: string;
   locale?: string;
@@ -657,14 +660,16 @@ export function createPluginRuntimeRegistry(
     }
   }
 
-  function makeContext(plugin: PluginManifest, instanceSlotId = 'default'): SourcePluginConnectContext {
-    const storage = createScopedStorage(backend, plugin.id, instanceSlotId);
+  function makeContext(plugin: PluginManifest, instanceSlotId = 'default', values?: SourcePluginFieldValues): SourcePluginConnectContext {
+    const storage = options.scopedStorage?.(plugin.id, instanceSlotId) ?? createScopedStorage(backend, plugin.id, instanceSlotId);
+    const address = values?.address;
     const grantsWebEngine = hostCaps.has('webEngine') && Boolean(plugin.requiredHostCapabilities?.includes('webEngine'));
     return {
       deviceId,
       appVersion,
       locale,
       storage,
+      fetch: typeof address === 'string' && address ? options.fetchSource?.(address) : undefined,
       webEngine: grantsWebEngine ? options.webEngine : undefined,
     };
   }
@@ -730,18 +735,33 @@ export function createPluginRuntimeRegistry(
       return rec.readTextAsset(assetPath);
     },
 
+    async findDanmakuMatches(pluginId: string, fingerprint: DanmakuFingerprint, values: SourcePluginFieldValues,
+      method: 'match' | 'search', instanceSlotId = 'default') {
+      const rec = requireActiveRecord(pluginId, 'danmaku');
+      const mod = await rec.loadModule!();
+      if (!mod.findDanmakuMatches) throw new Error('unsupported');
+      return mod.findDanmakuMatches(fingerprint, makeContext(rec.manifest, instanceSlotId, values), values, method);
+    },
+
+    async filterDanmaku(pluginId: string, comments: readonly DanmakuComment[], rules: readonly DanmakuFilterRule[]) {
+      const rec = requireActiveRecord(pluginId, 'danmaku');
+      const mod = await rec.loadModule!();
+      return (mod.filterDanmakuComments ?? applyStandardDanmakuFilters)(comments, rules);
+    },
+
     async fetchDanmaku(
       pluginId: string,
       fingerprint: DanmakuFingerprint,
       values?: SourcePluginFieldValues,
       rules?: readonly DanmakuFilterRule[],
       instanceSlotId = 'default',
+      match?: DanmakuMatch,
     ): Promise<readonly DanmakuComment[]> {
       const rec = requireActiveRecord(pluginId, 'danmaku');
       if (!rec.loadModule) throw new Error('response');
       const mod = await rec.loadModule();
       if (typeof mod.fetchDanmakuComments !== 'function') throw new Error('response');
-      const comments = await mod.fetchDanmakuComments(fingerprint, makeContext(rec.manifest, instanceSlotId), values);
+      const comments = await mod.fetchDanmakuComments(fingerprint, makeContext(rec.manifest, instanceSlotId, values), values, match);
       if (rules?.length) {
         if (typeof mod.filterDanmakuComments === 'function') {
           return mod.filterDanmakuComments(comments, rules);
@@ -860,6 +880,8 @@ export function applyStandardDanmakuFilters(
       if (rule.kind === 'mode' && (comment.mode ?? 'scroll') === rule.pattern) return false;
       if (rule.kind === 'keyword' && comment.text.toLowerCase().includes(rule.pattern.toLowerCase())) return false;
       if (rule.kind === 'regex' && compiledRegexes.get(rule.id)?.test(comment.text)) return false;
+      if (rule.kind === 'source' && comment.source?.toLowerCase() === rule.pattern.trim().toLowerCase()) return false;
+      if (rule.kind === 'below-level' && comment.level !== undefined && comment.level < Number(rule.pattern)) return false;
     }
     return true;
   });

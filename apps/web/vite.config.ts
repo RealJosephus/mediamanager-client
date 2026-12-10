@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import tailwind from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
 import { attachEngine, enginePath, offlineEngineFiles } from './engine-assets.mjs';
+import { videoPluginAssets } from './mask-assets.mjs';
 
 const publicAssets = ['manifest.webmanifest', 'app-icon.svg', 'app-icon-180.png', 'app-icon-192.png', 'app-icon-512.png'];
 const resolve = createRequire(import.meta.url).resolve;
@@ -12,8 +13,10 @@ const pdfDist = dirname(resolve('pdfjs-dist/package.json'));
 const archiveDist = dirname(resolve('libarchive.js'));
 const offlineWorkerFiles = new Set<string>();
 
-async function readerAssets() {
+async function localAssets() {
   const files = new Map([
+    ...await videoPluginAssets('video-mask'),
+    ...await videoPluginAssets('video-shader'),
     ['readers/archive/worker-bundle.js', join(archiveDist, 'worker-bundle.js')],
     ['readers/archive/libarchive.wasm', join(archiveDist, 'libarchive.wasm')],
     ['readers/archive/LICENSE', join(archiveDist, '..', 'LICENSE')],
@@ -51,9 +54,9 @@ export default defineConfig({
     },
   },
   plugins: [tailwind(), { name: 'local-player-engine', configureServer: attachEngine, configurePreviewServer: attachEngine }, {
-    name: 'book-reader-assets',
+    name: 'local-media-assets',
     async configureServer(server) {
-      const files = await readerAssets();
+      const files = await localAssets();
       server.middlewares.use(async (request, response, next) => {
         const path = new URL(request.url ?? '/', 'http://localhost').pathname.replace(/^\//, '');
         const asset = files.get(path);
@@ -80,7 +83,9 @@ export default defineConfig({
       }
       for (const entry of Object.values(bundle)) if (entry.type === 'chunk' && entry.isEntry) include(entry.fileName);
       const assets = [...shell].sort();
-      const reader = await readerAssets();
+      const reader = await localAssets();
+      const pluginFiles = [...reader.keys()].filter(path => path.startsWith('plugins/')).sort();
+      this.emitFile({ type: 'asset', fileName: 'plugins/assets.json', source: JSON.stringify(pluginFiles) });
       const lazy = [...new Set([...Object.keys(bundle).filter(path => !shell.has(path)), ...reader.keys()])].sort();
       const hash = createHash('sha256');
       for (const path of [...assets, ...lazy]) {

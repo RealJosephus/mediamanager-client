@@ -11,6 +11,8 @@ import type { openLibrarySource, LibraryMovie, LibraryStream } from './library-s
 import { StatisticsPanel, type PlaybackStatistics } from './playback-statistics';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
 import { ChoiceMenu } from './selection-controls';
+import { DanmakuPanel } from './danmaku-panel';
+import { VideoShaderControls } from './video-shader-controls';
 import { Icon, PlaybackOutput, Transport, useIdleControls, type TransportState } from './transport';
 
 type LibraryPlayer = Omit<FilePlayback, 'statistics' | 'state'> & {
@@ -195,6 +197,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       if ((options.paused || group) && !player.state().paused) await player.pause();
       if (signal.aborted) return;
       let previous = player.state();
+      let previousShaderTarget = player.shaderTarget;
       setState(previous);
       const started = source.call('update', stream.id, 'start', previous.time, previous.paused, trackSelection(player, stream));
       let lastCheck = performance.now(), sending = false, changed = false;
@@ -221,7 +224,9 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
         const snapshot = player.state();
         if (snapshot.ended) { complete(); return; }
         const moved = snapshot.paused !== previous.paused || Math.abs(snapshot.time - previous.time) > 1;
-        if (moved || snapshot.time !== previous.time || snapshot.duration !== previous.duration || snapshot.seekable !== previous.seekable) setState(snapshot);
+        if (moved || snapshot.time !== previous.time || snapshot.duration !== previous.duration || snapshot.seekable !== previous.seekable
+          || previousShaderTarget !== player.shaderTarget) setState(snapshot);
+        previousShaderTarget = player.shaderTarget;
         previous = snapshot; progress(immediate || moved);
       }
       active.sample = () => sample(true);
@@ -302,7 +307,13 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     '--host-bottom': (insets.bottom / scale) + 'px', '--host-left': (insets.left / scale) + 'px',
   } as CSSProperties;
   const statistics = phase === 'playing' && player && <StatisticsPanel read={player.statistics} source={t('library:library')} />;
+  const danmaku = !live && phase === 'playing' && player && <DanmakuPanel stage={stage} host={source.host} scope={movie.slotId}
+    maskSource={player.maskSource}
+    fingerprint={{ title: movie.seriesName || movie.title, seasonNumber: movie.seasonNumber, episodeNumber: movie.episodeNumber,
+      durationSeconds: state.duration || movie.duration }} clock={nativeActive ? state : () => player.state().time}
+    readSidecar={movie.canReadDanmakuSidecar && movie.slotId ? () => source.call('readDanmakuSidecar', movie.slotId!, movie.id) : undefined} />;
   const trackOptions = phase === 'playing' && player && <>
+      <VideoShaderControls target={player.shaderTarget} scope={movie.slotId} />
       {!group && <PlaybackOutput player={player} onError={() => { if (active === attempt.current) setError('library:outputError'); }} />}
       {stream && stream.qualities.length > 1 && <fieldset className="audio-options" disabled={disabled}>
         <legend>{t('library:quality')}</legend>
@@ -344,7 +355,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
         onFull={() => { player.setImmersive(!immersive); setImmersive(!immersive); }} onStop={stopFromControls} />}
       {nativeActive ? <><div className="native-statistics">
         {groupControls && <details className="native-tracks"><summary>{t('library:syncPlay')}</summary>{groupControls}</details>}
-        {statistics}{trackOptions}</div>{alert}</> : statistics}
+        {statistics}{danmaku}{trackOptions}</div>{alert}</> : <>{statistics}{danmaku}</>}
     </section>
     {!nativeActive && <>{groupControls}{trackOptions}{alert}</>}
   </>;
