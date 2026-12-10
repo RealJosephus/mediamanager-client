@@ -3,47 +3,20 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import struct
 import subprocess
 import sys
 
 work, abi, ndk, output = sys.argv[1:]
 work = Path(work).resolve()
 prefix = work / "install" / abi
-bits, machine, page_size = {"arm64-v8a": (2, 183, 16384), "armeabi-v7a": (1, 40, 4096),
-                            "x86_64": (2, 62, 16384)}[abi]
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/release"))
+from android_elf import inspect_elf
 
 
 def inspect(path):
     data = path.read_bytes()
-    if data[:6] != b"\x7fELF" + bytes([bits, 1]) or struct.unpack_from("<HH", data, 16) != (3, machine):
-        raise ValueError(f"{path.name} is not a little-endian position-independent {abi} binary")
-    if bits == 2:
-        phoff, = struct.unpack_from("<Q", data, 32)
-        stride, count = struct.unpack_from("<HH", data, 54)
-    else:
-        phoff, = struct.unpack_from("<I", data, 28)
-        stride, count = struct.unpack_from("<HH", data, 42)
-    loads, relro = [], []
-    for i in range(count):
-        at = phoff + i * stride
-        if bits == 2:
-            kind, flags, offset, addr, _, _, size, align = struct.unpack_from("<IIQQQQQQ", data, at)
-        else:
-            kind, offset, addr, _, _, size, flags, align = struct.unpack_from("<IIIIIIII", data, at)
-        if kind == 1:
-            if align < page_size or align & (align - 1) or (addr - offset) % align:
-                raise ValueError(f"{path.name} has an incompatible LOAD segment with alignment {align}")
-            loads.append((addr, addr + size, flags, align))
-        elif kind == 0x6474E552:
-            relro.append((addr, addr + size))
-    if not loads:
-        raise ValueError(f"{path.name} contains no LOAD segments")
-    for start, end in relro:
-        if end % page_size and any(a <= start and end < b and flags & 2 for a, b, flags, _ in loads):
-            raise ValueError(f"{path.name} shares the trailing RELRO page with writable data")
     return {"path": path.relative_to(prefix).as_posix(), "sha256": hashlib.sha256(data).hexdigest(),
-            "loadAlignments": [row[3] for row in loads], "relro": relro}
+            **inspect_elf(data, abi, path.name)}
 
 
 libraries = sorted((prefix / "lib").glob("*.so"))

@@ -1,0 +1,208 @@
+"""Package the linked desktop host and resolve its actual dynamic imports."""
+import json
+import os
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from sources import ROOT, LICENSE, archive_tree, digest, write_json
+
+
+def run(*cmd):
+    return subprocess.check_output(cmd, text=True, encoding="utf-8").strip()
+
+
+def download(url, dest):
+    subprocess.run(["curl", "--fail", "--location", "--retry", "3", "--silent", "--show-error", url, "-o", dest], check=True)
+
+
+def windows(executable, prefix, output, evidence):
+    runtime = Path(os.environ["UCRT_RUNTIME"])
+    system = Path(os.environ["SystemRoot"]) / "System32"
+    objdump = runtime / "objdump.exe"
+    msys = runtime.parents[1]
+    pacman = msys / "usr/bin/pacman.exe"
+    packages = {}
+    imports = {}
+    queue = [executable]
+    seen = set()
+    while queue:
+        file = queue.pop()
+        if file.name.lower() in seen:
+            continue
+        seen.add(file.name.lower())
+        shutil.copy2(file, output / file.name)
+        if file.parent == runtime:
+            unix = "/ucrt64/bin/" + file.name
+            pkg = run(pacman, "-Qoq", unix)
+            if pkg not in packages:
+                desc = next(p for p in (msys / "var/lib/pacman/local").glob(pkg + "-*/desc")
+                            if f"%NAME%\n{pkg}\n" in p.read_text(encoding="utf-8"))
+                fields = dict(re.findall(r"%(\w+)%\n(.*?)\n\n", desc.read_text(encoding="utf-8") + "\n", re.S))
+                base = fields.get("BASE", pkg.replace("mingw-w64-ucrt-x86_64-", "mingw-w64-"))
+                archive = f"{base}-{fields['VERSION'].split(':')[-1]}.src.tar.zst"
+                url = "https://repo.msys2.org/mingw/sources/" + archive
+                dest = evidence / archive
+                if os.environ.get("MM_REBUILD_FROM"):
+                    dest = Path(os.environ["MM_REBUILD_FROM"]) / "evidence/build/desktop" / archive
+                elif not dest.exists():
+                    download(url, dest)
+                    download(url + ".sig", dest.with_suffix(".zst.sig"))
+                    bash = msys / "usr/bin/bash.exe"
+                    subprocess.run([bash, "-lc", 'cd "$1" && pacman-key --verify "$2.sig" "$2"', "--",
+                                    evidence.as_posix(), archive], check=True)
+                files = run(pacman, "-Qlq", pkg).splitlines()
+                for path in files:
+                    src = msys / path.lstrip("/")
+                    if "/share/licenses/" in path and src.is_file():
+                        local = evidence / "licenses" / pkg / path.split("/share/licenses/", 1)[1]
+                        local.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(src, local)
+                packages[pkg] = {"version": fields["VERSION"], "upstream": fields.get("URL"), "sourcePackage": archive,
+                                 "url": url, "license": fields.get("LICENSE"), "sha256": digest(dest), "files": []}
+            packages[pkg]["files"].append({"name": file.name, "sha256": digest(file)})
+        imports[file.name] = re.findall(r"(?im)^\s*DLL Name: (.+?)\s*$", run(objdump, "-p", file))
+        for lib in imports[file.name]:
+            other = next((p / lib for p in (prefix / "bin", runtime, executable.parent) if (p / lib).is_file()), None)
+            if other:
+                queue.append(other)
+            elif not (system / lib).exists() and not lib.lower().startswith(("api-ms-", "ext-ms-")):
+                raise ValueError(f"{file.name} requires missing DLL {lib}")
+    write_json(evidence / "msys2-packages.json", packages)
+    write_json(evidence / "pe-imports.json", imports)
+    (evidence / "pacman.lock").write_text(run(pacman, "-Q"), encoding="utf-8")
+
+
+def macos(app, prefix, evidence):
+    meta = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    executable = app / "Contents/MacOS" / meta["CFBundleExecutable"]
+    frameworks = app / "Contents/Frameworks"
+    frameworks.mkdir(exist_ok=True)
+    brew = Path(run("brew", "--prefix"))
+    cellar = Path(run("brew", "--cellar")).resolve()
+    formulae = {f["name"]: f for f in json.loads(run("brew", "info", "--json=v2", "--installed"))["formulae"]}
+    seen = {}
+    packages = {}
+    queue = [(executable, executable)]
+    # libplacebo opens the Vulkan loader at runtime. MoltenVK supplies the ICD.
+    for src in (brew / "opt/vulkan-loader/lib/libvulkan.1.dylib", brew / "opt/molten-vk/lib/libMoltenVK.dylib"):
+        queue.append((src, frameworks / src.name))
+    while queue:
+        original, dest = queue.pop()
+        if dest in seen:
+            if original.resolve() != seen[dest]:
+                raise ValueError(f"Conflicting dylibs for {dest}: {original}, {seen[dest]}")
+            continue
+        seen[dest] = original.resolve()
+        if dest != executable:
+            if original.resolve() != dest.resolve():
+                shutil.copyfile(original, dest)
+            dest.chmod(0o755)
+            subprocess.run(["install_name_tool", "-id", "@rpath/" + dest.name, dest], check=True)
+        if original.resolve().is_relative_to(cellar):
+            name, version = original.resolve().relative_to(cellar).parts[:2]
+            if name not in packages:
+                keg = cellar / name / version
+                recipe = keg / ".brew" / (name + ".rb")
+                data = formulae[name]
+                stable = data["urls"]["stable"]
+                if not any(row["version"] == version for row in data["installed"]):
+                    raise ValueError(f"Unrecognized installed Homebrew version: {keg}")
+                expected = data["versions"]["stable"] + (f"_{data['revision']}" if data["revision"] else "")
+                if expected != version:
+                    raise ValueError(f"Homebrew stable source {expected} differs from linked {keg}")
+                home = evidence / "homebrew" / name
+                home.mkdir(parents=True)
+                shutil.copyfile(recipe, home / recipe.name)
+                shutil.copyfile(keg / "INSTALL_RECEIPT.json", home / "INSTALL_RECEIPT.json")
+                if not os.environ.get("MM_REBUILD_FROM"):
+                    # Homebrew verifies the recipe's source, patches and resources. Use the
+                    # installed formula's version, including git-based formulae like x264.
+                    with tempfile.TemporaryDirectory() as temp:
+                        cache = Path(temp)
+                        subprocess.run(["brew", "fetch", "--build-from-source", "--formula", name],
+                                       env={**os.environ, "HOMEBREW_CACHE": temp}, check=True)
+                        inputs = [p for p in cache.rglob("*") if p.relative_to(cache).parts[0] not in ("api", "locks")]
+                        if not any(f.is_file() and not f.is_symlink() for f in inputs):
+                            raise ValueError(f"Homebrew did not fetch corresponding source for {keg}")
+                        archive_tree(cache, home / "formula-inputs.tar.gz", inputs)
+                for p in keg.rglob("*"):
+                    if p.is_file() and LICENSE.match(p.name):
+                        dst = evidence / "licenses" / name / p.relative_to(keg)
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(p, dst)
+                packages[name] = {"version": version, "source": stable, "license": data.get("license"), "files": []}
+            packages[name]["files"].append({"name": dest.name, "inputSha256": digest(original)})
+        for row in run("otool", "-L", original).splitlines()[1:]:
+            ref = row.strip().split(" (compatibility version")[0]
+            if ref.startswith(("/usr/lib/", "/System/Library/")):
+                continue
+            if ref.startswith("@rpath/libswift") and (Path(run("xcrun", "--show-sdk-path")) / "usr/lib/swift" / (Path(ref).stem + ".tbd")).is_file():
+                continue
+            if ref.endswith("/" + original.name) and dest != executable:
+                continue
+            resolved = Path(ref.replace("@loader_path", str(original.parent)).replace("@executable_path", str(executable.parent)))
+            if ref.startswith("@rpath/"):
+                possible = [original.parent / ref[7:], prefix / "lib" / ref[7:], frameworks / ref[7:], brew / "lib" / ref[7:]]
+                resolved = next((p for p in possible if p.is_file()), resolved)
+            if not resolved.is_file():
+                raise ValueError(f"Unresolved dylib {ref} in {original}")
+            target = frameworks / resolved.name
+            subprocess.run(["install_name_tool", "-change", ref, "@executable_path/../Frameworks/" + target.name, dest], check=True)
+            queue.append((resolved, target))
+    # MoltenVK's ICD must refer to the in-bundle library.
+    icd = next((brew / "opt/molten-vk/share/vulkan/icd.d").glob("*.json"))
+    config = json.loads(icd.read_bytes())
+    config["ICD"]["library_path"] = "../../../Frameworks/libMoltenVK.dylib"
+    write_json(app / "Contents/Resources/vulkan/icd.d" / icd.name, config)
+    subprocess.run(["install_name_tool", "-rpath", str(prefix / "lib"), "@executable_path/../Frameworks", executable], check=True)
+    for dylib in frameworks.glob("*.dylib"):
+        subprocess.run(["codesign", "--force", "--sign", "-", dylib], check=True)
+    subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+    write_json(evidence / "homebrew-packages.json", packages)
+    (evidence / "brew.lock").write_text(run("brew", "list", "--versions"), encoding="utf-8")
+
+
+def main():
+    target, exe, prefix, out, evidence = sys.argv[1:]
+    exe, prefix, out, evidence = (Path(arg).resolve() for arg in (exe, prefix, out, evidence))
+    out.mkdir(parents=True)
+    evidence.mkdir(parents=True)
+    masks = ROOT / "apps/tauri/desktop/gen/VideoMasks"
+    if target == "windows":
+        windows(exe, prefix, out, evidence)
+        shutil.copytree(masks, out / "VideoMasks")
+    elif target == "macos":
+        shutil.copytree(exe, out, symlinks=True, dirs_exist_ok=True)
+        macos(out, prefix, evidence)
+    elif target == "linux":
+        binary = out / "usr/bin" / exe.name
+        binary.parent.mkdir(parents=True)
+        shutil.copy2(exe, binary)
+        libs = out / "usr/lib"
+        shutil.copytree(masks, libs / "mediamanager-desktop/VideoMasks")
+        # Tauri also uses the configured product name on Linux.
+        (libs / "MediaManager").symlink_to("mediamanager-desktop", target_is_directory=True)
+        for lib in sorted((prefix / "lib").glob("*.so*")):
+            shutil.copy2(lib, libs / lib.name, follow_symlinks=False)
+        launcher = out / "MediaManager"
+        launcher.write_text('#!/bin/sh\nset -eu\nhere=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\n'
+                            'export LD_LIBRARY_PATH="$here/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\n'
+                            'exec "$here/usr/bin/mediamanager-desktop" "$@"\n')
+        launcher.chmod(0o755)
+        deps = subprocess.check_output(["ldd", binary], env={**os.environ, "LD_LIBRARY_PATH": str(libs)}, text=True)
+        if "not found" in deps:
+            raise ValueError(deps)
+        (evidence / "ldd.txt").write_text(deps)
+        (evidence / "dpkg.lock").write_text(run("dpkg-query", "-W", "-f", r"${binary:Package} ${Version}\n"))
+    else:
+        raise ValueError(target)
+
+
+if __name__ == "__main__":
+    main()

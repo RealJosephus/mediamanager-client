@@ -7,6 +7,7 @@ import { defineConfig } from 'vite';
 import { attachEngine, enginePath, offlineEngineFiles } from './engine-assets.mjs';
 import { videoPluginAssets } from './mask-assets.mjs';
 import { depthWorkerAssets } from '../../tools/quest-depth-plugins.mjs';
+import { releaseInputs } from '../../tools/release/vite-inputs.mjs';
 
 const publicAssets = ['manifest.webmanifest', 'app-icon.svg', 'app-icon-180.png', 'app-icon-192.png', 'app-icon-512.png'];
 const resolve = createRequire(import.meta.url).resolve;
@@ -34,7 +35,7 @@ async function localAssets() {
 
 export default defineConfig({
   base: './',
-  worker: { format: 'es', plugins: () => [{
+  worker: { format: 'es', plugins: () => [...releaseInputs(), {
     name: 'offline-library-worker-assets',
     generateBundle(_, bundle) {
       if (!Object.values(bundle).some(entry => entry.type === 'chunk' && entry.isEntry
@@ -54,7 +55,7 @@ export default defineConfig({
       'Referrer-Policy': 'no-referrer',
     },
   },
-  plugins: [tailwind(), { name: 'local-player-engine', configureServer: attachEngine, configurePreviewServer: attachEngine }, {
+  plugins: [tailwind(), ...releaseInputs(), { name: 'local-player-engine', configureServer: attachEngine, configurePreviewServer: attachEngine }, {
     name: 'local-media-assets',
     async configureServer(server) {
       const files = await localAssets();

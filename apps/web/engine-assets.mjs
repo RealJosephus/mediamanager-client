@@ -13,7 +13,9 @@ function installedDirectory(configured, fallback) {
 }
 const dist = installedDirectory(process.env.LIBMEDIA_DIST, 'libmedia/dist');
 const codecs = installedDirectory(process.env.WASM_DIST, 'wasm');
-export const enginePath = 'engine/' + playerRevision + '/';
+const releaseHash = process.env.MM_RELEASE_CODEC_HASH;
+if (releaseHash && !/^[a-f0-9]{64}$/.test(releaseHash)) throw Error('Invalid release codec digest');
+export const enginePath = 'engine/' + playerRevision + (releaseHash ? '-' + releaseHash : '') + '/';
 const playerAsset = /^(avplayer\/[\w.-]+\.js|(decode|resample|scale|stretchpitch)\/[\w.-]+\.wasm)$/;
 
 /** Inventory only the runtime files this installation actually serves. */
@@ -51,14 +53,18 @@ export async function sendFile(file, type, request, response) {
   return true;
 }
 
-export async function serveEngine(path, request, response) {
-  if (!path.startsWith('/' + enginePath)) return false;
-  const asset = path.slice(enginePath.length + 1);
+export async function serveEngine(path, request, response, packagedDist) {
+  const packagedPath = packagedDist && /^\/(engine\/[a-f0-9]{40}-[a-f0-9]{12}-[a-f0-9]{64}\/)/.exec(path)?.[1];
+  const prefix = packagedPath || enginePath;
+  if (!path.startsWith('/' + prefix)) return false;
+  const asset = path.slice(prefix.length + 1);
   if (playerAsset.test(asset) && ['HEAD', 'GET'].includes(request.method)) {
     const wasm = asset.endsWith('.wasm');
     const mime = wasm ? 'application/wasm' : 'text/javascript';
     response.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-    for (const base of wasm ? [codecs, dist] : [dist]) if (await sendFile(resolve(base, asset), mime, request, response)) return true;
+    const bases = packagedPath ? [] : wasm ? [codecs, dist] : [dist];
+    if (packagedDist) bases.unshift(resolve(packagedDist, prefix));
+    for (const base of bases) if (await sendFile(resolve(base, asset), mime, request, response)) return true;
   }
   response.writeHead(404).end();
   return true;

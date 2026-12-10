@@ -7,13 +7,14 @@ work=$(cd "$1" && pwd)
 abi=$2
 ANDROID_API=26
 source "$root/tools/android-toolchain.sh"
-stamp=$(sha256sum "$0" "$root/tools/android-toolchain.sh" "$root/tools/patches/ncnn-vulkan-secondary.patch" "$ndk/source.properties" |
+pin="$root/apps/tauri/depth/ncnn.json"
+stamp=$(sha256sum "$0" "$pin" "$root/tools/android-toolchain.sh" "$root/tools/patches/ncnn-vulkan-secondary.patch" "$ndk/source.properties" |
   awk '{print $1}' | sha256sum | cut -d' ' -f1)
 if [[ -s "$prefix/lib/libncnn.so" && -s "$prefix/share/licenses/glslang/LICENSE.txt" &&
       -f "$prefix/build.sha256" && "$(cat "$prefix/build.sha256")" == "$stamp" ]]; then exit 0; fi
-archive="$work/ncnn-20261020-full-source.zip"
-archive_sha=699d9acc67489eee0993a551ca1ebc247bbf0f4e33babe1dec810e6a9a52b988
-url=https://github.com/Tencent/ncnn/releases/download/20261020/ncnn-20261020-full-source.zip
+url=$(jq -er .archive "$pin")
+archive="$work/${url##*/}"
+archive_sha=$(jq -er .sha256 "$pin")
 if [[ ! -s "$archive" ]] || ! echo "$archive_sha  $archive" | sha256sum --check >/dev/null 2>&1; then
   rm -f "$archive.part"
   curl -fsSL --retry 3 "$url" -o "$archive.part"
@@ -21,7 +22,7 @@ if [[ ! -s "$archive" ]] || ! echo "$archive_sha  $archive" | sha256sum --check 
   mv -f "$archive.part" "$archive"
 fi
 echo "$archive_sha  $archive" | sha256sum --check
-src="$work/ncnn-20261020"
+src="$work/source-$archive_sha"
 unzip -o -q "$archive" -d "$src"
 if ! patch -s -R -p1 --dry-run -d "$src" < "$root/tools/patches/ncnn-vulkan-secondary.patch" >/dev/null 2>&1; then
   patch -s -d "$src" -p1 < "$root/tools/patches/ncnn-vulkan-secondary.patch"
@@ -32,6 +33,7 @@ case "$abi" in
   arm64-v8a) cpu_flags=(-DNCNN_ARM82=OFF) ;;
 esac
 cmake --fresh -S "$src" -B "$work/build/$abi" -G Ninja \
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
   -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$prefix" -DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-$ANDROID_API" \
   -DANDROID_STL=c++_shared -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON \

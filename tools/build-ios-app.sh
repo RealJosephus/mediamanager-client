@@ -41,6 +41,10 @@ path = ARGV.fetch(0)
 project = YAML.load_file(path)
 app = project.fetch('targets').values.find { |target| target['type'] == 'application' && target['platform'] == 'iOS' }
 settings = app.fetch('settings').fetch('base')
+if ENV['MM_RELEASE_EVIDENCE']
+  settings['LD_GENERATE_MAP_FILE'] = 'YES'
+  settings['LD_MAP_FILE_PATH'] = File.join(ENV.fetch('MM_RELEASE_EVIDENCE'), 'ios-$(CURRENT_ARCH).linkmap')
+end
 settings['OTHER_LDFLAGS'] = ['$(inherited)', *Shellwords.split(ENV.fetch('MM_PLAYER_LDFLAGS'))]
 files = app.fetch('sources')
 %w[PlaybackLicenses VideoMasks].each do |dir|

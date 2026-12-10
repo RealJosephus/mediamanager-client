@@ -3,11 +3,11 @@ import { join } from 'node:path';
 import engine from '../packages/libmedia-custom/engine.json' with { type: 'json' };
 import { decoderExports, inspectPack } from './decoder-pack.ts';
 
-const [directory, output, variant] = process.argv.slice(2);
+const [directory, output, variant, scope] = process.argv.slice(2);
 const variants = new Map([['baseline', ''], ['atomic', '-atomic'], ['simd', '-simd'], ['64', '-64']]);
 const suffix = variants.get(variant ?? '');
-if (!directory || !output || suffix === undefined) {
-  throw new Error('Usage: node tools/inspect-decoders.ts ENGINE_CHECKOUT OUTPUT_DIR baseline|atomic|simd|64');
+if (!directory || !output || suffix === undefined || (scope && scope !== '--playback-only')) {
+  throw new Error('Usage: node tools/inspect-decoders.ts ENGINE_CHECKOUT OUTPUT_DIR baseline|atomic|simd|64 [--playback-only]');
 }
 const revision = (cwd: string) => execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim();
 if (revision(directory) !== engine.revision) throw new Error('Unexpected engine checkout revision');
@@ -21,6 +21,7 @@ const packs = [
 ];
 const artifacts = [];
 for (const pack of packs) {
+  if (scope === '--playback-only' && pack.path === 'encode') continue;
   const files = await inspectPack(join(output, pack.path), pack.families, [suffix], pack.exports);
   artifacts.push(...files.map(file => ({ ...file, file: `${pack.path}/${file.file}` })));
 }

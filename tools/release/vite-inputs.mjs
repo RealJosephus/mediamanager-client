@@ -1,0 +1,33 @@
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+
+// Workers have their own Vite graph. Record chunk membership before the parent
+// build renames or inlines them. Keep these records outside the shipped UI.
+export function releaseInputs(provider = undefined) {
+  const dir = process.env.MM_RELEASE_MODULES;
+  if (!dir) return [];
+  return [{
+    name: 'release-build-inputs',
+    generateBundle(_, bundle) {
+      mkdirSync(dir, { recursive: true });
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== 'chunk') continue;
+        const inputs = [];
+        for (const id of Object.keys(chunk.modules).sort()) {
+          const file = id.replace(/^\0+/, '').split('?')[0];
+          let path;
+          try { path = realpathSync(file); } catch { continue; }
+          const rel = relative(root, path).split(sep).join('/');
+          if (rel.startsWith('../')) continue;
+          inputs.push({ file: rel, sha256: createHash('sha256').update(readFileSync(path)).digest('hex') });
+        }
+        const data = JSON.stringify({ chunk: chunk.fileName, provider, inputs });
+        writeFileSync(resolve(dir, createHash('sha256').update(data).digest('hex') + '.json'), data);
+      }
+    },
+  }];
+}

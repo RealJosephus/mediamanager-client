@@ -61,6 +61,18 @@ function notices(root) {
     for (const dep of Object.keys({ ...pkg.dependencies, ...pkg.optionalDependencies })) visit(manifest, dep);
   }
   const manifest = path.join(root, "package.json");
+  const plugins = path.resolve(root, "../../packages/plugins");
+  for (const entry of fs.readdirSync(plugins, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const directory = path.join(plugins, entry.name);
+    const file = path.join(directory, "manifest.json");
+    if (!fs.existsSync(file)) continue;
+    const plugin = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (plugin.slot === "video-shader") {
+      const key = plugin.name + " " + plugin.version;
+      found.set(key, [key, ...collectLicenseFiles(directory).map(p => fs.readFileSync(p, "utf8"))].join("\n"));
+    }
+  }
   for (const name of Object.keys(JSON.parse(fs.readFileSync(manifest, "utf8")).dependencies)) visit(manifest, name);
   return [fs.readFileSync(path.resolve(root, "../../LICENSE"), "utf8"),
     ...Array.from(found.keys()).sort().map(key => found.get(key))].join("\n\n");

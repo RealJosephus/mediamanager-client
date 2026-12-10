@@ -1,5 +1,6 @@
 """Stage the pinned, static libarchive (with LZMA) used by the tvOS pod."""
 import hashlib
+import json
 import shutil
 import sys
 import tempfile
@@ -7,8 +8,8 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-release = "https://github.com/Lakr233/libarchive.xcframework/releases/download/upstream.03036ffa409a.1/libarchive.xcframework.zip"
-digest = "9b2fce99617c7b4cd6f1fdb344a56668296edec6102ce18ebac69ff737bf3bb1"
+source = json.loads(Path(__file__).with_name("source.json").read_bytes())
+release, digest = source["archive"], source["sha256"]
 cache = Path(sys.argv[1]) / (digest + ".zip")
 cache.parent.mkdir(parents=True, exist_ok=True)
 if not cache.exists() or hashlib.sha256(cache.read_bytes()).hexdigest() != digest:

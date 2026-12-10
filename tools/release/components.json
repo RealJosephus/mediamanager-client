@@ -1,0 +1,297 @@
+{
+  "web-ui": {
+    "jassub": {
+      "repository": "ThaUnknown/jassub",
+      "commit": "fe37d397b19d328d549844f892f40aed3e5a4a9e",
+      "package": "jassub@2.5.38",
+      "submodules": true,
+      "recipes": [
+        "Dockerfile",
+        "Makefile",
+        "functions.mk"
+      ],
+      "binaries": {
+        "src/wasm/jassub-worker.wasm": "assets/jassub-worker-*.wasm",
+        "src/wasm/jassub-worker-modern.wasm": "assets/jassub-worker-modern-*.wasm",
+        "src/default.woff2": "assets/default-*.woff2"
+      },
+      "dependencies": {
+        "src/wasm/jassub-worker.wasm": ["jassub/lib/libass", "jassub/lib/fribidi", "jassub/lib/freetype", "jassub/lib/harfbuzz", "jassub/lib/brotli"],
+        "src/wasm/jassub-worker-modern.wasm": ["jassub/lib/libass", "jassub/lib/fribidi", "jassub/lib/freetype", "jassub/lib/harfbuzz", "jassub/lib/brotli"],
+        "src/default.woff2": ["liberation-fonts"]
+      }
+    },
+    "liberation-fonts": {
+      "repository": "liberationfonts/liberation-fonts",
+      "commit": "24ea9469bfb089ab9bf05adb0871d0065d360edc"
+    },
+    "libbitsub": {
+      "repository": "altqx/libbitsub",
+      "commit": "a4d516f4f9a1e775673991b859878a0d160fbbcc",
+      "package": "libbitsub@1.13.3",
+      "recipes": [
+        "Cargo.toml",
+        "Cargo.lock",
+        ".github/workflows/build.yml",
+        "scripts/build-wasm-compat.ts"
+      ]
+    },
+    "mediapipe": {
+      "repository": "google-ai-edge/mediapipe",
+      "commit": "f8ef212d5c962c0e853db7e59d217056b187084b",
+      "package": "@mediapipe/tasks-vision@0.10.35",
+      "recipes": [
+        "WORKSPACE",
+        ".bazelrc",
+        "mediapipe/tasks/web/vision/BUILD"
+      ],
+      "dependencies": {
+        "wasm/vision_wasm_module_internal.wasm": ["tensorflow", "xnnpack"]
+      }
+    },
+    "tensorflow": {
+      "repository": "tensorflow/tensorflow",
+      "commit": "fad6b3cf5a7d51a437bd01ee929853bc8554b618"
+    },
+    "xnnpack": {
+      "repository": "google/XNNPACK",
+      "commit": "68167d1fefa50296f0588ec280f48c58357ca898"
+    },
+    "wa-sqlite": {
+      "repository": "powersync-ja/wa-sqlite",
+      "commit": "233f386093b30baa6710cee8066e00ab503ae522",
+      "package": "@journeyapps/wa-sqlite@2.0.11",
+      "recipes": [
+        "Makefile",
+        "Dockerfile"
+      ],
+      "binaries": {
+        "dist/wa-sqlite-async.wasm": "assets/wa-sqlite-async-*.wasm"
+      },
+      "dependencies": {
+        "dist/wa-sqlite-async.wasm": ["sqlite-web"]
+      }
+    },
+    "sqlite-web": {
+      "repository": "sqlite/sqlite",
+      "commit": "4ebc7fdcf459e8d88eb5b019c2949bda86565528"
+    }
+  },
+  "reader-web": {
+    "pdfjs": {
+      "repository": "mozilla/pdf.js",
+      "commit": "7e5b36c2d572ba82e1e3adeb1c266f0052746c73",
+      "package": "pdfjs-dist@5.7.284",
+      "recipes": [
+        "gulpfile.mjs",
+        "package-lock.json"
+      ],
+      "binaries": {
+        "external/jbig2/jbig2.wasm": "readers/pdf/wasm/jbig2.wasm",
+        "external/openjpeg/openjpeg.wasm": "readers/pdf/wasm/openjpeg.wasm",
+        "external/qcms/qcms_bg.wasm": "readers/pdf/wasm/qcms_bg.wasm",
+        "external/quickjs/quickjs-eval.wasm": "readers/pdf/wasm/quickjs-eval.wasm"
+      },
+      "dependencies": {
+        "external/jbig2/jbig2.wasm": ["pdfjs-jbig2", "pdfium"],
+        "external/openjpeg/openjpeg.wasm": ["pdfjs-openjpeg", "openjpeg"],
+        "external/qcms/qcms_bg.wasm": ["pdfjs-qcms", "qcms", "wasm-bindgen-qcms"],
+        "external/quickjs/quickjs-eval.wasm": ["pdfjs-quickjs", "quickjs"]
+      }
+    },
+    "pdfjs-jbig2": {
+      "repository": "mozilla/pdf.js.jbig2",
+      "commit": "1e945e7552561c9b45e6d2c7d1a359ea82afc5b7",
+      "recipes": ["Dockerfile", "compile.sh"]
+    },
+    "pdfium": {
+      "repository": "chromium/pdfium",
+      "commit": "0455e822ded1a5537d826703988e986a33d2d4a1"
+    },
+    "pdfjs-openjpeg": {
+      "repository": "mozilla/pdf.js.openjpeg",
+      "commit": "8bb19dc1aeecb104ce2ed3493d41fe131fc681e0",
+      "recipes": ["Dockerfile", "compile.sh", "compile_lib.sh", "0001-Add-support-for-buffer-based-stream-see-https-github.patch"]
+    },
+    "openjpeg": {
+      "repository": "uclouvain/openjpeg",
+      "commit": "6c4a29b00211eb0430fa0e5e890f1ce5c80f409f"
+    },
+    "pdfjs-qcms": {
+      "repository": "mozilla/pdf.js.qcms",
+      "commit": "bddcbcb3c2184c900620680751044ba42ece86ad",
+      "recipes": ["Dockerfile", "compile.sh", "Cargo.lock"]
+    },
+    "qcms": {
+      "repository": "FirefoxGraphics/qcms",
+      "commit": "5ba6ed804b59273afc37794d5b04d27fb8835e48"
+    },
+    "wasm-bindgen-qcms": {
+      "repository": "wasm-bindgen/wasm-bindgen",
+      "commit": "753bb7ff4de2a00e30d2c6b56ee8e06a9e527f01"
+    },
+    "pdfjs-quickjs": {
+      "repository": "mozilla/pdf.js.quickjs",
+      "commit": "826caf38a89efc7e263999c1070f89fb6ba6a173",
+      "licenseHeaders": ["src/exports.c", "src/quickjs_extra.c", "src/myjs.js"],
+      "licenseManifest": "package.json",
+      "recipes": ["Dockerfile", "compile.sh", "0001-Extra-stuff-for-use-with-PDF.js.patch"]
+    },
+    "quickjs": {
+      "repository": "bellard/quickjs",
+      "commit": "fa628f8c523ecac8ce560c081411e91fcaba2d20"
+    },
+    "libarchivejs": {
+      "repository": "nika-begiashvili/libarchivejs",
+      "commit": "0989c1a6db20d030d793b1763e20d880068091bd",
+      "package": "libarchive.js@2.0.2",
+      "recipes": [
+        "lib/tools/docker/Dockerfile",
+        "lib/tools/build.sh"
+      ],
+      "binaries": {
+        "dist/libarchive.wasm": "readers/archive/libarchive.wasm"
+      },
+      "dependencies": {
+        "dist/libarchive.wasm": ["libarchive-web", "xz-web", "zlib-reader", "bzip2", "openssl-reader"]
+      }
+    },
+    "libarchive-web": {
+      "repository": "libarchive/libarchive",
+      "commit": "6468cd1f5c9b76e2c3b10cdd6938faf6b82823b6"
+    },
+    "xz-web": {
+      "repository": "tukaani-project/xz",
+      "commit": "3e206e5c436d35ac8942357c1867cf8253dad862"
+    },
+    "zlib-reader": {
+      "repository": "madler/zlib",
+      "commit": "09155eaa2f9270dc4ed1fa13e2b4b2613e6e4851"
+    },
+    "bzip2": {
+      "repository": "https://gitlab.com/bzip2/bzip2.git",
+      "commit": "6a8690fc8d26c815e798c588f796eabe9d684cf0"
+    },
+    "openssl-reader": {
+      "repository": "openssl/openssl",
+      "commit": "cf9143f945a67f3d540e2704fdbdf1bdc985233d"
+    },
+    "zlib-streams": {
+      "repository": "gildas-lormeau/zlib-streams",
+      "commit": "f4542528d91de04c8c7699a4d0dea3ae33ca252d",
+      "submodules": true,
+      "recipes": [
+        "Makefile"
+      ],
+      "binaries": {
+        "dist/zip-module.wasm": "assets/zip-module-*.wasm"
+      },
+      "dependencies": {
+        "dist/zip-module.wasm": ["zlib-streams/src/zlib"]
+      }
+    }
+  },
+  "zip": {
+    "zipjs": {
+      "repository": "gildas-lormeau/zip.js",
+      "commit": "f580fba789eb5eae54eb559267735eb2ecd4bc2d",
+      "package": "@zip.js/zip.js@2.25.1"
+    }
+  },
+  "reader-apple": {
+    "archive-xcframework": {
+      "repository": "Lakr233/libarchive.xcframework",
+      "commit": "8ad2cac40f705d2b8b03311c3c3714b0a50d15ce",
+      "recipes": [
+        "Upstream.versions",
+        "Script/build-variant.sh",
+        "Vendor/CMakeLists.txt"
+      ]
+    },
+    "libarchive-apple": {
+      "repository": "libarchive/libarchive",
+      "commit": "03036ffa409a2aa1c5bbad35be2202641a040fda"
+    },
+    "xz-apple": {
+      "repository": "tukaani-project/xz",
+      "commit": "d3e650e63c110e830fd5391e7f8b45df0b91d3da"
+    },
+    "zstd-apple": {
+      "repository": "facebook/zstd",
+      "commit": "f8745da6ff1ad1e7bab384bd1f9d742439278e99"
+    },
+    "lz4-apple": {
+      "repository": "lz4/lz4",
+      "commit": "ebb370ca83af193212df4dcbadcc5d87bc0de2f0"
+    }
+  },
+  "android-tv": {
+    "fresco": {
+      "repository": "facebook/fresco",
+      "commit": "e49df6696127cd0ca6b96036c5f46c8a8212a4cd",
+      "recipes": ["build.gradle", "gradle.properties", "imagepipeline-native/build.gradle", "native-imagetranscoder/build.gradle", "static-webp/build.gradle", "animated-gif/build.gradle"]
+    }
+  },
+  "fresco-codecs": {
+    "fresco-jpeg": {
+      "repository": "libjpeg-turbo/libjpeg-turbo",
+      "commit": "8ecba3647edb6dd940463fedf38ca33a8e2a73d1",
+      "property": "LIBJPEG_TURBO_VERSION=2.1.5.1",
+      "modules": ["native-imagetranscoder", "static-webp"]
+    },
+    "fresco-png": {
+      "repository": "pnggroup/libpng",
+      "commit": "a40189cf881e9f0db80511c382292a5604c3c3d1",
+      "property": "LIBPNG_VERSION=1.6.37",
+      "modules": ["static-webp"]
+    },
+    "fresco-webp": {
+      "repository": "webmproject/libwebp",
+      "commit": "ca332209cb5567c9b249c86788cb2dbf8847e760",
+      "property": "LIBWEBP_VERSION=1.3.2",
+      "modules": ["static-webp", "animated-webp"]
+    },
+    "fresco-gif": {
+      "repository": "https://git.code.sf.net/p/giflib/code",
+      "commit": "52b62de83d5facbbbde042b85bf3f61182e3bebd",
+      "property": "GIFLIB_VERSION=5.2.1",
+      "modules": ["animated-gif"]
+    }
+  },
+  "tv": {
+    "react-native-tvos": {
+      "repository": "react-native-tvos/react-native-tvos",
+      "commit": "9f9ef75274b8f5df00ed5225a8ea5052fa26b4eb",
+      "package": "react-native-tvos@0.88.1-0",
+      "recipes": [
+        "packages/react-native/sdks/.hermesv1version"
+      ]
+    },
+    "hermes": {
+      "repository": "facebook/hermes",
+      "commit": "9a115f15785851f4ff2747ebb090ddd066fc8ad2"
+    }
+  },
+  "web-engine": {
+    "dav1d": {
+      "repository": "videolan/dav1d",
+      "commit": "37155c11474c1812de6c96656fb167a67d307a37"
+    },
+    "libvpx": {
+      "repository": "webmproject/libvpx",
+      "commit": "12f3a2ac603e8f10742105519e0cd03c3b8f71dd"
+    },
+    "speex": {
+      "repository": "xiph/speex",
+      "commit": "5dceaaf3e23ee7fd17c80cb5f02a838fd6c18e01"
+    },
+    "zlib": {
+      "repository": "madler/zlib",
+      "commit": "51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf"
+    },
+    "soundtouch": {
+      "repository": "https://codeberg.org/soundtouch/soundtouch.git",
+      "commit": "29fba832a7920a04eab956b3990c50e13d8c93f9"
+    }
+  }
+}

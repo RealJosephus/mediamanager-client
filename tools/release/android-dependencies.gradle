@@ -1,0 +1,87 @@
+// Installed only in the release build's private GRADLE_USER_HOME.
+import groovy.json.JsonOutput
+import java.security.MessageDigest
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.jvm.JvmLibrary
+import org.gradle.language.base.artifact.SourcesArtifact
+import org.gradle.maven.MavenModule
+import org.gradle.maven.MavenPomArtifact
+
+def evidence = new File(System.getenv('MM_RELEASE_EVIDENCE'), 'maven')
+def hash = { File f ->
+    def sha = MessageDigest.getInstance('SHA-256')
+    f.withInputStream { input ->
+        byte[] buffer = new byte[65536]
+        for (int n; (n = input.read(buffer)) != -1;) sha.update(buffer, 0, n)
+    }
+    sha.digest().encodeHex().toString()
+}
+gradle.beforeProject { project ->
+    if (project.path == ':app') {
+        project.pluginManager.withPlugin('com.android.application') {
+            project.androidComponents.finalizeDsl { dsl ->
+                // Expo's bare template signs Release with its public development key.
+                // Leave this APK ready for the distributor's signing operation.
+                def release = dsl.buildTypes.getByName('release')
+                if (release.signingConfig?.name == 'debug') release.signingConfig = null
+            }
+        }
+        if (System.getenv('MM_REBUILD_FROM')) return
+        project.configurations.configureEach { config ->
+            if (config.name.toLowerCase(Locale.ROOT).endsWith('releaseruntimeclasspath')) {
+                config.incoming.afterResolve {
+                    // Query metadata for the exact component IDs selected in the production graph.
+                    def ids = config.incoming.resolutionResult.allComponents.collect { it.id }
+                            .findAll { it instanceof ModuleComponentIdentifier }
+                    def records = [:]
+                    ids.each { id -> records[id.displayName] = [artifacts: [], sources: []] }
+                    config.resolvedConfiguration.resolvedArtifacts.each { artifact ->
+                        def key = artifact.id.componentIdentifier.displayName
+                        if (records[key] != null) {
+                            records[key].artifacts << [name: artifact.file.name, sha256: hash(artifact.file),
+                                                       path: artifact.file.absolutePath]
+                        }
+                    }
+                    [[JvmLibrary, SourcesArtifact], [MavenModule, MavenPomArtifact]].each { kind ->
+                        def query = project.dependencies.createArtifactResolutionQuery()
+                                .forComponents(ids).withArtifacts(kind[0], kind[1]).execute()
+                        query.resolvedComponents.each { component ->
+                            component.getArtifacts(kind[1]).each { result ->
+                                if (result instanceof org.gradle.api.artifacts.result.ResolvedArtifactResult) {
+                                    def id = component.id
+                                    def rel = id.group + '/' + id.module + '/' + id.version + '/' + result.file.name
+                                    def dst = new File(evidence, rel)
+                                    dst.parentFile.mkdirs()
+                                    java.nio.file.Files.copy(result.file.toPath(), dst.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                                    records[id.displayName].sources << [file: rel, sha256: hash(dst)]
+                                }
+                            }
+                        }
+                    }
+                    // Some AAR producers publish the sources classifier without a Gradle JVM variant.
+                    ids.each { id ->
+                        def row = records[id.displayName]
+                        if (row.artifacts && !row.sources.any { it.file.endsWith('.jar') }) {
+                            def coord = "${id.group}:${id.module}:${id.version}:sources@jar"
+                            def classifier = project.configurations.detachedConfiguration(project.dependencies.create(coord))
+                            classifier.transitive = false
+                            classifier.resolvedConfiguration.lenientConfiguration.artifacts.each { result ->
+                                def rel = id.group + '/' + id.module + '/' + id.version + '/' + result.file.name
+                                def dst = new File(evidence, rel)
+                                dst.parentFile.mkdirs()
+                                java.nio.file.Files.copy(result.file.toPath(), dst.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                                row.sources << [file: rel, sha256: hash(dst)]
+                            }
+                        }
+                    }
+                    evidence.mkdirs()
+                    def projects = project.rootProject.allprojects.collect { p ->
+                        [path: p.path, directory: p.projectDir.absolutePath, build: p.layout.buildDirectory.get().asFile.absolutePath]
+                    }
+                    new File(evidence, 'projects.json').text = JsonOutput.prettyPrint(JsonOutput.toJson(projects))
+                    new File(evidence, config.name + '.json').text = JsonOutput.prettyPrint(JsonOutput.toJson(records))
+                }
+            }
+        }
+    }
+}

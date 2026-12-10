@@ -4,6 +4,9 @@ inputs:
   sdk:
     description: Apple device or simulator SDK
     required: true
+  fresh:
+    description: Retain the source and configuration trees for release archiving
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -13,6 +16,7 @@ runs:
         APPLE_SDK: ${{ inputs.sdk }}
       run: echo "build=$(xcrun --sdk "$APPLE_SDK" --show-sdk-build-version)" >> "$GITHUB_OUTPUT"
     - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+      if: inputs.fresh != 'true'
       id: player
       with:
         path: .test-input/ios-player/install/${{ inputs.sdk }}
@@ -30,7 +34,7 @@ runs:
         python -m pip install 'Jinja2==3.1.6'
         bash tools/build-ios-player.sh .test-input/ios-player "$APPLE_SDK"
     - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
-      if: steps.player.outputs.cache-hit != 'true'
+      if: inputs.fresh != 'true' && steps.player.outputs.cache-hit != 'true'
       with:
         path: .test-input/ios-player/install/${{ inputs.sdk }}
         key: ${{ steps.player.outputs.cache-primary-key }}

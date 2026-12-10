@@ -1,0 +1,17 @@
+name: Prepare the client release checkout
+description: Record the immutable revision and isolate registry inputs before invoking any release build.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      with:
+        python-version: '3.12'
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: 24.16.0
+        package-manager-cache: false
+    - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+    - shell: bash
+      run: python -B tools/release/begin.py
+    - shell: bash
+      run: pnpm install --frozen-lockfile --store-dir "$npm_config_store_dir"

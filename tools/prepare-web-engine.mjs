@@ -1,13 +1,15 @@
 import { execFileSync, execSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pin from '../packages/libmedia-custom/engine.json' with { type: 'json' };
 import { playerPatch, playerRevision } from '../packages/libmedia-custom/player-build.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const work = join(root, '.test-input', 'web-engine', playerRevision);
+const fresh = process.argv.includes('--fresh-player');
+const work = fresh ? resolve(process.argv[process.argv.indexOf('--fresh-player') + 1])
+  : join(root, '.test-input', 'web-engine', playerRevision);
 await mkdir(work, { recursive: true });
 function checkout(folder, repository, revision) {
   const cwd = join(work, folder);
@@ -21,12 +23,30 @@ function checkout(folder, repository, revision) {
 }
 const engine = checkout('libmedia', pin.repository, pin.revision);
 const ready = join(work, 'player-built');
+if (fresh && existsSync(ready)) throw Error('A fresh release player requires an empty work directory');
 if (!existsSync(ready) || !existsSync(join(engine, 'dist/avplayer/avplayer.js'))) {
   if (spawnSync('git', ['apply', '--reverse', '--check', playerPatch], { cwd: engine }).status !== 0) {
     execFileSync('git', ['apply', '--index', playerPatch], { cwd: engine, stdio: 'inherit' });
   }
+  if (fresh) {
+    // html2js belongs to the separate template/UI build and has no distribution
+    // license in its published package. Keep it out of the standalone player's offline cache.
+    const pkg = JSON.parse(await readFile(join(engine, 'package.json'), 'utf8'));
+    const lock = JSON.parse(await readFile(join(engine, 'package-lock.json'), 'utf8'));
+    if (pkg.devDependencies.html2js !== '^0.2.0' || lock.packages['node_modules/html2js'].version !== '0.2.0') {
+      throw Error('Review the template compiler dependencies for this libmedia revision');
+    }
+    delete pkg.devDependencies.html2js;
+    delete lock.packages[''].devDependencies.html2js;
+    delete lock.packages['node_modules/html2js'];
+    await writeFile(join(engine, 'package.json'), JSON.stringify(pkg, null, 2) + '\n');
+    await writeFile(join(engine, 'package-lock.json'), JSON.stringify(lock, null, 2) + '\n');
+  }
   execSync('npm ci --ignore-scripts --legacy-peer-deps', { cwd: engine, stdio: 'inherit' });
   execSync('pnpm --ignore-workspace install --frozen-lockfile --ignore-scripts', { cwd: join(engine, 'packages/cheap'), stdio: 'inherit' });
+  if (fresh && existsSync(join(engine, 'dist/avplayer'))) {
+    await rename(join(engine, 'dist/avplayer'), join(work, 'upstream-avplayer'));
+  }
   execSync('npm run build-avplayer', { cwd: engine, stdio: 'inherit' });
   await writeFile(ready, playerRevision + '\n');
 }

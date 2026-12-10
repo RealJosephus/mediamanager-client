@@ -38,7 +38,7 @@ export async function createPlayerServer(dist = defaultDist) {
     }
     try {
       const { pathname } = new URL(request.url, 'http://localhost');
-      if (await serveEngine(pathname, request, response)) return;
+      if (await serveEngine(pathname, request, response, dist)) return;
       const path = pathname === '/' ? '/index.html' : pathname;
       const pluginFile = pluginFiles.get(path);
       if (pluginFile) {

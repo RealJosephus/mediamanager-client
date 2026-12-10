@@ -1,0 +1,206 @@
+name: Client release artifacts
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CI: '1'
+  EXPO_NO_TELEMETRY: '1'
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+
+jobs:
+  wasm-toolchain:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Save the exact cross compiler for the offline rebuild
+        run: |
+          image=$(jq -er .toolchain packages/libmedia-custom/engine.json)
+          out="$RUNNER_TEMP/wasm-image"
+          mkdir "$out"
+          docker build --build-arg EMSDK_IMAGE="$image" --file tools/release/wasm.Dockerfile --tag mm-client-wasm:release tools/release
+          docker image inspect --format '{{.Id}}' mm-client-wasm:release > "$out/image-id"
+          docker run --rm --network=none --entrypoint bash -v "$out:/archive" mm-client-wasm:release -euc '
+            set -o pipefail
+            cd /
+            dpkg-query -W -f="\${binary:Package}\t\${Version}\t\${source:Package}\t\${source:Version}\n" > /archive/toolchain-packages.tsv
+            { printf "%s\0" usr/share/doc/*/copyright
+              find usr/share/common-licenses -type f -print0
+              find emsdk opt/mm-meson -type f \( -iname "license*" -o -iname "licence*" -o -iname "copying*" -o -iname "notice*" \) -print0
+            } | LC_ALL=C sort -zu | tar --dereference --null -czf /archive/toolchain-notices.tar.gz -T -'
+          docker save mm-client-wasm:release | gzip -1n > "$out/toolchain.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: client-wasm-toolchain
+          path: ${{ runner.temp }}/wasm-image/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  wasm:
+    needs: wasm-toolchain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [baseline, atomic, simd, '64']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/client-release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: client-wasm-toolchain
+          path: ${{ runner.temp }}/wasm-image
+      - name: Compile the playback codecs and inspect every module
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          docker load -i "$RUNNER_TEMP/wasm-image/toolchain.tar.gz"
+          export MM_WASM_IMAGE=$(cat "$RUNNER_TEMP/wasm-image/image-id")
+          bash tools/release/web-codecs-host.sh "$VARIANT" "$RUNNER_TEMP/codec"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: client-wasm-${{ matrix.variant }}
+          path: |
+            ${{ runner.temp }}/codec/config/
+            ${{ runner.temp }}/codec/output/
+          if-no-files-found: error
+          retention-days: 1
+
+  web:
+    needs: wasm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/client-release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: client-wasm-*
+          path: ${{ runner.temp }}/wasm
+      - name: Build and verify the installable Web application
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          pnpm exec playwright install --with-deps chromium
+          bash tools/release/build-web.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mediamanager-client-web-pwa
+          path: ${{ env.MM_RELEASE_ROOT }}/release/
+          if-no-files-found: error
+          compression-level: 0
+          include-hidden-files: true
+
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux,       variant: x86_64,      os: ubuntu-26.04 }
+          - { target: windows,     variant: x86_64,      os: windows-2025 }
+          - { target: macos,       variant: arm64,       os: macos-15 }
+          - { target: ios,         variant: iphoneos,    os: macos-15 }
+          - { target: android-quest, variant: arm64-v8a, os: ubuntu-24.04 }
+          - { target: android,     variant: armeabi-v7a, os: ubuntu-24.04 }
+          - { target: android,     variant: x86_64,      os: ubuntu-24.04 }
+          - { target: android-tv,  variant: arm64-v8a,   os: ubuntu-24.04 }
+          - { target: android-tv,  variant: armeabi-v7a, os: ubuntu-24.04 }
+          - { target: android-tv,  variant: x86_64,      os: ubuntu-24.04 }
+          - { target: apple-tv,    variant: appletvos,   os: macos-26 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 360
+    env:
+      TARGET: ${{ matrix.target }}
+      VARIANT: ${{ matrix.variant }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/client-release
+      - name: Install Linux desktop build dependencies
+        if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y meson ninja-build pkg-config nasm cargo-c python3-jinja2 libclang-dev \
+            libass-dev libdav1d-dev libgnutls28-dev librubberband-dev libx264-dev liblcms2-dev libvulkan-dev \
+            libshaderc-dev glslang-dev spirv-tools libegl-dev libgl-dev libgles-dev libx11-dev libxext-dev libxrandr-dev \
+            libxpresent-dev libxss-dev libxinerama-dev libxi-dev libxkbcommon-x11-dev libdrm-dev libgtk-3-dev \
+            libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev libwayland-dev wayland-protocols libpulse-dev
+      - name: Install macOS desktop build dependencies
+        if: matrix.target == 'macos'
+        run: |
+          brew install meson ninja nasm pkgconf cargo-c libass dav1d rubberband molten-vk \
+            vulkan-loader vulkan-headers little-cms2 shaderc glslang fast_float x264
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c
+        if: matrix.target == 'windows'
+        with:
+          msystem: UCRT64
+          path-type: inherit
+          install: >-
+            make diffutils jq mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-meson mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-nasm
+            mingw-w64-ucrt-x86_64-libass mingw-w64-ucrt-x86_64-dav1d mingw-w64-ucrt-x86_64-rubberband
+            mingw-w64-ucrt-x86_64-x264 mingw-w64-ucrt-x86_64-libplacebo mingw-w64-ucrt-x86_64-shaderc
+            mingw-w64-ucrt-x86_64-spirv-cross mingw-w64-ucrt-x86_64-vulkan-headers
+            mingw-w64-ucrt-x86_64-python-jinja
+      - name: Build the Windows codec SDK
+        if: matrix.target == 'windows'
+        shell: msys2 {0}
+        run: |
+          rustup target add x86_64-pc-windows-gnu
+          cargo install cargo-c --version 0.10.28 --locked
+          echo "UCRT_RUNTIME=$(cygpath -m /ucrt64/bin)" >> "$GITHUB_ENV"
+          bash tools/release/desktop-codecs.sh windows .test-input/native
+      - name: Build the Unix desktop codec SDK
+        if: matrix.target == 'linux' || matrix.target == 'macos'
+        run: |
+          python -m venv "$RUNNER_TEMP/codec-python"
+          source "$RUNNER_TEMP/codec-python/bin/activate"
+          pip install Jinja2==3.1.6
+          bash tools/release/desktop-codecs.sh "$TARGET" .test-input/native
+      - uses: ./.github/actions/android-player
+        if: startsWith(matrix.target, 'android')
+        with:
+          abi: ${{ matrix.variant }}
+          fresh: 'true'
+      - name: Install the release APK platform and alignment verifier
+        if: startsWith(matrix.target, 'android')
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"'
+      - uses: ./.github/actions/apple-player
+        if: matrix.target == 'ios' || matrix.target == 'apple-tv'
+        with:
+          sdk: ${{ matrix.variant }}
+          fresh: 'true'
+      - name: Install the Tauri Apple project generator
+        if: matrix.target == 'ios'
+        run: command -v xcodegen || brew install xcodegen
+      - name: Build the release app and verify its source bundle
+        if: matrix.target != 'windows'
+        run: bash tools/release/build-app.sh "$TARGET" "$VARIANT"
+      - name: Build and verify the Windows release
+        if: matrix.target == 'windows'
+        shell: msys2 {0}
+        run: bash tools/release/build-app.sh "$TARGET" "$VARIANT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mediamanager-client-${{ matrix.target }}-${{ matrix.variant }}
+          path: ${{ env.MM_RELEASE_ROOT }}/release/
+          if-no-files-found: error
+          compression-level: 0
+          include-hidden-files: true
