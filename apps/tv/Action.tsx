@@ -9,13 +9,13 @@ const styles = StyleSheet.create({
   tabular: { fontVariant: ["tabular-nums"] },
 });
 
-export function Action({ ref, label, press, onFocus, onBlur, preferred = false, overlay = false, primary = false, checked, tabularNums = false }: {
+export function Action({ ref, label, press, onFocus, onBlur, nextFocusDown, preferred = false, overlay = false, primary = false, checked, tabularNums = false }: {
   ref?: Ref<PressableInstance>; label: string; press: () => void; preferred?: boolean; overlay?: boolean; checked?: boolean;
-  tabularNums?: boolean; onFocus?: () => void; onBlur?: () => void; primary?: boolean;
+  tabularNums?: boolean; onFocus?: () => void; onBlur?: () => void; primary?: boolean; nextFocusDown?: number;
 }) {
   return <Pressable ref={ref} accessibilityRole={checked === undefined ? "button" : "radio"} accessibilityLabel={label}
     accessibilityState={checked === undefined ? undefined : { checked }} hasTVPreferredFocus={preferred}
-    onFocus={onFocus} onBlur={onBlur} onPress={press}
+    nextFocusDown={nextFocusDown} onFocus={onFocus} onBlur={onBlur} onPress={press}
     style={({ focused }) => [styles.button, primary && styles.primary, focused && (primary ? styles.primaryFocused : styles.focused)]}>
     <Text numberOfLines={checked === undefined ? undefined : 1} style={tabularNums ? styles.tabular : undefined}
       className={primary ? "text-black text-lg font-semibold" : overlay ? "text-osd text-lg font-semibold" : "text-ink text-lg font-semibold"}>

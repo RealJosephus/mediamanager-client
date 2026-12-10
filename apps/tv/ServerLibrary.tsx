@@ -5,8 +5,8 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, LibraryStream, MergedCatalogEntry, RegisteredSourcePluginInfo } from '@mediamanager/app-state/library';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { isUiFieldVisible, resolveSchemaText, type SourceCatalogEntry, type SourcePluginFieldValues, type UiSchemaField } from '@mediamanager/plugin-sdk';
-import { useEffect, useRef, useState, type ComponentRef, type Ref } from 'react';
-import { AppState, BackHandler, Image, Platform, Pressable, ScrollView, Text, TextInput, TVEventControl, TVFocusGuideView, View } from 'react-native';
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type Ref } from 'react';
+import { AppState, BackHandler, findNodeHandle, Image, Platform, Pressable, ScrollView, Text, TextInput, TVEventControl, TVFocusGuideView, View } from 'react-native';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
 import { Action } from './Action';
 import { createLibraryDeviceId, openLibrary } from './library';
@@ -81,6 +81,12 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   const credentials = useRef(new Map<string, TextInputHandle>());
   const loginFields = login?.uiSchema?.sections.flatMap(section => section.fields)
     .filter(field => isUiFieldVisible(field, values)) ?? [];
+  const firstFieldId = loginFields[0]?.id;
+  const [formEntry, setFormEntry] = useState<number>();
+  useLayoutEffect(() => {
+    const first = firstFieldId && credentials.current.get(firstFieldId);
+    setFormEntry(first ? findNodeHandle(first) ?? undefined : undefined);
+  }, [login, firstFieldId, deviceSignIn.challenge]);
   const inputFields = loginFields.filter(field => field.kind !== 'switch' && !field.options?.length);
   const originSlots = slots.filter(slot => slot.playable && !slot.isApiKeyAdmin);
   const sourceSlot = originSlots.find(slot => slot.slotId === scope) ?? originSlots[0];
@@ -284,7 +290,8 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     <TVFocusGuideView autoFocus style={{ flexDirection: 'row', gap: 12, justifyContent: 'space-between', alignItems: 'center' }}>
       <Text accessibilityRole="header" className="flex-1 text-ink text-4xl font-semibold" numberOfLines={1}>{heading}</Text>
       {hub && !sources && !movie && !series && <Action label={t('library:sources')} press={() => setSources(true)} />}
-      <Action label={t('common:close')} preferred={!!login && !challenge} press={backAction} />
+      <Action label={t('common:close')} preferred={!!login && !challenge}
+        nextFocusDown={login && !challenge ? formEntry : undefined} press={backAction} />
     </TVFocusGuideView>
     {visibleError}
     {busy && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
