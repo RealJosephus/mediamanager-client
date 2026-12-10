@@ -57,15 +57,23 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
       let timer: number | undefined;
       void opening.then(player => {
         if (!player || signal.aborted) return;
+        let pausedSeek: number | undefined;
         const refresh = (seeked = false) => {
           if (signal.aborted) return;
           setFilterTarget(stream.protectedContent ? undefined : player.filterTarget);
-          sample(player.state(), seeked);
+          const state = player.state();
+          if (!state.paused || state.ended) pausedSeek = undefined;
+          // A paused native audio clock can still include the output queue's delay.
+          sample(pausedSeek === undefined ? state : { ...state, time: pausedSeek }, seeked);
         };
         controls.current = {
           async play() { await player.play(); refresh(); },
           async pause() { await player.pause(); refresh(); },
-          async seek(time) { await player.seek(time); refresh(true); },
+          async seek(time) {
+            await player.seek(time);
+            if (player.state().paused) pausedSeek = time;
+            refresh(true);
+          },
         };
         setReady(true);
         refresh();

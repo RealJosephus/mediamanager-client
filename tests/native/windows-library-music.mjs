@@ -39,7 +39,7 @@ export async function restoreNativeMusic(page, fixture) {
   assert.deepEqual(fixture.opened, [fixture.main]);
   await button(page, 'Play').click();
   await button(page, 'Pause').waitFor();
-  assert.ok((await status(page)).time >= 8.15);
+  await page.waitForFunction(async () => (await window.__TAURI_INTERNALS__.invoke('playback_status')).time >= 8.15);
   await Promise.all([once(fixture.events, 'Sessions/Playing/Stopped', { signal: AbortSignal.timeout(15000) }),
     button(page, 'Stop playback').click()]);
   assert.deepEqual(fixture.opened, [fixture.main, fixture.main]);
