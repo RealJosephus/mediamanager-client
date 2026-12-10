@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sendFile, serveEngine } from './engine-assets.mjs';
+import { setIsolationHeaders } from './isolation-headers.mjs';
 
 const dist = fileURLToPath(new URL('./dist/', import.meta.url));
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
@@ -13,8 +14,7 @@ const shell = new Set(['/index.html', '/sw.js', '/manifest.webmanifest', '/LICEN
 export async function createPlayerServer() {
   await access(join(dist, 'index.html'));
   return createServer(async (request, response) => {
-    response.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
-    response.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+    setIsolationHeaders(request, response);
     response.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');

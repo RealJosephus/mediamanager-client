@@ -3,6 +3,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { playerRevision } from '../../packages/libmedia-custom/player-build.mjs';
+import { setIsolationHeaders } from './isolation-headers.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const build = resolve(root, '.test-input/web-engine', playerRevision);
@@ -66,6 +67,7 @@ export async function serveEngine(path, request, response) {
 /** Use the same versioned engine URLs in the development, preview and standalone servers. */
 export function attachEngine(server) {
   server.middlewares.use((request, response, next) => {
+    setIsolationHeaders(request, response);
     const path = new URL(request.url, 'http://localhost').pathname;
     serveEngine(path, request, response).then(sent => { if (!sent) next(); }, next);
   });

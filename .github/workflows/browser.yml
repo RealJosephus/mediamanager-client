@@ -38,6 +38,7 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium webkit
       - run: pnpm --filter @mediamanager/web build
       - run: node --test tests/browser/library-storage.test.mjs tests/browser/library-realtime.test.mjs tests/browser/photo-library.test.mjs
+      - run: node --test tests/browser/isolation.test.mjs
       - run: node --test tests/browser/music-library.test.mjs
       - run: |
           sudo apt-get install -y --no-install-recommends p7zip-full
