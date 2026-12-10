@@ -32,6 +32,7 @@ class TVDanmakuModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("TVDanmaku")
         Class("Runtime", CommentRuntime::class) {
+            Constructor { program: String -> CommentRuntime(program) }
             StaticAsyncFunction("open") { program: String -> CommentRuntime(program) }
             AsyncFunction("exchange") { vm: CommentRuntime, message: String -> vm.exchange(message) }
         }
