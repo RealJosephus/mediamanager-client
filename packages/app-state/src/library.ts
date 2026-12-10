@@ -637,7 +637,8 @@ export function createLibraryHub(
           const address = new URL(slot.address), socket = new URL(session.realtime.url);
           const protocol = address.protocol === 'https:' ? 'wss:' : address.protocol === 'http:' ? 'ws:' : undefined;
           if (socket.protocol === protocol && socket.host === address.host && !socket.username && !socket.password && !socket.hash) {
-            slots.push({ ...session.realtime, slotId: slot.slotId });
+            slots.push({ ...session.realtime, slotId: slot.slotId,
+              syncMessageTypes: slot.capabilities.includes('syncPlay') ? session.realtime.syncMessageTypes : undefined });
           }
         } catch { /* An unsupported realtime endpoint does not invalidate the authenticated HTTP session. */ }
       }
@@ -869,10 +870,17 @@ export function createLibraryHub(
       const { slotId, watchItem, ...streamOptions } = options ?? {};
       const runtime = requirePlayable(slotId);
       if (!runtime.session.prepare) throw new Error('unsupported');
+      const generation = releaseGeneration;
       const stream = await runtime.session.prepare(itemId, position, supported, useDecoder, streamOptions);
+      if (generation !== releaseGeneration || runtimes.get(runtime.slot.slotId) !== runtime) {
+        await runtime.session.update?.(stream.id, 'stop', position, true);
+        throw new Error('request');
+      }
       const watch = watchItem && { ...watchItem, itemId, versionId: stream.mediaSourceId ?? streamOptions.mediaSourceId ?? itemId };
-      playbackSessions.set(stream.id, { slotId: runtime.slot.slotId, position, paused: true, watch });
-      return { ...stream, slotId: runtime.slot.slotId };
+      // Servers choose their own playback IDs. Different accounts can negotiate the same ID.
+      const id = createId();
+      playbackSessions.set(id, { slotId: runtime.slot.slotId, sourceSessionId: stream.id, position, paused: true, watch });
+      return { ...stream, id, slotId: runtime.slot.slotId };
     },
 
     async update(

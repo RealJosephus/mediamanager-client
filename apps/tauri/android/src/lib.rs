@@ -345,6 +345,7 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_snapshot(
         let state = p.status();
         serde_json::to_string(&serde_json::json!({
             "trackRevision": state.track_revision,
+            "buffering": state.buffering,
             "time": state.position.unwrap_or_default(),
             "duration": state.duration.unwrap_or_default(),
             "seekable": state.seekable,

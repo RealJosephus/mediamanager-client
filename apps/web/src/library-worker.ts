@@ -50,6 +50,14 @@ async function execute(command: LibraryRequest) {
     case 'performAdminAction': return hub.performAdminAction(...command.args);
     case 'listSlots': return hub.listSlots();
     case 'realtimeSlots': return hub.realtimeSlots();
+    case 'listSyncGroups': return hub.listSyncGroups(...command.args);
+    case 'getSyncGroup': return hub.getSyncGroup(...command.args);
+    case 'createSyncGroup': return hub.createSyncGroup(...command.args);
+    case 'joinSyncGroup': return hub.joinSyncGroup(...command.args);
+    case 'leaveSyncGroup': return hub.leaveSyncGroup(...command.args);
+    case 'syncClock': return hub.syncClock(...command.args);
+    case 'sendSyncAction': return hub.sendSyncAction(...command.args);
+    case 'decodeSyncEvent': return hub.decodeSyncEvent(...command.args);
     case 'liveChannels': return hub.liveChannels(...command.args);
     case 'livePrograms': return hub.livePrograms(...command.args);
     case 'prepareLiveChannel': return hub.prepareLiveChannel(...command.args);

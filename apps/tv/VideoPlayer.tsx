@@ -1,8 +1,10 @@
 import { activeMediaSegment, skipSegmentLabel, timelineFrame } from '@mediamanager/app-state/timeline';
+import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
+import { observeGroupPlayer } from './group-player';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { requireNativeView, requireOptionalNativeModule } from "expo";
-import { useCallback, useEffect, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
 import { AppState, Image, StyleSheet, Text, useTVEventHandler, View, type ViewProps } from "react-native";
 import { Action } from "./Action";
 import { PlaybackMenus, type TrackControls } from "./PlaybackMenus";
@@ -16,7 +18,7 @@ const OSD_IDLE_HIDE_MS = 10_000;
 const SEEK_ACCUMULATION_WINDOW_MS = 1000;
 
 interface PlaybackHandle extends TrackControls {
-  openNetwork(url: string, title: string, position: number): Promise<void>;
+  openNetwork(url: string, title: string, position: number, paused: boolean): Promise<void>;
   loadRemoteSubtitle(revision: number, url: string, title: string, language: string): Promise<number>;
   playbackState(includeStatistics: boolean): Promise<string>;
   setPaused(value: boolean | null): Promise<void>;
@@ -24,6 +26,7 @@ interface PlaybackHandle extends TrackControls {
   setVideoOutputMode(mode: OutputMode): Promise<void>;
 }
 export interface PlaybackState {
+  buffering?: boolean;
   error?: string;
   trackRevision?: number;
   time: number;
@@ -36,10 +39,11 @@ export interface PlaybackState {
   statistics?: { output?: string; hardwareDecoder?: string; videoCodec?: string };
 }
 export interface NetworkPlayback {
-  audioOnly?: boolean;
+  group?: GroupPlayback;
   failed?(): void;
   stream: SourcePreparedStream;
   position: number;
+  audioOnly?: boolean;
   segments?: readonly SourceMediaSegment[];
   timelinePreview?: SourceTimelinePreview;
   observe(state: PlaybackState, tracks: () => Promise<{ audio?: number; subtitle?: number }>): void;
@@ -82,6 +86,9 @@ export function VideoPlayer({ item, close, insets, network }: {
   const triedFallback = useRef(false);
   const externalIds = useRef(new Map<number, number>());
   const trackRevision = useRef(0);
+  const group = network?.group;
+  const groupPlayer = useMemo(() => group && observeGroupPlayer(group), [group]);
+  useEffect(() => () => groupPlayer?.close(), [groupPlayer]);
 
   const loadExternal = useCallback(async (revision: number, subtitle: SourceExternalSubtitle) => {
     const handle = surface.current;
@@ -113,7 +120,7 @@ export function VideoPlayer({ item, close, insets, network }: {
         if (handle) {
           if (network) {
             if (network.stream.isLive && !liveDeadline.current) liveDeadline.current = Date.now() + 30000;
-            remoteOpen.current ??= handle.openNetwork(network.stream.url, item.name, network.position);
+            remoteOpen.current ??= handle.openNetwork(network.stream.url, item.name, network.position, !!group);
             await remoteOpen.current;
           }
           const value: PlaybackState = JSON.parse(await handle.playbackState(statistics));
@@ -124,6 +131,7 @@ export function VideoPlayer({ item, close, insets, network }: {
               ? { ...value, duration: previous.duration, seekable: previous.seekable }
               : value);
             if (value.error) throw new Error(value.error);
+            groupPlayer?.observe(handle, value);
             if (network?.stream.isLive && !value.trackRevision && Date.now() >= liveDeadline.current) throw new Error('playback');
             if (network && (value.trackRevision || network.audioOnly && value.ended)) {
               if (value.trackRevision && value.trackRevision !== trackRevision.current) {
@@ -152,7 +160,7 @@ export function VideoPlayer({ item, close, insets, network }: {
         const handle = surface.current;
         if (active && handle && network?.stream.fallbackUrl && !triedFallback.current && !trackRevision.current) {
           triedFallback.current = true;
-          remoteOpen.current = handle.openNetwork(network.stream.fallbackUrl, item.name, network.position);
+          remoteOpen.current = handle.openNetwork(network.stream.fallbackUrl, item.name, network.position, !!group);
           void remoteOpen.current.catch(() => undefined);
         } else if (active) {
           setPollError(reason instanceof Error && reason.message ? reason.message : t('player:stateUnavailable'));
@@ -163,7 +171,7 @@ export function VideoPlayer({ item, close, insets, network }: {
     }
     void read();
     return () => { active = false; clearTimeout(timer); };
-  }, [item.uri, item.name, network, statistics, t]);
+  }, [item.uri, item.name, network, statistics, t, group, groupPlayer]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", nextState => {
@@ -201,26 +209,30 @@ export function VideoPlayer({ item, close, insets, network }: {
     const base = pendingSeek.current && now < pendingSeek.current.expiresAt ? pendingSeek.current.target : state.time;
     const target = Math.min(state.duration, Math.max(0, base + delta));
     pendingSeek.current = { target, expiresAt: now + SEEK_ACCUMULATION_WINDOW_MS };
-    command(handle => handle.seek(target));
-  }, [canSeek, command, state]);
+    command(handle => group ? group.request({ type: 'seek', position: target }) : handle.seek(target));
+  }, [canSeek, command, state, group]);
 
   const seekTo = useCallback((seconds: number) => {
     pendingSeek.current = { target: seconds, expiresAt: Date.now() + SEEK_ACCUMULATION_WINDOW_MS };
-    command(handle => handle.seek(seconds));
-  }, [command]);
+    command(handle => group ? group.request({ type: 'seek', position: seconds }) : handle.seek(seconds));
+  }, [command, group]);
+
+  const setPaused = useCallback((paused: boolean | null) => {
+    command(handle => group ? group.request({ type: (paused ?? !state?.paused) ? 'pause' : 'play' }) : handle.setPaused(paused));
+  }, [command, group, state?.paused]);
 
   useTVEventHandler(useCallback<Parameters<typeof useTVEventHandler>[0]>(event => {
     wakeOsd();
     if (Number(event.eventKeyAction) !== 1) return;
     switch (event.eventType) {
-      case "playPause": command(handle => handle.setPaused(null)); break;
-      case "play": command(handle => handle.setPaused(false)); break;
-      case "pause": command(handle => handle.setPaused(true)); break;
+      case "playPause": setPaused(null); break;
+      case "play": setPaused(false); break;
+      case "pause": setPaused(true); break;
       case "fastForward": seekBy(30); break;
       case "rewind": seekBy(-30); break;
       case "stop": close(); break;
     }
-  }, [close, command, seekBy, wakeOsd]));
+  }, [close, setPaused, seekBy, wakeOsd]));
 
   const playLabel = state?.ended ? 'common:replay' : state && !state.paused ? 'common:pause' : 'common:play';
   const output = state?.outputMode;
@@ -266,7 +278,7 @@ export function VideoPlayer({ item, close, insets, network }: {
     <View pointerEvents="box-none" className="flex-1 justify-between" style={[insets, !osdVisible && styles.osdHidden]}>
       <View style={styles.headerRow}>
         <Text numberOfLines={1} ellipsizeMode="tail" style={styles.titleText} className="text-osd text-lg px-3 py-1">{item.name}</Text>
-        <Action overlay onFocus={wakeOsd} label={t('player:backToVideos')} press={close} />
+        <Action overlay onFocus={wakeOsd} label={t(group ? 'player:stop' : 'player:backToVideos')} press={close} />
       </View>
       <View className="gap-2 items-start">
         {error ? <View style={styles.errorBanner}>
@@ -290,7 +302,7 @@ export function VideoPlayer({ item, close, insets, network }: {
         </View> : null}
         <View className="flex-row gap-3 items-center">
           <Action overlay label={t(playLabel)} preferred={preferTransport} onFocus={() => { setPreferTransport(false); wakeOsd(); }}
-            press={() => command(handle => handle.setPaused(null))} />
+            press={() => setPaused(null)} />
           {canSeek && <>
             <Action overlay onFocus={() => peek(-30)} onBlur={() => setPreviewTime(undefined)} label={t('player:backThirty')}
               press={() => { peek(-30); seekBy(-30); }} />

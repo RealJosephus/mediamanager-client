@@ -1,4 +1,4 @@
-import { createPlaybackPresentation } from './playback-presentation.ts';
+import { createPlaybackPresentation, type PresentationTransport } from './playback-presentation.ts';
 
 export interface NativePlaybackSource {
   url: string;
@@ -8,6 +8,7 @@ export interface NativePlaybackSource {
   crossOrigin?: 'anonymous';
   preferredAudio?: { ordinal: number; count: number; decoderAvailable: boolean };
   startTime?: number;
+  groupTransport?: PresentationTransport;
   metadata?: MediaMetadataInit;
   textTracks?: readonly { url: string | Blob | (() => Promise<Blob>); language: string; label: string; default?: boolean; onError?(): void }[];
 }
@@ -177,7 +178,7 @@ function waitForFirstFrame(video: HTMLVideoElement, signal: AbortSignal) {
   });
 }
 
-async function startVideo(video: HTMLVideoElement, contentType: string, signal?: AbortSignal) {
+async function startVideo(video: HTMLVideoElement, contentType: string, signal?: AbortSignal, paused = false) {
   signal?.throwIfAborted();
   const listeners = new AbortController();
   const options = { signal: listeners.signal };
@@ -186,6 +187,12 @@ async function startVideo(video: HTMLVideoElement, contentType: string, signal?:
       video.addEventListener('error', () => reject(video.error ?? new Error('Native media failed to load')), options);
       signal?.addEventListener('abort', () => reject(signal.reason), options);
     });
+    if (paused) {
+      if (video.readyState < video.HAVE_FUTURE_DATA) {
+        await Promise.race([failed, new Promise<void>(resolve => video.addEventListener('canplay', () => resolve(), options))]);
+      }
+      return;
+    }
     const firstFrame = /^video\//i.test(contentType) ? waitForFirstFrame(video, listeners.signal) : undefined;
     await Promise.race([failed, Promise.all([video.play(), firstFrame])]);
   } finally {
@@ -202,12 +209,13 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
     const video: SystemVideo = document.createElement('video');
     const preference = native.preferredAudio;
     if (supportsNativePlaybackType(video, native.contentType) && (!preference?.decoderAvailable || video.audioTracks)) {
-      const systemVideo = native.hasAudio && /^video\//i.test(native.contentType);
+      const systemVideo = !native.groupTransport && native.hasAudio && /^video\//i.test(native.contentType);
       let closed = false;
       let releaseText: (() => void) | undefined;
       const events = new AbortController();
       const presentation = createPlaybackPresentation(presentationContainer, {
         play: () => video.play(), pause: () => video.pause(), seek: time => { video.currentTime = time; },
+        ...native.groupTransport,
         position: () => video.currentTime, duration: () => video.duration, playbackRate: () => video.playbackRate,
       }, native.metadata);
       const destroy = () => {
@@ -225,6 +233,7 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
       };
       try {
         video.playsInline = true;
+        if (native.groupTransport) video.preload = 'auto';
         if (native.crossOrigin) video.crossOrigin = native.crossOrigin;
         const selectAudio = () => {
           if (!preference) return true;
@@ -245,7 +254,7 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
         video.addEventListener('playing', () => presentation.setPlaying(true), { signal: events.signal });
         for (const name of ['pause', 'ended']) video.addEventListener(name, () => presentation.setPlaying(false), { signal: events.signal });
         for (const name of ['durationchange', 'seeked', 'ratechange']) video.addEventListener(name, presentation.updatePosition, { signal: events.signal });
-        await startVideo(video, native.contentType, signal);
+        await startVideo(video, native.contentType, signal, !!native.groupTransport);
         signal?.throwIfAborted();
         if (preference && !selectAudio() && preference.decoderAvailable) {
           throw new DOMException('The browser did not expose the requested audio track', 'NotSupportedError');

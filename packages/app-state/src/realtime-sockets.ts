@@ -72,13 +72,14 @@ interface SocketLocks {
 
 export function createRealtimeSockets(notify: (notice: LibraryRealtimeNotice) => void, locks?: SocketLocks) {
   const connected = new Set<string>();
-  const active = new Map<string, { url: string; abort: AbortController; stopped: Promise<void> }>();
+  const active = new Map<string, { slot: RealtimeSlot; abort: AbortController; stopped: Promise<void> }>();
   const retiring = new Map<string, Promise<void>>();
 
   function remove(slotId: string) {
     const connection = active.get(slotId);
     if (!connection) return;
     active.delete(slotId);
+    connected.delete(slotId);
     retiring.set(slotId, connection.stopped);
     connection.abort.abort();
     void connection.stopped.then(() => {
@@ -89,7 +90,7 @@ export function createRealtimeSockets(notify: (notice: LibraryRealtimeNotice) =>
   function replace(slots: readonly RealtimeSlot[]) {
     const byId = new Map(slots.map(slot => [slot.slotId, slot]));
     for (const [id, connection] of active) {
-      if (byId.get(id)?.url !== connection.url) remove(id);
+      if (byId.get(id)?.url !== connection.slot.url) remove(id);
     }
     for (const slot of byId.values()) {
       if (active.has(slot.slotId)) continue;
@@ -113,12 +114,18 @@ export function createRealtimeSockets(notify: (notice: LibraryRealtimeNotice) =>
         if (locks) await locks.request('mediamanager.library.socket:' + slot.slotId, { signal }, run);
         else await run();
       }).catch(() => undefined);
-      active.set(slot.slotId, { url: slot.url, abort, stopped });
+      active.set(slot.slotId, { slot, abort, stopped });
     }
   }
 
   return {
     replace,
+    reconnect(slotId: string) {
+      if (!active.has(slotId)) return;
+      const slots = Array.from(active.values(), connection => connection.slot);
+      remove(slotId);
+      replace(slots);
+    },
     isConnected: (slotId: string) => connected.has(slotId),
     close() {
       replace([]);

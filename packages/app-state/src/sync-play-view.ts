@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { SourceCatalogEntry, SourceSyncGroup, SyncAction, SyncQueueEntry } from '@mediamanager/plugin-sdk';
 import type { LibraryMovie, LibraryPage } from './library.ts';
 import type { SyncPlayRoom } from './sync-play.ts';
@@ -24,6 +24,9 @@ export const syncStateLabel = { idle: 'library:groupIdle', waiting: 'library:gro
   playing: 'library:groupPlaying' } as const;
 export const syncErrorLabel = { denied: 'library:forbidden', missing: 'library:groupMissing', 'not-member': 'library:groupLeft',
   'group-in-use': 'library:groupInUse', request: 'library:requestError', playback: 'library:playError' } as const;
+const repeatLabels = { none: 'library:groupRepeatNone', one: 'library:groupRepeatOne', all: 'library:groupRepeatAll' } as const;
+const nextRepeat = { none: 'one', one: 'all', all: 'none' } as const;
+const queuePageSize = 12;
 
 export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, seed?: LibraryMovie) {
   const state = useSyncExternalStore(room.subscribe, room.snapshot);
@@ -37,6 +40,9 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, seed?:
   const [detail, setDetail] = useState<{ revision: number; movie: LibraryMovie }>();
   const searchVersion = useRef(0);
   const names = useRef(new Map<string, string>());
+  const [, updateTitles] = useState(0);
+  const [queueLimit, setQueueLimit] = useState(queuePageSize);
+  const visibleEntries = useMemo(() => state.entries.slice(0, queueLimit), [state.entries, queueLimit]);
   const playback = state.playback;
   const groupId = state.group?.groupId;
 
@@ -53,8 +59,29 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, seed?:
 
   useEffect(() => {
     setResults(undefined);
+    setQueueLimit(queuePageSize);
+    names.current.clear();
     return () => { searchVersion.current++; };
   }, [room, groupId]);
+
+  useEffect(() => {
+    let active = true;
+    async function readTitles() {
+      for (const id of new Set(visibleEntries.map(entry => entry.itemId))) {
+        if (!active) return;
+        if (id === playback?.entry.itemId || id === seed?.id || names.current.has(id)) continue;
+        try {
+          const item = await api.details(id, room.slotId);
+          if (active && item.slotId === room.slotId) {
+            names.current.set(id, item.title);
+            updateTitles(previous => previous + 1);
+          }
+        } catch { /* An unavailable title still has a selectable queue occurrence. */ }
+      }
+    }
+    void readTitles();
+    return () => { active = false; };
+  }, [api, room, groupId, visibleEntries, playback, seed?.id]);
 
   useEffect(() => {
     if (!playback) return;
@@ -87,5 +114,7 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, seed?:
   function title(entry: SyncQueueEntry) { return names.current.get(entry.itemId) ?? (seed?.id === entry.itemId ? seed.title : undefined); }
   const movie = playback && detail?.revision === playback.revision ? detail.movie : undefined;
   return { state, groups, canCreate, name, setName, term, setTerm, results, search, add, title, send, movie,
+    visibleEntries, moreQueue: visibleEntries.length < state.entries.length, showMoreQueue: () => setQueueLimit(value => value + queuePageSize),
+    repeatLabel: repeatLabels[state.repeat], cycleRepeat: () => send({ type: 'repeat', mode: nextRepeat[state.repeat] }),
     refresh: () => setRefresh(value => value + 1), error: state.error ? syncErrorLabel[state.error] : readError ? 'library:requestError' as const : undefined };
 }

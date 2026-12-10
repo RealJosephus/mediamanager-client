@@ -1,0 +1,210 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+import { createServer } from 'vite';
+import { WebSocketServer } from 'ws';
+
+async function until(check) {
+  const end = Date.now() + 8000;
+  while (Date.now() < end) { if (check()) return; await delay(20); }
+  assert.fail('Expected group request did not arrive');
+}
+
+test('the movie player waits for scheduled socket commands, owns one tab and explicitly rejoins', { timeout: 90000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'mm-group-video-'));
+  let browser, server;
+  const sockets = new WebSocketServer({ noServer: true });
+  t.after(async () => {
+    await browser?.close();
+    for (const socket of sockets.clients) socket.terminate();
+    sockets.close();
+    await server?.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const path = join(directory, 'film.webm');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=blue:size=128x72:rate=4',
+    '-t', '40', '-threads', '1', '-an', '-c:v', 'libvpx', path]);
+  const video = await readFile(path);
+  const [user, item, groupId, occurrence, token] = ['a', 'b', 'c', 'd', 'e'].map(c => c.repeat(32));
+  const movie = { Id: item, Name: 'The group film', Type: 'Movie', RunTimeTicks: 400000000 };
+  const group = { GroupId: groupId, GroupName: 'Screening', State: 'Idle', Participants: ['Alice', 'Bob'] };
+  const requests = [];
+  let serial = 0, connections = 0, peak = 0, created = false;
+  let repeat = 'RepeatNone', shuffle = 'Sorted';
+  const publish = (MessageType, Data) => { for (const socket of sockets.clients) socket.send(JSON.stringify({ MessageType, Data })); };
+  const update = (Type, Data) => publish('SyncPlayGroupUpdate', { Type, Data, GroupId: groupId });
+  const queue = (reason = 'NewPlaylist') => update('PlayQueue', { Reason: reason, Playlist: [{ ItemId: item, PlaylistItemId: occurrence }],
+    PlayingItemIndex: 0, StartPositionTicks: 30000000, IsPlaying: false, ShuffleMode: shuffle, RepeatMode: repeat });
+  const command = (Command, position, when = Date.now()) => publish('SyncPlayCommand', { Command, GroupId: groupId,
+    PlaylistItemId: occurrence, PositionTicks: Math.round(position * 1e7), EmittedAt: new Date().toISOString(), When: new Date(when).toISOString() });
+  server = await createServer({ root: fileURLToPath(new URL('../../apps/web', import.meta.url)), logLevel: 'error',
+    cacheDir: join(directory, 'vite'), server: { host: '127.0.0.1', port: 0, hmr: false, watch: null }, plugins: [{
+      name: 'sync-play-source-fixture', configureServer(vite) {
+        vite.middlewares.use('/native-transport-test', (_req, res) => res.writeHead(200, { 'Content-Type': 'text/html' }).end('<!doctype html><title>Transport test</title>'));
+        vite.httpServer.on('upgrade', (req, socket, head) => {
+          const url = new URL(req.url, 'http://localhost');
+          if (url.pathname !== '/films/socket' || url.searchParams.get('api_key') !== token) return;
+          sockets.handleUpgrade(req, socket, head, client => {
+            connections++; peak = Math.max(peak, sockets.clients.size);
+            client.send(JSON.stringify({ MessageType: 'ForceKeepAlive', Data: 60 }));
+          });
+        });
+        vite.middlewares.use('/films', async (req, res) => {
+          const url = new URL(req.url, 'http://localhost'), route = url.pathname;
+          const json = (body, status = 200) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+          const empty = () => res.writeHead(204).end();
+          if (route === '/Users/AuthenticateByName') return json({ ServerId: 'film-server', AccessToken: token,
+            User: { Id: user, Name: 'Alice', Policy: { SyncPlayAccess: 'CreateAndJoinGroups' } } });
+          if (route === '/Videos/' + item + '/stream' && url.searchParams.get('ApiKey') === token) {
+            const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+            const start = range ? Number(range[1]) : 0, end = range?.[2] ? Math.min(Number(range[2]), video.length - 1) : video.length - 1;
+            return res.writeHead(range ? 206 : 200, { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes', 'Content-Length': end + 1 - start,
+              ...(range && { 'Content-Range': `bytes ${start}-${end}/${video.length}` }) }).end(req.method === 'HEAD' ? undefined : video.subarray(start, end + 1));
+          }
+          if (!req.headers.authorization?.includes('Token="' + token + '"')) return json({}, 401);
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
+          requests.push({ route, body });
+          if (route === '/Users/' + user + '/Items') return json({ Items: [movie], TotalRecordCount: 1 });
+          if (route === '/Users/' + user + '/Items/' + item) return json(movie);
+          if (route === '/Items/' + item + '/PlaybackInfo') return json({ PlaySessionId: (++serial).toString().padStart(32, 'f'),
+            MediaSources: [{ Id: item, Container: 'webm', SupportsDirectPlay: true, MediaStreams: [{ Type: 'Video', Codec: 'vp8', Index: 0 }] }] });
+          if (route === '/GetUtcTime') {
+            const now = new Date().toISOString();
+            return json({ RequestReceptionTime: now, ResponseTransmissionTime: now });
+          }
+          if (route === '/SyncPlay/List') return json(created ? [group] : []);
+          if (route === '/SyncPlay/New') { created = true; update('GroupJoined', group); return json(group); }
+          if (route === '/SyncPlay/Join') { update('GroupJoined', group); queue(); return empty(); }
+          if (route === '/SyncPlay/SetNewQueue') { queue(); return empty(); }
+          if (route === '/SyncPlay/SetRepeatMode') { repeat = body.Mode; queue('RepeatMode'); return empty(); }
+          if (route === '/SyncPlay/SetShuffleMode') { shuffle = body.Mode; queue('ShuffleMode'); return empty(); }
+          if (route === '/SyncPlay/Leave') { update('GroupLeft', groupId); return empty(); }
+          if (route.startsWith('/SyncPlay/') || route.startsWith('/Sessions/Playing')) return empty();
+          return json({}, 404);
+        });
+      },
+    }] });
+  await server.listen();
+  const origin = 'http://127.0.0.1:' + server.httpServer.address().port;
+  browser = await chromium.launch();
+  const context = await browser.newContext();
+  const open = async () => {
+    const page = await context.newPage();
+    page.on('pageerror', reason => t.diagnostic(reason.message));
+    await page.goto(origin);
+    await page.getByRole('button', { name: 'Media library' }).click();
+    return page;
+  };
+  const page = await open(), button = name => page.getByRole('button', { name, exact: true });
+  await page.getByLabel('Server URL').fill(origin + '/films');
+  await page.getByLabel('Username').fill('Alice');
+  await button('Sign in').click();
+  await button(movie.Name).click();
+  await page.getByRole('heading', { name: movie.Name, exact: true }).waitFor({ timeout: 8000 }).catch(async error => {
+    t.diagnostic(await page.locator('body').innerText()); throw error;
+  });
+  await button('Watch together').click();
+  await page.getByLabel('Group name').fill('Screening');
+  await button('Create group').click();
+  await button('Add The group film to the group queue').click();
+  const count = route => requests.filter(entry => entry.route === '/SyncPlay/' + route).length;
+  await until(() => count('Ready') === 1);
+  const element = page.locator('.surface video');
+  assert.deepEqual(await element.evaluate(v => [v.paused, v.currentTime]), [true, 3]);
+  await button('Repeat off').click();
+  await button('Repeat one').waitFor();
+  await page.getByRole('switch', { name: 'Shuffle queue' }).click();
+  await page.getByRole('switch', { name: 'Shuffle queue', checked: true }).waitFor();
+  await page.getByRole('switch', { name: 'Wait for this player' }).click();
+  await page.getByRole('switch', { name: 'Wait for this player', checked: false }).waitFor();
+  assert.equal(count('Ready'), 1, 'queue modes do not restart the decoder');
+  command('Unpause', 3, Date.now() + 700);
+  await delay(120);
+  assert.ok(await element.evaluate(v => v.paused));
+  await page.waitForFunction(() => document.querySelector('.surface video')?.currentTime > 3.2);
+  await button('Pause').click();
+  await until(() => count('Pause') === 1);
+  assert.equal(await element.evaluate(v => v.paused), false);
+  command('Pause', 4);
+  await button('Play').waitFor();
+  await page.getByRole('slider', { name: 'Seek', exact: true }).press('ArrowRight');
+  await until(() => count('Seek') === 1);
+  command('Seek', 12);
+  await until(() => requests.some(({ route, body }) => route === '/SyncPlay/Ready' && body.PositionTicks === 120000000));
+  assert.equal(await element.evaluate(v => v.currentTime), 12);
+
+  const other = await open();
+  await other.getByRole('button', { name: 'Watch together' }).click();
+  await other.getByRole('button', { name: 'Join Screening' }).click();
+  await other.getByText('Another tab is using group playback for this account.').waitFor();
+  assert.equal(count('Join'), 0);
+  await other.close();
+  await page.bringToFront();
+  for (const socket of sockets.clients) socket.terminate();
+  await button('Rejoin group').waitFor();
+  await until(() => connections === 2);
+  assert.equal(await element.count(), 0);
+  assert.equal(count('Join'), 0);
+  await button('Rejoin group').click();
+  await until(() => count('Join') === 1 && count('Ready') >= 3);
+  await button('Leave group').click();
+  await until(() => count('Leave') === 1);
+  const reader = await open();
+  await reader.getByRole('button', { name: 'Watch together' }).click();
+  await reader.getByRole('button', { name: 'Join Screening' }).waitFor();
+  await page.bringToFront();
+  await button('Join Screening').click();
+  await button('Leave group').waitFor();
+  const previousConnections = connections;
+  await page.close();
+  await until(() => connections === previousConnections + 1 && sockets.clients.size === 1);
+  await reader.bringToFront();
+  await reader.getByRole('button', { name: 'Join Screening' }).click();
+  await reader.getByRole('button', { name: 'Leave group' }).click();
+  await reader.close();
+  await until(() => sockets.clients.size === 0);
+
+  await t.test('a single-WebView host without shared workers or locks reuses its socket across library mounts', async () => {
+    const surface = await context.newPage();
+    await surface.goto(origin + '/native-transport-test');
+    await surface.bringToFront();
+    const before = connections;
+    await surface.evaluate(async url => {
+      Object.defineProperty(window, 'SharedWorker', { value: undefined });
+      Object.defineProperty(navigator, 'locks', { value: undefined });
+      const { openLibraryRealtime } = await import('/src/library-realtime.ts');
+      const slot = { slotId: 'native', url, messageTypeField: 'MessageType', invalidationTypes: {} };
+      async function mount(name) {
+        const ready = Promise.withResolvers();
+        const timer = setTimeout(() => ready.reject(Error(name + ' mount timed out while ' + document.visibilityState)), 5000);
+        try {
+          const owner = openLibraryRealtime(notice => { if (notice.type === 'connected') ready.resolve(); }, true);
+          owner.replace([slot]);
+          await ready.promise;
+          return owner;
+        } finally { clearTimeout(timer); }
+      }
+      const first = await mount('first'), second = await mount('second');
+      const release = await first.claim(slot.slotId);
+      const denied = await second.claim(slot.slotId).then(() => false, reason => reason.message === 'group-in-use');
+      if (!denied) throw Error('Two library mounts claimed the same account');
+      release(); first.close();
+      const secondRelease = await second.claim(slot.slotId);
+      secondRelease(); second.close();
+      const third = await mount('remounted');
+      third.close();
+    }, origin.replace('http:', 'ws:') + '/films/socket?api_key=' + token);
+    await until(() => sockets.clients.size === 0);
+    assert.equal(connections - before, 2);
+    await surface.close();
+  });
+  assert.equal(peak, 1);
+});

@@ -1,6 +1,8 @@
 import { activeMediaSegment, skipSegmentLabel } from '@mediamanager/app-state/timeline';
+import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
+import { attachGroupPlayer, groupTransport } from './library-sync-player';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { probeBrowserPlaybackTypes } from './playback-probe';
 import { playNetworkMovie, type FilePlayback, type NetworkMovie } from './file-player';
 import type { NativePlaybackStatus } from './native-library-playback';
@@ -59,13 +61,15 @@ function trackSelection(player: LibraryPlayer, stream: LibraryStream) {
   };
 }
 
-export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped, playback = browserPlayback }: {
+export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped, playback = browserPlayback, group, groupControls }: {
   movie: LibraryMovie | { type: 'channel'; id: string; title: string; slotId: string };
   source: ReturnType<typeof openLibrarySource>;
   release: RefObject<(() => Promise<boolean>) | null>;
   disabled: boolean;
   onStopped(): void;
   playback?: LibraryPlaybackBackend;
+  group?: GroupPlayback;
+  groupControls?: ReactNode;
 }) {
   const t = useMessages(), surface = useRef<HTMLDivElement>(null);
   const attempt = useRef<Attempt | null>(null);
@@ -111,7 +115,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     window.addEventListener('pagehide', leaving);
     window.addEventListener('keydown', escape);
     let active = true;
-    if (live) queueMicrotask(() => { if (active) void start(); });
+    if (live || group) queueMicrotask(() => { if (active) void start(); });
     return () => {
       active = false;
       mounted.current = false;
@@ -120,7 +124,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       window.removeEventListener('keydown', escape);
       void stop().catch(() => {});
     };
-  }, [movie.id, movie.slotId, version, live, source, release]);
+  }, [movie.id, movie.slotId, version, live, source, release, group]);
 
   async function finish(completedAt?: number) {
     setPhase('stopping'); setImmersive(false);
@@ -134,7 +138,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     const active: Attempt = attempt.current ?? { controller: new AbortController() };
     attempt.current = active;
     const signal = active.controller.signal;
-    const startPosition = options.position ?? position;
+    const startPosition = options.position ?? group?.position ?? position;
     setPhase('opening'); setError(undefined); setAudioDelay(0); setSubtitleDelay(0);
     try {
       if (!active.stream) {
@@ -166,12 +170,14 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       let failed = false;
       const playbackFailed = () => {
         if (signal.aborted) return;
+        group?.failed();
         failed = true; setError(live ? 'library:livePlaybackError' : 'library:playError');
         if (active.player && live) {
           void stop().catch(() => {}).finally(() => { if (mounted.current) setPhase('idle'); });
         } else if (active.player) void finish();
       };
       active.opening = playback.open(container, frame, { ...active.stream, title: movie.title, startTime: startPosition,
+        groupTransport: group && groupTransport(group),
         hasTimelinePreview: 'timelinePreview' in movie && stream.mediaSourceId === movie.versionId && Boolean(movie.timelinePreview) },
         signal, playbackFailed, () => { if (!signal.aborted) setError('library:trackError'); });
       const player = await active.opening;
@@ -186,7 +192,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       }
       active.player = player;
       if (failed) throw new Error('playback');
-      if (options.paused) await player.pause();
+      if ((options.paused || group) && !player.state().paused) await player.pause();
       if (signal.aborted) return;
       let previous = player.state();
       setState(previous);
@@ -203,6 +209,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       }
       function complete() {
         if (signal.aborted) return;
+        if (group) { group.observe(); return; }
         // A completed stream can already have rewound its clock when WebKit dispatches ended.
         const reported = player.state().duration;
         const duration = Number.isFinite(reported) && reported > 0 ? reported : live ? 0 : movie.duration;
@@ -210,6 +217,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       }
       function sample(immediate = false) {
         if (signal.aborted) return;
+        group?.observe();
         const snapshot = player.state();
         if (snapshot.ended) { complete(); return; }
         const moved = snapshot.paused !== previous.paused || Math.abs(snapshot.time - previous.time) > 1;
@@ -226,6 +234,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       const timer = window.setInterval(sample, 250);
       signal.addEventListener('abort', () => window.clearInterval(timer), { once: true });
       await started;
+      if (group && !signal.aborted) attachGroupPlayer(group, player, signal);
       if (!signal.aborted) { sample(); if (!signal.aborted) setPhase('playing'); }
     } catch (reason) {
       if (signal.aborted) return;
@@ -235,6 +244,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
         if (live) await stop().catch(() => {});
       }
       else {
+        group?.failed();
         setError(live ? (reason instanceof Error && reason.message === 'tuner-busy' ? 'library:tunerBusy' : 'library:livePlaybackError')
           : reason instanceof Error && reason.message === 'unsupported' ? 'library:unsupported' : 'library:playError');
         await stop().catch(() => {});
@@ -248,6 +258,10 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     const currentStream = active?.stream;
     if (!currentPlayer || !currentStream || phase !== 'playing') return;
     const snapshot = currentPlayer.state();
+    if (group) {
+      try { await group.reopening(snapshot.time, !snapshot.paused); } catch { return; }
+      if (!group.active || attempt.current !== active) return;
+    }
     const audioIndex = next.audioStreamIndex ?? trackSelection(currentPlayer, currentStream).audio;
     setPhase('opening'); setImmersive(false);
     try { await stop(snapshot.time); } catch { /* Tear down before starting the next stream. */ }
@@ -255,6 +269,8 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     await start({ position: snapshot.time, paused: snapshot.paused, maxBitrate: next.maxBitrate, audioStreamIndex: audioIndex }, true);
   }
   const active = attempt.current, player = active?.player, stream = active?.stream;
+  const controls = group && groupTransport(group);
+  const stopFromControls = () => group ? control(group.request({ type: 'stop' })) : void finish();
   const matchingVersion = !live && stream?.mediaSourceId === movie.versionId;
   const segment = matchingVersion && state.seekable !== false && !state.ended
     ? activeMediaSegment(movie.segments, state.time, state.duration) : undefined;
@@ -287,7 +303,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
   } as CSSProperties;
   const statistics = phase === 'playing' && player && <StatisticsPanel read={player.statistics} source={t('library:library')} />;
   const trackOptions = phase === 'playing' && player && <>
-      <PlaybackOutput player={player} onError={() => { if (active === attempt.current) setError('library:outputError'); }} />
+      {!group && <PlaybackOutput player={player} onError={() => { if (active === attempt.current) setError('library:outputError'); }} />}
       {stream && stream.qualities.length > 1 && <fieldset className="audio-options" disabled={disabled}>
         <legend>{t('library:quality')}</legend>
         <ChoiceMenu<string> label={t('library:quality')} hideLabel value={stream.selectedQualityId} disabled={disabled}
@@ -312,21 +328,24 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       <div className="surface" ref={surface} />
       {nativeActive && <header className="native-header">
         <h1 title={movie.title} dir="auto">{movie.title}</h1>
-        {phase === 'opening' && <button className="secondary" onClick={() => void finish()}>{t('player:stop')}</button>}
+        {phase === 'opening' && <button className="secondary" onClick={stopFromControls}>{t('player:stop')}</button>}
       </header>}
-      {!nativeActive && phase !== 'playing' && <button className="start" disabled={disabled || phase !== 'idle'} onClick={() => void start()}
+      {!nativeActive && phase !== 'playing' && (!group || error === 'library:tapToPlay') && <button className="start" disabled={disabled || phase !== 'idle'} onClick={() => void start()}
         aria-label={t(position > 0 ? 'library:resume' : 'player:start')}><Icon name="play" /></button>}
       {phase === 'playing' && player && segment && <button className="skip-media-segment" type="button" onClick={event => {
         if (event.detail === 0) stage.current?.querySelector<HTMLInputElement>('.controls input[type="range"]')?.focus();
-        control(player.seek(Math.min(state.duration, segment.end)));
+        control(Promise.resolve((controls ?? player).seek(Math.min(state.duration, segment.end))));
       }}>{segment.label || t(skipSegmentLabel[segment.kind])}</button>}
       {phase === 'playing' && player && <Transport state={live ? { ...state, seekable: false } : state} video={player.video}
         cuePreview={player.cuePreview} chapters={matchingVersion && movie.chapters.length ? movie.chapters : player.chapters}
         mediaId={stream?.id} timelinePreview={matchingVersion ? movie.timelinePreview : undefined} immersive={immersive}
-        onToggle={() => control(player.state().paused ? player.play() : player.pause())} onSeek={seconds => control(player.seek(seconds))}
-        onFull={() => { player.setImmersive(!immersive); setImmersive(!immersive); }} onStop={() => void finish()} />}
-      {nativeActive ? <><div className="native-statistics">{statistics}{trackOptions}</div>{alert}</> : statistics}
+        onToggle={() => control(Promise.resolve(player.state().paused ? (controls ?? player).play() : (controls ?? player).pause()))}
+        onSeek={seconds => control(Promise.resolve((controls ?? player).seek(seconds)))}
+        onFull={() => { player.setImmersive(!immersive); setImmersive(!immersive); }} onStop={stopFromControls} />}
+      {nativeActive ? <><div className="native-statistics">
+        {groupControls && <details className="native-tracks"><summary>{t('library:syncPlay')}</summary>{groupControls}</details>}
+        {statistics}{trackOptions}</div>{alert}</> : statistics}
     </section>
-    {!nativeActive && <>{trackOptions}{alert}</>}
+    {!nativeActive && <>{groupControls}{trackOptions}{alert}</>}
   </>;
 }

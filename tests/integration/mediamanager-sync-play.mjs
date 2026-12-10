@@ -41,14 +41,14 @@ async function participant(t, address, username, password, manifest, connect) {
 function decoder(room, buffering) {
   const playback = room.snapshot().playback;
   assert.ok(playback);
-  let time = playback.position, since, paused = true;
-  const state = () => ({ time: time + (paused ? 0 : (Date.now() - since) / 1000), paused, ended: false, buffering });
+  let time = playback.position, since, paused = true, ended = false;
+  const state = () => ({ time: time + (paused ? 0 : (Date.now() - since) / 1000), paused, ended, buffering });
   playback.attach({ state,
     async pause() { time = state().time; paused = true; },
     async play() { if (paused) { since = Date.now(); paused = false; } },
     async seek(position) { time = position; since = Date.now(); },
   });
-  return { state, ready() { buffering = false; playback.observe(); } };
+  return { state, ready() { buffering = false; playback.observe(); }, end() { ended = true; playback.observe(); } };
 }
 
 test('two group players wait, follow scheduled commands and explicitly rejoin over MediaManager HTTP and WebSocket', { timeout: 60000 }, async t => {
@@ -106,8 +106,12 @@ test('two group players wait, follow scheduled commands and explicitly rejoin ov
       await until('shared pause', () => pa.state().paused && pb.state().paused);
       await b.room.request({ type: 'seek', position: 11 });
       await until('both players seek and acknowledge readiness', () => pa.state().time === 11 && pb.state().time === 11 && a.room.snapshot().group.state === 'paused');
-      await a.room.request({ type: 'select', queueId: second.queueId });
-      await until('duplicate occurrence selected', () => a.room.snapshot().currentId === second.queueId && b.room.snapshot().currentId === second.queueId);
+      await a.room.request({ type: 'play' });
+      await until('both playing before EOF', () => !pa.state().paused && !pb.state().paused);
+      const preparations = [a, b].map(({ room }) => room.snapshot().playback.revision);
+      pa.end(); pb.end();
+      await until('both concurrent EOF selections converge on the second occurrence', () => [a, b].every(({ room }, i) =>
+        room.snapshot().currentId === second.queueId && room.snapshot().playback.revision === preparations[i] + 2));
       const next = decoder(a.room, false);
       await b.disconnect();
       await until('disconnect releases the waiting player', () => b.room.snapshot().rejoinId === id && !next.state().paused);

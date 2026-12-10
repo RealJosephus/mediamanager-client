@@ -23,6 +23,7 @@ const BookReader = lazy(() => import('./book-reader'));
 const LibraryLiveTv = lazy(() => import('./library-live-tv'));
 const LibraryPhotos = lazy(() => import('./library-photos').then(module => ({ default: module.LibraryPhotos })));
 const LibraryMusic = lazy(() => import('./library-music'));
+const LibrarySyncPlay = lazy(() => import('./library-sync-play'));
 const LibraryAdmin = lazy(() => import('./library-admin'));
 
 function formatEpisodeTag(t: ReturnType<typeof useMessages>, item: { seasonNumber?: number; episodeNumber?: number; episodeNumberEnd?: number }) {
@@ -97,6 +98,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   const [mergedMode, setMergedMode] = useState(false);
   const [addingSource, setAddingSource] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [groupSlotId, setGroupSlotId] = useState<string>();
   const [adminSlotId, setAdminSlotId] = useState<string>();
   const [section, setSection] = useState<LibrarySection>('movies');
   const [draft, setDraft] = useState(''), [search, setSearch] = useState('');
@@ -133,6 +135,8 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   const selectedPlugin = enabledPlugins.find(plugin => plugin.id === selectedPluginId) ?? enabledPlugins[0];
   const connected = slots.length > 0;
   const activeSlot = slots.find(slot => slot.slotId === activeSlotId) ?? slots.find(slot => slot.playable) ?? slots[0];
+  const groupSlots = slots.filter(slot => slot.enabled && slot.playable && !slot.isApiKeyAdmin && slot.capabilities.includes('syncPlay'));
+  const groupSlot = groupSlots.find(slot => slot.slotId === groupSlotId);
   const adminSlot = slots.find(slot => slot.slotId === adminSlotId && slot.capabilities.includes('declarativeAdmin'));
   const accountLabel = activeSlot?.username || activeSlot?.serverName || null;
   const mediaSlots = slots.filter(slot => !slot.isApiKeyAdmin);
@@ -248,7 +252,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
 
   useEffect(() => {
     const worker = source.current;
-    if (!worker || !visible || busy || movie || book || photosOpen || liveOpen || musicOpen || downloadSlotId || metadataOnlyItem || !invalidated.size) return;
+    if (!worker || !visible || busy || movie || book || photosOpen || liveOpen || musicOpen || groupSlotId || downloadSlotId || metadataOnlyItem || !invalidated.size) return;
     const slotsToRefresh = mergedView && !showId ? [...invalidated.keys()] : scopedSlotId ? [scopedSlotId] : [];
     if (!slotsToRefresh.some(id => invalidated.has(id))) return;
     let active = true;
@@ -303,7 +307,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
       });
     }, 350);
     return () => { active = false; clearTimeout(timer); };
-  }, [visible, busy, movie, book, photosOpen, liveOpen, musicOpen, downloadSlotId, metadataOnlyItem, invalidated, mergedView, scopedSlotId, showId, section, seasonId,
+  }, [visible, busy, movie, book, photosOpen, liveOpen, musicOpen, groupSlotId, downloadSlotId, metadataOnlyItem, invalidated, mergedView, scopedSlotId, showId, section, seasonId,
     search, seriesSearch, bookSearch, visibleRows]);
 
   useEffect(() => {
@@ -334,6 +338,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
   }
 
   function reset() {
+    setGroupSlotId(undefined);
     setDownloadSlotId(undefined);
     setLiveOpen(false);
     setSlots([]); setActiveSlotId(undefined); setMergedMode(false); setAddingSource(false); setSourcesOpen(false);
@@ -778,6 +783,10 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
     </div>
   </form>;
 
+  if (groupSlot && source.current) return <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
+    <LibrarySyncPlay key={groupSlot.slotId} slot={groupSlot} source={source.current} playback={playback}
+      seed={movie?.slotId === groupSlot.slotId ? movie : undefined} close={() => setGroupSlotId(undefined)} />
+  </Suspense>;
   if (adminSlot && source.current) return <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
     <LibraryAdmin key={adminSlot.slotId} slot={adminSlot} source={source.current} locale={locale} close={() => setAdminSlotId(undefined)} />
   </Suspense>;
@@ -886,6 +895,9 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
               onClick={() => browseNextUp(0)}>{t('library:nextUp')}</button>}
             {readerSlots.length > 0 && section !== 'books' && <button className="secondary" disabled={busy}
               onClick={() => browseBooks(bookSearch)}>{t('library:books')}</button>}
+            {groupSlots.map(slot => <button key={slot.slotId} className="secondary" disabled={busy} onClick={() => setGroupSlotId(slot.slotId)}>
+              {t('library:syncPlay')}{groupSlots.length > 1 && ' · ' + [slot.serverName, slot.username].filter(Boolean).join(' · ')}
+            </button>)}
             {downloadSlots.length > 0 && <button className="secondary" onClick={() => {
               setDownloadSlotId((downloadSlots.find(slot => slot.slotId === activeSlotId) ?? downloadSlots[0])!.slotId);
             }}>{t('library:downloads')}</button>}
@@ -1126,6 +1138,8 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
             if (worker === source.current) setFailedDownloadSlot(download.slotId);
           });
         }}>{t('library:saveOffline')}</button>}
+        {groupSlots.some(slot => slot.slotId === movie.slotId) && <button className="secondary" disabled={busy}
+          onClick={() => void run(async () => { await release.current?.(); return movie.slotId; }, setGroupSlotId)}>{t('library:syncPlay')}</button>}
         {movie.favorite !== undefined && <button className="secondary" type="button" aria-pressed={movie.favorite} disabled={busy}
           onClick={() => void run(active => active.call('setFavorite', movie, !movie.favorite), setMovie)}>Favorite</button>}
         {movie.year && <p>{movie.year}</p>}

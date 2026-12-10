@@ -25,6 +25,7 @@ export class GroupPlayback {
   #applying = false;
   #needsReady = true;
   #buffering = false;
+  #driftingSince?: number;
   #ended = false;
   #closed = false;
 
@@ -45,10 +46,14 @@ export class GroupPlayback {
   failed() { if (this.active) this.#onFailure(); }
 
   reopening(position: number, playing: boolean) {
+    this.#generation++;
+    clearTimeout(this.#timer);
+    this.#player = undefined;
     this.#preparePosition = position;
     this.#command = undefined;
     this.#needsReady = true;
-    return this.request({ type: 'buffering', queueId: this.entry.queueId, position, playing, serverTimeMs: this.#serverNow() });
+    return this.request({ type: 'buffering', queueId: this.entry.queueId, position, playing, serverTimeMs: this.#serverNow() })
+      .catch(reason => { this.failed(); throw reason; });
   }
 
   attach(player: SyncPlayer) {
@@ -56,6 +61,7 @@ export class GroupPlayback {
     this.#player = player;
     this.#needsReady = true;
     this.#buffering = false;
+    this.#ended = false;
     this.#apply();
     return () => {
       if (this.#player !== player) return;
@@ -77,6 +83,7 @@ export class GroupPlayback {
     const player = this.#player, command = this.#command;
     if (!player) return;
     const generation = ++this.#generation;
+    this.#driftingSince = undefined;
     const valid = () => generation === this.#generation && this.#player === player && this.active;
     clearTimeout(this.#timer);
     this.#applying = true;
@@ -104,18 +111,26 @@ export class GroupPlayback {
   /** Called after decoder open/seek and on real player state changes (including cache stalls). */
   observe() {
     const state = this.#player?.state();
-    if (!this.active || this.#applying || !state || !Number.isFinite(state.time)) return;
+    if (!this.active || !state || !Number.isFinite(state.time)) return;
+    const buffering = Boolean(state.buffering);
+    if (this.#applying && !(buffering && this.#command?.operation === 'play')) return;
     if (state.ended) {
       if (!this.#ended) { this.#ended = true; this.#onEnd(); }
       return;
     }
     this.#ended = false;
-    const buffering = Boolean(state.buffering);
+    const command = this.#command;
+    const now = this.#serverNow();
+    if (!buffering && !state.paused && command?.operation === 'play' && now >= command.atMs &&
+      Math.abs(command.position + (now - command.atMs) / 1000 - state.time) > 0.75) {
+      this.#driftingSince ??= now;
+      if (now - this.#driftingSince >= 1000) { this.#apply(); return; }
+    } else this.#driftingSince = undefined;
     if (buffering === this.#buffering && (buffering || !this.#needsReady)) return;
     this.#buffering = buffering;
     this.#needsReady = buffering;
     void this.request({ type: buffering ? 'buffering' : 'ready', queueId: this.entry.queueId,
-      position: Math.max(0, state.time), playing: !state.paused, serverTimeMs: this.#serverNow() }).catch(() => this.failed());
+      position: Math.max(0, state.time), playing: !state.paused, serverTimeMs: now }).catch(() => this.failed());
   }
 
   close() {

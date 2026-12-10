@@ -3,7 +3,7 @@ import { attachVideoTextTracks, openWebPlayback, type NativePlaybackSource } fro
 import type { LocalCaption } from '@mediamanager/libmedia-custom/local-library';
 import { subRipToWebVtt } from '@mediamanager/libmedia-custom/subrip';
 import { utf8WebVtt } from '@mediamanager/libmedia-custom/subtitle-text';
-import { createPlaybackPresentation } from '@mediamanager/libmedia-custom/playback-presentation';
+import { createPlaybackPresentation, type PresentationTransport } from '@mediamanager/libmedia-custom/playback-presentation';
 import { engineChapters, type PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
 import type { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
 import { playerAudioTracks, waitForMedia, type AssociatedAudioFile, type MediaLoadOptions } from '@mediamanager/libmedia-custom/companion-audio';
@@ -26,6 +26,8 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
   destroy(): Promise<void>;
   getDuration(): bigint;
   getPlaybackRate(): number;
+  getVolume(): number;
+  setVolume(value: number): void;
   getSelectedVideoStreamId(): number;
   bufferedCue: MatroskaPreviewSource['bufferedCue'];
   getStats(): { width: number; height: number; videocodec: string; videoFrameRenderCount: bigint; videoFrameDropCount: number };
@@ -237,6 +239,7 @@ function withOrderedSeeks(playback: FilePlayback, signal: AbortSignal, chapters 
 }
 
 export interface NetworkMovie {
+  groupTransport?: PresentationTransport;
   isLive?: boolean;
   url: string; title: string; hasAudio: boolean; contentType?: string; extension?: string; startTime: number;
   fallbackUrl?: string; streamStripStats?: SourceStreamStripStats;
@@ -267,8 +270,9 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
         && typeof VideoDecoder === 'function' && typeof EncodedVideoChunk === 'function'
         ? (filtered ? movie.matroskaWindows?.endpoint : input) : undefined,
       startTime: movie.startTime, audioIndex: movie.isHls ? undefined : movie.audioIndex, isHls: movie.isHls, playMethod: movie.playMethod,
-      cluster: filtered, isLive: movie.isLive,
-      native: movie.contentType ? { contentType: movie.contentType, hasAudio: movie.hasAudio, startTime: movie.startTime, crossOrigin: 'anonymous', preferredAudio } : undefined,
+      cluster: filtered, isLive: movie.isLive, groupTransport: movie.groupTransport,
+      native: movie.contentType ? { contentType: movie.contentType, hasAudio: movie.hasAudio, startTime: movie.startTime,
+        crossOrigin: 'anonymous', preferredAudio, groupTransport: movie.groupTransport } : undefined,
     }, signal, message => { if (!opening || !movie.fallbackUrl) onError(message); }, undefined, []);
     opening = false;
     return playback;
@@ -297,6 +301,7 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
 }
 
 interface MediaInput {
+  groupTransport?: PresentationTransport;
   cuePreviewUrl?: string;
   isLive?: boolean;
   input: File | string; title: string; startTime?: number; extension?: string; audioTrackCount?: number; audioIndex?: number;
@@ -362,9 +367,15 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
   async function playHybrid(Engine: EngineConstructor, audio: AssociatedAudioFile<EngineInput>,
     prepared?: { host: HTMLDivElement; player: EnginePlayer; audioIndex?: number }): Promise<FilePlayback> {
     const choices = prepared && engineCaptions(prepared.player);
+    const volumes = new Map<EnginePlayer, number>();
     const hybrid = await openHybridPlayback({ container: surface, presentationContainer: stage, video: decoderInput(Engine), audio, loadOptions, signal,
+      groupTransport: media.groupTransport,
       preparedVideo: prepared && { ...prepared, subtitles: Boolean(choices) },
-      metadata: { title }, createPlayer: options => new Engine({ ...options, wasmBaseUrl: engineBase.href.replace(/\/$/, '') }) });
+      metadata: { title }, createPlayer: options => {
+        const player = new Engine({ ...options, wasmBaseUrl: engineBase.href.replace(/\/$/, '') });
+        if (media.groupTransport) { volumes.set(player, player.getVolume()); player.setVolume(0); }
+        return player;
+      } });
     let releaseText: (() => void) | undefined;
     const abort = () => { void destroy().catch(error => onError(error instanceof Error ? error.message : String(error))); };
     const destroy = async () => { signal.removeEventListener('abort', abort); releaseText?.(); await hybrid.destroy(); };
@@ -376,6 +387,10 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       if (!initial) throw Error(t('player:audioUnavailable'));
       let selected = initial.id;
       await hybrid.play(selected);
+      if (media.groupTransport) {
+        await hybrid.pause();
+        for (const [player, volume] of volumes) player.setVolume(volume);
+      }
       signal.throwIfAborted();
       const video = surface.querySelector('video')!;
       if (!choices) releaseText = attachVideoTextTracks(video, textTracks);
@@ -431,6 +446,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
         let destroyPlayer = () => player.destroy();
         const presentation = createPlaybackPresentation(stage, {
           play: () => player.play(), pause: () => player.pause(), seek: t => player.seek(BigInt(Math.round(t * 1000))),
+          ...media.groupTransport,
           position: () => Number(player.currentTime) / 1000, duration: () => Number(player.getDuration()) / 1000,
           playbackRate: () => player.getPlaybackRate(),
         }, { title });
@@ -445,8 +461,11 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           player.on(Engine.Events.ENDED, () => { ended = true; paused = true; presentation.setPlaying(false); });
           player.on(Engine.Events.ERROR, () => { if (!signal.aborted) onError(t('player:decoderFailed')); });
           presentation.activate();
+          const volume = media.groupTransport ? player.getVolume() : undefined;
+          if (volume !== undefined) player.setVolume(0);
           await waitForMedia(player.play(initialAudioId === undefined ? undefined
             : { video: true, audio: true, subtitle: true, audioStreamId: initialAudioId }), signal);
+          if (volume !== undefined) { await player.pause(); player.setVolume(volume); }
           signal.throwIfAborted();
           const audio = playerAudioTracks(player);
           destroyPlayer = audio.destroy;

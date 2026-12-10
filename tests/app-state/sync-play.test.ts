@@ -86,6 +86,75 @@ test('late decoded commands and a closing join cannot outlive the owning connect
   assert.equal(room.snapshot().playback, undefined);
 });
 
+test('create confirms the server-assigned group when socket frames precede the HTTP result', async t => {
+  const response = Promise.withResolvers<SourceSyncGroup>();
+  const { room, frame } = fixture({ createSyncGroup: () => response.promise });
+  t.after(() => room.close());
+  const creating = room.create('Film night');
+  await flush();
+  await frame({ type: 'joined', group: { ...group, groupId: 'old-room' } });
+  await frame({ type: 'joined', group });
+  await frame(queue);
+  assert.equal(room.snapshot().group, undefined);
+  response.resolve(group);
+  await creating; await flush();
+  assert.equal(room.snapshot().group?.groupId, group.groupId);
+  assert.equal(room.snapshot().playback?.entry.queueId, entry.queueId);
+});
+
+test('a failed leave retains ownership and closing during the retry sends only one more leave', async () => {
+  const outgoing = Promise.withResolvers<void>();
+  let leaves = 0;
+  const { room, frame, owned } = fixture({ async leaveSyncGroup() {
+    if (++leaves === 1) throw new Error('request');
+    await outgoing.promise;
+  } });
+  await room.join(group.groupId);
+  await frame({ type: 'joined', group });
+  await room.leave();
+  assert.ok(owned() && !room.snapshot().pending);
+  assert.equal(room.snapshot().group?.groupId, group.groupId);
+  const retry = room.leave();
+  await flush();
+  const closing = room.close();
+  assert.ok(owned());
+  outgoing.resolve();
+  await Promise.all([closing, retry]);
+  assert.equal(leaves, 2);
+  assert.equal(owned(), false);
+});
+
+test('revoked permission tears down the decoder and releases the account claim', async () => {
+  const { room, frame, requests, owned } = fixture({ async sendSyncAction(_slot, action) {
+    if (action.type === 'play') throw new Error('forbidden');
+  } });
+  await room.join(group.groupId);
+  await frame({ type: 'joined', group });
+  await frame(queue);
+  const binding = room.snapshot().playback!;
+  await assert.rejects(binding.request({ type: 'play' }), /forbidden/);
+  await flush();
+  assert.ok(!owned() && !binding.active);
+  assert.equal(room.snapshot().error, 'denied');
+  assert.deepEqual(requests, ['join', 'leave']);
+  await room.close();
+});
+
+test('a confirmed departure survives a lost HTTP response', async () => {
+  const response = Promise.withResolvers<void>();
+  const { room, frame, owned } = fixture({ leaveSyncGroup: () => response.promise });
+  await room.join(group.groupId);
+  await frame({ type: 'joined', group });
+  const leaving = room.leave();
+  await flush();
+  await frame({ type: 'left', groupId: group.groupId });
+  assert.equal(room.snapshot().group, undefined);
+  response.reject(new Error('request'));
+  await leaving;
+  assert.equal(owned(), false);
+  await room.close();
+});
+
 test('decoder readiness, clock-corrected starts, stale seeks and teardown', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 });
   const sent: SyncAction[] = [];
@@ -113,7 +182,21 @@ test('decoder readiness, clock-corrected starts, stale seeks and teardown', asyn
   assert.deepEqual(sent.at(-1), { type: 'ready', queueId: entry.queueId, position: 20, playing: false, serverTimeMs: 12500 });
   ticket.command({ ...command, operation: 'play', position: 20, atMs: 11000, emittedAtMs: 12510 });
   await flush(); assert.equal(time, 21.5); assert.ok(!paused);
-  ticket.command({ ...command, operation: 'play', atMs: 14000, emittedAtMs: 12511 });
+  t.mock.timers.tick(1000); ticket.observe();
+  t.mock.timers.tick(1000); ticket.observe(); await flush();
+  assert.equal(time, 23.5, 'a sustained difference between the decoder clock and server clock is corrected');
+  const readyCount = sent.filter(action => action.type === 'ready').length;
+  ticket.command({ ...command, operation: 'play', atMs: 15000, emittedAtMs: 14501 });
+  await ticket.reopening(time, true);
+  const callsBefore = calls.length;
+  t.mock.timers.tick(500); ticket.observe(); await flush();
+  assert.equal(calls.length, callsBefore);
+  assert.equal(sent.filter(action => action.type === 'ready').length, readyCount, 'the retiring decoder cannot declare the new stream ready');
+  ticket.attach({ state: () => ({ time, paused, ended: false }), async pause() { paused = true; }, async play() { paused = false; },
+    async seek(position) { time = position; } });
+  await flush(); assert.ok(paused);
+  assert.equal(sent.at(-1)?.type, 'ready');
+  ticket.command({ ...command, operation: 'play', atMs: 16000, emittedAtMs: 15010 });
   ticket.close(); t.mock.timers.tick(3000); await flush();
   assert.ok(paused);
 });

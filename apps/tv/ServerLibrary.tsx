@@ -14,6 +14,7 @@ import { VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPl
 import { LiveTv } from './LiveTv';
 import { PhotoLibrary } from './PhotoLibrary';
 import { MusicLibrary } from './MusicLibrary';
+import { SyncPlay } from './SyncPlay';
 import { LibraryAdmin } from './LibraryAdmin';
 
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
@@ -66,6 +67,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [sources, setSources] = useState(false);
+  const [groupSlotId, setGroupSlotId] = useState<string>();
   const [adminSlotId, setAdminSlotId] = useState<string>();
   const [destinations, setDestinations] = useState<Awaited<ReturnType<Hub['watchSyncDestinations']>>>([]);
   const [login, setLogin] = useState<RegisteredSourcePluginInfo>();
@@ -93,6 +95,8 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   }, [login, firstFieldId, deviceSignIn.challenge]);
   const inputFields = loginFields.filter(field => field.kind !== 'switch' && !field.options?.length);
   const originSlots = slots.filter(slot => slot.playable && !slot.isApiKeyAdmin);
+  const groupSlots = originSlots.filter(slot => slot.enabled && slot.capabilities.includes('syncPlay'));
+  const groupSlot = groupSlots.find(slot => slot.slotId === groupSlotId);
   const sourceSlot = originSlots.find(slot => slot.slotId === scope) ?? originSlots[0];
   const photoSlots = originSlots.filter(slot => slot.capabilities.includes('photos'));
   const liveSlots = originSlots.filter(slot => slot.capabilities.includes('liveTvDvr'));
@@ -234,6 +238,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
 
   const backAction = () => {
     if (playerRef.current) stopPlayback();
+    else if (groupSlot) setGroupSlotId(undefined);
     else if (adminSlot) setAdminSlotId(undefined);
     else if (login) {
       deviceSignIn.cancel();
@@ -282,6 +287,8 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     device.current = null; setLogin(plugin);
   };
 
+  if (groupSlot && hub) return <SyncPlay key={groupSlot.slotId} slot={groupSlot} hub={hub} insets={insets}
+    seed={movie?.slotId === groupSlot.slotId ? movie : undefined} close={() => setGroupSlotId(undefined)} />;
   if (adminSlot && hub) return <LibraryAdmin key={adminSlot.slotId} slot={adminSlot} hub={hub} insets={insets}
     close={() => setAdminSlotId(undefined)} />;
   if (player) return <VideoPlayer key={player.stream.id} item={{ uri: player.stream.url, name: player.movie.title }}
@@ -356,6 +363,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
       <View className="flex-row flex-wrap gap-3">
         <Action label={movie.position ? `Resume playback · ${formatPlaybackTime(movie.position)}` : t('common:play')} preferred press={() => play(movie, movie.position)} />
         {movie.position > 0 && <Action label="Play from beginning" press={() => play(movie, 0)} />}
+        {groupSlots.some(slot => slot.slotId === movie.slotId) && <Action label={t('library:syncPlay')} press={() => setGroupSlotId(movie.slotId)} />}
         {movie.favorite !== undefined && <Action label="Favorite" checked={movie.favorite}
           press={() => void run(() => hub.setFavorite(movie, !movie.favorite), setMovie)} />}
       </View>
@@ -387,6 +395,8 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
         {!!sourceSlot && <Action label={t('library:continueWatching')} checked={shelf === 'resume'} press={() => changeShelf('resume')} />}
         {!!sourceSlot && <Action label={t('library:nextUp')} checked={shelf === 'next'} press={() => changeShelf('next')} />}
         {photoSlots.length > 0 && <Action label={t('player:photos')} press={() => setPhotosOpen(true)} />}
+        {groupSlots.map(slot => <Action key={slot.slotId} label={t('library:syncPlay') + (groupSlots.length > 1 ? ' · ' +
+          [slot.serverName, slot.username].filter(Boolean).join(' · ') : '')} press={() => setGroupSlotId(slot.slotId)} />)}
         {liveSlots.length > 0 && <Action label={t('library:liveTv')} press={() => setLiveOpen(true)} />}
         {musicSlots.length > 0 && <Action label={t('library:music')} press={() => setMusicOpen(true)} />}
       </View>

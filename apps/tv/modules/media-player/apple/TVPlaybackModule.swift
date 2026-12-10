@@ -119,7 +119,7 @@ final class TVPlaybackView: ExpoView {
         setNeedsLayout()
     }
 
-    func openNetwork(_ address: String, position: Double) throws {
+    func openNetwork(_ address: String, position: Double, paused: Bool) throws {
         guard let url = URL(string: address), let scheme = url.scheme?.lowercased(),
               ["http", "https"].contains(scheme), url.host != nil, url.user == nil, url.password == nil, url.fragment == nil,
               position.isFinite, position >= 0 else { throw playbackError("Invalid network video address or position") }
@@ -127,7 +127,7 @@ final class TVPlaybackView: ExpoView {
         source = url.absoluteString
         networkSource = true
         resumePosition = position
-        resumePaused = false
+        resumePaused = paused
         setNeedsLayout()
         if window != nil { openIfReady() }
         if let failure { throw playbackError(failure) }
@@ -272,8 +272,8 @@ public final class TVPlaybackModule: Module {
         }
         View(TVPlaybackView.self) {
             Prop("source") { (view: TVPlaybackView, value: String?) in view.setSource(value) }
-            AsyncFunction("openNetwork") { (view: TVPlaybackView, url: String, _: String, position: Double) in
-                try view.openNetwork(url, position: position)
+            AsyncFunction("openNetwork") { (view: TVPlaybackView, url: String, _: String, position: Double, paused: Bool) in
+                try view.openNetwork(url, position: position, paused: paused)
             }
             AsyncFunction("playbackState") { (view: TVPlaybackView, includeStatistics: Bool) in
                 try view.state(includeStatistics: includeStatistics)

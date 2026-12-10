@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
+import { HOST_PLAYBACK_MIME_TYPES } from '../../apps/web/src/playback-probe.ts';
 import { createMemoryBackend, createScopedStorage, type SourcePlugin, type SourceSession } from '../../packages/plugin-sdk/src/index.ts';
 import { connectSource as manager, restoreSource as restoreManager } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { connectSource as jellyfin, restoreSource as restoreJellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
@@ -105,12 +106,13 @@ test('undeclared capabilities, anonymous users, API keys and removed slots canno
     [true, 'admin-api-key', userId, false], [true, 'user', '0'.repeat(32), false], [true, 'user', userId, true]] as const) {
     const plugin: SourcePlugin = { manifest: { id: 'group-fixture', name: 'Fixture', version: '1', slot: 'source',
       sourceCapabilities: declared ? ['playback', 'syncPlay'] : ['playback'] }, async connect() {
-        return { serverName: 'Test', serverId: 'test', userId: id, playable: true, accountKind, ...methods, async signOut() {},
+        return { address: 'https://server.test', serverName: 'Test', serverId: 'test', userId: id, playable: true, accountKind, ...methods, async signOut() {},
           realtime: { url: 'wss://server.test/socket', syncMessageTypes: ['Group'], invalidationTypes: {}, messageTypeField: 'type' } };
       } };
     const hub = createLibraryHub([plugin], '1');
     const slot = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'device', values: {} });
     assert.equal(slot.capabilities.includes('syncPlay'), eligible);
+    assert.equal(Boolean(hub.realtimeSlots()[0]?.syncMessageTypes?.length), eligible);
     if (eligible) {
       assert.deepEqual(await hub.listSyncGroups(slot.slotId), { groups: [], canCreate: false });
       assert.throws(() => hub.createSyncGroup(slot.slotId, 'Test'), /forbidden/);
@@ -118,4 +120,46 @@ test('undeclared capabilities, anonymous users, API keys and removed slots canno
     }
     await assert.rejects(hub.listSyncGroups(slot.slotId), /forbidden/);
   }
+});
+
+test('equal server playback IDs on two group-capable accounts report to their originating users', async () => {
+  const reports: [string, string, string][] = [];
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  let hold = false;
+  const plugin: SourcePlugin = { manifest: { id: managerManifest.id, name: managerManifest.name, version: '1',
+    slot: 'source', sourceCapabilities: ['playback', 'syncPlay'] }, connect: manager };
+  const hub = createLibraryHub([plugin], '1', { fetchSource: () => async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    const body = init?.body && JSON.parse(String(init.body));
+    if (path === '/Users/AuthenticateByName') return Response.json({ AccessToken: body.Username, ServerId: 'same-server',
+      User: { Id: body.Username === 'Alice' ? a : b, Name: body.Username, Policy: { SyncPlayAccess: 'JoinGroups' } } });
+    const token = new Headers(init?.headers).get('Authorization')?.match(/Token="([^"]+)"/)?.[1];
+    assert.ok(token);
+    if (path === '/Items/' + movie + '/PlaybackInfo') {
+      assert.equal(body.UserId, token === 'Alice' ? a : b);
+      if (hold) { entered.resolve(); await finish.promise; }
+      return Response.json({ PlaySessionId: groupId, MediaSources: [{ Id: movie, Container: 'mp4', SupportsDirectPlay: true,
+        MediaStreams: [{ Type: 'Video', Codec: 'h264', Index: 0 }] }] });
+    }
+    if (path.startsWith('/Sessions/Playing')) reports.push([token, path, body.PlaySessionId]);
+    return new Response(null, { status: 204 });
+  } });
+  const [alice, bob] = await Promise.all(['Alice', 'Bob'].map(username => hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: username,
+    values: { address: 'https://movie.test', username, password: '' } })));
+  const prepare = (slotId: string) => hub.prepare(movie, 0, HOST_PLAYBACK_MIME_TYPES, true, { slotId });
+  const [left, right] = await Promise.all([prepare(alice!.slotId), prepare(bob!.slotId)]);
+  assert.notEqual(left.id, right.id);
+  for (const stream of [left, right]) await hub.update(stream.id, 'start', 0, true);
+  for (const stream of [right, left]) await hub.update(stream.id, 'stop', 5, true);
+  assert.deepEqual(reports, [
+    ['Alice', '/Sessions/Playing', groupId], ['Bob', '/Sessions/Playing', groupId],
+    ['Bob', '/Sessions/Playing/Stopped', groupId], ['Alice', '/Sessions/Playing/Stopped', groupId],
+  ]);
+  hold = true;
+  const late = prepare(alice!.slotId);
+  await entered.promise;
+  await hub.release(); finish.resolve();
+  await assert.rejects(late, /request/);
+  assert.deepEqual(reports.at(-1), ['Alice', '/Sessions/Playing/Stopped', groupId]);
+  await hub.signOut();
 });

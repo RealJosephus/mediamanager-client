@@ -25,6 +25,7 @@ pub struct PlaybackStatus {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub paused: bool,
+    pub buffering: bool,
     pub idle: bool,
     pub ended: bool,
 }
@@ -635,6 +636,8 @@ impl<S> NativePlayer<S> {
         self.drain_events();
         PlaybackStatus {
             track_revision: self.track_revision.get(),
+            buffering: self.property(c"paused-for-cache").as_deref() == Some("yes")
+                || self.property(c"seeking").as_deref() == Some("yes"),
             video_output: self.property(c"current-vo"),
             position: self.property(c"time-pos").and_then(|v| v.parse().ok()),
             duration: self.property(c"duration").and_then(|v| v.parse().ok()),

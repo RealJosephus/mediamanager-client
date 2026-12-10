@@ -1,4 +1,5 @@
 import type { ConnectionSlot } from '@mediamanager/host-core';
+import { SyncPlayRoom } from '@mediamanager/app-state/sync-play';
 import { attachLibraryHost, type LibraryHost } from './library-host-port';
 import { openLibraryRealtime } from './library-realtime';
 import type { LibraryRealtimeNotice } from './library-realtime-sockets';
@@ -33,7 +34,7 @@ export type LibraryRequest = {
   [K in keyof Commands]: { id: number; method: K; args: Parameters<Commands[K]> }
 }[keyof Commands];
 
-export function openLibrarySource(host?: LibraryHost) {
+export function openPluginWorker(host?: LibraryHost, onClosed?: () => void) {
   const worker = new Worker(new URL('./library-worker.ts', import.meta.url), { type: 'module' });
   let closeHost: (() => void) | undefined;
   if (host) {
@@ -41,23 +42,16 @@ export function openLibrarySource(host?: LibraryHost) {
     closeHost = attachLibraryHost(channel.port1, host);
     worker.postMessage({ hostPort: channel.port2 }, [channel.port2]);
   }
-  const changes = typeof BroadcastChannel === 'function' ? new BroadcastChannel('mediamanager.library.slots') : undefined;
-  let onRealtime: ((notice: LibraryRealtimeNotice) => void) | undefined;
-  const realtime = openLibraryRealtime(notice => {
-    if (notice.type === 'connected') retryWatchQueue();
-    onRealtime?.(notice);
-  });
   const pending = new Map<number, { resolve(value: unknown): void; reject(reason: Error): void }>();
-  let serial = 0, realtimeRevision = 0, closed = false, closing = false;
+  let serial = 0, closed = false;
   function terminate() {
+    if (closed) return;
     closed = true;
-    realtime.close();
     closeHost?.();
-    changes?.close();
-    window.removeEventListener('online', retryWatchQueue);
     for (const caller of pending.values()) caller.reject(new Error('request'));
     pending.clear();
     worker.terminate();
+    onClosed?.();
   }
   worker.onerror = worker.onmessageerror = terminate;
   worker.onmessage = ({ data }: MessageEvent<{ id: number; error?: string; value?: unknown } | OfflinePlayerRequest>) => {
@@ -72,18 +66,41 @@ export function openLibrarySource(host?: LibraryHost) {
     return new Promise<Awaited<ReturnType<Commands[K]>>>((resolve, reject) => {
       if (closed) { reject(new Error('request')); return; }
       const id = ++serial;
-      pending.set(id, { resolve: value => {
-        if (!closing) {
-          const slotsChanged = method === 'connectSlot' || (method === 'pollDeviceSignIn' && Boolean(value))
-            || method === 'removeSlot' || method === 'signOut'
-            || method === 'setPluginEnabled';
-          if (slotsChanged || method === 'moveSlot' || method === 'setWatchSyncDestination') changes?.postMessage('changed');
-          if (slotsChanged || method === 'restorePersistedState') updateRealtime();
-        }
-        resolve(value as Awaited<ReturnType<Commands[K]>>);
-      }, reject });
+      pending.set(id, { resolve: value => resolve(value as Awaited<ReturnType<Commands[K]>>), reject });
       worker.postMessage({ id, method, args });
     });
+  }
+  return { call, close: terminate };
+}
+
+export function openLibrarySource(host?: LibraryHost) {
+  let onRealtime: ((notice: LibraryRealtimeNotice) => void) | undefined;
+  let realtimeRevision = 0, closed = false, closing = false;
+  const rooms = new Set<SyncPlayRoom>();
+  const retiring = new Set<Promise<void>>();
+  const changes = typeof BroadcastChannel === 'function' ? new BroadcastChannel('mediamanager.library.slots') : undefined;
+  const realtime = openLibraryRealtime(notice => {
+    for (const room of rooms) room.notice(notice);
+    if (notice.type === 'group-frame') return;
+    if (notice.type === 'connected') retryWatchQueue();
+    onRealtime?.(notice);
+  }, !!host);
+  const worker = openPluginWorker(host, () => {
+    closed = true;
+    for (const room of rooms) void room.disconnect();
+    realtime.close();
+    changes?.close();
+    window.removeEventListener('online', retryWatchQueue);
+  });
+  async function call<K extends keyof Commands>(method: K, ...args: Parameters<Commands[K]>): Promise<Awaited<ReturnType<Commands[K]>>> {
+    const value = await worker.call(method, ...args);
+    if (!closing && !closed) {
+      const slotsChanged = method === 'connectSlot' || (method === 'pollDeviceSignIn' && Boolean(value))
+        || method === 'removeSlot' || method === 'signOut' || method === 'setPluginEnabled';
+      if (slotsChanged || method === 'moveSlot' || method === 'setWatchSyncDestination') changes?.postMessage('changed');
+      if (slotsChanged || method === 'restorePersistedState') updateRealtime();
+    }
+    return value;
   }
   function retryWatchQueue() {
     if (!closed && !closing) void call('flushWatchQueue').catch(() => undefined);
@@ -98,13 +115,32 @@ export function openLibrarySource(host?: LibraryHost) {
   updateRealtime();
   return {
     call,
+    host,
+    openGroup(slotId: string) {
+      const room = new SyncPlayRoom(slotId, {
+        listSyncGroups: id => call('listSyncGroups', id), getSyncGroup: (id, group) => call('getSyncGroup', id, group),
+        createSyncGroup: (id, name) => call('createSyncGroup', id, name), joinSyncGroup: (id, group) => call('joinSyncGroup', id, group),
+        leaveSyncGroup: id => call('leaveSyncGroup', id), syncClock: id => call('syncClock', id),
+        sendSyncAction: (id, action) => call('sendSyncAction', id, action), decodeSyncEvent: (id, frame) => call('decodeSyncEvent', id, frame),
+      }, () => realtime.claim(slotId));
+      rooms.add(room);
+      if (realtime.isConnected(slotId)) room.notice({ type: 'connected', slotId });
+      return { room, close() {
+        if (!rooms.delete(room)) return;
+        const done = room.close();
+        retiring.add(done);
+        void done.finally(() => retiring.delete(done));
+      } };
+    },
     subscribe(listener: () => void) { if (changes) changes.onmessage = listener; },
     subscribeRealtime(listener: (notice: LibraryRealtimeNotice) => void) { onRealtime = listener; },
     close() {
       if (closing || closed) return;
       closing = true;
-      realtime.close();
-      void call('release').catch(() => {}).finally(terminate);
+      void Promise.allSettled([...retiring, ...Array.from(rooms, room => room.close())]).then(() => {
+        realtime.close();
+        return call('release');
+      }).catch(() => {}).finally(worker.close);
     },
   };
 }

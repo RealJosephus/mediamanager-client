@@ -74,7 +74,7 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
         return state.toString()
     }
 
-    fun openNetwork(url: String, title: String, position: Double) {
+    fun openNetwork(url: String, title: String, position: Double, paused: Boolean) {
         playback.stop()
         current = null
         openError = null
@@ -85,7 +85,7 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
             "Invalid network video address"
         }
         require(position.isFinite() && position >= 0.0) { "Invalid playback position" }
-        playback.openNetwork(url, title, position, false)
+        playback.openNetwork(url, title, position, paused)
         current = url
     }
 
@@ -137,8 +137,8 @@ class TVPlaybackModule : Module() {
         }
         View(TVPlaybackView::class) {
             Prop("source") { view: TVPlaybackView, uri: String? -> view.open(uri) }
-            AsyncFunction("openNetwork") { view: TVPlaybackView, url: String, title: String, position: Double ->
-                view.openNetwork(url, title, position)
+            AsyncFunction("openNetwork") { view: TVPlaybackView, url: String, title: String, position: Double, paused: Boolean ->
+                view.openNetwork(url, title, position, paused)
             }
             AsyncFunction("playbackState") { view: TVPlaybackView, includeStatistics: Boolean -> view.state(includeStatistics) }
             AsyncFunction("setPaused") { view: TVPlaybackView, paused: Boolean? -> view.setPaused(paused) }

@@ -1,5 +1,5 @@
 import { openCompanionAudio, waitForMedia, type AssociatedAudioFile, type CompanionPlayer, type MediaLoadOptions } from './companion-audio.ts';
-import { createPlaybackPresentation } from './playback-presentation.ts';
+import { createPlaybackPresentation, type PresentationTransport } from './playback-presentation.ts';
 import { engineChapters, type EngineChapter } from './chapters.ts';
 
 interface AudioOutputTimestamp {
@@ -212,6 +212,7 @@ interface HybridPlayer<T> extends CompanionPlayer<T> {
 }
 
 interface HybridOptions<T> {
+  groupTransport?: PresentationTransport;
   container: HTMLDivElement;
   presentationContainer?: HTMLElement;
   video: T;
@@ -238,7 +239,7 @@ export class HybridPlaybackClosedError extends Error {
 }
 
 /** Owns the video-only native pipeline and a separately selectable audio-only pipeline. */
-export async function openHybridPlayback<T>({ container, presentationContainer = container, video, preparedVideo, audio, loadOptions, signal, createPlayer, observe, metadata }: HybridOptions<T>) {
+export async function openHybridPlayback<T>({ container, presentationContainer = container, video, preparedVideo, audio, loadOptions, signal, createPlayer, observe, metadata, groupTransport }: HybridOptions<T>) {
   const videoHost = preparedVideo?.host ?? container.ownerDocument.createElement('div');
   videoHost.style.cssText = 'width:100%;height:100%';
   const audioHost = container.ownerDocument.createElement('div');
@@ -393,6 +394,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
     presentation = createPlaybackPresentation(presentationContainer, {
       play: () => selectedId === undefined ? undefined : playback.play(selectedId),
       pause: playback.pause, seek: playback.seek,
+      ...groupTransport,
       position: () => videoHost.querySelector('video')?.currentTime ?? 0,
       duration,
     }, metadata);

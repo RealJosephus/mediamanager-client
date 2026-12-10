@@ -144,6 +144,7 @@ jobs:
           cmp LICENSE apps/web/dist/LICENSE
           node --test tests/browser/cluster-playback.test.mjs
           node --test tests/browser/server-library.test.mjs
+          node --test tests/browser/sync-play.test.mjs
           node --test tests/browser/live-tv.test.mjs
           node --test tests/browser/offline-library.test.mjs
           node --test tests/browser/web-app.test.mjs

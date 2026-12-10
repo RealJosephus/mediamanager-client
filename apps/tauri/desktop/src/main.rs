@@ -97,6 +97,7 @@ struct Status {
     time: f64,
     duration: f64,
     seekable: bool,
+    buffering: bool,
     paused: bool,
     ended: bool,
 }
@@ -123,6 +124,7 @@ fn playback_status(window: WebviewWindow) -> Result<Status, String> {
                 time: status.position.unwrap_or_default(),
                 duration: status.duration.unwrap_or_default(),
                 seekable: status.seekable,
+                buffering: status.buffering,
                 paused: status.paused,
                 ended: status.ended,
             },
