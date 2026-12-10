@@ -289,6 +289,7 @@ test('switches native tracks by kind and discards late results after reopening t
   });
   await page.goto(`http://127.0.0.1:${server.address().port}/?native`);
   const panel = page.getByText('Audio and subtitles', { exact: true });
+  await page.getByRole('button', { name: 'Playback settings' }).click();
   await panel.click();
   const slider = page.getByRole('slider', { name: 'Seek' });
   const bounds = await slider.boundingBox();
@@ -361,8 +362,15 @@ test('keeps native controls reachable with a long title and a track list on a na
   await page.goto(`http://127.0.0.1:${server.address().port}/?native`);
   const heading = page.getByRole('heading', { name: title, exact: true });
   await heading.waitFor();
+  assert.equal(await page.locator('.native-statistics').isVisible(), false);
+  assert.equal(await page.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.tagName), 'MAIN');
+  for (const control of await page.locator('.native-header button').all()) {
+    const box = await control.boundingBox();
+    assert.ok(box.width >= 44 && box.x >= 0 && box.x + box.width <= 274);
+  }
   await page.getByRole('button', { name: 'Open file' }).tap();
   await page.getByRole('alert').waitFor();
+  await page.getByRole('button', { name: 'Playback settings' }).tap();
   const panel = page.getByText('Audio and subtitles', { exact: true });
   await panel.tap();
   for (const dir of ['ltr', 'rtl']) {
@@ -470,6 +478,7 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   }
   const statistics = page.getByText('Playback statistics', { exact: true });
   assert.equal(await page.evaluate(() => window.statsReads), 0);
+  await page.getByRole('button', { name: 'Playback settings' }).tap();
   await statistics.tap();
   await page.getByText('Headset compute', { exact: true }).waitFor();
   await page.getByText('Example GPU, FP16 arithmetic yes', { exact: true }).waitFor();

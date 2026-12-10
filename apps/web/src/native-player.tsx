@@ -35,6 +35,8 @@ export function NativePlayerApp() {
   const media = trackList?.revision === state.trackRevision ? trackList : undefined;
   useEffect(() => { if (!state.trackRevision) setTrackList(undefined); }, [state.trackRevision]);
   const [error, setError] = useState(''), [immersive, setImmersive] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  useEffect(() => { if (!state.title) setSettingsOpen(false); }, [state.title]);
   const { stage, inactive } = useIdleControls(!state.paused && !state.ended && !state.keepControlsVisible ? state.title : null);
   useEffect(() => {
     if (libraryOpen) return;
@@ -93,11 +95,19 @@ export function NativePlayerApp() {
     inert={state.immersiveActive} aria-label={t('player:mediaPlayer')}>
     <header className="native-header">
       {state.title && <h1 title={state.title}>{state.title}</h1>}
-      <button className="secondary" disabled={switching} onClick={() => void enterLibrary()}>{t('library:library')}</button>
-      <button className="secondary" disabled={switching} onClick={() => void command('choose_file')}><Icon name="folder" />{t('player:openFile')}</button>
+      <button className="secondary" aria-label={t('library:library')} disabled={switching} onClick={() => void enterLibrary()}>
+        <Icon name="film" /><span>{t('library:library')}</span></button>
+      <button className="secondary" aria-label={t('player:openFile')} disabled={switching} onClick={() => void command('choose_file')}>
+        <Icon name="folder" /><span>{t('player:openFile')}</span></button>
     </header>
     {(error || state.notice) && <p className="native-error" role="alert">{error || state.notice}</p>}
-    {state.title && <div className="native-statistics"><StatisticsPanel read={readNativeStatistics} />
+    {state.title && <button className="secondary native-settings-toggle" id="native-settings-toggle" aria-controls="native-settings"
+      aria-expanded={settingsOpen} onClick={() => setSettingsOpen(open => !open)}>{t('player:playbackSettings')}</button>}
+    {state.title && <div className="native-statistics" id="native-settings" data-expanded={settingsOpen} onKeyDown={event => {
+      if (event.key === 'Escape' && !event.defaultPrevented && settingsOpen) {
+        event.preventDefault(); setSettingsOpen(false); document.getElementById('native-settings-toggle')?.focus();
+      }
+    }}><StatisticsPanel read={readNativeStatistics} />
       {state.trackRevision ? <DanmakuPanel key={'comments-' + state.trackRevision} stage={stage} host={nativeHost}
         fingerprint={{ title: state.title.replace(/\.[^.]+$/, ''), fileName: state.title, durationSeconds: state.duration }}
         clock={state} readFingerprint={() => invoke('playback_fingerprint', { revision: state.trackRevision })}

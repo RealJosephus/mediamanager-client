@@ -26,6 +26,8 @@ final class TauriPlayerTests: XCTestCase {
             element.tap()
         }
         // WebKit exposes both the flex <summary> and its inline text child with button traits.
+        let settings = web.buttons["Playback settings"].firstMatch
+        if settings.exists { settings.tap() }
         let tracks = web.buttons["Audio and subtitles"].firstMatch
         XCTAssertTrue(tracks.waitForExistence(timeout: 8), app.debugDescription)
         tracks.tap()
@@ -39,11 +41,13 @@ final class TauriPlayerTests: XCTestCase {
         XCTAssertTrue(control("Subtitle track Right · French").waitForExistence(timeout: 5), app.debugDescription)
         tracks.tap()
         XCTAssertTrue(frenchAudio.waitForNonExistence(timeout: 5), app.debugDescription)
+        if settings.exists { settings.tap() }
         let viewport = web.frame, window = app.windows.firstMatch.frame
         let scale = min(viewport.width / 320, viewport.height / 180)
         let caption = CGPoint(x: (viewport.midX + 80 * scale - window.minX) / window.width,
                               y: (viewport.midY - 58 * scale - window.minY) / window.height)
         try waitForPixel("French subtitle on the paused Metal surface", at: caption) { $0[2] > 170 && max($0[0], $0[1]) < 65 }
+        if settings.exists { settings.tap() }
         tracks.tap()
         tapControl(control("Subtitle track Right · French"))
         tapControl(control("Off"))
@@ -51,6 +55,7 @@ final class TauriPlayerTests: XCTestCase {
         XCTAssertTrue(subtitlesOff.waitForExistence(timeout: 5), app.debugDescription)
         tracks.tap()
         XCTAssertTrue(subtitlesOff.waitForNonExistence(timeout: 5), app.debugDescription)
+        if settings.exists { settings.tap() }
         try waitForPixel("Subtitle removed from the same frame", at: caption) { $0[1] > 170 && max($0[0], $0[2]) < 65 }
         let slider = app.sliders["Seek"]
         XCTAssertTrue(slider.waitForExistence(timeout: 5), app.debugDescription)

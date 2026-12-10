@@ -165,6 +165,14 @@ aside button[aria-current] { background: #1d1d1f; }
 .native-header h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .native-header button { flex: none; }
 .native-header button:first-of-type { margin-inline-start: auto; }
+.native-settings-toggle { display: none; }
+@media (max-width: 600px) {
+  .native-header button { padding: 0; width: 44px; height: 44px; justify-content: center; }
+  .native-header button > span { display: none; }
+  .native-stage > .native-settings-toggle { display: inline-flex; flex: none; }
+  .native-stage > .native-statistics[data-expanded="false"] { display: none; }
+  .native-stage.inactive:not(:focus-within) > .native-settings-toggle[aria-expanded="false"] { opacity: 0; pointer-events: none; }
+}
 .native-library { padding-top: var(--host-top, 0px); }
 .native-library:has(.native-library-playback) { visibility: hidden; }
 .native-library-playback { visibility: visible; }
