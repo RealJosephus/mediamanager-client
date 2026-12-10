@@ -120,7 +120,7 @@ test('playback and favorites reach only the originating service and the selected
       return json(res, 200, { ServerId: 'watch-hub', User: { Id: id, Name: username }, AccessToken: id });
     }
     const token = req.headers.authorization?.match(/Token="([^"]+)"/)?.[1] ?? '';
-    if (url.pathname === '/MediaManager/WatchEvents' && Array.isArray(body) && [alice, bob].includes(token)) {
+    if (url.pathname === '/Users/Me/ExternalWatchHistory' && Array.isArray(body) && [alice, bob].includes(token)) {
       if (!online) return json(res, 503, {});
       for (const event of body as CrossSourceWatchEvent[]) uploads.push({ token, event });
       return json(res, 200, { Accepted: body.length });
@@ -182,7 +182,7 @@ test('playback and favorites reach only the originating service and the selected
     ['POST /Sessions/Playing', 'POST /Sessions/Playing/Progress', 'POST /Sessions/Playing/Stopped']);
   assert.deepEqual(originRequests.filter(request => request.includes('FavoriteItems')),
     [`POST /UserFavoriteItems/${movie}`, `DELETE /UserFavoriteItems/${movie}`]);
-  assert.ok(!originRequests.some(request => request.includes('WatchEvents')));
+  assert.ok(!originRequests.some(request => request.includes('ExternalWatchHistory')));
 });
 
 test('library hub discovers plugins dynamically, enforces defaultEnabled=false, merges with two-level priority and isolates playback reporting', async t => {

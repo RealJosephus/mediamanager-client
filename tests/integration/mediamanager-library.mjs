@@ -28,6 +28,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   const load = path => import(pathToFileURL(resolve(checkout, path)).href);
   const { createTestRuntime } = await load('tests/helpers/runtime.ts');
   const { createPostgresTestDatabase, dropPostgresTestDatabase } = await load('tests/database/postgres-fixture.ts');
+  const { pluginActivationPath } = await load('src/plugins/repository.js');
   const { nativeGuid } = await load('src/users/native.js');
   const { mediaSegmentProviderId, embyMarkerProviderName } = await load('src/library/media-segment-service.js');
   const { waitForLibraryScan } = await load('tests/helpers/wait-for-reviewed-scan.ts');
@@ -117,7 +118,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.ok(response.ok, path + ' returned HTTP ' + response.status);
     return response;
   }
-  await provision('/Plugins/tmdb/Enabled', { enabled: false });
+  await provision(pluginActivationPath('tmdb', runtime.plugins.get('tmdb').version, false));
   await provision('/Library/VirtualFolders?name=Movies&collectionType=movies&refreshLibrary=false', {
     LibraryOptions: { PathInfos: [{ Path: media }], EnableRealtimeMonitor: false, EnableInternetProviders: false },
   });

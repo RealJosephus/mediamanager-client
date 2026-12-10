@@ -47,7 +47,7 @@ const api = createServer(async (req, res) => {
   if (path === `Users/${userId}/Items/${movieId}`) return json(200, { ...info, UserData: { PlaybackPositionTicks: savedPosition } });
   if (path === `Items/${movieId}/PlaybackInfo`) {
     assert.ok(body.DeviceProfile.DirectPlayProfiles.some(profile => profile.Container.includes('mkv') && profile.VideoCodec.split(',').includes('ffv1')));
-    return json(200, { MediaManagerStreamDeliveryVersion: 1, PlaySessionId: playSessionId, MediaSources: [{
+    return json(200, { PlaySessionId: playSessionId, MediaSources: [{
       Id: movieId, Container: 'mkv', SupportsDirectPlay: true, MediaStreams: [
         { Type: 'Video', Index: 0, Codec: 'ffv1' },
         { Type: 'Subtitle', Index: 7, IsExternal: true, Codec: 'srt', DisplayTitle: 'Network captions',

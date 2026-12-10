@@ -99,7 +99,7 @@ test('cancels a device code and restores the account paired with a new code', as
   assert.equal(redeems, 1);
 });
 
-test('administrator API keys open management and require backup preflight before creation', async t => {
+test('administrator API keys create backups through the native route and surface rejected volumes', async t => {
   const player = await listen(t, await createPlayerServer());
   const token = 'isolated-admin-key';
   let allowed = false, creations = 0;
@@ -116,11 +116,12 @@ test('administrator API keys open management and require backup preflight before
       case '/System/Info/Public': return json(200, { Id: 'admin-server' });
       case '/Auth/Keys': return json(200, { Items: [] });
       case '/System/Configuration': return json(200, { ServerName: 'Backup server' });
-      case '/Storage/Status?includePortableMountContract=true': return json(200, { instances: [], portableMountContract: null });
+      case '/Storage/Status': return json(200, { instances: [], portableMountContract: { mounts: [{ mountId: 'movies', accessRoot: '/movies', returnPolicy: 'required' }] } });
       case '/Storage/Configuration': return json(200, { instances: [], mounts: [] });
       case '/Backup': return json(200, creations ? [{ Path: 'new-backup.zip' }] : []);
-      case '/MediaManager/Backup/Preflight': return json(allowed ? 200 : 422, {});
-      case '/Backup/Create': creations++; return json(200, { Path: 'new-backup.zip' });
+      case '/Backup/Create':
+        if (!allowed) return json(422, {});
+        creations++; return json(200, { Path: 'new-backup.zip' });
       default: return json(404, {});
     }
   }));
@@ -143,9 +144,9 @@ test('administrator API keys open management and require backup preflight before
   const start = () => page.getByRole('button', { name: 'Create backup', exact: true }).click();
   const confirm = () => page.getByRole('alertdialog').getByRole('button', { name: 'Create backup' }).click();
   await start();
-  assert.equal(requests.includes('/MediaManager/Backup/Preflight'), false);
+  assert.equal(requests.includes('/Backup/Create'), false);
   await confirm();
-  await page.getByRole('alert').filter({ hasText: /failed the server/ }).waitFor();
+  await page.getByRole('alert').filter({ hasText: /server rejected/ }).waitFor();
   assert.equal(creations, 0);
   allowed = true;
   await start();
@@ -322,8 +323,7 @@ test('switches between original playback and server HLS transcoding and clears a
     '-c:v', 'libx264', '-profile:v', 'baseline', '-c:a', 'aac', '-threads', '1',
     '-g', '8', '-keyint_min', '8', '-sc_threshold', '0', '-bf', '0',
     '-f', 'hls', '-hls_time', '3', '-hls_playlist_type', 'vod', '-hls_segment_type', 'fmp4',
-    '-hls_fmp4_init_filename', 'init.mp4', '-hls_segment_filename', join(directory, 'seg%d.m4s'),
-    join(directory, 'transcode.m3u8')]);
+    '-hls_fmp4_init_filename', 'init.mp4', '-hls_segment_filename', 'seg%d.m4s', 'transcode.m3u8'], { cwd: directory });
   const initBytes = await readFile(join(directory, 'init.mp4'));
   const segmentBytes = await Promise.all([0, 1, 2, 3].map(i => readFile(join(directory, `seg${i}.m4s`))));
 
@@ -611,10 +611,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
       return;
     }
     if (!req.headers.authorization?.includes('Token="' + token + '"')) { json(401, {}); return; }
-    if (url.pathname === '/media/MediaManager/Series') {
-      json(200, { Items: [{ Id: seriesId, Type: 'Series', Name: 'Starlight', ProductionYear: 2026,
-        LatestEpisodeAiredAt: '2026-10-10T00:00:00.0000000Z' }], TotalRecordCount: 1, StartIndex: 0 });
-    } else if (url.pathname === '/media/Users/' + user + '/Items') {
+    if (url.pathname === '/media/Users/' + user + '/Items') {
       if (url.searchParams.get('IncludeItemTypes') === 'Series') {
         json(200, { Items: [{ Id: seriesId, Type: 'Series', Name: 'Starlight', ProductionYear: 2026 }], TotalRecordCount: 1, StartIndex: 0 });
       } else json(200, { Items: [], TotalRecordCount: 0, StartIndex: 0 });
@@ -672,7 +669,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await page.getByRole('button', { name: 'Sign in' }).click();
   await page.getByRole('button', { name: 'TV shows' }).click();
   await page.getByRole('button', { name: 'Starlight 2026', exact: true }).click();
-  assert.equal(requests.find(({ url }) => url.pathname === '/media/MediaManager/Series')?.url.searchParams.get('Limit'), '40');
+  assert.equal(requests.find(({ url }) => url.pathname === '/media/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Series')?.url.searchParams.get('Limit'), '40');
   await page.getByText('Orbital chronicle.').waitFor();
   assert.equal(await page.locator('select').count(), 0);
   const seasonGroup = page.getByRole('group', { name: 'Season' });

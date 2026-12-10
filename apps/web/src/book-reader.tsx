@@ -156,7 +156,7 @@ export default function BookReader({ book, source, release, back }: {
         host.scrollTo(0, 0);
         const previous = acceptedPage.current;
         acceptedPage.current = page;
-        remember({ page, pageCount: reader.book.count }, previous !== undefined && previous !== page);
+        remember({ page }, previous !== undefined && previous !== page);
       } catch {
         if (!signal.aborted) setError('library:readerError');
       } finally {

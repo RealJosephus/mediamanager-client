@@ -350,7 +350,6 @@ export async function connectEmby({ address, username, password, deviceId, clien
       title: item.Name,
       year: Number.isInteger(item.ProductionYear) ? /** @type {number} */ (item.ProductionYear) : undefined,
       premiereDate: typeof item.PremiereDate === 'string' ? item.PremiereDate : undefined,
-      latestEpisodeAiredAt: item.Type === 'Series' && typeof item.EndDate === 'string' && item.EndDate ? item.EndDate : undefined,
       overview: typeof item.Overview === 'string' ? item.Overview : '',
       posterUrl,
       duration: seconds(item.RunTimeTicks),

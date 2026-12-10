@@ -21,7 +21,7 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' reads EPUB, rang
     const Id = String(index + 1).repeat(32);
     const source = encrypted ? new URL('./fixtures/' + file, import.meta.url)
       : join(process.env.MM_BOOK_FIXTURES ?? '.test-input/books', file);
-    return [Id, { format, Id, Name, encrypted, bytes: await readFile(source), position: 0 }];
+    return [Id, { format, file, Id, Name, encrypted, bytes: await readFile(source), position: 0 }];
   })));
   const reads = [], saves = [];
   const server = await createPlayerServer();
@@ -35,9 +35,11 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' reads EPUB, rang
     const body = parts.length ? JSON.parse(Buffer.concat(parts)) : undefined;
     const json = (status, data) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
     if (path === '/media/Users/AuthenticateByName') return json(200, { User: { Id: userId, Name: 'Reader' }, AccessToken: token });
-    const route = /^\/media\/MediaManager\/Books\/([0-9]+)(?:\/(File|Progress))?$/.exec(path);
-    const book = route && contents.get(route[1]);
-    if (book && route[2] === 'File' && url.searchParams.get('ApiKey') === token) {
+    const fileRoute = /^\/media\/Items\/([0-9]+)\/File$/.exec(path);
+    const detailRoute = new RegExp('^/media/Users/' + userId + '/Items/([0-9]+)$').exec(path);
+    const progressRoute = /^\/media\/UserItems\/([0-9]+)\/UserData$/.exec(path);
+    const book = contents.get((fileRoute ?? detailRoute ?? progressRoute)?.[1]);
+    if (book && fileRoute && url.searchParams.get('ApiKey') === token) {
       const { bytes, format } = book;
       const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '');
       const start = range ? Number(range[1]) : 0, end = range?.[2] ? Math.min(Number(range[2]), bytes.length - 1) : bytes.length - 1;
@@ -53,16 +55,14 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' reads EPUB, rang
       const entries = url.searchParams.get('IncludeItemTypes') === 'Book' ? [...contents.values()].map(({ Id, Name }) => ({ Id, Name, Type: 'Book' })) : [];
       return json(200, { Items: entries, TotalRecordCount: entries.length });
     }
-    if (book && route[2] === 'Progress' && request.method === 'PUT') {
-      const ticks = body.Page !== undefined ? body.Page * 10000 : Math.round(body.Fraction * 10000000);
-      book.position = ticks;
+    if (book && progressRoute && request.method === 'POST') {
+      book.position = body.PlaybackPositionTicks;
       saves.push({ format: book.format, id: book.Id, body });
-      return response.writeHead(204).end();
+      return json(200, { PlaybackPositionTicks: book.position, Played: body.Played === true });
     }
-    if (book && !route[2]) return json(200, { Id: book.Id, Name: book.Name, Container: book.format,
+    if (book && detailRoute) return json(200, { Type: 'Book', Id: book.Id, Name: book.Name, Path: '/library/' + book.file,
       RunTimeTicks: book.encrypted ? undefined : book.format === 'epub' ? 10000000 : 20000,
-      PageCount: book.encrypted || book.format === 'epub' ? undefined : 2,
-      PlaybackPositionTicks: book.position, Played: false });
+      UserData: { PlaybackPositionTicks: book.position, Played: false } });
     return json(404, {});
   });
   server.listen(0, '127.0.0.1');
@@ -105,7 +105,7 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' reads EPUB, rang
   await chapter('The second chapter');
   await page.getByText(/^[1-9]\d*% read$/).waitFor();
   await back();
-  assert.ok(saves.some(entry => entry.format === 'epub' && entry.body.Fraction > 0));
+  assert.ok(saves.some(entry => entry.format === 'epub' && entry.body.PlaybackPositionTicks > 0 && entry.body.PlaybackPositionTicks <= 10000000));
   await open('EPUB Text');
   await chapter('The second chapter');
   await back();
@@ -125,7 +125,9 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' reads EPUB, rang
   await content.getByText('The second PDF page', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Mark as read', exact: true }).click();
   await back();
-  assert.deepEqual(saves.filter(entry => entry.format === 'pdf').at(-1)?.body, { Page: 1, Finished: true });
+  const saved = saves.filter(entry => entry.format === 'pdf').at(-1)?.body;
+  assert.equal(saved?.PlaybackPositionTicks, 10000);
+  assert.equal(saved?.Played, true);
   assert.ok(reads.some(entry => entry.format === 'pdf' && entry.range));
   async function unlock() {
     await page.getByLabel('PDF password', { exact: true }).fill('reader-fixture');

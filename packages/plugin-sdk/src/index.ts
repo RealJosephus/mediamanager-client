@@ -284,7 +284,6 @@ export interface SourceBookManifest {
   title: string;
   format: 'epub' | 'cbz' | 'cbr' | 'cb7' | 'cbt' | 'pdf';
   url: string;
-  pageCount?: number;
   /** Zero-based page for fixed layout or normalized fraction for EPUB. */
   position?: number;
   finished?: boolean;
@@ -295,7 +294,6 @@ export interface SourceBookManifest {
 
 export interface SourceBookProgressInput {
   page?: number;
-  pageCount?: number;
   fraction?: number;
   finished?: boolean;
 }
@@ -360,24 +358,12 @@ export interface SourceSyncGroup {
   itemId?: string;
 }
 
-export interface SourceVfsMountPreflight {
-  mountPath: string;
-  writable: boolean;
-  deliveryMode: StreamDeliveryMode;
-  hasDevIno: boolean;
-  hasAtomicReplace: boolean;
-  backupEligible: boolean;
-  reason?: string;
-}
-
 export interface SourceAdminState {
   schema: UiSchemaDocument;
   values: Readonly<Record<string, unknown>>;
   baselineSnapshot: Readonly<Record<string, unknown>>;
   editableFields?: readonly string[];
   asymmetricProtectedFields?: readonly string[];
-  vfsMounts?: readonly SourceVfsMountPreflight[];
-  legacySandboxPlugins?: readonly { id: string; name: string; url: string }[];
 }
 
 export interface SourceAdminActionResult {

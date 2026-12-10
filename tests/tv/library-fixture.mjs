@@ -47,7 +47,7 @@ const server = createServer(async (req, res) => {
     const profiles = body?.DeviceProfile?.DirectPlayProfiles;
     if (!profiles?.some(profile => profile.Container.includes('mkv') && profile.VideoCodec.split(',').includes('ffv1'))) return json(400, {});
     record({ position: body.StartTimeTicks });
-    return json(200, { MediaManagerStreamDeliveryVersion: 1, PlaySessionId: playSessionId, MediaSources: [{
+    return json(200, { PlaySessionId: playSessionId, MediaSources: [{
       Id: movieId, Container: 'mkv', SupportsDirectPlay: true, MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' },
         { Type: 'Audio', Index: 1, Codec: 'aac' }, { Type: 'Audio', Index: 2, Codec: 'aac' },
         { Type: 'Subtitle', Index: 3, Codec: 'ass' }, { Type: 'Subtitle', Index: 4, Codec: 'ass' }],

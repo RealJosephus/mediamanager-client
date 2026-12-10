@@ -61,7 +61,7 @@ test('plays filtered Matroska Clusters, seeks in raw coordinates and replaces th
     if (path === '/media/Users/' + user + '/Items') return json(200, { Items: [movie], TotalRecordCount: 1 });
     if (path === '/media/Users/' + user + '/Items/' + id) return json(200, movie);
     if (path === '/media/Items/' + id + '/PlaybackInfo') {
-      return json(200, { MediaManagerStreamDeliveryVersion: 1, PlaySessionId: (++sessions).toString().padStart(32, 'f'),
+      return json(200, { PlaySessionId: (++sessions).toString().padStart(32, 'f'),
         MediaSources: [{ Id: id, Container: 'mkv', DefaultAudioStreamIndex: 1, SupportsDirectPlay: true, MediaStreams: [
           { Type: 'Video', Index: 0, Codec: 'h264' },
           { Type: 'Audio', Index: 1, Codec: 'pcm_s16le', Title: 'Main soundtrack', IsDefault: true },

@@ -173,7 +173,7 @@ function extractProviderIds(raw) {
 /**
  * @typedef {{ Id?: string, Name?: string, RunTimeTicks?: number | string, Container?: string, Bitrate?: number, HasSegments?: boolean }} MediaSourceDto
  * @typedef {{ PlaybackPositionTicks?: number | string, Played?: boolean, IsFavorite?: boolean, UnplayedItemCount?: number }} UserDataDto
- * @typedef {{ Id?: string, Name?: string, Type?: string, Container?: string, Path?: string, ProductionYear?: number, PremiereDate?: string, EndDate?: string, LatestEpisodeAiredAt?: string, Trickplay?: unknown, HasSegments?: boolean,
+ * @typedef {{ Id?: string, Name?: string, Type?: string, Container?: string, Path?: string, ProductionYear?: number, PremiereDate?: string, Trickplay?: unknown, HasSegments?: boolean,
  *   Overview?: string, RunTimeTicks?: number | string, Chapters?: unknown, ProviderIds?: Record<string, unknown>,
  *   ImageTags?: Record<string, unknown>,
  *   SeriesId?: string, SeriesName?: string, SeasonId?: string,
@@ -209,16 +209,14 @@ function movie(item, root) {
   };
 }
 
-/** @param {ItemDto} item @param {string} [root] @param {boolean} [recentSeries] */
-function seriesEntry(item, root, recentSeries = false) {
+/** @param {ItemDto} item @param {string} [root] */
+function seriesEntry(item, root) {
   if (!item || !guid.test(item.Id ?? '') || typeof item.Name !== 'string' || item.Type !== 'Series') {
     throw new Error('response');
   }
-  const airdate = recentSeries ? item.LatestEpisodeAiredAt : item.EndDate;
   return {
     id: String(item.Id), title: item.Name, year: Number.isInteger(item.ProductionYear) ? item.ProductionYear : undefined,
     premiereDate: typeof item.PremiereDate === 'string' && item.PremiereDate ? item.PremiereDate : undefined,
-    latestEpisodeAiredAt: typeof airdate === 'string' && airdate ? airdate : undefined,
     overview: typeof item.Overview === 'string' ? item.Overview : '',
     posterUrl: primaryPosterUrl(item, root),
     unplayedCount: Number.isInteger(item.UserData?.UnplayedItemCount) ? item.UserData?.UnplayedItemCount : undefined,
@@ -383,8 +381,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     keepAlive: { requestType: 'ForceKeepAlive', timeoutField: 'Data', reply: '{"MessageType":"KeepAlive"}' },
   };
   const items = 'Users/' + encodeURIComponent(login.User.Id) + '/Items';
-  let recentSeries = true;
-  /** @type {Map<string, { modern: boolean, durationKnown: boolean }>} */
+  /** @type {Map<string, { format: string, runtime: number }>} */
   const books = new Map();
   /** @param {string} relative */
   const authorizedFile = relative => {
@@ -395,7 +392,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
 
   /**
    * @param {URL} original
-   * @returns {Promise<{ url: string, fallbackUrl?: string, streamStripStats: { deliveryMode: 'server' | 'proxy-via-server' | 'redirect-proxy' | 'redirect-302' } }>}
+   * @returns {Promise<{ url: string, fallbackUrl?: string, streamStripStats?: { deliveryMode: 'server' | 'proxy-via-server' | 'redirect-proxy' | 'redirect-302' } }>}
    */
   async function resolveDelivery(original) {
     const fallback = new URL(original);
@@ -409,11 +406,12 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         if (!response.ok) continue;
         const mode = response.headers.get('X-Stream-Strip-Mode');
         const deliveryMode = mode === 'server' || mode === 'proxy-via-server' || mode === 'redirect-proxy' ? mode
-          : response.redirected ? 'redirect-302' : 'server';
+          : response.redirected ? 'redirect-302' : undefined;
+        if (!deliveryMode) return { url: original.href };
         return { url: target.href, fallbackUrl: deliveryMode === 'server' ? undefined : fallback.href, streamStripStats: { deliveryMode } };
       } catch { /* Retry through the configured proxy when the direct origin denies cross-origin reads. */ }
     }
-    return { url: fallback.href, streamStripStats: { deliveryMode: 'server' } };
+    return { url: fallback.href };
   }
   /** @typedef {{ audio?: number, subtitle?: number }} TrackSelection */
   /** @typedef {'DirectPlay' | 'DirectStream' | 'Transcode'} PlayMethod */
@@ -533,43 +531,37 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     /** @param {string} itemId @returns {Promise<import('../../plugin-sdk/src/index.ts').SourceBookManifest>} */
     async bookManifest(itemId) {
       if (!guid.test(itemId)) throw new Error('response');
-      const bookRoute = 'MediaManager/Books/' + encodeURIComponent(itemId);
-      let modern = true;
-      let data;
-      try { data = await (await request(bookRoute)).json(); }
-      catch (error) {
-        if (!(error && typeof error === 'object' && 'status' in error && error.status === 404)) throw error;
-        modern = false;
-        data = await (await request(items + '/' + encodeURIComponent(itemId) + '?Fields=Path,MediaSources')).json();
-        if (data.Type !== 'Book') throw new Error('response');
-      }
-      if (!data || !sameId(String(data.Id ?? ''), itemId) || typeof data.Name !== 'string') throw new Error('response');
+      const data = await (await request(items + '/' + encodeURIComponent(itemId) + '?Fields=Path,MediaSources')).json();
+      if (data?.Type !== 'Book' || !sameId(String(data.Id ?? ''), itemId) || typeof data.Name !== 'string') throw new Error('response');
       const format = String(data.Container || data.MediaSources?.[0]?.Container || /\.([a-z0-9]+)$/i.exec(data.Path ?? '')?.[1] || '').toLowerCase();
       if (format !== 'epub' && format !== 'cbz' && format !== 'cbr' && format !== 'cb7' && format !== 'cbt' && format !== 'pdf') throw new Error('unsupported');
-      const durationKnown = Number(data.RunTimeTicks) > 0;
-      const pageCount = Number.isSafeInteger(data.PageCount) && data.PageCount > 0 ? Number(data.PageCount) : undefined;
-      const ticks = Math.max(0, Number(data.PlaybackPositionTicks ?? data.UserData?.PlaybackPositionTicks ?? 0) || 0);
+      const runtime = Number(data.RunTimeTicks);
+      const durationKnown = Number.isSafeInteger(runtime) && runtime > 0;
+      const ticks = Math.max(0, Number(data.UserData?.PlaybackPositionTicks) || 0);
       const position = format === 'epub' ? Math.min(1, ticks / 10000000) : Math.floor(ticks / 10000);
-      books.set(itemId, { modern, durationKnown });
-      return { id: itemId, title: data.Name, format, durationKnown, pageCount, position,
-        finished: (data.Played ?? data.UserData?.Played) === true,
-        url: authorizedFile(modern ? bookRoute + '/File' : 'Items/' + encodeURIComponent(itemId) + '/File') };
+      books.set(itemId, { format, runtime: durationKnown ? runtime : 0 });
+      return { id: itemId, title: data.Name, format, durationKnown, position,
+        finished: data.UserData?.Played === true, url: authorizedFile('Items/' + encodeURIComponent(itemId) + '/File') };
     },
     /** @param {string} itemId @param {import('../../plugin-sdk/src/index.ts').SourceBookProgressInput} progress */
     async reportBookProgress(itemId, progress) {
-      if (!guid.test(itemId)) throw new Error('response');
       const book = books.get(itemId);
       if (!book) throw new Error('response');
-      if (!book.durationKnown) return;
-      if (book.modern) {
-        await request('MediaManager/Books/' + encodeURIComponent(itemId) + '/Progress', { method: 'PUT', keepalive: true,
-          body: JSON.stringify({ Page: progress.page, Fraction: progress.fraction, Finished: progress.finished }) });
+      if (!book.runtime) return false;
+      let ticks;
+      if (book.format === 'epub') {
+        const fraction = progress.fraction;
+        if (fraction === undefined || !Number.isFinite(fraction) || fraction < 0 || fraction > 1) throw new Error('response');
+        ticks = Math.round(fraction * 10000000);
       } else {
-        const ticks = progress.fraction !== undefined ? Math.round(progress.fraction * 10000000) : (progress.page ?? 0) * 10000;
-        await request('Sessions/Playing/Progress', { method: 'POST', keepalive: true, body: JSON.stringify({ ItemId: itemId,
-          PositionTicks: ticks, IsPaused: true, PlayMethod: 'DirectPlay' }) });
-        if (progress.finished) await request('Users/' + encodeURIComponent(login.User.Id) + '/PlayedItems/' + encodeURIComponent(itemId), { method: 'POST' });
+        const page = progress.page;
+        if (page === undefined || !Number.isSafeInteger(page) || page < 0 || page * 10000 >= book.runtime) throw new Error('response');
+        ticks = page * 10000;
       }
+      await request('UserItems/' + encodeURIComponent(itemId) + '/UserData', { method: 'POST', keepalive: true,
+        body: JSON.stringify({ PlaybackPositionTicks: ticks, LastPlayedDate: new Date().toISOString(),
+          ...(progress.finished ? { Played: true } : {}) }) });
+      return true;
     },
     /** @param {string} search @param {number} offset */
     async browseSeries(search, offset) {
@@ -580,23 +572,11 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         StartIndex: String(offset), Limit: String(pageSize),
       });
       if (search.trim()) query.set('SearchTerm', search.trim());
-      let response;
-      if (recentSeries) {
-        const page = new URLSearchParams({ StartIndex: String(offset), Limit: String(pageSize) });
-        if (search.trim()) page.set('SearchTerm', search.trim());
-        try { response = await request('MediaManager/Series?' + page); }
-        catch (error) {
-          if (!(error && typeof error === 'object' && 'status' in error && error.status === 404)) throw error;
-          recentSeries = false;
-        }
-      }
-      const recent = response !== undefined;
-      response ??= await request(items + '?' + query);
-      const result = await response.json();
+      const result = await (await request(items + '?' + query)).json();
       if (!Array.isArray(result.Items) || !Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0) {
         throw new Error('response');
       }
-      const entries = /** @type {ItemDto[]} */ (result.Items).map(item => seriesEntry(item, root, recent));
+      const entries = /** @type {ItemDto[]} */ (result.Items).map(item => seriesEntry(item, root));
       const next = offset + entries.length;
       return { entries, next: entries.length && next < result.TotalRecordCount ? next : null };
     },
@@ -643,7 +623,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     },
     /** @param {readonly import('../../plugin-sdk/src/index.ts').CrossSourceWatchEvent[]} events */
     async ingestCrossSourceWatchEvents(events) {
-      const { Accepted } = await (await request('MediaManager/WatchEvents', { method: 'POST', body: JSON.stringify(events) })).json();
+      const { Accepted } = await (await request('Users/Me/ExternalWatchHistory', { method: 'POST', body: JSON.stringify(events) })).json();
       if (!Number.isSafeInteger(Accepted) || Accepted < 0 || Accepted > events.length) throw new Error('response');
       return { accepted: Accepted };
     },
@@ -655,7 +635,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     async listCrossSourceWatchStates(domain, providerIds, offset) {
       const query = new URLSearchParams({ Domain: domain, StartIndex: String(offset) });
       for (const [provider, value] of Object.entries(providerIds)) if (value) query.set(provider, value);
-      const { Items, NextStartIndex } = await (await request('MediaManager/WatchStates?' + query)).json();
+      const { Items, NextStartIndex } = await (await request('Users/Me/ExternalWatchHistory?' + query)).json();
       if (!Array.isArray(Items) || (NextStartIndex !== null && (!Number.isSafeInteger(NextStartIndex) || NextStartIndex <= offset))) {
         throw new Error('response');
       }
@@ -750,7 +730,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         if (!DirectPlayProfiles.length && !canPlayHls) throw new Error('unsupported');
         const allowDirectPlay = requestedBitrate === undefined;
         const maxBitrate = requestedBitrate ?? 2147483647;
-        const result = await (await request('Items/' + encodeURIComponent(itemId) + '/PlaybackInfo?streamDeliveryVersion=1', { method: 'POST', body: JSON.stringify({
+        const result = await (await request('Items/' + encodeURIComponent(itemId) + '/PlaybackInfo', { method: 'POST', body: JSON.stringify({
           UserId: login.User.Id, MediaSourceId: requestedSourceId, StartTimeTicks: ticks(position),
           AudioStreamIndex: requestedAudio, SubtitleStreamIndex: -1, MaxStreamingBitrate: maxBitrate,
           EnableDirectPlay: allowDirectPlay, EnableDirectStream: canPlayHls, EnableTranscoding: canPlayHls,
@@ -846,9 +826,9 @@ export async function connectCatalog({ address, username, password, deviceId, ve
           const url = new URL('Videos/' + encodeURIComponent(itemId) + '/stream', root);
           url.search = new URLSearchParams({ Static: 'true', MediaSourceId: String(source.Id), DeviceId: deviceId,
             PlaySessionId: playback.id, ApiKey: token }).toString();
-          const delivery = result.MediaManagerStreamDeliveryVersion === 1 ? await resolveDelivery(url) : { url: url.href };
-          const matroskaWindows = result.MediaManagerStreamDeliveryVersion === 1 && containers.some(value => value === 'mkv' || value === 'matroska')
-            ? { endpoint: delivery.url, fallbackEndpoint: 'fallbackUrl' in delivery ? delivery.fallbackUrl : undefined,
+          const delivery = await resolveDelivery(url);
+          const matroskaWindows = delivery.streamStripStats && containers.some(value => value === 'mkv' || value === 'matroska')
+            ? { endpoint: delivery.url, fallbackEndpoint: delivery.fallbackUrl,
               windowParameter: 'mkvWindow', tracksParameter: 'mkvTracks' } : undefined;
           // The capability probe uses a baseline AVC sample. The actual AVC configuration is in the MP4.
           return {
@@ -975,7 +955,7 @@ function adminOperations(request) {
   /** @returns {Promise<AdminState>} */
   async function loadAdminState() {
     const [configuration, storageStatus, storageDefinition, backups] = await Promise.all([
-      get('System/Configuration'), get('Storage/Status?includePortableMountContract=true'), get('Storage/Configuration'), get('Backup'),
+      get('System/Configuration'), get('Storage/Status'), get('Storage/Configuration'), get('Backup'),
     ]);
     const status = /** @type {{ instances?: { available: boolean }[], portableMountContract?: {
       mounts: { mountId: string, accessRoot: string, returnPolicy: string }[]
@@ -995,11 +975,9 @@ function adminOperations(request) {
     const pending = Array.isArray(status?.instances) ? status.instances.filter(entry => entry.available !== true).length : 0;
     values.storageStatus = pending ? `${pending} storage instances unavailable. All configured instances must be reachable to apply a storage change.`
       : 'All configured storage instances must be reachable to apply a storage change.';
-    if (Object.hasOwn(status ?? {}, 'portableMountContract')) {
+    if (status.portableMountContract?.mounts.length) {
       mountFields.push({ id: 'portableMountStatus', kind: 'status-card', label: 'Portable VFS mount contract' });
-      values.portableMountStatus = Array.isArray(status.portableMountContract?.mounts)
-        ? status.portableMountContract.mounts.map(mount => `${mount.mountId} · ${mount.accessRoot} · ${mount.returnPolicy}`).join('\n')
-        : 'No portable mount contract is configured.';
+      values.portableMountStatus = status.portableMountContract.mounts.map(mount => `${mount.mountId} · ${mount.accessRoot} · ${mount.returnPolicy}`).join('\n');
     }
     for (const [index, mount] of storage.mounts.entries()) {
       const id = 'streamDelivery.' + mount.path;
@@ -1074,25 +1052,21 @@ function adminOperations(request) {
     /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['performAdminAction']>} */
     async performAdminAction(action, values) {
       const timeoutMs = 15 * 60_000;
-      let payload;
-      if (action === 'createBackup') {
-        payload = { Operation: 'Create', Database: values.Database === true, Metadata: values.Metadata === true,
-          Subtitles: values.Subtitles === true, Trickplay: values.Trickplay === true };
-      } else if (action === 'restoreBackup' && typeof values.archive === 'string' && /\.zip$/i.test(values.archive)
-        && !/[\\/]/.test(values.archive)) {
-        payload = { Operation: 'Restore', ArchiveFileName: values.archive };
-      } else throw new Error('forbidden');
-      try { await post('MediaManager/Backup/Preflight', payload, timeoutMs); }
+      const create = action === 'createBackup';
+      const archive = values.archive;
+      if (!create && (action !== 'restoreBackup' || typeof archive !== 'string' || !/\.zip$/i.test(archive) || /[\\/]/.test(archive))) {
+        throw new Error('forbidden');
+      }
+      const payload = create ? { Database: values.Database === true, Metadata: values.Metadata === true,
+        Subtitles: values.Subtitles === true, Trickplay: values.Trickplay === true } : { ArchiveFileName: archive };
+      try { await post(create ? 'Backup/Create' : 'Backup/Restore', payload, timeoutMs); }
       catch (error) {
         const status = /** @type {{ status?: number }} */ (error)?.status;
-        if (status === 422) return { outcome: 'blocked', message: 'A managed backup volume failed the server’s identity or write checks.' };
-        if (status === 409) return { outcome: 'blocked', message: 'Wait for the library scan to finish before starting a backup.' };
-        if (status === 404 && action === 'createBackup') return { outcome: 'blocked', message: 'This server does not provide backup preflight.' };
+        if (status === 422) return { outcome: 'blocked', message: 'The server rejected the backup archive or its storage volume.' };
+        if (status === 409) return { outcome: 'blocked', message: 'The backup conflicts with another operation or a changed source file.' };
         throw error;
       }
-      const { Operation, ...body } = payload;
-      await post(`Backup/${Operation}`, body, timeoutMs);
-      return { outcome: 'completed', message: Operation === 'Create' ? 'Backup created.' : 'Restore accepted. Reloading the server.' };
+      return { outcome: 'completed', message: create ? 'Backup created.' : 'Restore accepted. Reloading the server.' };
     },
   };
 }
@@ -1231,8 +1205,9 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     },
     /** @param {string} itemId @param {import('../../plugin-sdk/src/index.ts').SourceBookProgressInput} progress */
     async reportBookProgress(itemId, progress) {
-      await context.storage.set('book-position:' + itemId, JSON.stringify(progress));
-      await client.reportBookProgress(itemId, progress);
+      if (!await client.reportBookProgress(itemId, progress)) {
+        await context.storage.set('book-position:' + itemId, JSON.stringify(progress));
+      }
     },
     /** @param {string} itemId @param {number} position @param {readonly string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
     prepare: (itemId, position, supported, useDecoder, options) => client.prepare(itemId, position, [...supported], useDecoder, options),

@@ -211,10 +211,8 @@ test('H-31, H-33, H-34, M-26: reverse-proxy URL dedup, Jellyfin/Emby codec cross
       return;
     }
     if (url.pathname === `/sub/Items/${itemId}/PlaybackInfo`) {
-      assert.equal(url.searchParams.get('streamDeliveryVersion'), '1');
       json({
         PlaySessionId: 'f'.repeat(32),
-        MediaManagerStreamDeliveryVersion: 1,
         MediaSources: [{
           Id: itemId, Container: 'mp4', SupportsDirectPlay: true, SupportsTranscoding: true,
           MediaStreams: [
