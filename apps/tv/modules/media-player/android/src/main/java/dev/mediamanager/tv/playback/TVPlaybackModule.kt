@@ -81,7 +81,7 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
         return state.toString()
     }
 
-    fun openNetwork(url: String, title: String, position: Double, paused: Boolean) {
+    fun openNetwork(url: String, title: String, position: Double, paused: Boolean, protectedContent: Boolean) {
         playback.stop()
         current = null
         openError = null
@@ -92,7 +92,7 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
             "Invalid network video address"
         }
         require(position.isFinite() && position >= 0.0) { "Invalid playback position" }
-        playback.openNetwork(url, title, position, paused)
+        playback.openNetwork(url, title, position, paused, protectedContent)
         current = url
     }
 
@@ -145,8 +145,17 @@ class TVPlaybackModule : Module() {
         View(TVPlaybackView::class) {
             Events("onSurfaceAttached")
             Prop("source") { view: TVPlaybackView, uri: String? -> view.open(uri) }
-            AsyncFunction("openNetwork") { view: TVPlaybackView, url: String, title: String, position: Double, paused: Boolean ->
-                view.openNetwork(url, title, position, paused)
+            AsyncFunction("openNetwork") { view: TVPlaybackView, url: String, title: String, position: Double, paused: Boolean, protectedContent: Boolean ->
+                view.openNetwork(url, title, position, paused, protectedContent)
+            }
+            AsyncFunction("updateForegroundMask") { view: TVPlaybackView, revision: Long, update: String ->
+                view.playback.updateForegroundMask(revision, update)
+            }
+            AsyncFunction("playbackFilter") { view: TVPlaybackView, revision: Long, request: String ->
+                view.playback.playbackFilter(revision, request)
+            }
+            AsyncFunction("setVideoShaders") { view: TVPlaybackView, revision: Long, selection: String ->
+                view.playback.setVideoShaders(revision, selection)
             }
             AsyncFunction("playbackState") { view: TVPlaybackView, includeStatistics: Boolean -> view.state(includeStatistics) }
             AsyncFunction("setPaused") { view: TVPlaybackView, paused: Boolean? -> view.setPaused(paused) }

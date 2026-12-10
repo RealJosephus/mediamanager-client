@@ -22,6 +22,7 @@ public final class LayoutActivity extends Activity {
         JSONObject lens = new JSONObject().put("projection", "fisheye").put("packing", "half-sbs")
             .put("swapEyes", true).put("lensDegrees", 205).put("convergenceDegrees", -1.5);
         if (writer == 0) {
+            QuestStreamLeaseCheck.run();
             HeadsetLayouts.write(database, left, lens.toString());
             lens.put("projection", "eac");
             lens.remove("lensDegrees");

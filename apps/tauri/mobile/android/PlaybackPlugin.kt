@@ -7,6 +7,9 @@ import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -37,6 +40,43 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private var headset: ActivityResultLauncher<Intent>? = null
     private var sentToHeadset: Intent? = null
     private var headsetNotice: String? = null
+    private val quest3 by lazy { headTracking && (Build.MODEL.equals("Quest 3", true) || Build.DEVICE.equals("eureka", true)) }
+    private class LibraryMovie(val sessionId: String, val url: String, val title: String, val layoutKey: String, val expiresAt: Long, val allowsDepth: Boolean) {
+        fun expired() = System.currentTimeMillis() >= expiresAt
+        var audio = -1
+        var subtitle = -1
+        var subtitleUrl: String? = null
+        var audioDelay = 0.0
+        var subtitleDelay = 0.0
+        var clock: QuestStreamLease.Clock? = null
+        var failed = false
+        var viewFailed = false
+    }
+    private var network: LibraryMovie? = null
+    private var networkView: QuestStreamLease? = null
+    private val stopping = mutableListOf<Invoke>()
+    private var panel: WebView? = null
+    private val main = Handler(Looper.getMainLooper())
+    private var expiry: Runnable? = null
+    private fun wakeLibrary() {
+        panel?.evaluateJavascript("window.dispatchEvent(new Event('quest-playback-clock'))", null)
+    }
+    private fun clearNetwork() {
+        expiry?.let(main::removeCallbacks)
+        expiry = null
+        network = null
+    }
+    private fun ownsMovie(args: JSONObject) = network?.sessionId?.let { it == args.optString("sessionId") } ?: args.isNull("sessionId")
+    private fun layoutKey() = network?.layoutKey ?: video?.currentDocument()?.toString()
+    private fun resetProbe() {
+        stereoMode = null
+        projectionMode = null
+        displayAspect = null
+        subtitleTrack = 0
+        depthSource = false
+        hasPicture = false
+        mediaStatsProbed = false
+    }
     private val headTracking by lazy { host.packageManager.hasSystemFeature("android.hardware.vr.headtracking") }
     private var pendingChoice: Invoke? = null
     private var selectionError: String? = null
@@ -47,6 +87,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private var projectionMode: String? = null
     private var displayAspect: Double? = null
     private var subtitleTrack = 0
+    private var hasPicture = false
     private var mediaStatsProbed = false
     private var depthSource = false
     private var preparingDepth = false
@@ -68,7 +109,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private var layoutPending = false
     private val savedDocumentKey = "dev.mediamanager.playback.document"
 
-    private fun readLayout(uri: Uri) {
+    private fun readLayout(key: String) {
         savedLayout = null
         layoutPending = headTracking
         if (!headTracking || headsetIO.isShutdown) {
@@ -78,9 +119,9 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         val revision = documentRevision
         try {
             headsetIO.execute {
-                val result = runCatching { HeadsetLayouts.read(layoutDatabase, uri.toString()).takeUnless { it == "null" }?.let(::JSONObject) }
+                val result = runCatching { HeadsetLayouts.read(layoutDatabase, key).takeUnless { it == "null" }?.let(::JSONObject) }
                 host.runOnUiThread {
-                    if (revision == documentRevision && video?.currentDocument() == uri) {
+                    if (revision == documentRevision && layoutKey() == key) {
                         layoutPending = false
                         savedLayout = result.getOrNull()
                         result.exceptionOrNull()?.let { headsetNotice = "Could not read the saved headset layout: " + it.message }
@@ -93,6 +134,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     }
 
     override fun load(webView: WebView) {
+        panel = webView
         webView.setBackgroundColor(Color.TRANSPARENT)
         webView.post {
             val parent = webView.parent as? ViewGroup ?: return@post
@@ -113,7 +155,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 surface.seek(restored.getDouble("time"))
                 surface.setPaused(restored.getBoolean("paused"))
                 documentRevision++
-                readLayout(uri)
+                readLayout(uri.toString())
                 val reader = accessibility
                 if (reader?.isTouchExplorationEnabled == true) {
                     webView.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
@@ -154,13 +196,10 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                         val uri = result.data?.data ?: throw IllegalStateException("The picker returned no document")
                         surface.openDocument(uri)
                         documentRevision++
-                        stereoMode = null
-                        projectionMode = null
-                        displayAspect = null
-                        subtitleTrack = 0
-                        mediaStatsProbed = false
+                        clearNetwork()
+                        resetProbe()
                         headsetNotice = null
-                        readLayout(uri)
+                        readLayout(uri.toString())
                     }
                     request?.resolve()
                 } catch (error: Exception) {
@@ -225,12 +264,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         val uri = data.data ?: return
         surface.openDocument(uri, data.getIntExtra("audioTrack", -1), data.getIntExtra("flatSubtitleTrack", -1))
         documentRevision++
-        stereoMode = null
-        projectionMode = null
-        displayAspect = null
-        subtitleTrack = 0
-        mediaStatsProbed = false
-        readLayout(uri)
+        resetProbe()
+        readLayout(uri.toString())
         surface.seek(data.getDoubleExtra("position", 0.0))
         surface.setPaused(data.getBooleanExtra("paused", true))
     }
@@ -238,7 +273,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     @Command
     fun chooseFile(invoke: Invoke) {
         host.runOnUiThread {
-            if (sentToHeadset != null) { invoke.reject("Return from headset view first"); return@runOnUiThread }
+            if (sentToHeadset != null || networkView != null) { invoke.reject("Return from headset view first"); return@runOnUiThread }
             if (pendingChoice != null) { invoke.reject("A document picker is already open"); return@runOnUiThread }
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
@@ -291,12 +326,33 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
 
     @Command fun status(invoke: Invoke) = withVideo(invoke) {
         selectionError?.let { message -> throw IllegalStateException(message) }
-        JSObject(it.status().toString()).apply {
-            val available = headset != null && it.currentDocument() != null
+        val movie = network
+        val flat = it.status()
+        if (networkView == null && movie != null && !movie.failed && movie.clock?.ended == false && flat.optLong("trackRevision") > 0) {
+            movie.clock = null
+        }
+        val remoteClock = networkView?.clock() ?: movie?.clock
+        JSObject(flat.toString()).apply {
+            if (quest3) put("videoLimits", JSONObject().apply {
+                put("videoCodecs", org.json.JSONArray(listOf("hevc", "av1", "vp9", "h264")))
+                put("maxWidth", 8192); put("maxHeight", 8192); put("maxFrameRate", 60); put("maxBitDepth", 10)
+            })
+            if (remoteClock != null && movie != null) {
+                put("title", movie.title)
+                put("time", remoteClock.time); put("duration", remoteClock.duration)
+                put("paused", remoteClock.paused); put("ended", remoteClock.ended); put("seekable", true)
+            }
+            if (movie != null) {
+                put("libraryMovieActive", true)
+                put("headsetViewFailed", movie.viewFailed)
+            }
+            if (movie?.failed == true || movie?.expired() == true) put("networkPlaybackFailed", true)
+            val available = headset != null && (it.currentDocument() != null ||
+                (movie != null && networkView == null && !movie.failed && !movie.expired() && optLong("trackRevision") > 0 && optBoolean("seekable")))
             safeAreaPixels?.let { area -> put("safeAreaPixels", area) }
             put("keepControlsVisible", accessibility?.isTouchExplorationEnabled == true)
             put("immersiveAvailable", available)
-            put("immersiveActive", sentToHeadset != null)
+            put("immersiveActive", sentToHeadset != null || networkView != null)
             if (available) {
                 put("documentRevision", documentRevision)
                 put("layoutPending", layoutPending)
@@ -307,10 +363,12 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                     else if (!stats.isNull("stereoMode")) stereoMode = stats.getString("stereoMode")
                     if (!stats.isNull("projection")) projectionMode = stats.getString("projection")
                     displayAspect = stats.optDouble("displayAspect").takeIf { ratio -> ratio.isFinite() && ratio > 0 }
-                    depthSource = supportsDepthSource(stats)
+                    depthSource = movie?.allowsDepth != false && supportsDepthSource(stats)
                     subtitleTrack = stats.optInt("subtitleTrack", 0)
-                    mediaStatsProbed = stats.optInt("width") > 0 && !stats.isNull("transfer")
+                    hasPicture = stats.optInt("width") > 0 && stats.optInt("height") > 0
+                    mediaStatsProbed = hasPicture && !stats.isNull("transfer")
                 }
+                if (movie != null) put("immersiveAvailable", hasPicture)
                 stereoMode?.let { mode -> put("stereoMode", mode) }
                 projectionMode?.let { mode -> put("projectionMode", mode) }
                 displayAspect?.let { ratio -> put("displayAspect", ratio) }
@@ -322,10 +380,10 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     }
     @Command fun saveHeadsetLayout(invoke: Invoke) {
         host.runOnUiThread {
-            val uri = video?.currentDocument()
+            val key = layoutKey()
             val args = invoke.getArgs()
             val revision = args.optLong("documentRevision", -1)
-            if (headset == null || uri == null || revision != documentRevision) {
+            if (headset == null || key == null || networkView != null || !ownsMovie(args) || revision != documentRevision) {
                 invoke.reject("The selected headset movie has changed")
                 return@runOnUiThread
             }
@@ -343,10 +401,10 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             }
             try {
                 headsetIO.execute {
-                    val result = runCatching { HeadsetLayouts.write(layoutDatabase, uri.toString(), layout?.toString() ?: "null") }
+                    val result = runCatching { HeadsetLayouts.write(layoutDatabase, key, layout?.toString() ?: "null") }
                     host.runOnUiThread {
                         result.fold(onSuccess = {
-                            if (revision == documentRevision && video?.currentDocument() == uri) savedLayout = layout
+                            if (revision == documentRevision && layoutKey() == key) savedLayout = layout
                             invoke.resolve()
                         }, onFailure = { invoke.reject("Could not save the headset layout: " + it.message) })
                     }
@@ -375,13 +433,15 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             if (preparingDepth) { invoke.reject("The depth model is being prepared"); return@runOnUiThread }
             val args = invoke.getArgs()
             if (args.isNull("depth")) { launchImmersive(invoke, null); return@runOnUiThread }
-            val uri = video?.currentDocument()
+            val movie = network
+            val key = layoutKey()
             val revision = documentRevision
             try {
                 val descriptor = args.getJSONObject("depth")
                 val strength = descriptor.getDouble("strength")
                 val info = JSONObject(requireNotNull(video).statistics())
-                require(headset != null && uri != null && sentToHeadset == null && args.optLong("documentRevision", -1) == revision &&
+                require(headset != null && key != null && ownsMovie(args) && movie?.allowsDepth != false && movie?.expired() != true && movie?.failed != true &&
+                    networkView == null && sentToHeadset == null && args.optLong("documentRevision", -1) == revision &&
                     strength > 0 && strength <= 1 && args.optString("packing") == "mono" &&
                     args.optString("projection") in setOf("flat", "cylinder") && depthDevice.isDone && depthDevice.get() &&
                     supportsDepthSource(info)) { "Depth playback requires a supported SDR mono movie" }
@@ -393,12 +453,12 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                             "The selected model does not support this picture aspect ratio"
                         }
                         DepthModelFiles.install(host.noBackupFilesDir, host.assets::open, plugin) {
-                            host.isDestroyed || revision != documentRevision
+                            host.isDestroyed || revision != documentRevision || movie?.expired() == true
                         }
                     }
                     host.runOnUiThread {
                         preparingDepth = false
-                        if (host.isDestroyed || revision != documentRevision || video?.currentDocument() != uri)
+                        if (host.isDestroyed || revision != documentRevision || layoutKey() != key || movie?.expired() == true)
                             invoke.reject("The selected headset movie has changed")
                         else files.fold(onSuccess = { launchImmersive(invoke, it) },
                             onFailure = { invoke.reject("Could not prepare the depth model: " + it.message) })
@@ -413,15 +473,17 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
 
     private fun launchImmersive(invoke: Invoke, depth: DepthModelFiles?) = withVideo(invoke) { surface ->
         val launcher = headset ?: throw IllegalStateException("Headset playback is unavailable")
-        val uri = surface.currentDocument() ?: throw IllegalStateException("Choose a local document")
-        check(sentToHeadset == null) { "Headset playback is already open" }
+        val uri = surface.currentDocument()
+        val movie = network
+        check(uri != null || (movie != null && !movie.expired() && !movie.failed)) { "Choose an authorized video" }
+        check(sentToHeadset == null && networkView == null) { "Headset playback is already open" }
         val info = org.json.JSONObject(surface.statistics())
         require(info.optInt("width") > 0 && info.optInt("height") > 0 && info.optBoolean("seekable")) {
             "Choose a seekable video with known dimensions"
         }
         val toneMap = info.optString("transfer") in setOf("pq", "hlg")
         val args = invoke.getArgs()
-        require(args.optLong("documentRevision", documentRevision) == documentRevision) { "The selected headset movie has changed" }
+        require(ownsMovie(args) && args.optLong("documentRevision", if (movie == null) documentRevision else -1) == documentRevision) { "The selected headset movie has changed" }
         val projection = listOf("flat", "cylinder", "180", "360", "fisheye", "cubemap", "eac", "cubemap-1x6").indexOf(args.getString("projection"))
         val packing = listOf("mono", "full-sbs", "half-sbs", "full-tab", "half-tab").indexOf(args.getString("packing"))
         require(projection >= 0 && packing >= 0) { "Unknown immersive video layout" }
@@ -449,10 +511,11 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 && convergenceDegrees in -2.0..2.0) {
             "The screen dimensions are outside the supported range"
         }
-        val paused = surface.status().getBoolean("paused")
+        val state = surface.status()
+        val paused = state.getBoolean("paused")
         val pose = info.optJSONArray("projectionPose")
-        val request = Intent(host, QuestActivity::class.java).setData(uri)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val request = Intent(host, QuestActivity::class.java)
+            .putExtra("duration", state.optDouble("duration", 0.0))
             .putExtra("position", surface.currentTime()).putExtra("paused", paused)
             .putExtra("audioTrack", surface.preferredAudioTrack()).putExtra("flatSubtitleTrack", surface.preferredSubtitleTrack())
             .putExtra("width", width).putExtra("height", info.getInt("height")).putExtra("hevcStereo", multiview)
@@ -468,9 +531,10 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             .putExtra("convergenceDegrees", convergenceDegrees.toFloat())
             .putExtra("subtitleTrack", selectedSubtitle).putExtra("subtitleDistanceMetres", subtitleDistance.toFloat())
             .putExtra("surroundings", args.optBoolean("surroundings", false))
+        if (uri != null) request.setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         if (depth != null) {
             val plugin = depth.plugin
-            require(projection in 0..1 && packing == 0 && supportsDepthSource(info) &&
+            require(movie?.allowsDepth != false && projection in 0..1 && packing == 0 && supportsDepthSource(info) &&
                 plugin.acceptsSource(width, info.getInt("height"), info.getDouble("displayAspect"))) { "The movie no longer supports depth playback" }
             val standard = when (info.optString("colorMatrix")) {
                 "bt.709" -> MediaFormat.COLOR_STANDARD_BT709
@@ -494,6 +558,16 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 .putExtra("depthStrength", args.getJSONObject("depth").getDouble("strength").toFloat())
         }
         headsetNotice = null
+        if (movie != null) {
+            val tracks = JSONObject(surface.tracks()).getJSONArray("tracks")
+            val audio = (0 until tracks.length()).asSequence().map(tracks::getJSONObject)
+                .firstOrNull { it.optString("kind") == "audio" && it.optBoolean("selected") }
+            movie.audio = audio?.getInt("id") ?: surface.preferredAudioTrack()
+            movie.subtitle = if (movie.subtitleUrl != null) 0 else info.optInt("subtitleTrack", 0)
+            request.putExtra("audioTrack", movie.audio).putExtra("flatSubtitleTrack", movie.subtitle)
+            launchNetworkView(surface, movie, request)
+            return@withVideo null
+        }
         // Release the flat decoder and Android window before the OpenXR process opens its own.
         surface.stop()
         sentToHeadset = request
@@ -504,24 +578,139 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         }
         null
     }
+    private fun scheduleExpiry(movie: LibraryMovie, surface: PlaybackSurface) {
+        val expire = Runnable {
+            if (network !== movie) return@Runnable
+            if (!movie.expired()) { scheduleExpiry(movie, surface); return@Runnable }
+            documentRevision++
+            movie.failed = true
+            val lease = networkView
+            if (lease != null) lease.revoke()
+            else {
+                runCatching { surface.status() }.getOrNull()?.let { state ->
+                    movie.clock = QuestStreamLease.Clock(state.optDouble("time", 0.0), state.optDouble("duration", 0.0),
+                        state.optBoolean("paused", true), state.optBoolean("ended"))
+                }
+                surface.stop()
+            }
+            wakeLibrary()
+        }
+        expiry = expire
+        main.postDelayed(expire, (movie.expiresAt - System.currentTimeMillis()).coerceAtLeast(0))
+    }
+
+    private fun launchNetworkView(surface: PlaybackSurface, movie: LibraryMovie, request: Intent) {
+        movie.viewFailed = false
+        val source = Bundle().apply {
+            putString("url", movie.url)
+            movie.subtitleUrl?.let { putString("subtitleUrl", it) }
+            putDouble("audioDelay", movie.audioDelay)
+            putDouble("subtitleDelay", movie.subtitleDelay)
+        }
+        val initial = QuestStreamLease.Clock(request.getDoubleExtra("position", 0.0), request.getDoubleExtra("duration", 0.0),
+            request.getBooleanExtra("paused", true), false)
+        val lease = QuestStreamLease(source, movie.expiresAt, initial, object : QuestStreamLease.Listener {
+            private var lastNotification = 0L
+            private var paused = initial.paused
+            override fun sampled(lease: QuestStreamLease) {
+                val clock = lease.clock()
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastNotification < 1000 && paused == clock.paused && !clock.ended) return
+                lastNotification = now
+                paused = clock.paused
+                main.post { if (networkView === lease) wakeLibrary() }
+            }
+            override fun finished(lease: QuestStreamLease, outcome: Int) {
+                main.post { finishNetworkView(lease, movie, outcome) }
+            }
+        })
+        request.putExtras(Bundle().apply { putBinder(QuestStreamLease.EXTRA, lease) })
+        surface.stop()
+        networkView = lease
+        try {
+            host.startActivity(request)
+            // Covers a launch that never reaches the private Activity or dies before it claims the Binder.
+            main.postDelayed({
+                if (networkView === lease && !lease.claimed()) { movie.failed = true; lease.revoke() }
+            }, 30000)
+        } catch (error: RuntimeException) {
+            lease.revoke()
+            throw IllegalStateException("Could not open headset playback")
+        }
+    }
+
+    private fun finishNetworkView(lease: QuestStreamLease, movie: LibraryMovie, outcome: Int) {
+        if (networkView !== lease) return
+        networkView = null
+        if (network === movie && !host.isDestroyed) {
+            val clock = lease.clock()
+            movie.clock = clock
+            movie.viewFailed = outcome == QuestStreamLease.VIEW_FAILED
+            movie.failed = movie.failed || movie.expired() || (outcome != QuestStreamLease.RETURNED && !movie.viewFailed)
+            documentRevision++
+            if (!movie.failed && !clock.ended) {
+                resetProbe()
+                try {
+                    movie.subtitleUrl = null // The library reattaches the selected external track to the new revision.
+                    requireNotNull(video).openNetwork(movie.url, movie.title, clock.time, clock.paused, false, movie.audio, movie.subtitle)
+                    readLayout(movie.layoutKey)
+                } catch (_: Exception) { movie.failed = true }
+            }
+            wakeLibrary()
+        }
+        stopping.forEach { it.resolve(clockResult(lease.clock())) }
+        stopping.clear()
+    }
+
+    private fun clockResult(clock: QuestStreamLease.Clock) = JSObject().apply {
+        put("time", clock.time)
+        put("duration", clock.duration)
+        put("paused", clock.paused)
+        put("ended", clock.ended)
+    }
+
     @Command fun tracks(invoke: Invoke) = withVideo(invoke) { JSObject(it.tracks()) }
     @Command fun openNetwork(invoke: Invoke) = withVideo(invoke) { surface ->
-        check(sentToHeadset == null) { "Return from headset view first" }
+        check(sentToHeadset == null && networkView == null && pendingChoice == null) { "The playback surface is in use" }
         val args = invoke.getArgs()
         selectionError = null
         headsetNotice = null
-        subtitleTrack = -1
-        surface.openNetwork(args.getString("url"), args.getString("title"), args.getDouble("seconds"), args.getBoolean("paused"))
+        val url = args.getString("url")
+        val title = args.getString("title")
+        val protectedContent = args.optBoolean("protectedContent")
+        val grant = args.optJSONObject("headsetMovie")
+        val movie = if (quest3 && !protectedContent && grant != null) {
+            val key = MessageDigest.getInstance("SHA-256").digest(grant.getString("layoutKey").toByteArray())
+                .joinToString("") { "%02x".format(it) }
+            val sessionId = grant.getString("sessionId")
+            require(sessionId.isNotBlank()) { "Missing playback session" }
+            LibraryMovie(sessionId, url, title, "library:$key", grant.optLong("expiresAtMs", Long.MAX_VALUE), grant.getBoolean("allowsDepth"))
+                .also { require(!it.expired()) { "Playback authorization ended" } }
+        } else null
+        clearNetwork()
+        documentRevision++
+        resetProbe()
+        surface.openNetwork(url, title, args.getDouble("seconds"), args.getBoolean("paused"), protectedContent)
+        network = movie
+        if (movie != null) {
+            readLayout(movie.layoutKey)
+            if (movie.expiresAt != Long.MAX_VALUE) scheduleExpiry(movie, surface)
+        }
         null
     }
     @Command fun trackDelay(invoke: Invoke) = withVideo(invoke) { surface ->
         val args = invoke.getArgs()
-        surface.setTrackDelay(args.getLong("revision"), args.getBoolean("subtitle"), args.getDouble("milliseconds"))
+        val subtitle = args.getBoolean("subtitle")
+        val milliseconds = args.getDouble("milliseconds")
+        surface.setTrackDelay(args.getLong("revision"), subtitle, milliseconds)
+        network?.let { if (subtitle) it.subtitleDelay = milliseconds else it.audioDelay = milliseconds }
         null
     }
     @Command fun loadRemoteSubtitle(invoke: Invoke) = withVideo(invoke) { surface ->
         val args = invoke.getArgs()
         val id = surface.loadRemoteSubtitle(args.getLong("revision"), args.getString("url"), args.getString("title"), args.getString("language"))
+        network?.subtitleUrl = args.getString("url")
+        subtitleTrack = id
         JSObject().apply { put("id", id) }
     }
     @Command fun selectTrack(invoke: Invoke) = withVideo(invoke) { surface ->
@@ -531,7 +720,24 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         val id = args.getInt("id")
         require(revision > 0 && id >= 0) { "Invalid playback track selection" }
         surface.selectTrack(revision, subtitle, id)
-        if (subtitle) subtitleTrack = id
+        if (subtitle) {
+            subtitleTrack = id
+            network?.subtitleUrl = null
+        }
+        null
+    }
+    @Command fun updateForegroundMask(invoke: Invoke) = withVideo(invoke) { surface ->
+        val args = invoke.getArgs()
+        surface.updateForegroundMask(args.getLong("revision"), args.getString("update"))
+        null
+    }
+    @Command fun playbackFilter(invoke: Invoke) = withVideo(invoke) { surface ->
+        val args = invoke.getArgs()
+        JSObject().apply { put("value", surface.playbackFilter(args.getLong("revision"), args.getString("request"))) }
+    }
+    @Command fun setVideoShaders(invoke: Invoke) = withVideo(invoke) { surface ->
+        val args = invoke.getArgs()
+        surface.setVideoShaders(args.getLong("revision"), args.getString("selection"))
         null
     }
     @Command fun statistics(invoke: Invoke) = withVideo(invoke) { surface ->
@@ -541,11 +747,26 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     }
     @Command fun seek(invoke: Invoke) = withVideo(invoke) { it.seek(invoke.getArgs().getDouble("seconds")); null }
     @Command fun setPaused(invoke: Invoke) = withVideo(invoke) { it.setPaused(invoke.getArgs().getBoolean("paused")); null }
-    @Command fun stop(invoke: Invoke) = withVideo(invoke) {
-        selectionError = null
-        headsetNotice = null
-        it.stop()
-        null
+    @Command fun stop(invoke: Invoke) {
+        host.runOnUiThread {
+            try {
+                selectionError = null
+                headsetNotice = null
+                documentRevision++
+                val lease = networkView
+                val movie = network
+                val result = if (lease == null && movie != null) {
+                    movie.clock?.let(::clockResult) ?: runCatching { JSObject(video!!.status().toString()) }.getOrNull()
+                } else null
+                clearNetwork()
+                video?.stop()
+                if (lease == null) invoke.resolve(result)
+                else {
+                    stopping.add(invoke)
+                    lease.revoke()
+                }
+            } catch (error: Exception) { invoke.reject("Could not stop playback") }
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -571,6 +792,10 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             headset = null
             documentPicker = null
             pendingChoice = null
+            documentRevision++
+            clearNetwork()
+            networkView?.revoke()
+            panel = null
             headsetIO.shutdown()
             video?.let { it.close(); (it.parent as? ViewGroup)?.removeView(it) }
             video = null

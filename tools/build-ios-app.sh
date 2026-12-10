@@ -23,6 +23,7 @@ pnpm --filter @mediamanager/web build
 cd "$root/apps/tauri/mobile"
 cli=("$root/node_modules/.bin/tauri")
 if [[ ! -f gen/apple/project.yml ]]; then "${cli[@]}" ios init --ci --skip-targets-install; fi
+python3 -B "$root/apps/tauri/playback/mask/catalog.py" "$root/packages/plugins" gen/apple/VideoMasks
 licenses=gen/apple/PlaybackLicenses
 mkdir -p "$licenses"
 cp -R "$prefix/share/licenses/." "$licenses/"
@@ -42,7 +43,9 @@ app = project.fetch('targets').values.find { |target| target['type'] == 'applica
 settings = app.fetch('settings').fetch('base')
 settings['OTHER_LDFLAGS'] = ['$(inherited)', *Shellwords.split(ENV.fetch('MM_PLAYER_LDFLAGS'))]
 files = app.fetch('sources')
-files << { 'path' => 'PlaybackLicenses', 'type' => 'folder', 'buildPhase' => 'resources' } unless files.any? { |s| s.is_a?(Hash) && s['path'] == 'PlaybackLicenses' }
+%w[PlaybackLicenses VideoMasks].each do |dir|
+  files << { 'path' => dir, 'type' => 'folder', 'buildPhase' => 'resources' } unless files.any? { |s| s.is_a?(Hash) && s['path'] == dir }
+end
 info = app.fetch('info').fetch('properties')
 info.merge!('UIFileSharingEnabled' => true, 'LSSupportsOpeningDocumentsInPlace' => true)
 info['NSLocalNetworkUsageDescription'] = 'Connect to media servers on your local network and stream their media.'
@@ -73,6 +76,7 @@ if grep -E '^_(mm_ios_player_|mpv_)' "$link_dir/$rust_target.imports"; then
   exit 1
 fi
 for name in MediaManager ios-sources.json THIRD-PARTY-NOTICES.md; do test -s "$app/PlaybackLicenses/$name"; done
+test -s "$app/VideoMasks/catalog.json"
 shasum -a 256 "$app/$binary"
 if [[ -n ${GITHUB_ENV:-} ]]; then echo "MM_IOS_APP=$app" >> "$GITHUB_ENV"; fi
 echo "$app"

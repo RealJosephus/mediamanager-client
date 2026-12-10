@@ -48,6 +48,51 @@ extension XCTestCase {
 final class SurfaceTests: XCTestCase {
 #if MM_LIBMPV
     @MainActor
+    func testPortraitMasksOnlyTheCommentLayerOnMetal() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--mask-movie"]
+        app.launch()
+        defer { app.terminate() }
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(app.buttons["Open portrait"].waitForExistence(timeout: 20))
+        app.buttons["Open portrait"].tap()
+        XCTAssertTrue(app.staticTexts["Opened portrait"].waitForExistence(timeout: 8))
+        func inspectUntil(_ expected: XCUIElement) {
+            let deadline = Date().addingTimeInterval(20)
+            repeat {
+                app.buttons["Inspect mask"].tap()
+                if expected.waitForExistence(timeout: 1) { return }
+            } while Date() < deadline
+            XCTFail("Unexpected foreground mask state. " + app.debugDescription)
+        }
+        let ready = app.staticTexts.matching(NSPredicate(format: "label MATCHES 'Mask providers [1-9][0-9]* decoder .*'")).firstMatch
+        inspectUntil(ready)
+        let original = ready.label
+        let magenta: ([UInt8]) -> Bool = { $0[0] > 160 && $0[1] < 75 && $0[2] > 160 }
+        let left = CGPoint(x: 0.30, y: 0.5), right = CGPoint(x: 0.70, y: 0.5)
+        app.buttons["Mask on"].tap()
+        try waitForPixel("Comment over background", timeout: 35, at: right, matching: magenta)
+        try waitForPixel("Person clears comment", at: left) { !magenta($0) }
+        if original.contains("videotoolbox") {
+            inspectUntil(app.staticTexts[original.replacingOccurrences(of: "-copy", with: "")])
+        }
+        app.buttons["Seek blue"].tap()
+        try waitForPixel("Mirrored background after seek", at: left, matching: magenta)
+        try waitForPixel("Mirrored person after seek", at: right) { !magenta($0) }
+        app.buttons["Mask off"].tap()
+        try waitForPixel("Cleared comment layer", at: left) { !magenta($0) }
+        inspectUntil(app.staticTexts[original])
+        app.buttons["Mask on"].tap()
+        try waitForPixel("Mask selected again", timeout: 35, at: left, matching: magenta)
+        app.buttons["Movie samples"].tap()
+        XCTAssertTrue(app.staticTexts["Using movie samples"].waitForExistence(timeout: 8))
+        app.buttons["Inspect mask"].tap()
+        XCTAssertTrue(app.staticTexts["Sample layer bypassed masking"].waitForExistence(timeout: 8))
+        try waitForPixel("Detached GPU comment layer", at: left) { !magenta($0) }
+    }
+
+    @MainActor
     func testOneMovieSwitchesBetweenMetalAndLiveVideoToolboxSamples() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

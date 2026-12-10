@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 use tauri::{Manager, WebviewWindow};
 
 struct Playback {
+    protected_content: bool,
     player: NativePlayer<Surface>,
     title: Option<String>,
     local_file: Option<PathBuf>,
@@ -65,6 +66,7 @@ fn open(path: &Path) -> Result<(), String> {
     with_player(|state| {
         state.local_file = None;
         state.player.open(&mpv_path)?;
+        state.protected_content = false;
         if let Err(error) = state.player.set_paused(false) {
             let _ = state.player.stop();
             state.title = None;
@@ -85,9 +87,20 @@ fn open_network(window: WebviewWindow, media: NetworkMedia) -> Result<(), String
     }
     let url = media.validate()?;
     with_player(|state| {
-        state
-            .player
-            .open_at(url.as_str(), media.seconds, media.paused)?;
+        if media.protected_content {
+            state.player.open_protected_at(
+                url.as_str(),
+                media.seconds,
+                media.paused,
+                None,
+                None,
+            )?;
+        } else {
+            state
+                .player
+                .open_at(url.as_str(), media.seconds, media.paused)?;
+        }
+        state.protected_content = media.protected_content;
         state.title = Some(media.title);
         state.local_file = None;
         Ok(())
@@ -99,11 +112,16 @@ fn open_network(window: WebviewWindow, media: NetworkMedia) -> Result<(), String
 struct Status {
     title: Option<String>,
     can_read_local_companion: bool,
+    video_mask_providers: Vec<String>,
+    playback_filters: Vec<mediamanager_native_playback::FilterKind>,
+    video_shader_available: bool,
+    apple_silicon: bool,
+    shader_adapter: Option<String>,
     track_revision: u64,
+    buffering: bool,
     time: f64,
     duration: f64,
     seekable: bool,
-    buffering: bool,
     paused: bool,
     ended: bool,
 }
@@ -127,11 +145,24 @@ fn playback_status(window: WebviewWindow) -> Result<Status, String> {
             Status {
                 title: name,
                 can_read_local_companion: state.local_file.is_some(),
+                video_mask_providers: if state.protected_content {
+                    vec![]
+                } else {
+                    status.video_mask_providers
+                },
+                playback_filters: if state.protected_content {
+                    vec![]
+                } else {
+                    status.playback_filters
+                },
+                video_shader_available: !state.protected_content && status.video_shader_available,
+                apple_silicon: cfg!(all(target_os = "macos", target_arch = "aarch64")),
+                shader_adapter: state.player.shader_adapter(),
                 track_revision: status.track_revision,
+                buffering: status.buffering,
                 time: status.position.unwrap_or_default(),
                 duration: status.duration.unwrap_or_default(),
                 seekable: status.seekable,
-                buffering: status.buffering,
                 paused: status.paused,
                 ended: status.ended,
             },
@@ -147,6 +178,58 @@ fn playback_status(window: WebviewWindow) -> Result<Status, String> {
         });
     }
     Ok(status_out)
+}
+
+#[tauri::command]
+fn update_foreground_mask(
+    window: WebviewWindow,
+    revision: u64,
+    update: String,
+) -> Result<(), String> {
+    if window.label() != "player" {
+        return Err("Player window required".into());
+    }
+    with_player(|state| {
+        if state.protected_content {
+            return Err("Protected video surface".into());
+        }
+        state.player.update_foreground_mask(revision, &update)
+    })
+}
+
+#[tauri::command]
+fn set_video_shaders(
+    window: WebviewWindow,
+    revision: u64,
+    selection: String,
+) -> Result<(), String> {
+    if window.label() != "player" {
+        return Err("Player window required".into());
+    }
+    let cache = window.path().app_cache_dir().map_err(|e| e.to_string())?;
+    with_player(|state| {
+        if state.protected_content {
+            return Err("Protected video surface".into());
+        }
+        state.player.set_video_shaders(revision, &selection, &cache)
+    })
+}
+
+#[tauri::command]
+fn playback_filter(
+    window: WebviewWindow,
+    revision: u64,
+    request: String,
+) -> Result<String, String> {
+    if window.label() != "player" {
+        return Err("Player window required".into());
+    }
+    with_player(|state| {
+        if state.protected_content {
+            return Err("Protected media".into());
+        }
+        state.player.playback_filter(revision, &request)
+    })
 }
 
 #[tauri::command]
@@ -303,11 +386,15 @@ fn setup(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
     }
     let surface = platform::create(window)?;
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    let player = surface.attach(software)?;
+    let mut player = surface.attach(software)?;
     #[cfg(windows)]
-    let player = NativePlayer::attach(surface, software)?;
+    let mut player = NativePlayer::attach(surface, software)?;
+    if let Ok(resources) = window.path().resource_dir() {
+        player.set_mask_directory(resources.join("VideoMasks"));
+    }
     PLAYBACK.with_borrow_mut(|state| {
         *state = Some(Playback {
+            protected_content: false,
             player,
             title: None,
             local_file: None,
@@ -350,6 +437,9 @@ fn main() {
             playback_status,
             playback_statistics,
             playback_tracks,
+            playback_filter,
+            set_video_shaders,
+            update_foreground_mask,
             playback_fingerprint,
             playback_comment_sidecar,
             select_playback_track,

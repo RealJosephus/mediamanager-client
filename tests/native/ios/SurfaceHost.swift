@@ -43,6 +43,9 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
         if sampleMovie {
             buttons = "<button>Open AVC</button> <button>Movie samples</button> <button>Movie Metal</button> <button>Seek blue</button> <button>Play video</button> <button>Pause video</button> <button>Inspect output</button> <button>Close</button>"
         }
+        if ProcessInfo.processInfo.arguments.contains("--mask-movie") {
+            buttons = "<button>Open portrait</button> <button>Mask on</button> <button>Mask off</button> <button>Seek blue</button> <button>Movie samples</button> <button>Inspect mask</button> <button>Close</button>"
+        }
 #endif
         web.loadHTMLString("""
             <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -106,6 +109,45 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
         case "Sample":
             presentDecodedFrame(surface)
 #if MM_LIBMPV
+        case "Open portrait":
+            guard let url = Bundle.main.url(forResource: "portrait", withExtension: "mp4") else { status("Missing portrait"); return }
+            let session = NativePlaybackSession(surface: surface)
+            do { try session.open(url, paused: true); player = session; status("Opened portrait") }
+            catch { status(error.localizedDescription) }
+        case "Inspect mask", "Mask on", "Mask off":
+            do {
+                guard let player, let url = Bundle.main.url(forResource: "foreground-mask-fixture", withExtension: "json"),
+                      let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+                else { status("Missing mask fixture"); return }
+                let state = try player.snapshot()
+                let revision = (state["trackRevision"] as? NSNumber)?.uint64Value ?? 0
+                let providers = state["videoMaskProviders"] as? [String] ?? []
+                if message.body as? String == "Inspect mask" {
+                    if player.usingMovieSamples {
+                        guard providers.isEmpty else { status("Sample layer offered masking"); return }
+                        for key in ["configuration", "scene"] {
+                            let data = try JSONSerialization.data(withJSONObject: fixture[key]!)
+                            do {
+                                try player.updateForegroundMask(revision: revision, update: String(decoding: data, as: UTF8.self))
+                                status("Sample layer accepted mask"); return
+                            } catch { }
+                        }
+                        status("Sample layer bypassed masking")
+                    } else {
+                        let stats = try player.snapshot(statistics: true)
+                        status("Mask providers \(providers.count) decoder \(stats["hardwareDecoder"] as? String ?? "none")")
+                    }
+                } else if message.body as? String == "Mask on" {
+                    for key in ["configuration", "scene"] {
+                        let data = try JSONSerialization.data(withJSONObject: fixture[key]!)
+                        try player.updateForegroundMask(revision: revision, update: String(decoding: data, as: UTF8.self))
+                    }
+                    status("Mask selected")
+                } else {
+                    try player.updateForegroundMask(revision: revision, update: #"{"type":"clear"}"#)
+                    status("Mask cleared")
+                }
+            } catch { status(error.localizedDescription) }
         case "Open AVC":
             guard let url = Bundle.main.url(forResource: "timeline", withExtension: "mkv") else { status("Missing AVC movie"); return }
             let session = NativePlaybackSession(surface: surface)

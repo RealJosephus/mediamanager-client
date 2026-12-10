@@ -404,6 +404,14 @@ fn embeds_gpu_next_resizes_seeks_and_joins_the_video_child() -> Result<(), Box<d
         until("resized surface did not letterbox the source", || {
             green(&surface.pixel(120, 120)) && black(&surface.pixel(120, 10))
         });
+        let revision = common::check_foreground_movie(
+            &mut player,
+            |label, check| until(label, check),
+            |x, y| {
+                let pixel = surface.pixel(x, y);
+                pixel[0] > 170 && pixel[1] < 70 && pixel[2] > 170
+            },
+        )?;
         println!(
             "version={:?}, status={:?}, center={:?}, top={:?}",
             player.version(),
@@ -414,6 +422,11 @@ fn embeds_gpu_next_resizes_seeks_and_joins_the_video_child() -> Result<(), Box<d
         player.set_paused(false)?;
         player.stop()?;
         until("player did not stop", || player.status().idle);
+        assert!(
+            player
+                .update_foreground_mask(revision, r#"{"type":"clear"}"#)
+                .is_err()
+        );
         surface
             .connection
             .configure_window(id, &ConfigureWindowAux::new().width(320).height(180))?

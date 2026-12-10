@@ -28,6 +28,8 @@ import org.json.JSONObject;
 public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.Callback, AutoCloseable {
     static { System.loadLibrary("mediamanager_android"); }
     private final boolean allowSoftwareGpu;
+    private final String shaderTier;
+    private boolean protectedSource;
     private SurfaceView picture;
     private final SurfaceView subtitleLayer;
     private long player;
@@ -52,6 +54,10 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     public PlaybackSurface(Context context, boolean allowSoftwareGpu) {
         super(context);
         this.allowSoftwareGpu = allowSoftwareGpu;
+        android.app.ActivityManager manager = (android.app.ActivityManager)context.getSystemService(Context.ACTIVITY_SERVICE);
+        android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
+        manager.getMemoryInfo(memory);
+        shaderTier = manager.isLowRamDevice() || memory.totalMem <= 3L * 1024 * 1024 * 1024 ? "fast" : "medium";
         int mode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK;
         tvOutput = mode == Configuration.UI_MODE_TYPE_TELEVISION ? new TvVideoOutputPolicy() : null;
         picture = new SurfaceView(context);
@@ -78,21 +84,30 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     public void open(String path) {
         if (path == null || path.isEmpty()) throw new IllegalArgumentException("Select a media file");
         certificateAuthorities = null;
-        openSource(path, new File(path).getName(), 0, false);
+        openSource(path, new File(path).getName(), 0, false, -1, -1, false);
     }
 
     public void openNetwork(String url, String name, double position, boolean startPaused) {
-        requireOpen();
-        certificateAuthorities = PlaybackTrust.systemRoots(getContext());
-        openSource(url, name, position, startPaused);
+        openNetwork(url, name, position, startPaused, false);
     }
 
-    private void openSource(String path, String name, double position, boolean startPaused) {
+    public void openNetwork(String url, String name, double position, boolean startPaused, boolean protectedContent) {
+        openNetwork(url, name, position, startPaused, protectedContent, -1, -1);
+    }
+
+    void openNetwork(String url, String name, double position, boolean startPaused, boolean protectedContent, int audio, int subtitle) {
+        requireOpen();
+        certificateAuthorities = PlaybackTrust.systemRoots(getContext());
+        openSource(url, name, position, startPaused, audio, subtitle, protectedContent);
+    }
+
+    private void openSource(String path, String name, double position, boolean startPaused, int audio, int subtitle, boolean protectedContent) {
         requireOpen();
         setVisibility(VISIBLE);
         cancelOpening();
         if (descriptor != null || directVideo || colorCheck != null || audioTrack != -1 || subtitleTrack != -1) releasePlayer();
-        audioTrack = subtitleTrack = -1;
+        audioTrack = audio;
+        subtitleTrack = subtitle;
         directVideo = false;
         if (tvOutput != null) tvOutput.startTitle();
         document = null;
@@ -101,8 +116,9 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         attachPlayer();
         if (player != 0) {
             if (certificateAuthorities != null) setCertificateAuthorities(player, certificateAuthorities);
-            load(player, path, position, startPaused);
+            loadSource(player, path, position, startPaused, audio, subtitle, 0, protectedContent);
         }
+        protectedSource = protectedContent;
         source = path;
         title = name;
         resumeTime = position;
@@ -121,6 +137,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         setVisibility(VISIBLE);
         cancelOpening();
         releasePlayer();
+        protectedSource = false;
         directVideo = false;
         if (tvOutput != null) tvOutput.startTitle();
         document = uri;
@@ -184,6 +201,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         if (!surfaceReady || player != 0) return;
         SurfaceHolder output = picture.getHolder();
         player = attach(output.getSurface(), subtitleLayer == null ? null : subtitleLayer.getHolder().getSurface(), allowSoftwareGpu);
+        installMaskAssets(player, getContext().getAssets());
         if (directVideo) videoOutput(player, true);
         int width = output.getSurfaceFrame().width(), height = output.getSurfaceFrame().height();
         if (width > 0 && height > 0) resize(player, width, height);
@@ -285,7 +303,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
             if (change == TvVideoOutputPolicy.Change.DIRECT) {
                 android.util.Log.i("MMPlayback", "GPU dropped frames in two consecutive windows: " + state);
                 String transfer = state.optString("transfer");
-                if (Build.VERSION.SDK_INT >= 24 && !"pq".equals(transfer) && !"hlg".equals(transfer))
+                if (!protectedSource && Build.VERSION.SDK_INT >= 24 && !"pq".equals(transfer) && !"hlg".equals(transfer))
                     compareTvOutputs();
                 else if (supportsDirectTransfer(display, transfer))
                     reopenOnOutput(true);
@@ -412,6 +430,12 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         if (state == null) state = new JSONObject()
             .put("time", resumeTime).put("duration", 0).put("paused", paused || title == null).put("ended", false);
         if (tvOutput != null) state.put("outputMode", tvOutput.preference().key);
+        if (protectedSource || directVideo) {
+            state.put("videoShaderAvailable", false);
+            state.put("videoMaskProviders", new org.json.JSONArray());
+        }
+        if (protectedSource) state.put("playbackFilters", new org.json.JSONArray());
+        state.put("videoShaderTier", shaderTier);
         if (outputNotice != null && tvOutput.preference() == TvVideoOutputPolicy.Mode.AUTO) state.put("outputNotice", outputNotice);
         if (colorCheck != null) state.put("paused", paused);
         return state.put("title", title == null ? JSONObject.NULL : title);
@@ -432,6 +456,26 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         chooseTrack(player, revision, subtitle, id);
         if (subtitle) subtitleTrack = id;
         else audioTrack = id;
+    }
+
+    public void updateForegroundMask(long revision, String update) {
+        requireOpen();
+        if (protectedSource || directVideo) throw new IllegalStateException("Foreground mask surface unavailable");
+        updateMask(player, revision, update);
+    }
+
+    public String playbackFilter(long revision, String request) {
+        requireOpen();
+        if (protectedSource) throw new IllegalStateException("Protected media");
+        return filterRequest(player, revision, request);
+    }
+
+    private static native String filterRequest(long player, long revision, String request);
+
+    public void setVideoShaders(long revision, String selection) {
+        requireOpen();
+        if (protectedSource || directVideo) throw new IllegalStateException("Video shader surface unavailable");
+        applyShaders(player, revision, selection, getContext().getCacheDir().getAbsolutePath());
     }
 
     public void setTrackDelay(long revision, boolean subtitle, double milliseconds) {
@@ -457,7 +501,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
             else if (source != null) {
                 attachPlayer();
                 if (certificateAuthorities != null) setCertificateAuthorities(player, certificateAuthorities);
-                loadTracks(player, source, resumeTime, paused || colorCheck != null, audioTrack, subtitleTrack);
+                loadSource(player, source, resumeTime, paused || colorCheck != null, audioTrack, subtitleTrack, 0, protectedSource);
                 scheduleTvCheck();
             }
         } catch (RuntimeException error) { openFailed(error); }
@@ -506,6 +550,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         reader.shutdown();
     }
 
+    private static native void installMaskAssets(long player, android.content.res.AssetManager assets);
     static native long attach(Surface surface, Surface subtitles, boolean software);
     static native void spatialSubtitles(long player, int track, int width, int height);
     static void load(long player, String source, double position, boolean paused) {
@@ -514,15 +559,19 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     static void loadTracks(long player, String source, double position, boolean paused, int audio, int subtitle) {
         loadTracksAtDelay(player, source, position, paused, audio, subtitle, 0);
     }
-    static native void loadTracksAtDelay(long player, String source, double position, boolean paused, int audio, int subtitle, int delayUs);
+    static void loadTracksAtDelay(long player, String source, double position, boolean paused, int audio, int subtitle, int delayUs) {
+        loadSource(player, source, position, paused, audio, subtitle, delayUs, false);
+    }
+    private static native void loadSource(long player, String source, double position, boolean paused, int audio,
+                                          int subtitle, int delayUs, boolean protectedContent);
     static native void pause(long player, boolean paused);
     static native void seekTo(long player, double seconds);
     static native double position(long player);
     static native double audioPts(long player);
     static native String snapshot(long player);
-    private static native void delayTrack(long player, long revision, boolean subtitle, double milliseconds);
-    private static native void setCertificateAuthorities(long player, String path);
-    private static native int addRemoteSubtitle(long player, long revision, String url, String title, String language);
+    static native void delayTrack(long player, long revision, boolean subtitle, double milliseconds);
+    static native void setCertificateAuthorities(long player, String path);
+    static native int addRemoteSubtitle(long player, long revision, String url, String title, String language);
     static native void resize(long player, int width, int height);
     static native void videoOutput(long player, boolean direct);
     static native void hevcStereo(long player);
@@ -530,5 +579,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     static native String info(long player);
     static native String trackList(long player);
     static native void chooseTrack(long player, long revision, boolean subtitle, int id);
+    private static native void updateMask(long player, long revision, String update);
+    private static native void applyShaders(long player, long revision, String selection, String cache);
     static native void release(long player);
 }

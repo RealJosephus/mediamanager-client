@@ -1,16 +1,34 @@
 import { invoke } from '@tauri-apps/api/core';
-import { nativeMovieStage } from './native-stage';
+import { nativeMovieStage, runNative } from './native-stage';
+import { nativeFilterTarget, type FilterTarget } from '@mediamanager/host-core/playback-filters';
+import type { PlaybackFilterKind } from '@mediamanager/plugin-sdk';
+import { shaderHardwareTier, supportsShaderTier, type ShaderTier } from '@mediamanager/host-core/video-shaders';
+import type { ShaderTarget } from './video-shader-target';
 import { mediaTrackLabel } from '@mediamanager/i18n';
 import { nativeDirectVideoProfiles } from '../../tauri/playback/library-profiles';
 import type { PlaybackTracks, TrackKind } from '../../tauri/playback/tracks';
 import type { LibraryPlaybackBackend } from './library-movie-player';
 import type { PlaybackStatistics } from './playback-statistics';
 import type { TransportState } from './transport';
+import type { SourceVideoLimits } from '@mediamanager/plugin-sdk';
+import { allowsDepthFromSource, type SavedHeadsetLayout } from './headset-layout';
+import type { MaskFrameSource } from './video-mask-plan';
 
 export interface NativePlaybackStatus extends TransportState {
-  buffering?: boolean;
   title: string | null;
+  videoLimits?: SourceVideoLimits;
+  immersiveActive?: boolean; immersiveAvailable?: boolean; spatialDepthAvailable?: boolean;
+  documentRevision?: number; layoutPending?: boolean; savedLayout?: SavedHeadsetLayout;
+  stereoMode?: string; projectionMode?: string; displayAspect?: number; hasSubtitles?: boolean;
+  networkPlaybackFailed?: boolean; headsetViewFailed?: boolean;
+  buffering?: boolean;
   trackRevision?: number;
+  videoMaskProviders?: string[];
+  playbackFilters?: PlaybackFilterKind[];
+  videoShaderAvailable?: boolean;
+  videoShaderTier?: ShaderTier;
+  appleSilicon?: boolean;
+  shaderAdapter?: string;
   pictureInPictureAvailable?: boolean;
   keepControlsVisible?: boolean;
   safeAreaPixels?: { top: number; right: number; bottom: number; left: number };
@@ -19,6 +37,13 @@ export interface NativePlaybackStatus extends TransportState {
 export async function readNativeStatistics(): Promise<PlaybackStatistics> {
   const { output, ...details } = await invoke<Omit<PlaybackStatistics, 'pipeline'> & { output: string | null }>('playback_statistics');
   return { ...details, pipeline: output ? 'libmpv · ' + output : 'libmpv' };
+}
+
+export function nativeMaskSource(revision?: number, providers?: readonly string[]): MaskFrameSource | undefined {
+  if (!revision || !providers?.length) return;
+  return { kind: 'native', providers, update: message => runNative(() => invoke<void>('update_foreground_mask', {
+    revision, update: JSON.stringify(message),
+  })) };
 }
 
 function delay(signal: AbortSignal, milliseconds: number) {
@@ -30,32 +55,84 @@ function delay(signal: AbortSignal, milliseconds: number) {
   });
 }
 
+export function nativePlaybackFilters(status: NativePlaybackStatus) {
+  const revision = status.trackRevision;
+  if (!revision || !status.playbackFilters?.length) return;
+  return nativeFilterTarget(status.playbackFilters, request => runNative(() => invoke<string>('playback_filter', { revision, request })));
+}
+
+export function nativeShaderTarget(status: NativePlaybackStatus): ShaderTarget | undefined {
+  const revision = status.trackRevision;
+  if (!revision || !status.videoShaderAvailable) return;
+  const tier = status.videoShaderTier ?? (status.appleSilicon ? 'hq' : shaderHardwareTier(status.shaderAdapter ?? '', true, false));
+  const set = (pluginId: string, assets: readonly string[]) => runNative(() => invoke<void>('set_video_shaders', {
+    revision, selection: JSON.stringify({ pluginId, assets }),
+  }));
+  return { backend: 'mpv', tier: async () => tier, async apply(plan, _allowSdr, signal) {
+    signal.throwIfAborted();
+    if (!supportsShaderTier(tier, plan.tier)) throw new Error('Shader unavailable on this adapter');
+    const applied = set(plan.pluginId, plan.glsl);
+    signal.addEventListener('abort', () => { void set('', []).catch(() => {}); }, { once: true });
+    await applied;
+  } };
+}
+
 export const nativeLibraryPlayback: LibraryPlaybackBackend = {
   nativeSurface: true,
   supportedTypes: () => [],
   decoderAvailable: () => true,
   directVideoProfiles: nativeDirectVideoProfiles,
+  videoLimits: () => runNative(async () => (await invoke<NativePlaybackStatus>('playback_status')).videoLimits),
   async open(_surface, _stage, movie, signal, onError, onTrackError) {
     let status: NativePlaybackStatus = { title: movie.title, time: movie.startTime, duration: 0, paused: true, ended: false };
     let tracks: PlaybackTracks = { revision: 0, tracks: [] };
+    let maskSource: MaskFrameSource | undefined;
+    let filterTarget: FilterTarget | undefined;
+    let shaderTarget: ShaderTarget | undefined;
     let streamStripStats = movie.streamStripStats;
     let timer: number | undefined;
     let closed = false, fullscreen = false;
+    const headsetTitle = movie.headsetMovie?.spatialVideo?.fileName ?? movie.title;
+    const grant = movie.headsetMovie && !movie.protectedContent && !movie.isLive && !movie.groupTransport ? {
+      sessionId: movie.headsetMovie.sessionId, layoutKey: movie.headsetMovie.layoutKey, expiresAtMs: movie.expiresAtMs,
+      allowsDepth: allowsDepthFromSource(headsetTitle, movie.headsetMovie.spatialVideo?.packing),
+    } : undefined;
+    const delays = { audio: 0, subtitle: 0 };
+    let clockChanged: (() => void) | undefined;
     const external = movie.externalSubtitles ?? [];
     const externalByNativeId = new Map<number, number>();
     let externalSelection: number | undefined;
 
     async function readStatus() {
+      const previous = status;
       status = await invoke<NativePlaybackStatus>('playback_status');
+      if (status.networkPlaybackFailed || (movie.expiresAtMs !== undefined && Date.now() >= movie.expiresAtMs))
+        throw new Error('Playback authorization ended');
+      if (previous.trackRevision !== status.trackRevision || previous.playbackFilters?.join('/') !== status.playbackFilters?.join('/')) {
+        filterTarget = movie.protectedContent ? undefined : nativePlaybackFilters(status);
+      }
+      if (previous.trackRevision !== status.trackRevision || previous.videoShaderAvailable !== status.videoShaderAvailable
+        || previous.shaderAdapter !== status.shaderAdapter || previous.videoShaderTier !== status.videoShaderTier
+        || previous.appleSilicon !== status.appleSilicon) shaderTarget = movie.protectedContent ? undefined : nativeShaderTarget(status);
+      if (previous.trackRevision !== status.trackRevision || previous.videoMaskProviders?.join('/') !== status.videoMaskProviders?.join('/')) {
+        maskSource = movie.protectedContent ? undefined : nativeMaskSource(status.trackRevision, status.videoMaskProviders);
+      }
       if (status.trackRevision && status.trackRevision !== tracks.revision) {
         tracks = await invoke<PlaybackTracks>('playback_tracks');
         externalByNativeId.clear();
         const subtitle = external.find(item => item.index === externalSelection);
         if (subtitle) await addSubtitle(subtitle).catch(() => onTrackError?.('subtitle'));
+        for (const kind of ['audio', 'subtitle'] as const) {
+          if (delays[kind]) await invoke('playback_track_delay', { revision: tracks.revision, kind, milliseconds: delays[kind] });
+        }
       }
     }
     async function open(url: string) {
-      await invoke('open_network', { media: { url, title: movie.title, seconds: movie.startTime, paused: true } });
+      signal.throwIfAborted();
+      if (movie.expiresAtMs !== undefined && (!Number.isSafeInteger(movie.expiresAtMs) || Date.now() >= movie.expiresAtMs))
+        throw new Error('Playback authorization ended');
+      await invoke('open_network', { media: { url, title: movie.title, seconds: movie.startTime, paused: true,
+        protectedContent: movie.protectedContent, headsetMovie: grant } });
       const deadline = performance.now() + 20000;
       do {
         signal.throwIfAborted();
@@ -84,9 +161,18 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
         if (!closed && !signal.aborted) { await operation(); await readStatus(); }
       });
     }
+    function refresh() {
+      return session.observe(async () => {
+        if (!closed && !signal.aborted) { await readStatus(); clockChanged?.(); }
+        return !!status.immersiveActive;
+      });
+    }
+    function headsetClock() {
+      void refresh().catch(() => { if (!closed && !signal.aborted) onError('playback'); });
+    }
     function poll() {
       timer = window.setTimeout(() => {
-        void command(async () => {}).then(() => { if (!closed && !signal.aborted) poll(); }, () => {
+        void refresh().then(() => { if (!closed && !signal.aborted) poll(); }, () => {
           if (!closed && !signal.aborted) onError('playback');
         });
       }, 200);
@@ -112,16 +198,45 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
       closed = true;
       clearTimeout(timer);
       try { if (fullscreen) await invoke('fullscreen', { enabled: false }); }
-      finally { await invoke('stop'); }
+      finally {
+        const clock = await invoke<TransportState | null>('stop');
+        if (grant && clock && Number.isFinite(clock.time)) status = { ...status, ...clock };
+      }
     });
     await session.open(signal);
 
-    const delayTrack = (kind: TrackKind, milliseconds: number) => command(() => invoke('playback_track_delay', { revision: tracks.revision, kind, milliseconds }));
+    if (grant) window.addEventListener('quest-playback-clock', headsetClock, { signal });
+    const delayTrack = (kind: TrackKind, milliseconds: number) => command(async () => {
+      await invoke('playback_track_delay', { revision: tracks.revision, kind, milliseconds });
+      delays[kind] = milliseconds;
+    });
     poll();
     return {
+      onClock(sample) { clockChanged = sample; },
+      get headset() {
+        const revision = status.documentRevision;
+        if (!grant || !status.immersiveAvailable || !revision) return;
+        return { title: headsetTitle, packing: movie.headsetMovie?.spatialVideo?.packing,
+          async enter(options: Record<string, unknown>) {
+            await session.requestHeadset(() => {
+              signal.throwIfAborted();
+              return invoke('enter_immersive', { ...options, sessionId: grant.sessionId, documentRevision: revision });
+            });
+            await refresh();
+            return true;
+          },
+          async save(layout: SavedHeadsetLayout | null) {
+            await command(() => invoke('save_headset_layout', { sessionId: grant.sessionId, documentRevision: revision, layout }));
+            return !signal.aborted;
+          },
+        };
+      },
       get chapters() { return tracks.chapters; },
       get pictureInPicture() { return status.pictureInPictureAvailable ? async () => { await command(() => invoke('picture_in_picture')); return true; } : undefined; },
       get nativeDisplay() { return status; },
+      get filterTarget() { return filterTarget; },
+      get shaderTarget() { return shaderTarget; },
+      get maskSource() { return maskSource; },
       async statistics() { return { ...await readNativeStatistics(), streamStripStats }; },
       get audio() {
         const entries = tracks.tracks.filter(track => track.kind === 'audio');

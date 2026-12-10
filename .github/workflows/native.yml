@@ -35,6 +35,10 @@ on:
       - 'tools/patches/mpv-multiview.patch'
       - 'tools/patches/mpv-mkv-subtitle-seek.patch'
       - 'tools/patches/mpv-file-track-selection.patch'
+      - 'tools/patches/mpv-playback-filter-probes.patch'
+      - 'tools/patches/mpv-foreground-mask.patch'
+      - 'tests/native/foreground-mask*'
+      - 'tests/browser/fixtures/mask-*.png'
       - 'tests/native/stereo-pair.c'
   workflow_dispatch:
 
@@ -85,7 +89,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y meson ninja-build pkg-config nasm cargo-c python3-jinja2 libass-dev libdav1d-dev libgnutls28-dev \
             librubberband-dev libx264-dev liblcms2-dev libvulkan-dev libshaderc-dev glslang-dev spirv-tools \
-            libegl-dev libgl-dev libx11-dev libxext-dev libxrandr-dev libxpresent-dev libxss-dev \
+            libegl-dev libgl-dev libgles-dev libx11-dev libxext-dev libxrandr-dev libxpresent-dev libxss-dev \
             libxinerama-dev libxi-dev libxkbcommon-x11-dev libdrm-dev xvfb xauth mesa-vulkan-drivers libgl1-mesa-dri \
             libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev xdotool x11-utils openbox xcompmgr dbus-x11 python3-pil python3-xlib \
             libwayland-dev wayland-protocols sway grim wtype libpulse-dev pulseaudio pulseaudio-utils
@@ -95,7 +99,7 @@ jobs:
         id: native-cache
         with:
           path: .test-input/native/install
-          key: linux-native-${{ runner.arch }}-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-linux*.sh', 'tools/patches/mpv-wayland-embed.patch', 'tools/patches/mpv-spherical-projection.patch', 'tools/patches/mpv-multiview.patch', 'tools/patches/mpv-mkv-subtitle-seek.patch', 'tools/patches/mpv-file-track-selection.patch', 'apps/tauri/playback/multiview/*', 'apps/tauri/playback/wayland/*') }}
+          key: linux-native-${{ runner.arch }}-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-linux*.sh', 'tools/patches/mpv-wayland-embed.patch', 'tools/patches/mpv-spherical-projection.patch', 'tools/patches/mpv-multiview.patch', 'tools/patches/mpv-mkv-subtitle-seek.patch', 'tools/patches/mpv-file-track-selection.patch', 'tools/patches/mpv-playback-filter-probes.patch', 'tools/patches/mpv-foreground-mask.patch', 'apps/tauri/playback/mask/*', 'apps/tauri/playback/multiview/*', 'apps/tauri/playback/wayland/*') }}
       - name: Restore the codec libraries for a player rebuild
         if: steps.native-cache.outputs.cache-hit != 'true'
         id: codecs
@@ -145,6 +149,8 @@ jobs:
           (cd "$NATIVE_HDR_FIXTURES" && sha256sum -c SHA256SUMS)
           export NATIVE_MULTIVIEW_FIXTURE="$PWD/.test-input/multiview/movie/spatial.mov"
           export PKG_CONFIG_PATH="$prefix/lib/pkgconfig"
+          bash tests/native/foreground-mask.sh "$PWD/.test-input/native/mask" "$prefix/bin/ffmpeg"
+          export NATIVE_MASK_FIXTURE="$PWD/.test-input/native/mask/portrait.mkv"
           cc -std=c17 -Wall -Wextra -Werror -Iapps/tauri/playback/multiview \
             tests/native/stereo-pair.c apps/tauri/playback/multiview/stereo_pair.c \
             $(pkg-config --cflags --libs libavcodec libavutil) -o "$RUNNER_TEMP/stereo-pair"

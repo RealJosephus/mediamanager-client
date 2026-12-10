@@ -7,7 +7,10 @@ private struct FingerprintArgs: Decodable { let revision: UInt64 }
 private struct TrackArgs: Decodable { let revision: UInt64; let subtitle: Bool; let id: UInt32 }
 private struct SeekArgs: Decodable { let seconds: Double }
 private struct FullscreenArgs: Decodable { let enabled: Bool }
-private struct NetworkMediaArgs: Decodable { let url: String; let title: String; let seconds: Double; let paused: Bool }
+private struct NetworkMediaArgs: Decodable { let url: String; let title: String; let seconds: Double; let paused: Bool; let protectedContent: Bool? }
+private struct MaskArgs: Decodable { let revision: UInt64; let update: String }
+private struct FilterArgs: Decodable { let revision: UInt64; let request: String }
+private struct ShaderArgs: Decodable { let revision: UInt64; let selection: String }
 private struct TrackDelayArgs: Decodable { let revision: UInt64; let subtitle: Bool; let milliseconds: Double }
 private struct RemoteSubtitleArgs: Decodable { let revision: UInt64; let url: String; let title: String; let language: String }
 
@@ -97,7 +100,7 @@ final class PlaybackPlugin: Plugin {
     @objc func openNetwork(_ invoke: Invoke) {
         withPlayback(invoke) { player in
             let args = try invoke.parseArgs(NetworkMediaArgs.self)
-            try player.openNetwork(args.url, title: args.title, seconds: args.seconds, paused: args.paused)
+            try player.openNetwork(args.url, title: args.title, seconds: args.seconds, paused: args.paused, protectedContent: args.protectedContent ?? false)
             return nil
         }
     }
@@ -120,6 +123,26 @@ final class PlaybackPlugin: Plugin {
         withPlayback(invoke) { player in
             let args = try invoke.parseArgs(TrackArgs.self)
             try player.selectTrack(revision: args.revision, subtitle: args.subtitle, id: args.id)
+            return nil
+        }
+    }
+    @objc func updateForegroundMask(_ invoke: Invoke) {
+        withPlayback(invoke) { player in
+            let args = try invoke.parseArgs(MaskArgs.self)
+            try player.updateForegroundMask(revision: args.revision, update: args.update)
+            return nil
+        }
+    }
+    @objc func playbackFilter(_ invoke: Invoke) {
+        withPlayback(invoke) { player in
+            let args = try invoke.parseArgs(FilterArgs.self)
+            return ["value": try player.playbackFilter(revision: args.revision, request: args.request)]
+        }
+    }
+    @objc func setVideoShaders(_ invoke: Invoke) {
+        withPlayback(invoke) { player in
+            let args = try invoke.parseArgs(ShaderArgs.self)
+            try player.setVideoShaders(revision: args.revision, selection: args.selection)
             return nil
         }
     }

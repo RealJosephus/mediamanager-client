@@ -2032,6 +2032,8 @@ dependencies = [
  "raw-window-handle",
  "serde",
  "serde_json",
+ "sha2",
+ "tempfile",
  "windows-sys 0.61.2",
  "x11rb",
 ]

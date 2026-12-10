@@ -1,7 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { circularLensDegrees, detectHeadsetLayout } from '../../apps/web/src/headset-layout.ts';
+import { allowsDepthFromSource, circularLensDegrees, detectHeadsetLayout } from '../../apps/web/src/headset-layout.ts';
 import type { SavedHeadsetLayout } from '../../apps/web/src/headset-layout.ts';
+
+test('network packing fills missing container metadata and excludes stereo or panoramic sources from conversion', () => {
+  const saved: SavedHeadsetLayout = { projection: 'flat', packing: 'full-sbs', swapEyes: true, convergenceDegrees: 0 };
+  assert.deepEqual(detectHeadsetLayout('Bay.VR180.HSBS.mkv', 'mono', null, saved, 2, 'half-tab'),
+    { projection: '180', packing: 'half-tab', swapEyes: false });
+  assert.deepEqual(detectHeadsetLayout('Bay.HSBS.mkv', 'ab2r', 'equirectangular', saved, 1, 'full-tab'),
+    { projection: '360', packing: 'full-tab', swapEyes: true });
+  assert.equal(detectHeadsetLayout('Bay.HTAB.mkv', 'sbs2l', null, undefined, 32 / 9, 'half-tab').packing, 'full-sbs');
+  assert.equal(detectHeadsetLayout('Bay.mkv', null, null, saved, 16 / 9, 'multiview').packing, null);
+  assert.equal(allowsDepthFromSource('Bay.mkv'), true);
+  for (const title of ['Bay.HSBS.mkv', 'Bay.VR360.mkv', 'Bay.EAC.mkv', 'Bay.HSBS.FTAB.mkv']) assert.equal(allowsDepthFromSource(title), false);
+  assert.equal(allowsDepthFromSource('Bay.mkv', 'unknown'), false);
+});
 
 test('uses the full decoded width and the declared eye order for multiview HEVC', () => {
   assert.deepEqual(detectHeadsetLayout('Spatial.HSBS.mov', 'mv-hevc-left-right'),

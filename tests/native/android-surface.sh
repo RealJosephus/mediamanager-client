@@ -7,6 +7,9 @@ root=$(pwd)
 sdk="$ANDROID_HOME/build-tools/35.0.0"
 api="$ANDROID_HOME/platforms/android-35/android.jar"
 mkdir -p "$out"/{assets,classes,lib/x86_64}
+python3 -B apps/tauri/playback/mask/catalog.py packages/plugins "$out/assets/VideoMasks"
+bash tests/native/foreground-mask-movie.sh ffmpeg "$out/assets/tv-mask.mp4"
+cp tests/native/foreground-mask-fixture.json "$out/assets/"
 mkdir -p "$out/assets/quest"
 cp apps/tauri/quest/shaders/* "$out/assets/quest/"
 ffmpeg -v error -f lavfi -i 'color=lime:s=128x72:r=8:d=30' -f lavfi -i 'color=magenta:s=128x72:r=8:d=30' \

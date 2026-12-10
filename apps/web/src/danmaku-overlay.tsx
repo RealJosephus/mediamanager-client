@@ -2,11 +2,11 @@ import { useLayoutEffect, useRef } from 'react';
 import type { DanmakuComment } from '@mediamanager/plugin-sdk';
 import { createDanmakuRenderer, type RenderUpdate } from './danmaku-renderer';
 import { startMaskSampling } from './video-mask-sampling';
-import type { MaskFrameSource, MaskPlan } from './video-mask-plan';
+import type { BrowserMaskSource, MaskPlan } from './video-mask-plan';
 
 export function DanmakuOverlay({ comments, readTime, offset, onError, mask, source, onMaskSupport, onMaskError }: {
   comments: readonly DanmakuComment[]; readTime(): number; offset: number; onError(): void;
-  mask: MaskPlan | null; source?: MaskFrameSource; onMaskSupport(supported: boolean): void; onMaskError(): void;
+  mask: MaskPlan | null; source?: BrowserMaskSource; onMaskSupport(supported: boolean): void; onMaskError(): void;
 }) {
   const layer = useRef<HTMLDivElement>(null);
   const latest = useRef({ comments, readTime, offset, onError, onMaskSupport, onMaskError });

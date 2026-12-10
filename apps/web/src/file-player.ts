@@ -17,7 +17,7 @@ import { shaderLifetime, webShaderTarget, type ShaderTarget } from './video-shad
 import type { MaskFrameSource } from './video-mask-plan';
 import { prepareSubtitleFiles, readRemoteSubtitleFonts, readSubtitleFonts, withSubtitleOverlays, type RemoteCaption } from './subtitle-overlays';
 import type { AssDialogueUpdate } from '@mediamanager/libmedia-custom/ass-overlay';
-import type { SourceMatroskaWindows, SourceStreamStripStats } from '@mediamanager/plugin-sdk';
+import type { SourceMatroskaWindows, SourceSpatialVideo, SourceStreamStripStats } from '@mediamanager/plugin-sdk';
 
 type Probe = Awaited<ReturnType<typeof inspectLocalMedia>>;
 type EngineInput = File | string | SeekableMatroskaInput;
@@ -246,6 +246,8 @@ function withOrderedSeeks(playback: FilePlayback, signal: AbortSignal, chapters 
 }
 
 export interface NetworkMovie {
+  headsetMovie?: { sessionId: string; layoutKey: string; spatialVideo?: SourceSpatialVideo };
+  expiresAtMs?: number;
   protectedContent?: boolean;
   groupTransport?: PresentationTransport;
   isLive?: boolean;

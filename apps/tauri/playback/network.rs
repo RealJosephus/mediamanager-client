@@ -13,9 +13,22 @@ pub fn media_url(value: &str) -> Result<tauri::Url, String> {
     Ok(url)
 }
 
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct HeadsetMovie {
+    pub session_id: String,
+    pub layout_key: String,
+    pub allows_depth: bool,
+    pub expires_at_ms: Option<u64>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NetworkMedia {
+    #[serde(default, rename = "protectedContent")]
+    pub protected_content: bool,
+    #[serde(rename = "headsetMovie")]
+    pub headset_movie: Option<HeadsetMovie>,
     pub url: String,
     pub title: String,
     pub seconds: f64,

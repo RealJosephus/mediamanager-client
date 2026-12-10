@@ -1,14 +1,14 @@
 import { useMessages } from '@mediamanager/i18n/react';
 import { i18n } from '@mediamanager/i18n';
-import { pluginInputValues } from '@mediamanager/plugin-sdk';
+import { pluginInputValues, type SourceSpatialVideo } from '@mediamanager/plugin-sdk';
 import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './plugin-fields';
 import { useEffect, useRef, useState } from 'react';
 import { queryDepth, type DepthChoice } from './spatial-depth';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import { circularLensDegrees, detectHeadsetLayout, packings as packingOptions, screens as screenOptions, type Packing, type SavedHeadsetLayout, type Screen } from './headset-layout';
 
-export function HeadsetOptions({ title, stereoMode, projectionMode, displayAspect, hasSubtitles, spatialDepthAvailable, saved, loading, save, enter }: {
-  title: string; stereoMode?: string; projectionMode?: string; displayAspect?: number; hasSubtitles?: boolean; spatialDepthAvailable?: boolean;
+export function HeadsetOptions({ title, sourcePacking, stereoMode, projectionMode, displayAspect, hasSubtitles, spatialDepthAvailable, saved, loading, save, enter }: {
+  title: string; sourcePacking?: SourceSpatialVideo['packing']; stereoMode?: string; projectionMode?: string; displayAspect?: number; hasSubtitles?: boolean; spatialDepthAvailable?: boolean;
   saved?: SavedHeadsetLayout; loading?: boolean;
   save(layout: SavedHeadsetLayout | null): Promise<boolean>; enter(options: Record<string, unknown>): Promise<boolean>;
 }) {
@@ -18,7 +18,7 @@ export function HeadsetOptions({ title, stereoMode, projectionMode, displayAspec
   const [screenChoice, setScreenChoice] = useState<Screen | 'auto'>('auto');
   const [packingChoice, setPackingChoice] = useState<Packing | 'auto'>('auto');
   const [eyeChoice, setEyeChoice] = useState<boolean>();
-  const detected = detectHeadsetLayout(title, stereoMode, projectionMode, saved, displayAspect);
+  const detected = detectHeadsetLayout(title, stereoMode, projectionMode, saved, displayAspect, sourcePacking);
   const views = stereoMode === 'mv-hevc-left-right' || stereoMode === 'mv-hevc-right-left';
   const packingChoices = views ? [{ value: 'mono', label: t('vr:primaryEye') }, { value: 'full-sbs', label: t('vr:bothEyes') }] as const : packings;
   const projection = screenChoice === 'auto' ? detected.projection : screenChoice;

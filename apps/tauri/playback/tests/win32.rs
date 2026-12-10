@@ -1,6 +1,8 @@
 #![cfg(windows)]
 
 mod common;
+#[path = "filters/win32.rs"]
+mod playback_filter_tests;
 
 use mediamanager_native_playback::{NativePlayer, TrackKind};
 use raw_window_handle::{RawWindowHandle, Win32WindowHandle, WindowHandle};
@@ -15,8 +17,13 @@ use windows_sys::w;
 
 struct Surface(HWND);
 
+// GetPixel samples the visible desktop. Only one test window may cover it at a time.
+static DISPLAY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 impl Surface {
     fn new() -> Self {
+        // Screen DC samples use physical pixels, including on scaled Windows desktops.
+        unsafe { SetProcessDPIAware() };
         let hwnd = unsafe {
             CreateWindowExW(
                 WS_EX_TOPMOST,
@@ -88,9 +95,10 @@ fn until(description: &str, mut check: impl FnMut() -> bool) {
 
 #[test]
 fn embeds_d3d11_video_resizes_and_releases_the_hwnd() -> Result<(), Box<dyn std::error::Error>> {
+    let _display = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
     let path = std::env::var("NATIVE_MEDIA_FIXTURE")?;
     let surface = Surface::new();
-    let player = NativePlayer::attach(surface.handle(), true)?;
+    let mut player = NativePlayer::attach(surface.handle(), true)?;
     player.open(&path)?;
     let green = |p: [u8; 3]| p[1] > 170 && p[0] < 60 && p[2] < 60;
     until(
@@ -131,6 +139,14 @@ fn embeds_d3d11_video_resizes_and_releases_the_hwnd() -> Result<(), Box<dyn std:
     until("The native video child did not follow its parent", || {
         green(surface.pixel(120, 120)) && surface.pixel(120, 8).iter().all(|v| *v < 25)
     });
+    let revision = common::check_foreground_movie(
+        &mut player,
+        |label, check| until(label, check),
+        |x, y| {
+            let pixel = surface.pixel(i32::from(x), i32::from(y));
+            pixel[0] > 170 && pixel[1] < 70 && pixel[2] > 170
+        },
+    )?;
     println!(
         "version={:?}, status={:?}, center={:?}, top={:?}",
         player.version(),
@@ -140,12 +156,134 @@ fn embeds_d3d11_video_resizes_and_releases_the_hwnd() -> Result<(), Box<dyn std:
     );
     player.stop()?;
     until("Native playback remained active", || player.status().idle);
+    assert!(
+        player
+            .update_foreground_mask(revision, r#"{"type":"clear"}"#)
+            .is_err()
+    );
     let start = Instant::now();
     drop(player);
     assert!(start.elapsed() < Duration::from_secs(2));
     assert!(unsafe { GetWindow(surface.0, GW_CHILD) }.is_null());
     drop(surface);
     check_subtitle_seeks()
+}
+
+#[test]
+fn renders_selected_shader_on_sdr_frames_and_bypasses_hdr() -> Result<(), Box<dyn std::error::Error>>
+{
+    let _display = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir()?;
+    let surface = Surface::new();
+    let player = NativePlayer::attach(surface.handle(), true)?;
+    let open =
+        |transfer: &str, primaries: &str, matrix: &str| -> Result<(), Box<dyn std::error::Error>> {
+            let movie = dir.path().join(format!("{transfer}.mkv"));
+            // Tag decoded frames as well as the stream. geq otherwise drops the
+            // transfer metadata and recent FFmpeg versions encode untagged SDR.
+            let pattern = format!(
+                "nullsrc=s=64x36:r=2:d=2,geq=lum='if(lt(mod(X+Y,8),4),54,195)':cb=128:cr=128,\
+            setparams=color_trc={transfer}:color_primaries={primaries}:colorspace={matrix}"
+            );
+            let status = std::process::Command::new("ffmpeg")
+                .args([
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    &pattern,
+                    "-c:v",
+                    "ffv1",
+                    "-threads",
+                    "1",
+                    "-color_trc",
+                    transfer,
+                    "-color_primaries",
+                    primaries,
+                    "-colorspace",
+                    matrix,
+                ])
+                .arg(&movie)
+                .status()?;
+            assert!(
+                status.success(),
+                "Cannot generate shader fixture {transfer}"
+            );
+            player.open_at(movie.to_str().unwrap(), 0.0, true)?;
+            Ok(())
+        };
+    open("bt709", "bt709", "bt709")?;
+    let stripes = || surface.pixel(82, 82)[0] < 100 && surface.pixel(92, 92)[0] > 150;
+    until("The paused SDR stripes did not reach gpu-next", || {
+        let s = player.status();
+        s.paused && s.video_shader_available && stripes()
+    });
+    let sample = || {
+        let mut pixels = Vec::new();
+        for y in (11..175).step_by(59) {
+            for x in (13..315).step_by(79) {
+                pixels.push(surface.pixel(x, y)[0]);
+            }
+        }
+        pixels
+    };
+    let baseline = sample();
+    let difference = || {
+        let total: u32 = baseline
+            .iter()
+            .zip(sample())
+            .map(|(a, b)| u32::from(a.abs_diff(b)))
+            .sum();
+        f64::from(total) / baseline.len() as f64
+    };
+    let revision = player.status().track_revision;
+    let fsr = r#"{"pluginId":"shader-pack","assets":["glsl/FSR.glsl"]}"#;
+    let off = r#"{"pluginId":"","assets":[]}"#;
+    let missing = r#"{"pluginId":"shader-pack","assets":["glsl/missing.glsl"]}"#;
+    assert!(
+        player
+            .set_video_shaders(revision + 1, fsr, dir.path())
+            .is_err()
+    );
+    assert!(
+        player
+            .set_video_shaders(revision, missing, dir.path())
+            .is_err()
+    );
+    player.set_video_shaders(revision, fsr, dir.path())?;
+    let mut fsr_difference = 0.0;
+    until("FSR did not change the displayed SDR frame", || {
+        fsr_difference = difference();
+        stripes() && fsr_difference > 2.0
+    });
+    player.set_video_shaders(revision, off, dir.path())?;
+    until(
+        "Disabling shaders did not restore the decoded frame",
+        || difference() <= 1.0,
+    );
+    println!("FSR / direct mean displayed byte difference: {fsr_difference:.2}");
+    for (transfer, gamma) in [("smpte2084", "pq"), ("arib-std-b67", "hlg")] {
+        open(transfer, "bt2020", "bt2020nc")?;
+        until(
+            "The decoded HDR replacement did not reach the output",
+            || {
+                let s = player.status();
+                s.track_revision != 0
+                    && s.track_revision != revision
+                    && s.paused
+                    && player.statistics().transfer.as_deref() == Some(gamma)
+            },
+        );
+        let hdr = player.status();
+        assert!(!hdr.video_shader_available, "{gamma}");
+        assert!(
+            player
+                .set_video_shaders(hdr.track_revision, fsr, dir.path())
+                .is_err()
+        );
+    }
+    Ok(())
 }
 
 fn check_subtitle_seeks() -> Result<(), Box<dyn std::error::Error>> {

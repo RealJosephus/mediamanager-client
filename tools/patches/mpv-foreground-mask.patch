@@ -1,0 +1,345 @@
+diff --git a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -267,6 +267,9 @@
+     ## libplacebo
+     'video/out/placebo/ra_pl.c',
+     'video/out/placebo/utils.c',
++    'video/out/mask-player.c',
++    'video/out/mask-gpu.c',
++    'video/out/mask-vo.c',
+     'video/out/vo_gpu_next.c',
+     'video/out/gpu_next/context.c',
+ 
+diff --git a/options/options.c b/options/options.c
+--- a/options/options.c
++++ b/options/options.c
+@@ -830,6 +830,7 @@
+         {"decoder+vo", 3})},
+     {"video-latency-hacks", OPT_BOOL(video_latency_hacks)},
+ 
++    {"foreground-mask-protected", OPT_BOOL(foreground_mask_protected)},
+     {"untimed", OPT_BOOL(untimed)},
+ 
+     {"stream-dump", OPT_STRING(stream_dump), .flags = M_OPT_FILE},
+diff --git a/options/options.h b/options/options.h
+--- a/options/options.h
++++ b/options/options.h
+@@ -245,6 +245,7 @@
+     int osd_on_seek;
+     bool video_osd;
+ 
++    bool foreground_mask_protected;
+     bool untimed;
+     char *stream_dump;
+     bool stop_playback_on_init_failure;
+diff --git a/player/command.c b/player/command.c
+--- a/player/command.c
++++ b/player/command.c
+@@ -65,6 +65,7 @@
+ #include "options/m_config_frontend.h"
+ #include "options/parse_configfile.h"
+ #include "osdep/getpid.h"
++#include "video/out/mask-player.h"
+ #include "video/out/vo.h"
+ #include "video/csputils.h"
+ #include "video/hwdec.h"
+@@ -3141,6 +3142,12 @@
+                                 mpctx->video_out->driver->name : NULL);
+ }
+ 
++static int mp_property_mask_available(void *ctx, struct m_property *p, int action, void *arg)
++{
++    struct MPContext *mpctx = ctx;
++    return m_property_bool_ro(action, arg, mm_mask_available(mpctx));
++}
++
+ static int mp_property_gpu_context(void *ctx, struct m_property *p, int action, void *arg)
+ {
+     MPContext *mpctx = ctx;
+@@ -4802,6 +4809,7 @@
+     {"vo-passes", mp_property_vo_passes},
+     {"perf-info", mp_property_perf_info},
+     {"current-vo", mp_property_vo},
++    {"foreground-mask-available", mp_property_mask_available},
+     {"current-gpu-context", mp_property_gpu_context},
+     {"container-fps", mp_property_fps},
+     {"estimated-vf-fps", mp_property_vf_fps},
+@@ -5632,6 +5640,26 @@
+     osd_set_bitmaps(mpctx->osd, OSDTYPE_EXTERNAL2, NULL);
+     for (int n = 0; n < 2; n++)
+         mp_image_unrefp(&cmd->overlay_osd[n].packed);
++}
++
++static void cmd_foreground_mask(void *p)
++{
++    struct mp_cmd_ctx *cmd = p;
++    struct MPContext *mpctx = cmd->mpctx;
++    struct vo *vo = mpctx->video_out;
++    int request = cmd->args[1].v.i;
++    struct mm_mask_config config = {
++        .graph = cmd->args[2].v.s,
++        .width = cmd->args[3].v.i, .height = cmd->args[4].v.i,
++        .output_width = cmd->args[5].v.i, .output_height = cmd->args[6].v.i,
++        .channel = cmd->args[7].v.i, .hz = cmd->args[8].v.d,
++        .threshold = cmd->args[9].v.d, .feather = cmd->args[10].v.d,
++        .temporal = cmd->args[11].v.d,
++    };
++    cmd->success = mpctx->playing && mpctx->playing->id == cmd->args[0].v.i64 &&
++                   mm_mask_update(mpctx, request, &config);
++    if (cmd->success && vo)
++        vo_redraw(vo);
+ }
+ 
+ static void cmd_osd_overlay(void *p)
+@@ -8076,6 +8104,18 @@
+                                             OPTDEF_INT(PL_COLOR_TRC_UNKNOWN)}, }},
+     { "overlay-remove", cmd_overlay_remove, { {"id", OPT_INT(v.i)} } },
+ 
++    { "foreground-mask", cmd_foreground_mask, {
++        {"playlist-entry-id", OPT_INT64(v.i64)},
++        {"operation", OPT_CHOICE(v.i, {"configure", VOCTRL_MM_MASK_CONFIGURE},
++             {"scene", VOCTRL_MM_MASK_SCENE}, {"clear", VOCTRL_MM_MASK_CLEAR})},
++        {"data", OPT_STRING(v.s), OPTDEF_STR("")},
++        {"width", OPT_INT(v.i), OPTDEF_INT(0)}, {"height", OPT_INT(v.i), OPTDEF_INT(0)},
++        {"output-width", OPT_INT(v.i), OPTDEF_INT(0)}, {"output-height", OPT_INT(v.i), OPTDEF_INT(0)},
++        {"channel", OPT_INT(v.i), OPTDEF_INT(0)}, {"hz", OPT_DOUBLE(v.d), OPTDEF_DOUBLE(0)},
++        {"threshold", OPT_DOUBLE(v.d), OPTDEF_DOUBLE(0)}, {"feather", OPT_DOUBLE(v.d), OPTDEF_DOUBLE(0)},
++        {"temporal", OPT_DOUBLE(v.d), OPTDEF_DOUBLE(0)},
++    }, .is_noisy = true },
++
+     { "osd-overlay", cmd_osd_overlay,
+         {
+             {"id", OPT_INT64(v.i64)},
+@@ -8293,6 +8333,7 @@
+     }
+ 
+     if (event == MPV_EVENT_PLAYBACK_RESTART) {
++        mm_mask_playback_restart(mpctx);
+         ctx->last_seek_time = mp_time_sec();
+         run_command_opts(mpctx);
+     }
+@@ -8305,8 +8346,10 @@
+     if (event == MPV_EVENT_IDLE)
+         run_command_opts(mpctx);
+ 
+-    if (event == MPV_EVENT_END_FILE)
++    if (event == MPV_EVENT_END_FILE) {
++        TA_FREEP(&mpctx->foreground_mask);
+         mp_msg_flush_status_line(mpctx->log, false);
++    }
+ 
+     if (event == MPV_EVENT_END_FILE || event == MPV_EVENT_FILE_LOADED) {
+         // Update chapters - does nothing if something else is visible.
+@@ -8491,6 +8534,8 @@
+     }
+ 
+     if (flags & UPDATE_VO && mpctx->video_out) {
++        if (mpctx->foreground_mask)
++            mm_mask_update(mpctx, VOCTRL_MM_MASK_CLEAR, NULL);
+         struct track *track = mpctx->current_track[0][STREAM_VIDEO];
+         struct mp_pin *filter_src = mpctx->vo_chain ? mpctx->vo_chain->filter_src : NULL;
+         uninit_video_out(mpctx);
+diff --git a/player/core.h b/player/core.h
+--- a/player/core.h
++++ b/player/core.h
+@@ -449,6 +449,7 @@
+ 
+     struct screenshot_ctx *screenshot_ctx;
+     struct command_ctx *command_ctx;
++    struct mm_mask_session *foreground_mask;
+     struct disc_nav_state *disc_nav;
+     // Demuxer parked on an indefinite still frame (DVD/BD menu).
+     bool disc_nav_still_frame;
+diff --git a/player/loadfile.c b/player/loadfile.c
+--- a/player/loadfile.c
++++ b/player/loadfile.c
+@@ -2131,6 +2131,10 @@
+ 
+     process_hooks(mpctx, "on_unload");
+ 
++    // A VO may survive a playlist change. Detach the old model before opening the next decoder.
++    if (mpctx->video_out)
++        vo_control(mpctx->video_out, VOCTRL_MM_MASK_CLEAR, NULL);
++
+     // time to uninit all, except global stuff:
+     reinit_complex_filters(mpctx, true);
+     uninit_audio_chain(mpctx);
+diff --git a/player/playloop.c b/player/playloop.c
+--- a/player/playloop.c
++++ b/player/playloop.c
+@@ -23,6 +23,7 @@
+ 
+ #include "client.h"
+ #include "command.h"
++#include "video/out/mask-player.h"
+ #include "core.h"
+ #include "mpv_talloc.h"
+ #include "screenshot.h"
+@@ -887,6 +888,8 @@
+ {
+     struct vo *vo = mpctx->video_out;
+     int events = vo ? vo_query_and_reset_events(vo, VO_EVENTS_USER) : 0;
++    if (events & VO_EVENT_MM_MASK_FAILED)
++        mm_mask_render_failed(mpctx);
+     if (events & VO_EVENT_RESIZE)
+         mp_notify(mpctx, MP_EVENT_WIN_RESIZE, NULL);
+     if (events & VO_EVENT_WIN_STATE)
+diff --git a/video/decode/vd_lavc.c b/video/decode/vd_lavc.c
+--- a/video/decode/vd_lavc.c
++++ b/video/decode/vd_lavc.c
+@@ -1417,6 +1417,7 @@
+         ctx->hw_probing = false;
+     }
+ 
++    res->hardware_decoded = ctx->use_hwdec;
+     *out_frame = MAKE_FRAME(MP_FRAME_VIDEO, res);
+     return 0;
+ }
+diff --git a/video/mp_image.c b/video/mp_image.c
+--- a/video/mp_image.c
++++ b/video/mp_image.c
+@@ -549,6 +549,7 @@
+ {
+     mp_assert(dst != src);
+ 
++    dst->hardware_decoded = src->hardware_decoded;
+     dst->pict_type = src->pict_type;
+     dst->fields = src->fields;
+     dst->pts = src->pts;
+diff --git a/video/mp_image.h b/video/mp_image.h
+--- a/video/mp_image.h
++++ b/video/mp_image.h
+@@ -97,6 +97,8 @@
+     uint8_t *planes[MP_MAX_PLANES];
+     int stride[MP_MAX_PLANES];
+ 
++    // Includes frames that a hardware decoder copied back to system memory.
++    bool hardware_decoded;
+     int pict_type; // 0->unknown, 1->I, 2->P, 3->B
+     int fields;
+ 
+diff --git a/video/out/vo.h b/video/out/vo.h
+--- a/video/out/vo.h
++++ b/video/out/vo.h
+@@ -48,10 +48,11 @@
+     // For VOCTRL_GET_HIDPI_SCALE changes.
+     VO_EVENT_DPI                        = 1 << 6,
+     VO_EVENT_FOCUS                      = 1 << 7,
++    VO_EVENT_MM_MASK_FAILED             = 1 << 8,
+ 
+     // Set of events the player core may be interested in.
+     VO_EVENTS_USER = VO_EVENT_RESIZE | VO_EVENT_WIN_STATE | VO_EVENT_DPI |
+-                     VO_EVENT_FOCUS | VO_EVENT_AMBIENT_LIGHTING_CHANGED,
++                     VO_EVENT_FOCUS | VO_EVENT_AMBIENT_LIGHTING_CHANGED | VO_EVENT_MM_MASK_FAILED,
+ };
+ 
+ enum mp_voctrl {
+@@ -106,6 +107,11 @@
+     // Retrieve window contents. (Normal screenshots use vo_get_current_frame().)
+     // Deprecated for VOCTRL_SCREENSHOT with corresponding flags.
+     VOCTRL_SCREENSHOT_WIN,              // struct mp_image**
++
++    VOCTRL_MM_MASK_QUERY,
++    VOCTRL_MM_MASK_CONFIGURE,
++    VOCTRL_MM_MASK_SCENE,
++    VOCTRL_MM_MASK_CLEAR,
+ 
+     // A normal screenshot - VOs can react to this if vo_get_current_frame() is
+     // not sufficient.
+diff --git a/video/out/vo_gpu_next.c b/video/out/vo_gpu_next.c
+--- a/video/out/vo_gpu_next.c
++++ b/video/out/vo_gpu_next.c
+@@ -31,6 +31,7 @@
+ #include "config.h"
+ #include "common/common.h"
+ #include "common/stats.h"
++#include "mask-vo.h"
+ #include "misc/io_utils.h"
+ #include "options/m_config.h"
+ #include "options/options.h"
+@@ -135,6 +136,10 @@
+ 
+     pl_log pllog;
+     pl_gpu gpu;
++    struct mm_comment_layer *comments;
++    bool mask_failed;
++    int mask_probe_format;
++    bool mask_import_available;
+     pl_renderer rr;
+     pl_queue queue;
+     pl_swapchain sw;
+@@ -1768,6 +1773,23 @@
+             update_hook_opts_dynamic(p, p->hooks[i], frame->current);
+     }
+ 
++    if (p->comments && !p->want_seek_reset) {
++        const struct pl_frame *source = pl_frame_mix_nearest(&mix);
++        if (source) {
++            struct mp_image *mpi = source->user_data;
++            pl_rect2d picture = {p->dst.x0, p->dst.y0, p->dst.x1, p->dst.y1};
++            if (mpi->params.vflip)
++                MPSWAP(int, picture.y0, picture.y1);
++            if (!mm_comments_draw(p->comments, source, mpi->pts, picture,
++                                  p->osd_res.w, p->osd_res.h, p->paused || frame->still, &target)) {
++                MP_WARN(vo, "Foreground mask unavailable on this surface.\n");
++                p->mask_failed = true;
++                vo_event(vo, VO_EVENT_MM_MASK_FAILED);
++                mm_comments_close(&p->comments);
++            }
++        }
++    }
++
+     // Render frame
+     stats_time_start(p->stats, "render");
+     bool render_ok = pl_render_image_mix(p->rr, &mix, &target, &params);
+@@ -1863,6 +1885,7 @@
+         return;
+ 
+     p->osd_sync++;
++    mm_comments_reset(p->comments);
+     p->osd_res = osd;
+     p->src = src;
+     p->dst = dst;
+@@ -2229,7 +2252,33 @@
+         return VO_TRUE;
+     }
+ 
++    case VOCTRL_MM_MASK_QUERY: {
++        if (p->mask_failed || !mm_mask_supported(p->gpu))
++            return VO_NOTAVAIL;
++        int format = *(int *)data;
++        if (format != IMGFMT_NONE && format != p->mask_probe_format) {
++            struct hwdec_imgfmt_request probe = {.imgfmt = format, .probing = true};
++            // Reuse mpv's interop and device registry. Each driver is probed once per VO.
++            ra_hwdec_ctx_load_fmt(&p->hwdec_ctx, vo->hwdec_devs, &probe);
++            p->mask_probe_format = format;
++            struct ra_hwdec *interop = ra_hwdec_get(&p->hwdec_ctx, format);
++            p->mask_import_available = interop && interop->driver->mapper;
++        }
++        return format == IMGFMT_NONE || p->mask_import_available ? VO_TRUE : VO_NOTAVAIL;
++    }
++    case VOCTRL_MM_MASK_CONFIGURE:
++        mm_comments_close(&p->comments);
++        p->comments = mm_comments_open(vo, p->gpu, p->pllog, data);
++        p->mask_failed = !p->comments;
++        return p->comments ? VO_TRUE : VO_NOTAVAIL;
++    case VOCTRL_MM_MASK_SCENE:
++        return mm_comments_scene(p->comments, data) ? VO_TRUE : VO_NOTAVAIL;
++    case VOCTRL_MM_MASK_CLEAR:
++        mm_comments_close(&p->comments);
++        p->mask_failed = false;
++        return VO_TRUE;
+     case VOCTRL_RESET:
++        mm_comments_reset(p->comments);
+         // Defer until the first new frame (unique ID) actually arrives
+         p->want_seek_reset = true;
+         return VO_TRUE;
+@@ -2484,6 +2533,7 @@
+     if (p->gpu)
+         pl_gpu_finish(p->gpu);
+ 
++    mm_comments_close(&p->comments);
+     pl_queue_destroy(&p->queue); // destroy this first
+     for (int i = 0; i < MP_ARRAY_SIZE(p->osd_state.entries); i++)
+         pl_tex_destroy(p->gpu, &p->osd_state.entries[i].tex);

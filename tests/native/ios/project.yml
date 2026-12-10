@@ -30,6 +30,15 @@ targets:
         buildPhase: resources
       - path: ../../../.test-input/ios-native/timeline.mkv
         buildPhase: resources
+      - path: ../../../.test-input/ios-native/VideoMasks
+        type: folder
+        optional: true
+        buildPhase: resources
+      - path: ../../../.test-input/ios-native/portrait.mp4
+        optional: true
+        buildPhase: resources
+      - path: ../foreground-mask-fixture.json
+        buildPhase: resources
       - path: ../../../LICENSE
         buildPhase: resources
       - path: ../../../.test-input/ios-native/licenses

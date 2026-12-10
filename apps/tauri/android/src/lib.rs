@@ -19,6 +19,20 @@ unsafe extern "C" {
     fn av_jni_set_java_vm(vm: *mut c_void, log_context: *mut c_void) -> jint;
 }
 
+#[link(name = "android")]
+unsafe extern "C" {
+    fn AAssetManager_fromJava(env: *mut jni::sys::JNIEnv, assets: jni::sys::jobject)
+    -> *mut c_void;
+    fn AAssetManager_open(
+        manager: *mut c_void,
+        name: *const std::ffi::c_char,
+        mode: jint,
+    ) -> *mut c_void;
+    fn AAsset_getLength64(asset: *mut c_void) -> i64;
+    fn AAsset_read(asset: *mut c_void, buffer: *mut c_void, count: usize) -> jint;
+    fn AAsset_close(asset: *mut c_void);
+}
+
 type Player = NativePlayer<(GlobalRef, Option<GlobalRef>)>;
 struct SendPlayer(Player);
 // Safety: All access to a Player handle is serialized under the PLAYERS Mutex (H-07).
@@ -99,8 +113,57 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_attach(
     checked(&mut env, result)
 }
 
+// AssetManager is thread-safe. Its Java owner must outlive the borrowed NDK pointer.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_loadTracksAtDelay(
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_installMaskAssets(
+    env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    assets: JObject,
+) {
+    let Ok(owner) = env.new_global_ref(&assets) else {
+        return;
+    };
+    let manager =
+        unsafe { AAssetManager_fromJava(env.get_native_interface(), assets.as_raw()) } as usize;
+    if manager == 0 {
+        return;
+    }
+    let _ = with_player(id, |p| {
+        p.set_mask_resources(move |name, max| {
+            let _keep_alive = &owner;
+            let name = std::ffi::CString::new(format!("VideoMasks/{name}")).ok()?;
+            unsafe {
+                let asset =
+                    NonNull::new(AAssetManager_open(manager as *mut c_void, name.as_ptr(), 2))?;
+                let read = || {
+                    let len = usize::try_from(AAsset_getLength64(asset.as_ptr())).ok()?;
+                    if len > max {
+                        return None;
+                    }
+                    let mut data = vec![0u8; len];
+                    let mut pos = 0;
+                    while pos < len {
+                        let count =
+                            AAsset_read(asset.as_ptr(), data[pos..].as_mut_ptr().cast(), len - pos);
+                        if count <= 0 {
+                            return None;
+                        }
+                        pos += count as usize;
+                    }
+                    Some(data)
+                };
+                let data = read();
+                AAsset_close(asset.as_ptr());
+                data
+            }
+        });
+        Ok(())
+    });
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_loadSource(
     mut env: JNIEnv,
     _: JClass,
     id: jlong,
@@ -110,6 +173,7 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_loadTracks
     audio: jint,
     subtitle: jint,
     delay_us: jint,
+    protected: jboolean,
 ) {
     if !(0..=1_000_000).contains(&delay_us) {
         return checked(&mut env, Err("Invalid headset presentation delay".into()));
@@ -120,6 +184,15 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_loadTracks
         .map_err(|e| e.to_string())
         .and_then(|path| {
             with_player(id, |p| {
+                if protected == JNI_TRUE {
+                    return p.open_protected_at(
+                        &path,
+                        position,
+                        paused == JNI_TRUE,
+                        u32::try_from(audio).ok(),
+                        u32::try_from(subtitle).ok(),
+                    );
+                }
                 p.open_with_presentation_delay(
                     &path,
                     position,
@@ -259,6 +332,45 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_trackList(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_updateMask(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    revision: jlong,
+    update: JString,
+) {
+    let result = (|| {
+        let data: String = env.get_string(&update).map_err(|e| e.to_string())?.into();
+        let rev = u64::try_from(revision).map_err(|_| "Invalid revision")?;
+        with_player(id, |p| p.update_foreground_mask(rev, &data))
+    })();
+    checked(&mut env, result);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_applyShaders(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    revision: jlong,
+    selection: JString,
+    cache: JString,
+) {
+    let result = (|| {
+        let selection: String = env
+            .get_string(&selection)
+            .map_err(|e| e.to_string())?
+            .into();
+        let path: String = env.get_string(&cache).map_err(|e| e.to_string())?.into();
+        let rev = u64::try_from(revision).map_err(|_| "Invalid revision")?;
+        with_player(id, |p| {
+            p.set_video_shaders(rev, &selection, std::path::Path::new(&path))
+        })
+    })();
+    checked(&mut env, result);
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_chooseTrack(
     mut env: JNIEnv,
     _: JClass,
@@ -353,6 +465,24 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_addRemoteS
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_filterRequest(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    revision: jlong,
+    request: JString,
+) -> jstring {
+    let result = (|| {
+        let request: String = env.get_string(&request).map_err(|e| e.to_string())?.into();
+        let reply = with_player(id, |p| p.playback_filter(revision as u64, &request))?;
+        env.new_string(reply)
+            .map(|s| s.into_raw())
+            .map_err(|e| e.to_string())
+    })();
+    checked(&mut env, result)
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_snapshot(
     env: JNIEnv,
     _: JClass,
@@ -362,6 +492,9 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_snapshot(
         let state = p.status();
         serde_json::to_string(&serde_json::json!({
             "trackRevision": state.track_revision,
+            "videoMaskProviders": state.video_mask_providers,
+            "playbackFilters": state.playback_filters,
+            "videoShaderAvailable": state.video_shader_available,
             "buffering": state.buffering,
             "time": state.position.unwrap_or_default(),
             "duration": state.duration.unwrap_or_default(),

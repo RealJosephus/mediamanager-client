@@ -158,7 +158,15 @@ export interface SourceNextUpPage {
   next: number | null;
 }
 
+/** Metadata for the selected edition. fileName is a display basename, never a delivery URL. */
+export interface SourceSpatialVideo {
+  packing?: 'half-sbs' | 'full-sbs' | 'half-tab' | 'full-tab' | 'multiview' | 'unknown';
+  fileName?: string;
+}
+
 export interface SourceVideoDetail {
+  spatialVideo?: SourceSpatialVideo;
+  protectedContent?: boolean;
   id: string;
   type: 'movie' | 'episode';
   title: string;
@@ -214,6 +222,9 @@ export interface SourceMatroskaWindows {
 }
 
 export interface SourcePreparedStream {
+  spatialVideo?: SourceSpatialVideo;
+  /** Absolute deadline of this source-issued playback authorization, when limited. */
+  expiresAtMs?: number;
   id: string;
   /** Secure output only. Hosts must bypass frame sampling and shader presentation. */
   protectedContent?: boolean;
@@ -242,6 +253,15 @@ export interface SourcePrepareOptions {
   maxBitrate?: number;
   audioStreamIndex?: number;
   directVideoProfiles?: readonly SourceDirectVideoProfile[];
+  videoLimits?: SourceVideoLimits;
+}
+
+export interface SourceVideoLimits {
+  videoCodecs: readonly string[];
+  maxWidth: number;
+  maxHeight: number;
+  maxFrameRate: number;
+  maxBitDepth: number;
 }
 
 export interface SourceDirectVideoProfile {

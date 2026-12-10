@@ -12,5 +12,5 @@
     }],
     "security": { "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; frame-src blob: settings-frame: http://settings-frame.localhost https://settings-frame.localhost; connect-src 'self' ipc: http://ipc.localhost http: https: ws: wss:; img-src 'self' blob: data: http: https:; style-src 'self' 'unsafe-inline' blob:; font-src 'self' blob: data:" }
   },
-  "bundle": { "active": false, "icon": ["../../web/public/app-icon-192.png", "icons/app.ico"] }
+  "bundle": { "active": false, "resources": { "gen/VideoMasks/": "VideoMasks/" }, "icon": ["../../web/public/app-icon-192.png", "icons/app.ico"] }
 }

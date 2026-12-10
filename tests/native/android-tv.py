@@ -74,6 +74,56 @@ def assert_source_colors(palette):
                    for actual, expected in zip(palette[location], decoded_palette)), palette
 
 
+def check_mask_playback():
+    adb("logcat", "-c")
+    adb("shell", "am", "start", "-W", "-n", package + "/.TvOutputActivity", "--ez", "mask", "true")
+
+    def pose(name, seconds, decoder, left, right, direct=False):
+        deadline = time.monotonic() + 40
+        state = None
+        counts = None
+        while time.monotonic() < deadline:
+            states = playback_history()
+            state = states[-1] if states else None
+            if (state and state.get("paused") and abs(state["time"] - seconds) < 0.1
+                and state["statistics"].get("hardwareDecoder") == decoder
+                and state["statistics"].get("output") == ("mediacodec_embed" if direct else "gpu-next")
+                and bool(state["videoMaskProviders"]) != direct):
+                data = adb("exec-out", "screencap", "-p")
+                image = Image.open(io.BytesIO(data)).convert("RGB")
+                # Sample the middle of the glyph strip on either side of the known silhouette.
+                counts = []
+                for x in (0.30, 0.70):
+                    region = image.crop((int((x - .025) * image.width), int(.49 * image.height),
+                                         int((x + .025) * image.width), int(.52 * image.height)))
+                    coverage = sum(r > 160 and b > 160 and g < 75 for r, g, b in region.getdata())
+                    counts.append(coverage / (region.width * region.height))
+                if all(value > .25 if ink else value < .02 for value, ink in zip(counts, (left, right))):
+                    (out / (name + ".png")).write_bytes(data)
+                    print(name, decoder, seconds, counts, flush=True)
+                    return
+            time.sleep(.25)
+        raise AssertionError(f"{name}: {state}, glyph coverage {counts}")
+
+    try:
+        pose("mask-off", 1, "mediacodec-copy", False, False)
+        adb("shell", "input", "keyevent", "KEYCODE_M")
+        pose("mask-person-left", 1, "mediacodec", False, True)
+        adb("shell", "input", "keyevent", "KEYCODE_DPAD_RIGHT")
+        pose("mask-person-right", 3, "mediacodec", True, False)
+        adb("shell", "input", "keyevent", "KEYCODE_C")
+        pose("mask-decoder-restored", 3, "mediacodec-copy", False, False)
+        adb("shell", "input", "keyevent", "KEYCODE_M")
+        pose("mask-reselected", 3, "mediacodec", True, False)
+        adb("shell", "input", "keyevent", "KEYCODE_DPAD_CENTER")
+        pose("mask-direct", 3, "mediacodec", False, False, direct=True)
+        adb("shell", "input", "keyevent", "KEYCODE_M")
+        assert b"Direct output rejected mask configuration" in adb("logcat", "-d", "-s", "MMTv:I")
+    finally:
+        (out / "foreground-mask.log").write_bytes(adb("logcat", "-d"))
+        adb("shell", "am", "force-stop", package)
+
+
 def observe(name, predicate, expected, caption=None, tolerance=30):
     deadline = time.monotonic() + 35
     last = None
@@ -115,15 +165,18 @@ try:
     assert 1024 * 1024 <= kb <= 2 * 1024 * 1024, kb
     print("Android TV", adb("shell", "getprop", "ro.build.fingerprint").decode().strip(), kb, "KiB RAM", flush=True)
     install_apk(sys.argv[2], package)
+    check_mask_playback()
     adb("logcat", "-c")
     adb("shell", "am", "start", "-W", "-n", package + "/.TvOutputActivity")
     gpu = observe("gpu", lambda s: s.get("outputMode") == "gpu" and s["statistics"].get("output") == "gpu-next"
                   and 0.1 < s["time"] < 29, (0, 255, 0), "yellow")
     assert gpu["statistics"]["subtitleTrack"] == 1, gpu
+    assert gpu["videoMaskProviders"], gpu
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_CENTER")
     direct = observe("direct", lambda s: s.get("outputMode") == "direct" and s["statistics"].get("output") == "mediacodec_embed"
                      and s["statistics"].get("hardwareDecoder") == "mediacodec" and s["time"] > gpu["time"], (0, 255, 0), "yellow")
     assert direct["title"] == gpu["title"] and abs(direct["duration"] - 60) < 0.2
+    assert not direct["videoMaskProviders"], direct
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_RIGHT")
     observe("direct-seek", lambda s: s["paused"] and abs(s["time"] - 40) < 0.1
             and s["statistics"].get("output") == "mediacodec_embed", (255, 0, 255), "cyan")

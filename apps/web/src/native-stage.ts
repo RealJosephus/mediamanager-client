@@ -13,12 +13,17 @@ export function runNative<T>(operation: () => Promise<T>): Promise<T> {
 
 const local: StageBackend = { kind: 'native-mpv', leave: () => invoke<void>('stop') };
 const headset: StageBackend = { kind: 'openxr', leave() { throw new Error('Return from headset view first'); } };
-interface PanelState { title: string | null; immersiveActive?: boolean }
+interface PanelState { title: string | null; immersiveActive?: boolean; libraryMovieActive?: boolean }
 
 const panelOwnsStage = () => !stages.active || stages.active === local || stages.active === headset;
 
 async function observe<T extends PanelState>() {
-  const status = await invoke<T>('playback_status');
+  let status = await invoke<T>('playback_status');
+  if (status.libraryMovieActive) {
+    // A replacement WebView cannot adopt the previous library worker's source session.
+    await invoke('stop');
+    status = await invoke<T>('playback_status');
+  }
   // The host can open a startup file and Android can restore a player before the WebView exists.
   await stages.synchronize(status.immersiveActive ? headset : status.title ? local : undefined);
   return status;
@@ -65,6 +70,8 @@ export function nativeMovieStage(open: () => Promise<void>, close: () => Promise
     },
     leave: close,
   };
+  const immersive: StageBackend = { kind: 'openxr', leave: close };
+  const ownsStage = () => stages.active === backend || stages.active === immersive;
   return {
     open: (signal: AbortSignal) => runNative(async () => {
       signal.throwIfAborted();
@@ -73,6 +80,16 @@ export function nativeMovieStage(open: () => Promise<void>, close: () => Promise
     command: (operation: () => Promise<void>) => runNative(async () => {
       if (stages.active === backend) await operation();
     }),
-    close: () => runNative(async () => { await stages.release(backend); }),
+    observe: (read: () => Promise<boolean>) => runNative(async () => {
+      if (!ownsStage()) return;
+      const owner = await read() ? immersive : backend;
+      if (stages.active !== owner) await stages.synchronize(owner);
+    }),
+    // Android validates the media revision again after model installation. Stop must be able to revoke it mid-download.
+    requestHeadset: (operation: () => Promise<void>) => runNative(async () => {
+      if (stages.active !== backend) throw new Error('The playback surface is in use');
+      return { result: operation() };
+    }).then(request => request.result),
+    close: () => runNative(async () => { if (ownsStage()) await stages.release(stages.active!); }),
   };
 }

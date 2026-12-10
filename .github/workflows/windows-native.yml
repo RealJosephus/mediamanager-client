@@ -20,11 +20,17 @@ on:
       - 'apps/web/**'
       - 'tests/native/windows-desktop.py'
       - 'tests/native/windows-library.mjs'
+      - 'tests/native/windows-library-music.mjs'
+      - 'tests/integration/music-source.mjs'
       - 'tests/native/track-fixture.py'
       - 'pnpm-lock.yaml'
       - 'tools/build-native-windows.sh'
       - 'tools/patches/mpv-mkv-subtitle-seek.patch'
       - 'tools/patches/mpv-file-track-selection.patch'
+      - 'tools/patches/mpv-playback-filter-probes.patch'
+      - 'tools/patches/mpv-foreground-mask.patch'
+      - 'tests/native/foreground-mask*'
+      - 'tests/browser/fixtures/mask-*.png'
   workflow_dispatch:
 
 permissions:
@@ -74,7 +80,7 @@ jobs:
         id: native-cache
         with:
           path: .test-input/native/install
-          key: windows-native-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-windows.sh', 'tools/patches/mpv-mkv-subtitle-seek.patch', 'tools/patches/mpv-file-track-selection.patch') }}
+          key: windows-native-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-windows.sh', 'tools/patches/mpv-mkv-subtitle-seek.patch', 'tools/patches/mpv-file-track-selection.patch', 'tools/patches/mpv-playback-filter-probes.patch', 'tools/patches/mpv-foreground-mask.patch', 'apps/tauri/playback/mask/*') }}
       - name: Build GPL libmpv and FFmpeg for the Win32 host
         if: steps.native-cache.outputs.cache-hit != 'true'
         shell: msys2 {0}
@@ -93,15 +99,18 @@ jobs:
           export RUSTFLAGS="-Lnative=$(cygpath -m "$prefix/lib")"
           mkdir -p .test-output
           export RUST_BACKTRACE=1 MEDIAMANAGER_MPV_LOG="$(cygpath -m "$PWD/.test-output/native-player.log")"
+          export PKG_CONFIG_PATH="$prefix/lib/pkgconfig"
           export NATIVE_MEDIA_FIXTURE="$(cygpath -m "$PWD/.test-input/native/green video.mkv")"
           export NATIVE_TRACK_FIXTURE="$(cygpath -m "$PWD/.test-input/native/tracks.mkv")"
           export NATIVE_UNINDEXED_TRACK_FIXTURE="$(cygpath -m "$PWD/.test-input/native/tracks-without-cues.mkv")"
+          bash tests/native/foreground-mask.sh "$PWD/.test-input/native/mask" ffmpeg
+          export NATIVE_MASK_FIXTURE="$(cygpath -m "$PWD/.test-input/native/mask/portrait.mkv")"
           python tests/native/track-fixture.py ffmpeg "$NATIVE_TRACK_FIXTURE" --without-cues "$NATIVE_UNINDEXED_TRACK_FIXTURE"
           ffmpeg -loglevel error -f lavfi -i 'color=c=lime:s=128x72:r=24:d=8' -an \
             -c:v ffv1 -threads 1 -flags:v +bitexact -fflags +bitexact "$NATIVE_MEDIA_FIXTURE"
           sha256sum "$NATIVE_MEDIA_FIXTURE" "$prefix"/bin/*mpv*.dll
           cargo test --locked --manifest-path apps/tauri/Cargo.toml -p mediamanager-native-playback \
-            --target x86_64-pc-windows-gnu --test win32 -- --nocapture
+            --target x86_64-pc-windows-gnu --lib --test win32 -- --nocapture
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24.16.0
@@ -155,5 +164,8 @@ jobs:
         if: failure()
         with:
           name: windows-native-playback-diagnostics
-          path: .test-output/
+          path: |
+            .test-output/*.log
+            .test-output/*.png
+          include-hidden-files: true
           if-no-files-found: ignore

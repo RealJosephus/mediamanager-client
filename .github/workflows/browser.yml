@@ -67,6 +67,7 @@ jobs:
       - run: node --test tests/browser/library-storage.test.mjs tests/browser/library-realtime.test.mjs tests/browser/photo-library.test.mjs
       - run: node --test tests/browser/isolation.test.mjs
       - run: node --test tests/browser/music-library.test.mjs
+      - run: node --test tests/browser/quest-library.test.mjs
       - run: |
           sudo apt-get install -y --no-install-recommends p7zip-full
           python3 tests/browser/book-fixtures.py .test-input/books

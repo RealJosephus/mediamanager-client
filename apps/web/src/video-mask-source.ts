@@ -1,4 +1,4 @@
-import type { MaskFrameSource, MaskRect } from './video-mask-plan';
+import type { BrowserMaskSource, MaskRect } from './video-mask-plan';
 import { hasMediaKeys } from './video-shader-target';
 
 export function relativeRect(element: Element, overlay: HTMLElement): MaskRect {
@@ -8,7 +8,7 @@ export function relativeRect(element: Element, overlay: HTMLElement): MaskRect {
 
 type FrameElement = HTMLVideoElement | HTMLCanvasElement;
 
-export function browserMaskSource(element: FrameElement | HTMLDivElement | null, lifetime: AbortSignal): MaskFrameSource | undefined {
+export function browserMaskSource(element: FrameElement | HTMLDivElement | null, lifetime: AbortSignal): BrowserMaskSource | undefined {
   if (!element || lifetime.aborted || typeof createImageBitmap !== 'function') return;
   // The decoder can replace its canvas on a renderer change. Never sample sibling subtitle/OSD layers.
   const read = () => element instanceof HTMLDivElement ? element.querySelector<FrameElement>('video,canvas') : element;

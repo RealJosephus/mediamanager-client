@@ -21,6 +21,9 @@ apply_patch() {
 bash "$(dirname "$patches")/patch-mpv-moltenvk.sh" "$work"
 apply_patch "$work/mpv" "$patches/mpv-mkv-subtitle-seek.patch"
 apply_patch "$work/mpv" "$patches/mpv-file-track-selection.patch"
+apply_patch "$work/mpv" "$patches/mpv-playback-filter-probes.patch"
+apply_patch "$work/mpv" "$patches/mpv-foreground-mask.patch"
+cp "$(dirname "$patches")/../apps/tauri/playback/mask/"mask-{config.h,player.c,player.h,gpu.c,gpu.h,vo.c,vo.h} "$work/mpv/video/out/"
 apply_patch "$work/libplacebo" "$patches/libplacebo-moltenvk-image-copy.patch"
 
 cargo cinstall --release --locked --manifest-path "$work/libdovi/dolby_vision/Cargo.toml" \

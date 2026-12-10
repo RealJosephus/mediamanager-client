@@ -19,6 +19,8 @@ packages=(libavformat libavcodec libavutil)
 settings=()
 extra=
 if [[ -f "$prefix/lib/libmediamanager_ios.a" ]]; then
+  python3 -B apps/tauri/playback/mask/catalog.py packages/plugins "$work/VideoMasks"
+  bash tests/native/foreground-mask-movie.sh ffmpeg "$work/portrait.mp4"
   packages=(mpv "${packages[@]}")
   extra="-L\"$prefix/lib\" -lmediamanager_ios -lobjc"
   settings=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) MM_LIBMPV' 'GCC_PREPROCESSOR_DEFINITIONS=$(inherited) MM_LIBMPV=1')

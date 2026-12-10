@@ -1,13 +1,16 @@
 import { useMessages } from '@mediamanager/i18n/react';
-import { useCallback, useEffect, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Icon, Transport, useIdleControls } from './transport';
 import { StatisticsPanel } from './playback-statistics';
-import { nativeLibraryPlayback, readNativeStatistics, type NativePlaybackStatus } from './native-library-playback';
+import { nativeLibraryPlayback, nativeMaskSource, readNativeStatistics, type NativePlaybackStatus } from './native-library-playback';
 import { openLibrarySource } from './library-source';
 import { leaveLocalStage, panelCommand, readPanelStatus } from './native-stage';
 import type { LibraryHost } from './library-host-port';
 import { DanmakuPanel } from './danmaku-panel';
+import { PlaybackFilterControls } from './playback-filter-controls';
+import { nativePlaybackFilters, nativeShaderTarget } from './native-library-playback';
+import { VideoShaderControls } from './video-shader-controls';
 import { ServerLibrary } from './server-library';
 import { HeadsetOptions } from './headset-options';
 import { NativeTrackMenus } from './native-tracks';
@@ -32,7 +35,12 @@ export function NativePlayerApp() {
   const [libraryOpen, setLibraryOpen] = useState(false), [switching, setSwitching] = useState(false);
   const [state, setState] = useState<Status>({ title: null, time: 0, duration: 0, paused: true, ended: false });
   const [trackList, setTrackList] = useState<PlaybackTracks>();
+  const maskSource = useMemo(() => nativeMaskSource(state.trackRevision, state.videoMaskProviders),
+    [state.videoMaskProviders?.join('/'), state.trackRevision]);
   const media = trackList?.revision === state.trackRevision ? trackList : undefined;
+  const filterTarget = useMemo(() => nativePlaybackFilters(state), [state.trackRevision, state.playbackFilters?.join('/')]);
+  const shaderTarget = useMemo(() => nativeShaderTarget(state),
+    [state.trackRevision, state.videoShaderAvailable, state.shaderAdapter, state.appleSilicon, state.videoShaderTier]);
   useEffect(() => { if (!state.trackRevision) setTrackList(undefined); }, [state.trackRevision]);
   const [error, setError] = useState(''), [immersive, setImmersive] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -108,7 +116,10 @@ export function NativePlayerApp() {
         event.preventDefault(); setSettingsOpen(false); document.getElementById('native-settings-toggle')?.focus();
       }
     }}><StatisticsPanel read={readNativeStatistics} />
+      <PlaybackFilterControls key={'filters-' + state.trackRevision} target={filterTarget} />
+      <VideoShaderControls key={'shader-' + state.trackRevision} target={shaderTarget} />
       {state.trackRevision ? <DanmakuPanel key={'comments-' + state.trackRevision} stage={stage} host={nativeHost}
+        maskSource={maskSource}
         fingerprint={{ title: state.title.replace(/\.[^.]+$/, ''), fileName: state.title, durationSeconds: state.duration }}
         clock={state} readFingerprint={() => invoke('playback_fingerprint', { revision: state.trackRevision })}
         readLocalSidecar={state.canReadLocalCompanion ? () => invoke('playback_comment_sidecar', { revision: state.trackRevision }) : undefined} /> : null}

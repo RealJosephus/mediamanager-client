@@ -4,6 +4,7 @@ import type { RegisteredPluginStatus } from '@mediamanager/host-core';
 import { pluginInputValues, schemaInputError, type DanmakuComment } from '@mediamanager/plugin-sdk';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { NativeCommentOverlay } from './native-comment-overlay';
 import { DanmakuOverlay } from './danmaku-overlay';
 import type { openPluginWorker } from './library-source';
 import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './plugin-fields';
@@ -27,7 +28,8 @@ export function DanmakuLayer({ stage, comments, readTime, offset, onError, sourc
     lifetime?.addEventListener('abort', stop);
     return () => lifetime?.removeEventListener('abort', stop);
   }, [source]);
-  const available = !!source && !blocked && !source.lifetime?.aborted && gpu;
+  const native = source?.kind === 'native' ? source : undefined;
+  const available = !!source && !blocked && !source.lifetime?.aborted && (!!native || gpu);
   const selected = plugins.find(item => item.id === id);
   function choose(plugin: RegisteredPluginStatus) {
     const defaults = defaultValuesForSchema(plugin.manifest.uiSchema);
@@ -37,11 +39,12 @@ export function DanmakuLayer({ stage, comments, readTime, offset, onError, sourc
   useEffect(() => {
     let active = true;
     if (available) void worker.call('listVideoMasks', true).then(items => {
-      if (active) { setPlugins(items); if (items[0]) choose(items[0]); }
+      const eligible = native ? items.filter(p => native.providers.includes(p.id)) : items;
+      if (active) { setPlugins(eligible); if (eligible[0]) choose(eligible[0]); }
     }).catch(() => { if (active) setFailed(true); });
     else { setPlugins([]); setRequested(false); }
     return () => { active = false; };
-  }, [available, worker]);
+  }, [available, worker, native]);
   useEffect(() => {
     let active = true;
     if (available && requested && id && applied) {
@@ -69,8 +72,11 @@ export function DanmakuLayer({ stage, comments, readTime, offset, onError, sourc
       </form>}
     </>}
     {failed && <p role="status">{t('danmaku:maskUnavailable')}</p>}
-    {createPortal(<DanmakuOverlay comments={comments} readTime={readTime} offset={offset} onError={onError}
-      source={source} mask={available && requested ? plan : null} onMaskSupport={setGpu}
+    {createPortal(native && available && requested && plan
+      ? <NativeCommentOverlay target={native} plan={plan} comments={comments} readTime={readTime} offset={offset}
+          failed={() => { setFailed(true); setPlan(null); setRequested(false); }} />
+      : <DanmakuOverlay comments={comments} readTime={readTime} offset={offset} onError={onError}
+      source={source?.kind === 'native' ? undefined : source} mask={available && requested ? plan : null} onMaskSupport={setGpu}
       onMaskError={() => { setFailed(true); setPlan(null); setRequested(false); }} />, stage)}
   </>;
 }

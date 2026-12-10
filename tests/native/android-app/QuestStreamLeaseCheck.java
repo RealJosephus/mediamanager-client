@@ -1,0 +1,46 @@
+package dev.mediamanager.playback;
+
+import android.os.Bundle;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/** Uses the same Binder/Parcel calls as the private decoder Activity. */
+final class QuestStreamLeaseCheck {
+    static void run() throws Exception {
+        Bundle stream = new Bundle();
+        stream.putString("url", "https://owner.example/issued?session=fixture");
+        stream.putString("subtitleUrl", "https://owner.example/sub?session=fixture");
+        QuestStreamLease.Clock initial = new QuestStreamLease.Clock(5, 90, false, false);
+        AtomicInteger samples = new AtomicInteger(), releases = new AtomicInteger();
+        AtomicBoolean failed = new AtomicBoolean(), cancelled = new AtomicBoolean();
+        QuestStreamLease.Listener listener = new QuestStreamLease.Listener() {
+            public void sampled(QuestStreamLease lease) { samples.incrementAndGet(); }
+            public void finished(QuestStreamLease lease, int outcome) { failed.set(outcome == QuestStreamLease.STREAM_FAILED); releases.incrementAndGet(); }
+        };
+        QuestStreamLease lease = new QuestStreamLease(stream, Long.MAX_VALUE, initial, listener);
+        QuestStreamLease.Client player = new QuestStreamLease.Client(lease, () -> cancelled.set(true));
+        Bundle grant = player.open();
+        if (!stream.getString("url").equals(grant.getString("url")) ||
+            !stream.getString("subtitleUrl").equals(grant.getString("subtitleUrl"))) throw new AssertionError("Wrong source");
+        QuestStreamLease.Client stale = new QuestStreamLease.Client(lease, () -> {});
+        if (stale.open() != null || stale.sample(81, 90, false, true)) throw new AssertionError("Second claimant");
+        if (!player.sample(26.5, 90, true, false) || samples.get() != 1 ||
+            lease.clock().time != 26.5 || !lease.clock().paused) throw new AssertionError("Wrong clock");
+        lease.revoke();
+        if (!cancelled.get() || releases.get() != 0 || player.sample(27, 90, true, false))
+            throw new AssertionError("A revoked decoder still owns the source or released its stage too early");
+        player.finish(27.5, 90, true, false, QuestStreamLease.RETURNED);
+        lease.revoke();
+        if (releases.get() != 1 || failed.get() || lease.clock().time != 27.5 || stale.open() != null)
+            throw new AssertionError("Wrong final clock or repeated release");
+        QuestStreamLease expired = new QuestStreamLease(stream, System.currentTimeMillis() - 1, initial, listener);
+        if (new QuestStreamLease.Client(expired, () -> {}).open() != null) throw new AssertionError("Expired stream opened");
+        QuestStreamLease unclaimed = new QuestStreamLease(stream, Long.MAX_VALUE, initial, listener);
+        unclaimed.revoke();
+        if (new QuestStreamLease.Client(unclaimed, () -> {}).open() != null) throw new AssertionError("Revoked stream reopened");
+        QuestStreamLease orphan = new QuestStreamLease(stream, Long.MAX_VALUE, initial, listener);
+        if (new QuestStreamLease.Client(orphan, () -> {}).open() == null) throw new AssertionError("Missing grant");
+        orphan.binderDied();
+        if (!failed.get() || releases.get() != 3 || orphan.claimed()) throw new AssertionError("Orphan decoder");
+    }
+}

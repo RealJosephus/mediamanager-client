@@ -23,5 +23,18 @@ fn main() {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
     }
+    println!("cargo:rerun-if-changed=../../../packages/plugins");
+    println!("cargo:rerun-if-changed=../playback/mask");
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let status = std::process::Command::new(python)
+        .args([
+            "-B",
+            "../playback/mask/catalog.py",
+            "../../../packages/plugins",
+            "gen/VideoMasks",
+        ])
+        .status()
+        .expect("Python 3 is required to package installed video masks");
+    assert!(status.success(), "Cannot package native foreground models");
     tauri_build::build()
 }

@@ -10,6 +10,7 @@ Pod::Spec.new do |s|
   s.license = { :type => 'GPL-3.0-or-later' }
   s.platforms = { :tvos => '16.4' }
   s.static_framework = true
+  s.resources = 'VideoMasks'
   s.swift_version = '5.9'
   s.source_files = '*.swift', 'TVDanmakuVM.{h,mm}'
   s.public_header_files = 'TVDanmakuVM.h'

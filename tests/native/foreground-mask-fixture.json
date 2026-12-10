@@ -1,0 +1,18 @@
+{
+  "configuration": {
+    "type": "configure",
+    "pluginId": "mask-mediapipe-selfie",
+    "modelAsset": "selfie_segmenter_landscape.tflite",
+    "modelMetadataAsset": "model.json",
+    "inputWidth": 256, "inputHeight": 144, "foregroundChannel": 0,
+    "desktopHz": 10, "mobileHz": 7,
+    "confidenceThreshold": 0.5, "featherRadiusPx": 1.5, "temporalAlpha": 1
+  },
+  "scene": {
+    "type": "scene", "width": 256, "height": 144, "font": 24,
+    "cues": [
+      { "start": 0, "end": 5, "fromX": 0, "toX": 0, "y": 60, "color": 16711935,
+        "text": "████████████████████████████████████████████████████████████████" }
+    ]
+  }
+}

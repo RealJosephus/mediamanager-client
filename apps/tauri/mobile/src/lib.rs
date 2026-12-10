@@ -38,7 +38,8 @@ async fn open_network(webview: Webview, media: NetworkMedia) -> Result<Value, St
     }
     let url = media.validate()?;
     call(webview, "openNetwork", json!({
-        "url": url.as_str(), "title": media.title, "seconds": media.seconds, "paused": media.paused,
+        "url": url.as_str(), "title": media.title, "seconds": media.seconds, "paused": media.paused, "protectedContent": media.protected_content,
+        "headsetMovie": media.headset_movie,
     })).await
 }
 
@@ -50,6 +51,61 @@ async fn playback_status(webview: Webview) -> Result<Value, String> {
 #[tauri::command]
 async fn playback_statistics(webview: Webview) -> Result<Value, String> {
     call(webview, "statistics", json!({})).await
+}
+
+#[tauri::command]
+async fn update_foreground_mask(
+    webview: Webview,
+    revision: u64,
+    update: String,
+) -> Result<Value, String> {
+    if webview.label() != "player" {
+        return Err("Player window required".into());
+    }
+    call(
+        webview,
+        "updateForegroundMask",
+        json!({ "revision": revision, "update": update }),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn set_video_shaders(
+    webview: Webview,
+    revision: u64,
+    selection: String,
+) -> Result<Value, String> {
+    if webview.label() != "player" {
+        return Err("Player window required".into());
+    }
+    call(
+        webview,
+        "setVideoShaders",
+        json!({ "revision": revision, "selection": selection }),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn playback_filter(
+    webview: Webview,
+    revision: u64,
+    request: String,
+) -> Result<String, String> {
+    if webview.label() != "player" {
+        return Err("Player window required".into());
+    }
+    let reply = call(
+        webview,
+        "playbackFilter",
+        json!({ "revision": revision, "request": request }),
+    )
+    .await?;
+    reply["value"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| "Invalid playback filter reply".into())
 }
 
 #[tauri::command]
@@ -125,13 +181,17 @@ async fn set_paused(webview: Webview, paused: bool) -> Result<Value, String> {
 #[tauri::command]
 async fn save_headset_layout(
     webview: Webview,
+    session_id: Option<String>,
     document_revision: u64,
     layout: Option<Value>,
 ) -> Result<Value, String> {
+    if webview.label() != "player" {
+        return Err("Player window required".into());
+    }
     call(
         webview,
         "saveHeadsetLayout",
-        json!({ "documentRevision": document_revision, "layout": layout }),
+        json!({ "documentRevision": document_revision, "sessionId": session_id, "layout": layout }),
     )
     .await
 }
@@ -139,6 +199,7 @@ async fn save_headset_layout(
 #[tauri::command]
 async fn enter_immersive(
     webview: Webview,
+    session_id: Option<String>,
     document_revision: Option<u64>,
     projection: String,
     packing: String,
@@ -152,11 +213,14 @@ async fn enter_immersive(
     surroundings: Option<bool>,
     depth: Option<Value>,
 ) -> Result<Value, String> {
+    if webview.label() != "player" {
+        return Err("Player window required".into());
+    }
     call(
         webview,
         "enterImmersive",
         json!({
-            "documentRevision": document_revision,
+            "sessionId": session_id, "documentRevision": document_revision,
             "projection": projection, "packing": packing, "swapEyes": swap_eyes,
             "widthMetres": width_metres, "distanceMetres": distance_metres, "arcDegrees": arc_degrees,
             "convergenceDegrees": convergence_degrees.unwrap_or(0.0), "subtitleDistanceMetres": subtitle_distance_metres,
@@ -229,6 +293,9 @@ pub fn run() {
             playback_status,
             playback_statistics,
             playback_tracks,
+            playback_filter,
+            set_video_shaders,
+            update_foreground_mask,
             playback_fingerprint,
             select_playback_track,
             playback_track_delay,

@@ -172,6 +172,27 @@ async function launch(localFile) {
       assert.equal(drawn, visible, 'Native overlay at ' + seconds + ' seconds');
     }
     await summary.click();
+    const mask = panel.getByRole('switch', { name: 'Keep comments off people' });
+    const accepted = (type, check = () => true) => page.waitForResponse(response => {
+      if (!response.url().endsWith('/update_foreground_mask') || response.request().method() !== 'POST') return false;
+      const { update } = response.request().postDataJSON();
+      const message = JSON.parse(update);
+      return message.type === type && check(message) && response.headers()['tauri-response'] === 'ok';
+    });
+    await Promise.all([
+      accepted('configure', message => message.modelAsset.endsWith('.tflite')),
+      accepted('scene', message => message.cues.length === 0),
+      mask.click(),
+    ]);
+    await page.locator('.native-stage .danmaku-overlay[data-renderer="libmpv"]').waitFor();
+    assert.equal(await canvas.count(), 0);
+    await Promise.all([
+      accepted('scene', message => message.cues.some(cue => cue.text === 'Native comment' && cue.color === 0xff0000)),
+      page.evaluate(() => window.__TAURI_INTERNALS__.invoke('seek', { seconds: 1 })),
+    ]);
+    await Promise.all([accepted('clear'), mask.click()]);
+    await canvas.waitFor();
+    console.log('The packaged WebView2 player selected the native mask, sent timed comments after a seek and restored its canvas.');
     await toggle.click();
     await page.locator('.danmaku-overlay').waitFor({ state: 'detached' });
   }

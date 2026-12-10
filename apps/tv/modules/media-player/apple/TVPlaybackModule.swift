@@ -18,6 +18,7 @@ final class TVPlaybackView: ExpoView {
     private var player: OpaquePointer?
     private var source: String?
     private var networkSource = false
+    private var protectedSource = false
     private var attempted = false
     private var failure: String?
     private var backgrounded = false
@@ -118,18 +119,20 @@ final class TVPlaybackView: ExpoView {
         releasePlayer()
         source = value
         networkSource = false
+        protectedSource = false
         resumePosition = 0.0
         resumePaused = false
         setNeedsLayout()
     }
 
-    func openNetwork(_ address: String, position: Double, paused: Bool) throws {
+    func openNetwork(_ address: String, position: Double, paused: Bool, protectedContent: Bool) throws {
         guard let url = URL(string: address), let scheme = url.scheme?.lowercased(),
               ["http", "https"].contains(scheme), url.host != nil, url.user == nil, url.password == nil, url.fragment == nil,
               position.isFinite, position >= 0 else { throw playbackError("Invalid network video address or position") }
         releasePlayer()
         source = url.absoluteString
         networkSource = true
+        protectedSource = protectedContent
         resumePosition = position
         resumePaused = paused
         setNeedsLayout()
@@ -175,7 +178,10 @@ final class TVPlaybackView: ExpoView {
             failure = "Cannot attach libmpv to the Metal layer"
             return
         }
-        guard mm_ios_player_open(handle, input, resumePosition, resumePaused) else {
+        if let assets = Bundle.main.url(forResource: "VideoMasks", withExtension: nil) {
+            mm_ios_player_set_mask_directory(handle, assets.path)
+        }
+        guard mm_ios_player_open_media(handle, input, resumePosition, resumePaused, protectedSource) else {
             mm_ios_player_destroy(handle)
             failure = "Cannot open the video"
             return
@@ -209,6 +215,16 @@ final class TVPlaybackView: ExpoView {
         var state: [String: Any] = ["time": resumePosition, "duration": 0.0, "paused": true, "ended": false]
         if let player {
             state = try snapshot(player, statistics: false)
+            if protectedSource {
+                state["playbackFilters"] = [String]()
+                state["videoShaderAvailable"] = false
+                state["videoMaskProviders"] = [String]()
+            }
+            if let device = picture.metal.device, ProcessInfo.processInfo.physicalMemory > 3 * 1024 * 1024 * 1024 {
+                state["videoShaderTier"] = device.name.hasPrefix("Apple M") ? "hq" : "medium"
+            } else {
+                state["videoShaderTier"] = "fast"
+            }
             if includeStatistics { state["statistics"] = try snapshot(player, statistics: true) }
             let playing = !backgrounded && (state["paused"] as? Bool == false) && (state["ended"] as? Bool != true)
             updateIdleTimer(playing: playing)
@@ -253,6 +269,29 @@ final class TVPlaybackView: ExpoView {
         }
     }
 
+    func updateForegroundMask(revision: Int, update: String) throws {
+        guard !protectedSource, let player, let revision = UInt64(exactly: revision),
+              mm_ios_player_update_foreground_mask(player, revision, update) else {
+            throw playbackError("Foreground mask surface unavailable")
+        }
+    }
+
+    func playbackFilter(revision: Int, request: String) throws -> String {
+        guard !protectedSource, let player, let revision = UInt64(exactly: revision),
+              let reply = mm_ios_playback_filter(player, revision, request) else {
+            throw playbackError("Playback filter unavailable")
+        }
+        defer { mm_ios_player_free_string(reply) }
+        return String(cString: reply)
+    }
+
+    func setVideoShaders(revision: Int, selection: String) throws {
+        guard !protectedSource, let player, let revision = UInt64(exactly: revision),
+              mm_ios_player_set_video_shaders(player, revision, selection, NSTemporaryDirectory()) else {
+            throw playbackError("Video shader surface unavailable")
+        }
+    }
+
     func loadRemoteSubtitle(revision: Int, url: String, title: String, language: String) throws -> Int {
         guard let player, let revision = UInt64(exactly: revision) else { throw playbackError("Cannot load the subtitle") }
         let id = mm_ios_player_add_remote_subtitle(player, revision, url, title, language)
@@ -277,8 +316,17 @@ public final class TVPlaybackModule: Module {
         View(TVPlaybackView.self) {
             Events("onSurfaceAttached")
             Prop("source") { (view: TVPlaybackView, value: String?) in view.setSource(value) }
-            AsyncFunction("openNetwork") { (view: TVPlaybackView, url: String, _: String, position: Double, paused: Bool) in
-                try view.openNetwork(url, position: position, paused: paused)
+            AsyncFunction("openNetwork") { (view: TVPlaybackView, url: String, _: String, position: Double, paused: Bool, protectedContent: Bool) in
+                try view.openNetwork(url, position: position, paused: paused, protectedContent: protectedContent)
+            }
+            AsyncFunction("updateForegroundMask") { (view: TVPlaybackView, revision: Int, update: String) in
+                try view.updateForegroundMask(revision: revision, update: update)
+            }
+            AsyncFunction("playbackFilter") { (view: TVPlaybackView, revision: Int, request: String) in
+                try view.playbackFilter(revision: revision, request: request)
+            }
+            AsyncFunction("setVideoShaders") { (view: TVPlaybackView, revision: Int, selection: String) in
+                try view.setVideoShaders(revision: revision, selection: selection)
             }
             AsyncFunction("playbackState") { (view: TVPlaybackView, includeStatistics: Bool) in
                 try view.state(includeStatistics: includeStatistics)

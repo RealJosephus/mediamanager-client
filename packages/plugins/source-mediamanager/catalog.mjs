@@ -46,6 +46,34 @@ function subtitleFormat(pathname, codec) {
   if (raw === 'sup' || raw === 'pgssub' || raw === 'pgs') return 'sup';
   if (raw === 'mks' || raw === 'dvdsub' || raw === 'vobsub') return 'mks';
 }
+/**
+ * @param {Record<string, unknown> | undefined} source
+ * @param {Record<string, unknown> | undefined} [item]
+ * @returns {Pick<import('../../plugin-sdk/src/index.ts').SourceVideoDetail, 'spatialVideo' | 'protectedContent'>}
+ */
+function videoMetadata(source, item) {
+  const format = source?.Video3DFormat ?? item?.Video3DFormat;
+  const formats = /** @type {const} */ (['HalfSideBySide', 'FullSideBySide', 'FullTopAndBottom', 'HalfTopAndBottom', 'MVC']);
+  const packings = /** @type {const} */ (['half-sbs', 'full-sbs', 'full-tab', 'half-tab', 'multiview']);
+  const index = typeof format === 'number' ? format : formats.findIndex(value => value === format);
+  const packing = format == null || format === '' || format === 'None' ? undefined : packings[index] ?? 'unknown';
+  const path = source?.Path ?? item?.Path;
+  let fileName;
+  if (typeof path === 'string') {
+    if (path.includes('://')) {
+      // Network shares can also carry filename tags. Discard authority, signed queries and opaque route components.
+      try {
+        const name = decodeURIComponent(new URL(path).pathname.split('/').pop() ?? '');
+        if (/\.[a-z0-9]{2,5}$/i.test(name) && !/[\\/?#]/.test(name)) fileName = name.slice(-255);
+      } catch { /* No usable filename. */ }
+    } else fileName = path.split(/[?#]/, 1)[0]?.split(/[\\/]/).pop()?.slice(-255);
+  }
+  const protectedContent = [source, item].some(value => value?.IsEncrypted === true ||
+    (Array.isArray(value?.DrmInfos) && value.DrmInfos.length > 0) ||
+    (Array.isArray(value?.MediaStreams) && value.MediaStreams.some(track => track?.IsEncrypted === true)));
+  return { ...(packing || fileName ? { spatialVideo: { packing, fileName } } : {}), ...(protectedContent ? { protectedContent } : {}) };
+}
+
 const qualitySteps = [
   { id: 'bitrate:20000000', bitrate: 20000000, label: '1080p · 20 Mbps' },
   { id: 'bitrate:10000000', bitrate: 10000000, label: '1080p · 10 Mbps' },
@@ -179,7 +207,7 @@ function extractProviderIds(raw) {
  *   SeriesId?: string, SeriesName?: string, SeasonId?: string,
  *   ParentIndexNumber?: number, IndexNumber?: number, IndexNumberEnd?: number,
  *   MediaSources?: MediaSourceDto[], UserData?: UserDataDto }} ItemDto
- * @typedef {{ id: string, name: string, duration: number, position: number,
+ * @typedef {{ spatialVideo?: import('../../plugin-sdk/src/index.ts').SourceSpatialVideo, protectedContent?: boolean, id: string, name: string, duration: number, position: number,
  *   chapters: { start: number, title: string }[], container?: string, bitrate?: number, downloadable?: boolean }} MediaVersion
  * @param {ItemDto} item
  * @param {string} [root]
@@ -862,7 +890,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         if (rawSources.some(existing => sameId(String(existing.Id), String(candidate.Id)))) continue;
         rawSources.push(candidate);
       }
-      const fallbackVersion = { id: detail.id, name: detail.title, duration: detail.duration, position: detail.position,
+      const fallbackVersion = { ...videoMetadata(undefined, item), id: detail.id, name: detail.title, duration: detail.duration, position: detail.position,
         chapters: baseChapters, downloadable: item.CanDownload === true, container: item.Container };
       /** @type {MediaVersion[]} */
       const versions = rawSources.length ? await Promise.all(rawSources.map(async source => {
@@ -872,15 +900,19 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         const bitrate = typeof source.Bitrate === 'number' && Number.isFinite(source.Bitrate) && source.Bitrate > 0 ? source.Bitrate : undefined;
         let duration = seconds(source.RunTimeTicks) || detail.duration;
         if (sameId(sourceId, detail.id)) {
-          return { id: sourceId, name, duration, position: detail.position, chapters: baseChapters, container, bitrate,
+          return { ...videoMetadata(source, item), id: sourceId, name, duration, position: detail.position, chapters: baseChapters, container, bitrate,
             downloadable: item.CanDownload === true };
         }
         let position = 0, chapters = /** @type {{ start: number, title: string }[]} */ ([]);
         let downloadable = false;
+        let metadata = videoMetadata(source, rawSources.length === 1 ? item : undefined);
         try {
           /** @type {ItemDto} */
           const versionItem = await (await request(items + '/' + sourceId)).json();
-          downloadable = sameId(String(versionItem.Id), sourceId) && versionItem.CanDownload === true;
+          if (sameId(String(versionItem.Id), sourceId)) {
+            downloadable = versionItem.CanDownload === true;
+            metadata = videoMetadata(source, versionItem);
+          }
           const versionDuration = seconds(versionItem?.RunTimeTicks);
           if (versionDuration > 0) duration = versionDuration;
           position = seconds(versionItem?.UserData?.PlaybackPositionTicks);
@@ -888,7 +920,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         } catch (reason) {
           if (reason instanceof Error && reason.message === 'unauthorized') throw reason;
         }
-        return { id: sourceId, name, duration, position, chapters, container, bitrate, downloadable };
+        return { ...metadata, id: sourceId, name, duration, position, chapters, container, bitrate, downloadable };
       })) : [fallbackVersion];
       const active = (selectedVersionId ? versions.find(entry => sameId(entry.id, selectedVersionId)) : undefined) ?? versions[0] ?? fallbackVersion;
       const activeSource = rawSources.find(source => sameId(String(source.Id), active.id));
@@ -903,7 +935,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         }
       }
       const timelinePreview = readTrickplay(item.Trickplay, detail.id, active.id, root, token);
-      return { ...detail, versionId: active.id, duration: active.duration, position: active.position, chapters: active.chapters,
+      return { ...detail, spatialVideo: active.spatialVideo, protectedContent: active.protectedContent, versionId: active.id, duration: active.duration, position: active.position, chapters: active.chapters,
         segments, timelinePreview, versions };
     },
     /**
@@ -945,16 +977,21 @@ export async function connectCatalog({ address, username, password, deviceId, ve
           EnableDirectPlay: allowDirectPlay, EnableDirectStream: canPlayHls, EnableTranscoding: canPlayHls,
           DeviceProfile: {
             MaxStreamingBitrate: maxBitrate, DirectPlayProfiles,
+            CodecProfiles: options.videoLimits && [{ Type: 'Video', Codec: options.videoLimits.videoCodecs.join(','),
+              Conditions: Object.entries({ Width: options.videoLimits.maxWidth, Height: options.videoLimits.maxHeight,
+                VideoFramerate: options.videoLimits.maxFrameRate, VideoBitDepth: options.videoLimits.maxBitDepth })
+                .map(([Property, limit]) => ({ Property, Condition: 'LessThanEqual', Value: String(limit), IsRequired: false })),
+            }],
             TranscodingProfiles: canPlayHls ? transcodingProfiles : [],
             SubtitleProfiles: useDecoder ? [...embeddedSubtitleProfiles, ...externalSubtitleProfiles] : externalSubtitleProfiles,
           },
         }) })).json();
-        /** @typedef {{ Id?: string, Container?: string, Bitrate?: number, RequiresOpening?: boolean, SupportsDirectPlay?: boolean, SupportsTranscoding?: boolean, TranscodingUrl?: string, TranscodingSubProtocol?: string, TranscodingContainer?: string, TranscodeReasons?: string[], DefaultAudioStreamIndex?: number, MediaStreams?: unknown[] }} NegotiatedSource */
+        /** @typedef {{ Id?: string, Container?: string, Bitrate?: number, RequiresOpening?: boolean, SupportsDirectPlay?: boolean, SupportsTranscoding?: boolean, TranscodingUrl?: string, TranscodingSubProtocol?: string, TranscodingContainer?: string, Path?: string, Video3DFormat?: string, IsEncrypted?: boolean, TranscodeReasons?: string[], DefaultAudioStreamIndex?: number, MediaStreams?: unknown[] }} NegotiatedSource */
         const source = /** @type {NegotiatedSource | undefined} */ (Array.isArray(result.MediaSources)
           ? result.MediaSources.find(/** @param {NegotiatedSource} candidate */ candidate =>
             typeof candidate?.Id === 'string' && sameId(candidate.Id, requestedSourceId)) : undefined);
         if (!source || source.RequiresOpening || !Array.isArray(source.MediaStreams)) throw new Error('unsupported');
-        /** @typedef {{ Type: string, Index?: number, Codec?: string, Title?: string, DisplayTitle?: string, Language?: string, IsDefault?: boolean, IsForced?: boolean, IsExternal?: boolean, IsAttachedPic?: boolean, BitDepth?: number, Profile?: string, DeliveryMethod?: string, DeliveryUrl?: string }} Stream */
+        /** @typedef {{ Type: string, Index?: number, Codec?: string, Title?: string, DisplayTitle?: string, Language?: string, IsDefault?: boolean, IsForced?: boolean, IsExternal?: boolean, IsAttachedPic?: boolean, IsEncrypted?: boolean, BitDepth?: number, Profile?: string, DeliveryMethod?: string, DeliveryUrl?: string }} Stream */
         const streams = /** @type {Stream[]} */ (source.MediaStreams);
         /** @param {'Audio' | 'Subtitle'} type */
         function embeddedIndices(type) {
@@ -999,6 +1036,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
           return external.sort((a, b) => a.index - b.index);
         }
         const video = streams.find(stream => stream.Type === 'Video' && !stream.IsAttachedPic);
+        const metadata = videoMetadata(source);
         const audioStreams = streams.filter(stream => stream.Type === 'Audio');
         const audio = (requestedAudio !== undefined ? audioStreams.find(stream => stream.Index === requestedAudio) : undefined)
           ?? audioStreams.find(stream => stream.Index != null && stream.Index === source.DefaultAudioStreamIndex)
@@ -1041,7 +1079,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
               windowParameter: 'mkvWindow', tracksParameter: 'mkvTracks' } : undefined;
           // The capability probe uses a baseline AVC sample. The actual AVC configuration is in the MP4.
           return {
-            id: playback.id, mediaSourceId: playback.sourceId, ...delivery, matroskaWindows,
+            ...metadata, id: playback.id, mediaSourceId: playback.sourceId, ...delivery, matroskaWindows,
             contentType: format?.codec === 'h264' ? 'video/mp4' : format?.mime,
             extension: decoder?.extension, hasAudio: Boolean(audio), audioIndices, subtitleIndices, audioIndex, audioTracks,
             externalSubtitles, playMethod: /** @type {PlayMethod} */ ('DirectPlay'), isHls: false, qualities, selectedQualityId: 'original',
@@ -1070,7 +1108,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         playback = { id: result.PlaySessionId, itemId, sourceId: String(source.Id), playMethod,
           activeEncoding: true, started: false, position, paused: false };
         return {
-          id: playback.id, mediaSourceId: playback.sourceId, url: transcodeUrl.href, contentType, extension, hasAudio: Boolean(audio),
+          ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: transcodeUrl.href, contentType, extension, hasAudio: Boolean(audio),
           audioIndices, subtitleIndices, audioIndex, audioTracks, externalSubtitles, playMethod, isHls, qualities, selectedQualityId,
         };
       });

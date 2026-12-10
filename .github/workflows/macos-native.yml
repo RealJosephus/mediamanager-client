@@ -27,6 +27,10 @@ on:
       - 'tools/patches/mpv-moltenvk-resize.patch'
       - 'tools/patches/mpv-mkv-subtitle-seek.patch'
       - 'tools/patches/mpv-file-track-selection.patch'
+      - 'tools/patches/mpv-playback-filter-probes.patch'
+      - 'tools/patches/mpv-foreground-mask.patch'
+      - 'tests/native/foreground-mask*'
+      - 'tests/browser/fixtures/mask-*.png'
       - 'tools/patches/libplacebo-moltenvk-image-copy.patch'
   workflow_dispatch:
     inputs:
@@ -92,7 +96,7 @@ jobs:
         id: native-cache
         with:
           path: .test-input/native/install
-          key: macos-native-${{ runner.arch }}-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-macos.sh', 'tools/patch-mpv-moltenvk.sh', 'tools/patches/mpv-moltenvk-resize.patch', 'tools/patches/mpv-mkv-subtitle-seek.patch', 'tools/patches/mpv-file-track-selection.patch', 'tools/patches/libplacebo-moltenvk-image-copy.patch') }}
+          key: macos-native-${{ runner.arch }}-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-macos.sh', 'tools/patch-mpv-moltenvk.sh', 'tools/patches/mpv-moltenvk-resize.patch', 'tools/patches/mpv-mkv-subtitle-seek.patch', 'tools/patches/mpv-file-track-selection.patch', 'tools/patches/mpv-playback-filter-probes.patch', 'tools/patches/mpv-foreground-mask.patch', 'apps/tauri/playback/mask/*', 'tools/patches/libplacebo-moltenvk-image-copy.patch') }}
       - name: Build patched GPL libmpv, FFmpeg and libplacebo with libdovi
         if: steps.native-cache.outputs.cache-hit != 'true'
         run: |
@@ -137,6 +141,8 @@ jobs:
               $(pkg-config --cflags --libs libplacebo) -Wl,-rpath,"$PWD/.test-input/native/install/lib" \
               -o .test-output/macos-plane-upload
             .test-output/macos-plane-upload
+            DYLD_LIBRARY_PATH="$PWD/.test-input/native/install/lib" bash tests/native/foreground-mask.sh \
+              "$PWD/.test-input/native/mask" "$PWD/.test-input/native/install/bin/ffmpeg"
             .test-output/macos-desktop-test apps/tauri/target/debug/mediamanager-desktop '.test-input/native/Color change.mkv'
           else
             echo 'AppKit surface exercised and desktop linked. MTLCreateSystemDefaultDevice returned nil; native display pixels and EDR playback remain unverified.' | tee -a "$GITHUB_STEP_SUMMARY"

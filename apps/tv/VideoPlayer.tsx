@@ -21,7 +21,7 @@ const OSD_IDLE_HIDE_MS = 10_000;
 const SEEK_ACCUMULATION_WINDOW_MS = 1000;
 
 interface PlaybackHandle extends TrackControls {
-  openNetwork(url: string, title: string, position: number, paused: boolean): Promise<void>;
+  openNetwork(url: string, title: string, position: number, paused: boolean, protectedContent: boolean): Promise<void>;
   loadRemoteSubtitle(revision: number, url: string, title: string, language: string): Promise<number>;
   playbackState(includeStatistics: boolean): Promise<string>;
   setPaused(value: boolean | null): Promise<void>;
@@ -140,7 +140,7 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
         if (handle) {
           if (network) {
             if (network.stream.isLive && !liveDeadline.current) liveDeadline.current = Date.now() + 30000;
-            remoteOpen.current ??= handle.openNetwork(network.stream.url, item.name, network.position, !!group);
+            remoteOpen.current ??= handle.openNetwork(network.stream.url, item.name, network.position, !!group, !!network.stream.protectedContent);
             await remoteOpen.current;
           }
           const value: PlaybackState = JSON.parse(await handle.playbackState(statistics));
@@ -180,7 +180,7 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
         const handle = surface.current;
         if (active && handle && network?.stream.fallbackUrl && !triedFallback.current && !trackRevision.current) {
           triedFallback.current = true;
-          remoteOpen.current = handle.openNetwork(network.stream.fallbackUrl, item.name, network.position, !!group);
+          remoteOpen.current = handle.openNetwork(network.stream.fallbackUrl, item.name, network.position, !!group, !!network.stream.protectedContent);
           void remoteOpen.current.catch(() => undefined);
         } else if (active) {
           setPollError(reason instanceof Error && reason.message ? reason.message : t('player:stateUnavailable'));

@@ -51,6 +51,8 @@ on:
       - 'tools/patches/mpv-multiview.patch'
       - 'tools/patches/mpv-mkv-subtitle-seek.patch'
       - 'tools/patches/mpv-file-track-selection.patch'
+      - 'tools/patches/mpv-playback-filter-probes.patch'
+      - 'tools/patches/mpv-foreground-mask.patch'
       - 'tests/tv/**'
       - 'tests/native/android_install.py'
       - 'tests/native/track-fixture.py'
@@ -142,6 +144,9 @@ jobs:
           apk=$(find apps/tv/android/app/build/outputs/apk/release -name '*.apk' -print -quit)
           unzip -p "$apk" assets/index.android.bundle > .test-output/tv-android.hbc
           node tests/tv/verify-bytecode.mjs .test-output/tv-android.hbc
+          for file in apps/tv/android/app/src/main/assets/VideoMasks/*; do
+            unzip -p "$apk" "assets/VideoMasks/$(basename "$file")" | cmp - "$file"
+          done
           unzip -p "$apk" assets/MediaManager-Licenses.txt > .test-output/tv-licenses.txt
           grep -q 'GNU GENERAL PUBLIC LICENSE' .test-output/tv-licenses.txt
           grep -q 'react-native-tvos 0.88.1-0' .test-output/tv-licenses.txt

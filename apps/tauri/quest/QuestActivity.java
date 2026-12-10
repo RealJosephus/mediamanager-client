@@ -7,7 +7,9 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
+import android.os.IBinder;
 import android.os.ParcelFileDescriptor;
+import android.os.RemoteException;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.KeyEvent;
@@ -30,7 +32,10 @@ public final class QuestActivity extends Activity {
     // The following fields belong to the OpenXR worker until its result reaches the UI thread.
     private long player, lastPoll;
     private int fileDescriptor = -1;
-    private double position;
+    private double position, duration;
+    private QuestStreamLease.Client remote;
+    private Bundle stream;
+    private boolean restoredTracks, streamFailed;
     private boolean paused, ended;
     private String failure;
     private PanoramaRenderer panorama;
@@ -44,6 +49,10 @@ public final class QuestActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         position = getIntent().getDoubleExtra("position", 0);
         paused = getIntent().getBooleanExtra("paused", false);
+        duration = getIntent().getDoubleExtra("duration", 0);
+        Bundle extras = getIntent().getExtras();
+        IBinder lease = extras == null ? null : extras.getBinder(QuestStreamLease.EXTRA);
+        if (lease != null) remote = new QuestStreamLease.Client(lease, () -> { closing = true; opening.cancel(); });
         setResult(RESULT_CANCELED, playbackResult());
     }
 
@@ -62,12 +71,15 @@ public final class QuestActivity extends Activity {
         Intent request = getIntent();
         Uri uri = request.getData();
         synchronized (SESSION_LOCK) {
-            if (!closing) {
+            if (!closing || remote != null) {
                 try {
-                    if (uri == null || !"content".equals(uri.getScheme())) throw new IOException("Select a local document");
-                    try (ParcelFileDescriptor file = getContentResolver().openFileDescriptor(uri, "r", opening)) {
-                        if (file == null) throw new IOException("The document provider did not return a file");
-                        fileDescriptor = file.getFd();
+                    if (remote != null) {
+                        stream = remote.open();
+                        if (stream == null || closing) throw new IOException("The playback session has ended");
+                    } else if (uri == null || !"content".equals(uri.getScheme())) throw new IOException("Select a local document");
+                    try (ParcelFileDescriptor file = stream == null ? getContentResolver().openFileDescriptor(uri, "r", opening) : null) {
+                        if (stream == null && file == null) throw new IOException("The document provider did not return a file");
+                        if (file != null) fileDescriptor = file.getFd();
                         System.loadLibrary("mediamanager_quest");
                         int projection = request.getIntExtra("projection", 0), packing = request.getIntExtra("packing", 0);
                         int[] output = ProjectionMesh.outputSize(request.getIntExtra("width", 0), request.getIntExtra("height", 0), packing, projection);
@@ -99,6 +111,17 @@ public final class QuestActivity extends Activity {
                     if (!closing) failure = error.toString();
                 }
             }
+        }
+        if (remote != null) {
+            if (stream != null) {
+                int outcome = failure == null ? QuestStreamLease.RETURNED :
+                    streamFailed ? QuestStreamLease.STREAM_FAILED : QuestStreamLease.VIEW_FAILED;
+                try { remote.finish(position, duration, paused, ended, outcome); }
+                catch (RemoteException ignored) { /* The owning process has already ended. */ }
+            }
+            stream = null;
+            // Decoder exceptions may contain a signed address. Only local document errors may enter an Activity result.
+            failure = null;
         }
         finished = true;
         Intent response = playbackResult().putExtra("error", failure);
@@ -139,10 +162,20 @@ public final class QuestActivity extends Activity {
             configureVideo(player, request.getIntExtra("width", 0), request.getIntExtra("height", 0),
                 request.getBooleanExtra("hevcStereo", false), request.getBooleanExtra("toneMap", false));
             int subtitle = subtitles == null ? request.getIntExtra("flatSubtitleTrack", -1) : request.getIntExtra("subtitleTrack", 0);
-            PlaybackSurface.loadTracksAtDelay(player, "fd://" + fileDescriptor, position, paused, request.getIntExtra("audioTrack", -1),
+            String source = "fd://" + fileDescriptor;
+            if (stream != null) {
+                if (!remote.sample(position, duration, paused, false)) throw new IllegalStateException("Playback authorization ended");
+                streamFailed = true; // A rejected stream or trust setup must never be reopened on the flat surface.
+                PlaybackSurface.setCertificateAuthorities(player, PlaybackTrust.systemRoots(this));
+                source = stream.getString("url");
+                if (stream.containsKey("subtitleUrl")) subtitle = 0; // sub-add selects its new decoder ID after FILE_LOADED.
+            }
+            PlaybackSurface.loadTracksAtDelay(player, source, position, paused, request.getIntExtra("audioTrack", -1),
                 depthModel != 0 && subtitles == null ? 0 : subtitle, depthModel != 0 ? request.getIntExtra("depthPeriodUs", 0) : 0);
+            streamFailed = false;
+            restoredTracks = false;
             return true;
-        } catch (RuntimeException error) {
+        } catch (RuntimeException | RemoteException error) {
             failure = error.toString();
             stopVideo();
             return false;
@@ -215,16 +248,39 @@ public final class QuestActivity extends Activity {
             long now = SystemClock.uptimeMillis();
             if (player != 0 && now - lastPoll >= 250) {
                 JSONObject state = new JSONObject(PlaybackSurface.snapshot(player));
+                if (stream != null && state.optLong("trackRevision") > 0) {
+                    position = state.optDouble("time", position);
+                    duration = state.optDouble("duration", duration);
+                    paused = state.optBoolean("paused", paused);
+                    if (!restoredTracks) {
+                        restoreStreamTracks(state.getLong("trackRevision"));
+                        restoredTracks = true;
+                    }
+                }
                 ended = state.optBoolean("ended");
                 if (ended && depthRenderer != 0 && depthEndTime == 0) {
                     depthEndTime = now + (getIntent().getIntExtra("depthPeriodUs", 0) + 999) / 1000;
                     ended = false;
                 }
-                lastPoll = now;
             }
-        } catch (RuntimeException | JSONException error) { failure = error.toString(); }
+            if (now - lastPoll >= 250) {
+                lastPoll = now;
+                if (stream != null && !remote.sample(position, duration, paused, ended)) closing = true;
+            }
+        } catch (RuntimeException | RemoteException | JSONException error) { streamFailed = true; failure = error.toString(); }
         if (depthEndTime != 0) ended = SystemClock.uptimeMillis() >= depthEndTime;
-        return ended || failure != null;
+        return closing || ended || failure != null;
+    }
+
+    private void restoreStreamTracks(long revision) {
+        boolean spatialSubtitles = getIntent().getIntExtra("subtitleTrack", 0) > 0;
+        if (stream.containsKey("subtitleUrl") && (depthModel == 0 || spatialSubtitles))
+            PlaybackSurface.addRemoteSubtitle(player, revision, stream.getString("subtitleUrl"), "", "");
+        double delayMs = depthModel == 0 ? 0 : getIntent().getIntExtra("depthPeriodUs", 0) / 1000.0;
+        for (boolean subtitle : new boolean[]{false, true}) {
+            double userDelay = stream.getDouble(subtitle ? "subtitleDelay" : "audioDelay");
+            if (userDelay != 0) PlaybackSurface.delayTrack(player, revision, subtitle, userDelay + delayMs);
+        }
     }
 
     @Override public boolean onKeyUp(int keyCode, KeyEvent event) {

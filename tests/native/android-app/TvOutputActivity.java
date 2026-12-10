@@ -32,6 +32,7 @@ public final class TvOutputActivity extends Activity {
     private VideoView reference;
     private TextView overlay;
     private boolean direct;
+    private JSONObject maskFixture;
     private Uri document;
 
     @Override public void onCreate(Bundle state) {
@@ -45,8 +46,9 @@ public final class TvOutputActivity extends Activity {
         stage.setBackgroundColor(Color.BLACK);
         setContentView(stage);
         boolean pressure = getIntent().getBooleanExtra("pressure", false);
-        File movie = new File(getFilesDir(), pressure ? "Television pressure.mp4" : "Television colors.mkv");
-        try (InputStream input = getAssets().open(pressure ? "tv-pressure.mp4" : "tv-colors.mkv");
+        boolean mask = getIntent().getBooleanExtra("mask", false);
+        File movie = new File(getFilesDir(), mask ? "Portrait.mp4" : pressure ? "Television pressure.mp4" : "Television colors.mkv");
+        try (InputStream input = getAssets().open(mask ? "tv-mask.mp4" : pressure ? "tv-pressure.mp4" : "tv-colors.mkv");
              FileOutputStream out = new FileOutputStream(movie)) {
             byte[] buffer = new byte[16384];
             int count;
@@ -77,7 +79,14 @@ public final class TvOutputActivity extends Activity {
         overlay.setTextColor(Color.WHITE);
         overlay.setText("MediaManager TV");
         stage.addView(overlay, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
-        if (pressure) {
+        if (mask) {
+            try (InputStream data = getAssets().open("foreground-mask-fixture.json");
+                 java.util.Scanner reader = new java.util.Scanner(data, "UTF-8")) {
+                maskFixture = new JSONObject(reader.useDelimiter("\\A").next());
+            } catch (IOException | JSONException error) { throw new IllegalStateException(error); }
+            surface.openNetwork(movie.getAbsolutePath(), movie.getName(), 1, true);
+            surface.setVideoOutputMode("gpu");
+        } else if (pressure) {
             document = FixtureDocuments.publish(getContentResolver(), movie, movie.getName(), "video/mp4");
             surface.openDocument(document);
         } else {
@@ -123,6 +132,23 @@ public final class TvOutputActivity extends Activity {
     @Override public boolean onKeyUp(int key, KeyEvent event) {
         if (surface == null) return super.onKeyUp(key, event);
         switch (key) {
+            case KeyEvent.KEYCODE_M:
+                if (maskFixture == null) return super.onKeyUp(key, event);
+                try {
+                    long revision = surface.status().getLong("trackRevision");
+                    surface.updateForegroundMask(revision, maskFixture.getJSONObject("configuration").toString());
+                    surface.updateForegroundMask(revision, maskFixture.getJSONObject("scene").toString());
+                } catch (JSONException error) { throw new IllegalStateException(error); }
+                catch (IllegalStateException error) {
+                    if (!direct) throw error;
+                    Log.i("MMTv", "Direct output rejected mask configuration");
+                }
+                return true;
+            case KeyEvent.KEYCODE_C:
+                if (maskFixture == null) return super.onKeyUp(key, event);
+                try { surface.updateForegroundMask(surface.status().getLong("trackRevision"), "{\"type\":\"clear\"}"); }
+                catch (JSONException error) { throw new IllegalStateException(error); }
+                return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
                 direct = !direct;
                 SurfaceView previous = (SurfaceView)surface.getChildAt(0);
@@ -142,7 +168,7 @@ public final class TvOutputActivity extends Activity {
                 return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
                 surface.setPaused(true);
-                surface.seek(40);
+                surface.seek(maskFixture == null ? 40 : 3);
                 return true;
             case KeyEvent.KEYCODE_MEDIA_STOP:
                 surface.stop();

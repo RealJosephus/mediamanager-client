@@ -7,7 +7,9 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, 
 import { probeBrowserPlaybackTypes } from './playback-probe';
 import { playNetworkMovie, type FilePlayback, type NetworkMovie } from './file-player';
 import type { NativePlaybackStatus } from './native-library-playback';
-import type { SourceDirectVideoProfile } from '@mediamanager/plugin-sdk';
+import { HeadsetOptions } from './headset-options';
+import type { SavedHeadsetLayout } from './headset-layout';
+import type { SourceDirectVideoProfile, SourceSpatialVideo, SourceVideoLimits } from '@mediamanager/plugin-sdk';
 import type { openLibrarySource, LibraryMovie, LibraryStream } from './library-source';
 import { StatisticsPanel, type PlaybackStatistics } from './playback-statistics';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
@@ -21,6 +23,8 @@ type LibraryPlayer = Omit<FilePlayback, 'statistics' | 'state'> & {
   statistics(): PlaybackStatistics | Promise<PlaybackStatistics>;
   state(): TransportState;
   nativeDisplay?: NativePlaybackStatus;
+  headset?: { title: string; packing?: SourceSpatialVideo['packing']; enter(options: Record<string, unknown>): Promise<boolean>; save(layout: SavedHeadsetLayout | null): Promise<boolean> };
+  onClock?(sample: () => void): void;
 };
 export interface LibraryPlaybackBackend {
   open(surface: HTMLDivElement, frame: HTMLElement, movie: NetworkMovie, signal: AbortSignal,
@@ -28,6 +32,7 @@ export interface LibraryPlaybackBackend {
   supportedTypes(): readonly string[];
   decoderAvailable(): boolean;
   directVideoProfiles?: readonly SourceDirectVideoProfile[];
+  videoLimits?(): Promise<SourceVideoLimits | undefined>;
   nativeSurface?: boolean;
 }
 const browserPlayback: LibraryPlaybackBackend = {
@@ -36,6 +41,7 @@ const browserPlayback: LibraryPlaybackBackend = {
 interface Attempt {
   controller: AbortController;
   stream?: LibraryStream;
+  videoLimits?: SourceVideoLimits;
   opening?: Promise<LibraryPlayer>;
   player?: LibraryPlayer;
   sample?: () => void;
@@ -94,16 +100,22 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     if (!active) return Promise.resolve(false);
     const snapshot = active.player?.state();
     // Both the media element and the decoder release their clocks during teardown.
-    const lastPosition = finalPosition ?? snapshot?.time ?? position, paused = snapshot?.paused ?? true;
     const tracks = active.stream && active.player && trackSelection(active.player, active.stream);
     active.controller.abort();
     const shouldReport = active.stream && active.stoppedSessionId !== active.stream.id;
     if (shouldReport && active.stream) active.stoppedSessionId = active.stream.id;
-    const report = shouldReport && active.stream
-      ? source.call('update', active.stream.id, 'stop', lastPosition, paused, tracks, completed || snapshot?.ended === true)
-      : undefined;
-    const cleanup = active.player?.destroy() ?? active.opening?.then(player => player.destroy(), () => {});
-    return Promise.all([report, cleanup]).then(() => true);
+    const cleanup = () => active.player?.destroy() ?? active.opening?.then(player => player.destroy(), () => {});
+    const stream = active.stream;
+    const report = (clock = snapshot) => shouldReport && stream
+      ? source.call('update', stream.id, 'stop', finalPosition ?? clock?.time ?? position, clock?.paused ?? true, tracks, completed || clock?.ended === true)
+      : Promise.resolve();
+    if (active.player && (active.player.headset || active.player.nativeDisplay?.immersiveActive)) {
+      const player = active.player;
+      const done = Promise.resolve().then(cleanup).then(() => report(player.state()), async error => { await report(); throw error; });
+      source.retainPlaybackStop(done);
+      return done.then(() => true);
+    }
+    return Promise.all([report(), cleanup()]).then(() => true);
   }
   useLayoutEffect(() => {
     mounted.current = true;
@@ -147,12 +159,17 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     setPhase('opening'); setError(undefined); setAudioDelay(0); setSubtitleDelay(0);
     try {
       if (!active.stream) {
+        active.videoLimits = live ? undefined : await playback.videoLimits?.();
+        if (signal.aborted) return;
+        const limits = active.videoLimits;
         const prepared = live
           ? await source.call('prepareLiveChannel', movie.slotId, movie.id, playback.supportedTypes(), playback.decoderAvailable())
           : await source.call('prepare', movie.id, startPosition, playback.supportedTypes(),
           playback.decoderAvailable(), {
             mediaSourceId: movie.versionId, maxBitrate: options.maxBitrate, audioStreamIndex: options.audioStreamIndex,
-            directVideoProfiles: playback.directVideoProfiles,
+            directVideoProfiles: limits ? playback.directVideoProfiles?.map(profile => ({ ...profile,
+              videoCodecs: profile.videoCodecs.filter(codec => limits.videoCodecs.includes(codec)) })) : playback.directVideoProfiles,
+            videoLimits: limits,
             slotId: movie.slotId,
             watchItem: { type: movie.type, providerIds: movie.providerIds, duration: movie.duration, played: movie.played },
           });
@@ -181,7 +198,14 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
           void stop().catch(() => {}).finally(() => { if (mounted.current) setPhase('idle'); });
         } else if (active.player) void finish();
       };
-      active.opening = playback.open(container, frame, { ...active.stream, title: movie.title, startTime: startPosition,
+      const edition = !live && stream.mediaSourceId === movie.versionId ? movie : undefined;
+      const protectedContent = stream.protectedContent || (!live && movie.protectedContent);
+      const headsetMovie = active.videoLimits && !live && !group && !stream.isLive && stream.slotId && !protectedContent ? {
+        sessionId: stream.id, layoutKey: JSON.stringify([stream.slotId, movie.id, stream.mediaSourceId ?? movie.versionId]),
+        spatialVideo: { fileName: stream.spatialVideo?.fileName ?? edition?.spatialVideo?.fileName,
+          packing: stream.spatialVideo?.packing ?? edition?.spatialVideo?.packing },
+      } : undefined;
+      active.opening = playback.open(container, frame, { ...active.stream, headsetMovie, protectedContent, title: movie.title, startTime: startPosition,
         groupTransport: group && groupTransport(group),
         hasTimelinePreview: 'timelinePreview' in movie && stream.mediaSourceId === movie.versionId && Boolean(movie.timelinePreview) },
         signal, playbackFailed, () => { if (!signal.aborted) setError('library:trackError'); });
@@ -201,6 +225,9 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       if (signal.aborted) return;
       let previous = player.state();
       let previousShaderTarget = player.shaderTarget;
+      let previousMaskSource = player.maskSource;
+      let previousFilterTarget = player.filterTarget;
+      let previousHeadsetOptions: string | undefined;
       setState(previous);
       const started = source.call('update', stream.id, 'start', previous.time, previous.paused, trackSelection(player, stream));
       let lastCheck = performance.now(), sending = false, changed = false;
@@ -226,12 +253,21 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
         group?.observe();
         const snapshot = player.state();
         if (snapshot.ended) { complete(); return; }
+        const display = player.nativeDisplay;
+        const headsetOptions = display?.immersiveActive ? 'active' : display?.immersiveAvailable
+          ? JSON.stringify([display.documentRevision, display.stereoMode, display.projectionMode, display.displayAspect,
+            display.hasSubtitles, display.spatialDepthAvailable, display.layoutPending, display.savedLayout]) : undefined;
         const moved = snapshot.paused !== previous.paused || Math.abs(snapshot.time - previous.time) > 1;
         if (moved || snapshot.time !== previous.time || snapshot.duration !== previous.duration || snapshot.seekable !== previous.seekable
-          || previousShaderTarget !== player.shaderTarget) setState(snapshot);
+          || previousMaskSource !== player.maskSource || previousFilterTarget !== player.filterTarget
+          || previousShaderTarget !== player.shaderTarget || headsetOptions !== previousHeadsetOptions) setState(snapshot);
+        previousHeadsetOptions = headsetOptions;
         previousShaderTarget = player.shaderTarget;
+        previousMaskSource = player.maskSource;
+        previousFilterTarget = player.filterTarget;
         previous = snapshot; progress(immediate || moved);
       }
+      player.onClock?.(sample);
       active.sample = () => sample(true);
       const video = player.video;
       video?.addEventListener('seeked', active.sample, { signal });
@@ -305,6 +341,14 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       return switchStream({ maxBitrate: currentQuality?.bitrate, audioStreamIndex: index });
     },
   } : undefined;
+  const headset = player?.headset;
+  function headsetAction(action: () => Promise<boolean>) {
+    return action().catch(() => {
+      if (active === attempt.current) setError('library:playError');
+      return false;
+    });
+  }
+  const inHeadset = !!player?.nativeDisplay?.immersiveActive;
   const nativeActive = playback.nativeSurface && phase !== 'idle';
   const scale = window.devicePixelRatio, insets = player?.nativeDisplay?.safeAreaPixels;
   const safeArea = insets && {
@@ -318,6 +362,13 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       durationSeconds: state.duration || movie.duration }} clock={nativeActive ? state : () => player.state().time}
     readSidecar={movie.canReadDanmakuSidecar && movie.slotId ? () => source.call('readDanmakuSidecar', movie.slotId!, movie.id) : undefined} />;
   const trackOptions = phase === 'playing' && player && <>
+      {headset && player.nativeDisplay?.immersiveAvailable && <HeadsetOptions key={player.nativeDisplay.documentRevision}
+        title={headset.title} sourcePacking={headset.packing}
+        stereoMode={player.nativeDisplay.stereoMode} projectionMode={player.nativeDisplay.projectionMode}
+        displayAspect={player.nativeDisplay.displayAspect} hasSubtitles={player.nativeDisplay.hasSubtitles}
+        spatialDepthAvailable={player.nativeDisplay.spatialDepthAvailable} saved={player.nativeDisplay.savedLayout}
+        loading={player.nativeDisplay.layoutPending} enter={options => headsetAction(() => headset.enter(options))}
+        save={layout => headsetAction(() => headset.save(layout))} />}
       <PlaybackFilterControls target={player.filterTarget} />
       <VideoShaderControls target={player.shaderTarget} scope={movie.slotId} />
       {!group && <PlaybackOutput player={player} onError={() => { if (active === attempt.current) setError('library:outputError'); }} />}
@@ -338,30 +389,31 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
         onDelay={setSubtitleDelay} onError={trackError} />}
       <AudioTracks audio={serverAudio ?? player.audio} select={changeTrack} delay={audioDelay} onDelay={setAudioDelay} />
     </>;
-  const alert = error && <p role="alert" className={nativeActive ? 'native-error' : 'error'}>{t(error)}</p>;
+  const message = error ?? (player?.nativeDisplay?.headsetViewFailed ? 'library:playError' : undefined);
+  const alert = message && <p role="alert" className={nativeActive ? 'native-error' : 'error'}>{t(message)}</p>;
   return <>
     <section className={(nativeActive ? 'native-stage native-library-playback' : 'stage') + (inactive ? ' inactive' : '')}
       ref={stage} style={safeArea} aria-label={t('player:mediaPlayer')}>
       <div className="surface" ref={surface} />
       {nativeActive && <header className="native-header">
         <h1 title={movie.title} dir="auto">{movie.title}</h1>
-        {phase === 'opening' && <button className="secondary" onClick={stopFromControls}>{t('player:stop')}</button>}
+        {(phase === 'opening' || inHeadset) && <button className="secondary" onClick={stopFromControls}>{t('player:stop')}</button>}
       </header>}
       {!nativeActive && phase !== 'playing' && (!group || error === 'library:tapToPlay') && <button className="start" disabled={disabled || phase !== 'idle'} onClick={() => void start()}
         aria-label={t(position > 0 ? 'library:resume' : 'player:start')}><Icon name="play" /></button>}
-      {phase === 'playing' && player && segment && <button className="skip-media-segment" type="button" onClick={event => {
+      {phase === 'playing' && !inHeadset && player && segment && <button className="skip-media-segment" type="button" onClick={event => {
         if (event.detail === 0) stage.current?.querySelector<HTMLInputElement>('.controls input[type="range"]')?.focus();
         control(Promise.resolve((controls ?? player).seek(Math.min(state.duration, segment.end))));
       }}>{segment.label || t(skipSegmentLabel[segment.kind])}</button>}
-      {phase === 'playing' && player && <Transport state={live ? { ...state, seekable: false } : state} video={player.video}
+      {phase === 'playing' && !inHeadset && player && <Transport state={live ? { ...state, seekable: false } : state} video={player.video}
         cuePreview={player.cuePreview} chapters={matchingVersion && movie.chapters.length ? movie.chapters : player.chapters}
         mediaId={stream?.id} timelinePreview={matchingVersion ? movie.timelinePreview : undefined} immersive={immersive}
         onToggle={() => control(Promise.resolve(player.state().paused ? (controls ?? player).play() : (controls ?? player).pause()))}
         onSeek={seconds => control(Promise.resolve((controls ?? player).seek(seconds)))}
         onFull={() => { player.setImmersive(!immersive); setImmersive(!immersive); }} onStop={stopFromControls} />}
-      {nativeActive ? <><div className="native-statistics">
+      {nativeActive ? <>{!inHeadset && <div className="native-statistics">
         {groupControls && <details className="native-tracks"><summary>{t('library:syncPlay')}</summary>{groupControls}</details>}
-        {statistics}{danmaku}{trackOptions}</div>{alert}</> : <>{statistics}{danmaku}</>}
+        {statistics}{danmaku}{trackOptions}</div>}{alert}</> : <>{statistics}{danmaku}</>}
     </section>
     {!nativeActive && <>{groupControls}{trackOptions}{alert}</>}
   </>;

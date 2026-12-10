@@ -1,4 +1,4 @@
-import type { MaskFrameSource, MaskOverlayUpdate, MaskPlan } from './video-mask-plan';
+import type { BrowserMaskSource, MaskOverlayUpdate, MaskPlan } from './video-mask-plan';
 import type { MaskReply, MaskRequest } from './video-mask-worker';
 
 function samplingRate(plan: MaskPlan) {
@@ -10,7 +10,7 @@ function samplingRate(plan: MaskPlan) {
 }
 
 /** At most one captured decoder image or inference is in flight, including across seeks. */
-export function startMaskSampling(plan: MaskPlan, source: MaskFrameSource, overlay: HTMLElement,
+export function startMaskSampling(plan: MaskPlan, source: BrowserMaskSource, overlay: HTMLElement,
   readTime: () => number, publish: (update: MaskOverlayUpdate) => void, failed: () => void) {
   source.lifetime?.throwIfAborted();
   const worker = new Worker(new URL('./video-mask-worker.ts', import.meta.url), { type: 'module' });

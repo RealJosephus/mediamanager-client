@@ -3,6 +3,8 @@ node_modules/
 /.test-output/
 /apps/tauri/target/
 /apps/tauri/mobile/gen/
+/apps/tauri/desktop/gen/VideoMasks/
+/apps/tv/modules/media-player/apple/VideoMasks/
 /tests/mobile/ios/*.xcodeproj/
 /tests/native/ios/*.xcodeproj/
 /apps/web/dist/

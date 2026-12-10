@@ -24,6 +24,9 @@ apply_patch() {
 }
 apply_patch "$work/mpv" "$patches/mpv-mkv-subtitle-seek.patch"
 apply_patch "$work/mpv" "$patches/mpv-file-track-selection.patch"
+apply_patch "$work/mpv" "$patches/mpv-playback-filter-probes.patch"
+apply_patch "$work/mpv" "$patches/mpv-foreground-mask.patch"
+cp "$(dirname "$patches")/../apps/tauri/playback/mask/"mask-{config.h,player.c,player.h,gpu.c,gpu.h,vo.c,vo.h} "$work/mpv/video/out/"
 meson setup "$work/build-mpv" "$work/mpv" --prefix "$(cygpath -m "$prefix")" --buildtype release --libdir lib \
   --wrap-mode nodownload -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dd3d11=enabled -Drubberband=enabled
 meson compile -C "$work/build-mpv" -j 4

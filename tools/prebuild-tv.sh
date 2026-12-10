@@ -18,6 +18,7 @@ pnpm exec expo prebuild --no-install --platform "$platform" --template "$file" -
 if [[ "$platform" == android ]]; then
   install_root=${2:-"$root/.test-input/android/install"}
   [[ "$install_root" = /* ]] || install_root="$root/$install_root"
+  python3 -B "$root/apps/tauri/playback/mask/catalog.py" "$root/packages/plugins" android/app/src/main/assets/VideoMasks
   assets=android/app/src/main/assets/PlaybackLicenses
   mkdir -p "$assets"
   count=0
@@ -36,6 +37,7 @@ else
   python3 "$root/apps/tv/modules/book-reader/apple/stage.py" "$root/.test-input/tv-book-archive"
   install_root=${2:-"$root/.test-input/ios-player/install"}
   [[ "$install_root" = /* ]] || install_root="$root/$install_root"
+  python3 -B "$root/apps/tauri/playback/mask/catalog.py" "$root/packages/plugins" modules/media-player/apple/VideoMasks
   python3 "$root/tools/stage-apple-tv.py" "$install_root" ios
   cat "$root/apps/tv/modules/book-reader/apple/Archive-LICENSE.txt" >> ios/MediaManager-Licenses.txt
 fi

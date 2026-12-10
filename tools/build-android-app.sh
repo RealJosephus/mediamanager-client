@@ -25,6 +25,7 @@ if [ ! -f gen/android/settings.gradle.kts ]; then
   "${cli[@]}" android init --ci --skip-targets-install
 fi
 main=gen/android/app/src/main
+python3 -B "$root/apps/tauri/playback/mask/catalog.py" "$root/packages/plugins" "$main/assets/VideoMasks"
 java="$main/java/dev/mediamanager/playback"
 mkdir -p "$main/res/values"
 node "$root/tools/android-playback-strings.mjs" > "$main/res/values/playback-strings.xml"

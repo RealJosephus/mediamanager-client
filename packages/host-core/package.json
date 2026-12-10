@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./playback-filters": "./src/playback-filters.ts",
+    "./video-mask": "./src/video-mask.ts",
     "./video-shaders": "./src/video-shaders.ts"
   },
   "dependencies": {

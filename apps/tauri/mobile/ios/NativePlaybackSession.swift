@@ -32,6 +32,7 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
     private let surface: PlaybackVideoSurface
     private var player: OpaquePointer?
     private var file: PlaybackFile?
+    private var protectedSource = false
     private var title: String?
     private(set) var usingMovieSamples = false
     private var pip: AVPictureInPictureController?
@@ -52,13 +53,15 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         }
         try openSource(url.path, title: url.lastPathComponent, seconds: 0, paused: paused)
         file = next
+        protectedSource = false
     }
 
-    func openNetwork(_ address: String, title: String, seconds: Double, paused: Bool) throws {
-        try openSource(address, title: title, seconds: seconds, paused: paused)
+    func openNetwork(_ address: String, title: String, seconds: Double, paused: Bool, protectedContent: Bool = false) throws {
+        try openSource(address, title: title, seconds: seconds, paused: paused, protectedContent: protectedContent)
+        protectedSource = protectedContent
     }
 
-    private func openSource(_ input: String, title: String, seconds: Double, paused: Bool) throws {
+    private func openSource(_ input: String, title: String, seconds: Double, paused: Bool, protectedContent: Bool = false) throws {
         stop()
         surface.resumeMetal()
         surface.isHidden = false
@@ -73,7 +76,10 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
 #endif
         guard let handle = mm_ios_player_create(Unmanaged.passUnretained(surface.metalLayer).toOpaque(), allowSoftware)
             else { throw NativePlaybackError("Cannot attach libmpv to the Metal layer") }
-        guard mm_ios_player_open(handle, input, seconds, paused) else {
+        if let assets = Bundle.main.url(forResource: "VideoMasks", withExtension: nil) {
+            mm_ios_player_set_mask_directory(handle, assets.path)
+        }
+        guard mm_ios_player_open_media(handle, input, seconds, paused, protectedContent) else {
             mm_ios_player_destroy(handle)
             throw NativePlaybackError("Cannot open the selected media")
         }
@@ -153,6 +159,29 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         }
     }
 
+    func updateForegroundMask(revision: UInt64, update: String) throws {
+        guard !protectedSource, !usingMovieSamples, let player,
+              mm_ios_player_update_foreground_mask(player, revision, update) else {
+            throw NativePlaybackError("Foreground mask surface unavailable")
+        }
+    }
+
+    func playbackFilter(revision: UInt64, request: String) throws -> String {
+        guard !protectedSource, !usingMovieSamples, let player,
+              let reply = mm_ios_playback_filter(player, revision, request) else {
+            throw NativePlaybackError("Playback filter unavailable")
+        }
+        defer { mm_ios_player_free_string(reply) }
+        return String(cString: reply)
+    }
+
+    func setVideoShaders(revision: UInt64, selection: String) throws {
+        guard !protectedSource, !usingMovieSamples, let player,
+              mm_ios_player_set_video_shaders(player, revision, selection, NSTemporaryDirectory()) else {
+            throw NativePlaybackError("Video shader surface unavailable")
+        }
+    }
+
     func setTrackDelay(revision: UInt64, subtitle: Bool, milliseconds: Double) throws {
         guard let player, mm_ios_player_track_delay(player, revision, subtitle, milliseconds) else {
             throw NativePlaybackError("Cannot change the playback track delay")
@@ -180,6 +209,14 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         var result = try readJSON(mm_ios_player_snapshot(player, statistics))
         if let message = result["error"] as? String { stop(); throw NativePlaybackError(message) }
         if !statistics {
+            if protectedSource || usingMovieSamples { result["playbackFilters"] = [String]() }
+            if protectedSource || usingMovieSamples { result["videoShaderAvailable"] = false }
+            if protectedSource || usingMovieSamples { result["videoMaskProviders"] = [String]() }
+            if let device = surface.metalLayer.device, ProcessInfo.processInfo.physicalMemory > 3 * 1024 * 1024 * 1024 {
+                result["videoShaderTier"] = device.name.hasPrefix("Apple M") ? "hq" : "medium"
+            } else {
+                result["videoShaderTier"] = "fast"
+            }
             result["title"] = title
             if let pip {
                 let linear = seekableDuration(result) == nil

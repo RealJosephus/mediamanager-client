@@ -1,0 +1,262 @@
+--- a/video/out/vo.h
++++ b/video/out/vo.h
+@@ -133,6 +133,8 @@
+     // Clipboard
+     VOCTRL_GET_CLIPBOARD,               // struct voctrl_clipboard*
+     VOCTRL_SET_CLIPBOARD,
++    VOCTRL_GET_EDGE_PROFILE,            // struct vo_edge_profile*
++    VOCTRL_GET_FRAME_MIXING,            // bool*
+ };
+ 
+ // Helper to expose what kind of content is currently playing to the VO.
+@@ -177,6 +179,13 @@
+ 
+ struct voctrl_performance_data {
+     struct mp_frame_perf fresh, redraw;
++};
++
++#define MP_EDGE_SAMPLES 4096
++struct vo_edge_profile {
++    int w, h;
++    double pts;
++    uint8_t rows[MP_EDGE_SAMPLES], columns[MP_EDGE_SAMPLES];
+ };
+ 
+ struct voctrl_screenshot {
+--- a/video/out/vo_gpu_next.c
++++ b/video/out/vo_gpu_next.c
+@@ -149,6 +149,9 @@
+     uint64_t last_id;
+     uint64_t osd_sync;
+     double last_pts;
++    struct pl_queue_params last_mix_params;
++    pl_renderer edge_rr;
++    pl_tex edge_tex[2];
+     bool is_interpolated;
+     bool want_reset;
+     bool want_seek_reset;
+@@ -1356,6 +1359,15 @@
+ static void update_hook_opts_dynamic(struct priv *p, const struct pl_hook *hook,
+                                      const struct mp_image *mpi);
+ 
++static void release_edge_probe(struct priv *p)
++{
++    if (!p->edge_rr)
++        return;
++    pl_renderer_destroy(&p->edge_rr);
++    for (int i = 0; i < 2; i++)
++        pl_tex_destroy(p->gpu, &p->edge_tex[i]);
++}
++
+ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+ {
+     struct priv *p = vo->priv;
+@@ -1418,6 +1430,7 @@
+         int id = frame->frame_id + n;
+ 
+         if (p->want_reset) {
++            release_edge_probe(p);
+             pl_queue_reset(p->queue);
+             p->last_pts = 0.0;
+             p->last_id = 0;
+@@ -1695,6 +1708,7 @@
+             qparams.pts = first.pts;
+         }
+         p->last_pts = qparams.pts;
++        p->last_mix_params = qparams;
+ 
+         switch (pl_queue_update(p->queue, &mix, &qparams)) {
+         case PL_QUEUE_ERR:
+@@ -1921,6 +1935,67 @@
+     return false;
+ }
+ 
++// Measure sparse lines of the uncropped source. Normal rendering stays on the
++// original surface at its original precision; display hooks and OSD are excluded.
++static bool sample_edge_axis(struct priv *p, const struct pl_frame *image,
++                             pl_fmt fmt, uint8_t *peaks, int length, bool rows)
++{
++    const int across = 24;
++    const int w = rows ? across : length, h = rows ? length : across;
++    pl_tex *cached = &p->edge_tex[rows ? 0 : 1];
++    if (!pl_tex_recreate(p->gpu, cached, pl_tex_params(
++        .w = w, .h = h, .format = fmt, .renderable = true, .host_readable = true)))
++        return false;
++    pl_tex tex = *cached;
++    struct pl_frame target = {
++        .repr = pl_color_repr_rgb, .color = pl_color_space_srgb, .num_planes = 1,
++        .planes = {{.texture = tex, .components = 4, .component_mapping = {0, 1, 2, 3}}},
++    };
++    uint8_t *pixels = talloc_size(NULL, w * h * 4);
++    bool ok = pl_render_image(p->edge_rr, image, &target, &pl_render_fast_params) &&
++              pl_tex_download(p->gpu, pl_tex_transfer_params(.tex = tex, .ptr = pixels));
++    if (ok) {
++        for (int y = 0; y < h; y++) {
++            for (int x = 0; x < w; x++) {
++                const uint8_t *rgb = &pixels[4 * (y * w + x)];
++                int i = rows ? y : x;
++                peaks[i] = MPMAX(peaks[i], MPMAX(rgb[0], MPMAX(rgb[1], rgb[2])));
++            }
++        }
++    }
++    talloc_free(pixels);
++    return ok;
++}
++
++static bool sample_edges(struct vo *vo, struct vo_edge_profile *profile)
++{
++    struct priv *p = vo->priv;
++    struct pl_frame_mix mix;
++    if (!vo->params || p->want_reset || !p->queue ||
++        pl_queue_update(p->queue, &mix, &p->last_mix_params) == PL_QUEUE_ERR)
++        return false;
++    const struct pl_frame *nearest = pl_frame_mix_nearest(&mix);
++    if (!nearest)
++        return false;
++    struct pl_frame image = *nearest;
++    struct mp_image *mpi = image.user_data;
++    if (!mpi || mpi->params.rotate || mpi->w <= 0 || mpi->h <= 0)
++        return false;
++    pl_fmt fmt = pl_find_fmt(p->gpu, PL_FMT_UNORM, 4, 8, 8,
++                             PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_HOST_READABLE);
++    if (!fmt)
++        return false;
++    if (!p->edge_rr)
++        p->edge_rr = pl_renderer_create(p->pllog, p->gpu);
++    if (!p->edge_rr)
++        return false;
++    image.num_overlays = 0;
++    apply_crop(&image, (struct mp_rect){0, 0, mpi->w, mpi->h}, mpi->w, mpi->h);
++    *profile = (struct vo_edge_profile){.w = mpi->w, .h = mpi->h, .pts = mpi->pts};
++    return sample_edge_axis(p, &image, fmt, profile->rows, MPMIN(mpi->h, MP_EDGE_SAMPLES), true) &&
++           sample_edge_axis(p, &image, fmt, profile->columns, MPMIN(mpi->w, MP_EDGE_SAMPLES), false);
++}
++
+ static void video_screenshot(struct vo *vo, struct voctrl_screenshot *args)
+ {
+     struct priv *p = vo->priv;
+@@ -2241,6 +2316,14 @@
+         return true;
+     }
+ 
++    case VOCTRL_GET_EDGE_PROFILE:
++        if (data && sample_edges(vo, data))
++            return true;
++        release_edge_probe(p);
++        return data ? VO_NOTAVAIL : VO_TRUE;
++    case VOCTRL_GET_FRAME_MIXING:
++        *(bool *)data = p->is_interpolated;
++        return true;
+     case VOCTRL_SCREENSHOT:
+         video_screenshot(vo, data);
+         return true;
+@@ -2513,6 +2596,7 @@
+     pl_lut_free(&p->next_opts->target_lut.lut);
+ 
+     pl_icc_close(&p->icc_profile);
++    release_edge_probe(p);
+     pl_renderer_destroy(&p->rr);
+ 
+     for (int i = 0; i < VO_PASS_PERF_MAX; ++i) {
+--- a/player/command.c
++++ b/player/command.c
+@@ -31,6 +31,7 @@
+ #if HAVE_SUBRANDR
+ #include <subrandr/subrandr.h>
+ #endif
++#include <libavfilter/avfilter.h>
+ #include <libavutil/avstring.h>
+ #include <libavutil/common.h>
+ #include <libavutil/timecode.h>
+@@ -3065,6 +3066,81 @@
+     return res;
+ }
+ 
++// Single-input PCM filter names from the linked FFmpeg build.
++static int mp_property_lavfi_audio_filters(void *ctx, struct m_property *prop,
++                                          int action, void *arg)
++{
++    if (action == M_PROPERTY_GET_TYPE) {
++        *(struct m_option *)arg = (struct m_option){.type = CONF_TYPE_NODE};
++        return M_PROPERTY_OK;
++    }
++    if (action != M_PROPERTY_GET)
++        return M_PROPERTY_NOT_IMPLEMENTED;
++    struct mpv_node *names = arg;
++    node_init(names, MPV_FORMAT_NODE_ARRAY, NULL);
++    void *iter = NULL;
++    const AVFilter *filter;
++    while ((filter = av_filter_iterate(&iter))) {
++        if (avfilter_filter_pad_count(filter, 0) == 1 && avfilter_filter_pad_count(filter, 1) == 1 &&
++            avfilter_pad_get_type(filter->inputs, 0) == AVMEDIA_TYPE_AUDIO &&
++            avfilter_pad_get_type(filter->outputs, 0) == AVMEDIA_TYPE_AUDIO) {
++            struct mpv_node *entry = node_array_add(names, MPV_FORMAT_NONE);
++            entry->format = MPV_FORMAT_STRING;
++            entry->u.string = talloc_strdup(names->u.list, filter->name);
++        }
++    }
++    return M_PROPERTY_OK;
++}
++
++static int mp_property_edge_profile(void *ctx, struct m_property *prop,
++                                    int action, void *arg)
++{
++    MPContext *mpctx = ctx;
++    if (action == M_PROPERTY_GET_TYPE) {
++        *(struct m_option *)arg = (struct m_option){.type = CONF_TYPE_NODE};
++        return M_PROPERTY_OK;
++    }
++    if (action == M_PROPERTY_DELETE) {
++        if (mpctx->video_out)
++            vo_control(mpctx->video_out, VOCTRL_GET_EDGE_PROFILE, NULL);
++        return M_PROPERTY_OK;
++    }
++    if (action != M_PROPERTY_GET)
++        return M_PROPERTY_NOT_IMPLEMENTED;
++    bool protected = false;
++    if (mp_property_do("foreground-mask-protected", M_PROPERTY_GET, &protected, mpctx) <= 0 || protected)
++        return M_PROPERTY_UNAVAILABLE;
++    struct vo_edge_profile sample;
++    if (!mpctx->video_out || vo_control(mpctx->video_out, VOCTRL_GET_EDGE_PROFILE, &sample) <= 0)
++        return M_PROPERTY_UNAVAILABLE;
++    struct mpv_node *node = arg;
++    node_init(node, MPV_FORMAT_NODE_MAP, NULL);
++    node_map_add_int64(node, "width", sample.w);
++    node_map_add_int64(node, "height", sample.h);
++    node_map_add_double(node, "pts", sample.pts);
++    struct mpv_node *rows = node_map_add(node, "rows", MPV_FORMAT_NODE_ARRAY);
++    for (int n = 0; n < MPMIN(sample.h, MP_EDGE_SAMPLES); n++)
++        node_array_add(rows, MPV_FORMAT_INT64)->u.int64 = sample.rows[n];
++    struct mpv_node *columns = node_map_add(node, "columns", MPV_FORMAT_NODE_ARRAY);
++    for (int n = 0; n < MPMIN(sample.w, MP_EDGE_SAMPLES); n++)
++        node_array_add(columns, MPV_FORMAT_INT64)->u.int64 = sample.columns[n];
++    return M_PROPERTY_OK;
++}
++
++static int mp_property_frame_mixing(void *ctx, struct m_property *prop,
++                                    int action, void *arg)
++{
++    MPContext *mpctx = ctx;
++    if (action == M_PROPERTY_GET_TYPE) {
++        *(struct m_option *)arg = (struct m_option){.type = CONF_TYPE_FLAG};
++        return M_PROPERTY_OK;
++    }
++    bool mixing = false;
++    if (!mpctx->video_out || vo_control(mpctx->video_out, VOCTRL_GET_FRAME_MIXING, &mixing) <= 0)
++        return M_PROPERTY_UNAVAILABLE;
++    return m_property_bool_ro(action, arg, mixing);
++}
++
+ static int mp_property_vo_passes(void *ctx, struct m_property *prop,
+                                  int action, void *arg)
+ {
+@@ -4798,6 +4874,9 @@
+     M_PROPERTY_ALIAS("width", "video-params/w"),
+     M_PROPERTY_ALIAS("height", "video-params/h"),
+     {"current-window-scale", mp_property_current_window_scale},
++    {"lavfi-audio-filter-list", mp_property_lavfi_audio_filters},
++    {"video-edge-profile", mp_property_edge_profile},
++    {"video-frame-mixing", mp_property_frame_mixing},
+     {"vo-configured", mp_property_vo_configured},
+     {"vo-passes", mp_property_vo_passes},
+     {"perf-info", mp_property_perf_info},

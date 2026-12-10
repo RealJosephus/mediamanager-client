@@ -41,6 +41,23 @@ pub unsafe extern "C" fn mm_ios_player_create(
     }
 }
 
+/// # Safety
+/// Called on the main thread with a live handle and a UTF-8 path inside the host app bundle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mm_ios_player_set_mask_directory(
+    player: *mut IosPlayer,
+    path: *const c_char,
+) {
+    let Some(player) = (unsafe { player.as_mut() }) else {
+        return;
+    };
+    if !path.is_null() {
+        if let Ok(path) = (unsafe { CStr::from_ptr(path) }).to_str() {
+            player.0.set_mask_directory(path.into());
+        }
+    }
+}
+
 fn report(result: Result<(), String>) -> bool {
     if let Err(error) = result {
         eprintln!("Apple playback: {error}");
@@ -71,6 +88,19 @@ pub unsafe extern "C" fn mm_ios_player_open(
     seconds: f64,
     paused: bool,
 ) -> bool {
+    unsafe { mm_ios_player_open_media(player, path, seconds, paused, false) }
+}
+
+/// # Safety
+/// The handle and UTF-8 path remain valid throughout the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mm_ios_player_open_media(
+    player: *mut IosPlayer,
+    path: *const c_char,
+    seconds: f64,
+    paused: bool,
+    protected: bool,
+) -> bool {
     let Some(player) = (unsafe { player.as_ref() }) else {
         return false;
     };
@@ -80,7 +110,15 @@ pub unsafe extern "C" fn mm_ios_player_open(
     let Ok(path) = (unsafe { CStr::from_ptr(path) }).to_str() else {
         return false;
     };
-    report(player.0.open_at(path, seconds, paused))
+    if protected {
+        report(
+            player
+                .0
+                .open_protected_at(path, seconds, paused, None, None),
+        )
+    } else {
+        report(player.0.open_at(path, seconds, paused))
+    }
 }
 
 /// # Safety
@@ -141,6 +179,80 @@ pub unsafe extern "C" fn mm_ios_player_select_track(
         TrackKind::Audio
     };
     report(player.0.select_track(revision, kind, id))
+}
+
+/// # Safety
+/// The caller serializes access to the live player and supplies a nul-terminated request.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mm_ios_playback_filter(
+    player: *mut IosPlayer,
+    revision: u64,
+    request: *const c_char,
+) -> *mut c_char {
+    let Some(player) = (unsafe { player.as_ref() }) else {
+        return ptr::null_mut();
+    };
+    if request.is_null() {
+        return ptr::null_mut();
+    }
+    let Ok(data) = (unsafe { CStr::from_ptr(request) }).to_str() else {
+        return ptr::null_mut();
+    };
+    match player.0.playback_filter(revision, data) {
+        Ok(reply) => CString::new(reply).map_or(ptr::null_mut(), CString::into_raw),
+        Err(error) => {
+            eprintln!("Apple playback: {error}");
+            ptr::null_mut()
+        }
+    }
+}
+
+/// # Safety
+/// The caller owns a live player and nul-terminated UTF-8 selection.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mm_ios_player_update_foreground_mask(
+    player: *mut IosPlayer,
+    revision: u64,
+    update: *const c_char,
+) -> bool {
+    let Some(player) = (unsafe { player.as_ref() }) else {
+        return false;
+    };
+    if update.is_null() {
+        return false;
+    }
+    let Ok(data) = (unsafe { CStr::from_ptr(update) }).to_str() else {
+        return false;
+    };
+    report(player.0.update_foreground_mask(revision, data))
+}
+
+/// # Safety
+/// The caller must own a live handle and serialize playback commands.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mm_ios_player_set_video_shaders(
+    player: *mut IosPlayer,
+    revision: u64,
+    selection: *const c_char,
+    cache: *const c_char,
+) -> bool {
+    let Some(player) = (unsafe { player.as_ref() }) else {
+        return false;
+    };
+    if selection.is_null() || cache.is_null() {
+        return false;
+    }
+    let (Ok(selection), Ok(cache)) = (
+        unsafe { CStr::from_ptr(selection) }.to_str(),
+        unsafe { CStr::from_ptr(cache) }.to_str(),
+    ) else {
+        return false;
+    };
+    report(
+        player
+            .0
+            .set_video_shaders(revision, selection, std::path::Path::new(cache)),
+    )
 }
 
 /// # Safety
@@ -212,6 +324,9 @@ pub unsafe extern "C" fn mm_ios_player_snapshot(
         let state = player.0.status();
         json!({
             "trackRevision": state.track_revision,
+            "videoMaskProviders": state.video_mask_providers,
+            "playbackFilters": state.playback_filters,
+            "videoShaderAvailable": state.video_shader_available,
             "buffering": state.buffering,
             "time": state.position.unwrap_or_default(), "duration": state.duration.unwrap_or_default(),
             "seekable": state.seekable,

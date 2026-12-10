@@ -33,6 +33,34 @@ const externalSubtitleProfiles = [
 ];
 const embeddedSubtitleProfiles = ['subrip', 'srt', 'ass', 'ssa', 'pgssub', 'dvdsub']
   .map(Format => ({ Format, Method: 'Embed', Container: 'mkv,matroska' }));
+/**
+ * @param {Record<string, unknown> | undefined} source
+ * @param {Record<string, unknown> | undefined} [item]
+ * @returns {Pick<import('../../plugin-sdk/src/index.ts').SourceVideoDetail, 'spatialVideo' | 'protectedContent'>}
+ */
+function videoMetadata(source, item) {
+  const format = source?.Video3DFormat ?? item?.Video3DFormat;
+  const formats = /** @type {const} */ (['HalfSideBySide', 'FullSideBySide', 'FullTopAndBottom', 'HalfTopAndBottom', 'MVC']);
+  const packings = /** @type {const} */ (['half-sbs', 'full-sbs', 'full-tab', 'half-tab', 'multiview']);
+  const index = typeof format === 'number' ? format : formats.findIndex(value => value === format);
+  const packing = format == null || format === '' || format === 'None' ? undefined : packings[index] ?? 'unknown';
+  const path = source?.Path ?? item?.Path;
+  let fileName;
+  if (typeof path === 'string') {
+    if (path.includes('://')) {
+      // Network shares can also carry filename tags. Discard authority, signed queries and opaque route components.
+      try {
+        const name = decodeURIComponent(new URL(path).pathname.split('/').pop() ?? '');
+        if (/\.[a-z0-9]{2,5}$/i.test(name) && !/[\\/?#]/.test(name)) fileName = name.slice(-255);
+      } catch { /* No usable filename. */ }
+    } else fileName = path.split(/[?#]/, 1)[0]?.split(/[\\/]/).pop()?.slice(-255);
+  }
+  const protectedContent = [source, item].some(value => value?.IsEncrypted === true ||
+    (Array.isArray(value?.DrmInfos) && value.DrmInfos.length > 0) ||
+    (Array.isArray(value?.MediaStreams) && value.MediaStreams.some(track => track?.IsEncrypted === true)));
+  return { ...(packing || fileName ? { spatialVideo: { packing, fileName } } : {}), ...(protectedContent ? { protectedContent } : {}) };
+}
+
 const qualitySteps = [
   { id: 'bitrate:20000000', bitrate: 20000000, label: '1080p · 20 Mbps' },
   { id: 'bitrate:10000000', bitrate: 10000000, label: '1080p · 10 Mbps' },
@@ -749,7 +777,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
         seasonNumber: Number.isInteger(item.ParentIndexNumber) ? /** @type {number} */ (item.ParentIndexNumber) : undefined,
         episodeNumber: Number.isInteger(item.IndexNumber) ? /** @type {number} */ (item.IndexNumber) : undefined,
         episodeNumberEnd: Number.isInteger(item.IndexNumberEnd) ? /** @type {number} */ (item.IndexNumberEnd) : undefined,
-        versionId: active.id, chapters: active.chapters, segments, timelinePreview, versions,
+        ...videoMetadata(activeSource, sameId(active.id, mapped.id) || rawSources.length <= 1 ? item : undefined), versionId: active.id, chapters: active.chapters, segments, timelinePreview, versions,
       };
     },
     /** @param {string} itemId @param {number} position @param {string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
@@ -787,6 +815,11 @@ export async function connectJellyfin({ address, username, password, deviceId, c
             EnableDirectStream: canPlayHls, EnableTranscoding: canPlayHls,
             DeviceProfile: {
               MaxStreamingBitrate: maxBitrate, DirectPlayProfiles,
+              CodecProfiles: options.videoLimits && [{ Type: 'Video', Codec: options.videoLimits.videoCodecs.join(','),
+                Conditions: Object.entries({ Width: options.videoLimits.maxWidth, Height: options.videoLimits.maxHeight,
+                  VideoFramerate: options.videoLimits.maxFrameRate, VideoBitDepth: options.videoLimits.maxBitDepth })
+                  .map(([Property, limit]) => ({ Property, Condition: 'LessThanEqual', Value: String(limit), IsRequired: false })),
+              }],
               TranscodingProfiles: canPlayHls ? transcodingProfiles : [],
               SubtitleProfiles: useDecoder ? [...embeddedSubtitleProfiles, ...externalSubtitleProfiles] : externalSubtitleProfiles,
             },
@@ -798,7 +831,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
         if (!source || source.RequiresOpening || typeof result.PlaySessionId !== 'string' || !guid.test(result.PlaySessionId)) {
           throw new Error('unsupported');
         }
-        /** @typedef {{ Type?: string, Index?: number, Codec?: string, Title?: string, DisplayTitle?: string, Language?: string, IsDefault?: boolean, IsForced?: boolean, IsExternal?: boolean, IsAttachedPic?: boolean, BitDepth?: number, Profile?: string, DeliveryMethod?: string, DeliveryUrl?: string }} JfStream */
+        /** @typedef {{ Type?: string, Index?: number, Codec?: string, Title?: string, DisplayTitle?: string, Language?: string, IsDefault?: boolean, IsForced?: boolean, IsExternal?: boolean, IsAttachedPic?: boolean, IsEncrypted?: boolean, BitDepth?: number, Profile?: string, DeliveryMethod?: string, DeliveryUrl?: string }} JfStream */
         const streams = /** @type {JfStream[]} */ (Array.isArray(source.MediaStreams) ? source.MediaStreams : []);
         /** @param {'Audio' | 'Subtitle'} type */
         function embeddedIndices(type) {
@@ -840,6 +873,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
           return external.sort((a, b) => a.index - b.index);
         }
         const videoStream = streams.find(s => s?.Type === 'Video' && !s.IsAttachedPic);
+        const metadata = videoMetadata(source);
         const audioStreams = streams.filter(s => s?.Type === 'Audio');
         const audio = (requestedAudio !== undefined ? audioStreams.find(s => s.Index === requestedAudio) : undefined)
           ?? audioStreams.find(s => s.Index != null && s.Index === source.DefaultAudioStreamIndex)
@@ -876,7 +910,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
           const url = new URL('Videos/' + encodeURIComponent(itemId) + '/stream', root);
           url.search = new URLSearchParams({ Static: 'true', MediaSourceId: source.Id, DeviceId: deviceId, PlaySessionId: playback.id, ApiKey: token }).toString();
           return {
-            id: playback.id, mediaSourceId: playback.sourceId, url: url.href,
+            ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: url.href,
             contentType: matchedFormat?.codec === 'h264' ? 'video/mp4' : matchedFormat?.mime,
             extension: matchedDecoder?.extension,
             hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices,
@@ -908,7 +942,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
         const subtitleIndices = [...new Set([...embeddedSubtitleIndices, ...externalSubtitles.map(e => e.index)])].sort((a, b) => a - b);
         playback = { id: result.PlaySessionId, itemId, sourceId: source.Id, playMethod, activeEncoding: true, started: false, position, paused: false };
         return {
-          id: playback.id, mediaSourceId: playback.sourceId, url: url.href,
+          ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: url.href,
           contentType, extension,
           hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices,
           audioIndex: requestedAudio ?? audioIndex, audioTracks, externalSubtitles,

@@ -6,26 +6,42 @@ use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_TRACK_REVISION: AtomicU64 = AtomicU64::new(1);
+mod foreground_mask;
+mod playback_filters;
+mod shaders;
+pub use playback_filters::FilterKind;
 
 /// Owns the mpv core and its video child for the lifetime of the host surface.
 pub struct NativePlayer<S> {
     core: NonNull<mpv::mpv_handle>,
     track_revision: Cell<u64>,
+    playlist_entry: Cell<i64>,
+    mask_assets: Option<foreground_mask::MaskAssets>,
     pending_error: RefCell<Option<String>>,
+    shader_files: RefCell<Option<tempfile::TempDir>>,
+    shaders_active: Cell<bool>,
+    shader_frame_ready: Cell<bool>,
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    shader_adapter: RefCell<Option<String>>,
+    filters: RefCell<playback_filters::Filters>,
+    filter_build: std::cell::OnceCell<Option<Vec<String>>>,
     _surface: S,
 }
 
 #[derive(Debug)]
 pub struct PlaybackStatus {
     pub track_revision: u64,
+    pub video_mask_providers: Vec<String>,
+    pub video_shader_available: bool,
+    pub buffering: bool,
     pub video_output: Option<String>,
+    pub playback_filters: Vec<FilterKind>,
     pub position: Option<f64>,
     pub duration: Option<f64>,
     pub seekable: bool,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub paused: bool,
-    pub buffering: bool,
     pub idle: bool,
     pub ended: bool,
 }
@@ -194,7 +210,16 @@ impl<S> NativePlayer<S> {
         let player = Self {
             core,
             track_revision: Cell::new(0),
+            playlist_entry: Cell::new(-1),
+            mask_assets: None,
             pending_error: RefCell::new(None),
+            shader_files: RefCell::new(None),
+            shaders_active: Cell::new(false),
+            shader_frame_ready: Cell::new(false),
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            shader_adapter: RefCell::new(None),
+            filters: RefCell::default(),
+            filter_build: std::cell::OnceCell::new(),
             _surface: surface,
         };
         for (name, value) in [
@@ -236,6 +261,10 @@ impl<S> NativePlayer<S> {
                 mpv::mpv_set_option_string(core.as_ptr(), c"log-file".as_ptr(), path.as_ptr())
             })?;
         }
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        unsafe {
+            mpv::mpv_request_log_messages(core.as_ptr(), c"v".as_ptr());
+        }
         check(unsafe { mpv::mpv_initialize(core.as_ptr()) })?;
         Ok(player)
     }
@@ -259,7 +288,7 @@ impl<S> NativePlayer<S> {
             "-1",
             "aid=auto,sid=auto,audio-delay=0,sub-delay=0",
         ])?;
-        self.track_revision.set(0);
+        self.set_track_revision(0);
         Ok(())
     }
 
@@ -294,11 +323,49 @@ impl<S> NativePlayer<S> {
         subtitle: Option<u32>,
         delay: std::time::Duration,
     ) -> Result<(), String> {
+        let delay = delay.as_secs_f64();
+        self.load_timed(
+            source,
+            seconds,
+            paused,
+            audio,
+            subtitle,
+            format!("audio-delay={delay},sub-delay={delay}"),
+        )
+    }
+
+    pub fn open_protected_at(
+        &self,
+        source: &str,
+        seconds: f64,
+        paused: bool,
+        audio: Option<u32>,
+        subtitle: Option<u32>,
+    ) -> Result<(), String> {
+        // The flag belongs to the playlist entry and takes effect before decoder or VO configuration.
+        self.load_timed(
+            source,
+            seconds,
+            paused,
+            audio,
+            subtitle,
+            "audio-delay=0,sub-delay=0,foreground-mask-protected=yes".into(),
+        )
+    }
+
+    fn load_timed(
+        &self,
+        source: &str,
+        seconds: f64,
+        paused: bool,
+        audio: Option<u32>,
+        subtitle: Option<u32>,
+        timing: String,
+    ) -> Result<(), String> {
         if !seconds.is_finite() || seconds < 0.0 {
             return Err("Invalid playback position".into());
         }
-        let delay = delay.as_secs_f64();
-        let mut options = format!("start={seconds:.6},audio-delay={delay},sub-delay={delay}");
+        let mut options = format!("start={seconds:.6},{timing}");
         if let Some(id) = audio {
             if id == 0 {
                 return Err("Invalid audio track".into());
@@ -312,7 +379,7 @@ impl<S> NativePlayer<S> {
         }
         self.set_paused(paused)?;
         self.command(&["loadfile", source, "replace", "-1", &options])?;
-        self.track_revision.set(0);
+        self.set_track_revision(0);
         Ok(())
     }
 
@@ -364,6 +431,10 @@ impl<S> NativePlayer<S> {
 
     #[cfg(target_os = "android")]
     pub fn set_android_video_output(&self, direct: bool) -> Result<(), String> {
+        if direct {
+            self.bypass_filters(true)?;
+            self.clear_video_shaders()?;
+        }
         let (output, decoder, previous_decoder) = if direct {
             ("mediacodec_embed", "mediacodec", "auto-safe")
         } else {
@@ -392,6 +463,8 @@ impl<S> NativePlayer<S> {
         layer: Option<NonNull<std::ffi::c_void>>,
     ) -> Result<(), String> {
         if let Some(layer) = layer {
+            self.bypass_filters(false)?;
+            self.clear_video_shaders()?;
             self.command(&[
                 "set",
                 "vo-avsamplebuffer-layer",
@@ -419,7 +492,7 @@ impl<S> NativePlayer<S> {
 
     pub fn stop(&self) -> Result<(), String> {
         self.command(&["stop"])?;
-        self.track_revision.set(0);
+        self.set_track_revision(0);
         Ok(())
     }
 
@@ -636,6 +709,15 @@ impl<S> NativePlayer<S> {
         }
     }
 
+    fn set_track_revision(&self, next: u64) {
+        let previous = self.track_revision.replace(next);
+        if previous != next {
+            *self.filters.borrow_mut() = Default::default();
+            self.shaders_active.set(false); // mpv restores file-local options between entries.
+            self.shader_frame_ready.set(false);
+        }
+    }
+
     fn drain_events(&self) {
         let mut error_slot = self.pending_error.borrow_mut();
         loop {
@@ -643,16 +725,26 @@ impl<S> NativePlayer<S> {
             if event.event_id == mpv::mpv_event_id_MPV_EVENT_NONE {
                 return;
             }
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            self.read_shader_adapter(event);
             if event.event_id == mpv::mpv_event_id_MPV_EVENT_START_FILE {
                 *error_slot = None;
-                self.track_revision.set(0);
+                self.set_track_revision(0);
+                let start = unsafe { &*event.data.cast::<mpv::mpv_event_start_file>() };
+                self.playlist_entry.set(start.playlist_entry_id);
             }
             if event.event_id == mpv::mpv_event_id_MPV_EVENT_FILE_LOADED {
-                self.track_revision
-                    .set(NEXT_TRACK_REVISION.fetch_add(1, Ordering::Relaxed));
+                self.set_track_revision(NEXT_TRACK_REVISION.fetch_add(1, Ordering::Relaxed));
+            }
+            if event.event_id == mpv::mpv_event_id_MPV_EVENT_SEEK {
+                let _ = self.reset_filter_crop();
+            }
+            if event.event_id == mpv::mpv_event_id_MPV_EVENT_PLAYBACK_RESTART {
+                // FILE_LOADED can precede the new VO frame and its color parameters.
+                self.shader_frame_ready.set(self.track_revision.get() != 0);
             }
             if event.event_id == mpv::mpv_event_id_MPV_EVENT_END_FILE {
-                self.track_revision.set(0);
+                self.set_track_revision(0);
                 let end = unsafe { &*event.data.cast::<mpv::mpv_event_end_file>() };
                 if end.reason == mpv::mpv_end_file_reason_MPV_END_FILE_REASON_ERROR {
                     *error_slot = Some(mpv::mpv_error_str(end.error).to_owned());
@@ -673,8 +765,15 @@ impl<S> NativePlayer<S> {
 
     pub fn status(&self) -> PlaybackStatus {
         self.drain_events();
+        let video_shader_available = self.video_shader_available();
+        if !video_shader_available {
+            let _ = self.clear_video_shaders();
+        }
         PlaybackStatus {
+            playback_filters: self.refresh_playback_filters(),
+            video_shader_available,
             track_revision: self.track_revision.get(),
+            video_mask_providers: self.foreground_mask_providers(),
             buffering: self.property(c"paused-for-cache").as_deref() == Some("yes")
                 || self.property(c"seeking").as_deref() == Some("yes"),
             video_output: self.property(c"current-vo"),
@@ -692,6 +791,7 @@ impl<S> NativePlayer<S> {
 
 impl<S> Drop for NativePlayer<S> {
     fn drop(&mut self) {
+        self.set_track_revision(0);
         // Join the core and its VO threads before the caller can release the native window.
         unsafe { mpv::mpv_terminate_destroy(self.core.as_ptr()) };
     }

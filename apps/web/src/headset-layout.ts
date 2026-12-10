@@ -1,3 +1,5 @@
+import type { SourceSpatialVideo } from '@mediamanager/plugin-sdk';
+
 export const screens = [{ value: 'flat', label: 'vr:flat' }, { value: 'cylinder', label: 'vr:curved' },
   { value: '180', label: 'vr:panorama180' }, { value: '360', label: 'vr:panorama360' }, { value: 'fisheye', label: 'vr:fisheye' },
   { value: 'cubemap', label: 'vr:cubemap' }, { value: 'cubemap-1x6', label: 'vr:verticalCubemap' },
@@ -41,6 +43,10 @@ function stereoTags(name: string) {
   return hints;
 }
 
+export function allowsDepthFromSource(name: string, packing?: SourceSpatialVideo['packing']) {
+  return !packing && !stereoTags(name.toLowerCase()).length && detectHeadsetLayout(name).projection === 'flat';
+}
+
 function scaleFromAspect(axis: Axis, screen: Screen | null, aspect?: number): Scale | undefined {
   if (!screen || !aspect || !Number.isFinite(aspect) || aspect <= 0) return;
   // Only infer a squeeze when one interpretation matches the shape of an undistorted eye.
@@ -51,7 +57,7 @@ function scaleFromAspect(axis: Axis, screen: Screen | null, aspect?: number): Sc
 
 /** Container metadata determines the axis and eye order. Explicit packing overrides the decoded display aspect. */
 export function detectHeadsetLayout(title: string, stereoMode?: string | null, projectionMode?: string | null,
-  saved?: SavedHeadsetLayout, aspect?: number): { projection: Screen | null; packing: Packing | null; swapEyes: boolean } {
+  saved?: SavedHeadsetLayout, aspect?: number, sourcePacking?: SourceSpatialVideo['packing']): { projection: Screen | null; packing: Packing | null; swapEyes: boolean } {
   const name = title.toLowerCase().replace(/\.[a-z0-9]+$/, '');
   const panorama = [...name.matchAll(/(?:^|[^a-z0-9])(?:vr[\s_.-]*(180|360)|(180|360)(?:vr|deg|°|[x×]180))(?=$|[^a-z0-9])/g)]
     .map(tag => tag[1] ?? tag[2]);
@@ -67,6 +73,14 @@ export function detectHeadsetLayout(title: string, stereoMode?: string | null, p
   if (stereoMode && !tagged && stereoMode !== 'mono' && stereoMode !== 'no')
     return { projection, packing: null, swapEyes: false };
   const hints = stereoTags(name);
+  if (!tagged && (sourcePacking === 'unknown' || sourcePacking === 'multiview'))
+    return { projection, packing: null, swapEyes: false };
+  const declared = sourcePacking && sourcePacking !== 'unknown' && sourcePacking !== 'multiview' ? sourcePacking : undefined;
+  if (declared && (!tagged || declared.endsWith(tagged))) {
+    const axis = declared.endsWith('sbs') ? 'sbs' : 'tab';
+    const order = hints.find(hint => hint.axis === axis && hint.reversed !== undefined)?.reversed;
+    return { projection, packing: declared, swapEyes: tagged ? stereoMode === 'sbs2r' || stereoMode === 'ab2r' : order ?? false };
+  }
   const axes = new Set(hints.map(hint => hint.axis));
   const axis = tagged ?? (axes.size === 1 ? hints[0]?.axis : undefined);
   if (!axis) {
