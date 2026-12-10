@@ -1,5 +1,6 @@
 #if MM_LIBMPV || SWIFT_PACKAGE
 import Foundation
+import CryptoKit
 import AVFoundation
 import AVKit
 import UIKit
@@ -115,6 +116,30 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
             throw NativePlaybackError("Invalid playback state")
         }
         return result
+    }
+
+    func fingerprint(revision: UInt64, completion: @escaping (Result<[String: Any], Error>) -> Void) throws {
+        guard let file, revision > 0, (try snapshot()["trackRevision"] as? NSNumber)?.uint64Value == revision else {
+            throw NativePlaybackError("The selected media has changed")
+        }
+        // Retain the document's security scope until the background read has closed its handle.
+        DispatchQueue.global(qos: .utility).async {
+            let result = Result { () throws -> [String: Any] in
+                try withExtendedLifetime(file) {
+                    let handle = try FileHandle(forReadingFrom: file.url)
+                    defer { try? handle.close() }
+                    let size = try handle.seekToEnd()
+                    try handle.seek(toOffset: 0)
+                    var digest = Insecure.MD5(), remaining = 16 * 1024 * 1024
+                    while remaining > 0, let data = try handle.read(upToCount: min(remaining, 64 * 1024)), !data.isEmpty {
+                        digest.update(data: data)
+                        remaining -= data.count
+                    }
+                    return ["fileSizeBytes": size, "prefixMd5": digest.finalize().map { String(format: "%02x", $0) }.joined()]
+                }
+            }
+            DispatchQueue.main.async { completion(result) }
+        }
     }
 
     func tracks() throws -> [String: Any] {

@@ -5,6 +5,8 @@ import { Icon, Transport, useIdleControls } from './transport';
 import { StatisticsPanel } from './playback-statistics';
 import { nativeLibraryPlayback, readNativeStatistics, stopNativePlayback, type NativePlaybackStatus } from './native-library-playback';
 import { openLibrarySource } from './library-source';
+import type { LibraryHost } from './library-host-port';
+import { DanmakuPanel } from './danmaku-panel';
 import { ServerLibrary } from './server-library';
 import { HeadsetOptions } from './headset-options';
 import { NativeTrackMenus } from './native-tracks';
@@ -12,16 +14,16 @@ import type { PlaybackTracks } from '../../tauri/playback/tracks';
 import type { SavedHeadsetLayout } from './headset-layout';
 
 interface Status extends NativePlaybackStatus {
+  canReadLocalCompanion?: boolean;
   immersiveAvailable?: boolean; spatialDepthAvailable?: boolean; notice?: string; documentRevision?: number;
   stereoMode?: string; projectionMode?: string; displayAspect?: number; hasSubtitles?: boolean; savedLayout?: SavedHeadsetLayout; layoutPending?: boolean;
 }
 
-function openNativeLibrary() {
-  return openLibrarySource({
-    storage: request => invoke('library_storage', { request }),
-    fetch: request => invoke('library_http', { request }),
-  });
-}
+const nativeHost: LibraryHost = {
+  storage: request => invoke('library_storage', { request }),
+  fetch: request => invoke('library_http', { request }),
+};
+function openNativeLibrary() { return openLibrarySource(nativeHost); }
 
 export function NativePlayerApp() {
   const t = useMessages();
@@ -93,6 +95,10 @@ export function NativePlayerApp() {
     </header>
     {(error || state.notice) && <p className="native-error" role="alert">{error || state.notice}</p>}
     {state.title && <div className="native-statistics"><StatisticsPanel read={readNativeStatistics} />
+      {state.trackRevision ? <DanmakuPanel key={'comments-' + state.trackRevision} stage={stage} host={nativeHost}
+        fingerprint={{ title: state.title.replace(/\.[^.]+$/, ''), fileName: state.title, durationSeconds: state.duration }}
+        clock={state} readFingerprint={() => invoke('playback_fingerprint', { revision: state.trackRevision })}
+        readLocalSidecar={state.canReadLocalCompanion ? () => invoke('playback_comment_sidecar', { revision: state.trackRevision }) : undefined} /> : null}
       {state.trackRevision ? <NativeTrackMenus key={state.trackRevision} revision={state.trackRevision}
         tracks={media?.tracks ?? []} onRead={setTrackList} /> : null}
       {state.pictureInPictureAvailable && <button className="secondary" onClick={() => void command('picture_in_picture')}>

@@ -15,6 +15,7 @@ cc = "1"
 pkg-config = "0.3"
 
 [dependencies]
+md5 = "=0.8.0"
 reqwest.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true

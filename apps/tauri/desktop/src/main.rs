@@ -22,12 +22,14 @@ use network::{NetworkMedia, RemoteSubtitle};
 use platform::Surface;
 use serde::Serialize;
 use std::cell::RefCell;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use tauri::{Manager, WebviewWindow};
 
 struct Playback {
     player: NativePlayer<Surface>,
     title: Option<String>,
+    local_file: Option<PathBuf>,
     window_title: String,
 }
 
@@ -61,6 +63,7 @@ fn open(path: &Path) -> Result<(), String> {
     }
     let mpv_path = mpv_path_string(&path)?;
     with_player(|state| {
+        state.local_file = None;
         state.player.open(&mpv_path)?;
         if let Err(error) = state.player.set_paused(false) {
             let _ = state.player.stop();
@@ -70,6 +73,7 @@ fn open(path: &Path) -> Result<(), String> {
         state.title = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned());
+        state.local_file = Some(path);
         Ok(())
     })
 }
@@ -85,6 +89,7 @@ fn open_network(window: WebviewWindow, media: NetworkMedia) -> Result<(), String
             .player
             .open_at(url.as_str(), media.seconds, media.paused)?;
         state.title = Some(media.title);
+        state.local_file = None;
         Ok(())
     })
 }
@@ -93,6 +98,7 @@ fn open_network(window: WebviewWindow, media: NetworkMedia) -> Result<(), String
 #[serde(rename_all = "camelCase")]
 struct Status {
     title: Option<String>,
+    can_read_local_companion: bool,
     track_revision: u64,
     time: f64,
     duration: f64,
@@ -120,6 +126,7 @@ fn playback_status(window: WebviewWindow) -> Result<Status, String> {
         Ok((
             Status {
                 title: name,
+                can_read_local_companion: state.local_file.is_some(),
                 track_revision: status.track_revision,
                 time: status.position.unwrap_or_default(),
                 duration: status.duration.unwrap_or_default(),
@@ -150,6 +157,77 @@ fn playback_statistics() -> Result<mediamanager_native_playback::PlaybackStatist
 #[tauri::command]
 fn playback_tracks() -> Result<PlaybackTracks, String> {
     with_player(|state| Ok(state.player.tracks()))
+}
+
+async fn selected_local_file(window: WebviewWindow, revision: u64) -> Result<PathBuf, String> {
+    if window.label() != "player" {
+        return Err("Local media requires the player window".into());
+    }
+    let (send, mut receive) = tauri::async_runtime::channel(1);
+    window
+        .run_on_main_thread(move || {
+            let file = with_player(|state| {
+                if revision == 0 || state.player.status().track_revision != revision {
+                    return Err("The selected media has changed".into());
+                }
+                state
+                    .local_file
+                    .clone()
+                    .ok_or_else(|| "Select a local file".into())
+            });
+            let _ = send.try_send(file);
+        })
+        .map_err(|e| e.to_string())?;
+    receive.recv().await.ok_or("The player is unavailable")?
+}
+
+#[tauri::command]
+async fn playback_fingerprint(
+    window: WebviewWindow,
+    revision: u64,
+) -> Result<serde_json::Value, String> {
+    let path = selected_local_file(window, revision).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let size = file.metadata().map_err(|e| e.to_string())?.len();
+        let mut digest = md5::Context::new();
+        std::io::copy(&mut file.take(16 * 1024 * 1024), &mut digest).map_err(|e| e.to_string())?;
+        Ok(serde_json::json!({ "fileSizeBytes": size, "prefixMd5": format!("{:x}", digest.finalize()) }))
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn playback_comment_sidecar(
+    window: WebviewWindow,
+    revision: u64,
+) -> Result<Option<String>, String> {
+    let path = selected_local_file(window, revision)
+        .await?
+        .with_extension("xml");
+    tauri::async_runtime::spawn_blocking(move || {
+        let meta = match path.symlink_metadata() {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.to_string()),
+        };
+        if !meta.is_file() {
+            return Ok(None);
+        }
+        const LIMIT: u64 = 16 * 1024 * 1024;
+        if meta.len() > LIMIT {
+            return Err("size".into());
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)
+            .and_then(|f| f.take(LIMIT + 1).read_to_end(&mut bytes))
+            .map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > LIMIT {
+            return Err("size".into());
+        }
+        String::from_utf8(bytes).map(Some).map_err(|_| "xml".into())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -201,6 +279,7 @@ fn stop() -> Result<(), String> {
     with_player(|state| {
         state.player.stop()?;
         state.title = None;
+        state.local_file = None;
         Ok(())
     })
 }
@@ -231,6 +310,7 @@ fn setup(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
         *state = Some(Playback {
             player,
             title: None,
+            local_file: None,
             window_title: String::new(),
         })
     });
@@ -270,6 +350,8 @@ fn main() {
             playback_status,
             playback_statistics,
             playback_tracks,
+            playback_fingerprint,
+            playback_comment_sidecar,
             select_playback_track,
             playback_track_delay,
             load_remote_subtitle,

@@ -25,6 +25,7 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import app.tauri.plugin.PluginManager
+import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import org.json.JSONObject
@@ -250,6 +251,38 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 pendingChoice = null
                 invoke.reject(error.message ?: error.toString())
             }
+        }
+    }
+
+    @Command fun fingerprint(invoke: Invoke) {
+        host.runOnUiThread {
+            try {
+                val surface = requireNotNull(video)
+                val uri = requireNotNull(surface.currentDocument()) { "Select a local document" }
+                val revision = invoke.getArgs().getLong("revision")
+                require(revision > 0 && surface.status().optLong("trackRevision") == revision) { "The selected media has changed" }
+                headsetIO.execute {
+                    try {
+                        val result = JSObject()
+                        val digest = MessageDigest.getInstance("MD5")
+                        requireNotNull(host.contentResolver.openAssetFileDescriptor(uri, "r")).use { descriptor ->
+                            if (descriptor.length >= 0) result.put("fileSizeBytes", descriptor.length)
+                            descriptor.createInputStream().use { input ->
+                                val buffer = ByteArray(64 * 1024)
+                                var remaining = 16 * 1024 * 1024
+                                while (remaining > 0) {
+                                    val count = input.read(buffer, 0, minOf(remaining, buffer.size))
+                                    if (count < 0) break
+                                    digest.update(buffer, 0, count)
+                                    remaining -= count
+                                }
+                            }
+                        }
+                        result.put("prefixMd5", digest.digest().joinToString("") { "%02x".format(it) })
+                        invoke.resolve(result)
+                    } catch (error: Exception) { invoke.reject(error.message ?: "Cannot read the selected document") }
+                }
+            } catch (error: Exception) { invoke.reject(error.message ?: "Cannot read the selected document") }
         }
     }
 

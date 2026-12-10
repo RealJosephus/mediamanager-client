@@ -3,6 +3,7 @@ import UIKit
 import WebKit
 
 private struct PauseArgs: Decodable { let paused: Bool }
+private struct FingerprintArgs: Decodable { let revision: UInt64 }
 private struct TrackArgs: Decodable { let revision: UInt64; let subtitle: Bool; let id: UInt32 }
 private struct SeekArgs: Decodable { let seconds: Double }
 private struct FullscreenArgs: Decodable { let enabled: Bool }
@@ -102,6 +103,19 @@ final class PlaybackPlugin: Plugin {
     }
     @objc func statistics(_ invoke: Invoke) { withPlayback(invoke) { try $0.snapshot(statistics: true) } }
     @objc func tracks(_ invoke: Invoke) { withPlayback(invoke) { try $0.tracks() } }
+    @objc func fingerprint(_ invoke: Invoke) {
+        DispatchQueue.main.async {
+            do {
+                let args = try invoke.parseArgs(FingerprintArgs.self)
+                try self.playback().fingerprint(revision: args.revision) { result in
+                    switch result {
+                    case .success(let value): invoke.resolve(JsonValue.dictionary(value))
+                    case .failure(let error): invoke.reject(error.localizedDescription)
+                    }
+                }
+            } catch { invoke.reject(error.localizedDescription) }
+        }
+    }
     @objc func selectTrack(_ invoke: Invoke) {
         withPlayback(invoke) { player in
             let args = try invoke.parseArgs(TrackArgs.self)

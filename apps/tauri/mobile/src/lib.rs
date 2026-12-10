@@ -58,6 +58,14 @@ async fn playback_tracks(webview: Webview) -> Result<Value, String> {
 }
 
 #[tauri::command]
+async fn playback_fingerprint(webview: Webview, revision: u64) -> Result<Value, String> {
+    if webview.label() != "player" {
+        return Err("Local media requires the player window".into());
+    }
+    call(webview, "fingerprint", json!({ "revision": revision })).await
+}
+
+#[tauri::command]
 async fn select_playback_track(
     webview: Webview,
     revision: u64,
@@ -221,6 +229,7 @@ pub fn run() {
             playback_status,
             playback_statistics,
             playback_tracks,
+            playback_fingerprint,
             select_playback_track,
             playback_track_delay,
             load_remote_subtitle,

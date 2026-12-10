@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright';
+import { PNG } from 'pngjs';
 
 const [exe, mediaPath, dataDirectory] = process.argv.slice(2);
 assert.ok(exe && mediaPath && dataDirectory, 'Pass the test app, its media fixture and its isolated data directory');
@@ -107,14 +109,14 @@ async function stop() {
   }
 }
 
-async function launch() {
+async function launch(localFile) {
   const reservation = createServer();
   const port = await openPort(reservation);
   await new Promise(resolve => reservation.close(resolve));
   const endpoint = `http://127.0.0.1:${port}`;
   await mkdir(dataDirectory, { recursive: true });
   const webviewData = await mkdtemp(join(dataDirectory, 'webview-'));
-  app = spawn(resolve(exe), ['--software-gpu'], { stdio: 'inherit', env: { ...process.env,
+  app = spawn(resolve(exe), localFile ? ['--software-gpu', localFile] : ['--software-gpu'], { stdio: 'inherit', env: { ...process.env,
     WEBVIEW2_USER_DATA_FOLDER: webviewData,
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + port,
   } });
@@ -129,12 +131,57 @@ async function launch() {
   const target = context.pages().find(page => page.url().includes('?native')) ?? context.pages()[0];
   const page = target ?? await context.waitForEvent('page', { timeout: 15000 });
   page.setDefaultTimeout(25000);
+  if (localFile) {
+    const panel = page.locator('.native-stage .danmaku-panel');
+    await panel.waitFor({ state: 'attached' });
+    const fingerprint = await page.evaluate(async () => {
+      const { invoke } = window.__TAURI_INTERNALS__;
+      await invoke('set_paused', { paused: true });
+      const { trackRevision } = await invoke('playback_status');
+      return invoke('playback_fingerprint', { revision: trackRevision });
+    });
+    assert.deepEqual(fingerprint, { fileSizeBytes: movie.length,
+      prefixMd5: createHash('md5').update(movie.subarray(0, 16 * 1024 * 1024)).digest('hex') });
+    assert.equal(await page.locator('.danmaku-overlay').count(), 0);
+    const summary = panel.locator(':scope > summary');
+    await summary.click();
+    const toggle = panel.getByRole('switch', { name: 'Show danmaku' });
+    await toggle.click();
+    await panel.getByText('1 comment', { exact: true }).waitFor();
+    const canvas = page.locator('.native-stage .danmaku-overlay canvas');
+    await canvas.waitFor();
+    await summary.click();
+    // The local fixture has one red top comment from 0 to 4 s. libmpv remains paused during both seeks.
+    for (const [seconds, visible] of [[1, true], [8, false]]) {
+      await page.evaluate(seconds => window.__TAURI_INTERNALS__.invoke('seek', { seconds }), seconds);
+      let drawn;
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const { data } = PNG.sync.read(await canvas.screenshot());
+        let red = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i] > 170 && data[i + 1] < 60 && data[i + 2] < 60) red++;
+        }
+        drawn = red > 40;
+        if (drawn === visible) break;
+        await sleep(50);
+      }
+      assert.equal(drawn, visible, 'Native overlay at ' + seconds + ' seconds');
+    }
+    await summary.click();
+    await toggle.click();
+    await page.locator('.danmaku-overlay').waitFor({ state: 'detached' });
+  }
   await page.getByRole('button', { name: 'Media library', exact: true }).click();
   return page;
 }
 
 try {
-  const page = await launch();
+  await mkdir(dataDirectory, { recursive: true });
+  const local = await mkdtemp(join(dataDirectory, 'local-playback-'));
+  const localFile = join(local, 'Native fixture.mkv');
+  await writeFile(localFile, movie);
+  await writeFile(join(local, 'Native fixture.xml'), '<i><d p="0,5,25,16711680">Native comment</d></i>');
+  const page = await launch(localFile);
   await page.getByLabel('Server URL').fill(`http://127.0.0.1:${serverPort}/library`);
   await page.getByLabel('Username').fill('Native tester');
   await page.getByLabel('Password').fill('test-passphrase');
