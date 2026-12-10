@@ -116,7 +116,7 @@ test('administrator API keys open management and require backup preflight before
       case '/System/Info/Public': return json(200, { Id: 'admin-server' });
       case '/Auth/Keys': return json(200, { Items: [] });
       case '/System/Configuration': return json(200, { ServerName: 'Backup server' });
-      case '/Storage/Status': return json(200, { instances: [], portableMountContract: null });
+      case '/Storage/Status?includePortableMountContract=true': return json(200, { instances: [], portableMountContract: null });
       case '/Storage/Configuration': return json(200, { instances: [], mounts: [] });
       case '/Backup': return json(200, creations ? [{ Path: 'new-backup.zip' }] : []);
       case '/MediaManager/Backup/Preflight': return json(allowed ? 200 : 422, {});
@@ -136,6 +136,9 @@ test('administrator API keys open management and require backup preflight before
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('heading', { name: 'Server administration' }).waitFor();
   await page.getByRole('button', { name: 'Settings section Server settings' }).click();
+  await page.getByRole('option', { name: 'Storage', exact: true }).click();
+  await page.getByText('Portable VFS mount contract', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Settings section Storage' }).click();
   await page.getByRole('option', { name: 'Create a backup' }).click();
   const start = () => page.getByRole('button', { name: 'Create backup', exact: true }).click();
   const confirm = () => page.getByRole('alertdialog').getByRole('button', { name: 'Create backup' }).click();

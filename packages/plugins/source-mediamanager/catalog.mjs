@@ -919,9 +919,12 @@ function adminOperations(request) {
 
   /** @returns {Promise<AdminState>} */
   async function loadAdminState() {
-    const [configuration, status, storageDefinition, backups] = await Promise.all([
-      get('System/Configuration'), get('Storage/Status'), get('Storage/Configuration'), get('Backup'),
+    const [configuration, storageStatus, storageDefinition, backups] = await Promise.all([
+      get('System/Configuration'), get('Storage/Status?includePortableMountContract=true'), get('Storage/Configuration'), get('Backup'),
     ]);
+    const status = /** @type {{ instances?: { available: boolean }[], portableMountContract?: {
+      mounts: { mountId: string, accessRoot: string, returnPolicy: string }[]
+    } | null }} */ (storageStatus);
     const storage = /** @type {StorageDefinition} */ (storageDefinition);
     if (!configuration || typeof configuration !== 'object' || !Array.isArray(storage?.mounts)
       || !Array.isArray(storage.instances) || !Array.isArray(backups)) throw new Error('response');
