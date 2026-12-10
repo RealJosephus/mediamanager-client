@@ -32,6 +32,7 @@ export const messageFields = {
   'player:milliseconds': ["value"],
   'player:outputMode': ["mode"],
   'vr:automaticLayout': ["layout"],
+  'vr:spatialDepth': ["name"],
   'vr:unsupportedProjection': ["projection"],
   'vr:degrees': ["value"],
   'vr:metres': ["value"],

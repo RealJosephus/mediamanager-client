@@ -32,6 +32,9 @@ public final class QuestActivity extends Activity {
     private boolean paused, ended;
     private String failure;
     private PanoramaRenderer panorama;
+    private long depthModel, depthRenderer;
+    private Surface depthSurface;
+    private long depthEndTime;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -65,15 +68,29 @@ public final class QuestActivity extends Activity {
                         System.loadLibrary("mediamanager_quest");
                         int projection = request.getIntExtra("projection", 0), packing = request.getIntExtra("packing", 0);
                         int[] output = ProjectionMesh.outputSize(request.getIntExtra("width", 0), request.getIntExtra("height", 0), packing, projection);
-                        String result = runMovie(output[0], output[1], projection, packing,
+                        if (request.hasExtra("depthGraph")) {
+                            if (packing != 0 || projection > 1 || request.getBooleanExtra("toneMap", false))
+                                throw new IOException("Depth playback requires a flat or curved SDR mono movie");
+                            output[0] = Math.multiplyExact(output[0], 2);
+                            packing = 1; // Two full-resolution eye rectangles on the Android surface swapchain.
+                            depthModel = QuestDepth.openModel(request.getStringExtra("depthGraph"), request.getStringExtra("depthWeights"),
+                                request.getStringExtra("depthInput"), request.getStringExtra("depthOutput"),
+                                request.getIntExtra("depthWidth", 0), request.getIntExtra("depthHeight", 0),
+                                getAssets(), request.getStringExtra("depthPreprocess"),
+                                request.getIntExtra("depthStandard", 0), request.getIntExtra("depthRange", 0));
+                        }
+                        String result = closing ? null : runMovie(output[0], output[1], projection, packing,
                             request.getBooleanExtra("swapEyes", false), request.getFloatExtra("widthMetres", 2.4f),
                             request.getFloatExtra("distanceMetres", 2.0f), request.getFloatExtra("arcDegrees", 70.0f),
                             request.getFloatExtra("convergenceDegrees", 0.0f), request.getFloatExtra("subtitleDistanceMetres", 0.0f),
                             request.getFloatExtra("poseYaw", 0.0f), request.getFloatExtra("posePitch", 0.0f), request.getFloatExtra("poseRoll", 0.0f),
                             request.getFloatExtra("lensDegrees", 180.0f),
-                            request.getBooleanExtra("surroundings", false), request.getBooleanExtra("toneMap", false));
+                            request.getBooleanExtra("surroundings", false), request.getBooleanExtra("toneMap", false), depthModel != 0);
                         if (result != null && failure == null) failure = result;
-                    } finally { fileDescriptor = -1; }
+                    } finally {
+                        if (depthModel != 0) { QuestDepth.closeModel(depthModel); depthModel = 0; }
+                        fileDescriptor = -1;
+                    }
                 } catch (Exception | UnsatisfiedLinkError error) {
                     if (!closing) failure = error.toString();
                 }
@@ -98,16 +115,27 @@ public final class QuestActivity extends Activity {
         try {
             Intent request = getIntent();
             int projection = request.getIntExtra("projection", 0);
-            if (projection >= ProjectionMesh.FISHEYE) {
+            Surface input = surface;
+            if (depthModel != 0) {
+                depthRenderer = QuestDepth.openRenderer(depthModel, getAssets(), request.getStringExtra("depthScene"),
+                    request.getStringExtra("depthNormalize"), request.getStringExtra("depthDibr"), surface, request.getIntExtra("width", 0),
+                    request.getIntExtra("height", 0), request.getIntExtra("depthPeriodUs", 0), request.getFloatExtra("depthStrength", 0));
+                depthSurface = QuestDepth.inputSurface(depthRenderer);
+                if (depthSurface == null) throw new IllegalStateException("The depth decoder surface is unavailable");
+                input = depthSurface;
+                depthEndTime = 0;
+            } else if (projection >= ProjectionMesh.FISHEYE) {
                 panorama = new PanoramaRenderer(getAssets(), surface, request.getIntExtra("width", 0), request.getIntExtra("height", 0),
                     request.getIntExtra("packing", 0), projection, request.getFloatExtra("lensDegrees", 180), request.getIntExtra("cubePadding", 0));
+                input = panorama.input();
             }
-            player = PlaybackSurface.attach(panorama == null ? surface : panorama.input(), subtitles, false);
+            player = PlaybackSurface.attach(input, subtitles, false);
             if (subtitles != null) PlaybackSurface.spatialSubtitles(player, getIntent().getIntExtra("subtitleTrack", 0), subtitleWidth, subtitleHeight);
             configureVideo(player, request.getIntExtra("width", 0), request.getIntExtra("height", 0),
                 request.getBooleanExtra("hevcStereo", false), request.getBooleanExtra("toneMap", false));
             int subtitle = subtitles == null ? request.getIntExtra("flatSubtitleTrack", -1) : request.getIntExtra("subtitleTrack", 0);
-            PlaybackSurface.loadTracks(player, "fd://" + fileDescriptor, position, paused, request.getIntExtra("audioTrack", -1), subtitle);
+            PlaybackSurface.loadTracksAtDelay(player, "fd://" + fileDescriptor, position, paused, request.getIntExtra("audioTrack", -1),
+                depthModel != 0 && subtitles == null ? 0 : subtitle, depthModel != 0 ? request.getIntExtra("depthPeriodUs", 0) : 0);
             return true;
         } catch (RuntimeException error) {
             failure = error.toString();
@@ -126,8 +154,8 @@ public final class QuestActivity extends Activity {
         if (toneMap) PlaybackSurface.headsetToneMap(player);
     }
 
-    private boolean presentPanorama() {
-        try { return panorama != null && panorama.present(); }
+    private boolean presentVideo(boolean depthActive) {
+        try { return depthRenderer != 0 ? QuestDepth.present(depthRenderer, depthActive) : panorama != null && panorama.present(); }
         catch (RuntimeException error) { failure = error.toString(); return false; }
     }
 
@@ -141,7 +169,11 @@ public final class QuestActivity extends Activity {
             if (failure == null) failure = error.toString();
         } finally {
             try { if (player != 0) { PlaybackSurface.release(player); player = 0; } }
-            finally { if (panorama != null) { panorama.close(); panorama = null; } }
+            finally {
+                if (depthSurface != null) { depthSurface.release(); depthSurface = null; }
+                if (depthRenderer != 0) { QuestDepth.closeRenderer(depthRenderer); depthRenderer = 0; }
+                if (panorama != null) { panorama.close(); panorama = null; }
+            }
         }
     }
 
@@ -157,9 +189,14 @@ public final class QuestActivity extends Activity {
             if (player != 0 && now - lastPoll >= 250) {
                 JSONObject state = new JSONObject(PlaybackSurface.snapshot(player));
                 ended = state.optBoolean("ended");
+                if (ended && depthRenderer != 0 && depthEndTime == 0) {
+                    depthEndTime = now + (getIntent().getIntExtra("depthPeriodUs", 0) + 999) / 1000;
+                    ended = false;
+                }
                 lastPoll = now;
             }
         } catch (RuntimeException | JSONException error) { failure = error.toString(); }
+        if (depthEndTime != 0) ended = SystemClock.uptimeMillis() >= depthEndTime;
         return ended || failure != null;
     }
 
@@ -198,8 +235,15 @@ public final class QuestActivity extends Activity {
     }
 
     private static native String probeCompute(Object buffer, int width, int height);
+    static boolean supportsDepth() {
+        if (Build.VERSION.SDK_INT < 26 || !android.os.Process.is64Bit() ||
+                Build.SUPPORTED_64_BIT_ABIS.length == 0 || !"arm64-v8a".equals(Build.SUPPORTED_64_BIT_ABIS[0])) return false;
+        System.loadLibrary("mediamanager_quest");
+        return probeDepth();
+    }
+    private static native boolean probeDepth();
     private native String runMovie(int width, int height, int projection, int packing, boolean swapEyes,
                                    float widthMetres, float distanceMetres, float arcDegrees, float convergenceDegrees,
                                    float subtitleDistanceMetres, float projectionYaw, float projectionPitch, float projectionRoll, float lensDegrees,
-                                   boolean surroundings, boolean toneMap);
+                                   boolean surroundings, boolean toneMap, boolean depth);
 }

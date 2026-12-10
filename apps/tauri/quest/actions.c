@@ -1,10 +1,11 @@
 #include "actions.h"
 
 static XrResult bind_controller(XrInstance instance, const struct mm_movie_actions *actions,
-                                const char *profile, const char *toggle, const char *leave, const char *center, const char *background)
+                                const char *profile, const char *toggle, const char *leave, const char *center,
+                                const char *background, const char *depth)
 {
     XrActionSuggestedBinding bindings[] = {{.action = actions->toggle}, {.action = actions->leave},
-        {.action = actions->center}, {.action = actions->background}};
+        {.action = actions->center}, {.action = actions->background}, {.action = actions->depth}};
     XrInteractionProfileSuggestedBinding info = {.type = XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING,
         .countSuggestedBindings = 4, .suggestedBindings = bindings};
     XrResult result = xrStringToPath(instance, profile, &info.interactionProfile);
@@ -17,12 +18,17 @@ static XrResult bind_controller(XrInstance instance, const struct mm_movie_actio
     if (XR_FAILED(result)) return result;
     result = xrStringToPath(instance, background, &bindings[3].binding);
     if (XR_FAILED(result)) return result;
+    if (depth && actions->depth) {
+        result = xrStringToPath(instance, depth, &bindings[4].binding);
+        if (XR_FAILED(result)) return result;
+        ++info.countSuggestedBindings;
+    }
     result = xrSuggestInteractionProfileBindings(instance, &info);
     // Runtimes can omit a controller profile and still support the other profile.
     return result == XR_ERROR_PATH_UNSUPPORTED ? XR_SUCCESS : result;
 }
 
-XrResult mm_attach_movie_actions(XrInstance instance, XrSession session, struct mm_movie_actions *actions)
+XrResult mm_attach_movie_actions(XrInstance instance, XrSession session, bool allow_depth, struct mm_movie_actions *actions)
 {
     XrActionSetCreateInfo set = {.type = XR_TYPE_ACTION_SET_CREATE_INFO, .actionSetName = "movie",
         .localizedActionSetName = "Movie playback"};
@@ -44,13 +50,19 @@ XrResult mm_attach_movie_actions(XrInstance instance, XrSession session, struct 
     if (XR_FAILED(result)) return result;
     result = xrCreateAction(actions->set, &background, &actions->background);
     if (XR_FAILED(result)) return result;
+    if (allow_depth) {
+        XrActionCreateInfo depth = {.type = XR_TYPE_ACTION_CREATE_INFO, .actionType = XR_ACTION_TYPE_BOOLEAN_INPUT,
+            .actionName = "toggle_depth", .localizedActionName = "Switch between 2D and depth conversion"};
+        result = xrCreateAction(actions->set, &depth, &actions->depth);
+        if (XR_FAILED(result)) return result;
+    }
     result = bind_controller(instance, actions, "/interaction_profiles/khr/simple_controller",
         "/user/hand/right/input/select/click", "/user/hand/left/input/menu/click", "/user/hand/left/input/select/click",
-        "/user/hand/right/input/menu/click");
+        "/user/hand/right/input/menu/click", NULL);
     if (XR_FAILED(result)) return result;
     result = bind_controller(instance, actions, "/interaction_profiles/oculus/touch_controller",
         "/user/hand/right/input/a/click", "/user/hand/right/input/b/click", "/user/hand/right/input/thumbstick/click",
-        "/user/hand/left/input/x/click");
+        "/user/hand/left/input/x/click", "/user/hand/left/input/y/click");
     if (XR_FAILED(result)) return result;
     XrSessionActionSetsAttachInfo attach = {.type = XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO,
         .countActionSets = 1, .actionSets = &actions->set};
@@ -77,9 +89,10 @@ XrResult mm_read_movie_actions(XrSession session, struct mm_movie_actions *actio
         actions->synchronized = true;
         return XR_SUCCESS;
     }
-    const XrAction ordered[] = {actions->leave, actions->center, actions->background, actions->toggle};
-    const enum mm_movie_command commands[] = {MM_MOVIE_LEAVE, MM_MOVIE_CENTER, MM_MOVIE_BACKGROUND, MM_MOVIE_TOGGLE};
+    const XrAction ordered[] = {actions->leave, actions->center, actions->background, actions->toggle, actions->depth};
+    const enum mm_movie_command commands[] = {MM_MOVIE_LEAVE, MM_MOVIE_CENTER, MM_MOVIE_BACKGROUND, MM_MOVIE_TOGGLE, MM_MOVIE_DEPTH};
     for (unsigned int i = 0; i < sizeof(ordered) / sizeof(ordered[0]); i++) {
+        if (!ordered[i]) continue;
         XrActionStateGetInfo get = {.type = XR_TYPE_ACTION_STATE_GET_INFO, .action = ordered[i]};
         XrActionStateBoolean state = {.type = XR_TYPE_ACTION_STATE_BOOLEAN};
         result = xrGetActionStateBoolean(session, &get, &state);

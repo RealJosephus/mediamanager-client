@@ -142,6 +142,7 @@ async fn enter_immersive(
     convergence_degrees: Option<f64>,
     subtitle_distance_metres: Option<f64>,
     surroundings: Option<bool>,
+    depth: Option<Value>,
 ) -> Result<Value, String> {
     call(
         webview,
@@ -151,7 +152,8 @@ async fn enter_immersive(
             "projection": projection, "packing": packing, "swapEyes": swap_eyes,
             "widthMetres": width_metres, "distanceMetres": distance_metres, "arcDegrees": arc_degrees,
             "convergenceDegrees": convergence_degrees.unwrap_or(0.0), "subtitleDistanceMetres": subtitle_distance_metres,
-            "lensDegrees": lens_degrees.unwrap_or(180.0), "surroundings": surroundings.unwrap_or(false)
+            "lensDegrees": lens_degrees.unwrap_or(180.0), "surroundings": surroundings.unwrap_or(false),
+            "depth": depth
         }),
     )
     .await

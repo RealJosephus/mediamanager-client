@@ -33,8 +33,8 @@ void write_floats(std::ostream& out, const ncnn::Mat& result, int channels) {
 }
 
 void observe(AImageReader* reader, int64_t pts, AMediaFormat* output, AMediaFormat* track,
-             const ncnn::VulkanDevice& gpu, const zipdepth::VulkanModel& model, zipdepth::AndroidInput& frame,
-             zipdepth::DepthHistory& history, std::ostream& depths, std::ostream& tensors) {
+             const ncnn::VulkanDevice& gpu, const spatial_depth::VulkanModel& model, spatial_depth::AndroidInput& frame,
+             spatial_depth::DepthHistory& history, std::ostream& depths, std::ostream& tensors) {
     AImage* raw = nullptr;
     const auto deadline = Clock::now() + std::chrono::seconds(10);
     media_status_t status;
@@ -80,19 +80,38 @@ void observe(AImageReader* reader, int64_t pts, AMediaFormat* output, AMediaForm
 }
 }
 
-void run_decoded_frames(const ncnn::VulkanDevice& gpu, const zipdepth::VulkanModel& model,
-                        const char* movie, const char* depth_path, const char* tensor_path) {
+void run_decoded_frames(const ncnn::VulkanDevice& gpu, const spatial_depth::VulkanModel& model,
+                        const char* movie, const char* depth_path, const char* tensor_path, const char* preprocess) {
     check(mm_decoder_dataspace(0x104, 6, 1) == ADATASPACE_BT709, "The image's legacy BT.709 tag must take precedence");
     check(mm_decoder_dataspace(ADATASPACE_STANDARD_BT709, 4, 2) == (ADATASPACE_STANDARD_BT709 | ADATASPACE_RANGE_LIMITED),
           "A missing range must retain the image's color standard");
     check(mm_decoder_dataspace(ADATASPACE_RANGE_FULL, 6, 2) == (ADATASPACE_STANDARD_BT2020 | ADATASPACE_RANGE_FULL),
           "A missing color standard must retain the image's range");
     check(mm_decoder_dataspace(0, 0, 0) == 0, "Unspecified color aspects must preserve the driver's defaults");
+    std::ofstream depths(depth_path, std::ios::binary), tensors(tensor_path, std::ios::binary);
+    check(depths && tensors, "Cannot create the GPU observations");
+    AImageReader* raw = nullptr;
+    check(AImageReader_newWithUsage(width, height, AIMAGE_FORMAT_PRIVATE, AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE, 3, &raw) == AMEDIA_OK,
+          "Cannot create a sampled image reader");
+    std::unique_ptr<AImageReader, decltype(&AImageReader_delete)> reader(raw, AImageReader_delete);
+    ANativeWindow* window = nullptr;
+    check(AImageReader_getWindow(reader.get(), &window) == AMEDIA_OK && window, "Cannot get the decoder output surface");
+    spatial_depth::DepthHistory history;
+    spatial_depth::AndroidInput frameInput(gpu);
+    std::ifstream shader(preprocess);
+    check(shader.good(), "Cannot open the preprocessing fixture");
+    frameInput.open({std::istreambuf_iterator<char>(shader), {}}, model.options());
+    decode_movie(movie, window, [&](int count, int64_t pts, AMediaFormat* output, AMediaFormat* track) {
+        if (count >= 2) history.reset(); // The fixture changes shot on its third and fourth frames.
+        observe(reader.get(), pts, output, track, gpu, model, frameInput, history, depths, tensors);
+    });
+}
+
+void decode_movie(const char* movie, ANativeWindow* window,
+                  const std::function<void(int, int64_t, AMediaFormat*, AMediaFormat*)>& frame) {
     std::unique_ptr<FILE, decltype(&fclose)> file(fopen(movie, "rb"), fclose);
     struct stat details{};
     check(file && fstat(fileno(file.get()), &details) == 0, "Cannot open the encoded movie");
-    std::ofstream depths(depth_path, std::ios::binary), tensors(tensor_path, std::ios::binary);
-    check(depths && tensors, "Cannot create the GPU observations");
     std::unique_ptr<AMediaExtractor, decltype(&AMediaExtractor_delete)> stream(AMediaExtractor_new(), AMediaExtractor_delete);
     check(stream && AMediaExtractor_setDataSourceFd(stream.get(), fileno(file.get()), 0, details.st_size) == AMEDIA_OK &&
           AMediaExtractor_getTrackCount(stream.get()) == 1 && AMediaExtractor_selectTrack(stream.get(), 0) == AMEDIA_OK,
@@ -100,18 +119,10 @@ void run_decoded_frames(const ncnn::VulkanDevice& gpu, const zipdepth::VulkanMod
     std::unique_ptr<AMediaFormat, decltype(&AMediaFormat_delete)> format(AMediaExtractor_getTrackFormat(stream.get(), 0), AMediaFormat_delete);
     const char* mime = nullptr;
     check(format && AMediaFormat_getString(format.get(), AMEDIAFORMAT_KEY_MIME, &mime), "Missing video format");
-    AImageReader* raw = nullptr;
-    check(AImageReader_newWithUsage(width, height, AIMAGE_FORMAT_PRIVATE, AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE, 3, &raw) == AMEDIA_OK,
-          "Cannot create a sampled image reader");
-    std::unique_ptr<AImageReader, decltype(&AImageReader_delete)> reader(raw, AImageReader_delete);
-    ANativeWindow* window = nullptr;
-    check(AImageReader_getWindow(reader.get(), &window) == AMEDIA_OK && window, "Cannot get the decoder output surface");
     std::unique_ptr<AMediaCodec, decltype(&AMediaCodec_delete)> codec(AMediaCodec_createDecoderByType(mime), AMediaCodec_delete);
     check(codec && AMediaCodec_configure(codec.get(), format.get(), window, nullptr, 0) == AMEDIA_OK &&
           AMediaCodec_start(codec.get()) == AMEDIA_OK, "Cannot start MediaCodec");
 
-    zipdepth::DepthHistory history;
-    zipdepth::AndroidInput frameInput(gpu);
     bool end_input = false, end_output = false;
     std::unique_ptr<AMediaFormat, decltype(&AMediaFormat_delete)> outputFormat(nullptr, AMediaFormat_delete);
     int count = 0;
@@ -143,9 +154,10 @@ void run_decoded_frames(const ncnn::VulkanDevice& gpu, const zipdepth::VulkanMod
         if (info.size > 0 && !(info.flags & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG)) {
             check(info.presentationTimeUs > last_pts, "Decoder timestamps did not advance");
             last_pts = info.presentationTimeUs;
-            check(AMediaCodec_releaseOutputBufferAtTime(codec.get(), index, last_pts * 1000) == AMEDIA_OK, "Cannot render decoder output");
-            if (count >= 2) history.reset(); // The fixture changes shot on its third and fourth frames.
-            observe(reader.get(), last_pts, outputFormat.get(), format.get(), gpu, model, frameInput, history, depths, tensors);
+            // MediaCodec's default render timestamp on API 23+ is the buffer PTS in nanoseconds.
+            // Use the same release operation as mpv's mediacodec_embed output.
+            check(AMediaCodec_releaseOutputBuffer(codec.get(), index, true) == AMEDIA_OK, "Cannot render decoder output");
+            frame(count, last_pts, outputFormat.get(), format.get());
             count++;
             deadline = Clock::now() + std::chrono::seconds(20);
         } else check(AMediaCodec_releaseOutputBuffer(codec.get(), index, false) == AMEDIA_OK, "Cannot release decoder output");

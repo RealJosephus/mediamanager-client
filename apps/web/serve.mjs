@@ -47,6 +47,13 @@ export async function createPlayerServer(dist = defaultDist) {
       }
       const asset = /^\/assets\/[\w.-]+\.(js|css|wasm|woff2)$/.test(path);
       const reader = /^\/readers\/(?:pdf|archive)\/(?:[\w.-]+\/)?[\w.-]+$/.test(path);
+      if (path.startsWith('/spatial-depth/')) {
+        const parts = decodeURIComponent(path.slice(1)).split('/');
+        if (parts.every(p => p && p !== '.' && p !== '..' && !/[\\:\x00]/.test(p))
+          && (path === '/spatial-depth/catalog.json' || /\.m?js$/i.test(path))) {
+          if (await sendFile(join(dist, ...parts), path.endsWith('.json') ? 'application/json' : 'text/javascript', request, response)) return;
+        }
+      }
       if (asset || reader || shell.has(path)) {
         response.setHeader('Cache-Control', asset ? 'public, max-age=31536000, immutable' : 'no-cache');
         const mime = types[extname(path)] ?? (path.endsWith('/LICENSE') ? 'text/plain; charset=utf-8' : 'application/octet-stream');

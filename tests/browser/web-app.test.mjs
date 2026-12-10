@@ -418,7 +418,7 @@ test('offers system Picture in Picture only when the current native movie suppor
 });
 
 test('operates the headset panel with keyboard and touch and sends the selected projection to the host', async t => {
-  const server = await createPlayerServer();
+  const server = await createPlayerServer(process.env.QUEST_PLAYER_DIST);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
@@ -427,7 +427,7 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 54, left: 8, right: 12, bottom: 30 } });
   await page.addInitScript(() => {
-    window.nativeMovie = { title: 'Movie.mkv', documentRevision: 1, hasSubtitles: true };
+    window.nativeMovie = { title: 'Movie.mkv', documentRevision: 1, displayAspect: 16 / 9, hasSubtitles: true, spatialDepthAvailable: true };
     window.statsReads = 0;
     const saved = new Map();
     window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
@@ -471,6 +471,19 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   await page.getByText('Example GPU, FP16 arithmetic yes', { exact: true }).waitFor();
   await statistics.tap();
   await page.getByText('Headset playback', { exact: true }).tap();
+  const conversion = page.getByRole('switch', { name: 'Convert 2D to 3D with ZipDepth Spatial Depth' });
+  assert.equal(await conversion.getAttribute('aria-checked'), 'false');
+  await page.getByRole('button', { name: 'Enter headset view' }).tap();
+  assert.equal(await page.evaluate(() => window.headsetRequest.depth), undefined);
+  await conversion.tap();
+  await page.getByRole('slider', { name: /Depth strength/ }).press('End');
+  await page.getByRole('button', { name: 'Enter headset view' }).tap();
+  await page.waitForFunction(() => window.headsetRequest?.depth?.pluginId === 'zipdepth');
+  const profile = await page.evaluate(() => window.headsetRequest.depth);
+  assert.equal(profile.strength, 1);
+  assert.equal(profile.modelMetadataAsset, 'model.json');
+  assert.equal(profile.outputLayout, 'nchw-direct');
+  assert.equal(profile.targetDelayFrames, 1);
   const screen = page.getByRole('button', { name: /^Screen / });
   await screen.press('ArrowDown');
   const list = page.getByRole('listbox', { name: 'Screen', exact: true });
@@ -510,6 +523,8 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   await page.getByRole('button', { name: 'Forget saved layout' }).waitFor();
   await page.getByRole('button', { name: 'Enter headset view' }).tap();
   const args = await page.evaluate(() => window.headsetRequest);
+  assert.equal(await conversion.count(), 0);
+  assert.equal(args.depth, undefined);
   assert.equal(args.projection, 'cylinder'); assert.equal(args.packing, 'half-sbs');
   assert.equal(args.swapEyes, true); assert.equal(args.surroundings, true);
   assert.equal(args.convergenceDegrees, -1.9);

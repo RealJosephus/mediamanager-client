@@ -12,7 +12,7 @@ import type { PlaybackTracks } from '../../tauri/playback/tracks';
 import type { SavedHeadsetLayout } from './headset-layout';
 
 interface Status extends NativePlaybackStatus {
-  immersiveAvailable?: boolean; notice?: string; documentRevision?: number;
+  immersiveAvailable?: boolean; spatialDepthAvailable?: boolean; notice?: string; documentRevision?: number;
   stereoMode?: string; projectionMode?: string; displayAspect?: number; hasSubtitles?: boolean; savedLayout?: SavedHeadsetLayout; layoutPending?: boolean;
 }
 
@@ -99,9 +99,9 @@ export function NativePlayerApp() {
         {t('player:pictureInPicture')}</button>}
       {state.immersiveAvailable && <HeadsetOptions key={state.documentRevision ?? state.title}
         title={state.title} stereoMode={state.stereoMode} projectionMode={state.projectionMode} displayAspect={state.displayAspect} hasSubtitles={state.hasSubtitles}
-        saved={state.savedLayout} loading={state.layoutPending}
+        saved={state.savedLayout} loading={state.layoutPending} spatialDepthAvailable={state.spatialDepthAvailable}
         save={layout => command('save_headset_layout', { documentRevision: state.documentRevision, layout })}
-        enter={args => void command('enter_immersive', { ...args, documentRevision: state.documentRevision })} />}
+        enter={args => command('enter_immersive', { ...args, documentRevision: state.documentRevision })} />}
     </div>}
     {state.title && <Transport state={state} mediaId={state.trackRevision || state.documentRevision || state.title}
       chapters={media?.chapters} immersive={immersive} onToggle={() => void toggle()}

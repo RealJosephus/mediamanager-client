@@ -225,7 +225,7 @@ int main(void)
     if (!color_space) assert(!selected);
     printf("Movie color space extension: %s, Rec. 709 selected: %s\n", color_space ? "yes" : "no", selected ? "yes" : "no");
     struct mm_movie_actions actions = {0};
-    CHECK(mm_attach_movie_actions(instance, session, &actions));
+    CHECK(mm_attach_movie_actions(instance, session, true, &actions));
     bool running = false, focused = false;
     while (!focused) {
         XrEventDataBuffer event = {.type = XR_TYPE_EVENT_DATA_BUFFER};
@@ -295,6 +295,16 @@ int main(void)
     packet.left.a_click = false;
     packet.right.b_click = false;
     send_input(fd, &packet);
+    sources.action = actions.depth;
+    CHECK(xrEnumerateBoundSourcesForAction(session, &sources, 8, &source_count, paths));
+    if (source_count) { // Only Touch has a free Y button; the simple controller keeps its four existing actions.
+        packet.left.b_click = true;
+        send_input(fd, &packet);
+        expect_edge(session, &actions, MM_MOVIE_DEPTH);
+        expect_edge(session, &actions, MM_MOVIE_NONE);
+        packet.left.b_click = false;
+        send_input(fd, &packet);
+    }
     check_screen_position(session, fd, &packet);
     check_stereo_screen(session, &binding);
     close(fd);

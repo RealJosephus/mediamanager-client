@@ -511,7 +511,10 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     static void load(long player, String source, double position, boolean paused) {
         loadTracks(player, source, position, paused, -1, -1);
     }
-    static native void loadTracks(long player, String source, double position, boolean paused, int audio, int subtitle);
+    static void loadTracks(long player, String source, double position, boolean paused, int audio, int subtitle) {
+        loadTracksAtDelay(player, source, position, paused, audio, subtitle, 0);
+    }
+    static native void loadTracksAtDelay(long player, String source, double position, boolean paused, int audio, int subtitle, int delayUs);
     static native void pause(long player, boolean paused);
     static native void seekTo(long player, double seconds);
     static native double position(long player);

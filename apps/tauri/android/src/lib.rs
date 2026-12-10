@@ -100,7 +100,7 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_attach(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_loadTracks(
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_loadTracksAtDelay(
     mut env: JNIEnv,
     _: JClass,
     id: jlong,
@@ -109,19 +109,24 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_loadTracks
     paused: jboolean,
     audio: jint,
     subtitle: jint,
+    delay_us: jint,
 ) {
+    if !(0..=1_000_000).contains(&delay_us) {
+        return checked(&mut env, Err("Invalid headset presentation delay".into()));
+    }
     let result = env
         .get_string(&path)
         .map(String::from)
         .map_err(|e| e.to_string())
         .and_then(|path| {
             with_player(id, |p| {
-                p.open_at_with_tracks(
+                p.open_with_presentation_delay(
                     &path,
                     position,
                     paused == JNI_TRUE,
                     u32::try_from(audio).ok(),
                     u32::try_from(subtitle).ok(),
+                    std::time::Duration::from_micros(delay_us as u64),
                 )
             })
         });

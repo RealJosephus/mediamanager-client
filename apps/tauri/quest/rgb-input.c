@@ -1,16 +1,13 @@
 #include "rgb-input.h"
 
-static const uint32_t shader[] = {
-#include "zipdepth-rgb.inc"
-};
+_Static_assert(sizeof(struct mm_rgb_push) == 28, "Invalid RGB compute push constant layout");
 
-_Static_assert(sizeof(struct mm_rgb_push) == 28, "mm_rgb_push must match rgb.comp push constant layout");
-
-VkResult mm_create_rgb_context(VkDevice device, struct mm_rgb_context *context)
+VkResult mm_create_rgb_context(VkDevice device, const uint32_t *spirv, size_t bytes, struct mm_rgb_context *context)
 {
     *context = (struct mm_rgb_context){0};
     VkShaderModuleCreateInfo module_info = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-        .codeSize = sizeof(shader), .pCode = shader};
+        .codeSize = bytes, .pCode = spirv};
+    if (!spirv || !bytes || bytes % sizeof(uint32_t)) return VK_ERROR_INITIALIZATION_FAILED;
     VkResult result = vkCreateShaderModule(device, &module_info, NULL, &context->module);
     if (result != VK_SUCCESS) return result;
     VkPipelineCacheCreateInfo cache_info = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
@@ -62,7 +59,7 @@ VkResult mm_create_rgb_input_ex(VkDevice device, const struct mm_rgb_context *co
         input->params.crop_scale[1] = (float)crop->height / (float)source_height;
     }
     uint64_t pixels = (uint64_t)width * height;
-    if (!pixels || pixels > UINT32_MAX / 3 || !output.buffer || output.range < 3 * sizeof(float) * pixels)
+    if (!context || !context->module || !pixels || pixels > UINT32_MAX / 3 || !output.buffer || output.range < 3 * sizeof(float) * pixels)
         return VK_ERROR_INITIALIZATION_FAILED;
     uint32_t sampler_count = source->sampler_descriptors ? source->sampler_descriptors : 1;
     VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, sampler_count},
@@ -91,30 +88,14 @@ VkResult mm_create_rgb_input_ex(VkDevice device, const struct mm_rgb_context *co
     result = vkCreatePipelineLayout(device, &layout, NULL, &layout_handle);
     if (result != VK_SUCCESS) goto fail;
     input->layout = layout_handle;
-    VkShaderModule module = context ? context->module : VK_NULL_HANDLE;
-    bool owns_module = module == VK_NULL_HANDLE;
-    if (owns_module) {
-        VkShaderModuleCreateInfo module_info = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-            .codeSize = sizeof(shader), .pCode = shader};
-        result = vkCreateShaderModule(device, &module_info, NULL, &module);
-        if (result != VK_SUCCESS) goto fail;
-    }
     VkComputePipelineCreateInfo pipeline = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = input->layout,
         .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT,
-                  .module = module, .pName = "main"}};
-    VkPipelineCache cache = context ? context->cache : VK_NULL_HANDLE;
-    result = vkCreateComputePipelines(device, cache, 1, &pipeline, NULL, &input->pipeline);
-    if (owns_module) vkDestroyShaderModule(device, module, NULL);
+                  .module = context->module, .pName = "main"}};
+    result = vkCreateComputePipelines(device, context->cache, 1, &pipeline, NULL, &input->pipeline);
     if (result == VK_SUCCESS) return result;
 fail:
     mm_destroy_rgb_input(device, input);
     return result;
-}
-
-VkResult mm_create_rgb_input(VkDevice device, const struct mm_sampled_buffer *source, VkDescriptorBufferInfo output,
-                             uint32_t width, uint32_t height, struct mm_rgb_input *input)
-{
-    return mm_create_rgb_input_ex(device, NULL, source, output, width, height, NULL, 0, 0, MM_RGB_TRANSFER_SDR, input);
 }
 
 void mm_record_rgb_input(VkCommandBuffer command, uint32_t family, VkImage source, const struct mm_rgb_input *input)

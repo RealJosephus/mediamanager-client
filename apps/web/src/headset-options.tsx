@@ -1,11 +1,16 @@
 import { useMessages } from '@mediamanager/i18n/react';
-import { useState } from 'react';
+import { i18n } from '@mediamanager/i18n';
+import { pluginInputValues } from '@mediamanager/plugin-sdk';
+import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './plugin-fields';
+import { useEffect, useRef, useState } from 'react';
+import { queryDepth, type DepthChoice } from './spatial-depth';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import { circularLensDegrees, detectHeadsetLayout, packings as packingOptions, screens as screenOptions, type Packing, type SavedHeadsetLayout, type Screen } from './headset-layout';
 
-export function HeadsetOptions({ title, stereoMode, projectionMode, displayAspect, hasSubtitles, saved, loading, save, enter }: {
-  title: string; stereoMode?: string; projectionMode?: string; displayAspect?: number; hasSubtitles?: boolean; saved?: SavedHeadsetLayout; loading?: boolean;
-  save(layout: SavedHeadsetLayout | null): Promise<boolean>; enter(options: Record<string, unknown>): void;
+export function HeadsetOptions({ title, stereoMode, projectionMode, displayAspect, hasSubtitles, spatialDepthAvailable, saved, loading, save, enter }: {
+  title: string; stereoMode?: string; projectionMode?: string; displayAspect?: number; hasSubtitles?: boolean; spatialDepthAvailable?: boolean;
+  saved?: SavedHeadsetLayout; loading?: boolean;
+  save(layout: SavedHeadsetLayout | null): Promise<boolean>; enter(options: Record<string, unknown>): Promise<boolean>;
 }) {
   const t = useMessages();
   const screens = screenOptions.map(item => ({ ...item, label: t(item.label) }));
@@ -19,6 +24,24 @@ export function HeadsetOptions({ title, stereoMode, projectionMode, displayAspec
   const projection = screenChoice === 'auto' ? detected.projection : screenChoice;
   const packing = packingChoice === 'auto' ? detected.packing : packingChoice;
   const swapEyes = packing !== 'mono' && (eyeChoice ?? detected.swapEyes);
+  const [selectedId, selectDepth] = useState<string>(), [strength, setStrength] = useState(50);
+  const [entering, setEntering] = useState(false);
+  const [depthError, setDepthError] = useState(false);
+  const [plugins, setPlugins] = useState<DepthChoice[]>([]);
+  const [depthFields, setDepthFields] = useState<PluginFieldValues>({});
+  const session = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    session.current = controller;
+    setPlugins([]); selectDepth(undefined);
+    if (spatialDepthAvailable) void queryDepth({ displayAspect }, controller.signal).then(setPlugins).catch(() => {
+      if (!controller.signal.aborted) setDepthError(true);
+    });
+    return () => controller.abort();
+  }, [spatialDepthAvailable, displayAspect]);
+  const canConvert = spatialDepthAvailable && !views && detected.packing === 'mono' && packing === 'mono' &&
+    (projection === 'flat' || projection === 'cylinder');
+  const depth = canConvert && plugins.find(p => p.id === selectedId);
   const [widthMetres, setWidthMetres] = useState(2.4), [distanceMetres, setDistanceMetres] = useState(2);
   const [arcDegrees, setArcDegrees] = useState(70);
   const [lensChoice, setLensDegrees] = useState<number>();
@@ -49,8 +72,22 @@ export function HeadsetOptions({ title, stereoMode, projectionMode, displayAspec
     <ChoiceMenu<Packing | 'auto'> label={t('vr:stereoLayout')} value={packingChoice} onChange={setPackingChoice} choices={[
       { value: 'auto', label: t('vr:automaticLayout', { layout: views ? 'MV-HEVC' : packings.find(item => item.value === detected.packing)?.label ?? t('vr:unsupportedLayout') }) },
       ...packingChoices]} />
-    {packing && packing !== 'mono' && <>
-      <SettingSwitch label={t('vr:swapEyes')} checked={swapEyes} onChange={setEyeChoice} />
+    {canConvert && <>
+      {plugins.map(plugin => <SettingSwitch key={plugin.id} label={t('vr:spatialDepth', { name: plugin.name })}
+        checked={plugin.id === selectedId} disabled={entering} onChange={on => {
+          setDepthFields(defaultValuesForSchema(plugin.uiSchema)); selectDepth(on ? plugin.id : undefined);
+        }} />)}
+      {depth && <>
+        {depth.uiSchema && <PluginFields key={depth.id} scope={depth.id} schema={depth.uiSchema} locale={i18n.resolvedLanguage ?? 'en-US'}
+          values={depthFields} change={(id, value) => setDepthFields(prev => ({ ...prev, [id]: value }))} busy={entering} />}
+        <p>{t('vr:depthModelInstall')}</p>
+        <p>{t('vr:depthControl')}</p>
+        <label>{t('vr:depthStrength')} <input type="range" min="1" max="100" step="1" value={strength}
+          onChange={e => setStrength(e.target.valueAsNumber)} /><output>{strength}%</output></label>
+      </>}
+    </>}
+    {((packing && packing !== 'mono') || depth) && <>
+      <SettingSwitch label={t('vr:swapEyes')} checked={depth ? !!eyeChoice : swapEyes} onChange={setEyeChoice} />
       <label>{t('vr:stereoConvergence')} <input type="range" min="-2" max="2" step="0.1" value={convergenceDegrees}
         aria-valuetext={t('vr:degrees', { value: convergenceDegrees.toFixed(1) })} onChange={e => setConvergenceDegrees(e.target.valueAsNumber)} />
         <output>{t('vr:shortDegrees', { value: convergenceDegrees.toFixed(1) })}</output></label>
@@ -80,9 +117,23 @@ export function HeadsetOptions({ title, stereoMode, projectionMode, displayAspec
       onClick={() => { if (layout) void persist(layout); }}>{t('vr:saveLayout')}</button>
     {saved && <button className="secondary" disabled={loading || saving} onClick={() => void persist(null)}>{t('vr:forgetLayout')}</button>}
     <p>{t('vr:backgroundControls')}</p>
-    <button className="secondary" disabled={!layout || loading || saving} onClick={() => layout && enter({
-      ...layout, widthMetres, distanceMetres, arcDegrees, surroundings,
-      subtitleDistanceMetres: hasSubtitles && subtitles ? subtitleDistance : null,
-    })}>{t('vr:enterView')}</button>
+    <button className="secondary" disabled={!layout || loading || saving || entering} onClick={async () => {
+      if (!layout) return;
+      setEntering(true); setDepthError(false);
+      try {
+        let depthOptions;
+        if (depth) {
+          const signal = session.current!.signal;
+          const descriptor = await queryDepth({ displayAspect, pluginId: depth.id, values: pluginInputValues(depth.uiSchema, depthFields) }, signal);
+          signal.throwIfAborted();
+          depthOptions = { ...descriptor, pluginId: depth.id, strength: strength / 100 };
+        }
+        await enter({ ...layout, widthMetres, distanceMetres, arcDegrees, surroundings,
+          ...(depthOptions && { depth: depthOptions, swapEyes: !!eyeChoice, convergenceDegrees }),
+          subtitleDistanceMetres: hasSubtitles && subtitles ? subtitleDistance : null });
+      } catch { setDepthError(true); }
+      finally { setEntering(false); }
+    }}>{t(entering && depth ? 'vr:preparingDepth' : 'vr:enterView')}</button>
+    {depthError && <p role="alert">{t('vr:depthPluginError')}</p>}
   </details>;
 }

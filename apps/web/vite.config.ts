@@ -6,6 +6,7 @@ import tailwind from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
 import { attachEngine, enginePath, offlineEngineFiles } from './engine-assets.mjs';
 import { videoPluginAssets } from './mask-assets.mjs';
+import { depthWorkerAssets } from '../../tools/quest-depth-plugins.mjs';
 
 const publicAssets = ['manifest.webmanifest', 'app-icon.svg', 'app-icon-180.png', 'app-icon-192.png', 'app-icon-512.png'];
 const resolve = createRequire(import.meta.url).resolve;
@@ -57,8 +58,16 @@ export default defineConfig({
     name: 'local-media-assets',
     async configureServer(server) {
       const files = await localAssets();
+      const depthEntries = await depthWorkerAssets();
       server.middlewares.use(async (request, response, next) => {
         const path = new URL(request.url ?? '/', 'http://localhost').pathname.replace(/^\//, '');
+        if (path.startsWith('spatial-depth/')) {
+          const entry = depthEntries.get(decodeURIComponent(path));
+          if (entry === undefined) { next(); return; }
+          response.setHeader('Content-Type', path.endsWith('.json') ? 'application/json' : 'text/javascript');
+          response.end(entry);
+          return;
+        }
         const asset = files.get(path);
         if (!asset) { next(); return; }
         response.setHeader('Content-Type', path.endsWith('.mjs') || path.endsWith('.js') ? 'text/javascript'
@@ -70,6 +79,7 @@ export default defineConfig({
     name: 'offline-player-shell',
     enforce: 'post',
     async generateBundle(_, bundle) {
+      for (const [fileName, source] of await depthWorkerAssets()) this.emitFile({ type: 'asset', fileName, source });
       this.emitFile({ type: 'asset', fileName: 'LICENSE', source: await readFile(new URL('../../LICENSE', import.meta.url)) });
       const shell = new Set(['index.html', ...publicAssets]);
       function include(path: string) {

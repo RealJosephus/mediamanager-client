@@ -4,6 +4,7 @@
   "assetBase": "https://github.com/tB0nE/nightfall/releases/download/edgepad-models-2026-10-08/",
   "checkpointSha256": "2dc8fddcef9ef22f45b6a1573b9cf66de0f39b1b5172e4284dd693790bd6309e",
   "license": "MIT",
+  "licenseAsset": "LICENSE",
   "licenseSha256": "1d4389fc42eef7a0c0feec87235720c7e1c0a9efc70f68ccdcb2715d451c37c3",
   "input": { "width": 512, "height": 288, "color": "RGB", "dtype": "float32", "range": [0, 1] },
   "output": { "quantity": "relative-inverse-depth", "nearer": "larger", "temporalState": false },

@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cstring>
 
-namespace zipdepth {
+namespace spatial_depth {
 
 VulkanModel::VulkanModel(const ncnn::VulkanDevice& device, int inputWidth, int inputHeight)
     : gpu(device), buffers(&device), staging(&device), modelWidth(inputWidth), modelHeight(inputHeight) {
@@ -47,7 +47,7 @@ bool VulkanModel::record(const ncnn::VkMat& rgb, ncnn::VkCompute& command, ncnn:
     auto extractor = net.create_extractor();
     ncnn::VkMat result;
     if (extractor.input(input, tensor) != 0 || extractor.extract(output, result, command) != 0 ||
-        result.empty() || result.buffer() == VK_NULL_HANDLE || result.w != modelWidth || result.h != modelHeight ||
+        result.empty() || result.buffer() == VK_NULL_HANDLE || result.w != modelWidth || result.h != modelHeight || result.d != 1 ||
         result.c != 1 || result.elempack != 1) return false;
     depth = result;
     return true;

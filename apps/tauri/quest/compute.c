@@ -32,6 +32,7 @@ VkResult mm_read_compute_device(VkInstance instance, VkPhysicalDevice gpu, struc
             const char *name = extensions[i].extensionName;
             if (!strcmp(name, VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME)) float16 = true;
             if (!strcmp(name, "VK_ANDROID_external_memory_android_hardware_buffer")) out->android_buffer = true;
+            if (!strcmp(name, VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME)) out->foreign_queue = true;
         }
         free(extensions);
         if (result != VK_SUCCESS) return result;
@@ -40,12 +41,14 @@ VkResult mm_read_compute_device(VkInstance instance, VkPhysicalDevice gpu, struc
     PFN_vkGetPhysicalDeviceFeatures2 features2 = (PFN_vkGetPhysicalDeviceFeatures2)vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceFeatures2");
     if (!features2) return VK_ERROR_FEATURE_NOT_PRESENT;
     VkPhysicalDeviceShaderFloat16Int8Features arithmetic = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES};
-    VkPhysicalDevice16BitStorageFeatures storage = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES,
+    VkPhysicalDeviceSamplerYcbcrConversionFeatures ycbcr = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES,
         .pNext = float16 ? &arithmetic : NULL};
+    VkPhysicalDevice16BitStorageFeatures storage = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES, .pNext = &ycbcr};
     VkPhysicalDeviceFeatures2 features = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &storage};
     features2(gpu, &features);
     out->arithmetic16 = arithmetic.shaderFloat16;
     out->storage16 = storage.storageBuffer16BitAccess;
+    out->ycbcr = ycbcr.samplerYcbcrConversion;
     return VK_SUCCESS;
 }
 

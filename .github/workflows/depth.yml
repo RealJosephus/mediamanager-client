@@ -5,14 +5,18 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/depth.yml'
-      - 'packages/plugins/zipdepth/**'
+      - 'packages/plugins/**'
+      - 'packages/plugin-sdk/src/index.ts'
+      - 'tools/quest-depth-plugins.mjs'
       - 'apps/tauri/depth/**'
       - 'tools/fetch-depth-model.mjs'
-      - 'tools/build-zipdepth-android.sh'
+      - 'tools/build-ncnn-android.sh'
+      - 'tools/build-quest-depth.sh'
+      - 'tools/build-quest-runtime.sh'
+      - 'tools/build-android-app.sh'
       - 'tools/patches/ncnn-vulkan-secondary.patch'
-      - 'apps/tauri/quest/compute.*'
-      - 'apps/tauri/quest/buffer-import.*'
-      - 'apps/tauri/quest/rgb-input.*'
+      - 'apps/tauri/quest/**'
+      - 'tests/native/quest-depth-*'
       - 'tools/android-toolchain.sh'
       - 'tests/mobile/enable-emulator-kvm.sh'
       - 'tests/native/zipdepth-*'
@@ -22,6 +26,25 @@ permissions:
   contents: read
 
 jobs:
+  presentation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check scene changes, late results and depth age limits
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -Iapps/tauri/depth tests/native/quest-depth-scene.cpp -o "$RUNNER_TEMP/scene"
+          "$RUNNER_TEMP/scene"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.0.1
+        with:
+          node-version: 24.16.0
+          package-manager-cache: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - run: pnpm install --filter mediamanager-client --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps --only-shell chromium
+      - run: node --test tests/native/quest-depth-shaders.test.mjs
   models:
     strategy:
       fail-fast: false
@@ -42,7 +65,16 @@ jobs:
           node tools/fetch-depth-model.mjs tflite
           node tools/fetch-depth-model.mjs onnx
           node tools/fetch-depth-model.mjs ncnn
-          node --test tests/native/zipdepth-download.test.mjs
+          node --test tests/native/zipdepth-download.test.mjs tests/native/quest-depth-packages.test.mjs
+      - name: Install the published weights through the headset download path
+        if: runner.os == 'Linux'
+        run: |
+          json="$RUNNER_TEMP/quest-json.jar"
+          curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/org/json/json/20250517/json-20250517.jar -o "$json"
+          echo "3ea61b2a06e31edf1c91134fe9106b0ebb16628be169f3db75bc7a2b06b45796  $json" | sha256sum --check
+          node tests/native/quest-depth-fixture.mjs "$RUNNER_TEMP/packages-test"
+          javac --release 8 -cp "$json" -d "$RUNNER_TEMP" apps/tauri/quest/{DepthPluginAssets,DepthModelFiles}.java tests/native/quest-depth-install.java
+          java -cp "$json:$RUNNER_TEMP" dev.mediamanager.playback.QuestDepthInstallTest .test-input/models "$RUNNER_TEMP" "$RUNNER_TEMP/packages-test"
       - name: Compare raw mobile and desktop depth maps on decoded video frames
         if: runner.os == 'Linux'
         run: |
@@ -93,7 +125,7 @@ jobs:
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: .test-input/depth-android/install
-          key: depth-android-${{ matrix.abi }}-${{ env.NDK_VERSION }}-${{ hashFiles('tools/build-zipdepth-android.sh', 'tools/android-toolchain.sh', 'tools/patches/ncnn-vulkan-secondary.patch') }}
+          key: depth-android-${{ matrix.abi }}-${{ env.NDK_VERSION }}-${{ hashFiles('tools/build-ncnn-android.sh', 'tools/android-toolchain.sh', 'tools/patches/ncnn-vulkan-secondary.patch') }}
         id: sdk
       - name: Install the pinned NDK
         run: |
@@ -101,7 +133,7 @@ jobs:
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
       - name: Build ncnn with Android hardware buffer and Vulkan support
         if: steps.sdk.outputs.cache-hit != 'true'
-        run: bash tools/build-zipdepth-android.sh .test-input/depth-android "$ABI"
+        run: bash tools/build-ncnn-android.sh .test-input/depth-android "$ABI"
       - name: Verify the Android importer and the load segment alignment
         run: |
           sdk=".test-input/depth-android/install/$ABI"
@@ -121,29 +153,47 @@ jobs:
           "$llvm/llvm-readelf" -lW "$library" | awk '$1 == "LOAD" { print $NF }' > "$RUNNER_TEMP/alignments.txt"
           test -s "$RUNNER_TEMP/alignments.txt"
           while read -r alignment; do test "$((alignment))" -ge 16384; done < "$RUNNER_TEMP/alignments.txt"
-      - name: Compile the decoder and depth model for Android
-        run: |
-          work="$PWD/.test-input/depth-android" abi="$ABI" ANDROID_API=26
-          source tools/android-toolchain.sh
-          "$ndk/shader-tools/linux-x86_64/glslc" --target-env=vulkan1.1 -mfmt=num \
-            packages/plugins/zipdepth/rgb.comp -o "$RUNNER_TEMP/zipdepth-rgb.inc"
-          for unit in compute buffer-import rgb-input; do
-            "$compiler" -std=c17 -Wall -Wextra -Werror -I"$RUNNER_TEMP" \
-              -c "apps/tauri/quest/$unit.c" -o "$RUNNER_TEMP/$unit.o"
-          done
-          "$compiler++" -std=c++17 -Wall -Wextra -Werror -isystem "$prefix/include/ncnn" \
-            -Iapps/tauri/quest -Iapps/tauri/depth tests/native/zipdepth-buffers.cpp tests/native/zipdepth-decoder.cpp \
-            apps/tauri/depth/{android-input,depth-history,vulkan-model}.cpp "$RUNNER_TEMP"/{compute,buffer-import,rgb-input}.o \
-            -L"$prefix/lib" -lncnn -lvulkan -lmediandk -landroid -ldl "$page_flags" -o "$RUNNER_TEMP/zipdepth-buffers"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: matrix.abi == 'x86_64'
         with:
           node-version: 24.16.0
           package-manager-cache: false
+      - name: Link the production depth renderer and verify its optional native dependencies
+        run: |
+          work="$PWD/.test-input/quest"
+          bash tools/build-quest-runtime.sh "$work" "$ABI"
+          stage=()
+          if [[ "$ABI" == arm64-v8a ]]; then stage=("$RUNNER_TEMP/quest-apk"); fi
+          bash tools/build-quest-depth.sh "$work" "$ABI" ".test-input/depth-android/install/$ABI" "${stage[@]}"
+          if [[ "$ABI" == arm64-v8a ]]; then
+            apk="$RUNNER_TEMP/quest-apk"
+            for name in libmediamanager_depth.so libncnn.so; do cmp "$apk/jniLibs/$ABI/$name" "$work/$ABI/$name"; done
+            for name in ncnn glslang; do test -s "$apk/assets/licenses/$name/LICENSE.txt"; done
+            while read -r id; do
+              while read -r name; do cmp "$apk/assets/spatial-depth/$id/$name" "packages/plugins/$id/$name"; done < <(
+                jq -er '"manifest.json", .entry, .assets[]' "packages/plugins/$id/manifest.json")
+            done < <(jq -er '.[].id' "$apk/assets/spatial-depth/catalog.json")
+            test -z "$(find "$apk/assets/spatial-depth/zipdepth" \( -name '*.bin' -o -name '*.param' -o -name '*.tflite' -o -name '*.onnx' \) -print -quit)"
+          fi
+          library="$work/$ABI/libmediamanager_depth.so"
+          readelf -d "$library" | grep -F libncnn.so
+          readelf -d "$library" | grep -F libmediamanager_quest.so
+          if readelf -d "$work/$ABI/libmediamanager_quest.so" | grep -E 'libncnn|libmediamanager_depth'; then exit 1; fi
+          readelf --dyn-syms -W "$library" | grep -F Java_dev_mediamanager_playback_QuestDepth_present
+          readelf -lW "$library" | awk '$1 == "LOAD" { print $NF }' > "$RUNNER_TEMP/depth-alignments.txt"
+          test -s "$RUNNER_TEMP/depth-alignments.txt"
+          while read -r alignment; do test "$((alignment))" -ge 16384; done < "$RUNNER_TEMP/depth-alignments.txt"
+      - name: Link the decoder and stereo regression against the production library
+        run: |
+          work="$PWD/.test-input/depth-android" abi="$ABI" ANDROID_API=26
+          source tools/android-toolchain.sh
+          quest="$PWD/.test-input/quest/$ABI"
+          "$compiler++" -std=c++17 -Wall -Wextra -Werror -isystem "$prefix/include/ncnn" \
+            -Iapps/tauri/quest -Iapps/tauri/depth tests/native/{zipdepth-buffers,zipdepth-decoder,quest-depth-device}.cpp \
+            apps/tauri/depth/depth-history.cpp -L"$quest" -lmediamanager_depth -lmediamanager_quest -lncnn \
+            -lEGL -lvulkan -lmediandk -landroid -ldl "$page_flags" -o "$RUNNER_TEMP/zipdepth-buffers"
       - name: Compare GPU tensors from an Android 16 device with the ONNX reference
         if: matrix.abi == 'x86_64'
         run: |
-          sdk="$PWD/.test-input/depth-android/install/$ABI"
           toolchain="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64"
           node tools/fetch-depth-model.mjs ncnn
           node tools/fetch-depth-model.mjs onnx
@@ -172,7 +222,7 @@ jobs:
           }
           test "$(adb shell getconf PAGE_SIZE | tr -d '\r')" = 16384
           adb shell mkdir -p /data/local/tmp/zipdepth
-          adb push "$RUNNER_TEMP/zipdepth-buffers" "$sdk/lib/libncnn.so" \
+          adb push "$RUNNER_TEMP/zipdepth-buffers" ".test-input/quest/$ABI/"*.so \
             "$toolchain/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so" /data/local/tmp/zipdepth/
           adb shell chmod 755 /data/local/tmp/zipdepth/zipdepth-buffers
           "$RUNNER_TEMP/depth-env/bin/python" tests/native/zipdepth-inference.py .test-input/models .test-input/depth-clip.mp4 --android-buffers

@@ -636,7 +636,7 @@ export function createPluginRuntimeRegistry(
     if (!checked.valid) continue;
     const manifest = checked.manifest;
     if (records.has(manifest.id)) continue;
-    if ((manifest.slot === 'source' || manifest.slot === 'danmaku' || manifest.slot === 'workspace') && !raw.loadModule) {
+    if ((manifest.slot === 'source' || manifest.slot === 'danmaku' || manifest.slot === 'workspace' || manifest.slot === 'spatial-depth') && !raw.loadModule) {
       continue;
     }
     const gate = checkHostCapabilities(manifest, hostCaps);
@@ -789,37 +789,13 @@ export function createPluginRuntimeRegistry(
       instanceSlotId = 'default',
     ): Promise<SpatialDepthDescriptor> {
       const rec = requireActiveRecord(pluginId, 'spatial-depth');
-      if (rec.loadModule) {
-        const mod = await rec.loadModule();
-        if (typeof mod.describeSpatialDepth === 'function') {
-          return await mod.describeSpatialDepth(values, makeContext(rec.manifest, instanceSlotId));
-        }
-      }
-      const modelAsset = rec.manifest.assets?.find(asset => asset.endsWith('.json'));
-      if (!modelAsset) throw new Error('response');
-      const shaderAsset = rec.manifest.assets?.find(asset => /\.(?:comp|glsl|wgsl)$/i.test(asset));
-      let inputWidth = 512;
-      let inputHeight = 288;
-      if (rec.readTextAsset) {
-        try {
-          const parsed = JSON.parse(await rec.readTextAsset(modelAsset)) as Record<string, unknown>;
-          const input = parsed.input as Record<string, unknown> | undefined;
-          if (typeof input?.width === 'number' && input.width > 0) inputWidth = input.width;
-          if (typeof input?.height === 'number' && input.height > 0) inputHeight = input.height;
-        } catch {
-          // Keep declared fallback dimensions when metadata JSON uses custom layout.
-        }
-      }
-      return {
-        modelMetadataAsset: modelAsset,
-        preprocessShaderAsset: shaderAsset,
-        inputWidth,
-        inputHeight,
-        outputLayout: 'nhwc-2x2-unshuffle',
-        relativeInverseDepth: true,
-        sceneCutReset: true,
-        targetDelayFrames: 1,
-      };
+      const mod = await rec.loadModule!();
+      if (typeof mod.describeSpatialDepth !== 'function') throw new Error('response');
+      const descriptor = await mod.describeSpatialDepth(values, makeContext(rec.manifest, instanceSlotId));
+      const roles = [descriptor.modelMetadataAsset, descriptor.preprocessShaderAsset, descriptor.sceneShaderAsset,
+        descriptor.normalizeShaderAsset, descriptor.dibrShaderAsset];
+      if (!roles.every(asset => rec.manifest.assets?.includes(asset))) throw new Error('Undeclared depth asset');
+      return descriptor;
     },
 
     async listVideoShaderPasses(

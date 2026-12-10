@@ -6,7 +6,6 @@ on:
     paths:
       - '.github/workflows/quest.yml'
       - 'apps/tauri/quest/**'
-      - 'packages/plugins/zipdepth/rgb.comp'
       - 'tests/native/quest-*'
       - 'tests/native/android-cube-fixtures.py'
       - 'tools/android-toolchain.sh'

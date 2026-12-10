@@ -35,7 +35,7 @@ struct mm_rgb_input {
     struct mm_rgb_push params;
 };
 
-VkResult mm_create_rgb_context(VkDevice device, struct mm_rgb_context *context);
+VkResult mm_create_rgb_context(VkDevice device, const uint32_t *spirv, size_t bytes, struct mm_rgb_context *context);
 void mm_destroy_rgb_context(VkDevice device, struct mm_rgb_context *context);
 
 VkResult mm_create_rgb_input_ex(VkDevice device, const struct mm_rgb_context *context,
@@ -43,9 +43,7 @@ VkResult mm_create_rgb_input_ex(VkDevice device, const struct mm_rgb_context *co
                                 uint32_t width, uint32_t height, const struct mm_rgb_crop *crop,
                                 uint32_t source_width, uint32_t source_height, enum mm_rgb_transfer transfer,
                                 struct mm_rgb_input *input);
-VkResult mm_create_rgb_input(VkDevice device, const struct mm_sampled_buffer *source, VkDescriptorBufferInfo output,
-                             uint32_t width, uint32_t height, struct mm_rgb_input *input);
 // The caller waits for the producer before submission and retains both resources until completion.
-// The destination contains three contiguous float32 planes in RGB order.
+// The destination contains three contiguous float32 planes in the shader's declared channel order.
 void mm_record_rgb_input(VkCommandBuffer command, uint32_t family, VkImage source, const struct mm_rgb_input *input);
 void mm_destroy_rgb_input(VkDevice device, struct mm_rgb_input *input);

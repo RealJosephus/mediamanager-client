@@ -3,6 +3,7 @@ package dev.mediamanager.playback
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
+import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -39,14 +40,22 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private var pendingChoice: Invoke? = null
     private var selectionError: String? = null
     private var safeAreaPixels: JSONObject? = null
-    private var documentRevision = 0L
+    @Volatile private var documentRevision = 0L
     private val accessibility by lazy { host.getSystemService(AccessibilityManager::class.java) }
     private var stereoMode: String? = null
     private var projectionMode: String? = null
     private var displayAspect: Double? = null
     private var subtitleTrack = 0
     private var mediaStatsProbed = false
+    private var depthSource = false
+    private var preparingDepth = false
     private val headsetIO = Executors.newSingleThreadExecutor()
+    private val depthDevice by lazy {
+        headsetIO.submit<Boolean> {
+            try { QuestActivity.supportsDepth() }
+            catch (_: LinkageError) { false }
+        }
+    }
     private val computeInfo by lazy {
         headsetIO.submit<String> {
             try { QuestActivity.computeCapabilities() }
@@ -261,13 +270,15 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                     else if (!stats.isNull("stereoMode")) stereoMode = stats.getString("stereoMode")
                     if (!stats.isNull("projection")) projectionMode = stats.getString("projection")
                     displayAspect = stats.optDouble("displayAspect").takeIf { ratio -> ratio.isFinite() && ratio > 0 }
+                    depthSource = supportsDepthSource(stats)
                     subtitleTrack = stats.optInt("subtitleTrack", 0)
-                    mediaStatsProbed = true
+                    mediaStatsProbed = stats.optInt("width") > 0 && !stats.isNull("transfer")
                 }
                 stereoMode?.let { mode -> put("stereoMode", mode) }
                 projectionMode?.let { mode -> put("projectionMode", mode) }
                 displayAspect?.let { ratio -> put("displayAspect", ratio) }
                 put("hasSubtitles", subtitleTrack > 0)
+                put("spatialDepthAvailable", mediaStatsProbed && depthSource && depthDevice.isDone && depthDevice.get())
             }
             headsetNotice?.let { message -> put("notice", message) }
         }
@@ -309,7 +320,61 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         }
     }
 
-    @Command fun enterImmersive(invoke: Invoke) = withVideo(invoke) { surface ->
+    private fun supportsDepthSource(info: JSONObject): Boolean {
+        val width = info.optInt("width")
+        val height = info.optInt("height")
+        val fps = info.optDouble("sourceFps")
+        return width > 0 && height > 0 &&
+            kotlin.math.abs(info.optDouble("displayAspect") - width.toDouble() / height) < 0.01 &&
+            info.optInt("rotation") == 0 && fps.isFinite() && fps >= 1 && info.optBoolean("seekable") &&
+            info.optString("hardwareDecoder").startsWith("mediacodec") && info.isNull("hevcViews") &&
+            (info.isNull("stereoMode") || info.optString("stereoMode") in setOf("mono", "no")) &&
+            (info.isNull("projection") || info.optString("projection") == "rectilinear") &&
+            info.optString("transfer") in setOf("bt.1886", "srgb", "bt.709", "gamma1.8", "gamma2.0", "gamma2.2", "gamma2.4", "gamma2.6", "gamma2.8")
+    }
+
+    @Command fun enterImmersive(invoke: Invoke) {
+        host.runOnUiThread {
+            if (preparingDepth) { invoke.reject("The depth model is being prepared"); return@runOnUiThread }
+            val args = invoke.getArgs()
+            if (args.isNull("depth")) { launchImmersive(invoke, null); return@runOnUiThread }
+            val uri = video?.currentDocument()
+            val revision = documentRevision
+            try {
+                val descriptor = args.getJSONObject("depth")
+                val strength = descriptor.getDouble("strength")
+                val info = JSONObject(requireNotNull(video).statistics())
+                require(headset != null && uri != null && sentToHeadset == null && args.optLong("documentRevision", -1) == revision &&
+                    strength > 0 && strength <= 1 && args.optString("packing") == "mono" &&
+                    args.optString("projection") in setOf("flat", "cylinder") && depthDevice.isDone && depthDevice.get() &&
+                    supportsDepthSource(info)) { "Depth playback requires a supported SDR mono movie" }
+                preparingDepth = true
+                headsetIO.execute {
+                    val files = runCatching {
+                        val plugin = DepthPluginAssets.resolve(host.assets::open, descriptor)
+                        require(plugin.acceptsSource(info.getInt("width"), info.getInt("height"), info.getDouble("displayAspect"))) {
+                            "The selected model does not support this picture aspect ratio"
+                        }
+                        DepthModelFiles.install(host.noBackupFilesDir, host.assets::open, plugin) {
+                            host.isDestroyed || revision != documentRevision
+                        }
+                    }
+                    host.runOnUiThread {
+                        preparingDepth = false
+                        if (host.isDestroyed || revision != documentRevision || video?.currentDocument() != uri)
+                            invoke.reject("The selected headset movie has changed")
+                        else files.fold(onSuccess = { launchImmersive(invoke, it) },
+                            onFailure = { invoke.reject("Could not prepare the depth model: " + it.message) })
+                    }
+                }
+            } catch (error: Exception) {
+                preparingDepth = false
+                invoke.reject(error.message ?: error.toString())
+            }
+        }
+    }
+
+    private fun launchImmersive(invoke: Invoke, depth: DepthModelFiles?) = withVideo(invoke) { surface ->
         val launcher = headset ?: throw IllegalStateException("Headset playback is unavailable")
         val uri = surface.currentDocument() ?: throw IllegalStateException("Choose a local document")
         check(sentToHeadset == null) { "Headset playback is already open" }
@@ -366,6 +431,30 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             .putExtra("convergenceDegrees", convergenceDegrees.toFloat())
             .putExtra("subtitleTrack", selectedSubtitle).putExtra("subtitleDistanceMetres", subtitleDistance.toFloat())
             .putExtra("surroundings", args.optBoolean("surroundings", false))
+        if (depth != null) {
+            val plugin = depth.plugin
+            require(projection in 0..1 && packing == 0 && supportsDepthSource(info) &&
+                plugin.acceptsSource(width, info.getInt("height"), info.getDouble("displayAspect"))) { "The movie no longer supports depth playback" }
+            val standard = when (info.optString("colorMatrix")) {
+                "bt.709" -> MediaFormat.COLOR_STANDARD_BT709
+                "bt.601" -> MediaFormat.COLOR_STANDARD_BT601_NTSC
+                "bt.2020-ncl" -> MediaFormat.COLOR_STANDARD_BT2020
+                else -> 0
+            }
+            val range = when (info.optString("colorLevels")) {
+                "full" -> MediaFormat.COLOR_RANGE_FULL
+                "limited" -> MediaFormat.COLOR_RANGE_LIMITED
+                else -> 0
+            }
+            request.putExtra("depthGraph", depth.graph.absolutePath).putExtra("depthWeights", depth.weights.absolutePath)
+                .putExtra("depthWidth", plugin.width).putExtra("depthHeight", plugin.height)
+                .putExtra("depthPreprocess", plugin.preprocess).putExtra("depthScene", plugin.scene)
+                .putExtra("depthNormalize", plugin.normalize).putExtra("depthDibr", plugin.dibr)
+                .putExtra("depthStandard", standard).putExtra("depthRange", range)
+                .putExtra("depthInput", depth.input).putExtra("depthOutput", depth.output)
+                .putExtra("depthPeriodUs", Math.round(1000000.0 / info.getDouble("sourceFps")).toInt().coerceAtLeast(1))
+                .putExtra("depthStrength", args.getJSONObject("depth").getDouble("strength").toFloat())
+        }
         headsetNotice = null
         surface.setPaused(true)
         sentToHeadset = request

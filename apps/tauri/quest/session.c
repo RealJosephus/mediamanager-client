@@ -23,7 +23,7 @@
 struct movie {
     JNIEnv *env;
     jobject activity, surface, subtitle_surface;
-    jmethodID start_video, stop_video, present_panorama, should_exit;
+    jmethodID start_video, stop_video, present_video, should_exit;
     EGLDisplay display;
     EGLContext context;
     EGLSurface pbuffer;
@@ -42,6 +42,7 @@ struct movie {
     struct mm_movie_layout layout;
     bool sharpen, recenter;
     bool tone_mapped, color_space_extension;
+    bool depth, depth_active;
     bool room_supported, room_requested, room_interrupted;
     struct mm_passthrough room;
     struct mm_movie_layers layers;
@@ -59,6 +60,14 @@ static bool fail(struct movie *m, const char *message)
 {
     snprintf(m->error, sizeof(m->error), "%s", message);
     return false;
+}
+
+static bool update_movie_layers(struct movie *m, XrSpace space)
+{
+    struct mm_movie_layout layout = m->layout;
+    if (m->depth && !m->depth_active) layout.convergence_degrees = 0;
+    return mm_movie_layers(&m->layers, space, m->chain, &layout, m->sharpen)
+        || fail(m, "Invalid screen geometry or stereo video dimensions");
 }
 
 static bool check_jni(struct movie *m, const char *operation)
@@ -127,7 +136,7 @@ static bool open_session(struct movie *m, XrSystemId system)
                  (PFN_xrVoidFunction *)&requirements), "Graphics requirements lookup") ||
         !checked(m, requirements(m->instance, system, &limits), "Graphics requirements")) return false;
     m->display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-    const EGLint surface_types = EGL_PBUFFER_BIT | (m->layout.projection >= MM_FISHEYE ? EGL_WINDOW_BIT : 0);
+    const EGLint surface_types = EGL_PBUFFER_BIT | (m->depth || m->layout.projection >= MM_FISHEYE ? EGL_WINDOW_BIT : 0);
     const EGLint attributes[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR, EGL_SURFACE_TYPE, surface_types,
         EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_NONE};
     EGLint found = 0;
@@ -201,16 +210,15 @@ static bool open_movie(struct movie *m, JavaVM *vm)
                      "Movie color space")) return false;
         __android_log_print(ANDROID_LOG_INFO, "MMOpenXR", "Tone-mapped output: %s primaries", selected ? "Rec. 709" : "runtime default");
     }
-    if (!checked(m, mm_attach_movie_actions(m->instance, m->session, &m->actions), "Controller setup")) return false;
+    if (!checked(m, mm_attach_movie_actions(m->instance, m->session, m->depth, &m->actions), "Controller setup")) return false;
     PFN_xrCreateSwapchainAndroidSurfaceKHR create_surface = NULL;
     if (!checked(m, xrGetInstanceProcAddr(m->instance, "xrCreateSwapchainAndroidSurfaceKHR",
                  (PFN_xrVoidFunction *)&create_surface), "Android surface swapchain lookup")) return false;
-    // The extension reserves the format, sample, face, array and mip counts. MediaCodec owns the buffers.
+    // The extension reserves the format, sample, face, array and mip counts.
     XrSwapchainCreateInfo chain = {.type = XR_TYPE_SWAPCHAIN_CREATE_INFO, .width = (uint32_t)width,
                                    .height = (uint32_t)height, .usageFlags = XR_SWAPCHAIN_USAGE_SAMPLED_BIT};
     if (!checked(m, create_surface(m->session, &chain, &m->chain, &m->surface), "Android surface swapchain")) return false;
-    if (!mm_movie_layers(&m->layers, m->local, m->chain, &m->layout, m->sharpen))
-        return fail(m, "Invalid screen geometry or stereo video dimensions");
+    if (!update_movie_layers(m, m->local)) return false;
     if (m->subtitle_distance > 0) {
         uint32_t scale = props.graphicsProperties.maxSwapchainImageWidth / 16;
         if (props.graphicsProperties.maxSwapchainImageHeight / 9 < scale) scale = props.graphicsProperties.maxSwapchainImageHeight / 9;
@@ -261,7 +269,7 @@ static bool center_screen(struct movie *m, XrTime time)
         if (m->screen) xrDestroySpace(m->screen);
         m->screen = next;
         m->recenter = false;
-        mm_movie_layers(&m->layers, next, m->chain, &m->layout, m->sharpen);
+        if (!update_movie_layers(m, next)) return false;
         m->subtitle_layer.space = next;
     }
     return true;
@@ -320,6 +328,10 @@ static bool play(struct movie *m)
         if (!checked(m, mm_read_movie_actions(m->session, &m->actions, m->focused && !m->requested_exit, &command),
                      "Controller input")) return false;
         if (command == MM_MOVIE_CENTER) m->recenter = true;
+        if (command == MM_MOVIE_DEPTH) {
+            m->depth_active = !m->depth_active;
+            if (!update_movie_layers(m, m->screen ? m->screen : m->local)) return false;
+        }
         if (command == MM_MOVIE_BACKGROUND) {
             if (!m->room_supported) {
                 __android_log_print(ANDROID_LOG_INFO, "MMOpenXR", "Ignoring background toggle: color passthrough unavailable");
@@ -363,9 +375,9 @@ static bool play(struct movie *m)
             }
         }
         bool show = position_ok && frame.shouldRender && m->feeding;
-        if (show && m->layout.projection >= MM_FISHEYE) {
-            jboolean presented = (*m->env)->CallBooleanMethod(m->env, m->activity, m->present_panorama);
-            if (!check_jni(m, "Panorama presentation")) {
+        if (show && (m->depth || m->layout.projection >= MM_FISHEYE)) {
+            jboolean presented = (*m->env)->CallBooleanMethod(m->env, m->activity, m->present_video, (jboolean)m->depth_active);
+            if (!check_jni(m, "Movie presentation")) {
                 position_ok = false;
                 show = false;
             } else {
@@ -381,6 +393,20 @@ static bool play(struct movie *m)
         if (!position_ok) return false;
     }
     return true;
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_mediamanager_playback_QuestActivity_probeDepth(JNIEnv *env, jclass type)
+{
+    (void)env;
+    (void)type;
+    VkInstance instance;
+    VkPhysicalDevice gpu;
+    if (mm_open_compute_gpu(&instance, &gpu) != VK_SUCCESS) return JNI_FALSE;
+    struct mm_compute_device device;
+    bool ok = mm_read_compute_device(instance, gpu, &device) == VK_SUCCESS && device.storage16 && device.android_buffer &&
+              device.foreign_queue && device.ycbcr && device.general_compute_family >= 0;
+    vkDestroyInstance(instance, NULL);
+    return ok;
 }
 
 JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_probeCompute(JNIEnv *env, jclass type,
@@ -434,10 +460,11 @@ JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_probeComp
 JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_runMovie(
     JNIEnv *env, jobject activity, jint width, jint height, jint projection, jint packing, jboolean swap,
     jfloat width_metres, jfloat distance_metres, jfloat arc_degrees, jfloat convergence_degrees, jfloat subtitle_distance,
-    jfloat projection_yaw, jfloat projection_pitch, jfloat projection_roll, jfloat lens_degrees, jboolean surroundings, jboolean tone_map)
+    jfloat projection_yaw, jfloat projection_pitch, jfloat projection_roll, jfloat lens_degrees, jboolean surroundings, jboolean tone_map,
+    jboolean depth)
 {
     struct movie m = {.env = env, .activity = activity, .room_requested = surroundings, .subtitle_distance = subtitle_distance,
-        .tone_mapped = tone_map,
+        .tone_mapped = tone_map, .depth = depth, .depth_active = depth,
         .layout = {.width = width, .height = height,
         .projection = projection, .packing = packing, .swap_eyes = swap, .width_metres = width_metres,
         .distance_metres = distance_metres, .arc_degrees = arc_degrees, .convergence_degrees = convergence_degrees,
@@ -448,8 +475,8 @@ JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_runMovie(
     if (!m.start_video) return NULL;
     m.stop_video = (*env)->GetMethodID(env, type, "stopVideo", "()V");
     if (!m.stop_video) return NULL;
-    m.present_panorama = (*env)->GetMethodID(env, type, "presentPanorama", "()Z");
-    if (!m.present_panorama) return NULL;
+    m.present_video = (*env)->GetMethodID(env, type, "presentVideo", "(Z)Z");
+    if (!m.present_video) return NULL;
     m.should_exit = (*env)->GetMethodID(env, type, "shouldExit", "(Z)Z");
     if (!m.should_exit) return NULL;
     JavaVM *vm = NULL;

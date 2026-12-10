@@ -682,13 +682,30 @@ export interface VideoMaskPlugin {
 }
 
 export interface SpatialDepthDescriptor {
+  /** All role paths are relative to the package root and must occur in manifest.assets.
+   * Quest ncnn metadata pins licenseAsset/licenseSha256 and both graph and weights
+   * (file, bytes, sha256). Each member names a bundled asset or a raw DEFLATE slice
+   * (offset, deflateBytes) of ncnn.archiveUrl with the declared archiveBytes. */
   modelMetadataAsset: string;
-  preprocessShaderAsset?: string;
+  /** Vulkan compute, 8×8. Set 0 binds the sampled image and three contiguous float32 planes.
+   * The shader supplies the model's RGB/BGR channel order and preprocessing range.
+   * Push constants are (uvec2 size, vec2 cropOffset, vec2 cropScale, uint transfer). */
+  preprocessShaderAsset: string;
+  /** GLES fragment pass with currentGrid and previousGrid samplers (16×9) and a 17×1 summary. */
+  sceneShaderAsset: string;
+  /** packedDepth (two FP16 samples per RGBA8 texel), previousDepth, depthRange and boolean hasHistory. */
+  normalizeShaderAsset: string;
+  /** Full-resolution picture and normalized earlier/later depths with temporalMix and signed eyeStrength (−1…1). */
+  dibrShaderAsset: string;
+  /** The Quest preprocessing buffer is NCHW. */
+  inputLayout?: 'nchw' | 'nhwc';
   inputWidth: number;
   inputHeight: number;
+  /** Quest consumes one direct scalar plane at input resolution. Packed 2×2 tiles require a different backend. */
   outputLayout: 'nhwc-2x2-unshuffle' | 'nchw-direct';
   relativeInverseDepth: boolean;
   sceneCutReset: boolean;
+  /** Quest delays the picture, audio and spatial subtitles by one decoded frame period. */
   targetDelayFrames: number;
 }
 
@@ -932,6 +949,8 @@ export interface PluginManifest {
   sourceCapabilities?: readonly SourceDomainCapability[];
   requiredHostCapabilities?: readonly HostCapability[];
   assets?: readonly string[];
+  /** Optional source picture aspect requirement of a spatial-depth model, width then height. */
+  sourceAspectRatio?: readonly [number, number];
   webMatches?: readonly WebViewportMatchRule[];
   uiSchema?: UiSchemaDocument;
 }
@@ -1090,7 +1109,7 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
     if (typeof raw.entry !== 'string' || !isSafeRelativePath(raw.entry) || !PORTABLE_ENTRY_EXT.test(raw.entry)) {
       errors.push('Manifest entry must be a safe relative .mjs or .js path.');
     }
-  } else if (raw.slot === 'source' || raw.slot === 'danmaku' || raw.slot === 'workspace') {
+  } else if (raw.slot === 'source' || raw.slot === 'danmaku' || raw.slot === 'workspace' || raw.slot === 'spatial-depth') {
     errors.push(`Slot ${String(raw.slot)} requires a portable ES module entry.`);
   }
   let hasWebEngineCapability = false;
@@ -1106,6 +1125,10 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
     else if (!Array.isArray(raw.sourceCapabilities) || raw.sourceCapabilities.some(c => typeof c !== 'string' || !VALID_SOURCE_CAPS.has(c))) {
       errors.push('Manifest contains unknown sourceCapabilities.');
     }
+  }
+  if (raw.sourceAspectRatio !== undefined && (raw.slot !== 'spatial-depth' || !Array.isArray(raw.sourceAspectRatio)
+    || raw.sourceAspectRatio.length !== 2 || !raw.sourceAspectRatio.every(n => Number.isInteger(n) && n > 0 && n <= 0x7fffffff))) {
+    errors.push('Spatial depth sourceAspectRatio requires two positive 32-bit integers.');
   }
   if (raw.assets !== undefined) {
     if (!Array.isArray(raw.assets)) errors.push('Manifest assets must be an array.');

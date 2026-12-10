@@ -5,7 +5,7 @@
 
 struct mm_compute_device {
     VkPhysicalDeviceProperties properties;
-    bool arithmetic16, storage16, android_buffer;
+    bool arithmetic16, storage16, android_buffer, foreign_queue, ycbcr;
     int compute_family, general_compute_family;
 };
 

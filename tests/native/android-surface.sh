@@ -75,8 +75,9 @@ cp -L "$prefix"/lib/*.so "$out/lib/x86_64/"
 bash tools/build-quest-runtime.sh .test-input/quest x86_64
 cp .test-input/quest/x86_64/*.so "$out/lib/x86_64/"
 cp .test-input/quest/x86_64/LICENSE "$out/assets/OpenXR-LICENSE"
+"$ANDROID_NDK_ROOT/shader-tools/linux-x86_64/glslc" --target-env=vulkan1.1 -mfmt=num packages/plugins/zipdepth/rgb.comp -o "$out/fixture-rgb.inc"
 "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android33-clang" \
-  -std=c17 -Wall -Wextra -Werror -fPIC -shared -O2 -Iapps/tauri/quest tests/native/android-buffer-input.c \
+  -std=c17 -Wall -Wextra -Werror -fPIC -shared -O2 -Iapps/tauri/quest -I"$out" tests/native/android-buffer-input.c \
   -L"$out/lib/x86_64" -lmediamanager_quest -lvulkan -landroid -llog -Wl,--no-undefined,-z,max-page-size=16384 \
   -o "$out/lib/x86_64/libzipdepth_fixture.so"
 javac --release 8 -classpath "$api" -d "$out/classes" \

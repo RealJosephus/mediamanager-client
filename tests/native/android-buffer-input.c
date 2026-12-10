@@ -4,6 +4,9 @@
 #include <android/log.h>
 
 enum { width = 512, height = 288, plane = width * height, samples = 3 * 5 * 3 };
+static const uint32_t shader[] = {
+#include "fixture-rgb.inc"
+};
 
 // Only the fixture maps the destination tensor. The opaque source belongs to ImageReader.
 JNIEXPORT jfloatArray JNICALL Java_dev_mediamanager_playback_ProjectionActivity_sampleTensor(
@@ -18,6 +21,7 @@ JNIEXPORT jfloatArray JNICALL Java_dev_mediamanager_playback_ProjectionActivity_
     VkCommandPool pool = VK_NULL_HANDLE;
     struct mm_sampled_buffer sampled = {0};
     struct mm_rgb_input input = {0};
+    struct mm_rgb_context context = {0};
     VkResult result;
     const char *operation = NULL;
     jfloatArray output = NULL;
@@ -49,7 +53,8 @@ JNIEXPORT jfloatArray JNICALL Java_dev_mediamanager_playback_ProjectionActivity_
     CHECK(vkAllocateMemory(device, &allocation, NULL, &memory));
     CHECK(vkBindBufferMemory(device, tensor, memory, 0));
     VkDescriptorBufferInfo target = {.buffer = tensor, .range = buffer.size};
-    CHECK(mm_create_rgb_input(device, &sampled, target, width, height, &input));
+    CHECK(mm_create_rgb_context(device, shader, sizeof(shader), &context));
+    CHECK(mm_create_rgb_input_ex(device, &context, &sampled, target, width, height, NULL, 0, 0, MM_RGB_TRANSFER_SDR, &input));
     VkCommandPoolCreateInfo pool_info = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex = (uint32_t)family};
     CHECK(vkCreateCommandPool(device, &pool_info, NULL, &pool));
     VkCommandBufferAllocateInfo commands = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = pool,
@@ -90,6 +95,7 @@ done:
     if (device) {
         vkDestroyCommandPool(device, pool, NULL);
         mm_destroy_rgb_input(device, &input);
+        mm_destroy_rgb_context(device, &context);
         vkDestroyBuffer(device, tensor, NULL);
         vkFreeMemory(device, memory, NULL);
         mm_release_sampled_buffer(device, &sampled);

@@ -83,6 +83,12 @@ pub struct PlaybackStatistics {
     pub cube_padding: Option<u32>,
     pub subtitle_track: Option<u32>,
     pub transfer: Option<String>,
+    #[cfg(target_os = "android")]
+    pub rotation: Option<i32>,
+    #[cfg(target_os = "android")]
+    pub color_matrix: Option<String>,
+    #[cfg(target_os = "android")]
+    pub color_levels: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub display_aspect: Option<f64>,
@@ -269,10 +275,30 @@ impl<S> NativePlayer<S> {
         audio: Option<u32>,
         subtitle: Option<u32>,
     ) -> Result<(), String> {
+        self.open_with_presentation_delay(
+            source,
+            seconds,
+            paused,
+            audio,
+            subtitle,
+            std::time::Duration::ZERO,
+        )
+    }
+
+    pub fn open_with_presentation_delay(
+        &self,
+        source: &str,
+        seconds: f64,
+        paused: bool,
+        audio: Option<u32>,
+        subtitle: Option<u32>,
+        delay: std::time::Duration,
+    ) -> Result<(), String> {
         if !seconds.is_finite() || seconds < 0.0 {
             return Err("Invalid playback position".into());
         }
-        let mut options = format!("start={seconds:.6},audio-delay=0,sub-delay=0");
+        let delay = delay.as_secs_f64();
+        let mut options = format!("start={seconds:.6},audio-delay={delay},sub-delay={delay}");
         if let Some(id) = audio {
             if id == 0 {
                 return Err("Invalid audio track".into());
@@ -580,6 +606,14 @@ impl<S> NativePlayer<S> {
                 .property(c"current-tracks/sub/id")
                 .and_then(|v| v.parse().ok()),
             transfer: self.property(c"video-params/gamma"),
+            #[cfg(target_os = "android")]
+            rotation: self
+                .property(c"video-params/rotate")
+                .and_then(|v| v.parse().ok()),
+            #[cfg(target_os = "android")]
+            color_matrix: self.property(c"video-params/colormatrix"),
+            #[cfg(target_os = "android")]
+            color_levels: self.property(c"video-params/colorlevels"),
             width: self.property(c"width").and_then(|v| v.parse().ok()),
             height: self.property(c"height").and_then(|v| v.parse().ok()),
             display_aspect: self

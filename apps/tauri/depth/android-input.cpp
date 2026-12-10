@@ -1,8 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "android-input.h"
 #include <allocator.h>
+#include <stdexcept>
 
-namespace zipdepth {
+namespace spatial_depth {
+
+void AndroidInput::open(const std::string& preprocess, const ncnn::Option& options) {
+    std::vector<uint32_t> spirv;
+    if (preprocess.empty() || preprocess.size() > 1024 * 1024 || rgbContext.module ||
+        ncnn::compile_spirv_module(preprocess.data(), static_cast<int>(preprocess.size()), options, spirv) != 0 ||
+        mm_create_rgb_context(gpu.vkdevice(), spirv.data(), spirv.size() * sizeof(uint32_t), &rgbContext) != VK_SUCCESS)
+        throw std::runtime_error("Cannot initialize the selected Vulkan preprocessing shader");
+}
 
 AndroidInput::~AndroidInput() {
     VkDevice device = gpu.vkdevice();
@@ -64,7 +73,7 @@ static mm_rgb_transfer resolveTransfer(int32_t dataspace, AMediaFormat* output, 
 
 VkResult AndroidInput::record(AHardwareBuffer* buffer, int32_t dataspace, AMediaFormat* decodedFormat, AMediaFormat* trackFormat,
                               ncnn::VkAllocator& allocator, ncnn::VkCompute& inference, int targetWidth, int targetHeight) {
-    if (!rgb.empty() || !buffer || targetWidth <= 0 || targetHeight <= 0) return VK_ERROR_INITIALIZATION_FAILED;
+    if (!rgbContext.module || !rgb.empty() || !buffer || targetWidth <= 0 || targetHeight <= 0) return VK_ERROR_INITIALIZATION_FAILED;
     if (!gpu.info.support_VK_ANDROID_external_memory_android_hardware_buffer() || !gpu.info.support_VK_EXT_queue_family_foreign())
         return VK_ERROR_EXTENSION_NOT_PRESENT;
     AHardwareBuffer_Desc desc{};
@@ -78,10 +87,6 @@ VkResult AndroidInput::record(AHardwareBuffer* buffer, int32_t dataspace, AMedia
     if (rgb.cstep != static_cast<size_t>(width) * static_cast<size_t>(height)) return VK_ERROR_INITIALIZATION_FAILED;
     const VkDevice device = gpu.vkdevice();
     const uint32_t family = gpu.info.compute_queue_family_index();
-    if (rgbContext.module == VK_NULL_HANDLE) {
-        VkResult ctxResult = mm_create_rgb_context(device, &rgbContext);
-        if (ctxResult != VK_SUCCESS) return ctxResult;
-    }
     mm_buffer_import report{};
     const int32_t standard = colorAspect(decodedFormat, trackFormat, "color-standard");
     const int32_t range = colorAspect(decodedFormat, trackFormat, "color-range");
@@ -108,9 +113,10 @@ VkResult AndroidInput::record(AHardwareBuffer* buffer, int32_t dataspace, AMedia
     allocate.commandPool = pool;
     allocate.level = VK_COMMAND_BUFFER_LEVEL_SECONDARY;
     allocate.commandBufferCount = 1;
-    VkCommandBuffer command;
-    result = vkAllocateCommandBuffers(device, &allocate, &command);
-    if (result != VK_SUCCESS) return result;
+    if (!command) {
+        result = vkAllocateCommandBuffers(device, &allocate, &command);
+        if (result != VK_SUCCESS) return result;
+    }
     VkCommandBufferInheritanceInfo inheritance{};
     inheritance.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO;
     VkCommandBufferBeginInfo begin{};

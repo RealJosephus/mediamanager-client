@@ -12,8 +12,7 @@
 #endif
 
 namespace {
-constexpr int width = zipdepth::VulkanModel::width;
-constexpr int height = zipdepth::VulkanModel::height;
+constexpr int width = 512, height = 288;
 constexpr int pixels = width * height;
 
 void require(bool condition, const char* message) {
@@ -21,7 +20,7 @@ void require(bool condition, const char* message) {
 }
 
 void check_history(const std::array<ncnn::VkMat, 2>& maps) {
-    zipdepth::DepthHistory history;
+    spatial_depth::DepthHistory history;
     constexpr int64_t frame = 16667;
     const auto first = history.request(0);
     const auto second = history.request(frame);
@@ -49,20 +48,23 @@ void check_history(const std::array<ncnn::VkMat, 2>& maps) {
             history.at(INT64_MAX, INT64_MAX).map.empty(), "Overflowed the frame age");
 }
 
-void run(int argc, char** args) {
+int run(int argc, char** args) {
     const int device_index = std::stoi(args[1]);
     require(device_index >= 0 && device_index < ncnn::get_gpu_count(), "Invalid Vulkan device");
     auto* device = ncnn::get_gpu_device(device_index);
     require(device != nullptr, "Could not open Vulkan device");
-    zipdepth::VulkanModel model(*device);
+#ifdef __ANDROID__
+    if (argc == 12) return run_depth_presentation(*device, args);
+#endif
+    spatial_depth::VulkanModel model(*device, width, height);
     require(!model.load(args[2], args[3], "missing", args[5]), "Accepted an invalid input name");
     require(model.load(args[2], args[3], args[4], args[5]), "Could not load the Vulkan model");
     require(!model.load(args[2], args[3], args[4], args[5]), "Replaced a live model");
     const auto& options = model.options();
 #ifdef __ANDROID__
-    if (argc == 9) {
-        run_decoded_frames(*device, model, args[6], args[7], args[8]);
-        return;
+    if (argc == 10) {
+        run_decoded_frames(*device, model, args[6], args[7], args[8], args[9]);
+        return 0;
     }
 #else
     (void)argc;
@@ -109,18 +111,19 @@ void run(int argc, char** args) {
     }
     depths.close();
     require(depths.good() && frames.peek() == std::ifstream::traits_type::eof(), "Unexpected fixture size");
+    return 0;
 }
 }
 
 int main(int argc, char** argv) {
     bool valid = argc == 8;
 #ifdef __ANDROID__
-    valid = valid || argc == 9;
+    valid = valid || argc == 10 || argc == 12;
 #endif
     if (!valid || ncnn::create_gpu_instance() != 0) return 1;
     int status = 0;
     try {
-        run(argc, argv);
+        status = run(argc, argv);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         status = 1;

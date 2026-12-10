@@ -17,7 +17,10 @@ backend = parser.add_mutually_exclusive_group()
 backend.add_argument("--vulkan", action="store_true")
 backend.add_argument("--buffer-runner", type=Path)
 backend.add_argument("--android-buffers", action="store_true")
+parser.add_argument("--require-presentation", action="store_true", help="Require FP16 eye-pair observations on the connected Android device")
 args = parser.parse_args()
+if args.require_presentation and not args.android_buffers:
+    parser.error("--require-presentation requires --android-buffers")
 manifest = json.loads(Path("packages/plugins/zipdepth/model.json").read_text())
 models = args.models / manifest["id"]
 clip = args.clip
@@ -157,10 +160,12 @@ def test_android_decoder():
         decoded = decode_rgb("bt709", "tv")
         assert np.array_equal(decoded[0], decoded[3])
         subprocess.run(["adb", "push", movie, remote + "/"], check=True)
+        shaders = Path("packages/plugins/zipdepth")
+        subprocess.run(["adb", "push", shaders / "rgb.comp", remote + "/"], check=True)
         subprocess.run(["adb", "shell", f"LD_LIBRARY_PATH={remote}", f"{remote}/zipdepth-buffers", "0",
                         f"{remote}/{asset['graph']['file']}", f"{remote}/{asset['weights']['file']}",
                         asset["inputName"], asset["outputName"], f"{remote}/{movie.name}",
-                        f"{remote}/movie-depth.f32", f"{remote}/movie-rgb.f32"], check=True, timeout=360)
+                        f"{remote}/movie-depth.f32", f"{remote}/movie-rgb.f32", f"{remote}/rgb.comp"], check=True, timeout=360)
         for name in ("movie-depth.f32", "movie-rgb.f32"):
             subprocess.run(["adb", "pull", f"{remote}/{name}", str(Path(work) / name)], check=True)
         sampled = np.fromfile(Path(work) / "movie-rgb.f32", dtype="<f4").reshape(4, 3, 288, 512)
@@ -180,6 +185,27 @@ def test_android_decoder():
         expected = [desktop.run([dst.name], {src.name: rgb[None]})[0][0, 0] for rgb in sampled[:3]]
         compare("Android decoder to Vulkan depth", ((value, None) for value in depths), 0.01, 0.03, expected)
         assert rgb_passed, "The Vulkan RGB tensor differs from the tagged BT.709 limited-range video"
+        subprocess.run(["adb", "push", shaders / "scene.frag", shaders / "normalize.frag", shaders / "dibr.frag", remote + "/"], check=True)
+        result = subprocess.run(["adb", "shell", f"LD_LIBRARY_PATH={remote}", f"{remote}/zipdepth-buffers", "0",
+                                 f"{remote}/{asset['graph']['file']}", f"{remote}/{asset['weights']['file']}",
+                                 asset["inputName"], asset["outputName"], f"{remote}/{movie.name}",
+                                 f"{remote}/scene.frag", f"{remote}/normalize.frag", f"{remote}/dibr.frag", f"{remote}/eyes.rgba",
+                                 f"{remote}/rgb.comp"], timeout=360)
+        if result.returncode == 77 and not args.require_presentation:
+            print("Device does not meet the production Vulkan requirements; hardware eye-pair check skipped", flush=True)
+            return
+        result.check_returncode()
+        eyes_file = Path(work) / "eyes.rgba"
+        subprocess.run(["adb", "pull", f"{remote}/eyes.rgba", eyes_file], check=True)
+        eyes = np.fromfile(eyes_file, dtype=np.uint8).reshape(4, 288, 2, 512, 4)[..., :3].astype(np.float32) / 255
+        reference = decoded.transpose(0, 2, 3, 1)
+        for i in range(len(sequence)):
+            left, right = eyes[i, :, 0], eyes[i, :, 1]
+            assert np.mean(np.abs(left - right)) > 0.001, "The two rendered eyes are identical"
+            for eye in (left, right):
+                assert np.mean(np.abs(eye - reference[i])) < 0.09, "Wrong color frame or orientation in a depth view"
+        assert np.array_equal(eyes[0], eyes[-1]), "A repeated picture retained disparity or normalization from the preceding shot"
+        print("Observed four PTS-matched full-resolution stereo pairs from the production renderer", flush=True)
 
 
 if args.android_buffers:

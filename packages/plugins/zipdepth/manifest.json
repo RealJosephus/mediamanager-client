@@ -3,7 +3,9 @@
   "name": "ZipDepth Spatial Depth",
   "version": "1.0.0",
   "slot": "spatial-depth",
+  "entry": "depth.mjs",
   "defaultEnabled": false,
   "requiredHostCapabilities": ["vulkanFp16"],
-  "assets": ["model.json", "rgb.comp"]
+  "sourceAspectRatio": [16, 9],
+  "assets": ["model.json", "LICENSE", "rgb.comp", "scene.frag", "normalize.frag", "dibr.frag"]
 }

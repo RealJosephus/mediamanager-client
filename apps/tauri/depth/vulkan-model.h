@@ -5,13 +5,11 @@
 #include <command.h>
 #include <net.h>
 
-namespace zipdepth {
+namespace spatial_depth {
 
 class VulkanModel {
 public:
-    static constexpr int width = 512, height = 288;
-
-    explicit VulkanModel(const ncnn::VulkanDevice& gpu, int inputWidth = width, int inputHeight = height);
+    VulkanModel(const ncnn::VulkanDevice& gpu, int inputWidth, int inputHeight);
     VulkanModel(const VulkanModel&) = delete;
     VulkanModel& operator=(const VulkanModel&) = delete;
     bool load(const char* graph, const char* weights, const char* inputName, const char* outputName);
@@ -26,7 +24,7 @@ private:
     ncnn::VkBlobAllocator buffers;
     ncnn::VkStagingAllocator staging;
     ncnn::Net net;
-    int modelWidth = width, modelHeight = height;
+    const int modelWidth, modelHeight;
     int input = -1, output = -1;
 };
 
