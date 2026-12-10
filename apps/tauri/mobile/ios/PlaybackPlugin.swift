@@ -12,6 +12,7 @@ private struct MaskArgs: Decodable { let revision: UInt64; let update: String }
 private struct FilterArgs: Decodable { let revision: UInt64; let request: String }
 private struct ShaderArgs: Decodable { let revision: UInt64; let selection: String }
 private struct TrackDelayArgs: Decodable { let revision: UInt64; let subtitle: Bool; let milliseconds: Double }
+private struct LibraryAudioArgs: Decodable { let revision: UInt64; let index: UInt32; let format: String }
 private struct RemoteSubtitleArgs: Decodable { let revision: UInt64; let url: String; let title: String; let language: String }
 
 final class PlaybackPlugin: Plugin {
@@ -151,6 +152,12 @@ final class PlaybackPlugin: Plugin {
             let args = try invoke.parseArgs(TrackDelayArgs.self)
             try player.setTrackDelay(revision: args.revision, subtitle: args.subtitle, milliseconds: args.milliseconds)
             return nil
+        }
+    }
+    @objc func loadLibraryAudio(_ invoke: Invoke) {
+        withPlayback(invoke) { player in
+            let args = try invoke.parseArgs(LibraryAudioArgs.self)
+            return ["value": try player.loadLibraryAudio(revision: args.revision, index: args.index, format: args.format)]
         }
     }
     @objc func loadRemoteSubtitle(_ invoke: Invoke) {

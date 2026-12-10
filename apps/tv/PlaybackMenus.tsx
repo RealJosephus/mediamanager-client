@@ -4,7 +4,7 @@ import { requireOptionalNativeModule } from 'expo';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { FlatList, Modal, ScrollView, StyleSheet, Text, View, type PressableInstance } from 'react-native';
 import type { PlaybackTrack, PlaybackTracks, TrackKind } from '../tauri/playback/tracks';
-import type { SourceExternalSubtitle } from '@mediamanager/plugin-sdk';
+import type { SourceAudioTrack, SourceExternalSubtitle } from '@mediamanager/plugin-sdk';
 import { Action } from './Action';
 
 const systemNames = requireOptionalNativeModule<{ displayLanguage(tag: string, locale: string): string | null }>('TVPlayback');
@@ -20,7 +20,16 @@ export interface TrackControls {
   selectPlaybackTrack(revision: number, subtitle: boolean, id: number): Promise<void>;
 }
 
-export function PlaybackMenus({ surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal }: {
+export interface LibraryAudioControls {
+  tracks: readonly SourceAudioTrack[];
+  selected(list: PlaybackTracks): number | undefined;
+  select(index: number, list: PlaybackTracks): Promise<void>;
+  delay(milliseconds: number, revision: number): Promise<void>;
+  milliseconds(): number;
+}
+
+export function PlaybackMenus({ libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal }: {
+  libraryAudio?: LibraryAudioControls;
   surface: RefObject<TrackControls | null>; revision: number;
   insets: { paddingHorizontal: number; paddingVertical: number };
   chapterTime?: number; seek: (seconds: number) => void;
@@ -37,7 +46,7 @@ export function PlaybackMenus({ surface, revision, insets, chapterTime, seek, on
   const tracksButton = useRef<FocusButton>(null), chaptersButton = useRef<FocusButton>(null);
   const returnFocus = useRef<FocusButton | null>(null);
   const pending = useRef<symbol | null>(null);
-  type TrackChoice = { kind: TrackKind; id: number } | SourceExternalSubtitle;
+  type TrackChoice = { kind: TrackKind; id: number } | SourceExternalSubtitle | { audioIndex: number } | { delay: number };
   const queuedChoice = useRef<TrackChoice | null>(null);
   const loadedExternal = useRef(new Map<number, number>());
   const wasOpen = useRef(false);
@@ -54,7 +63,13 @@ export function PlaybackMenus({ surface, revision, insets, chapterTime, seek, on
     let currentChoice = choice;
     try {
       while (pending.current === request) {
-        if (currentChoice && 'kind' in currentChoice) {
+        if (currentChoice && 'audioIndex' in currentChoice) {
+          const tracks: PlaybackTracks = JSON.parse(await handle.playbackTracks());
+          if (tracks.revision !== revision) throw new Error(t('player:stateUnavailable'));
+          await libraryAudio?.select(currentChoice.audioIndex, tracks);
+        } else if (currentChoice && 'delay' in currentChoice) {
+          await libraryAudio?.delay(currentChoice.delay, revision);
+        } else if (currentChoice && 'kind' in currentChoice) {
           await handle.selectPlaybackTrack(revision, currentChoice.kind === 'subtitle', currentChoice.id);
         } else if (currentChoice && loadExternal) {
           const id = await loadExternal(revision, currentChoice);
@@ -76,7 +91,7 @@ export function PlaybackMenus({ surface, revision, insets, chapterTime, seek, on
     } finally {
       if (pending.current === request) pending.current = null;
     }
-  }, [revision, surface, t, loadExternal]);
+  }, [revision, surface, t, loadExternal, libraryAudio]);
 
   useEffect(() => {
     setError('');
@@ -108,7 +123,7 @@ export function PlaybackMenus({ surface, revision, insets, chapterTime, seek, on
   const subtitles = labelled.filter(track => track.kind === 'subtitle');
   // Keep the focusable trigger when the decoder reopens this title. Only the new track IDs can be selected.
   const current = list?.revision === revision;
-  const showTracks = audio.length > 1 || subtitles.length > 0 || !!external?.length || Boolean(error);
+  const showTracks = !!libraryAudio || audio.length > 1 || subtitles.length > 0 || !!external?.length || Boolean(error);
   const chapters = list?.chapters ?? [];
   const showChapters = chapterTime !== undefined && chapters.length > 0;
   if (!showTracks && !showChapters && !open) return null;
@@ -142,7 +157,17 @@ export function PlaybackMenus({ surface, revision, insets, chapterTime, seek, on
               <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{error}</Text>
               <Action overlay label={t('common:retry')} press={() => void load()} />
             </View> : null}
-            {current && audio.length > 1 && <>
+            {current && libraryAudio && list && <>
+              <Text accessibilityRole="header" className="text-osd text-lg">{t('player:audioTrack')}</Text>
+              {libraryAudio.tracks.map((track, ordinal) => <Action key={track.index} overlay
+                label={mediaTrackLabel(track, ordinal + 1)} checked={libraryAudio.selected(list) === track.index}
+                press={() => { onInteract?.(); void load({ audioIndex: track.index }); }} />)}
+              <Text className="text-osd">{t('player:audioDelay')} · {libraryAudio.milliseconds()}</Text>
+              <View className="flex-row gap-2">{[-10, 10].map(delta => <Action key={delta} overlay
+                label={t('player:milliseconds', { value: delta > 0 ? '+' + delta : String(delta) })}
+                press={() => { onInteract?.(); void load({ delay: libraryAudio.milliseconds() + delta }); }} />)}</View>
+            </>}
+            {current && !libraryAudio && audio.length > 1 && <>
               <Text accessibilityRole="header" className="text-osd text-lg">{t('player:audioTrack')}</Text>
               {audio.map(option)}
             </>}

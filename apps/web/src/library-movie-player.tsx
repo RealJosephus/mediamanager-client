@@ -31,11 +31,13 @@ export interface LibraryPlaybackBackend {
     onError: (message: string) => void, onTrackError?: (message: string) => void): Promise<LibraryPlayer>;
   supportedTypes(): readonly string[];
   decoderAvailable(): boolean;
+  supportsMatroskaWindows?: boolean;
   directVideoProfiles?: readonly SourceDirectVideoProfile[];
   videoLimits?(): Promise<SourceVideoLimits | undefined>;
   nativeSurface?: boolean;
 }
 const browserPlayback: LibraryPlaybackBackend = {
+  supportsMatroskaWindows: true,
   open: playNetworkMovie, supportedTypes: probeBrowserPlaybackTypes, decoderAvailable: () => typeof WebAssembly === 'object',
 };
 interface Attempt {
@@ -64,9 +66,9 @@ function selectedStream(tracks: { tracks: readonly { id: number; index?: number 
 
 function trackSelection(player: LibraryPlayer, stream: LibraryStream) {
   return {
-    audio: stream.playMethod !== 'DirectPlay'
+    audio: stream.playMethod !== 'DirectPlay' || player.switchAudioRequiresNewSession
       ? stream.audioIndex
-      : (player.audio ? selectedStream(player.audio, stream.audioIndices) : stream.audioIndices.length === 1 ? stream.audioIndices[0] : undefined),
+      : (player.audio ? selectedStream(player.audio, stream.externalAudio?.length ? stream.audioTracks.map(track => track.index) : stream.audioIndices) : stream.audioIndices.length === 1 ? stream.audioIndices[0] : undefined),
     subtitle: player.captions && player.captions.selected() !== -1 ? selectedStream(player.captions, stream.subtitleIndices) : -1,
   };
 }
@@ -167,6 +169,9 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
           : await source.call('prepare', movie.id, startPosition, playback.supportedTypes(),
           playback.decoderAvailable(), {
             mediaSourceId: movie.versionId, maxBitrate: options.maxBitrate, audioStreamIndex: options.audioStreamIndex,
+            supportsExternalAudio: !movie.protectedContent && (playback.nativeSurface === true ||
+              typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function' && (typeof MediaSource === 'function' || 'ManagedMediaSource' in window)),
+            supportsMatroskaWindows: playback.supportsMatroskaWindows && !movie.protectedContent,
             directVideoProfiles: limits ? playback.directVideoProfiles?.map(profile => ({ ...profile,
               videoCodecs: profile.videoCodecs.filter(codec => limits.videoCodecs.includes(codec)) })) : playback.directVideoProfiles,
             videoLimits: limits,
@@ -206,6 +211,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
           packing: stream.spatialVideo?.packing ?? edition?.spatialVideo?.packing },
       } : undefined;
       active.opening = playback.open(container, frame, { ...active.stream, headsetMovie, protectedContent, title: movie.title, startTime: startPosition,
+        renewMatroskaWindows: stream.matroskaWindows?.expiresAtMs ? () => source.call('renewMatroskaWindows', stream.id) : undefined,
         groupTransport: group && groupTransport(group),
         hasTimelinePreview: 'timelinePreview' in movie && stream.mediaSourceId === movie.versionId && Boolean(movie.timelinePreview) },
         signal, playbackFailed, () => { if (!signal.aborted) setError('library:trackError'); });
@@ -333,9 +339,10 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       active?.sample?.();
     }).catch(trackError);
   }
-  const serverAudio = stream && (stream.playMethod !== 'DirectPlay' || player?.switchAudioRequiresNewSession) && stream.audioTracks.length > 1 ? {
+  const serverAudio = stream && (stream.playMethod !== 'DirectPlay' || stream.serverAudioSelection || player?.switchAudioRequiresNewSession) && stream.audioTracks.length > 1 ? {
     tracks: stream.audioTracks.map(track => ({ id: track.index, index: track.index, title: track.title, language: track.language })),
     selected: () => stream.audioIndex ?? stream.audioTracks[0]!.index,
+    delay: player?.audio?.delay,
     select: (index: number) => {
       const currentQuality = stream.qualities.find(entry => entry.id === stream.selectedQualityId);
       return switchStream({ maxBitrate: currentQuality?.bitrate, audioStreamIndex: index });

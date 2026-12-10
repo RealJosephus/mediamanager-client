@@ -35,6 +35,22 @@ interface EngineStream {
   };
 }
 
+/** The current MediaManager stream grants the origin, API prefix, edition and credentials. */
+export function libraryAudioUrl(movie: string, index: number, format: string): string {
+  const url = new URL(movie);
+  const guid = /^(?:[\da-f]{32}|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})$/i;
+  const item = /\/Videos\/([^/]+)\/stream$/.exec(url.pathname)?.[1];
+  const source = url.searchParams.get('MediaSourceId'), token = url.searchParams.get('ApiKey');
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.hash ||
+    !item || !guid.test(item) || !source || !guid.test(source) || !token || url.searchParams.get('Static') !== 'true' ||
+    !Number.isSafeInteger(index) || index < 0 || !['mka', 'flac', 'dts'].includes(format)) {
+    throw new Error('Invalid library audio selection');
+  }
+  url.pathname = url.pathname.slice(0, -'stream'.length) + source + '/Audios/' + index + '/Stream.' + format;
+  url.search = new URLSearchParams({ ApiKey: token }).toString();
+  return url.href;
+}
+
 export interface MediaLoadOptions {
   ext?: string;
   isLive?: boolean;

@@ -15,6 +15,7 @@ on:
       - 'packages/libmedia-custom/**'
       - 'packages/plugins/**'
       - 'tests/browser/**'
+      - 'tests/integration/library-audio-fixture.mjs'
       - 'tools/quest-depth-plugins.mjs'
       - 'tests/native/quest-depth-fixture.mjs'
       - 'pnpm-lock.yaml'
@@ -161,6 +162,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: RealJosephus/mediamanager-proxy
+          ref: 58d6ef241547d58f504f7a32b0fbfa4c818db979
           path: .test-input/proxy
           persist-credentials: false
       - name: Build and play the installable app online and offline
@@ -174,6 +176,7 @@ jobs:
           pnpm --filter @mediamanager/web build
           cmp LICENSE apps/web/dist/LICENSE
           node --test tests/browser/cluster-playback.test.mjs
+          node --test tests/browser/library-audio.test.mjs
           node --test tests/browser/server-library.test.mjs
           node --test tests/browser/live-tv.test.mjs
           node --test tests/browser/sync-play.test.mjs

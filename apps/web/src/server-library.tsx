@@ -506,7 +506,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
     });
   }
 
-  function browseBooks(query: string, offset = 0, slot = activeSlotId) {
+  function browseBooks(query: string, offset = 0, slot?: string) {
     void run(active => active.call('browseBooks', query, offset, slot), result => {
       setSection('books');
       setBookSearch(query);
@@ -798,6 +798,8 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
               <button type="button" className="secondary" disabled={busy}
                 onClick={() => disconnectSingleSlot(slot.slotId)}>{t('library:removeSource')}</button>
             </div>
+            {source.current && (!playback || playback.supportsMatroskaWindows) && slot.capabilities.includes('externalMatroskaProxy') &&
+              <ProfileProxySettings source={source.current} slotId={slot.slotId} busy={busy} />}
             {slot.playable && slot.capabilities.includes('approveDeviceSignIn') && <ApproveDeviceCode busy={busy}
               approve={code => source.current!.call('approveDeviceSignIn', slot.slotId, code)} />}
           </li>;
@@ -841,7 +843,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
         </form>}
         {section === 'books' && bookPage && <>
           {readerSlots.length > 1 && <ChoiceMenu<string> label={t('library:activeSource')} value={bookPage.slotId} disabled={busy}
-            choices={readerSlots.map(slot => ({ value: slot.slotId, label: slot.serverName }))}
+            choices={readerSlots.map(slot => ({ value: slot.slotId, label: [slot.serverName, slot.username].filter(Boolean).join(' · ') }))}
             onChange={slotId => browseBooks(bookSearch, 0, slotId)} />}
           <form className="library-search" role="search" onSubmit={event => {
             event.preventDefault(); browseBooks(bookDraft.trim(), 0, bookPage.slotId);
@@ -1080,6 +1082,34 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
     {busy && <p role="status">{t('library:loading')}</p>}
     {error && <p role="alert" className="error">{t(error)}</p>}
   </section>);
+}
+
+function ProfileProxySettings({ source, slotId, busy }: { source: Source; slotId: string; busy: boolean }) {
+  const [approved, setApproved] = useState<string | null>(), [draft, setDraft] = useState('');
+  const [pending, setPending] = useState(false), [error, setError] = useState('');
+  async function settings(value?: string | null) {
+    if (pending) return;
+    setPending(true); setError('');
+    try {
+      const base = await source.call('matroskaProxyBase', slotId, value);
+      setApproved(base); setDraft(base ?? '');
+    } catch (reason) {
+      setError(reason instanceof Error && reason.message === 'address'
+        ? 'Enter an HTTPS base URL or a loopback HTTP address.' : 'The proxy setting could not be accessed.');
+    } finally { setPending(false); }
+  }
+  return <details onToggle={event => { if (event.currentTarget.open) void settings(); }}>
+    <summary>Web MKV proxy</summary>
+    <form className="server-login" onSubmit={event => { event.preventDefault(); void settings(draft.trim()); }}>
+      <label>Operator-approved proxy stream base URL<input type="url" required disabled={busy || pending} value={draft}
+        onChange={event => setDraft(event.currentTarget.value)} /></label>
+      <button className="secondary" disabled={busy || pending || approved === undefined || !draft.trim() || draft.trim() === approved}>
+        {approved ? 'Save proxy address' : 'Enable for this account'}
+      </button>
+      {approved && <button className="secondary" type="button" disabled={busy || pending} onClick={() => void settings(null)}>Turn off proxy</button>}
+      {error && <p role="alert">{error}</p>}
+    </form>
+  </details>;
 }
 
 function ApproveDeviceCode({ busy, approve }: { busy: boolean; approve(code: string): Promise<void> }) {

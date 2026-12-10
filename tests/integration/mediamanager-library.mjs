@@ -11,6 +11,8 @@ import { pathToFileURL } from 'node:url';
 import { beginDeviceSignIn, connectCatalog, connectSource, playbackTypes, restoreSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
+import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
+import { libraryAudioUrl } from '../../packages/libmedia-custom/src/companion-audio.ts';
 import { timelineFrame } from '../../packages/app-state/src/timeline.ts';
 
 async function listen(t, server) {
@@ -43,6 +45,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   });
   const media = join(root, 'media'), title = 'Library playback', dir = join(media, title + ' (2026)');
   await mkdir(dir, { recursive: true });
+  const sidecars = await makeLibraryAudioFixture(media);
   const filename = join(dir, title + ' (2026).mp4');
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=4',
     '-f', 'ffmetadata', '-i', 'pipe:0', '-map', '0:v', '-map_chapters', '1', '-t', '60', '-an',
@@ -138,6 +141,33 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   }
   const catalog = await createViewer('Movie viewer', 'fra');
   try {
+    await t.test('ordinary user opens three indexed physical soundtracks and reports the second MKA stream', async () => {
+      const [movie] = (await catalog.browse(sidecarTitle, 0)).entries;
+      const options = { supportsExternalAudio: true };
+      const direct = await catalog.prepare(movie.id, 0, playbackTypes, true, options);
+      assert.equal(direct.playMethod, 'DirectPlay');
+      assert.deepEqual(direct.externalAudio?.map(file => file.format).sort(), ['dts', 'flac', 'mka']);
+      for (const file of direct.externalAudio) {
+        const url = libraryAudioUrl(direct.url, file.tracks[0].index, file.format);
+        const response = await fetch(url, { headers: { Range: 'bytes=8-47' }, redirect: 'error' });
+        assert.equal(response.status, 206);
+        assert.deepEqual(Buffer.from(await response.arrayBuffer()), (await readFile(sidecars[file.format])).subarray(8, 48));
+        const anonymous = new URL(url);
+        anonymous.search = '';
+        assert.ok([401, 403].includes((await fetch(anonymous)).status));
+      }
+      const mka = direct.externalAudio.find(file => file.format === 'mka');
+      assert.equal(mka.tracks.length, 2);
+      const index = mka.tracks[1].index;
+      await catalog.update(direct.id, 'stop', 0, true);
+      const selected = await catalog.prepare(movie.id, 3, playbackTypes, true, { ...options, audioStreamIndex: index });
+      assert.equal(selected.playMethod, 'DirectPlay');
+      assert.equal(selected.audioIndex, index);
+      await catalog.update(selected.id, 'start', 3, false, { audio: index });
+      const sessions = await (await fetch(address + '/Sessions', { headers: { Authorization: 'MediaBrowser Token="' + admin + '"' } })).json();
+      assert.equal(sessions.find(s => s.NowPlayingItem?.Id === movie.id)?.PlayState.AudioStreamIndex, index);
+      await catalog.update(selected.id, 'stop', 0, true, { audio: index });
+    });
     const scopedStorage = createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'paired-viewer');
     const pairing = { deviceId: randomUUID(), appVersion: '1', locale: 'en-US', storage: scopedStorage };
     const challenge = await beginDeviceSignIn({ address }, pairing);

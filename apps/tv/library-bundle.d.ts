@@ -1,6 +1,9 @@
 declare module '@mediamanager/tv-library-bundle' {
-  export const sources: import('@mediamanager/host-core').RawDiscoveredPlugin[];
-  export const masks: readonly { manifest: unknown; bytecode(): string }[];
-  export const danmaku: readonly { manifest: unknown; bytecode(): string }[];
+  interface Program { manifest: unknown; bytecode(): string }
+  export const playbackFilters: readonly Program[];
+  export const sources: readonly Program[];
+  export const shaders: readonly Program[];
+  export const masks: readonly Program[];
+  export const danmaku: readonly Program[];
   export const schema: readonly string[];
 }

@@ -26,6 +26,7 @@ export type SourceDomainCapability =
   | 'urlResolver'
   | 'streamExtractor'
   | 'qualitySelection'
+  | 'externalMatroskaProxy'
   | 'deviceSignIn'
   | 'approveDeviceSignIn'
   | 'liveTvDvr'
@@ -44,7 +45,7 @@ export type SourcePluginErrorCode = 'address' | 'unauthorized' | 'forbidden' | '
 /** Multi-choice values are option IDs, key-value tables are string maps and path rules preserve row order. */
 export type UiFieldValue = string | number | boolean | readonly string[] | Readonly<Record<string, string>> | readonly UiPathRule[];
 export type SourcePluginFieldValues = Readonly<Record<string, UiFieldValue | undefined>>;
-export { defaultValuesForSchema, restoreSchemaValues, isInputField, isUiFieldVisible, schemaInputError, pluginInputValues, fieldValueError, validRuleText,
+export { defaultValuesForSchema, restoreSchemaValues, isInputField, isUiFieldVisible, isUiFieldEnabled, schemaInputError, pluginInputValues, fieldValueError, validRuleText,
   isStringMap, isPathRuleList, ruleFileLimit } from './ui-values.ts';
 
 export interface SourceRequestInit extends RequestInit {
@@ -54,6 +55,10 @@ export interface SourceRequestInit extends RequestInit {
 export type SourceFetch = (input: Parameters<typeof fetch>[0], options?: SourceRequestInit) => ReturnType<typeof fetch>;
 
 export interface SourcePluginConnectContext {
+  /** Host-selected connection address, including the saved address on restore. */
+  address?: string;
+  /** Aborted if the host retires the slot before activation finishes. */
+  signal?: AbortSignal;
   deviceId: string;
   appVersion: string;
   locale: string;
@@ -64,6 +69,8 @@ export interface SourcePluginConnectContext {
 }
 
 export interface SourceDeviceSignIn {
+  /** Release local pairing resources when a challenge is abandoned. */
+  dispose?(): void | Promise<void>;
   readonly code: string;
   readonly verificationUrl?: string;
   readonly expiresAtMs: number;
@@ -205,8 +212,15 @@ export interface SourceAudioTrack {
   language?: string;
 }
 
+/** One server-indexed sidecar. Tracks are in audio demux order, even when other stream types intervene. */
+export interface SourceExternalAudioFile {
+  format: 'mka' | 'flac' | 'dts';
+  tracks: readonly SourceAudioTrack[];
+}
+
 export interface SourceStreamStripStats {
-  deliveryMode: StreamDeliveryMode;
+  deliveryMode: StreamDeliveryMode | 'client-proxy';
+  fallbackReason?: string;
   strippedBytes?: number;
   retainedBytes?: number;
   strippedTracks?: number;
@@ -215,6 +229,8 @@ export interface SourceStreamStripStats {
 export interface SourceMatroskaWindows {
   /** Base stream URL returned by the source's negotiated delivery route. */
   endpoint: string;
+  /** Expiration of a renewable window ticket. The ordinary stream URL stays source-authorized. */
+  expiresAtMs?: number;
   fallbackEndpoint?: string;
   /** Query keys for the inclusive byte window and the comma-separated EBML track numbers. */
   windowParameter: string;
@@ -239,6 +255,9 @@ export interface SourcePreparedStream {
   subtitleIndices: readonly number[];
   audioIndex?: number;
   audioTracks: readonly SourceAudioTrack[];
+  externalAudio?: readonly SourceExternalAudioFile[];
+  /** Listed external tracks available through a new PlaybackInfo selection. */
+  serverAudioSelection?: boolean;
   externalSubtitles: readonly SourceExternalSubtitle[];
   playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode';
   isHls: boolean;
@@ -249,6 +268,9 @@ export interface SourcePreparedStream {
 }
 
 export interface SourcePrepareOptions {
+  supportsExternalAudio?: boolean;
+  /** The consumer can reconstruct seekable Matroska from compact Cluster windows. */
+  supportsMatroskaWindows?: boolean;
   mediaSourceId?: string;
   maxBitrate?: number;
   audioStreamIndex?: number;
@@ -568,6 +590,10 @@ export interface SourceSession {
     options?: SourcePrepareOptions,
   ): Promise<SourcePreparedStream>;
   refreshStream?(sessionId: string): Promise<SourcePreparedStream>;
+  /** Recheck this slot's approval and return the current ticket, renewing near expiry. */
+  renewMatroskaWindows?(sessionId: string, initialEndpoint: string): Promise<SourceMatroskaWindows | undefined>;
+  /** Read the approved stream base, set it for this profile, or withdraw consent with null. */
+  matroskaProxyBase?(value?: string | null): Promise<string | null>;
   listDirectory?(virtualPath: string): Promise<readonly SourceVfsEntry[]>;
   browseArtists?(search: string, offset: number): Promise<SourceMusicPage<SourceArtistEntry>>;
   browseAlbums?(search: string, offset: number, artistId?: string): Promise<SourceMusicPage<SourceAlbumEntry>>;
@@ -586,7 +612,7 @@ export interface SourceSession {
   epgGrid?(startIso: string, endIso: string, channelIds?: readonly string[]): Promise<readonly SourceEpgProgram[]>;
   prepareLiveChannel?(channelId: string, supported: readonly string[], useDecoder: boolean): Promise<SourcePreparedStream>;
   /** Called before the player first requests stream bytes, so teardown can also release a pending encoding. */
-  beginLiveStreamRead?(sessionId: string): void;
+  beginLiveStreamRead?(sessionId: string): void | Promise<void>;
   scheduleRecording?(request: SourceRecordingScheduleRequest): Promise<{ timerId?: string; utcWindowNotice: boolean }>;
   listRecordingTimers?(): Promise<readonly SourceRecordingTimer[]>;
   editRecordingTimer?(id: string, series: boolean, edit: SourceRecordingEdit): Promise<void>;
@@ -598,7 +624,7 @@ export interface SourceSession {
   leaveSyncGroup?(): Promise<void>;
   syncClock?(): Promise<{ receivedMs: number; sentMs: number }>;
   sendSyncAction?(action: SyncAction): Promise<void>;
-  decodeSyncEvent?(message: unknown): SyncEvent | undefined;
+  decodeSyncEvent?(message: unknown): SyncEvent | undefined | Promise<SyncEvent | undefined>;
   /** Native forms use the same provider-owned configuration grant without loading page HTML. */
   loadAdminState?(page?: string, presentation?: 'form'): Promise<SourceAdminState>;
   /** List roots, or children of a directory previously offered for this field and slot. Values are opaque to the renderer. */
@@ -608,7 +634,7 @@ export interface SourceSession {
     changes: Readonly<Record<string, unknown>>,
     baselineSnapshot: Readonly<Record<string, unknown>>,
   ): Promise<SourceAdminState>;
-  performAdminAction?(actionId: string, values: Readonly<Record<string, unknown>>): Promise<SourceAdminActionResult>;
+  performAdminAction?(actionId: string, values: Readonly<Record<string, unknown>>, baseline?: Readonly<Record<string, unknown>>): Promise<SourceAdminActionResult>;
   ingestCrossSourceWatchEvents?(events: readonly CrossSourceWatchEvent[]): Promise<{ accepted: number }>;
   listCrossSourceWatchStates?(domain: MediaDomain, providerIds: ProviderIds, offset: number): Promise<{
     entries: readonly CrossSourceWatchState[]; next: number | null;
@@ -622,6 +648,8 @@ export interface SourceSession {
     tracks?: { audio?: number; subtitle?: number },
   ): Promise<void>;
   signOut(): Promise<void>;
+  /** Release the local runtime while keeping the persisted login valid. */
+  dispose?(): void | Promise<void>;
 }
 
 export interface SourcePlugin {
@@ -927,6 +955,14 @@ export interface UiSchemaOption {
   value: string;
   label: string;
   labelKey?: string;
+  disabled?: boolean;
+}
+
+export interface UiFieldCondition {
+  effect: 'visible' | 'enabled';
+  fieldId: string;
+  operator: 'equal' | 'notEqual' | 'greater' | 'greaterOrEqual' | 'less' | 'lessOrEqual' | 'isNull' | 'hasValue';
+  value?: string | number | boolean | null;
 }
 
 export interface UiPathRule {
@@ -943,6 +979,7 @@ export interface UiSchemaField {
   descriptionKey?: string;
   required?: boolean;
   format?: 'url';
+  multiline?: boolean;
   /** rule-io exchanges JSON documents by default, or one regular expression per line. */
   ruleFormat?: 'json' | 'regex';
   autocomplete?: 'username' | 'current-password';
@@ -954,6 +991,8 @@ export interface UiSchemaField {
   confirmMessageKey?: string;
   defaultValue?: unknown;
   visibleWhen?: { fieldId: string; equals: string | number | boolean };
+  /** All conditions for an effect must hold, including conditions inherited from a group. */
+  conditions?: readonly UiFieldCondition[];
 }
 
 export interface UiSchemaSection {
@@ -978,6 +1017,8 @@ export interface PluginManifest {
   defaultEnabled?: boolean;
   sourceCapabilities?: readonly SourceDomainCapability[];
   requiredHostCapabilities?: readonly HostCapability[];
+  /** Fixed HTTPS API origins in addition to the user's configured connection endpoints. */
+  networkOrigins?: readonly string[];
   assets?: readonly string[];
   /** Optional source picture aspect requirement of a spatial-depth model, width then height. */
   sourceAspectRatio?: readonly [number, number];
@@ -1000,7 +1041,7 @@ const VALID_SOURCE_CAPS = new Set<string>([
   'offlineDownload',
   'manageRecordings',
   'catalog', 'metadata', 'search', 'playback', 'vfs', 'urlResolver', 'streamExtractor',
-  'qualitySelection', 'deviceSignIn', 'approveDeviceSignIn', 'liveTvDvr', 'reader', 'photos', 'music',
+  'qualitySelection', 'externalMatroskaProxy', 'deviceSignIn', 'approveDeviceSignIn', 'liveTvDvr', 'reader', 'photos', 'music',
   'syncPlay', 'userState', 'crossSourceSyncHub', 'declarativeAdmin',
 ]);
 const VALID_UI_KINDS = new Set<string>([
@@ -1060,7 +1101,9 @@ export function validateUiSchema(input: unknown): { valid: true; schema: UiSchem
           } else {
             const optionValues = new Set<string>();
             for (const rawOption of field.options) {
-              if (!isPlainRecord(rawOption) || typeof rawOption.value !== 'string' || !rawOption.value.trim()
+              if (!isPlainRecord(rawOption) || typeof rawOption.value !== 'string'
+                || (!rawOption.value.trim() && !(rawOption.value === '' && field.kind === 'select' && field.required === false))
+                || (rawOption.disabled !== undefined && typeof rawOption.disabled !== 'boolean')
                 || typeof rawOption.label !== 'string' || !rawOption.label.trim()) {
                 errors.push(`Field ${String(field.id)} contains an invalid option entry.`);
                 continue;
@@ -1100,6 +1143,14 @@ export function validateUiSchema(input: unknown): { valid: true; schema: UiSchem
           || typeof field.visibleWhen.fieldId !== 'string' || !field.visibleWhen.fieldId.trim()
           || !['string', 'number', 'boolean'].includes(typeof field.visibleWhen.equals))) {
           errors.push(`UI field ${String(field.id)} has an invalid visibility condition.`);
+        }
+        if (field.conditions !== undefined && (!Array.isArray(field.conditions) || field.conditions.length > 128 ||
+          field.conditions.some(rule => !isPlainRecord(rule) || !['visible', 'enabled'].includes(String(rule.effect)) ||
+            typeof rule.fieldId !== 'string' || !rule.fieldId.trim() ||
+            !(['isNull', 'hasValue'].includes(String(rule.operator)) ||
+              (['equal', 'notEqual'].includes(String(rule.operator)) && (rule.value === null || ['string', 'boolean', 'number'].includes(typeof rule.value))) ||
+              (['greater', 'greaterOrEqual', 'less', 'lessOrEqual'].includes(String(rule.operator)) && Number.isFinite(rule.value)))))) {
+          errors.push(`UI field ${String(field.id)} has an invalid condition.`);
         }
       }
     }
@@ -1143,6 +1194,10 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
     errors.push(`Slot ${String(raw.slot)} requires a portable ES module entry.`);
   }
   let hasWebEngineCapability = false;
+  if (raw.networkOrigins !== undefined && (!Array.isArray(raw.networkOrigins) || raw.networkOrigins.some(value => {
+    try { return typeof value !== 'string' || new URL(value).protocol !== 'https:' || new URL(value).origin !== value || value.includes('*'); }
+    catch { return true; }
+  }))) errors.push('networkOrigins must contain exact HTTPS origins.');
   if (raw.requiredHostCapabilities !== undefined) {
     if (!Array.isArray(raw.requiredHostCapabilities) || raw.requiredHostCapabilities.some(c => typeof c !== 'string' || !VALID_HOST_CAPS.has(c))) {
       errors.push('Manifest contains unknown requiredHostCapabilities.');

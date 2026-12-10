@@ -1,11 +1,12 @@
 import { createLibraryHub } from '@mediamanager/app-state/library';
-import { buildDiscoveredSourcePlugins } from '@mediamanager/host-core';
+import type { ScopedStorage } from '@mediamanager/plugin-sdk';
 import { ClientMediaStore, type SqlRow } from '@mediamanager/sqlite-engine';
 import { schema, sources } from '@mediamanager/tv-library-bundle';
 import { openAsync } from '@op-engineering/op-sqlite';
 import { randomUUID } from 'expo-crypto';
 import { Paths } from 'expo-file-system';
-import { fetch as streamFetch } from 'expo/fetch';
+import { tvPluginHost } from './plugin-native';
+import { tvSources } from './source-runtime';
 import { Platform } from 'react-native';
 import 'react-native-url-polyfill/auto';
 import { version } from './package.json';
@@ -36,18 +37,48 @@ export function openLibraryStore() {
   return store;
 }
 
-async function initialize() {
-  const hub = createLibraryHub(buildDiscoveredSourcePlugins(sources), version, {
+export function effectStorage(pluginId: string, scope: string): ScopedStorage {
+  const storage = async () => (await openLibraryStore()).scopedPluginStorage(pluginId, scope);
+  return { get: async key => (await storage()).get(key), set: async (key, value) => (await storage()).set(key, value),
+    delete: async key => (await storage()).delete(key), listKeys: async () => (await storage()).listKeys() };
+}
+
+async function initialize(sandbox: ReturnType<typeof tvSources>) {
+  const hub = createLibraryHub(sandbox.plugins, version, {
     mediaStore: await openLibraryStore(), createId: createLibraryDeviceId,
-    // Source plugins consume streamed response bodies, including opt-in server sidecars.
-    fetchSource: () => (url, options) => streamFetch(url, options) as Promise<Response>,
   });
   await hub.restorePersistedState();
   return hub;
 }
 
-let opening: ReturnType<typeof initialize> | undefined;
+let current: { ready: ReturnType<typeof initialize>; sandbox: ReturnType<typeof tvSources>; initialized: boolean } | undefined;
+let retiring = Promise.resolve();
 export function openLibrary() {
-  opening ??= initialize().catch(error => { opening = undefined; throw error; });
-  return opening;
+  if (!current) {
+    const sandbox = tvSources(sources, tvPluginHost);
+    const ready = retiring.then(() => initialize(sandbox)).then(hub => {
+      if (current?.sandbox === sandbox) current.initialized = true;
+      return hub;
+    }).catch(async error => {
+      if (current?.sandbox === sandbox) current = undefined;
+      await sandbox.close();
+      throw error;
+    });
+    current = { sandbox, ready, initialized: false };
+  }
+  return current.ready;
+}
+
+export function closeLibrary() {
+  const previous = current;
+  if (!previous) return;
+  current = undefined;
+  retiring = (async () => {
+    // Let an active player report its final position. A stalled provider cannot retain the screen.
+    const deadline = setTimeout(() => { void previous.sandbox.close(); }, 20000);
+    try {
+      if (!previous.initialized) await previous.sandbox.close();
+      await (await previous.ready).close();
+    } finally { clearTimeout(deadline); await previous.sandbox.close(); }
+  })().catch(() => {});
 }

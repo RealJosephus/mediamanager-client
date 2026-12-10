@@ -5,6 +5,7 @@ import type { PlaybackFilterKind } from '@mediamanager/plugin-sdk';
 import { shaderHardwareTier, supportsShaderTier, type ShaderTier } from '@mediamanager/host-core/video-shaders';
 import type { ShaderTarget } from './video-shader-target';
 import { mediaTrackLabel } from '@mediamanager/i18n';
+import { nativeLibraryAudio } from '../../tauri/playback/library-audio';
 import { nativeDirectVideoProfiles } from '../../tauri/playback/library-profiles';
 import type { PlaybackTracks, TrackKind } from '../../tauri/playback/tracks';
 import type { LibraryPlaybackBackend } from './library-movie-player';
@@ -93,7 +94,11 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
     let timer: number | undefined;
     let closed = false, fullscreen = false;
     const headsetTitle = movie.headsetMovie?.spatialVideo?.fileName ?? movie.title;
-    const grant = movie.headsetMovie && !movie.protectedContent && !movie.isLive && !movie.groupTransport ? {
+    const libraryAudio = movie.externalAudio?.length && movie.playMethod === 'DirectPlay' && !movie.protectedContent && !movie.isLive
+      ? nativeLibraryAudio(movie.externalAudio, movie.audioIndices, movie.audioTracks ?? [], request => invoke('load_library_audio', { ...request }))
+      : undefined;
+    let audioSelection = movie.audioIndex;
+    const grant = movie.headsetMovie && !libraryAudio && !movie.protectedContent && !movie.isLive && !movie.groupTransport ? {
       sessionId: movie.headsetMovie.sessionId, layoutKey: movie.headsetMovie.layoutKey, expiresAtMs: movie.expiresAtMs,
       allowsDepth: allowsDepthFromSource(headsetTitle, movie.headsetMovie.spatialVideo?.packing),
     } : undefined;
@@ -119,6 +124,10 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
       }
       if (status.trackRevision && status.trackRevision !== tracks.revision) {
         tracks = await invoke<PlaybackTracks>('playback_tracks');
+        if (libraryAudio && audioSelection !== undefined) {
+          const id = await libraryAudio.resolve(audioSelection, tracks);
+          if (selected('audio') !== id) await setTrack('audio', id);
+        }
         externalByNativeId.clear();
         const subtitle = external.find(item => item.index === externalSelection);
         if (subtitle) await addSubtitle(subtitle).catch(() => onTrackError?.('subtitle'));
@@ -180,12 +189,12 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
     const session = nativeMovieStage(async () => {
       try { await open(movie.url); }
       catch (error) {
-        if (!movie.fallbackUrl || signal.aborted) throw error;
+        if (libraryAudio || !movie.fallbackUrl || signal.aborted) throw error;
         await invoke('stop');
         await open(movie.fallbackUrl);
         streamStripStats = { deliveryMode: 'server' };
       }
-      if (movie.playMethod === 'DirectPlay' && movie.audioIndex !== undefined) {
+      if (!libraryAudio && movie.playMethod === 'DirectPlay' && movie.audioIndex !== undefined) {
         const audio = tracks.tracks.filter(track => track.kind === 'audio');
         const track = audio.find(track => track.sourceIndex === movie.audioIndex)
           ?? (audio.length === movie.audioIndices.length ? audio[movie.audioIndices.indexOf(movie.audioIndex)] : undefined);
@@ -239,6 +248,15 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
       get maskSource() { return maskSource; },
       async statistics() { return { ...await readNativeStatistics(), streamStripStats }; },
       get audio() {
+        if (libraryAudio) return {
+          tracks: libraryAudio.tracks.map(track => ({ ...track, id: track.index })),
+          selected: () => libraryAudio.selected(tracks) ?? -1,
+          select: (index: number) => command(async () => {
+            await setTrack('audio', await libraryAudio.resolve(index, tracks));
+            audioSelection = index;
+          }),
+          delay: (ms: number) => delayTrack('audio', ms),
+        };
         const entries = tracks.tracks.filter(track => track.kind === 'audio');
         if (!entries.length) return undefined;
         return {

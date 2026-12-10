@@ -1,0 +1,8 @@
+{
+  "id": "alternate-source",
+  "name": "Isolation fixture",
+  "version": "1.0.0",
+  "slot": "source",
+  "entry": "provider.mjs",
+  "sourceCapabilities": ["catalog", "playback", "offlineDownload"]
+}

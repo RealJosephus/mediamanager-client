@@ -5,7 +5,7 @@ import { Icon } from './transport';
 export function ChoiceMenu<T extends string | number>({ label, hideLabel, choices, value, selectedValues, disabled, onChange }: {
   label: string;
   hideLabel?: boolean;
-  choices: readonly { value: T; label: string }[];
+  choices: readonly { value: T; label: string; disabled?: boolean }[];
   value: T | undefined;
   selectedValues?: readonly T[];
   disabled?: boolean;
@@ -86,7 +86,8 @@ export function ChoiceMenu<T extends string | number>({ label, hideLabel, choice
     {open && !disabled && <div ref={list} id={id} role="listbox" aria-multiselectable={selectedValues ? true : undefined}
       aria-labelledby={id + '-label'} className="choice-list" onKeyDown={move}>
       {choices.map(item => <button key={item.value} type="button" role="option" tabIndex={-1}
-        aria-selected={isSelected(item.value)} onClick={() => { if (disabled) return; if (!selectedValues) close(); onChange(item.value); }}>
+        aria-selected={isSelected(item.value)} aria-disabled={item.disabled || undefined}
+        onClick={() => { if (disabled || item.disabled) return; if (!selectedValues) close(); onChange(item.value); }}>
         <span>{item.label}</span>{isSelected(item.value) && <Icon name="check" />}
       </button>)}
     </div>}

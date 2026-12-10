@@ -706,6 +706,10 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         network?.let { if (subtitle) it.subtitleDelay = milliseconds else it.audioDelay = milliseconds }
         null
     }
+    @Command fun loadLibraryAudio(invoke: Invoke) = withVideo(invoke) { surface ->
+        val args = invoke.getArgs()
+        JSObject().apply { put("value", surface.loadLibraryAudio(args.getLong("revision"), args.getInt("index"), args.getString("format"))) }
+    }
     @Command fun loadRemoteSubtitle(invoke: Invoke) = withVideo(invoke) { surface ->
         val args = invoke.getArgs()
         val id = surface.loadRemoteSubtitle(args.getLong("revision"), args.getString("url"), args.getString("title"), args.getString("language"))

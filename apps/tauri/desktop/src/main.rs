@@ -324,6 +324,15 @@ fn playback_track_delay(revision: u64, kind: TrackKind, milliseconds: f64) -> Re
 }
 
 #[tauri::command]
+fn load_library_audio(window: WebviewWindow, revision: u64, index: u32, format: String) -> Result<String, String> {
+    if window.label() != "player" { return Err("Player window required".into()); }
+    with_player(|state| {
+        if state.protected_content { return Err("Protected media".into()); }
+        state.player.load_library_audio(revision, index, &format)
+    })
+}
+
+#[tauri::command]
 fn load_remote_subtitle(window: WebviewWindow, subtitle: RemoteSubtitle) -> Result<u32, String> {
     if window.label() != "player" {
         return Err("Subtitles require the player window".into());
@@ -445,6 +454,7 @@ fn main() {
             select_playback_track,
             playback_track_delay,
             load_remote_subtitle,
+            load_library_audio,
             open_network,
             choose_file,
             set_paused,

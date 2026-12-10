@@ -7,7 +7,7 @@ import {
   type CatalogCandidate, type ConnectionSlot, type StreamRouteContext,
 } from '@mediamanager/host-core';
 import {
-  createMemoryBackend, createScopedStorage, fieldValueError, isInputField, isUiFieldVisible, validateUiSchema, type KeyValueBackend, type ProviderIds, type CrossSourceWatchState,
+  createMemoryBackend, createScopedStorage, fieldValueError, isInputField, isUiFieldEnabled, isUiFieldVisible, validateUiSchema, type KeyValueBackend, type ProviderIds, type CrossSourceWatchState,
   type SourceAdminState, type SyncAction,
   type SourceDirectAudioProfile,
   type SourceDownloadRequest,
@@ -132,6 +132,7 @@ export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFi
 };
 
 interface PlaybackBinding {
+  windowEndpoint?: string;
   slotId: string;
   sourceSessionId?: string;
   position: number;
@@ -140,6 +141,7 @@ interface PlaybackBinding {
   watch?: WatchItem & { itemId: string; versionId: string };
   startedAt?: number;
   lastForwardAt?: number;
+  stopping?: Promise<void>;
 }
 
 export function newLibraryId(): string {
@@ -169,11 +171,15 @@ export function createLibraryHub(
 
   const runtimes = new Map<string, SlotRuntime>();
   const pendingDeviceSignIns = new Map<string, PendingDeviceSignIn>();
+  const starting = new Map<string, { pluginId: string; controller: AbortController }>();
+  const disconnecting = new Map<string, Promise<void>>();
+  const negotiating = new Map<Promise<LibraryStream>, string>();
   const adminSnapshots = new Map<string, { revision: string; state: SourceAdminState; presentation?: 'form'; directories: Map<string, Set<string>> }>();
   const priorityOrder: string[] = [];
   const playbackSessions = new Map<string, PlaybackBinding>();
   let queueWrites = Promise.resolve();
   let releaseGeneration = 0;
+  let closed = false;
   let activeSlotId: string | undefined;
   let watchFlush: Promise<unknown> | undefined;
   let watchFlushRequested = false;
@@ -186,10 +192,14 @@ export function createLibraryHub(
   }, Date.now, createId);
 
   function contextFor(pluginId: string, slotId: string, deviceId: string, address?: string, restoring = false) {
-    return { deviceId, appVersion: version, locale,
+    if (closed) throw new Error('closed');
+    const controller = new AbortController();
+    const context = { deviceId, appVersion: version, locale, address, signal: controller.signal,
       storage: mediaStore?.scopedPluginStorage(pluginId, slotId, restoring) ?? createScopedStorage(storageBackend, pluginId, slotId),
       fetch: address ? options.fetchSource?.(address) : undefined,
     };
+    starting.set(slotId, { pluginId, controller });
+    return context;
   }
 
   function removeRuntime(slotId: string) {
@@ -210,6 +220,7 @@ export function createLibraryHub(
     }
     return declared.filter(capability => {
       if (capability === 'syncPlay') return hasGroupPlayback(session);
+      if (capability === 'externalMatroskaProxy') return session.playable && !!session.userId && !!session.matroskaProxyBase;
       if (capability === 'music') return session.playable && !!session.userId && session.accountKind !== 'anonymous' && !isAdminApiKeyUserId(session.userId)
         && session.browseArtists && session.browseAlbums && session.browseTracks && session.albumTracks && session.prepareTrack && session.update;
       if (capability === 'offlineDownload') return session.playable && !!session.userId && typeof session.openDownload === 'function';
@@ -232,15 +243,19 @@ export function createLibraryHub(
     for (const id of runtimes.keys()) if (!ids.has(id)) {
       await Promise.allSettled(Array.from(playbackSessions, ([key, binding]) => binding.slotId === id && binding.sourceSessionId
         ? hub.update(key, 'stop', binding.position, binding.paused) : undefined));
+      const session = runtimes.get(id)?.session;
       removeRuntime(id);
+      await session?.dispose?.();
     }
     for (const slot of eligible) {
-      if (runtimes.has(slot.slotId)) continue;
+      if (closed || runtimes.has(slot.slotId) || starting.has(slot.slotId) || disconnecting.has(slot.slotId)) continue;
       const plugin = pluginMap.get(slot.pluginId);
       if (!plugin?.restore) continue;
+      let session: SourceSession | undefined;
       try {
-        const session = await plugin.restore(contextFor(slot.pluginId, slot.slotId, slot.deviceId, slot.address, true));
-        if (session.serverId !== slot.serverId || session.userId !== slot.userId) continue;
+        const context = contextFor(slot.pluginId, slot.slotId, slot.deviceId, slot.address, true);
+        session = await plugin.restore(context);
+        if (context.signal.aborted || session.serverId !== slot.serverId || session.userId !== slot.userId) continue;
         const capabilities = sessionCapabilities(plugin, session);
         const restored = capabilities.length === slot.capabilities.length && capabilities.every(capability => slot.capabilities.includes(capability))
           ? slot : { ...slot, capabilities };
@@ -249,8 +264,11 @@ export function createLibraryHub(
             if (!await mediaStore.updateConnectionCapabilities(restored)) continue;
           } else await mediaStore.upsertConnectionSlot(restored);
         }
+        if (context.signal.aborted) continue;
         runtimes.set(slot.slotId, { slot: restored, session });
+        session = undefined;
       } catch { /* A missing plugin or invalid session does not block the rest of the library. */ }
+      finally { starting.delete(slot.slotId); await session?.dispose?.(); }
     }
     priorityOrder.splice(0, priorityOrder.length, ...eligible.filter(slot => runtimes.has(slot.slotId)).map(slot => slot.slotId));
     const savedActive = await mediaStore.activeSlot();
@@ -433,14 +451,57 @@ export function createLibraryHub(
     return snapshot;
   }
 
-  async function disconnectSlotInternal(slotId: string) {
+  function disconnectSlotInternal(slotId: string) {
+    const existing = disconnecting.get(slotId);
+    if (existing) return existing;
+    const removal = disconnect(slotId).finally(() => disconnecting.delete(slotId));
+    disconnecting.set(slotId, removal);
+    return removal;
+  }
+
+  async function disconnect(slotId: string) {
+    starting.get(slotId)?.controller.abort();
     const runtime = runtimes.get(slotId);
-    await mediaStore?.deleteConnectionSlot(slotId);
-    removeRuntime(slotId);
-    await Promise.all([runtime?.session.signOut().catch(() => undefined), changeStoredQueue(async () => {
-      const saved = readMusicQueue(await storedQueue(), () => true);
-      if (saved.entries.some(entry => entry.slotId === slotId)) await writeQueue(readMusicQueue(saved, id => id !== slotId));
-    })]);
+    // Allow a late tuner allocation to be returned before destroying the provider.
+    const deadline = runtime?.session.dispose && setTimeout(() => { void runtime.session.dispose?.(); }, 20_000);
+    try {
+      await stopPlayback(slotId);
+      if (runtime?.session.dispose) await Promise.allSettled(Array.from(negotiating, ([pending, id]) => id === slotId ? pending : undefined));
+      await mediaStore?.deleteConnectionSlot(slotId);
+      removeRuntime(slotId);
+      await Promise.all([runtime && (async () => {
+        try { await runtime.session.signOut(); } catch { /* The disconnected server may be offline. */ }
+        finally { await runtime.session.dispose?.(); await clearConnectionStorage(runtime.slot.pluginId, slotId); }
+      })(), changeStoredQueue(async () => {
+        const saved = readMusicQueue(await storedQueue(), () => true);
+        if (saved.entries.some(entry => entry.slotId === slotId)) await writeQueue(readMusicQueue(saved, id => id !== slotId));
+      })]);
+    } finally { clearTimeout(deadline); }
+  }
+
+  async function stopPlayback(slotId?: string) {
+    await Promise.allSettled(Array.from(playbackSessions, ([id, binding]) => !slotId || binding.slotId === slotId
+      ? hub.update(id, 'stop', binding.position, binding.paused, binding.tracks) : undefined));
+  }
+
+  function preparePlayback(slotId: string, session: SourceSession, position: number,
+    prepare: () => Promise<SourcePreparedStream>, watchFor?: (stream: SourcePreparedStream) => PlaybackBinding['watch']) {
+    if (closed || disconnecting.has(slotId)) throw new Error('closed');
+    const generation = releaseGeneration;
+    const pending = (async () => {
+      const stream = await prepare();
+      if (generation !== releaseGeneration || disconnecting.has(slotId) || runtimes.get(slotId)?.session !== session) {
+        await session.update?.(stream.id, 'stop', position, true);
+        throw new Error('request');
+      }
+      // The server's playback ID may be identical on two accounts.
+      const id = createId();
+      playbackSessions.set(id, { slotId, sourceSessionId: stream.id, position, paused: true, watch: watchFor?.(stream),
+        windowEndpoint: stream.matroskaWindows?.expiresAtMs ? stream.matroskaWindows.endpoint : undefined });
+      return { ...stream, id, slotId };
+    })();
+    negotiating.set(pending, slotId);
+    return pending.finally(() => negotiating.delete(pending));
   }
 
   async function clearConnectionStorage(pluginId: string, slotId: string) {
@@ -451,37 +512,37 @@ export function createLibraryHub(
 
   async function registerConnection(plugin: SourcePlugin, input: ConnectSlotRequest, slotId: string,
     session: SourceSession, signal?: AbortSignal): Promise<ConnectionSlot> {
-    const slot = createConnectionSlot({
-      slotId,
-      pluginId: plugin.manifest.id,
-      serverId: session.serverId,
-      serverName: input.serverName?.trim() || session.serverName || plugin.manifest.name,
-      address: session.address,
-      userId: session.userId,
-      username: session.username,
-      deviceId: input.deviceId,
-      capabilities: sessionCapabilities(plugin, session),
-      playable: session.playable,
-      accountKind: session.accountKind,
-      isApiKeyAdmin: session.isApiKeyAdmin,
-    });
     try {
       if (signal?.aborted) throw new Error('device-sign-in-cancelled');
+      const slot = createConnectionSlot({
+        slotId,
+        pluginId: plugin.manifest.id,
+        serverId: session.serverId,
+        serverName: input.serverName?.trim() || session.serverName || plugin.manifest.name,
+        address: session.address,
+        userId: session.userId,
+        username: session.username,
+        deviceId: input.deviceId,
+        capabilities: sessionCapabilities(plugin, session),
+        playable: session.playable,
+        accountKind: session.accountKind,
+        isApiKeyAdmin: session.isApiKeyAdmin,
+      });
       await mediaStore?.upsertConnectionSlot(slot);
       if (signal?.aborted) {
         await mediaStore?.deleteConnectionSlot(slotId);
         throw new Error('device-sign-in-cancelled');
       }
+      runtimes.set(slotId, { slot, session });
+      priorityOrder.push(slotId);
+      if (!activeSlotId || !runtimes.get(activeSlotId)?.slot.playable) activeSlotId = slotId;
+      flushWatchQueue();
+      return slot;
     } catch (error) {
       await session.signOut().catch(() => undefined);
-      await clearConnectionStorage(plugin.manifest.id, slotId);
+      await session.dispose?.();
       throw error;
     }
-    runtimes.set(slotId, { slot, session });
-    priorityOrder.push(slotId);
-    if (!activeSlotId || !runtimes.get(activeSlotId)?.slot.playable) activeSlotId = slotId;
-    flushWatchQueue();
-    return slot;
   }
 
   async function cancelDeviceSignIn(id: string) {
@@ -489,6 +550,7 @@ export function createLibraryHub(
     if (!pending) return;
     pendingDeviceSignIns.delete(id);
     pending.controller.abort();
+    await pending.challenge.dispose?.();
     await pending.polling?.catch(() => undefined);
     await clearConnectionStorage(pending.plugin.manifest.id, id);
   }
@@ -530,15 +592,7 @@ export function createLibraryHub(
     async prepareLiveChannel(slotId: string, channelId: string, supported: readonly string[], useDecoder: boolean): Promise<LibraryStream> {
       const session = liveSession(slotId);
       if (!session.prepareLiveChannel || !session.update) throw new Error('unsupported');
-      const generation = releaseGeneration;
-      const stream = await session.prepareLiveChannel(channelId, supported, useDecoder);
-      if (generation !== releaseGeneration || runtimes.get(slotId)?.session !== session) {
-        await session.update(stream.id, 'stop', 0, true);
-        throw new Error('request');
-      }
-      const id = createId();
-      playbackSessions.set(id, { slotId, sourceSessionId: stream.id, position: 0, paused: true });
-      return { ...stream, id, slotId, isLive: true };
+      return { ...await preparePlayback(slotId, session, 0, () => session.prepareLiveChannel!(channelId, supported, useDecoder)), isLive: true };
     },
     restorePersistedState,
     cancelDeviceSignIn,
@@ -561,6 +615,7 @@ export function createLibraryHub(
         enabledPlugins.add(pluginId);
       } else {
         enabledPlugins.delete(pluginId);
+        for (const start of starting.values()) if (start.pluginId === pluginId) start.controller.abort();
         await Promise.all(Array.from(pendingDeviceSignIns, ([id, pending]) =>
           pending.plugin.manifest.id === pluginId ? cancelDeviceSignIn(id) : undefined));
         // Disconnect any active slots belonging to a disabled plugin so it stops participating immediately.
@@ -575,14 +630,16 @@ export function createLibraryHub(
       if (!plugin) throw new Error('response');
       if (!enabledPlugins.has(input.pluginId)) throw new Error('forbidden');
       const slotId = createId();
-      let session: SourceSession;
       const address = typeof input.values.address === 'string' ? input.values.address.trim() : undefined;
-      try { session = await plugin.connect(input.values, contextFor(plugin.manifest.id, slotId, input.deviceId, address)); }
+      const context = contextFor(plugin.manifest.id, slotId, input.deviceId, address);
+      try {
+        const session = await plugin.connect(input.values, context);
+        return await registerConnection(plugin, input, slotId, session, context.signal);
+      }
       catch (error) {
         await clearConnectionStorage(plugin.manifest.id, slotId);
         throw error;
-      }
-      return registerConnection(plugin, input, slotId, session);
+      } finally { starting.delete(slotId); }
     },
 
     async beginDeviceSignIn(input: ConnectSlotRequest): Promise<DeviceSignInChallenge> {
@@ -591,10 +648,14 @@ export function createLibraryHub(
       if (!enabledPlugins.has(input.pluginId)) throw new Error('forbidden');
       await Promise.all(Array.from(pendingDeviceSignIns, ([id, pending]) =>
         pending.challenge.expiresAtMs <= Date.now() ? cancelDeviceSignIn(id) : undefined));
+      if (!enabledPlugins.has(input.pluginId)) throw new Error('forbidden');
       const id = createId();
       const address = typeof input.values.address === 'string' ? input.values.address.trim() : undefined;
+      const context = contextFor(plugin.manifest.id, id, input.deviceId, address);
+      let challenge: SourceDeviceSignIn | undefined;
       try {
-        const challenge = await plugin.beginDeviceSignIn(input.values, contextFor(plugin.manifest.id, id, input.deviceId, address));
+        challenge = await plugin.beginDeviceSignIn(input.values, context);
+        if (context.signal.aborted) throw new Error('device-sign-in-cancelled');
         const { code, verificationUrl, expiresAtMs, pollIntervalMs } = challenge;
         if (!code?.trim() || code.length > 64 || !Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()
           || !Number.isFinite(pollIntervalMs) || pollIntervalMs < 1000 || typeof challenge.poll !== 'function') throw new Error('response');
@@ -605,9 +666,10 @@ export function createLibraryHub(
         pendingDeviceSignIns.set(id, { plugin, input, challenge, controller: new AbortController() });
         return { id, code, verificationUrl, expiresAtMs, pollIntervalMs };
       } catch (error) {
+        await challenge?.dispose?.();
         await clearConnectionStorage(plugin.manifest.id, id);
         throw error;
-      }
+      } finally { starting.delete(id); }
     },
 
     async pollDeviceSignIn(id: string): Promise<ConnectionSlot | undefined> {
@@ -627,6 +689,7 @@ export function createLibraryHub(
           return slot;
         } catch (error) {
           pendingDeviceSignIns.delete(id);
+          await pending.challenge.dispose?.();
           await clearConnectionStorage(pending.plugin.manifest.id, id);
           throw error;
         } finally { pending.polling = undefined; }
@@ -682,7 +745,7 @@ export function createLibraryHub(
       const values = { ...snapshot.values, ...changes };
       for (const [key, value] of Object.entries(changes)) {
         const field = fields.find(field => field.id === key);
-        if (!field || !snapshot.editableFields?.includes(key) || !isUiFieldVisible(field, values)) throw new Error('forbidden');
+        if (!field || !snapshot.editableFields?.includes(key) || !isUiFieldVisible(field, values) || !isUiFieldEnabled(field, values)) throw new Error('forbidden');
         if (fieldValueError(field, value)) throw new Error(field.kind === 'path-rules' ? 'invalid-path-rule' : 'invalid-setting');
         if (field.kind === 'directory-picker' && !field.options?.length && value && value !== snapshot.values[key]
           && !directories.get(key)?.has(String(value))) throw new Error('forbidden');
@@ -695,9 +758,9 @@ export function createLibraryHub(
       const { state: snapshot, directories } = adminSnapshot(slotId, revision);
       const draft = { ...snapshot.values, ...values };
       const section = snapshot.schema.sections.find(group => group.fields.some(field =>
-        field.id === actionId && field.kind === 'danger-action' && isUiFieldVisible(field, draft)));
+        field.id === actionId && field.kind === 'danger-action' && isUiFieldVisible(field, draft) && isUiFieldEnabled(field, draft)));
       if (!session.performAdminAction || !section) throw new Error('forbidden');
-      const inputs = section.fields.filter(field => isInputField(field) && isUiFieldVisible(field, draft) && !snapshot.asymmetricProtectedFields?.includes(field.id));
+      const inputs = section.fields.filter(field => isInputField(field) && isUiFieldVisible(field, draft) && isUiFieldEnabled(field, draft) && !snapshot.asymmetricProtectedFields?.includes(field.id));
       if (Object.keys(values).some(key => !inputs.some(field => field.id === key))) throw new Error('forbidden');
       for (const field of inputs) {
         const value = values[field.id];
@@ -705,7 +768,7 @@ export function createLibraryHub(
         if (field.kind === 'directory-picker' && !field.options?.length && value && value !== snapshot.values[field.id]
           && !directories.get(field.id)?.has(String(value))) throw new Error('forbidden');
       }
-      return session.performAdminAction(actionId, values);
+      return session.performAdminAction(actionId, values, snapshot.baselineSnapshot);
     },
 
     async listSlots(): Promise<{ slots: ConnectionSlot[]; activeSlotId?: string }> {
@@ -819,15 +882,7 @@ export function createLibraryHub(
     async prepareTrack(trackId: string, profiles: readonly SourceDirectAudioProfile[], slotId: string): Promise<LibraryStream> {
       const session = musicSession(slotId);
       if (!session.prepareTrack || !session.update) throw new Error('unsupported');
-      const generation = releaseGeneration;
-      const stream = await session.prepareTrack(trackId, profiles);
-      if (generation !== releaseGeneration || runtimes.get(slotId)?.session !== session) {
-        await session.update(stream.id, 'stop', 0, true);
-        throw new Error('request');
-      }
-      const id = createId();
-      playbackSessions.set(id, { slotId, sourceSessionId: stream.id, position: 0, paused: true });
-      return { ...stream, id, slotId };
+      return preparePlayback(slotId, session, 0, () => session.prepareTrack!(trackId, profiles));
     },
 
     async reportBookProgress(itemId: string, progress: SourceBookProgressInput, slotId: string) {
@@ -862,6 +917,7 @@ export function createLibraryHub(
     },
 
     async signOut(): Promise<void> {
+      for (const start of starting.values()) start.controller.abort();
       await Promise.all(Array.from(pendingDeviceSignIns.keys(), cancelDeviceSignIn));
       const slots = mediaStore ? await mediaStore.listConnectionSlots() : orderedSlots();
       const results = await Promise.allSettled(slots.map(slot => disconnectSlotInternal(slot.slotId)));
@@ -988,17 +1044,24 @@ export function createLibraryHub(
       const { slotId, watchItem, ...streamOptions } = options ?? {};
       const runtime = requirePlayable(slotId);
       if (!runtime.session.prepare) throw new Error('unsupported');
-      const generation = releaseGeneration;
-      const stream = await runtime.session.prepare(itemId, position, supported, useDecoder, streamOptions);
-      if (generation !== releaseGeneration || runtimes.get(runtime.slot.slotId) !== runtime) {
-        await runtime.session.update?.(stream.id, 'stop', position, true);
-        throw new Error('request');
-      }
-      const watch = watchItem && { ...watchItem, itemId, versionId: stream.mediaSourceId ?? streamOptions.mediaSourceId ?? itemId };
-      // Servers choose their own playback IDs. Different accounts can negotiate the same ID.
-      const id = createId();
-      playbackSessions.set(id, { slotId: runtime.slot.slotId, sourceSessionId: stream.id, position, paused: true, watch });
-      return { ...stream, id, slotId: runtime.slot.slotId };
+      return preparePlayback(runtime.slot.slotId, runtime.session, position,
+        () => runtime.session.prepare!(itemId, position, supported, useDecoder, streamOptions),
+        stream => watchItem && { ...watchItem, itemId, versionId: stream.mediaSourceId ?? streamOptions.mediaSourceId ?? itemId });
+    },
+
+    async renewMatroskaWindows(id: string) {
+      const binding = playbackSessions.get(id);
+      if (!binding?.sourceSessionId || !binding.windowEndpoint || closed || binding.stopping || disconnecting.has(binding.slotId)) return;
+      const session = runtimes.get(binding.slotId)?.session;
+      const descriptor = await session?.renewMatroskaWindows?.(binding.sourceSessionId, binding.windowEndpoint);
+      if (!closed && !binding.stopping && !disconnecting.has(binding.slotId)
+        && playbackSessions.get(id) === binding && runtimes.get(binding.slotId)?.session === session) return descriptor;
+    },
+
+    async matroskaProxyBase(slotId: string, value?: string | null) {
+      const { slot, session } = requirePlayable(slotId);
+      if (!isPersonalMediaSlot(slot) || !slot.capabilities.includes('externalMatroskaProxy') || !session.matroskaProxyBase) throw Error('forbidden');
+      return session.matroskaProxyBase(value);
     },
 
     async update(
@@ -1010,9 +1073,10 @@ export function createLibraryHub(
       ended = false,
     ): Promise<void> {
       const binding = playbackSessions.get(id);
+      if (binding?.stopping) return binding.stopping;
       if (event === 'opening') {
         if (!binding?.sourceSessionId) throw new Error('request');
-        liveSession(binding.slotId).beginLiveStreamRead?.(binding.sourceSessionId);
+        await liveSession(binding.slotId).beginLiveStreamRead?.(binding.sourceSessionId);
         return;
       }
       if (!binding) return;
@@ -1034,21 +1098,31 @@ export function createLibraryHub(
         await watchSync.recordProgress(mutation, forward ? await watchTargets(runtime.slot) : [], { forward, defer: true });
         if (forward) { binding.lastForwardAt = updatedAt; flushWatchQueue(); }
       })() : undefined;
-      try {
+      const report = (async () => {
         await Promise.all([runtime.session.update?.(binding.sourceSessionId ?? id, event, position, paused, tracks), write]);
         if (mutation && runtime.session.update) {
           await mediaStore?.markWatchProgressSynced(runtime.slot.slotId, mutation.itemId, mutation.mediaSourceId, updatedAt);
         }
-      }
-      finally { if (event === 'stop') playbackSessions.delete(id); }
+      })();
+      if (event === 'stop') binding.stopping = report.finally(() => playbackSessions.delete(id));
+      return binding.stopping ?? report;
     },
 
     async release(): Promise<void> {
       releaseGeneration++;
+      for (const start of starting.values()) start.controller.abort();
       await queueWrites;
       await Promise.all(Array.from(pendingDeviceSignIns.keys(), cancelDeviceSignIn));
-      await Promise.allSettled(Array.from(playbackSessions, ([id, session]) =>
-        hub.update(id, 'stop', session.position, session.paused, session.tracks)));
+      await stopPlayback();
+    },
+
+    /** Terminal shutdown preserves saved logins and drains any late playback allocation. */
+    async close(): Promise<void> {
+      closed = true;
+      await hub.release();
+      await Promise.allSettled([...negotiating.keys(), ...disconnecting.values()]);
+      await Promise.all(Array.from(runtimes.values(), runtime => runtime.session.dispose?.()));
+      for (const id of runtimes.keys()) removeRuntime(id);
     },
 
     async browseMerged(

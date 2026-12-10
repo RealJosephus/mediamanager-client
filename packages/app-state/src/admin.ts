@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { isInputField, isUiFieldVisible, type SourceAdminActionResult, type UiSchemaOption, type UiSchemaSection } from '@mediamanager/plugin-sdk';
+import { isInputField, isUiFieldEnabled, isUiFieldVisible, type SourceAdminActionResult, type UiSchemaOption, type UiSchemaSection } from '@mediamanager/plugin-sdk';
 import type { createLibraryHub } from './library.ts';
 
 type AdminHost = Pick<ReturnType<typeof createLibraryHub>, 'loadAdminView' | 'saveAdminView' | 'performAdminAction' | 'browseAdminDirectory'>;
@@ -39,7 +39,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   }
 
   function changes(section: UiSchemaSection) {
-    return Object.fromEntries(section.fields.filter(field => isUiFieldVisible(field, draft)).flatMap(({ id }) =>
+    return Object.fromEntries(section.fields.filter(field => isUiFieldVisible(field, draft) && isUiFieldEnabled(field, draft)).flatMap(({ id }) =>
       view?.editableFields?.includes(id) && JSON.stringify(view.values[id]) !== JSON.stringify(draft[id]) ? [[id, draft[id]]] : []));
   }
 
@@ -95,7 +95,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   }
 
   async function act(section: UiSchemaSection, actionId: string) {
-    const values = Object.fromEntries(section.fields.filter(field => isInputField(field) && isUiFieldVisible(field, draft)
+    const values = Object.fromEntries(section.fields.filter(field => isInputField(field) && isUiFieldVisible(field, draft) && isUiFieldEnabled(field, draft)
       && !view?.asymmetricProtectedFields?.includes(field.id))
       .map(field => [field.id, draft[field.id]]));
     await run(async snapshot => {

@@ -10,7 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type R
 import { AppState, BackHandler, findNodeHandle, Image, Platform, Pressable, ScrollView, Text, TextInput, TVEventControl, TVFocusGuideView, View } from 'react-native';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
 import { Action } from './Action';
-import { createLibraryDeviceId, openLibrary } from './library';
+import { closeLibrary, createLibraryDeviceId, openLibrary } from './library';
 import { VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
 import { libraryCommentMedia } from './danmaku-media';
 import { PhotoLibrary } from './PhotoLibrary';
@@ -63,7 +63,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const deviceSignIn = useDeviceSignIn();
-  const mounted = useRef(false), operation = useRef(false), focus = useRef<string | null>(null);
+  const mounted = useRef(false), operation = useRef<symbol | undefined>(undefined), focus = useRef<string | null>(null);
   const playerRef = useRef<Run | null>(null), device = useRef<string | null>(null);
   const credentials = useRef(new Map<string, TextInputHandle>());
   const loginFields = login?.uiSchema?.sections.flatMap(section => section.fields)
@@ -103,16 +103,19 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
 
   async function run<T>(work: () => Promise<T>, apply: (result: T) => void) {
     if (operation.current) return;
-    operation.current = true;
+    const token = Symbol();
+    operation.current = token;
     setError(''); setBusy(true);
-    try { const result = await work(); if (mounted.current) apply(result); }
+    try { const result = await work(); if (operation.current === token) apply(result); }
     catch (reason) {
       const code = reason instanceof Error ? reason.message : '';
-      if (mounted.current) setError(t(code === 'unauthorized' ? 'library:loginError'
+      if (operation.current === token) setError(t(code === 'unauthorized' ? 'library:loginError'
         : code === 'playback-limit' ? 'library:playbackLimit'
         : code === 'device-sign-in-expired' ? 'library:deviceSignInExpired'
         : code === 'device-sign-in-unavailable' ? 'library:deviceSignInUnavailable' : 'library:requestError'));
-    } finally { operation.current = false; if (mounted.current) setBusy(false); }
+    } finally {
+      if (operation.current === token) { operation.current = undefined; setBusy(false); }
+    }
   }
 
   useEffect(() => {
@@ -129,7 +132,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'active') void openLibrary().then(target => target.flushWatchQueue()).catch(() => undefined);
     });
-    return () => { mounted.current = false; subscription.remove(); };
+    return () => { operation.current = undefined; mounted.current = false; subscription.remove(); closeLibrary(); };
   }, []);
 
   useEffect(() => {
@@ -193,15 +196,23 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     }, setMovie);
   }
 
-  function play(target: LibraryMovie, position: number) {
+  async function play(target: LibraryMovie, position: number, audioStreamIndex?: number, paused = false, audioDelay = 0) {
     if (!hub) return;
-    void run(async () => {
+    await run(async () => {
       const release = musicPriority.claim();
       const stream = await hub.prepare(target.id, position, ['application/vnd.apple.mpegurl'], true, {
-        mediaSourceId: target.versionId, slotId: target.slotId, directVideoProfiles: nativeDirectVideoProfiles, watchItem: target,
+        mediaSourceId: target.versionId, slotId: target.slotId, audioStreamIndex, supportsExternalAudio: !target.protectedContent, directVideoProfiles: nativeDirectVideoProfiles, watchItem: target,
       }).finally(release);
       const session: Run = { movie: target, stream, reportedAt: 0, running: Promise.resolve(), started: false, stopped: false,
-        network: { stream, position, comments: libraryCommentMedia(hub, target),
+        network: { stream, position, paused, audioDelay, comments: libraryCommentMedia(hub, target),
+          async selectServerAudio(index, delay) {
+            if (session.stopped || !session.seen || playerRef.current !== session) return;
+            const state = session.seen;
+            session.stopped = true;
+            try { await report(hub, session, 'stop', state); }
+            finally { playerRef.current = null; if (mounted.current) setPlayer(undefined); }
+            if (mounted.current) await play(target, state.time, index, state.paused, delay);
+          },
           segments: stream.mediaSourceId === target.versionId ? target.segments : undefined,
           timelinePreview: stream.mediaSourceId === target.versionId ? target.timelinePreview : undefined,
           observe(state, tracks) {

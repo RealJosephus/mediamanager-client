@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/library-integration.yml'
       - 'tests/integration/mediamanager-library.mjs'
+      - 'tests/integration/library-audio-fixture.mjs'
+      - 'packages/plugins/library-audio.mjs'
       - 'tests/integration/mediamanager-sync-play.mjs'
       - 'packages/app-state/src/sync-*.ts'
       - 'packages/app-state/src/library.ts'
@@ -64,4 +66,4 @@ jobs:
         env:
           MEDIAMANAGER_SERVER_ROOT: ${{ github.workspace }}/.test-input/server
           MEDIAMANAGER_PROXY_ROOT: ${{ github.workspace }}/.test-input/proxy
-          MEDIAMANAGER_TEST_POSTGRES: postgresql://validation:local-library-validation@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
+          MEDIAMANAGER_TEST_POSTGRES: postgresql://validation:local-library-validation@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres

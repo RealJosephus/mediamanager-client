@@ -1,5 +1,5 @@
 import { receive, drain, storage } from './platform.mjs';
-import { describeVideoMask } from 'tv:danmaku-provider';
+import { describeVideoMask } from 'tv:provider';
 
 let context;
 async function execute(method, args) {

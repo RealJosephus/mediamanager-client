@@ -22,7 +22,7 @@
   "sidecar": "Load comments from this source",
   "commentFile": "Comment file",
   "loading": "Loading comments…",
-  "loaded": "{count, plural, =1 {# comment} other {# comments}}",
+  "loaded": "{count, select, 1 {1 comment} other {{count, number} comments}}",
   "filter": "Comment filters",
   "filterBy": "Block by",
   "keyword": "Keyword",

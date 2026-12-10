@@ -1,4 +1,7 @@
 // @ts-check
+import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
+import { profileMatroskaProxy } from '../matroska-proxy.mjs';
+import { authorizationHeader } from '../media-browser-auth.mjs';
 
 const pageSize = 40;
 const guid = /^(?:[\da-f]{32}|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})$/i;
@@ -237,15 +240,6 @@ function readTrickplay(data, itemId, version, root, token) {
 
 /** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, ServerId?: string, Policy?: { IsAdministrator?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean, SyncPlayAccess?: string, EnableMediaPlayback?: boolean } }, SessionInfo?: { ServerId?: string }, ServerId?: string }} CatalogLogin */
 
-/**
- * @param {string} deviceId
- * @param {string} [clientVersion]
- * @param {string} [deviceName]
- */
-function authorizationHeader(deviceId, clientVersion = '10.10.7', deviceName = 'Web browser') {
-  return 'MediaBrowser Client="Jellyfin Web", Device="' + encodeURIComponent(deviceName) +
-    '", DeviceId="' + encodeURIComponent(deviceId) + '", Version="' + encodeURIComponent(clientVersion) + '"';
-}
 
 /**
  * @param {string} root
@@ -274,11 +268,11 @@ function createRequest(root, authBase, transport, currentToken = () => '') {
 }
 
 /**
- * Connect to an official Jellyfin server using standard Jellyfin Web client headers.
+ * Connect to a Jellyfin server with the user's account.
  * Never performs background crawling, cross-server writebacks, or unrequested plugin probes.
- * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, clientVersion?: string, deviceName?: string, transport?: typeof fetch }} input
+ * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, clientVersion?: string, deviceName?: string, transport?: typeof fetch, proxyStorage?: import('../../plugin-sdk/src/index.ts').ScopedStorage }} input
  */
-export async function connectJellyfin({ address, username, password, deviceId, clientVersion = '10.10.7', deviceName = 'Web browser', loginSnapshot, transport = fetch }) {
+export async function connectJellyfin({ address, username, password, deviceId, clientVersion, deviceName, loginSnapshot, transport = fetch, proxyStorage }) {
   const root = serverRoot(address);
   let token = '';
   const request = createRequest(root, authorizationHeader(deviceId, clientVersion, deviceName), transport, () => token);
@@ -312,6 +306,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
   /** @type {Promise<void>} */
   let lifecycleLock = Promise.resolve();
   const policy = login.User.Policy;
+  const proxy = proxyStorage && profileMatroskaProxy({ source: root, userId, deviceId, storage: proxyStorage, token: () => token, transport });
   const liveTv = liveTelevision({ request, userId: login.User.Id, token: () => token,
     resolveUrl: path => resolveServerUrl(path, root),
     canRecord: policy?.IsAdministrator === true || policy?.EnableLiveTvManagement !== false });
@@ -341,6 +336,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
   }
 
   async function finish() {
+    proxy?.stop();
     const current = playback;
     playback = undefined;
     if (!current) return;
@@ -599,6 +595,8 @@ export async function connectJellyfin({ address, username, password, deviceId, c
   }
 
   return {
+    matroskaProxyBase: proxy?.proxyBase,
+    renewMatroskaWindows: proxy?.renew,
     /** @param {{ set(k: string, v: string): Promise<void> }} storage */
     persistSession: storage => storage.set('session', JSON.stringify({
       address,
@@ -892,6 +890,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
     /** @param {string} itemId @param {number} position @param {string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
     async prepare(itemId, position, supported, useDecoder = false, options = {}) {
       return serialized(async () => {
+        if (policy?.EnableMediaPlayback === false || /^0+$/.test(userId.replaceAll('-', ''))) throw new Error('forbidden');
         const requestedSourceId = typeof options?.mediaSourceId === 'string' ? options.mediaSourceId : itemId;
         const requestedBitrate = typeof options?.maxBitrate === 'number' && Number.isSafeInteger(options.maxBitrate) && options.maxBitrate > 0
           ? options.maxBitrate : undefined;
@@ -937,7 +936,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
         const source = Array.isArray(result.MediaSources)
           ? result.MediaSources.find(/** @param {{ Id?: string }} c */ c => typeof c?.Id === 'string' && sameId(c.Id, requestedSourceId))
           : undefined;
-        if (!source || source.RequiresOpening || typeof result.PlaySessionId !== 'string' || !guid.test(result.PlaySessionId)) {
+        if (result.ErrorCode || !source || source.RequiresOpening || typeof result.PlaySessionId !== 'string' || !guid.test(result.PlaySessionId)) {
           throw new Error('unsupported');
         }
         /** @typedef {{ Type?: string, Index?: number, Codec?: string, Title?: string, DisplayTitle?: string, Language?: string, IsDefault?: boolean, IsForced?: boolean, IsExternal?: boolean, IsAttachedPic?: boolean, IsEncrypted?: boolean, BitDepth?: number, Profile?: string, DeliveryMethod?: string, DeliveryUrl?: string }} JfStream */
@@ -989,12 +988,10 @@ export async function connectJellyfin({ address, username, password, deviceId, c
           ?? audioStreams.find(s => s.IsDefault) ?? audioStreams[0];
         const audioIndices = embeddedIndices('Audio');
         const embeddedSubtitleIndices = embeddedIndices('Subtitle');
+        const { tracks: externalTracks } = metadata.protectedContent || source.IsInfiniteStream
+          ? { tracks: [] } : libraryAudio(source.Path, streams);
         const audioTracks = audioStreams.filter(s => !s.IsExternal && typeof s.Index === 'number' && Number.isSafeInteger(s.Index) && s.Index >= 0)
-          .map(s => ({
-            index: /** @type {number} */ (s.Index),
-            title: typeof s.Title === 'string' && s.Title.trim() ? s.Title.trim() : undefined,
-            language: typeof s.Language === 'string' && s.Language.trim() ? s.Language.trim() : undefined,
-          })).sort((a, b) => a.index - b.index);
+          .map(libraryAudioTrack).concat(externalTracks).sort((a, b) => a.index - b.index);
         const containers = String(source.Container ?? '').toLowerCase().split(',').map(c => c.trim()).filter(Boolean);
         const videoCodec = String(videoStream?.Codec ?? '').toLowerCase();
         const audioCodec = String(audio?.Codec ?? '').toLowerCase();
@@ -1010,8 +1007,8 @@ export async function connectJellyfin({ address, username, password, deviceId, c
         const hasMediaMetadata = Boolean(containers.length || videoStream || audioStreams.length);
         const canDirectPlayLocally = hasMediaMetadata ? Boolean(matchedFormat || matchedDecoder) : true;
         const sourceBitrate = typeof source.Bitrate === 'number' && Number.isFinite(source.Bitrate) && source.Bitrate > 0 ? source.Bitrate : undefined;
-        const audioIndex = audio?.Index !== undefined && audioIndices.includes(audio.Index) ? audio.Index : audioIndices[0];
-        if (allowDirectPlay && source.SupportsDirectPlay && canDirectPlayLocally) {
+        const audioIndex = audio?.Index !== undefined && audioTracks.some(track => track.index === audio.Index) ? audio.Index : audioIndices[0];
+        if (allowDirectPlay && source.SupportsDirectPlay === true && canDirectPlayLocally) {
           const externalSubtitles = collectExternalSubtitles(Boolean(matchedDecoder && !matchedFormat));
           const subtitleIndices = [...new Set([...embeddedSubtitleIndices, ...externalSubtitles.map(e => e.index)])].sort((a, b) => a - b);
           const qualities = buildQualities(sourceBitrate, true, Boolean(source.SupportsTranscoding && canPlayHls), false, undefined);
@@ -1020,10 +1017,15 @@ export async function connectJellyfin({ address, username, password, deviceId, c
           url.search = new URLSearchParams({ Static: 'true', MediaSourceId: source.Id, DeviceId: deviceId, PlaySessionId: playback.id, ApiKey: token }).toString();
           return {
             ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: url.href,
+            ...(options.supportsMatroskaWindows === true && matchedDecoder?.extension === 'mkv' && !matchedFormat
+              && containers.some(value => value === 'mkv' || value === 'matroska') && !source.IsInfiniteStream
+              && !metadata.protectedContent && audioIndices.length > 1 && audioIndex !== undefined
+              ? await proxy?.prepare({ itemId, mediaSourceId: source.Id, playSessionId: playback.id, audioStreamIndex: audioIndex,
+                directPlayProfile: matchedDecoder }) : undefined),
             contentType: matchedFormat?.codec === 'h264' ? 'video/mp4' : matchedFormat?.mime,
             extension: matchedDecoder?.extension,
             hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices,
-            audioIndex, audioTracks, externalSubtitles,
+            audioIndex, audioTracks, externalSubtitles, ...(externalTracks.length ? { serverAudioSelection: true } : {}),
             playMethod: playback.playMethod, isHls: false,
             qualities, selectedQualityId: 'original',
           };
@@ -1054,7 +1056,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
           ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: url.href,
           contentType, extension,
           hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices,
-          audioIndex: requestedAudio ?? audioIndex, audioTracks, externalSubtitles,
+          audioIndex: requestedAudio ?? audioIndex, audioTracks, externalSubtitles, ...(externalTracks.length ? { serverAudioSelection: true } : {}),
           playMethod: playback.playMethod, isHls,
           qualities, selectedQualityId,
         };
@@ -1111,7 +1113,7 @@ export async function connectSource(values, context) {
 /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourcePlugin['beginDeviceSignIn']>} */
 export async function beginDeviceSignIn(values, context) {
   const root = serverRoot(String(values.address ?? '').trim());
-  const request = createRequest(root, authorizationHeader(context.deviceId), context.fetch ?? fetch);
+  const request = createRequest(root, authorizationHeader(context.deviceId, context.appVersion), context.fetch ?? fetch);
   let requestState;
   try { requestState = await (await request('QuickConnect/Initiate', { method: 'POST' })).json(); }
   catch (error) {
@@ -1177,12 +1179,11 @@ async function openSource(values, context, loginSnapshot, restored = false) {
   const address = String(values.address ?? '').trim();
   const username = String(values.username ?? '');
   const password = String(values.password ?? '');
-  const externalProxy = values.externalProxy === true;
   const danmuProbe = restored ? await context.storage.get('danmuProbe') === 'true' : values.danmuProbe === true;
-  const client = await connectJellyfin({ address, username, password, deviceId: context.deviceId, clientVersion: context.appVersion, loginSnapshot, transport: context.fetch });
+  const client = await connectJellyfin({ address, username, password, deviceId: context.deviceId, clientVersion: context.appVersion, loginSnapshot, transport: context.fetch, proxyStorage: context.storage });
   if (!restored) {
     try {
-      await context.storage.set('externalProxy', String(externalProxy));
+      await client.matroskaProxyBase?.(values.externalProxy === true ? String(values.externalProxyUrl ?? '') : null);
       await context.storage.set('danmuProbe', String(danmuProbe));
       await client.persistSession(context.storage);
     } catch (error) {
@@ -1226,6 +1227,8 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     browsePhotos: client.browsePhotos,
     /** @param {string} itemId @param {number} position @param {readonly string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
     prepare: (itemId, position, supported, useDecoder, options) => client.prepare(itemId, position, [...supported], useDecoder, options),
+    renewMatroskaWindows: client.renewMatroskaWindows,
+    matroskaProxyBase: client.matroskaProxyBase,
     /** @param {string} sessionId @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {{ audio?: number, subtitle?: number }} [tracks] */
     update: (sessionId, event, position, paused, tracks) => client.update(sessionId, event, position, paused, tracks),
     signOut: () => client.signOut(),

@@ -71,7 +71,7 @@ const controls: FieldControls = {
       <Text className={ink(light)}>{label}</Text>
       <TVFocusGuideView autoFocus style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {choices.map(option => <Action key={option.value} label={option.label} light={light} multiple={multiple}
-          checked={selected.includes(option.value)} disabled={disabled} press={() => choose(option.value)} />)}
+          checked={selected.includes(option.value)} disabled={disabled || option.disabled} press={() => choose(option.value)} />)}
       </TVFocusGuideView>
     </View>;
   },

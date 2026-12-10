@@ -1,0 +1,329 @@
+// @ts-check
+/** @typedef {import('../../plugin-sdk/src/index.ts').SourceAdminState} SourceAdminState */
+/** @typedef {import('../../plugin-sdk/src/index.ts').SourceSession} SourceSession */
+/** @typedef {import('../../plugin-sdk/src/index.ts').UiSchemaOption} UiSchemaOption */
+import { isUiFieldEnabled, isUiFieldVisible } from '../../plugin-sdk/src/ui-values.ts';
+import { applyEdits, display, needsPremiere, record, rows, translateEditor } from './generic-edit.mjs';
+/** @typedef {import('./generic-edit.mjs').EditForm} EditForm */
+/** @typedef {import('./generic-edit.mjs').WireObject} WireObject */
+
+/** @typedef {(path: string, init?: RequestInit) => Promise<Response>} Request */
+/** @typedef {{ key: string; label: string } & ( { kind: 'tone' } | { kind: 'codec'; id: string } | { kind: 'plugin'; id: string; owner: string; parent: string } )} Page */
+/** @typedef {Extract<Page, { kind: 'plugin' }>} PluginPage */
+/** @typedef {{ page: Page; form: EditForm; type: string; stage?: WireObject; save?: string; etag?: string; state: SourceAdminState }} Editor */
+const tone = /** @type {Page} */ ({ key: 'tone-mapping', kind: 'tone', label: 'Tone mapping' });
+const tonePath = 'Encoding/FullToneMapOptions';
+const codecList = 'Encoding/CodecInformation/Video';
+const pageIdPattern = /^[a-z\d][a-z\d_.: -]{0,191}$/i;
+const ownerPattern = /^(?:[\da-f]{32}|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})$/i;
+const limit = 4 * 1024 * 1024;
+
+/** @param {unknown} error */
+function status(error) {
+  return error instanceof Error && 'status' in error ? error.status : undefined;
+}
+/** @param {unknown} error */
+function unavailable(error) {
+  return [404, 405, 500, 501, 503].some(code => code === status(error));
+}
+
+/** @param {Response} response @returns {Promise<unknown>} */
+async function json(response) {
+  if (Number(response.headers.get('Content-Length')) > limit) throw new Error('response');
+  const reader = response.body?.getReader();
+  let text;
+  if (reader) {
+    const decoder = new TextDecoder(), parts = /** @type {string[]} */ ([]);
+    let size = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > limit) { await reader.cancel(); throw new Error('response'); }
+        parts.push(decoder.decode(value, { stream: true }));
+      }
+      text = parts.join('') + decoder.decode();
+    } finally { reader.releaseLock(); }
+  } else text = await response.text();
+  if (text.length > limit) throw new Error('response');
+  try { return JSON.parse(text); } catch { throw new Error('response'); }
+}
+
+/** @param {Request} request @param {string} userId @param {string} serverId */
+export async function currentAdmin(request, userId, serverId) {
+  const user = await json(await request('Users/' + encodeURIComponent(userId)));
+  return !!serverId && record(user) && user.Id === userId && user.ServerId === serverId &&
+    record(user.Policy) && user.Policy.IsAdministrator === true && user.Policy.IsDisabled !== true;
+}
+
+/** @param {WireObject} row @param {PluginPage} [parent] @returns {PluginPage | undefined} */
+function pluginPage(row, parent) {
+  if (typeof row.PluginId !== 'string' || !ownerPattern.test(row.PluginId) ||
+    parent && parent.owner !== row.PluginId.toLowerCase()) return;
+  if (typeof row.Href !== 'string' || row.Href.length > 1024 || !/^\/?genericui\?[^#]+$/i.test(row.Href)) return;
+  const query = new URLSearchParams(row.Href.slice(row.Href.indexOf('?') + 1));
+  const id = query.get('PageId');
+  if (!id || !pageIdPattern.test(id) || [...query.keys()].length !== 1 || row.PageId !== undefined && row.PageId !== id) return;
+  const owner = row.PluginId.toLowerCase();
+  return { kind: 'plugin', key: 'ui:' + owner + ':' + id, id, owner, parent: parent?.parent ?? id,
+    label: display(row.DisplayName, display(row.Name, id)) };
+}
+/** @param {WireObject} row @returns {Page | undefined} */
+function codecPage(row) {
+  if (row.SupportsParameters !== true || typeof row.Id !== 'string' || !pageIdPattern.test(row.Id)) return;
+  return { kind: 'codec', key: 'codec:' + row.Id, id: row.Id, label: display(row.Name, row.Id) };
+}
+/** @param {Exclude<Page, PluginPage>} page */
+function pathFor(page) {
+  return page.kind === 'tone' ? tonePath : 'Encoding/CodecParameters?' + new URLSearchParams({ CodecId: page.id, ParameterContext: 'Playback' });
+}
+/** @param {string} title @param {string} message @param {UiSchemaOption[]} pages @returns {SourceAdminState} */
+function notice(title, message, pages = []) {
+  return { schema: { version: 1, sections: [{ id: 'settings', title, fields: [
+    { id: '@availability', kind: 'status-card', label: title, description: message },
+  ] }] }, pages, values: {}, editableFields: [], baselineSnapshot: {} };
+}
+/** @param {WireObject} stage @param {string} id */
+function hasCommand(stage, id) {
+  return rows(stage.Commands ?? [], 64).some(c => c.CommandId === id && c.CommandType === id && c.IsVisible === true && c.IsEnabled === true);
+}
+/** @param {Iterable<Page>} pages */
+function options(pages) {
+  return Array.from(pages, page => ({ value: page.key, label: page.label }));
+}
+
+/** @typedef {Required<Pick<SourceSession, 'loadAdminState' | 'saveAdminState' | 'performAdminAction' | 'browseAdminDirectory'>>} Admin */
+/** @param {Request} request @param {string} userId @param {string} serverId @param {string} locale @returns {Admin} */
+export function embyAdmin(request, userId, serverId, locale) {
+  const clientLocale = /^[a-z\d-]{1,48}$/i.test(locale) ? locale : 'en-US';
+  const pages = /** @type {Map<string, Page>} */ (new Map());
+  const directoryGrants = /** @type {Map<string, Set<string>>} */ (new Map());
+  const sessionId = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36);
+  let revision = 0, /** @type {Editor | undefined} */ current;
+  let queue = /** @type {Promise<void>} */ (Promise.resolve());
+  /** @template T @param {() => Promise<T>} fn */
+  function serialized(fn) {
+    const run = queue.then(fn);
+    queue = run.then(() => {}, () => {});
+    return run;
+  }
+  async function authorize() {
+    if (!await currentAdmin(request, userId, serverId)) throw new Error('forbidden');
+  }
+  /** @param {string} path */
+  const get = async path => json(await request(path));
+  /** @param {'plugin' | 'codec'} kind */
+  async function advertised(kind) {
+    const path = kind === 'plugin' ? 'web/ConfigurationPages?' + new URLSearchParams({
+      PageType: 'PluginConfiguration', UserId: userId, EnableInUserMenu: 'false',
+    }) : codecList;
+    const items = rows(await get(path));
+    const list = /** @type {Map<string, Page>} */ (new Map());
+    for (const item of items) {
+      const page = kind === 'plugin' ? pluginPage(item) : codecPage(item);
+      if (page) list.set(page.key, page);
+    }
+    return list;
+  }
+  async function index() {
+    const available = /** @type {Map<string, Page>} */ (new Map());
+    const messages = /** @type {string[]} */ ([]);
+    for (const kind of /** @type {const} */ (['plugin', 'codec'])) {
+      try {
+        const list = await advertised(kind);
+        for (const [k, p] of list) available.set(k, p);
+        if (!list.size) messages.push(kind === 'plugin' ? 'No declarative plugin pages advertised.' : 'No configurable video codecs advertised.');
+      } catch (e) {
+        if (!unavailable(e)) throw e;
+        messages.push(kind === 'plugin' ? 'Plugin page discovery is unavailable.' : 'Codec discovery is unavailable.');
+      }
+    }
+    try {
+      const container = await get(tonePath);
+      if (record(container) && record(container.EditorRoot)) available.set(tone.key, tone);
+    } catch (e) {
+      if (!unavailable(e)) throw e;
+      if (status(e) === 500 || status(e) === 503) available.set(tone.key, tone);
+      messages.push('Tone mapping is unavailable on this server at present.');
+    }
+    pages.clear();
+    for (const [key, page] of available) pages.set(key, page);
+    return notice('Server settings', messages.join(' ') || 'Choose a settings page.', options(available.values()));
+  }
+  /** @param {string} id */
+  async function view(id) {
+    const stage = await get('UI/View?' + new URLSearchParams({ PageId: id, ClientLocale: clientLocale }));
+    if (!record(stage) || stage.PageId !== id || typeof stage.ViewId !== 'string' || stage.RedirectViewUrl) throw new Error('response');
+    return stage;
+  }
+  /** @param {WireObject} stage @param {PluginPage} page */
+  function tabs(stage, page) {
+    return rows(stage.TabPageInfos ?? [], 128).flatMap(row => {
+      const tab = pluginPage(row, page);
+      return tab && tab.id !== page.id ? [tab] : [];
+    });
+  }
+  /** @param {Page} page */
+  async function checkAdvertisement(page) {
+    if (page.kind === 'tone') return;
+    const list = await advertised(page.kind);
+    if (list.has(page.key)) return;
+    if (page.kind === 'plugin' && page.parent !== page.id &&
+      list.has('ui:' + page.owner + ':' + page.parent) &&
+      tabs(await view(page.parent), page).some(tab => tab.key === page.key)) return;
+    throw new Error('configuration-changed');
+  }
+  /** @param {Page} page @returns {Promise<Editor>} */
+  async function readEditor(page) {
+    await checkAdvertisement(page);
+    /** @type {WireObject | undefined} */
+    let stage;
+    let container, etag;
+    if (page.kind === 'plugin') {
+      stage = await view(page.id);
+      if (!['RegularPage', 'Dialog'].includes(String(stage.ViewType)) ||
+        stage.PluginId != null && String(stage.PluginId).toLowerCase() !== page.owner) throw new Error('unsupported');
+      container = stage.EditObjectContainer;
+    } else {
+      const response = await request(pathFor(page));
+      etag = response.headers.get('ETag') ?? undefined;
+      container = await json(response);
+    }
+    if (!record(container)) throw new Error('unsupported');
+    const paid = needsPremiere(container);
+    let premiere = false;
+    if (paid) {
+      try {
+        // Only this boolean is consumed. The security response may also contain a license key.
+        const info = await get('Plugins/SecurityInfo');
+        premiere = record(info) && info.IsMBSupporter === true;
+      } catch (error) { if (!unavailable(error)) throw error; }
+    }
+    const save = !stage ? 'encoding' : stage.ViewType === 'RegularPage' && hasCommand(stage, 'PageSave') ? 'PageSave' :
+      stage.ViewType === 'Dialog' && hasCommand(stage, 'DialogOk') ? 'DialogOk' : undefined;
+    const form = translateEditor(container, !!save, premiere, stage?.ViewType === 'RegularPage');
+    const actions = form.fields.filter(f => form.commands.has(f.id));
+    if (stage?.ViewType === 'Dialog' && hasCommand(stage, 'DialogCancel')) {
+      actions.push({ id: '@cancel', kind: 'danger-action', label: 'Close server dialog', confirmMessage: 'Close this dialog without saving?' });
+      form.commands.set('@cancel', { id: 'DialogCancel', itemId: null });
+    }
+    const fields = form.fields.filter(f => !form.commands.has(f.id));
+    const root = /** @type {WireObject} */ (container.EditorRoot);
+    if (paid && !premiere) fields.unshift({ id: '@premiere', kind: 'status-card', label: 'Emby Premiere',
+      description: 'Settings marked by the server require an active Premiere subscription.' });
+    if (!fields.length && !actions.length) fields.push({ id: '@empty', kind: 'status-card', label: page.label, description: 'No editable controls are available.' });
+    const children = stage && page.kind === 'plugin' ? tabs(stage, page) : [];
+    for (const child of children) if (!pages.has(child.key)) pages.set(child.key, child);
+    const title = display(stage?.Caption, display(root.DisplayName, page.label));
+    const state = /** @type {SourceAdminState} */ ({ schema: { version: 1, sections: [
+      ...(fields.length ? [{ id: 'settings', title, fields }] : []),
+      ...(actions.length ? [{ id: 'commands', title: 'Server commands', fields: actions }] : []),
+    ] }, pages: options(children), values: form.values, editableFields: [...form.editable], baselineSnapshot: {} });
+    return { page, form, type: String(container.TypeName ?? ''), save, stage, etag, state };
+  }
+  /** @param {SourceAdminState} state @param {Editor} [editor] @returns {SourceAdminState} */
+  function publish(state, editor) {
+    current = editor;
+    directoryGrants.clear();
+    // RPC transports copy their results. Ensure in-process callers also receive a detached view.
+    return JSON.parse(JSON.stringify({ ...state, baselineSnapshot: { revision: sessionId + '/' + ++revision } }));
+  }
+  /** @param {Readonly<WireObject>} [snapshot] */
+  function baseline(snapshot) {
+    if (!current || snapshot?.revision !== sessionId + '/' + revision) throw new Error('configuration-changed');
+    return current;
+  }
+  /** @param {Editor} prior */
+  async function latestFor(prior) {
+    await authorize();
+    const latest = await readEditor(prior.page);
+    if (latest.type !== prior.type || latest.stage?.ViewId !== prior.stage?.ViewId ||
+      latest.stage?.ViewType !== prior.stage?.ViewType || latest.save !== prior.save) throw new Error('configuration-changed');
+    return latest;
+  }
+  /** @param {Editor} editor @param {string} id @param {string | null} itemId */
+  async function command(editor, id, itemId) {
+    if (editor.page.kind !== 'plugin') throw new Error('forbidden');
+    const reply = await json(await request('UI/Command', { method: 'POST', body: JSON.stringify({
+      PageId: editor.page.id, CommandId: id, Data: id === editor.save ? JSON.stringify(editor.form.object) : null,
+      ItemId: itemId, ClientLocale: clientLocale,
+    }) }));
+    if (!record(reply) || reply.RedirectViewUrl || reply.PageId !== editor.page.id || typeof reply.ViewId !== 'string') throw new Error('response');
+    if (reply.ErrorCode || reply.ErrorMessage || record(reply.ResponseStatus) && reply.ResponseStatus.ErrorCode) throw new Error('invalid-setting');
+    return reply;
+  }
+  return {
+    loadAdminState: page => serialized(async () => {
+      await authorize();
+      if (page === undefined) return publish(await index());
+      const target = pages.get(page);
+      if (!target) throw new Error('forbidden');
+      try {
+        const editor = await readEditor(target);
+        return publish(editor.state, editor);
+      } catch (error) {
+        if (!unavailable(error) && !(error instanceof Error && error.message === 'unsupported')) throw error;
+        return publish(notice(target.label, 'This editor is unavailable on the current server.'));
+      }
+    }),
+    saveAdminState: (changes, snapshot) => serialized(async () => {
+      const prior = baseline(snapshot), editor = await latestFor(prior);
+      if (!record(changes) || !editor.save) throw new Error('forbidden');
+      for (const [id, value] of Object.entries(changes)) {
+        const field = editor.form.fields.find(f => f.id === id);
+        if (field?.kind === 'directory-picker' && value && value !== editor.form.values[id] &&
+          !directoryGrants.get(id)?.has(String(value))) throw new Error('forbidden');
+      }
+      applyEdits(prior.form, editor.form, changes);
+      if (!Object.keys(changes).length) return publish(editor.state, editor);
+      current = undefined;
+      if (editor.page.kind === 'plugin') {
+        const next = await command(editor, editor.save, null);
+        if (editor.save === 'DialogOk' && next.ViewId === editor.stage?.ViewId) throw new Error('invalid-setting');
+      } else {
+        const headers = editor.etag && !editor.etag.startsWith('W/') ? { 'If-Match': editor.etag } : undefined;
+        await request(pathFor(editor.page), { method: 'POST', headers, body: JSON.stringify(editor.form.object) });
+      }
+      const refreshed = await readEditor(editor.page);
+      if (refreshed.type === editor.type && refreshed.stage?.ViewId === editor.stage?.ViewId &&
+        Object.entries(changes).some(([id, value]) => JSON.stringify(refreshed.form.values[id]) !== JSON.stringify(value))) {
+        throw new Error('configuration-changed');
+      }
+      return publish(refreshed.state, refreshed);
+    }),
+    performAdminAction: (id, values, snapshot) => serialized(async () => {
+      const prior = baseline(snapshot);
+      if (!record(values) || Object.keys(values).length || !prior.form.commands.has(id)) throw new Error('forbidden');
+      const editor = await latestFor(prior), action = editor.form.commands.get(id);
+      /** @param {Editor} e */
+      const allowed = e => {
+        const f = e.form.fields.find(f => f.id === id);
+        return id === '@cancel' || !!f && isUiFieldVisible(f, e.form.values) && isUiFieldEnabled(f, e.form.values);
+      };
+      if (!action || !allowed(prior) || !allowed(editor)) throw new Error('forbidden');
+      current = undefined;
+      await command(editor, action.id, action.itemId);
+      return { outcome: 'completed', message: action.id === 'DialogCancel' ? 'Dialog closed.' : 'Settings opened.' };
+    }),
+    browseAdminDirectory: (snapshot, id, parent) => serialized(async () => {
+      const prior = baseline(snapshot);
+      const editor = await latestFor(prior), field = editor.form.fields.find(f => f.id === id);
+      if (!prior.form.editable.has(id) || !editor.form.editable.has(id) || field?.kind !== 'directory-picker' ||
+        !isUiFieldVisible(field, editor.form.values) || !isUiFieldEnabled(field, editor.form.values) ||
+        parent !== undefined && !directoryGrants.get(id)?.has(parent)) throw new Error('forbidden');
+      const entries = parent === undefined ? await get('Environment/Drives') :
+        await json(await request('Environment/DirectoryContents', { method: 'POST', body: JSON.stringify({
+          path: parent, includeFiles: false, includeDirectories: true,
+        }) }));
+      const seen = directoryGrants.get(id) ?? /** @type {Set<string>} */ (new Set());
+      const result = rows(entries).flatMap(row => {
+        if (!['Directory', 'NetworkShare'].includes(String(row.Type)) || typeof row.Path !== 'string' || !row.Path || row.Path.length > 4096) return [];
+        seen.add(row.Path);
+        return [{ value: row.Path, label: display(row.Name, row.Path) }];
+      });
+      directoryGrants.set(id, seen);
+      return result;
+    }),
+  };
+}

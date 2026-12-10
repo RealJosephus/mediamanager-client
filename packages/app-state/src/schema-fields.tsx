@@ -1,4 +1,4 @@
-import { fieldValueError, isInputField, isPathRuleList, isStringMap, isUiFieldVisible, resolveSchemaText, validRuleText,
+import { fieldValueError, isInputField, isPathRuleList, isStringMap, isUiFieldEnabled, isUiFieldVisible, resolveSchemaText, validRuleText,
   type UiFieldValue, type UiSchemaDocument, type UiSchemaField, type UiSchemaOption } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 
@@ -177,7 +177,7 @@ function SchemaField(props: FieldProps) {
   const [confirm, ask] = useState(false);
   switch (field.kind) {
     case 'text': case 'secret': case 'number':
-      return <Input label={label} field={field} value={typeof value === 'number' || typeof value === 'string' ? String(value) : ''}
+      return <Input label={label} field={field} multiline={field.kind === 'text' && field.multiline} value={typeof value === 'number' || typeof value === 'string' ? String(value) : ''}
         disabled={disabled} change={text => set(field.kind === 'number' && text.trim() && Number.isFinite(Number(text)) ? Number(text) : text)} />;
     case 'switch': return <Switch label={label} checked={value === true} disabled={disabled} press={() => set(value !== true)} />;
     case 'select': return <Choices label={label} choices={choices} disabled={disabled} selected={typeof value === 'string' ? [value] : []} choose={set} />;
@@ -223,13 +223,13 @@ export function SchemaFields({ controls, schema, sectionId, locale, scope, busy,
       {group.fields.filter(field => isUiFieldVisible(field, values)).map(field => {
         const label = text(field.labelKey, field.label);
         const value = Object.hasOwn(values, field.id) ? values[field.id] : field.defaultValue;
-        const disabled = busy || (isInputField(field) && actions.canEdit?.(field.id) === false);
+        const disabled = busy || !isUiFieldEnabled(field, values) || (isInputField(field) && actions.canEdit?.(field.id) === false);
         const description = text(field.descriptionKey, field.description ?? '');
         const issue = value !== undefined && value !== '' && fieldValueError(field, value);
         return <Group key={field.id}>
           <SchemaField {...actions} controls={controls} field={field} value={value} scope={scope} label={label} description={description}
             confirmation={text(field.confirmMessageKey, field.confirmMessage ?? label)} disabled={disabled}
-            choices={(field.options ?? []).map(option => ({ value: option.value, label: text(option.labelKey, option.label) }))}
+            choices={(field.options ?? []).map(option => ({ ...option, label: text(option.labelKey, option.label) }))}
             set={next => { if (!disabled) change(field.id, next); }} />
           {!!description && field.kind !== 'status-card' && <Notice text={description} />}
           {!!issue && <Notice text={issue} error />}

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -10,9 +11,11 @@ import { chromium } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { chooseTrack, outputTone } from './playback-controls.mjs';
 
-test('plays filtered Matroska Clusters, seeks in raw coordinates and replaces the retained audio on track change', { timeout: 90000 }, async t => {
+for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' plays filtered Clusters, seeks and replaces retained audio', { timeout: 90000 }, async t => {
+  const external = provider !== 'MediaManager';
+  const proxyRoot = process.env.MEDIAMANAGER_PROXY_ROOT ?? '.test-input/proxy';
   const { stripMatroskaClusterBuffer } = await import(pathToFileURL(resolve(
-    process.env.MM_PROXY_TEST_SOURCE ?? '.test-input/proxy/src/ebml-strip.mjs',
+    process.env.MM_PROXY_TEST_SOURCE ?? join(proxyRoot, 'src/ebml-strip.mjs'),
   )).href);
   const work = await mkdtemp(join(tmpdir(), 'mm-cluster-playback-'));
   t.after(() => rm(work, { recursive: true, force: true }));
@@ -25,20 +28,29 @@ test('plays filtered Matroska Clusters, seeks in raw coordinates and replaces th
   const user = 'a'.repeat(32), id = 'b'.repeat(32), token = 'c'.repeat(32);
   const movie = { Id: id, Type: 'Movie', Name: 'Filtered Original', RunTimeTicks: 240_000_000 };
   const reads = [], reports = [];
-  let sessions = 0;
-  const server = await createPlayerServer();
+  let playbackDecisions = 0;
+  const server = await createPlayerServer(process.env.MM_WEB_DIST);
+  let proxy, proxyBase, proxyEnv;
+  let issuerRequests = 0, streamRequests = 0;
+  const profileChecks = [], tickets = new Set();
   const app = server.listeners('request')[0];
   server.off('request', app);
   server.on('request', async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
-    const path = url.pathname;
+    const path = url.pathname.replace(/^\/media\/emby\//, '/media/');
     if (!path.startsWith('/media/')) return app(request, response);
+    if (path === '/media/mediamanager-proxy/tickets' && proxy) {
+      issuerRequests++;
+      return proxy.emit('request', request, response);
+    }
     const parts = [];
     for await (const part of request) parts.push(part);
     const body = parts.length ? JSON.parse(Buffer.concat(parts)) : undefined;
     const json = (status, data) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
     if (path === '/media/Users/AuthenticateByName') return json(200, { User: { Id: user, Name: 'Viewer' }, AccessToken: token });
-    if (path === '/media/Videos/' + id + '/stream' && url.searchParams.get('ApiKey') === token) {
+    const tokenHeader = request.headers['x-emby-token'] === token;
+    if (path === '/media/Users/Me' && tokenHeader) return json(200, { Id: user, Policy: { EnableMediaPlayback: true } });
+    if (path === '/media/Videos/' + id + '/stream' && (tokenHeader || url.searchParams.get('ApiKey') === token || url.searchParams.get('X-Emby-Token') === token)) {
       const filtered = /^(\d+)-(\d+)$/u.exec(url.searchParams.get('mkvWindow') ?? '');
       const range = /^bytes=(\d+)-(\d*)$/u.exec(request.headers.range ?? '');
       const start = Number(filtered?.[1] ?? range?.[1] ?? 0);
@@ -57,11 +69,11 @@ test('plays filtered Matroska Clusters, seeks in raw coordinates and replaces th
         'X-Stream-Strip-Mode': 'server', 'Content-Length': end + 1 - start })
         .end(request.method === 'HEAD' ? undefined : bytes.subarray(start, end + 1));
     }
-    if (!request.headers.authorization?.includes('Token="' + token + '"')) return json(401, {});
+    if (!tokenHeader && !request.headers.authorization?.includes('Token="' + token + '"')) return json(401, {});
     if (path === '/media/Users/' + user + '/Items') return json(200, { Items: [movie], TotalRecordCount: 1 });
     if (path === '/media/Users/' + user + '/Items/' + id) return json(200, movie);
     if (path === '/media/Items/' + id + '/PlaybackInfo') {
-      return json(200, { PlaySessionId: (++sessions).toString().padStart(32, 'f'),
+      return json(200, { PlaySessionId: (++playbackDecisions).toString().padStart(32, 'f'),
         MediaSources: [{ Id: id, Container: 'mkv', DefaultAudioStreamIndex: 1, SupportsDirectPlay: true, MediaStreams: [
           { Type: 'Video', Index: 0, Codec: 'h264' },
           { Type: 'Audio', Index: 1, Codec: 'pcm_s16le', Title: 'Main soundtrack', IsDefault: true },
@@ -80,11 +92,60 @@ test('plays filtered Matroska Clusters, seeks in raw coordinates and replaces th
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage();
-  page.on('console', message => { if (message.type() === 'error') t.diagnostic(message.text()); });
+  const errors = new Set();
+  page.on('console', message => {
+    const text = message.text().split('?')[0];
+    if (message.type() === 'error' && !errors.has(text) && errors.size < 8) { errors.add(text); t.diagnostic(text); }
+  });
   page.on('pageerror', error => t.diagnostic(error.stack));
   const origin = 'http://127.0.0.1:' + server.address().port;
+  if (external) {
+    const { createNodeProxyServer } = await import(pathToFileURL(resolve(proxyRoot, 'src/node-server.mjs')).href);
+    const source = origin + (provider === 'Emby' ? '/media/emby/' : '/media/');
+    proxyEnv = { PROXY_SIGNING_SECRET: randomUUID(), PROXY_SEALING_SECRET: randomUUID(), ALLOW_PRIVATE_UPSTREAM: true,
+      CLIENT_PROXY_PROFILES: JSON.stringify([{ source, userId: user, revision: randomUUID() }]), ALLOWED_ORIGINS: origin,
+      upstreamFetch(input, init) {
+        const url = new URL(input);
+        assert.equal(url.origin, origin);
+        if (url.pathname.endsWith('/PlaybackInfo')) {
+          assert.equal(url.searchParams.get('EnableTranscoding'), 'false');
+          profileChecks.push(JSON.parse(init.body).DeviceProfile.DirectPlayProfiles);
+        }
+        return fetch(input, init);
+      } };
+    proxy = createNodeProxyServer({ env: proxyEnv });
+    proxy.prependListener('request', (req, res) => {
+      const url = new URL(req.url, origin);
+      if (url.pathname !== '/stream' || req.method === 'OPTIONS') return;
+      streamRequests++;
+      assert.equal(req.headers.origin, origin);
+      assert.ok(!req.headers.authorization && !req.headers['x-emby-token'] && !req.headers.cookie);
+      const ticket = url.searchParams.get('ticket');
+      assert.ok(ticket && !Buffer.from(ticket.split('.')[0], 'base64url').toString().includes(token));
+      tickets.add(ticket);
+      const window = url.searchParams.get('window');
+      if (!window) return;
+      const [start, end] = window.split('-').map(Number);
+      let size = 0;
+      const write = res.write;
+      res.write = function(chunk, ...rest) { size += chunk.length; return write.call(this, chunk, ...rest); };
+      res.on('finish', () => reads.push({ keep: url.searchParams.get('keepTracks'), start, end, size }));
+    });
+    proxy.listen(0, '127.0.0.1');
+    await once(proxy, 'listening');
+    proxyBase = proxyEnv.CLIENT_PROXY_PUBLIC_URL = 'http://127.0.0.1:' + proxy.address().port;
+    t.after(() => { proxy.closeAllConnections(); return new Promise(resolve => proxy.close(resolve)); });
+  }
   await page.goto(origin);
   await page.getByRole('button', { name: 'Media library' }).click();
+  if (external) {
+    await page.getByRole('button', { name: /^Source plugin/ }).click();
+    await page.getByRole('option', { name: provider + ' Server', exact: true }).click();
+    const consent = page.getByRole('switch', { name: /operator-approved MKV proxy/ });
+    assert.equal(await consent.getAttribute('aria-checked'), 'false');
+    await consent.click();
+    await page.getByLabel('Proxy stream base URL').fill(proxyBase);
+  }
   await page.getByLabel('Server URL').fill(origin + '/media');
   await page.getByLabel('Username').fill('Viewer');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -96,19 +157,71 @@ test('plays filtered Matroska Clusters, seeks in raw coordinates and replaces th
   const seek = page.getByRole('slider', { name: 'Seek', exact: true });
   const bounds = await seek.boundingBox();
   await seek.click({ position: { x: bounds.width / 2, y: bounds.height / 2 } });
-  await page.waitForFunction(() => window.AVPlayer?.Instances.some(player => Math.abs(Number(player.currentTime) - 12000) < 1500));
-  await seek.press('Home');
-  await page.waitForFunction(() => window.AVPlayer?.Instances.some(player => Number(player.currentTime) < 2000));
+  await page.waitForFunction(() => {
+    const video = document.querySelector('.surface video');
+    return video && !video.seeking && Math.abs(video.currentTime - 12) < 1.5;
+  });
+  await seek.click({ position: { x: bounds.width / 4, y: bounds.height / 2 } });
+  await page.waitForFunction(() => {
+    const video = document.querySelector('.surface video');
+    return video && !video.seeking && !video.paused && Math.abs(video.currentTime - 6) < 1.5;
+  });
   await chooseTrack(page.getByRole('group', { name: 'Audio tracks' }), 'Commentary soundtrack');
-  await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Pause', exact: true }).waitFor({ timeout: 15000 }).catch(async error => {
+    t.diagnostic(JSON.stringify({ playbackDecisions, hits: [...new Set(reads.map(read => read.keep))],
+      reports: reports.map(({ path, body }) => [path, body.PositionTicks, body.IsPaused, body.AudioStreamIndex]),
+      playback: await page.locator('.surface video').evaluateAll(videos => videos.map(v => [v.currentTime, v.paused, v.ended, v.error?.code])),
+      alerts: await page.getByRole('alert').allTextContents() }));
+    throw error;
+  });
+  const stoppedAt = reports.find(report => report.path.endsWith('/Stopped'))?.body.PositionTicks / 10_000_000;
+  assert.ok(Number.isFinite(stoppedAt) && stoppedAt > 0);
+  await page.waitForFunction(position => {
+    const video = document.querySelector('.surface video');
+    return video && !video.seeking && video.currentTime >= position - 0.3 && video.currentTime < position + 2;
+  }, stoppedAt);
   await outputTone(page, 960);
   assert.ok(reads.some(entry => entry.keep === '1,3'));
-  assert.equal(sessions, 2);
+  assert.equal(playbackDecisions - profileChecks.length, 2, JSON.stringify({ issuerRequests, profileChecks: profileChecks.length,
+    reports: reports.map(({ path, body }) => [path, body.PlaySessionId, body.AudioStreamIndex]) }));
   await page.locator('.playback-stats summary').click();
   const metric = page.locator('.playback-stats dt').filter({ hasText: 'Bytes saved by track stripping' }).locator('+ dd');
   await metric.waitFor();
   assert.ok(Number(await metric.textContent()) > 0);
+  if (external) {
+    assert.equal(await page.locator('.playback-stats dt').filter({ hasText: 'Stream delivery' }).locator('+ dd').textContent(), 'client-proxy');
+    assert.equal(tickets.size, 2);
+    assert.equal(profileChecks.length, 2);
+  }
   await page.getByRole('button', { name: 'Stop playback', exact: true }).click();
-  await page.getByRole('button', { name: 'Start playback', exact: true }).waitFor();
+  await page.locator('button.start:enabled').waitFor();
   assert.deepEqual(reports.filter(report => report.path.endsWith('/Stopped')).map(report => report.body.AudioStreamIndex), [1, 2]);
+  if (external) {
+    const previousReads = streamRequests;
+    proxyEnv.CLIENT_PROXY_PROFILES = '[]';
+    await page.getByRole('button', { name: 'Start playback', exact: true }).click();
+    await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+    await outputTone(page, 480);
+    await page.locator('.playback-stats summary').click();
+    assert.equal(await page.locator('.playback-stats dt').filter({ hasText: 'Stream fallback' }).locator('+ dd').textContent(), 'External proxy authorization unavailable');
+    assert.equal(await page.locator('.playback-stats dt').filter({ hasText: 'Stream delivery' }).locator('+ dd').textContent(), 'server');
+    assert.equal(issuerRequests, 3);
+    assert.equal(streamRequests, previousReads);
+    await page.getByRole('button', { name: 'Stop playback', exact: true }).click();
+    await page.locator('button.start:enabled').waitFor();
+    const sources = page.getByRole('button', { name: /^Sources \(1\)$/ });
+    await sources.click();
+    await page.getByText('Web MKV proxy', { exact: true }).click();
+    await page.getByRole('button', { name: 'Turn off proxy' }).click();
+    await page.getByRole('button', { name: 'Enable for this account' }).waitFor();
+    await sources.click();
+    await page.getByRole('button', { name: 'Start playback', exact: true }).click();
+    await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+    await outputTone(page, 480);
+    assert.equal(issuerRequests, 3);
+    assert.equal(profileChecks.length, 2);
+    assert.equal(streamRequests, previousReads);
+    await page.getByRole('button', { name: 'Stop playback', exact: true }).click();
+    await page.locator('button.start:enabled').waitFor();
+  }
 });

@@ -1,0 +1,23 @@
+import type { SourceSession } from '@mediamanager/plugin-sdk';
+
+// Keep the wire contract exhaustive as the SDK grows. Only SDK fields leave the provider heap.
+type SessionContract = {
+  [K in Exclude<keyof SourceSession, 'dispose'>]-?: NonNullable<SourceSession[K]> extends (...args: never[]) => unknown ? 'method' : 'value';
+};
+export const sourceMembers = {
+  serverId: 'value', serverName: 'value', address: 'value', userId: 'value', username: 'value', playable: 'value',
+  accountKind: 'value', isApiKeyAdmin: 'value', deliveryModes: 'value', websocketUrl: 'value', realtime: 'value', seriesTimeBasis: 'value',
+  approveDeviceSignIn: 'method', browseMovies: 'method', browseSeries: 'method', seriesSeasons: 'method',
+  seasonEpisodes: 'method', nextUp: 'method', details: 'method', prepare: 'method', refreshStream: 'method', renewMatroskaWindows: 'method',
+  matroskaProxyBase: 'method',
+  listDirectory: 'method', browseArtists: 'method', browseAlbums: 'method', browseTracks: 'method', albumTracks: 'method',
+  prepareTrack: 'method', lyrics: 'method', browseBooks: 'method', bookManifest: 'method', openDownload: 'method',
+  reportBookProgress: 'method', browsePhotos: 'method', readDanmakuSidecar: 'method',
+  listChannels: 'method', epgGrid: 'method', prepareLiveChannel: 'method', beginLiveStreamRead: 'method',
+  scheduleRecording: 'method', listRecordingTimers: 'method', editRecordingTimer: 'method', cancelRecordingTimer: 'method',
+  listSyncGroups: 'method', getSyncGroup: 'method', createSyncGroup: 'method', joinSyncGroup: 'method',
+  leaveSyncGroup: 'method', syncClock: 'method', sendSyncAction: 'method', decodeSyncEvent: 'method',
+  loadAdminState: 'method', browseAdminDirectory: 'method', readAdminResource: 'method', saveAdminState: 'method',
+  performAdminAction: 'method', ingestCrossSourceWatchEvents: 'method', listCrossSourceWatchStates: 'method',
+  setFavorite: 'method', update: 'method', signOut: 'method',
+} as const satisfies SessionContract;

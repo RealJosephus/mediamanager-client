@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { createMemoryBackend, createScopedStorage, isUiFieldVisible, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
+import { connectSource, restoreSource } from '../../packages/plugins/source-emby/catalog.mjs';
+
+const codecPath = 'Encoding/CodecParameters?' + new URLSearchParams({ CodecId: 'V-E-libx264', ParameterContext: 'Playback' });
+const tonePath = 'Encoding/FullToneMapOptions';
+const fields = state => state.schema.sections.flatMap(section => section.fields);
+const byId = (state, id) => fields(state).find(field => field.id === id);
+
+export async function verifyEmbyAdmin(t, { root, version, admin, eventually, username, password, guest }) {
+  assert.equal(root.hostname, '127.0.0.1');
+  assert.equal(root.pathname, '/emby/');
+  const writes = [];
+  function context(slot) {
+    return { address: root.origin, appVersion: '1', deviceId: randomUUID(), locale: 'en-US',
+      storage: createScopedStorage(createMemoryBackend(), 'source-emby', slot),
+      async fetch(url, init) {
+        assert.equal(url.origin, root.origin);
+        assert.ok(url.pathname.startsWith(root.pathname));
+        assert.equal(init.redirect, 'error');
+        if (init.method === 'POST') writes.push([slot, url.pathname.slice(root.pathname.length)]);
+        return fetch(url, init);
+      } };
+  }
+  async function connect(slot, name, pw) {
+    const ctx = context(slot);
+    const opened = await connectSource({ address: root.origin, username: name, password: pw }, ctx);
+    t.after(() => opened.signOut());
+    return { opened, restored: await restoreSource(ctx) };
+  }
+  const ordinary = await connect('reader', guest, '');
+  for (const session of [ordinary.opened, ordinary.restored]) {
+    assert.equal(session.loadAdminState, undefined);
+    assert.equal(session.saveAdminState, undefined);
+    assert.equal(session.performAdminAction, undefined);
+    assert.equal(session.browseAdminDirectory, undefined);
+  }
+  const { restored: owner } = await connect('owner', username, password);
+  const index = await owner.loadAdminState();
+  assert.ok(validateUiSchema(index.schema).valid);
+  const rawPages = await (await admin('web/ConfigurationPages?' + new URLSearchParams({
+    PageType: 'PluginConfiguration', UserId: owner.userId, EnableInUserMenu: 'false',
+  }))).json();
+  const pluginPages = rawPages.filter(p => /^\/?genericui\?PageId=/i.test(p.Href));
+  assert.equal(index.pages.filter(p => p.value.startsWith('ui:')).length, pluginPages.length);
+  const pluginKey = p => 'ui:' + p.PluginId.toLowerCase() + ':' + new URLSearchParams(p.Href.split('?')[1]).get('PageId');
+  await assert.rejects(owner.loadAdminState('https://outside.invalid/emby/UI/Command'), /forbidden/);
+  const form = async page => {
+    const state = await owner.loadAdminState(page, 'form');
+    assert.ok(validateUiSchema(state.schema).valid);
+    assert.equal(state.document, undefined);
+    assert.deepEqual(Object.keys(state.baselineSnapshot), ['revision']);
+    return state;
+  };
+  if (version === '4.11.0.24') {
+    const page = pluginPages.find(p => p.Name === 'SubtitleProcessing');
+    assert.ok(page, 'Expected the built-in subtitle editor on this release');
+    const state = await form(pluginKey(page));
+    assert.equal(byId(state, 'EnableSubtitleExtraction')?.kind, 'switch');
+    assert.ok(state.pages.some(p => p.value.endsWith(':SubtitleOcrConversion')));
+    assert.ok(!state.editableFields.includes('EnableSubtitleExtraction'), 'The fixture has no Premiere subscription');
+    await assert.rejects(owner.saveAdminState({ EnableSubtitleExtraction: !state.values.EnableSubtitleExtraction }, state.baselineSnapshot), /forbidden/);
+    assert.ok(!index.pages.some(p => p.value.startsWith('codec:') || p.value === 'tone-mapping'));
+    // Verify the ordinary PageSave wire envelope on the single-writer fixture. Leave all premium options as supplied.
+    const pageId = new URLSearchParams(page.Href.split('?')[1]).get('PageId');
+    const path = 'UI/View?' + new URLSearchParams({ PageId: pageId, ClientLocale: 'en-US' });
+    const stage = await (await admin(path)).json();
+    assert.ok(stage.Commands.some(c => c.CommandId === 'PageSave' && c.IsEnabled && c.IsVisible));
+    const reply = await (await admin('UI/Command', 'POST', { PageId: pageId, CommandId: 'PageSave',
+      Data: JSON.stringify(stage.EditObjectContainer.Object), ItemId: null, ClientLocale: 'en-US' })).json();
+    assert.equal(reply.PageId, pageId);
+    assert.deepEqual((await (await admin(path)).json()).EditObjectContainer.Object, stage.EditObjectContainer.Object);
+    t.diagnostic('Stock GenericUI tabs and PageSave verified. Legacy codec and tone-map endpoints are unavailable.');
+  } else {
+    const page = 'codec:V-E-libx264';
+    // Some releases publish an empty list or a 500/503 while the encoder is initializing.
+    const loaded = await eventually('the x264 parameter editor', async () => {
+      const index = await owner.loadAdminState();
+      if (!index.pages.some(p => p.value === page)) return;
+      const state = await form(page);
+      if (byId(state, 'ConstantRateFactor')?.kind === 'number') return state;
+    });
+    const raw = await (await admin(codecPath)).json();
+    const preset = byId(loaded, 'Preset');
+    assert.equal(preset.kind, 'select');
+    assert.ok(preset.options.every(o => raw.Object.SupportedPresets.includes(o.value)));
+    const otherPreset = preset.options.find(o => !o.disabled && o.value !== raw.Object.Preset);
+    assert.ok(otherPreset);
+    const original = raw.Object.ConstantRateFactor, changed = original === 24 ? 23 : 24;
+    try {
+      await admin(codecPath, 'POST', { ...raw.Object, Preset: otherPreset.value });
+      if (loaded.editableFields.includes('ConstantRateFactor')) {
+        const updated = await owner.saveAdminState({ ConstantRateFactor: changed }, loaded.baselineSnapshot);
+        assert.equal(updated.values.ConstantRateFactor, changed);
+        await assert.rejects(owner.saveAdminState({ ConstantRateFactor: original }, loaded.baselineSnapshot), /configuration-changed/);
+        const concurrent = (await (await admin(codecPath)).json()).Object;
+        await admin(codecPath, 'POST', { ...concurrent, ConstantRateFactor: original });
+        await assert.rejects(owner.saveAdminState({ ConstantRateFactor: changed }, updated.baselineSnapshot), /configuration-changed/);
+      } else {
+        await assert.rejects(owner.saveAdminState({ ConstantRateFactor: changed }, loaded.baselineSnapshot), /forbidden/);
+        const latest = (await (await admin(codecPath)).json()).Object;
+        await admin(codecPath, 'POST', { ...latest, ConstantRateFactor: changed });
+        assert.equal((await (await admin(codecPath)).json()).Object.ConstantRateFactor, changed);
+      }
+      assert.equal((await (await admin(codecPath)).json()).Object.Preset, otherPreset.value);
+    } finally {
+      const latest = (await (await admin(codecPath)).json()).Object;
+      await admin(codecPath, 'POST', { ...latest, Preset: raw.Object.Preset, ConstantRateFactor: original });
+    }
+    // The full tone-map editor can still be initializing after x264 is ready.
+    const tone = await eventually('the full tone-map editor', async () => {
+      const state = await form('tone-mapping');
+      if (!byId(state, '@availability')) return state;
+      assert.deepEqual(state.editableFields, []);
+    });
+    const container = await (await admin(tonePath)).json();
+    assert.equal(container.EditorRoot.FeatureRequiresPremiere, true);
+    assert.deepEqual(tone.editableFields, []);
+    // Test supported serialization without activating paid functionality.
+    await admin(tonePath, 'POST', container.Object);
+    assert.deepEqual((await (await admin(tonePath)).json()).Object, container.Object);
+    t.diagnostic('Verified x264 parameters, distinct Object/DefaultObject, and unchanged Premiere tone-map round trip.');
+  }
+
+  const testPage = pluginPages.find(p => p.Name === 'TranscodingTests');
+  if (process.env.SOURCE_EMBY_TEST_PLUGIN === '1') assert.ok(testPage, 'Expected the pinned official GenericUI fixture plugin');
+  if (testPage) {
+    const key = pluginKey(testPage);
+    async function openSettings() {
+      const state = await form(key);
+      if (byId(state, 'KeepTranscodingResults')) return state;
+      const button = fields(state).find(f => f.kind === 'danger-action' && isUiFieldVisible(f, state.values) && f.id.endsWith('SettingsButton'));
+      assert.ok(button, 'Expected the server-declared Settings command');
+      await owner.performAdminAction(button.id, {}, state.baselineSnapshot);
+      return form(key);
+    }
+    const stage = await openSettings();
+    const keep = 'KeepTranscodingResults', retention = byId(stage, 'Retention');
+    assert.equal(byId(stage, keep)?.kind, 'switch');
+    assert.ok(retention);
+    assert.equal(isUiFieldVisible(retention, { ...stage.values, [keep]: true }), true);
+    assert.equal(isUiFieldVisible(retention, { ...stage.values, [keep]: false }), false);
+    const original = stage.values[keep];
+    assert.equal(typeof original, 'boolean');
+    if (stage.editableFields.includes(keep)) {
+      try {
+        await owner.saveAdminState({ [keep]: !original }, stage.baselineSnapshot);
+        assert.equal((await openSettings()).values[keep], !original);
+      } finally {
+        const current = await openSettings();
+        await owner.saveAdminState({ [keep]: original }, current.baselineSnapshot);
+      }
+    } else {
+      await assert.rejects(owner.saveAdminState({ [keep]: !original }, stage.baselineSnapshot), /forbidden/);
+      await owner.performAdminAction('@cancel', {}, stage.baselineSnapshot);
+    }
+    t.diagnostic('Verified a declared Settings command, dialog identity, and conditional Retention selector.');
+  }
+  assert.deepEqual(writes.filter(([slot]) => slot === 'reader'), [['reader', 'Users/AuthenticateByName']]);
+  assert.ok(writes.every(([, path]) => ['Users/AuthenticateByName', 'UI/Command', 'Encoding/CodecParameters'].includes(path)));
+}

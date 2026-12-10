@@ -156,6 +156,13 @@ async fn playback_track_delay(
 }
 
 #[tauri::command]
+async fn load_library_audio(webview: Webview, revision: u64, index: u32, format: String) -> Result<String, String> {
+    if webview.label() != "player" { return Err("Player window required".into()); }
+    let reply = call(webview, "loadLibraryAudio", json!({ "revision": revision, "index": index, "format": format })).await?;
+    reply["value"].as_str().map(str::to_owned).ok_or("Invalid library audio reply".into())
+}
+
+#[tauri::command]
 async fn load_remote_subtitle(webview: Webview, subtitle: RemoteSubtitle) -> Result<u32, String> {
     if webview.label() != "player" {
         return Err("Subtitles require the player window".into());
@@ -300,6 +307,7 @@ pub fn run() {
             select_playback_track,
             playback_track_delay,
             load_remote_subtitle,
+            load_library_audio,
             save_headset_layout,
             enter_immersive,
             set_paused,

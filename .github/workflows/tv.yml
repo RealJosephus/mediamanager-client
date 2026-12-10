@@ -64,6 +64,24 @@ permissions:
   contents: read
 
 jobs:
+  plugin-vm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.16.0
+          package-manager-cache: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - run: pnpm install --frozen-lockfile
+      - name: Run TV providers in the release Hermes runtime
+        run: |
+          cmake -S tests/tv/hermes -B "$RUNNER_TEMP/tv-vm" -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/tv-vm" --target tv-plugin-vm --parallel 3
+          node tests/tv/verify-plugins.mjs "$RUNNER_TEMP/tv-vm/tv-plugin-vm"
   television:
     concurrency:
       group: television-${{ github.ref }}-${{ matrix.platform }}

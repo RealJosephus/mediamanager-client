@@ -1,7 +1,7 @@
 import { receive, drain, storage } from './platform.mjs';
 import { applyStandardDanmakuFilters } from '@mediamanager/host-core';
 import { commentWindow, placeComments } from '../danmaku-timeline.ts';
-import * as provider from 'tv:danmaku-provider';
+import * as provider from 'tv:provider';
 
 let timeline = [], placed = [];
 let context;

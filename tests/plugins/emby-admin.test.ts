@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { currentAdmin, embyAdmin } from '../../packages/plugins/source-emby/admin.mjs';
+import { applyEdits, translateEditor, type WireObject } from '../../packages/plugins/source-emby/generic-edit.mjs';
+import { isUiFieldEnabled, isUiFieldVisible, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
+
+function property(id: string, type: string, extra: WireObject = {}): WireObject {
+  return { Id: id, Name: id.split('.').at(-1), DisplayName: id, EditorType: type, AllowEmpty: true, ...extra };
+}
+function container() {
+  const editors = [
+    property('Enabled', 'Boolean'), property('Mode', 'SelectSingle', { StaticItemsSourceId: 'Supported',
+      SelectOptions: [{ Name: 'Default', Value: '', IsEnabled: true }, { Name: 'One', Value: 'One', IsEnabled: true },
+        { Name: 'Two', Value: 'Two', IsEnabled: false }, { Name: 'Missing', Value: 'Missing', IsEnabled: true }] }),
+    property('Tuning', 'Group', { EditorItems: [
+      property('Tuning.Amount', 'Numeric', { DecimalPlaces: 1, MinValue: 0, MaxValue: 10 }),
+      property('Tuning.Flags', 'SelectMultiple', { ItemsSourceId: 'FlagOptions' }),
+      property('Tuning.Debug', 'Text', { IsReadOnly: true }),
+    ] }), property('ServerOnly', 'Group', { EditorItems: [property('ServerOnly.Private', 'Text')] }),
+    property('Passphrase', 'Text', { IsPassword: true }), property('Widget', 'Custom'),
+  ];
+  return {
+    EditorRoot: property('ROOT', 'Group', { EditorItems: editors, PostbackActions: [], PropertyConditions: [
+      { AffectedPropertyId: 'Tuning', TargetPropertyId: 'Enabled', ConditionType: 'Visible', SimpleCondition: 'IsTrue' },
+      { AffectedPropertyId: 'Tuning.Amount', TargetPropertyId: 'Mode', ConditionType: 'Enabled', ValueCondition: 'IsEqual', Value: 'One' },
+      { AffectedPropertyId: 'ServerOnly', TargetPropertyId: 'Availability.Local', ConditionType: 'Visible', SimpleCondition: 'IsTrue' },
+    ] }),
+    Object: { Enabled: false, Mode: '', Supported: ['One', 'Two'], Tuning: { Amount: 0.3, Flags: 'A,B', Debug: 'Read only' },
+      FlagOptions: [{ Value: 'A', Name: 'First', IsEnabled: true }, { Value: 'B', Name: 'Second', IsEnabled: true }],
+      Passphrase: 'fixture-password', InternalToken: 'fixture-credential', Availability: { Local: false },
+      ServerOnly: { Private: 'fixture-hidden' }, Widget: { internal: 'fixture-widget' }, Unknown: 13 },
+    DefaultObject: { Tuning: { Amount: 2 }, Passphrase: 'fixture-default' }, TypeName: 'FixtureEditor',
+  };
+}
+
+test('GenericEdit preserves typed options, inherited visibility, enabled conditions and private wire fields', () => {
+  const raw = container(), form = translateEditor(raw, true, false, false);
+  assert.equal(validateUiSchema({ version: 1, sections: [{ id: 'editor', title: 'Settings', fields: form.fields }] }).valid, true);
+  const fields = Object.fromEntries(form.fields.map(f => [f.id, f]));
+  const amount = fields['Tuning.Amount'];
+  assert.ok(amount && fields.Mode && fields.Passphrase);
+  assert.deepEqual(fields.Mode.options?.map(o => [o.value, !!o.disabled]), [['', false], ['One', false], ['Two', true]]);
+  assert.equal(amount.step, 0.1);
+  assert.equal(amount.defaultValue, 2);
+  assert.deepEqual(form.values['Tuning.Flags'], ['A', 'B']);
+  assert.equal(fields.Passphrase.kind, 'secret');
+  assert.equal(form.editable.has('Tuning.Debug'), false);
+  assert.equal(isUiFieldVisible(amount, form.values), false);
+  assert.equal(isUiFieldEnabled(amount, { ...form.values, Enabled: true }), false);
+  assert.equal(isUiFieldEnabled(amount, { ...form.values, Mode: 'One' }), true);
+  assert.doesNotMatch(JSON.stringify([form.values, form.fields]), /fixture-(?:password|credential|default|hidden|widget)/);
+  assert.equal(fields['ServerOnly.Private'], undefined);
+  const next = container();
+  next.Object.Unknown++;
+  next.Object.InternalToken = 'new-fixture-credential';
+  const latest = translateEditor(next, true, false, false);
+  applyEdits(form, latest, { 'Tuning.Amount': 0.7, Enabled: true, Mode: 'One', 'Tuning.Flags': ['B'] });
+  assert.deepEqual(next.Object.Tuning, { Amount: 0.7, Flags: 'B', Debug: 'Read only' });
+  assert.equal(next.Object.Unknown, 14);
+  assert.equal(next.Object.InternalToken, 'new-fixture-credential');
+  assert.equal(raw.Object.Tuning.Amount, 0.3);
+});
+
+test('GenericEdit rejects stale, protected, disabled, undeclared and out-of-range edits', () => {
+  const original = translateEditor(container(), true, false, false);
+  const latest = () => translateEditor(container(), true, false, false);
+  for (const changes of [{ Passphrase: 'x' }, { InternalToken: 'x' }, { 'ServerOnly.Private': 'x' }, { 'Tuning.Amount': 2 },
+    { Mode: 'Two' }, { Enabled: true, Mode: 'One', 'Tuning.Amount': 0.12 }, { Enabled: true, 'Tuning.Debug': 'x' }]) {
+    assert.throws(() => applyEdits(original, latest(), changes), /forbidden|invalid-setting/);
+  }
+  const stale = container();
+  stale.Object.Tuning.Amount = 1;
+  assert.throws(() => applyEdits(original, translateEditor(stale, true, false, false), { Enabled: true, Mode: 'One', 'Tuning.Amount': 4 }), /configuration-changed/);
+  const masked = container();
+  masked.Object.Passphrase = '********';
+  assert.equal(translateEditor(masked, true, true, true).editable.size, 0);
+  const poison = container();
+  poison.EditorRoot.EditorItems = [property('Tuning.__proto__.polluted', 'Text')];
+  assert.throws(() => translateEditor(poison, true, true, false), /response/);
+});
+
+test('Emby scopes confirmed commands and editor revisions to the issuing administrator session and advertised page', async () => {
+  const owner = '01234567-0123-4567-89ab-0123456789ab', id = '012345:Fixture';
+  let admin = true, advertised = true, allowSave = true;
+  let cfg = container();
+  const writes: string[] = [], views: string[] = [];
+  const page = { PluginId: owner, Name: 'Fixture', Href: 'genericui?PageId=' + encodeURIComponent(id) };
+  const getStage = () => ({ PageId: id, ViewId: 'settings', ViewType: 'RegularPage', EditObjectContainer: cfg,
+    Commands: [{ CommandType: 'PageSave', CommandId: 'PageSave', IsVisible: true, IsEnabled: allowSave }], TabPageInfos: [] });
+  const request = async (path: string, init?: RequestInit) => {
+    const url = new URL(path, 'https://fixture.invalid/emby/');
+    switch (url.pathname.slice(6)) {
+      case 'Users/user': return Response.json({ Id: 'user', ServerId: 'server', Policy: { IsAdministrator: admin } });
+      case 'web/ConfigurationPages': return Response.json([...(advertised ? [page] : []),
+        { ...page, Href: 'https://elsewhere.invalid/genericui?PageId=rogue' }, { ...page, Href: 'genericui?PageId=rogue&path=/other' },
+        { ...page, Href: 'genericui?PageId=..%2fother' }, { ...page, Href: undefined }]);
+      case 'Encoding/CodecInformation/Video': return Response.json([]);
+      case 'Encoding/FullToneMapOptions': throw Object.assign(new Error('request'), { status: 404 });
+      case 'UI/View': assert.equal(url.searchParams.get('PageId'), id); views.push(id); return Response.json(getStage());
+      case 'UI/Command': {
+        writes.push(url.pathname);
+        const body = JSON.parse(String(init?.body));
+        assert.deepEqual([body.PageId, body.CommandId, body.ItemId, body.ClientLocale], [id, 'PageSave', null, 'en-US']);
+        cfg.Object = JSON.parse(body.Data);
+        return Response.json(getStage());
+      }
+      default: throw new Error('Unexpected request');
+    }
+  };
+  const a = embyAdmin(request, 'user', 'server', 'en-US'), b = embyAdmin(request, 'user', 'server', 'en-US');
+  const index = await a.loadAdminState();
+  assert.equal(index.pages?.length, 1);
+  const key = index.pages![0]!.value;
+  await b.loadAdminState();
+  const second = await b.loadAdminState(key), first = await a.loadAdminState(key);
+  const baseline = first.baselineSnapshot;
+  assert.deepEqual(Object.keys(baseline), ['revision']);
+  assert.doesNotMatch(JSON.stringify(first), /fixture-(?:password|credential|default|hidden|widget)/);
+  await assert.rejects(a.loadAdminState('ui:rogue'), /forbidden/);
+  assert.equal(views.length, 2);
+  await assert.rejects(b.saveAdminState({ Enabled: true }, baseline), /configuration-changed/);
+  await assert.rejects(a.performAdminAction('PageSave', {}, baseline), /forbidden/);
+  await assert.rejects(a.saveAdminState({ Unknown: 9 }, baseline), /forbidden/);
+  allowSave = false;
+  await assert.rejects(a.saveAdminState({ Enabled: true }, baseline), /configuration-changed|forbidden/);
+  allowSave = true;
+  advertised = false;
+  await assert.rejects(a.saveAdminState({ Enabled: true }, baseline), /configuration-changed/);
+  advertised = true;
+  admin = false;
+  assert.equal(await currentAdmin(request, 'user', 'server'), false);
+  await assert.rejects(b.saveAdminState({ Enabled: true }, second.baselineSnapshot), /forbidden/);
+  await assert.rejects(a.loadAdminState(), /forbidden/);
+  assert.deepEqual(writes, []);
+});

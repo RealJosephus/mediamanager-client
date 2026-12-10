@@ -1,26 +1,44 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { build } from 'vite';
+import { releaseInputs } from '../../../tools/release/vite-inputs.mjs';
 
 // Each provider gets its own bytecode image. Metro never evaluates its entry in the app VM.
 const require = createRequire(import.meta.url);
 const compiler = require.resolve('hermes-compiler/package.json', { paths: [path.dirname(require.resolve('react-native/package.json'))] });
 const bin = { win32: 'win64-bin/hermesc.exe', darwin: 'osx-bin/hermesc', linux: 'linux64-bin/hermesc' }[process.platform];
-const output = path.resolve(import.meta.dirname, '../.expo/danmaku');
+const output = path.resolve(process.env.TV_PLUGIN_OUTPUT ?? path.join(import.meta.dirname, '../.expo/danmaku'));
+const adapters = { danmaku: 'entry.mjs', 'video-mask': 'mask-entry.mjs', source: 'source-entry.mjs',
+  'video-shader': 'shader-entry.mjs', 'playback-filter': 'filter-entry.mjs' };
+// Expo injects this script before the RN bundle. Each private heap needs its own copy.
+const streams = readFileSync(require.resolve('expo/virtual/streams.js'), 'utf8');
 mkdirSync(output, { recursive: true });
-for (const [index, manifestPath] of process.argv.slice(2).entries()) {
+for (const manifestPath of process.argv.slice(2)) {
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   const entry = path.resolve(path.dirname(manifestPath), manifest.entry);
-  const isolate = manifest.slot === 'video-mask' ? 'mask-entry.mjs' : 'entry.mjs';
-  const [bundle] = await build({ configFile: false, publicDir: false, logLevel: 'error',
-    resolve: { alias: { 'tv:danmaku-provider': entry }, mainFields: ['module', 'main'], conditions: ['import'] },
+  const isolate = adapters[manifest.slot];
+  if (!isolate) throw new Error('Unsupported TV plugin slot: ' + manifest.slot);
+  const [bundle] = await build({ configFile: false, publicDir: false, logLevel: 'error', plugins: releaseInputs(manifest.id),
+    resolve: { alias: { 'tv:provider': entry }, mainFields: ['module', 'main'], conditions: ['import'] },
     build: { write: false, target: 'es2019', minify: false, rolldownOptions: { platform: 'neutral' },
-      lib: { entry: path.join(import.meta.dirname, '../isolate', isolate), name: 'TVComments', formats: ['iife'] } },
+      lib: { entry: path.join(import.meta.dirname, '../isolate', isolate), name: 'TVPlugin', formats: ['iife'] } },
   });
-  const js = path.join(output, index + '.js'), hbc = path.join(output, index + '.hbc');
-  writeFileSync(js, bundle.output[0].code);
-  execFileSync(path.join(path.dirname(compiler), 'hermesc', bin), ['-O', '-g0', '-emit-async-break-check', '-emit-binary', '-out', hbc, js]);
-  writeFileSync(path.join(output, index + '.bundle.js'), 'module.exports = ' + JSON.stringify(readFileSync(hbc).toString('base64')) + ';\n');
+  const name = path.basename(path.dirname(path.resolve(manifestPath)));
+  const js = path.join(output, name + '.js'), hbc = path.join(output, name + '.hbc');
+  writeFileSync(js, '(function (Promise) {\n' + streams + '\n})(globalThis.Promise);\n' + bundle.output[0].code);
+  const executable = path.join(path.dirname(compiler), 'hermesc', bin);
+  const flags = ['-O', '-g0', '-max-diagnostic-width=120', '-emit-async-break-check', '-emit-binary', '-out', hbc, js];
+  execFileSync(executable, flags);
+  const bytes = readFileSync(hbc);
+  writeFileSync(path.join(output, name + '.bundle.js'), 'module.exports = ' + JSON.stringify(bytes.toString('base64')) + ';\n');
+  if (process.env.MM_RELEASE_EVIDENCE) {
+    const dir = path.join(process.env.MM_RELEASE_EVIDENCE, 'hermes');
+    const sha = data => createHash('sha256').update(data).digest('hex');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, name + '.json'), JSON.stringify({ compiler: require(compiler).version,
+      compilerSha256: sha(readFileSync(executable)), flags, inputSha256: sha(readFileSync(js)), sha256: sha(bytes) }));
+  }
 }

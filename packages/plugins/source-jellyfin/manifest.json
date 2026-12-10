@@ -11,6 +11,7 @@
     "search",
     "playback",
     "qualitySelection",
+    "externalMatroskaProxy",
     "deviceSignIn",
     "approveDeviceSignIn",
     "reader",
@@ -31,7 +32,9 @@
           { "id": "address", "kind": "text", "format": "url", "label": "Server URL", "required": true },
           { "id": "username", "kind": "text", "autocomplete": "username", "label": "Username", "required": true },
           { "id": "password", "kind": "secret", "autocomplete": "current-password", "label": "Password" },
-          { "id": "externalProxy", "kind": "switch", "label": "Enable external MKV stripping proxy", "defaultValue": false },
+          { "id": "externalProxy", "kind": "switch", "label": "Use an operator-approved MKV proxy for Web playback on this account", "defaultValue": false },
+          { "id": "externalProxyUrl", "kind": "text", "format": "url", "label": "Proxy stream base URL", "required": true,
+            "visibleWhen": { "fieldId": "externalProxy", "equals": true } },
           { "id": "danmuProbe", "kind": "switch", "label": "Enable jellyfin-plugin-danmu lookup", "defaultValue": false }
         ]
       }

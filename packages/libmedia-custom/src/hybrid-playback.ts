@@ -202,6 +202,8 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
 }
 
 interface HybridPlayer<T> extends CompanionPlayer<T> {
+  getVolume?(): number;
+  setVolume?(volume: number): void;
   play(options?: { audio: boolean; video: boolean; subtitle: boolean; audioStreamId?: number; preferMSE?: boolean }): Promise<unknown>;
   pause(): Promise<unknown>;
   seek(milliseconds: bigint): Promise<unknown>;
@@ -218,7 +220,13 @@ interface HybridOptions<T> {
   video: T;
   preparedVideo?: { host: HTMLDivElement; player: HybridPlayer<T>; subtitles: boolean };
   audio: AssociatedAudioFile<T>;
+  /** Negotiated physical inputs and their server indices in audio demux order. */
+  libraryAudio?: readonly {
+    file: AssociatedAudioFile<T>; ext?: string; tracks: readonly { index: number; title?: string; language?: string }[];
+  }[];
   loadOptions?: MediaLoadOptions;
+  /** Position both loaded demuxers before the first frame of a replacement stream. */
+  startAtMs?: bigint;
   signal?: AbortSignal;
   createPlayer(options: { container: HTMLDivElement; checkUseMSE: () => boolean;
     enableAudioOutputClock?: boolean; enableAudioWorklet?: boolean; enableWebCodecs?: boolean }): HybridPlayer<T>;
@@ -239,14 +247,16 @@ export class HybridPlaybackClosedError extends Error {
 }
 
 /** Owns the video-only native pipeline and a separately selectable audio-only pipeline. */
-export async function openHybridPlayback<T>({ container, presentationContainer = container, video, preparedVideo, audio, loadOptions, signal, createPlayer, observe, metadata, groupTransport }: HybridOptions<T>) {
+export async function openHybridPlayback<T>({ container, presentationContainer = container, video, preparedVideo, audio, libraryAudio, loadOptions, startAtMs, signal, createPlayer, observe, metadata, groupTransport }: HybridOptions<T>) {
   const videoHost = preparedVideo?.host ?? container.ownerDocument.createElement('div');
   videoHost.style.cssText = 'width:100%;height:100%';
   const audioHost = container.ownerDocument.createElement('div');
   audioHost.hidden = true;
   container.append(videoHost, audioHost);
   let videoPlayer: HybridPlayer<T> | undefined;
-  let audioSession: Awaited<ReturnType<typeof openCompanionAudio<T>>> | undefined;
+  type LoadedAudio = { player: HybridPlayer<T>; session: Awaited<ReturnType<typeof openCompanionAudio<T>>> };
+  const loaded = new Map<string, LoadedAudio>();
+  let current: LoadedAudio | undefined;
   let sync: ReturnType<typeof synchronizeHybridVideo> | undefined;
   let presentation: ReturnType<typeof createPlaybackPresentation> | undefined, selectedId: number | undefined;
   let pending = Promise.resolve(), closing: Promise<void> | undefined;
@@ -258,7 +268,8 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
     mediaEvents.abort();
     presentation?.destroy();
     sync?.destroy();
-    try { await both(videoPlayer?.destroy() ?? Promise.resolve(), audioSession?.destroy() ?? Promise.resolve()); }
+    try { await both(videoPlayer?.destroy() ?? Promise.resolve(),
+      Promise.all([...loaded.values()].map(entry => entry.session.destroy()))); }
     finally { videoHost.remove(); audioHost.remove(); }
   });
   const enqueue = (operation: () => Promise<void>) => {
@@ -269,19 +280,39 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
   };
   try {
     const native = videoPlayer = preparedVideo?.player ?? createPlayer({ container: videoHost, checkUseMSE: () => true });
-    const software = createPlayer({ container: audioHost, checkUseMSE: () => false,
-      enableAudioWorklet: true, enableAudioOutputClock: true, enableWebCodecs: false });
+    async function loadAudio(file: AssociatedAudioFile<T>, ext?: string) {
+      const cached = loaded.get(file.pathKey);
+      if (cached) return cached;
+      const player = createPlayer({ container: audioHost, checkUseMSE: () => false,
+        enableAudioWorklet: true, enableAudioOutputClock: true, enableWebCodecs: false });
+      const session = await openCompanionAudio(file, player, { ...loadOptions, ext }, signal);
+      const entry = { session, player };
+      loaded.set(file.pathKey, entry);
+      if (startAtMs !== undefined) await waitForMedia(player.seek(startAtMs), signal);
+      return entry;
+    }
     await both(preparedVideo ? Promise.resolve() : waitForMedia(native.load(video, { ...loadOptions, formatOptions: { deferFontAttachments: true } }), signal),
-      openCompanionAudio(audio, software, loadOptions, signal).then(session => { audioSession = session; }));
-    const session = audioSession!;
+      libraryAudio ? Promise.resolve() : loadAudio(audio, loadOptions?.ext).then(entry => { current = entry; }));
+    if (startAtMs !== undefined) await waitForMedia(native.seek(startAtMs), signal);
+    const tracks = libraryAudio ? libraryAudio.flatMap(group => group.tracks.map(track => ({ ...track, id: track.index })))
+      : current!.session.tracks;
+    async function resolveAudio(id: number) {
+      if (!libraryAudio) return { entry: current!, streamId: id };
+      const group = libraryAudio.find(group => group.tracks.some(track => track.index === id));
+      if (!group) throw new RangeError('Unknown library audio track');
+      const entry = await loadAudio(group.file, group.ext);
+      if (entry.session.tracks.length !== group.tracks.length) throw new Error('Library audio track list changed');
+      const ordinal = group.tracks.findIndex(track => track.index === id);
+      return { entry, streamId: entry.session.tracks[ordinal]!.id };
+    }
     let playing = false, audioHeld = false;
     let surface: HTMLVideoElement | undefined;
     async function updateBuffering() {
       if (!playing || closing || !surface || surface.ended || surface.paused) return;
       const hold = surface.readyState < surface.HAVE_FUTURE_DATA;
       if (hold === audioHeld) return;
-      if (hold) await software.pause();
-      else await software.play();
+      if (hold) await current!.player.pause();
+      else await current!.player.play();
       audioHeld = hold;
     }
     function onBuffering() {
@@ -296,7 +327,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
     };
     const readAudio = () => {
       if (seeking) return null;
-      const stamp = software.getAudioOutputTimestamp();
+      const stamp = current?.player.getAudioOutputTimestamp();
       // The output timestamp can precede the first sample after starting or seeking to zero.
       if (!stamp || stamp.mediaTime < 0) return null;
       // Output devices can still be playing queued PCM from before the demuxer seek.
@@ -313,7 +344,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
       const target = audioMs / 1000;
       seeking = true;
       try {
-        await both(native.seek(BigInt(Math.round(seconds * 1000))), software.seek(BigInt(audioMs)));
+        await both(native.seek(BigInt(Math.round(seconds * 1000))), current!.player.seek(BigInt(audioMs)));
         if (lastAudioTime !== undefined && Math.abs(lastAudioTime - target) > 0.1) {
           seekBoundary = { midpoint: (lastAudioTime + target) / 2, forward: target > lastAudioTime };
         } else seekBoundary = undefined;
@@ -336,27 +367,28 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
           if (!surface?.ended) return;
           playing = audioHeld = false;
           presentation!.setPlaying(false);
-          await software.pause();
+          await current?.player.pause();
         }).catch(error => container.dispatchEvent(new CustomEvent('playbackerror', { detail: error })));
       }, { signal: mediaEvents.signal });
     }
     const playback = {
-      tracks: session.tracks,
+      tracks,
       chapters: engineChapters(native.getChapters?.()),
       getVideoStreams: () => native.getStreams(),
-      getPcmOutput: () => decodedPcmOutput(software),
+      getPcmOutput: () => current && decodedPcmOutput(current.player),
       duration,
       getSyncErrorMs: () => sync?.getSyncErrorMs(),
       play(id: number) {
         return enqueue(async () => {
-          if (!session.tracks.some(track => track.id === id)) throw new RangeError('Unknown companion audio track');
+          const { entry, streamId } = await resolveAudio(id);
+          current = entry;
           presentation!.activate();
           try {
             if (videoHost.querySelector('video')?.ended) await seekTracks(0);
             await both(native.play({ video: true, audio: false, subtitle: preparedVideo?.subtitles ?? false, preferMSE: true }), (async () => {
-              const alreadyStarted = software.getSelectedAudioStreamId() !== -1;
-              await session.select(id);
-              if (alreadyStarted && !audioHeld) await software.play();
+              const alreadyStarted = entry.player.getSelectedAudioStreamId() !== -1;
+              await entry.session.select(streamId);
+              if (alreadyStarted && !audioHeld) await entry.player.play();
             })());
             if (!sync) attachVideo();
             playing = true;
@@ -366,20 +398,36 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
           } catch (error) {
             playing = audioHeld = false;
             presentation!.setPlaying(false);
-            await both(native.pause(), software.pause());
+            await both(native.pause(), entry.player.pause());
             throw error;
           }
         });
       },
       pause: () => enqueue(async () => {
         playing = audioHeld = false;
-        await both(native.pause(), software.pause());
+        await both(native.pause(), current?.player.pause() ?? Promise.resolve());
         presentation!.setPlaying(false);
       }),
       selectAudio(id: number) {
         return enqueue(async () => {
           if (selectedId === undefined) throw new Error('Start playback before selecting a track');
-          await session.select(id);
+          const { entry, streamId } = await resolveAudio(id);
+          if (current === entry) await entry.session.select(streamId);
+          else {
+            const previous = current!;
+            const volume = entry.player.getVolume?.();
+            if (volume !== undefined) entry.player.setVolume?.(0);
+            try {
+              await entry.session.select(streamId);
+              await entry.player.seek(BigInt(Math.max(0, Math.round((surface?.currentTime ?? 0) * 1000 - delayMs))));
+              if (playing && !audioHeld) await entry.player.play();
+              else await entry.player.pause();
+              await previous.player.pause();
+              current = entry;
+              lastAudioTime = seekBoundary = undefined;
+            } catch (error) { await entry.player.pause(); throw error; }
+            finally { if (volume !== undefined) entry.player.setVolume?.(volume); }
+          }
           selectedId = id;
         });
       },

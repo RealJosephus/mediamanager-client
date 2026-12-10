@@ -4,6 +4,9 @@ import type { CommentSession } from './danmaku-runtime';
 import { laneCount, windowSeconds, type TVComment } from './danmaku-timeline';
 import type { PlaybackState } from './VideoPlayer';
 
+import { MaskedCommentWindow, type TVMaskTarget } from './MaskedCommentWindow';
+
+const noCues: readonly TVComment[] = [];
 export interface CommentDisplay { session: CommentSession; revision: number; offset: number }
 const Cue = memo(function Cue({ cue, width, height, clock }: {
   cue: TVComment; width: number; height: number; clock: Animated.Value;
@@ -26,8 +29,8 @@ const Cue = memo(function Cue({ cue, width, height, clock }: {
   </Animated.View>;
 });
 
-export function DanmakuOverlay({ display, state, failed }: {
-  display: CommentDisplay; state: PlaybackState; failed(): void;
+export function DanmakuOverlay({ display, state, failed, mask }: {
+  display: CommentDisplay; state: PlaybackState; failed(): void; mask?: TVMaskTarget;
 }) {
   const { session, revision, offset } = display;
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -36,7 +39,7 @@ export function DanmakuOverlay({ display, state, failed }: {
   const start = Math.floor(time / windowSeconds) * windowSeconds;
   const [clock] = useState(() => new Animated.Value(0));
   const visible = window && window.revision === revision && time >= window.start && time < window.start + 2 * windowSeconds;
-  const drawing = !!visible && !!window.cues.length && !state.ended;
+  const drawing = !mask && !!visible && !!window.cues.length && !state.ended;
   const last = useRef<number>(NaN);
   useLayoutEffect(() => {
     const delta = state.time - last.current;
@@ -61,7 +64,9 @@ export function DanmakuOverlay({ display, state, failed }: {
     importantForAccessibility="no-hide-descendants" accessibilityElementsHidden onLayout={({ nativeEvent: { layout } }) => {
       setSize({ width: layout.width, height: layout.height });
     }}>
-    {visible && !!size.width && !!size.height && !state.ended && window.cues.map(cue =>
+    {mask && !!size.width && !!size.height
+      ? <MaskedCommentWindow target={mask} cues={visible && !state.ended ? window.cues : noCues} {...size} offset={offset} />
+      : visible && !!size.width && !!size.height && !state.ended && window.cues.map(cue =>
       <Cue key={cue.lane + '/' + cue.start} cue={cue} clock={clock} {...size} />)}
   </View>;
 }

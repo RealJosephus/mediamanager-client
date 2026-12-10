@@ -5,8 +5,8 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { mergeCatalogEntries, resolveCardPresentation, resolveDetailTarget } from '../../packages/host-core/src/index.ts';
 import { createMemoryBackend, createScopedStorage, validatePluginManifest } from '../../packages/plugin-sdk/src/index.ts';
-import { beginDeviceSignIn as beginEmbySignIn, connectEmby, playbackTypes as embyTypes, restoreSource as restoreEmby } from '../../packages/plugins/source-emby/catalog.mjs';
-import { connectJellyfin, playbackTypes as jfTypes } from '../../packages/plugins/source-jellyfin/catalog.mjs';
+import { beginDeviceSignIn as beginEmbySignIn, connectEmby, connectSource as openEmby, playbackTypes as embyTypes, restoreSource as restoreEmby } from '../../packages/plugins/source-emby/catalog.mjs';
+import { connectJellyfin, connectSource as openJellyfin, playbackTypes as jfTypes, restoreSource as restoreJellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { createTmdbSource } from '../../packages/plugins/source-tmdb/catalog.mjs';
 
 async function readJson(req: IncomingMessage) {
@@ -14,6 +14,66 @@ async function readJson(req: IncomingMessage) {
   for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown> : undefined;
 }
+
+test('only the consenting slot mints a direct MKV ticket and renewal ends with that selection', async () => {
+  const address = 'https://library.example/media', base = 'https://edge.example/route/';
+  const id = 'a'.repeat(32), user = 'b'.repeat(32), playSession = 'c'.repeat(32);
+  for (const [kind, connect, restore] of [['emby', openEmby, restoreEmby], ['jellyfin', openJellyfin, restoreJellyfin]] as const) {
+    const backend = createMemoryBackend(), enabled = createScopedStorage(backend, kind, 'one'), off = createScopedStorage(backend, kind, 'two');
+    let mints = 0, direct = true, resolvedBase = base;
+    const context = (storage: typeof enabled) => ({ storage, deviceId: 'device', appVersion: '1', locale: 'en-US',
+      fetch: async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const url = new URL(String(input));
+        assert.equal(url.origin, new URL(address).origin);
+        if (url.pathname.endsWith('/Users/AuthenticateByName')) return Response.json({ AccessToken: 'session', User: {
+          Id: user, Policy: { EnableMediaPlayback: true, SyncPlayAccess: 'None' } } });
+        if (url.pathname.endsWith('/PlaybackInfo')) return Response.json({ PlaySessionId: playSession, MediaSources: [
+          { Id: id, SupportsDirectPlay: direct, Container: 'mkv', DefaultAudioStreamIndex: 1, MediaStreams: [
+            { Type: 'Video', Codec: 'h264', Index: 0 }, { Type: 'Audio', Codec: 'flac', Index: 1 },
+            { Type: 'Audio', Codec: 'flac', Index: 2 },
+          ] }] });
+        if (url.pathname.endsWith('/mediamanager-proxy/tickets')) {
+          mints++;
+          assert.equal(init?.redirect, 'error');
+          assert.equal(init?.credentials, 'omit');
+          assert.equal(new Headers(init?.headers).get('X-Emby-Token'), 'session');
+          assert.equal(JSON.parse(String(init?.body)).mediaSourceId, id);
+          return Response.json({ endpoint: resolvedBase + 'stream?ticket=opaque.signature', expiresAtMs: Date.now() + (mints === 1 ? 3000 : 299000) });
+        }
+        return new Response(null, { status: 204 });
+      } });
+    const values = { address, username: 'viewer', password: '' };
+    await connect({ ...values, externalProxy: true, externalProxyUrl: base }, context(enabled));
+    const other = await connect({ ...values, externalProxyUrl: base }, context(off));
+    const opted = await restore(context(enabled));
+    const options = { supportsMatroskaWindows: true };
+    assert.ok(!('matroskaWindows' in await other.prepare(id, 0, [], true, options)));
+    await off.set('externalProxy', 'true'); // An older boolean alone grants nothing.
+    assert.ok(!('matroskaWindows' in await (await restore(context(off))).prepare(id, 0, [], true, options)));
+    assert.ok(!('matroskaWindows' in await opted.prepare(id, 0, [], true))); // Native/TV raw ranges.
+    direct = false;
+    await assert.rejects(opted.prepare(id, 0, [], true, options), /unsupported/);
+    direct = true;
+    assert.equal(mints, 0);
+    const stream = await opted.prepare(id, 0, [], true, options);
+    assert.ok('matroskaWindows' in stream && stream.matroskaWindows?.endpoint.startsWith(base));
+    assert.equal(new URL(stream.url).origin, new URL(address).origin);
+    const endpoint = stream.matroskaWindows!.endpoint;
+    assert.equal(await opted.renewMatroskaWindows?.('different-session', endpoint), undefined);
+    assert.equal(await opted.renewMatroskaWindows?.(stream.id, 'retired-ticket'), undefined);
+    assert.ok(await opted.renewMatroskaWindows?.(stream.id, endpoint));
+    await (await restore(context(enabled))).matroskaProxyBase?.(null);
+    assert.equal(await opted.renewMatroskaWindows?.(stream.id, endpoint), undefined);
+    assert.equal(mints, 2);
+    await opted.update(stream.id, 'stop', 0, true);
+    await opted.matroskaProxyBase?.(base);
+    assert.equal(await opted.renewMatroskaWindows?.(stream.id, endpoint), undefined);
+    resolvedBase = 'https://other.example/';
+    const rejected = await opted.prepare(id, 0, [], true, options);
+    assert.ok('streamStripStats' in rejected && rejected.streamStripStats?.deliveryMode === 'server' && !rejected.matroskaWindows);
+    await opted.signOut(); await other.signOut();
+  }
+});
 
 test('all built-in source plugin manifests pass strict portable validation', async () => {
   for (const id of ['source-mediamanager', 'source-jellyfin', 'source-emby', 'source-tmdb']) {
@@ -28,7 +88,7 @@ test('all built-in source plugin manifests pass strict portable validation', asy
   }
 });
 
-test('source-jellyfin maintains strict official single-server stealth headers and playback lifecycle', async t => {
+test('source-jellyfin identifies MediaManager and reports playback to its server', async t => {
   const userId = '1'.repeat(32);
   const token = '2'.repeat(32);
   const movieId = 'a'.repeat(32);
@@ -72,7 +132,7 @@ test('source-jellyfin maintains strict official single-server stealth headers an
   assert.ok(address && typeof address === 'object');
 
   const jf = await connectJellyfin({
-    address: `http://127.0.0.1:${address.port}`, username: 'JF User', password: 'pw', deviceId,
+    address: `http://127.0.0.1:${address.port}`, username: 'JF User', password: 'pw', deviceId, clientVersion: '1.2.3',
   });
   try {
     const page = await jf.browse('Movie', '', 0);
@@ -85,18 +145,17 @@ test('source-jellyfin maintains strict official single-server stealth headers an
     await jf.signOut();
   }
 
-  // Wire-level stealth assertions: zero MediaManager leaks, zero /api/danmu blind probes, standard Jellyfin Web header.
   assert.ok(seen.length >= 6);
   for (const req of seen) {
     const auth = String(req.headers.authorization ?? '');
-    assert.match(auth, /^MediaBrowser Client="Jellyfin Web"/);
-    assert.ok(!auth.toLowerCase().includes('mediamanager'), 'Must never leak MediaManager in Jellyfin headers');
+    assert.match(auth, /^MediaBrowser Client="MediaManager"/);
+    assert.ok(auth.includes('Version="1.2.3"'));
     assert.ok(!req.url.toLowerCase().includes('/api/danmu'), 'Must never blindly probe /api/danmu');
   }
   assert.ok(seen.some(req => req.method === 'DELETE' && req.url.startsWith('/Videos/ActiveEncodings?')));
 });
 
-test('source-emby normalizes /emby/ base paths and uses standard Emby Web stealth headers', async t => {
+test('source-emby normalizes /emby/ base paths and identifies MediaManager', async t => {
   const token = 'embytoken123';
   const userId = 'u-1';
   const movieId = 'item-77';
@@ -139,7 +198,7 @@ test('source-emby normalizes /emby/ base paths and uses standard Emby Web stealt
   assert.ok(address && typeof address === 'object');
 
   const emby = await connectEmby({
-    address: `http://127.0.0.1:${address.port}`, username: 'Emby Viewer', password: 'pw', deviceId: 'dev-emby',
+    address: `http://127.0.0.1:${address.port}`, username: 'Emby Viewer', password: 'pw', deviceId: 'dev-emby', clientVersion: '2.1.0',
   });
   try {
     const page = await emby.browse('Movie', '', 0);
@@ -154,9 +213,8 @@ test('source-emby normalizes /emby/ base paths and uses standard Emby Web stealt
 
   for (const req of seen) {
     assert.ok(req.url.startsWith('/emby/'));
-    assert.match(req.auth, /^MediaBrowser Client="Emby Web"/);
-    assert.ok(!req.auth.toLowerCase().includes('mediamanager'));
-    assert.ok(!req.auth.toLowerCase().includes('jellyfin'));
+    assert.match(req.auth, /^MediaBrowser Client="MediaManager"/);
+    assert.ok(req.auth.includes('Version="2.1.0"'));
   }
   assert.equal(seen[1]?.tokenHeader, token);
 });
@@ -168,7 +226,7 @@ test('Emby Connect exchanges the confirmed PIN only at an address registered for
   const cloud: typeof fetch = async (input, init) => {
     const url = new URL(String(input)), headers = new Headers(init?.headers);
     assert.equal(url.origin, 'https://connect.emby.media');
-    assert.match(headers.get('X-Application') ?? '', /^Emby Web\//);
+    assert.equal(headers.get('X-Application'), 'MediaManager/1');
     if (url.pathname === '/service/pin' && init?.method === 'POST') {
       assert.equal(new URLSearchParams(String(init.body)).get('deviceId'), 'paired-device');
       return Response.json({ Pin: 'ABC12', DeviceId: 'paired-device' });
@@ -190,6 +248,8 @@ test('Emby Connect exchanges the confirmed PIN only at an address registered for
     if (url.pathname === '/base/emby/System/Info/Public') return Response.json({ Id: 'registered-server' });
     if (url.pathname === '/base/emby/Connect/Exchange') {
       exchanges++;
+      assert.equal(url.searchParams.get('X-Emby-Client'), 'MediaManager');
+      assert.equal(url.searchParams.get('X-Emby-Client-Version'), '1');
       assert.equal(url.searchParams.get('X-Emby-Token'), 'exchange-token');
       return Response.json({ LocalUserId: 'local-user', AccessToken: 'local-token' });
     }

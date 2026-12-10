@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_TRACK_REVISION: AtomicU64 = AtomicU64::new(1);
 mod foreground_mask;
+mod library_audio;
 mod playback_filters;
 mod shaders;
 pub use playback_filters::FilterKind;

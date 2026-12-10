@@ -1,0 +1,91 @@
+import type { ShaderPlan, ShaderTier } from '@mediamanager/host-core/video-shaders';
+import { tvShaderCatalog } from './shader-runtime';
+import { tvPluginHost } from './plugin-native';
+import { effectStorage } from './library';
+import { version } from './package.json';
+import { shaders } from '@mediamanager/tv-library-bundle';
+import { i18n } from '@mediamanager/i18n';
+import { defaultValuesForSchema, schemaInputError, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
+import { useEffect, useRef, useState } from 'react';
+import { Modal, ScrollView, Text, View, type PressableInstance } from 'react-native';
+import { Action } from './Action';
+import { PluginFields } from './PluginFields';
+
+export function VideoShaders({ revision, tier, apply, interact, onOpen, scope = 'local' }: {
+  revision: number; tier: ShaderTier; scope?: string; apply(revision: number, selection: string): Promise<void>;
+  interact(): void; onOpen(value: boolean): void;
+}) {
+  const [catalog, setCatalog] = useState<ReturnType<typeof tvShaderCatalog>>();
+  const locale = i18n.resolvedLanguage ?? 'en-US';
+  useEffect(() => {
+    const owner = tvShaderCatalog(shaders, scope, tvPluginHost, effectStorage, version, locale);
+    setCatalog(owner);
+    return () => { void owner.close(); };
+  }, [scope, locale]);
+  const [open, setOpen] = useState(false), [provider, setProvider] = useState('');
+  const [plans, setPlans] = useState<ShaderPlan[]>([]), [selected, setSelected] = useState<ShaderPlan>();
+  const [values, setValues] = useState<SourcePluginFieldValues>({}), [applied, saveValues] = useState<SourcePluginFieldValues>({});
+  const schema = catalog?.providers.find(item => item.id === provider)?.uiSchema;
+  const [error, setError] = useState(false), [busy, setBusy] = useState(false);
+  const current = useRef(true), sequence = useRef<Promise<void> | undefined>(undefined), menuOpen = useRef(false);
+  const trigger = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
+  const empty = JSON.stringify({ pluginId: '', assets: [] });
+  useEffect(() => {
+    current.current = true;
+    return () => {
+      current.current = false;
+      if (menuOpen.current) onOpen(false);
+      if (sequence.current) void sequence.current.then(() => apply(revision, empty)).catch(() => {});
+    };
+  }, [revision, apply, onOpen, empty]);
+  useEffect(() => {
+    let active = true;
+    if (catalog && provider && !schemaInputError(schema, applied)) void catalog.passes(provider, tier, applied, scope).then(items => {
+      if (active) { setPlans(items); setError(!items.length); }
+    }).catch(() => { if (active) setError(true); });
+    return () => { active = false; };
+  }, [provider, catalog, tier, applied, scope, schema]);
+  function close() {
+    menuOpen.current = false;
+    setOpen(false); onOpen(false); interact();
+    requestAnimationFrame(() => trigger.current?.requestTVFocus?.());
+  }
+  function choose(plan?: ShaderPlan) {
+    interact(); setBusy(true); setError(false);
+    const selection = plan ? JSON.stringify({ pluginId: plan.pluginId, assets: plan.glsl }) : empty;
+    sequence.current = (sequence.current ?? Promise.resolve()).then(() => apply(revision, selection)).then(() => {
+      if (current.current) {
+        if (!plan) { catalog?.release(); setProvider(''); setPlans([]); }
+        setSelected(plan); setBusy(false); close();
+      }
+    }, () => { if (current.current) { setBusy(false); setError(true); } });
+  }
+  if (!catalog?.providers.length) return null;
+  return <>
+    <Action ref={trigger} overlay label={'Video shaders · ' + (selected?.name ?? 'Off')} onFocus={interact} press={() => {
+      interact(); menuOpen.current = true; setOpen(true); onOpen(true);
+    }} />
+    <Modal visible={open} transparent onRequestClose={close}>
+      <View className="flex-1 justify-center items-center bg-black/70">
+        <ScrollView className="bg-black p-6" contentContainerStyle={{ gap: 8 }}>
+          <Text accessibilityRole="header" className="text-osd text-xl">Video shaders</Text>
+          <Action label="Back" preferred overlay press={close} />
+          <Action label="Off" overlay checked={!selected} disabled={busy} press={() => choose()} />
+          {catalog.providers.map(p => <Action key={p.id} label={p.name} overlay checked={provider === p.id} disabled={busy} press={() => {
+            interact();
+            if (provider === p.id) return;
+            const defaults = defaultValuesForSchema(p.uiSchema);
+            setError(false); setPlans([]); setProvider(p.id); setValues(defaults); saveValues(defaults);
+          }} />)}
+          {schema && <PluginFields key={provider} schema={schema} scope={JSON.stringify([provider, scope])} locale={i18n.resolvedLanguage ?? 'en-US'}
+            values={values} busy={busy} change={(id, value) => setValues(prev => ({ ...prev, [id]: value }))} />}
+          {schema && values !== applied && <Action label="Apply shader settings" disabled={busy || !!schemaInputError(schema, values)}
+            press={() => { interact(); setPlans([]); saveValues(values); }} />}
+          {plans.map(p => <Action key={p.id} label={p.name} overlay disabled={busy}
+            checked={p.id === selected?.id && p.pluginId === selected.pluginId} press={() => choose(p)} />)}
+          {error && <Text accessibilityRole="alert" className="text-osd">Video shader unavailable.</Text>}
+        </ScrollView>
+      </View>
+    </Modal>
+  </>;
+}

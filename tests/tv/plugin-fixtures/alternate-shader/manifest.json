@@ -1,0 +1,9 @@
+{
+  "id": "stateful-shader",
+  "name": "Shader isolation fixture",
+  "version": "1.0.0",
+  "slot": "video-shader",
+  "entry": "provider.mjs",
+  "requiredHostCapabilities": ["videoShader"],
+  "assets": ["identity.glsl"]
+}

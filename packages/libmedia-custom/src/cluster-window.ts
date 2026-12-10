@@ -11,6 +11,7 @@ const ioAbort = ioEnd + 4;
 
 export interface MatroskaWindowEndpoint {
   endpoint: string;
+  expiresAtMs?: number;
   fallbackEndpoint?: string;
   windowParameter: string;
   tracksParameter: string;
@@ -88,27 +89,67 @@ function floorIndex(values: readonly number[], position: number) {
   return low - 1;
 }
 
-export async function openMatroskaWindows({ descriptor, audioIndices, selectedAudioIndex, signal, fetcher = fetch }: {
+export async function openMatroskaWindows({ descriptor, audioIndices, selectedAudioIndex, signal, fetcher = fetch, originalUrl, renew }: {
   descriptor: MatroskaWindowEndpoint;
   audioIndices: readonly number[];
   selectedAudioIndex?: number;
   signal: AbortSignal;
   fetcher?: typeof fetch;
+  originalUrl?: string;
+  renew?: () => Promise<MatroskaWindowEndpoint | undefined>;
 }) {
   if (selectedAudioIndex === undefined || audioIndices.length < 2) return;
   const targetAudio = audioIndices.indexOf(selectedAudioIndex);
   if (targetAudio < 0) return;
-  const initialUrl = mediaUrl(descriptor.endpoint), fallbackUrl = descriptor.fallbackEndpoint && mediaUrl(descriptor.fallbackEndpoint);
+  const delegated = descriptor.expiresAtMs !== undefined;
+  if (delegated && !renew) return;
+  const initialUrl = mediaUrl(descriptor.endpoint);
+  const fallbackUrl = !delegated && descriptor.fallbackEndpoint && mediaUrl(descriptor.fallbackEndpoint);
+  const original = delegated && originalUrl ? mediaUrl(originalUrl) : undefined;
+  let renewal: Promise<MatroskaWindowEndpoint | undefined> | undefined;
+  let strippedBytes = 0, retainedBytes = 0, deliveryMode: string | undefined, fallbackReason: string | undefined;
+  async function endpoint() {
+    signal.throwIfAborted();
+    if (!delegated) return initialUrl;
+    if (fallbackReason) throw Error('Window ticket unavailable');
+    renewal ??= Promise.resolve(renew?.()).finally(() => { renewal = undefined; });
+    const next = await renewal;
+    signal.throwIfAborted();
+    if (!next?.expiresAtMs || next.expiresAtMs <= Date.now() || fallbackReason) throw Error('Window ticket expired');
+    const address = mediaUrl(next.endpoint);
+    if (address.origin !== initialUrl.origin || address.pathname !== initialUrl.pathname) throw Error('Window endpoint changed');
+    return address;
+  }
+  function useOriginal() {
+    signal.throwIfAborted();
+    fallbackReason = 'External proxy unavailable during a range read';
+    deliveryMode = 'server';
+  }
   const sizeProbe = 64 * 1024;
   function fetchMedia(url: URL, init: RequestInit) {
     return fetcher(url, { ...init, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
+      ...(delegated ? { redirect: 'error' } : {}),
       signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
   }
   async function raw(start: number, end: number, expected?: { size: number; etag: string | null }) {
     const headers = new Headers({ Range: 'bytes=' + start + '-' + end });
     if (expected?.etag && !expected.etag.startsWith('W/')) headers.set('If-Range', expected.etag);
-    const response = await fetchMedia(initialUrl, { headers });
-    return readMatroskaRange(response, start, end, expected);
+    async function read(url: URL) {
+      const response = await fetchMedia(url, { headers });
+      const result = await readMatroskaRange(response, start, end, expected);
+      retainedBytes += result.bytes.length;
+      return result;
+    }
+    if (fallbackReason && original) return read(original);
+    try {
+      const result = await read(await endpoint());
+      if (delegated && !fallbackReason) deliveryMode = 'client-proxy';
+      return result;
+    } catch (error) {
+      if (!original || !expected) throw error;
+      useOriginal();
+      return read(original);
+    }
   }
   const prefix = await raw(0, sizeProbe - 1);
   let header = parseMatroskaHeaderIndex(prefix.bytes);
@@ -145,32 +186,33 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     .filter(offset => offset >= header.segmentDataOffset && offset < prefix.size).sort((a, b) => a - b);
   if (!clusters.length || clusters.every(cluster => unmodified.has(cluster))) return;
   const cache = new Map<number, Promise<ByteWindow | null>>();
-  let strippedBytes = 0, retainedBytes = 0, deliveryMode: string | undefined;
 
   async function compactCluster(start: number, limit: number): Promise<ByteWindow | null> {
-    if (unmodified.has(start) || limit - start <= clusterHeaderProbe) return null;
+    if (fallbackReason || unmodified.has(start) || limit - start <= clusterHeaderProbe) return null;
     const probe = await raw(start, start + clusterHeaderProbe - 1, prefix);
     const header = matroskaElementHeader(probe.bytes);
     if (!header || header.id !== CLUSTER_ID || !Number.isFinite(header.payloadLength)) return null;
     const length = header.headerLength + header.payloadLength, end = start + length;
     if (end > limit || length > maxClusterBytes) return null;
-    for (const endpoint of [initialUrl, fallbackUrl]) {
-      if (!endpoint) continue;
+    for (const candidate of [initialUrl, fallbackUrl]) {
+      if (!candidate || fallbackReason) continue;
       try {
-        const url = new URL(endpoint);
+        const url = new URL(candidate === initialUrl ? await endpoint() : candidate);
         url.searchParams.set(descriptor.windowParameter, start + '-' + (end - 1));
         url.searchParams.set(descriptor.tracksParameter, keep.join(','));
         const headers = prefix.etag && !prefix.etag.startsWith('W/') ? { 'If-Range': prefix.etag } : undefined;
         const response = await fetchMedia(url, { headers });
         const original = parseContentRange(response.headers.get('X-Stream-Window-Range'));
         if (response.status !== 200 || original?.start !== start || original.end !== end - 1 || original.size !== prefix.size
-          || response.headers.get('X-Stream-Keep-Tracks') !== keep.join(',')) {
+          || response.headers.get('X-Stream-Keep-Tracks') !== keep.join(',')
+          || delegated && response.headers.get('X-Stream-Strip-Mode') !== 'client-proxy') {
           await response.body?.cancel();
-          continue;
+          throw Error('Invalid Cluster response');
         }
         const encoded = await boundedBody(response, Math.min(maxClusterBytes + clusterHeaderProbe, length + clusterHeaderProbe));
+        retainedBytes += encoded.length;
         const stripped = matroskaElementHeader(encoded);
-        if (stripped?.id !== CLUSTER_ID || stripped.payloadLength !== Infinity) continue;
+        if (stripped?.id !== CLUSTER_ID || stripped.payloadLength !== Infinity) throw Error('Invalid compact Cluster');
         // Keep the original file coordinates with an EBML Void after the transmitted blocks.
         // The large zero-filled payload is synthesized in the IO reader and never stored or downloaded.
         const keptLength = header.headerLength + encoded.length - stripped.headerLength;
@@ -180,12 +222,12 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
         const bytes = new Uint8Array(keptLength);
         bytes.set(probe.bytes.subarray(0, header.headerLength));
         bytes.set(encoded.subarray(stripped.headerLength), header.headerLength);
-        retainedBytes += encoded.length + probe.bytes.length;
         strippedBytes += Math.max(0, length - encoded.length - probe.bytes.length);
-        deliveryMode = response.headers.get('X-Stream-Strip-Mode') ?? deliveryMode;
+        if (!fallbackReason) deliveryMode = response.headers.get('X-Stream-Strip-Mode') ?? deliveryMode;
         return { start, end, bytes, voidHeader };
       } catch {
         signal.throwIfAborted();
+        if (original) useOriginal();
       }
     }
     return null;
@@ -247,7 +289,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
         async stop() { this.#closed = true; this.#window = undefined; }
       }();
     },
-    stats: () => ({ retainedBytes, strippedBytes, strippedTracks: strippedBytes > 0 ? tracks.length - keep.length : 0, deliveryMode }),
+    stats: () => ({ retainedBytes, strippedBytes, strippedTracks: strippedBytes > 0 ? tracks.length - keep.length : 0, deliveryMode, fallbackReason }),
   };
 }
 

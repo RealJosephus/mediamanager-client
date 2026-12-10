@@ -188,6 +188,13 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         }
     }
 
+    func loadLibraryAudio(revision: UInt64, index: UInt32, format: String) throws -> String {
+        guard !protectedSource, !usingMovieSamples, let player,
+              let ids = mm_ios_player_library_audio(player, revision, index, format) else { throw NativePlaybackError("Library audio unavailable") }
+        defer { mm_ios_player_free_string(ids) }
+        return String(cString: ids)
+    }
+
     func loadRemoteSubtitle(revision: UInt64, url: String, title: String, language: String) throws -> UInt32 {
         guard let player else { throw NativePlaybackError("Open a movie first") }
         let id = mm_ios_player_add_remote_subtitle(player, revision, url, title, language)

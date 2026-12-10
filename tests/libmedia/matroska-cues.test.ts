@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readMatroskaRange } from '../../packages/libmedia-custom/src/cluster-window.ts';
+import { openMatroskaWindows, readMatroskaRange } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import {
   createCuesThumbnailScheduler, lookupCueByteRange, matroskaCuePacket, parseMatroskaCues, parseMatroskaHeaderIndex,
 } from '../../packages/libmedia-custom/src/matroska-cues.ts';
@@ -35,6 +35,66 @@ function concat(...arrays: readonly Uint8Array[]): Uint8Array {
   for (const a of arrays) { out.set(a, offset); offset += a.length; }
   return out;
 }
+
+test('renews a window lease, retires a refused endpoint and validates raw source coordinates on fallback', async () => {
+  const tracks = ebmlElement([0x16, 0x54, 0xae, 0x6b], concat(...[1, 2, 2].map((type, i) =>
+    ebmlElement([0xae], concat(ebmlElement([0xd7], ebmlUint(i + 1)), ebmlElement([0x83], ebmlUint(type)))))));
+  const cues = (offset: number) => ebmlElement([0x1c, 0x53, 0xbb, 0x6b], ebmlElement([0xbb], concat(
+    ebmlElement([0xb3], ebmlUint(0)), ebmlElement([0xb7], concat(ebmlElement([0xf7], ebmlUint(1)), ebmlElement([0xf1], Uint8Array.of(offset)))))));
+  const cluster = ebmlElement([0x1f, 0x43, 0xb6, 0x75], ebmlElement([0xec], new Uint8Array(120000).fill(42)));
+  const bytes = concat(ebmlElement([0x1a, 0x45, 0xdf, 0xa3], new Uint8Array()), ebmlElement([0x18, 0x53, 0x80, 0x67],
+    concat(tracks, cues(tracks.length + cues(0).length), cluster)));
+  const descriptor = { endpoint: 'https://proxy.example/stream?ticket=old', expiresAtMs: Date.now() + 100,
+    tracksParameter: 'keepTracks', windowParameter: 'window' };
+  const originalUrl = 'https://library.example/media?key=source';
+  assert.equal(await openMatroskaWindows({ descriptor, originalUrl, audioIndices: [3, 7], selectedAudioIndex: 7,
+    signal: new AbortController().signal, fetcher: () => assert.fail('A delegated read requires the owning slot') }), undefined);
+  let approvalChecks = 0, proxyReads = 0, originalReads = 0, refused = false, etag = '"edition"';
+  const stream = await openMatroskaWindows({ descriptor, originalUrl, audioIndices: [3, 7], selectedAudioIndex: 7,
+    signal: new AbortController().signal,
+    async renew() {
+      approvalChecks++;
+      return { ...descriptor, endpoint: 'https://proxy.example/stream?ticket=renewed', expiresAtMs: Date.now() + 300000 };
+    },
+    async fetcher(input, init) {
+      const url = new URL(String(input)), headers = new Headers(init?.headers);
+      assert.equal(init?.credentials, 'omit');
+      assert.equal(init?.redirect, 'error');
+      if (url.origin === 'https://proxy.example') {
+        assert.equal(refused, false, 'A refused endpoint must be retired for the rest of the session');
+        assert.equal(url.searchParams.get('ticket'), 'renewed');
+        proxyReads++;
+        if (url.searchParams.has('window')) {
+          assert.equal(url.searchParams.get('keepTracks'), '1,3');
+          refused = true;
+          return new Response(null, { status: 403 });
+        }
+      } else {
+        assert.equal(url.href, originalUrl);
+        assert.equal(headers.get('If-Range'), '"edition"');
+        originalReads++;
+      }
+      const range = /^bytes=(\d+)-(\d+)$/.exec(headers.get('Range') ?? '');
+      assert.ok(range);
+      const start = Number(range[1]), end = Math.min(Number(range[2]), bytes.length - 1);
+      return new Response(bytes.slice(start, end + 1), { status: 206, headers: { ETag: etag,
+        'Content-Range': 'bytes ' + start + '-' + end + '/' + bytes.length } });
+    } });
+  assert.ok(stream);
+  const io = stream.createLoader(class {}), output = new Uint8Array(512);
+  await io.seek(70000n);
+  assert.equal(await io.read(output), 512);
+  assert.deepEqual(output, bytes.subarray(70000, 70512));
+  assert.equal(approvalChecks, proxyReads);
+  assert.equal(refused, true);
+  assert.ok(proxyReads > 1 && originalReads === 1);
+  assert.equal(stream.stats().deliveryMode, 'server');
+  assert.ok(stream.stats().fallbackReason);
+  etag = '"replaced"';
+  await io.seek(66000n);
+  assert.ok(await io.read(output) < 0, 'A changed source entity cannot be spliced into this edition');
+  await io.stop();
+});
 
 test('parses Matroska SeekHead, Info TimestampScale and Cues into bounded keyframe byte ranges', () => {
   const ebmlHeader = ebmlElement([0x1a, 0x45, 0xdf, 0xa3], Uint8Array.of());

@@ -292,6 +292,18 @@ final class TVPlaybackView: ExpoView {
         }
     }
 
+    func loadLibraryAudio(revision: Int, index: Int, format: String) throws -> String {
+        guard !protectedSource, let player, let revision = UInt64(exactly: revision), let index = UInt32(exactly: index),
+              let ids = mm_ios_player_library_audio(player, revision, index, format) else { throw playbackError("Library audio unavailable") }
+        defer { mm_ios_player_free_string(ids) }
+        return String(cString: ids)
+    }
+
+    func audioDelay(_ revision: Int, _ milliseconds: Double) throws {
+        guard let player, let revision = UInt64(exactly: revision), mm_ios_player_track_delay(player, revision, false, milliseconds)
+          else { throw playbackError("Audio delay unavailable") }
+    }
+
     func loadRemoteSubtitle(revision: Int, url: String, title: String, language: String) throws -> Int {
         guard let player, let revision = UInt64(exactly: revision) else { throw playbackError("Cannot load the subtitle") }
         let id = mm_ios_player_add_remote_subtitle(player, revision, url, title, language)
@@ -336,6 +348,12 @@ public final class TVPlaybackModule: Module {
             AsyncFunction("playbackTracks") { (view: TVPlaybackView) in try view.tracks() }
             AsyncFunction("selectPlaybackTrack") { (view: TVPlaybackView, revision: Int, subtitle: Bool, id: Int) in
                 try view.selectTrack(revision: revision, subtitle: subtitle, id: id)
+            }
+            AsyncFunction("loadLibraryAudio") { (view: TVPlaybackView, revision: Int, index: Int, format: String) in
+                try view.loadLibraryAudio(revision: revision, index: index, format: format)
+            }
+            AsyncFunction("audioDelay") { (view: TVPlaybackView, revision: Int, milliseconds: Double) in
+                try view.audioDelay(revision, milliseconds)
             }
             AsyncFunction("loadRemoteSubtitle") { (view: TVPlaybackView, revision: Int, url: String, title: String, language: String) in
                 try view.loadRemoteSubtitle(revision: revision, url: url, title: title, language: language)

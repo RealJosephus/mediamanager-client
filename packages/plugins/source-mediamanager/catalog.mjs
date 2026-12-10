@@ -1,4 +1,5 @@
 // @ts-check
+import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 
 const pageSize = 40;
 const guid = /^(?:[\da-f]{32}|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})$/i;
@@ -947,6 +948,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
      */
     async prepare(itemId, position, supported, useDecoder = false, options = {}) {
       return serialized(async () => {
+        if (policy?.EnableMediaPlayback === false || /^0+$/.test(login.User.Id.replaceAll('-', ''))) throw new Error('forbidden');
         const requestedSourceId = typeof options?.mediaSourceId === 'string' ? options.mediaSourceId : itemId;
         const requestedBitrate = typeof options?.maxBitrate === 'number' && Number.isSafeInteger(options.maxBitrate) && options.maxBitrate > 0
           ? options.maxBitrate : undefined;
@@ -986,12 +988,12 @@ export async function connectCatalog({ address, username, password, deviceId, ve
             SubtitleProfiles: useDecoder ? [...embeddedSubtitleProfiles, ...externalSubtitleProfiles] : externalSubtitleProfiles,
           },
         }) })).json();
-        /** @typedef {{ Id?: string, Container?: string, Bitrate?: number, RequiresOpening?: boolean, SupportsDirectPlay?: boolean, SupportsTranscoding?: boolean, TranscodingUrl?: string, TranscodingSubProtocol?: string, TranscodingContainer?: string, Path?: string, Video3DFormat?: string, IsEncrypted?: boolean, TranscodeReasons?: string[], DefaultAudioStreamIndex?: number, MediaStreams?: unknown[] }} NegotiatedSource */
+        /** @typedef {{ Id?: string, Container?: string, Bitrate?: number, RequiresOpening?: boolean, IsInfiniteStream?: boolean, IsRemote?: boolean, Protocol?: string, SupportsDirectPlay?: boolean, SupportsTranscoding?: boolean, TranscodingUrl?: string, TranscodingSubProtocol?: string, TranscodingContainer?: string, Path?: string, Video3DFormat?: string, IsEncrypted?: boolean, TranscodeReasons?: string[], DefaultAudioStreamIndex?: number, MediaStreams?: unknown[] }} NegotiatedSource */
         const source = /** @type {NegotiatedSource | undefined} */ (Array.isArray(result.MediaSources)
           ? result.MediaSources.find(/** @param {NegotiatedSource} candidate */ candidate =>
             typeof candidate?.Id === 'string' && sameId(candidate.Id, requestedSourceId)) : undefined);
-        if (!source || source.RequiresOpening || !Array.isArray(source.MediaStreams)) throw new Error('unsupported');
-        /** @typedef {{ Type: string, Index?: number, Codec?: string, Title?: string, DisplayTitle?: string, Language?: string, IsDefault?: boolean, IsForced?: boolean, IsExternal?: boolean, IsAttachedPic?: boolean, IsEncrypted?: boolean, BitDepth?: number, Profile?: string, DeliveryMethod?: string, DeliveryUrl?: string }} Stream */
+        if (result.ErrorCode || !source || source.RequiresOpening || !Array.isArray(source.MediaStreams)) throw new Error('unsupported');
+        /** @typedef {{ Type: string, Index?: number, Path?: string, SupportsDirectPlay?: boolean, Codec?: string, Title?: string, DisplayTitle?: string, Language?: string, IsDefault?: boolean, IsForced?: boolean, IsExternal?: boolean, IsAttachedPic?: boolean, IsEncrypted?: boolean, BitDepth?: number, Profile?: string, DeliveryMethod?: string, DeliveryUrl?: string }} Stream */
         const streams = /** @type {Stream[]} */ (source.MediaStreams);
         /** @param {'Audio' | 'Subtitle'} type */
         function embeddedIndices(type) {
@@ -1045,26 +1047,35 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         // FFprobe can name several aliases for the same demuxer in the negotiated source.
         const containers = String(source.Container ?? '').toLowerCase().split(',').map(name => name.trim());
         const needsAvcDecoder = videoCodec === 'h264' && ((video?.BitDepth ?? 8) > 8 || /high (10|4:2:2|4:4:4)/i.test(video?.Profile ?? ''));
+        const { files: associated, tracks: associatedTracks } = metadata.protectedContent || source.IsInfiniteStream
+          ? { files: [], tracks: [] } : libraryAudio(source.Path, streams);
+        const localSidecars = useDecoder && options.supportsExternalAudio === true && source.Protocol === 'File'
+          && source.IsRemote === false && associated.length > 0;
+        const selectedSidecar = localSidecars && audio?.IsExternal && associatedTracks.some(track => track.index === audio.Index);
+        // MediaManager reports video eligibility separately. Only accept the file-backed, audio-only
+        // incompatibility of an authorized plan. Remote policy, bitrate and video failures keep their negotiated path.
+        const reasonsForSelection = source.TranscodingUrl && source.SupportsTranscoding === true
+          ? resolveServerUrl(source.TranscodingUrl, root).searchParams.get('TranscodeReasons') : undefined;
+        const separateVideo = selectedSidecar && video?.SupportsDirectPlay === true && source.Protocol === 'File'
+          && source.IsRemote === false && reasonsForSelection?.split(',').includes('AudioIsExternal')
+          && reasonsForSelection.split(',').every(reason => reason === 'AudioIsExternal' || reason === 'AudioCodecNotSupported');
         const format = needsAvcDecoder || audio?.IsExternal ? undefined : formats.find(entry => entry.codec === videoCodec &&
           entry.container.split(',').some(name => containers.includes(name)) &&
           (!audio || entry.audio === audioCodec && supported.includes(entry.audioMime)));
-        const decoder = useDecoder && !audio?.IsExternal ? playbackDecoders.find(entry => entry.Container.split(',').some(name => containers.includes(name)) &&
+        const decoder = useDecoder && (!audio?.IsExternal || selectedSidecar) ? playbackDecoders.find(entry => entry.Container.split(',').some(name => containers.includes(name)) &&
           entry.VideoCodec.split(',').includes(videoCodec) && (!audio || entry.AudioCodec.split(',').includes(audioCodec))) : undefined;
         const canDirectPlayLocally = Boolean(format || decoder);
-        const useDirectPlay = allowDirectPlay && Boolean(source.SupportsDirectPlay) && canDirectPlayLocally;
+        const useDirectPlay = allowDirectPlay && (source.SupportsDirectPlay === true || separateVideo) && canDirectPlayLocally;
         const sourceBitrate = typeof source.Bitrate === 'number' && Number.isFinite(source.Bitrate) && source.Bitrate > 0 ? source.Bitrate : undefined;
         const audioIndices = embeddedIndices('Audio');
         const embeddedSubtitleIndices = embeddedIndices('Subtitle');
         const audioTracks = audioStreams.filter(stream => !stream.IsExternal && typeof stream.Index === 'number' && Number.isSafeInteger(stream.Index) && stream.Index >= 0)
-          .map(stream => ({
-            index: /** @type {number} */ (stream.Index),
-            title: typeof stream.Title === 'string' && stream.Title.trim() ? stream.Title.trim() : undefined,
-            language: typeof stream.Language === 'string' && stream.Language.trim() ? stream.Language.trim() : undefined,
-          }))
+          .map(libraryAudioTrack).concat(associatedTracks)
           .sort((a, b) => a.index - b.index);
-        const audioIndex = audio?.Index !== undefined && audioIndices.includes(audio.Index) ? audio.Index : undefined;
+        const audioIndex = audio?.Index !== undefined && audioTracks.some(track => track.index === audio.Index) ? audio.Index : undefined;
         if (typeof result.PlaySessionId !== 'string' || !guid.test(result.PlaySessionId)) throw new Error('response');
         if (useDirectPlay) {
+          const externalAudio = localSidecars ? associated : [];
           const externalSubtitles = collectExternalSubtitles(Boolean(decoder && !format));
           const subtitleIndices = [...new Set([...embeddedSubtitleIndices, ...externalSubtitles.map(entry => entry.index)])].sort((a, b) => a - b);
           const qualities = buildQualities(sourceBitrate, true, Boolean(source.SupportsTranscoding && canPlayHls), false, undefined);
@@ -1074,7 +1085,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
           url.search = new URLSearchParams({ Static: 'true', MediaSourceId: String(source.Id), DeviceId: deviceId,
             PlaySessionId: playback.id, ApiKey: token }).toString();
           const delivery = await resolveDelivery(url);
-          const matroskaWindows = delivery.streamStripStats && containers.some(value => value === 'mkv' || value === 'matroska')
+          const matroskaWindows = !externalAudio.length && delivery.streamStripStats && containers.some(value => value === 'mkv' || value === 'matroska')
             ? { endpoint: delivery.url, fallbackEndpoint: delivery.fallbackUrl,
               windowParameter: 'mkvWindow', tracksParameter: 'mkvTracks' } : undefined;
           // The capability probe uses a baseline AVC sample. The actual AVC configuration is in the MP4.
@@ -1082,6 +1093,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
             ...metadata, id: playback.id, mediaSourceId: playback.sourceId, ...delivery, matroskaWindows,
             contentType: format?.codec === 'h264' ? 'video/mp4' : format?.mime,
             extension: decoder?.extension, hasAudio: Boolean(audio), audioIndices, subtitleIndices, audioIndex, audioTracks,
+            ...(externalAudio.length ? { externalAudio } : associatedTracks.length ? { serverAudioSelection: true } : {}),
             externalSubtitles, playMethod: /** @type {PlayMethod} */ ('DirectPlay'), isHls: false, qualities, selectedQualityId: 'original',
           };
         }
@@ -1110,6 +1122,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         return {
           ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: transcodeUrl.href, contentType, extension, hasAudio: Boolean(audio),
           audioIndices, subtitleIndices, audioIndex, audioTracks, externalSubtitles, playMethod, isHls, qualities, selectedQualityId,
+          ...(associatedTracks.length ? { serverAudioSelection: true } : {}),
         };
       });
     },

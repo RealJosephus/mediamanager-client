@@ -1,18 +1,27 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { once } from 'node:events';
+import { createServer, request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
+import { makeLibraryAudioFixture } from './library-audio-fixture.mjs';
+import { verifyUpstreamAudio } from './upstream-audio.mjs';
 import { verifyUpstreamBooks } from './upstream-books.mjs';
 import * as emby from '../../packages/plugins/source-emby/catalog.mjs';
+import { verifyEmbyAdmin } from './upstream-emby-admin.mjs';
 import * as jellyfin from '../../packages/plugins/source-jellyfin/catalog.mjs';
+import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 
 const { SOURCE_KIND: kind, SOURCE_VERSION: version, SOURCE_ADDRESS: address, SOURCE_MEDIA: media } = process.env;
 const plugins = { emby, jellyfin };
 const title = 'The Observatory';
+const mkvTitle = 'Mountain Soundtracks';
 
 async function eventually(description, read) {
   const deadline = Date.now() + 120_000;
@@ -30,6 +39,7 @@ test('upstream source respects playback authorization and persists supported ses
   assert.equal(root.hostname, '127.0.0.1', 'Provision only a disposable loopback server');
   if (kind === 'emby') root.pathname = '/emby/';
   const plugin = plugins[kind];
+  await makeLibraryAudioFixture(media);
   const folder = join(media, title + ' (2026)');
   await mkdir(folder, { recursive: true });
   const file = join(folder, title + ' (2026).mp4');
@@ -37,6 +47,13 @@ test('upstream source respects playback authorization and persists supported ses
     '-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono', '-t', '600', '-c:v', 'libx264', '-profile:v', 'baseline',
     '-c:a', 'aac', '-b:a', '16k', '-movflags', '+faststart', file]);
   await writeFile(join(folder, 'movie.nfo'), '<movie><title>' + title + '</title><year>2026</year><lockdata>true</lockdata></movie>');
+  const mkvFolder = join(media, mkvTitle + ' (2026)');
+  await mkdir(mkvFolder);
+  const mkv = join(mkvFolder, mkvTitle + ' (2026).mkv');
+  execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=8',
+    '-f', 'lavfi', '-i', 'sine=frequency=480:sample_rate=48000', '-f', 'lavfi', '-i', 'sine=frequency=960:sample_rate=48000',
+    '-t', '6', '-map', '0:v', '-map', '1:a', '-map', '2:a', '-c:v', 'libx264', '-g', '8', '-c:a', 'pcm_s16le', mkv]);
+  await writeFile(join(mkvFolder, 'movie.nfo'), '<movie><title>' + mkvTitle + '</title><year>2026</year><lockdata>true</lockdata></movie>');
 
   const info = await eventually('startup', async () => {
     try {
@@ -72,6 +89,8 @@ test('upstream source respects playback authorization and persists supported ses
   assert.ok(token);
   const guest = 'Library reader';
   await admin('Users/New', 'POST', { Name: guest });
+  if (kind === 'emby') await t.test('declarative administration on the official server', child =>
+    verifyEmbyAdmin(child, { root, version, admin, eventually, username, password, guest }));
   if (process.env.SOURCE_BOOKS) {
     await t.test('book ranges and reading state stay with the originating account', child => verifyUpstreamBooks(child, {
       kind, version, root, serverId: info.Id, plugin, admin, eventually, guest, directory: process.env.SOURCE_BOOKS,
@@ -79,7 +98,7 @@ test('upstream source respects playback authorization and persists supported ses
     }));
   }
   await admin('Library/VirtualFolders?name=Movies&collectionType=movies&refreshLibrary=false', 'POST', {
-    LibraryOptions: { PathInfos: [{ Path: '/media' }], EnableRealtimeMonitor: false, EnableInternetProviders: false,
+    LibraryOptions: { PathInfos: [{ Path: process.env.SOURCE_SERVER_MEDIA ?? '/media' }], EnableRealtimeMonitor: false, EnableInternetProviders: false,
       TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: [] }] },
   });
   await admin('Library/Refresh', 'POST');
@@ -88,6 +107,10 @@ test('upstream source respects playback authorization and persists supported ses
     const page = await (await admin('Items?' + query)).json();
     return page.Items.some(item => item.Name === title && item.MediaSources?.some(source => source.RunTimeTicks > 0));
   });
+
+  await t.test('sidecar choices follow the edition playback grant', child => verifyUpstreamAudio(child, {
+    root, plugin, guest, eventually, kind, version, storage: createScopedStorage(createMemoryBackend(), 'source-' + kind, 'sidecars'),
+  }));
 
   const writes = [];
   let planDenied = false;
@@ -157,4 +180,99 @@ test('upstream source respects playback authorization and persists supported ses
   assert.equal(untouched.UserData.PlaybackPositionTicks, 0);
   assert.deepEqual(writes, ['Users/AuthenticateByName', 'Items/' + id + '/PlaybackInfo',
     'Sessions/Playing', 'Sessions/Playing/Progress', 'Sessions/Playing/Stopped']);
+  await checkProfileWindows(t, root, plugin, reader, guest, mkv);
 });
+
+async function checkProfileWindows(t, root, plugin, reader, username, mkv) {
+  const { createNodeProxyServer } = await import(pathToFileURL(resolve(process.env.MEDIAMANAGER_PROXY_ROOT ?? '.test-input/proxy', 'src/node-server.mjs')).href);
+  const work = await mkdtemp(join(tmpdir(), 'upstream-mkv-'));
+  t.after(() => rm(work, { recursive: true, force: true }));
+  async function listen(server) {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+    return 'http://127.0.0.1:' + server.address().port;
+  }
+  const origin = 'https://player.example';
+  const env = { PROXY_SIGNING_SECRET: randomUUID(), PROXY_SEALING_SECRET: randomUUID(), ALLOW_PRIVATE_UPSTREAM: true,
+    ALLOWED_ORIGINS: origin };
+  const proxy = createNodeProxyServer({ env });
+  env.CLIENT_PROXY_PUBLIC_URL = await listen(proxy);
+  // Mount the issuer at the media API origin as in a self-hosted reverse proxy.
+  let issued = 0;
+  const gateway = await listen(createServer((req, res) => {
+    if (req.url === root.pathname + 'mediamanager-proxy/tickets') {
+      issued++;
+      proxy.emit('request', req, res);
+      return;
+    }
+    const upstream = request({ host: root.hostname, port: root.port, path: req.url, method: req.method,
+      headers: { ...req.headers, host: root.host } }, reply => { res.writeHead(reply.statusCode, reply.headers); reply.pipe(res); });
+    upstream.on('error', () => res.destroy());
+    res.on('close', () => upstream.destroy());
+    req.pipe(upstream);
+  }));
+  const api = gateway + root.pathname;
+  env.CLIENT_PROXY_PROFILES = JSON.stringify([{ source: api, userId: reader.userId, revision: randomUUID() }]);
+  const context = { deviceId: randomUUID(), appVersion: '1.0', locale: 'en-US',
+    storage: createScopedStorage(createMemoryBackend(), 'source-' + kind, 'opt-in'),
+    async fetch(input, init) {
+      const url = new URL(input);
+      assert.equal(url.origin, gateway);
+      const headers = new Headers(init.headers);
+      headers.set('Origin', origin);
+      const response = await fetch(url, { ...init, headers });
+      if (url.pathname.endsWith('/mediamanager-proxy/tickets') && !response.ok) {
+        t.diagnostic('Proxy ticket issuer returned HTTP ' + response.status);
+      }
+      return response;
+    } };
+  await plugin.connectSource({ address: gateway, username, password: '', externalProxy: true, externalProxyUrl: env.CLIENT_PROXY_PUBLIC_URL }, context);
+  const opted = await plugin.restoreSource(context);
+  try {
+    const item = await eventually('indexed Matroska', async () => (await opted.browseMovies(mkvTitle, 0)).entries.find(e => e.title === mkvTitle));
+    const options = { supportsMatroskaWindows: true };
+    const off = await reader.prepare(item.id, 0, plugin.playbackTypes, true, options);
+    assert.equal(off.matroskaWindows, undefined);
+    await reader.update(off.id, 'stop', 0, true);
+    const native = await opted.prepare(item.id, 0, plugin.playbackTypes, true);
+    assert.equal(native.matroskaWindows, undefined);
+    await opted.update(native.id, 'stop', 0, true);
+    assert.equal(issued, 0);
+    for (const ordinal of [0, 1]) {
+      const audioStreamIndex = native.audioIndices[ordinal];
+      const stream = await opted.prepare(item.id, 0, plugin.playbackTypes, true, { ...options, audioStreamIndex });
+      assert.equal(stream.playMethod, 'DirectPlay');
+      assert.equal(new URL(stream.url).origin, gateway);
+      assert.ok(stream.matroskaWindows, 'The same-origin issuer must authorize the actual server response');
+      assert.equal(new URL(stream.matroskaWindows.endpoint).origin, env.CLIENT_PROXY_PUBLIC_URL);
+      await opted.update(stream.id, 'start', 0, false, { audio: audioStreamIndex });
+      const windows = await openMatroskaWindows({ descriptor: stream.matroskaWindows, originalUrl: stream.url, signal: t.signal,
+        audioIndices: stream.audioIndices, selectedAudioIndex: audioStreamIndex,
+        renew: () => opted.renewMatroskaWindows(stream.id, stream.matroskaWindows.endpoint),
+        fetcher: (input, init) => { const headers = new Headers(init.headers); headers.set('Origin', origin); return fetch(input, { ...init, headers }); } });
+      assert.ok(windows);
+      const io = windows.createLoader(class {}), buffer = Buffer.alloc(32768);
+      const output = join(work, 'audio-' + ordinal + '.mkv'), file = await open(output, 'w');
+      try {
+        assert.equal(await io.open(), 0);
+        const size = Number(await io.size());
+        for (let position = 0; position < size;) {
+          const n = await io.read(buffer);
+          assert.ok(n > 0);
+          await file.writeFile(buffer.subarray(0, n));
+          position += n;
+        }
+      } finally { await file.close(); await io.stop(); }
+      assert.equal(windows.stats().deliveryMode, 'client-proxy');
+      assert.ok(windows.stats().strippedBytes > 0);
+      const hash = (file, track) => execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-map', track, '-f', 'hash', '-'], { encoding: 'utf8' });
+      for (const track of ['0:v:0', '0:a:' + ordinal]) assert.equal(hash(output, track), hash(mkv, track));
+      assert.notEqual(hash(output, '0:a:' + (1 - ordinal)), hash(mkv, '0:a:' + (1 - ordinal)));
+      const current = await opted.renewMatroskaWindows(stream.id, stream.matroskaWindows.endpoint);
+      assert.equal(current?.endpoint, stream.matroskaWindows.endpoint);
+      await opted.update(stream.id, 'stop', 1, true, { audio: audioStreamIndex });
+      assert.equal(await opted.renewMatroskaWindows(stream.id, stream.matroskaWindows.endpoint), undefined);
+    }
+  } finally { await opted.signOut(); }
+}

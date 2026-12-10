@@ -7,10 +7,19 @@ import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { AppState, Image, StyleSheet, Text, TVFocusGuideView, useTVEventHandler, View, type ViewProps } from "react-native";
 import { Action } from "./Action";
-import { PlaybackMenus, type TrackControls } from "./PlaybackMenus";
+import { nativeLibraryAudio } from '../tauri/playback/library-audio';
+import { PlaybackMenus, type LibraryAudioControls, type TrackControls } from "./PlaybackMenus";
+import { ForegroundMask } from './ForegroundMask';
+import type { TVMaskTarget } from './MaskedCommentWindow';
+import type { MaskPlan } from '@mediamanager/host-core/video-mask';
+import type { NativeMaskUpdate } from '../tauri/playback/foreground-mask';
+import { PlaybackFilters } from './PlaybackFilters';
+import type { PlaybackFilterKind } from '@mediamanager/plugin-sdk';
+import { VideoShaders } from './VideoShaders';
 import { DanmakuControls } from './DanmakuControls';
 import { DanmakuOverlay, type CommentDisplay } from './DanmakuOverlay';
 import type { CommentMedia } from './danmaku-media';
+import type { ShaderTier } from '@mediamanager/host-core/video-shaders';
 import type { CachedMedia } from "./media-files";
 import type { SourceExternalSubtitle, SourceMediaSegment, SourcePreparedStream, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
 import type { PlaybackTracks } from '../tauri/playback/tracks';
@@ -22,6 +31,11 @@ const SEEK_ACCUMULATION_WINDOW_MS = 1000;
 
 interface PlaybackHandle extends TrackControls {
   openNetwork(url: string, title: string, position: number, paused: boolean, protectedContent: boolean): Promise<void>;
+  updateForegroundMask(revision: number, update: string): Promise<void>;
+  playbackFilter(revision: number, request: string): Promise<string>;
+  setVideoShaders(revision: number, selection: string): Promise<void>;
+  loadLibraryAudio(revision: number, index: number, format: string): Promise<string>;
+  audioDelay(revision: number, milliseconds: number): Promise<void>;
   loadRemoteSubtitle(revision: number, url: string, title: string, language: string): Promise<number>;
   playbackState(includeStatistics: boolean): Promise<string>;
   setPaused(value: boolean | null): Promise<void>;
@@ -29,6 +43,10 @@ interface PlaybackHandle extends TrackControls {
   setVideoOutputMode(mode: OutputMode): Promise<void>;
 }
 export interface PlaybackState {
+  videoMaskProviders?: string[];
+  playbackFilters?: PlaybackFilterKind[];
+  videoShaderAvailable?: boolean;
+  videoShaderTier?: ShaderTier;
   buffering?: boolean;
   error?: string;
   trackRevision?: number;
@@ -45,8 +63,11 @@ export interface NetworkPlayback {
   comments?: CommentMedia;
   group?: GroupPlayback;
   failed?(): void;
-  stream: SourcePreparedStream;
+  stream: SourcePreparedStream & { slotId?: string };
   position: number;
+  paused?: boolean;
+  audioDelay?: number;
+  selectServerAudio?(index: number, delay: number): Promise<void>;
   audioOnly?: boolean;
   segments?: readonly SourceMediaSegment[];
   timelinePreview?: SourceTimelinePreview;
@@ -86,6 +107,31 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
   const [statistics, setStatistics] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [comments, setComments] = useState<CommentDisplay>();
+  const [mask, setMask] = useState<{ revision: number; plan: MaskPlan }>();
+  const [maskError, setMaskError] = useState(false);
+  const maskQueue = useRef(Promise.resolve());
+  const maskRevision = state?.trackRevision;
+  const eligibleMasks = network?.stream.protectedContent ? undefined : state?.videoMaskProviders;
+  const activePlan = mask && mask.revision === maskRevision && eligibleMasks?.includes(mask.plan.pluginId) ? mask.plan : undefined;
+  useEffect(() => {
+    if (mask && !activePlan) {
+      setMask(undefined);
+      setMaskError(mask.revision === maskRevision);
+    }
+  }, [mask, activePlan, maskRevision]);
+  const maskTarget = useMemo<TVMaskTarget | undefined>(() => {
+    if (!activePlan || !maskRevision) return;
+    return { plan: activePlan, failed() { setMaskError(true); setMask(undefined); },
+      update(message: NativeMaskUpdate) {
+        const handle = surface.current;
+        const task = maskQueue.current.then(() => {
+          if (!handle) throw new Error('Foreground mask surface unavailable');
+          return handle.updateForegroundMask(maskRevision, JSON.stringify(message));
+        });
+        maskQueue.current = task.catch(() => {});
+        return task;
+      } };
+  }, [activePlan, maskRevision]);
   const [commentError, setCommentError] = useState(false);
   const showComments = useCallback((display: CommentDisplay | undefined) => {
     setCommentError(false); setComments(display);
@@ -104,6 +150,36 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
   const triedFallback = useRef(false);
   const externalIds = useRef(new Map<number, number>());
   const trackRevision = useRef(0);
+  const desiredAudio = useRef(network?.stream.audioIndex);
+  const audioDelay = useRef(network?.audioDelay ?? 0);
+  const nativeAudio = useMemo(() => {
+    const s = network?.stream;
+    if (s?.playMethod !== 'DirectPlay' || !s.externalAudio?.length || s.isLive || s.protectedContent) return;
+    return nativeLibraryAudio(s.externalAudio, s.audioIndices, s.audioTracks, async ({ revision, index, format }) => {
+      if (!surface.current) throw new Error(t('player:stateUnavailable'));
+      return surface.current.loadLibraryAudio(revision, index, format);
+    });
+  }, [network, t]);
+  const audioControls = useMemo<LibraryAudioControls | undefined>(() => {
+    if (!network || !(nativeAudio || network.stream.serverAudioSelection && network.selectServerAudio)) return;
+    return {
+      tracks: network.stream.audioTracks,
+      selected: list => nativeAudio ? nativeAudio.selected(list) : network.stream.audioIndex,
+      async select(index, list) {
+        if (!nativeAudio) { await network.selectServerAudio?.(index, audioDelay.current); return; }
+        const id = await nativeAudio.resolve(index, list);
+        if (!surface.current) throw new Error(t('player:stateUnavailable'));
+        await surface.current.selectPlaybackTrack(list.revision, false, id);
+        desiredAudio.current = index;
+      },
+      async delay(ms, revision) {
+        if (!surface.current) throw new Error(t('player:stateUnavailable'));
+        await surface.current.audioDelay(revision, ms);
+        audioDelay.current = ms;
+      },
+      milliseconds: () => audioDelay.current,
+    };
+  }, [network, nativeAudio, t]);
   const group = network?.group;
   const groupPlayer = useMemo(() => group && observeGroupPlayer(group), [group]);
   useEffect(() => () => groupPlayer?.close(), [groupPlayer]);
@@ -140,7 +216,7 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
         if (handle) {
           if (network) {
             if (network.stream.isLive && !liveDeadline.current) liveDeadline.current = Date.now() + 30000;
-            remoteOpen.current ??= handle.openNetwork(network.stream.url, item.name, network.position, !!group, !!network.stream.protectedContent);
+            remoteOpen.current ??= handle.openNetwork(network.stream.url, item.name, network.position, !!group || !!nativeAudio || !!network.paused, !!network.stream.protectedContent);
             await remoteOpen.current;
           }
           const value: PlaybackState = JSON.parse(await handle.playbackState(statistics));
@@ -155,6 +231,15 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
             if (network?.stream.isLive && !value.trackRevision && Date.now() >= liveDeadline.current) throw new Error('playback');
             if (network && (value.trackRevision || network.audioOnly && value.ended)) {
               if (value.trackRevision && value.trackRevision !== trackRevision.current) {
+                const first = !trackRevision.current;
+                if (nativeAudio && desiredAudio.current !== undefined) {
+                  const list: PlaybackTracks = JSON.parse(await handle.playbackTracks());
+                  if (list.revision !== value.trackRevision) throw new Error(t('player:stateUnavailable'));
+                  await handle.selectPlaybackTrack(list.revision, false, await nativeAudio.resolve(desiredAudio.current, list));
+                }
+                if (audioDelay.current) await handle.audioDelay(value.trackRevision, audioDelay.current);
+                if (first && nativeAudio && !network.paused && !group) await handle.setPaused(false);
+                if (!active) return;
                 trackRevision.current = value.trackRevision;
                 externalIds.current.clear();
               }
@@ -170,7 +255,7 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
                 };
                 const subtitle = list.tracks.find(track => track.kind === 'subtitle' && track.selected);
                 const remote = Array.from(externalIds.current).find(([, id]) => id === subtitle?.id);
-                return { audio: network.stream.playMethod === 'DirectPlay' ? selected('audio', network.stream.audioIndices) : network.stream.audioIndex,
+                return { audio: nativeAudio ? nativeAudio.selected(list) : network.stream.playMethod === 'DirectPlay' ? selected('audio', network.stream.audioIndices) : network.stream.audioIndex,
                   subtitle: remote?.[0] ?? (subtitle ? selected('subtitle', network.stream.subtitleIndices) : -1) };
               });
             }
@@ -178,9 +263,9 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
         }
       } catch (reason) {
         const handle = surface.current;
-        if (active && handle && network?.stream.fallbackUrl && !triedFallback.current && !trackRevision.current) {
+        if (active && handle && !nativeAudio && network?.stream.fallbackUrl && !triedFallback.current && !trackRevision.current) {
           triedFallback.current = true;
-          remoteOpen.current = handle.openNetwork(network.stream.fallbackUrl, item.name, network.position, !!group, !!network.stream.protectedContent);
+          remoteOpen.current = handle.openNetwork(network.stream.fallbackUrl, item.name, network.position, !!group || !!nativeAudio || !!network.paused, !!network.stream.protectedContent);
           void remoteOpen.current.catch(() => undefined);
         } else if (active) {
           setPollError(reason instanceof Error && reason.message ? reason.message : t('player:stateUnavailable'));
@@ -191,7 +276,7 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
     }
     void read();
     return () => { active = false; clearTimeout(timer); };
-  }, [surfaceAttached, item.uri, item.name, network, statistics, t, group, groupPlayer]);
+  }, [surfaceAttached, item.uri, item.name, network, statistics, t, group, groupPlayer, nativeAudio]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", nextState => {
@@ -223,6 +308,14 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
   }, [t, wakeOsd]);
 
   const canSeek = Boolean(!network?.stream.isLive && state && state.seekable !== false && Number.isFinite(state.duration) && state.duration > 0);
+  const dispatchFilter = useCallback(async (revision: number, request: string) => {
+    if (!surface.current) throw new Error('Playback surface unavailable');
+    return surface.current.playbackFilter(revision, request);
+  }, []);
+  const applyShader = useCallback(async (revision: number, selection: string) => {
+    if (!surface.current) throw new Error('Video shader surface unavailable');
+    await surface.current.setVideoShaders(revision, selection);
+  }, []);
   const seekBy = useCallback((delta: number) => {
     if (!canSeek || !state) return;
     const now = Date.now();
@@ -274,9 +367,14 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
     ? (state.outputNotice.startsWith("Direct playback failed") ? t('player:directOutputFallback') : state.outputNotice)
     : "";
 
+  const filterControls = !!state?.trackRevision && !!state.playbackFilters?.length && !network?.stream.protectedContent &&
+    <PlaybackFilters key={'filters-' + state.trackRevision} revision={state.trackRevision} kinds={state.playbackFilters}
+      dispatch={dispatchFilter} interact={wakeOsd} onOpen={setMenuOpen} />;
+
   if (network?.audioOnly) return <View className={audioContent ? 'flex-1 gap-2' : 'gap-2'}>
-    {audioContent?.(rawTime, canSeek ? seconds => seekTo(Math.max(0, Math.min(duration, seconds))) : undefined)}
     {Surface && <Surface ref={surface} onSurfaceAttached={onSurfaceAttached} style={styles.audioSurface} />}
+    {filterControls}
+    {audioContent?.(rawTime, canSeek ? seconds => seekTo(Math.max(0, Math.min(duration, seconds))) : undefined)}
     <View className="flex-row items-center gap-3">
       <Action label={t(playLabel)} press={() => command(handle => handle.setPaused(null))} />
       {canSeek && !compactAudio && <>
@@ -290,9 +388,9 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
 
   return <View className="flex-1 bg-black">
     {Surface ? <Surface ref={surface} onSurfaceAttached={onSurfaceAttached} source={network ? undefined : item.uri} style={StyleSheet.absoluteFill} /> : null}
-    {comments && state?.trackRevision && !pollError && !(pendingSeek.current && Date.now() < pendingSeek.current.expiresAt
-      && Math.abs(state.time - pendingSeek.current.target) > 1)
-      ? <DanmakuOverlay display={comments} state={state} failed={commentFailed} /> : null}
+    {comments && state?.trackRevision && !pollError && (maskTarget || !(pendingSeek.current && Date.now() < pendingSeek.current.expiresAt
+      && Math.abs(state.time - pendingSeek.current.target) > 1))
+      ? <DanmakuOverlay display={comments} state={state} failed={commentFailed} mask={maskTarget} /> : null}
     {segment && <View className="absolute z-10 items-end" style={{ bottom: 116 + insets.paddingVertical, end: insets.paddingHorizontal }}>
       <Action primary onFocus={wakeOsd} label={segment.label || t(skipSegmentLabel[segment.kind])} press={() => {
         setPreferTransport(true);
@@ -302,6 +400,10 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
     <View pointerEvents="box-none" className="flex-1 justify-between" style={[insets, !osdVisible && styles.osdHidden]}>
       <TVFocusGuideView autoFocus style={styles.headerRow}>
         <Text numberOfLines={1} ellipsizeMode="tail" style={styles.titleText} className="text-osd text-lg px-3 py-1">{item.name}</Text>
+        {comments && maskRevision && !!eligibleMasks?.length && <ForegroundMask key={maskRevision}
+          available={eligibleMasks} scope={commentMedia?.scope ?? 'local'} selected={activePlan} failed={maskError}
+          change={plan => { setMaskError(false); setMask(plan ? { revision: maskRevision, plan } : undefined); }}
+          interact={wakeOsd} onOpen={setMenuOpen} />}
         {commentMedia && !network?.stream.isLive && <DanmakuControls key={commentMedia.scope + '/' + item.uri}
           media={commentMedia} duration={duration} interact={wakeOsd} onOpen={setMenuOpen} show={showComments} rendererError={commentError} />}
         <Action overlay onFocus={wakeOsd} label={t(group ? 'player:stop' : 'player:backToVideos')} press={close} />
@@ -314,9 +416,14 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
           {[state.statistics.output, state.statistics.hardwareDecoder, state.statistics.videoCodec].filter(Boolean).join(" · ")}
         </Text> : null}
         {statistics && formattedNotice ? <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">{formattedNotice}</Text> : null}
+        {filterControls}
+        {!!state?.trackRevision && state.videoShaderAvailable && !network?.stream.protectedContent &&
+          <VideoShaders key={state.trackRevision} revision={state.trackRevision} tier={state.videoShaderTier ?? 'fast'} scope={network?.stream.slotId}
+            interact={wakeOsd} onOpen={setMenuOpen} apply={applyShader} />}
+        {/* Up from the transport reaches the track and chapter controls on either video output. */}
         <PlaybackMenus key={item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
           chapterTime={canSeek ? state?.time : undefined} seek={seekTo} onOpenChange={setMenuOpen} onInteract={wakeOsd}
-          external={network?.stream.externalSubtitles} loadExternal={network ? loadExternal : undefined} />
+          libraryAudio={audioControls} external={network?.stream.externalSubtitles} loadExternal={network ? loadExternal : undefined} />
         {preview && unavailableSheet !== preview.url && <View pointerEvents="none" style={{ width: previewWidth, height: previewHeight, overflow: 'hidden' }}>
           <Image source={{ uri: preview.url }} resizeMode="stretch" accessible={false} onError={() => setUnavailableSheet(preview.url)}
             style={{ position: 'absolute', width: previewWidth * preview.columns, height: previewHeight * preview.rows,

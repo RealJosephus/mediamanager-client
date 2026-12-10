@@ -1,4 +1,8 @@
 // @ts-check
+import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
+import { profileMatroskaProxy } from '../matroska-proxy.mjs';
+import { authorizationHeader, clientName } from '../media-browser-auth.mjs';
+import { currentAdmin, embyAdmin } from './admin.mjs';
 
 const pageSize = 40;
 const hlsMime = 'application/vnd.apple.mpegurl';
@@ -252,21 +256,12 @@ function readThumbnails(data, itemId, version, root, token) {
   if (frames.length) return { kind: 'images', aspectRatio: Number.isFinite(aspectRatio) && aspectRatio > 0 ? aspectRatio : 16 / 9, frames };
 }
 
-/**
- * @param {string} deviceId
- * @param {string} [clientVersion]
- * @param {string} [deviceName]
- */
-function authorizationHeader(deviceId, clientVersion = '4.8.10.0', deviceName = 'Web browser') {
-  return 'MediaBrowser Client="Emby Web", Device="' + encodeURIComponent(deviceName) +
-    '", DeviceId="' + encodeURIComponent(deviceId) + '", Version="' + encodeURIComponent(clientVersion) + '"';
-}
 
 /**
- * Connect to an official Emby server using standard Emby Web headers and /emby/ routes.
- * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, clientVersion?: string, deviceName?: string, transport?: typeof fetch }} input
+ * Connect to an Emby server with the user's account.
+ * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, clientVersion?: string, deviceName?: string, transport?: typeof fetch, proxyStorage?: import('../../plugin-sdk/src/index.ts').ScopedStorage, locale?: string, restored?: boolean }} input
  */
-export async function connectEmby({ address, username, password, deviceId, clientVersion = '4.8.10.0', deviceName = 'Web browser', loginSnapshot, transport = fetch }) {
+export async function connectEmby({ address, username, password, deviceId, clientVersion, deviceName, loginSnapshot, transport = fetch, proxyStorage, locale = 'en-US', restored = false }) {
   const root = embyRoot(address);
   const authHeader = authorizationHeader(deviceId, clientVersion, deviceName);
   let token = '';
@@ -277,6 +272,8 @@ export async function connectEmby({ address, username, password, deviceId, clien
       'X-Emby-Authorization': token ? authHeader + ', Token="' + token + '"' : authHeader,
     });
     if (token) headers.set('X-Emby-Token', token);
+    const ifMatch = options?.headers && new Headers(options.headers).get('If-Match');
+    if (ifMatch) headers.set('If-Match', ifMatch);
     if (options?.body) headers.set('Content-Type', 'application/json');
     let response;
     try {
@@ -287,7 +284,8 @@ export async function connectEmby({ address, username, password, deviceId, clien
     } catch {
       throw new Error('request');
     }
-    if (!response.ok) throw Object.assign(new Error(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' : 'request'), { status: response.status });
+    if (!response.ok) throw Object.assign(new Error(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' :
+      response.status === 412 || response.status === 409 ? 'configuration-changed' : 'request'), { status: response.status });
     return response;
   }
 
@@ -333,6 +331,15 @@ export async function connectEmby({ address, username, password, deviceId, clien
   /** @type {Promise<void>} */
   let lifecycleLock = Promise.resolve();
   const policy = login.User.Policy;
+  /** @param {string} path @param {RequestInit} [options] */
+  async function adminRequest(path, options) {
+    if (!token) throw new Error('unauthorized');
+    return request(path, options);
+  }
+  const admin = serverId && policy?.IsAdministrator === true &&
+    (!restored || await currentAdmin(adminRequest, userId, serverId).catch(() => false))
+    ? embyAdmin(adminRequest, userId, serverId, locale) : undefined;
+  const proxy = proxyStorage && profileMatroskaProxy({ source: root, userId, deviceId, storage: proxyStorage, token: () => token, transport });
   const liveTv = liveTelevision({ request, userId: login.User.Id, token: () => token,
     resolveUrl: path => resolveEmbyUrl(path, root),
     canRecord: policy?.IsAdministrator === true || policy?.EnableLiveTvManagement !== false });
@@ -362,6 +369,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
   }
 
   async function finish() {
+    proxy?.stop();
     const current = playback;
     playback = undefined;
     if (!current) return;
@@ -602,12 +610,14 @@ export async function connectEmby({ address, username, password, deviceId, clien
   }
 
   return {
+    matroskaProxyBase: proxy?.proxyBase,
+    renewMatroskaWindows: proxy?.renew,
     /** @param {{ set(k: string, v: string): Promise<void> }} storage */
     persistSession: storage => storage.set('session', JSON.stringify({
       address,
       login: { AccessToken: token, ServerId: serverId, User: { Id: login.User.Id, Name: login.User.Name ?? username,
           Policy: { IsAdministrator: policy?.IsAdministrator, EnableLiveTvAccess: policy?.EnableLiveTvAccess,
-            EnableLiveTvManagement: policy?.EnableLiveTvManagement } } },
+            EnableLiveTvManagement: policy?.EnableLiveTvManagement, EnableMediaPlayback: policy?.EnableMediaPlayback } } },
     })),
     liveTv: policy?.EnableLiveTvAccess === false && !policy.IsAdministrator ? undefined : {
       ...liveTv.guide,
@@ -696,6 +706,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
     serverId,
     userId,
     bookReader,
+    admin,
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
     /** @param {'Movie' | 'Series'} itemType @param {string} search @param {number} offset */
     async browse(itemType, search, offset) {
@@ -885,6 +896,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
     /** @param {string} itemId @param {number} position @param {string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
     async prepare(itemId, position, supported, useDecoder = false, options = {}) {
       return serialized(async () => {
+        if (policy?.EnableMediaPlayback === false || /^0+$/.test(userId.replaceAll('-', ''))) throw new Error('forbidden');
         if (!isSafePathSegment(itemId)) throw new Error('response');
         if (options?.mediaSourceId !== undefined && !isSafePathSegment(options.mediaSourceId)) throw new Error('response');
         const requestedBitrate = typeof options?.maxBitrate === 'number' && Number.isSafeInteger(options.maxBitrate) && options.maxBitrate > 0
@@ -926,7 +938,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
         const source = Array.isArray(result.MediaSources)
           ? (requestedId ? result.MediaSources.find(/** @param {{ Id?: string }} c */ c => c?.Id === requestedId) : result.MediaSources[0])
           : undefined;
-        if (!source || source.RequiresOpening || typeof source.Id !== 'string' || typeof result.PlaySessionId !== 'string' || !result.PlaySessionId.trim()) {
+        if (result.ErrorCode || !source || source.RequiresOpening || typeof source.Id !== 'string' || typeof result.PlaySessionId !== 'string' || !result.PlaySessionId.trim()) {
           throw new Error('unsupported');
         }
         /** @typedef {{ Type?: string, Index?: number, Codec?: string, Title?: string, DisplayTitle?: string, Language?: string, IsDefault?: boolean, IsForced?: boolean, IsExternal?: boolean, IsAttachedPic?: boolean, IsEncrypted?: boolean, BitDepth?: number, Profile?: string, DeliveryMethod?: string, DeliveryUrl?: string }} EmbyStream */
@@ -978,12 +990,10 @@ export async function connectEmby({ address, username, password, deviceId, clien
           ?? audioStreams.find(s => s.IsDefault) ?? audioStreams[0];
         const audioIndices = embeddedIndices('Audio');
         const embeddedSubtitleIndices = embeddedIndices('Subtitle');
+        const { tracks: externalTracks } = metadata.protectedContent || source.IsInfiniteStream
+          ? { tracks: [] } : libraryAudio(source.Path, streams);
         const audioTracks = audioStreams.filter(s => !s.IsExternal && typeof s.Index === 'number' && Number.isSafeInteger(s.Index) && s.Index >= 0)
-          .map(s => ({
-            index: /** @type {number} */ (s.Index),
-            title: typeof s.Title === 'string' && s.Title.trim() ? s.Title.trim() : undefined,
-            language: typeof s.Language === 'string' && s.Language.trim() ? s.Language.trim() : undefined,
-          })).sort((a, b) => a.index - b.index);
+          .map(libraryAudioTrack).concat(externalTracks).sort((a, b) => a.index - b.index);
         const containers = String(source.Container ?? '').toLowerCase().split(',').map(c => c.trim()).filter(Boolean);
         const videoCodec = String(videoStream?.Codec ?? '').toLowerCase();
         const audioCodec = String(audio?.Codec ?? '').toLowerCase();
@@ -999,8 +1009,8 @@ export async function connectEmby({ address, username, password, deviceId, clien
         const hasMediaMetadata = Boolean(containers.length || videoStream || audioStreams.length);
         const canDirectPlayLocally = hasMediaMetadata ? Boolean(matchedFormat || matchedDecoder) : true;
         const sourceBitrate = typeof source.Bitrate === 'number' && Number.isFinite(source.Bitrate) && source.Bitrate > 0 ? source.Bitrate : undefined;
-        const audioIndex = audio?.Index !== undefined && audioIndices.includes(audio.Index) ? audio.Index : audioIndices[0];
-        if (allowDirectPlay && source.SupportsDirectPlay && canDirectPlayLocally) {
+        const audioIndex = audio?.Index !== undefined && audioTracks.some(track => track.index === audio.Index) ? audio.Index : audioIndices[0];
+        if (allowDirectPlay && source.SupportsDirectPlay === true && canDirectPlayLocally) {
           const externalSubtitles = collectExternalSubtitles(Boolean(matchedDecoder && !matchedFormat));
           const subtitleIndices = [...new Set([...embeddedSubtitleIndices, ...externalSubtitles.map(e => e.index)])].sort((a, b) => a - b);
           const qualities = buildQualities(sourceBitrate, true, Boolean(source.SupportsTranscoding && canPlayHls), false, undefined);
@@ -1009,10 +1019,15 @@ export async function connectEmby({ address, username, password, deviceId, clien
           url.search = new URLSearchParams({ Static: 'true', MediaSourceId: source.Id, DeviceId: deviceId, PlaySessionId: playback.id, 'X-Emby-Token': token }).toString();
           return {
             ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: url.href,
+            ...(options.supportsMatroskaWindows === true && matchedDecoder?.extension === 'mkv' && !matchedFormat
+              && containers.some(value => value === 'mkv' || value === 'matroska') && !source.IsInfiniteStream
+              && !metadata.protectedContent && audioIndices.length > 1 && audioIndex !== undefined
+              ? await proxy?.prepare({ itemId, mediaSourceId: source.Id, playSessionId: playback.id, audioStreamIndex: audioIndex,
+                directPlayProfile: matchedDecoder }) : undefined),
             contentType: matchedFormat?.codec === 'h264' ? 'video/mp4' : matchedFormat?.mime,
             extension: matchedDecoder?.extension,
             hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices,
-            audioIndex, audioTracks, externalSubtitles,
+            audioIndex, audioTracks, externalSubtitles, ...(externalTracks.length ? { serverAudioSelection: true } : {}),
             playMethod: playback.playMethod, isHls: false,
             qualities, selectedQualityId: 'original',
           };
@@ -1043,7 +1058,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
           ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: url.href,
           contentType, extension,
           hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices,
-          audioIndex: requestedAudio ?? audioIndex, audioTracks, externalSubtitles,
+          audioIndex: requestedAudio ?? audioIndex, audioTracks, externalSubtitles, ...(externalTracks.length ? { serverAudioSelection: true } : {}),
           playMethod: playback.playMethod, isHls,
           qualities, selectedQualityId,
         };
@@ -1104,7 +1119,7 @@ async function signInRequest(transport, url, options) {
 export async function beginDeviceSignIn(values, context) {
   const root = embyRoot(String(values.address ?? '').trim());
   const connect = new URL('https://connect.emby.media/service/');
-  const cloudHeaders = { 'X-Application': 'Emby Web/4.8.10.0' };
+  const cloudHeaders = { 'X-Application': clientName + '/' + context.appVersion };
   const formHeaders = { ...cloudHeaders, 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' };
   const { deviceId } = context;
   const pin = await signInRequest(fetch, new URL('pin', connect), {
@@ -1144,14 +1159,14 @@ export async function beginDeviceSignIn(values, context) {
 
       const exchange = new URL('Connect/Exchange', root);
       exchange.search = new URLSearchParams({
-        ConnectUserId: account.UserId, 'X-Emby-Client': 'Emby Web', 'X-Emby-Client-Version': '4.8.10.0',
-        'X-Emby-Device-Id': deviceId, 'X-Emby-Device-Name': 'Web browser', 'X-Emby-Token': server.AccessKey,
+        ConnectUserId: account.UserId, 'X-Emby-Client': clientName, 'X-Emby-Client-Version': context.appVersion,
+        'X-Emby-Device-Id': deviceId, 'X-Emby-Device-Name': clientName, 'X-Emby-Token': server.AccessKey,
       }).toString();
       const local = await signInRequest(transport, exchange, { signal });
       if (!isSafePathSegment(local?.LocalUserId) || typeof local.AccessToken !== 'string'
         || !/^[\w.-]+$/.test(local.AccessToken)) throw new Error('response');
       const user = await signInRequest(transport, new URL('Users/' + encodeURIComponent(local.LocalUserId), root), {
-        headers: { 'X-Emby-Authorization': authorizationHeader(deviceId) + ', Token="' + local.AccessToken + '"',
+        headers: { 'X-Emby-Authorization': authorizationHeader(deviceId, context.appVersion) + ', Token="' + local.AccessToken + '"',
           'X-Emby-Token': local.AccessToken }, signal,
       });
       if (user?.Id !== local.LocalUserId) throw new Error('response');
@@ -1166,6 +1181,7 @@ export async function restoreSource(context) {
   if (!serialized) throw new Error('unauthorized');
   const saved = /** @type {{ address?: unknown, login?: CatalogLogin } | null} */ (JSON.parse(serialized));
   if (typeof saved?.address !== 'string' || !saved.login) throw new Error('response');
+  if (context.address && embyRoot(context.address) !== embyRoot(saved.address)) throw new Error('forbidden');
   return openSource({ address: saved.address }, context, saved.login, true);
 }
 
@@ -1179,11 +1195,11 @@ async function openSource(values, context, loginSnapshot, restored = false) {
   const address = String(values.address ?? '').trim();
   const username = String(values.username ?? '');
   const password = String(values.password ?? '');
-  const externalProxy = values.externalProxy === true;
-  const client = await connectEmby({ address, username, password, deviceId: context.deviceId, loginSnapshot, transport: context.fetch });
+  const client = await connectEmby({ address, username, password, deviceId: context.deviceId, clientVersion: context.appVersion, loginSnapshot, transport: context.fetch,
+    proxyStorage: context.storage, locale: context.locale, restored });
   if (!restored) {
     try {
-      await context.storage.set('externalProxy', String(externalProxy));
+      await client.matroskaProxyBase?.(values.externalProxy === true ? String(values.externalProxyUrl ?? '') : null);
       await client.persistSession(context.storage);
     } catch (error) {
       await client.signOut().catch(() => undefined);
@@ -1199,6 +1215,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     username: client.name,
     playable: true,
     ...client.bookReader(context.storage),
+    ...client.admin,
     realtime: client.realtime,
     ...client.liveTv,
     /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
@@ -1223,6 +1240,8 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     browsePhotos: client.browsePhotos,
     /** @param {string} itemId @param {number} position @param {readonly string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
     prepare: (itemId, position, supported, useDecoder, options) => client.prepare(itemId, position, [...supported], useDecoder, options),
+    renewMatroskaWindows: client.renewMatroskaWindows,
+    matroskaProxyBase: client.matroskaProxyBase,
     /** @param {string} sessionId @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {{ audio?: number, subtitle?: number }} [tracks] */
     update: (sessionId, event, position, paused, tracks) => client.update(sessionId, event, position, paused, tracks),
     signOut: () => client.signOut(),

@@ -1,9 +1,31 @@
-import type { SourcePluginFieldValues, UiFieldValue, UiPathRule, UiSchemaDocument, UiSchemaField } from './index.ts';
+import type { SourcePluginFieldValues, UiFieldCondition, UiFieldValue, UiPathRule, UiSchemaDocument, UiSchemaField } from './index.ts';
 
 export const ruleFileLimit = 1024 * 1024;
 
+export function matchesUiCondition(rule: UiFieldCondition, actual: unknown) {
+  switch (rule.operator) {
+    case 'equal': return actual === rule.value;
+    case 'notEqual': return actual !== rule.value;
+    case 'greater': return typeof actual === 'number' && typeof rule.value === 'number' && actual > rule.value;
+    case 'greaterOrEqual': return typeof actual === 'number' && typeof rule.value === 'number' && actual >= rule.value;
+    case 'less': return typeof actual === 'number' && typeof rule.value === 'number' && actual < rule.value;
+    case 'lessOrEqual': return typeof actual === 'number' && typeof rule.value === 'number' && actual <= rule.value;
+    case 'isNull': return actual == null;
+    case 'hasValue': return actual != null && actual !== '';
+  }
+}
+
+function conditionsHold(field: UiSchemaField, effect: UiFieldCondition['effect'], values: Readonly<Record<string, unknown>>) {
+  return !field.conditions || field.conditions.every(rule => rule.effect !== effect ||
+    matchesUiCondition(rule, Object.hasOwn(values, rule.fieldId) ? values[rule.fieldId] : undefined));
+}
+
 export function isUiFieldVisible(field: UiSchemaField, values: Readonly<Record<string, unknown>>) {
-  return !field.visibleWhen || values[field.visibleWhen.fieldId] === field.visibleWhen.equals;
+  return (!field.visibleWhen || values[field.visibleWhen.fieldId] === field.visibleWhen.equals) && conditionsHold(field, 'visible', values);
+}
+
+export function isUiFieldEnabled(field: UiSchemaField, values: Readonly<Record<string, unknown>>) {
+  return conditionsHold(field, 'enabled', values);
 }
 
 export function isInputField(field: UiSchemaField) {
@@ -37,7 +59,7 @@ export function fieldValueError(field: UiSchemaField, value: unknown): string | 
   if (value === undefined) return field.required ? 'A value is required.' : undefined;
   if (value === '' && ['text', 'secret', 'number', 'directory-picker', 'rule-io'].includes(field.kind))
     return field.required ? 'A value is required.' : undefined;
-  const allowed = (item: string) => field.options?.some(option => option.value === item);
+  const allowed = (item: string) => field.options?.some(option => option.value === item && !option.disabled);
   switch (field.kind) {
     case 'text': case 'secret':
       if (typeof value !== 'string') return 'Enter text.';
@@ -111,7 +133,7 @@ export function defaultValuesForSchema(schema?: UiSchemaDocument): Record<string
 }
 
 function visibleInputs(schema: UiSchemaDocument | undefined, values: SourcePluginFieldValues) {
-  return schema?.sections.flatMap(section => section.fields.filter(field => isInputField(field) && isUiFieldVisible(field, values))) ?? [];
+  return schema?.sections.flatMap(section => section.fields.filter(field => isInputField(field) && isUiFieldVisible(field, values) && isUiFieldEnabled(field, values))) ?? [];
 }
 
 export function restoreSchemaValues(schema: UiSchemaDocument | undefined, saved: unknown) {

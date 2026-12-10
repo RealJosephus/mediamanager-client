@@ -1,0 +1,318 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createInterface } from 'node:readline';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+import { tvSources } from '../../apps/tv/source-runtime.ts';
+import { tvShaderCatalog } from '../../apps/tv/shader-runtime.ts';
+import { tvFilterCatalog } from '../../apps/tv/filter-runtime.ts';
+import { commentPort } from '../../apps/tv/danmaku-port.ts';
+import { createLibraryHub } from '../../packages/app-state/src/library.ts';
+import { ClientMediaStore } from '../../packages/sqlite-engine/src/index.ts';
+
+// The executable embeds DanmakuVM.h from the production TV module. No source interpreter fallback.
+const [, , executable, imageDirectory] = process.argv;
+assert.ok(executable, 'Pass the standalone TV Hermes driver');
+const driver = path.resolve(executable);
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const temp = await mkdtemp(path.join(tmpdir(), 'tv-plugin-test-'));
+const images = imageDirectory ?? temp;
+const files = new Map(), calls = [];
+let opens = 0, releases = 0;
+const processVMs = spawn(driver, ['--instances'], { stdio: ['pipe', 'pipe', 'inherit'] });
+const lines = createInterface({ input: processVMs.stdout })[Symbol.asyncIterator]();
+const exited = once(processVMs, 'exit');
+let queue = Promise.resolve();
+function send(method, id, payload = '') {
+  const next = queue.then(async () => {
+    processVMs.stdin.write([method, id, payload].join('\t') + '\n');
+    const line = await lines.next();
+    assert.equal(line.done, false, 'Native Hermes driver exited during ' + method);
+    return line.value;
+  });
+  queue = next.catch(() => {});
+  return next;
+}
+async function program(dir, output) {
+  const manifest = JSON.parse(await readFile(path.join(dir, 'manifest.json')));
+  const file = path.join(output, path.basename(dir) + '.hbc');
+  const bytes = await readFile(file);
+  assert.equal(bytes.readBigUInt64LE(), 0x1f1903c103bc1fc6n);
+  const image = bytes.toString('base64');
+  files.set(image, file);
+  return { manifest, bytecode: () => image };
+}
+async function open(image) {
+  const file = files.get(image);
+  assert.ok(file);
+  const id = ++opens;
+  await send('open', id, file);
+  return { exchange: input => send('exchange', id, input),
+    async release() { await send('release', id); releases++; } };
+}
+
+const user = '1'.repeat(32), movie = '2'.repeat(32), group = '3'.repeat(32), playback = '4'.repeat(32);
+const channel = '5'.repeat(32);
+const binary = Uint8Array.from({ length: 192 * 1024 + 19 }, (_, i) => i % 251);
+let address, pollMode = 'waiting', stallStarted, stallClosed, negotiation;
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url, address), route = url.pathname.replace(/^\/base\/(?:emby\/)?/, '');
+  const pieces = [];
+  for await (const bytes of req) pieces.push(bytes);
+  const body = Buffer.concat(pieces);
+  const json = (value, status = 200) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+  calls.push({ path: url.pathname, method: req.method, headers: req.headers, body });
+  const login = { User: { Id: user, Name: 'Viewer', Policy: { SyncPlayAccess: 'JoinGroups' } }, AccessToken: 'viewer-token', ServerId: 'server' };
+  if (route === 'Users/AuthenticateByName' || route === 'Users/AuthenticateWithQuickConnect') return json(login);
+  if (route === 'QuickConnect/Initiate') return json({ Code: '123456', Secret: 'private' });
+  if (route === 'QuickConnect/Connect') {
+    if (pollMode !== 'stall') return json({ Authenticated: pollMode === 'confirmed' });
+  }
+  if (route === 'stall' || route === 'QuickConnect/Connect') {
+    res.on('close', () => stallClosed.resolve());
+    stallStarted.resolve();
+    return;
+  }
+  if (route === 'forward') return res.writeHead(302, { Location: '/outside' }).end();
+  if (route === 'binary' && req.method === 'POST') return res.end(body);
+  if (route === 'binary') return res.end(binary);
+  if (route === 'drip') {
+    res.on('close', () => stallClosed.resolve());
+    res.write(Buffer.from([63]));
+    return;
+  }
+  if (route.endsWith('/Download')) return res.writeHead(206, { 'Content-Range': 'bytes 4-7/8', ETag: '"v1"' }).end(Buffer.from([0, 255, 128, 10]));
+  if (route === 'Items/' + movie + '/PlaybackInfo') {
+    return json({ PlaySessionId: playback, MediaSources: [
+    { Id: movie, Container: 'mp4', SupportsDirectPlay: true, MediaStreams: [{ Type: 'Video', Codec: 'h264' }] },
+    ] });
+  }
+  if (route === 'Items/' + channel + '/PlaybackInfo') return json({
+    PlaySessionId: playback, MediaSources: [{ Id: 'candidate', RequiresOpening: true, OpenToken: 'lease' }],
+  });
+  if (route === 'LiveStreams/Open') {
+    if (negotiation) { negotiation.entered.resolve(); await negotiation.resume.promise; }
+    return json({ MediaSource: { Id: movie, LiveStreamId: 'live-lease', RequiresClosing: true, SupportsTranscoding: true,
+      TranscodingUrl: new URL('Videos/channel/master.m3u8', address).href, TranscodingSubProtocol: 'hls' } });
+  }
+  if (route === 'LiveStreams/Close') return res.writeHead(204).end();
+  if (route === 'SyncPlay/List') return json([{ GroupId: group, GroupName: 'Sunday', State: 'Waiting', Participants: [] }]);
+  if (route === 'Users/Me/ExternalWatchHistory') return json(req.method === 'POST' ? { Accepted: 1 } : { Items: [], NextStartIndex: null });
+  if (route === 'System/Info/Public') return json({ Id: 'server' });
+  if (route === 'Connect/Exchange') return json({ LocalUserId: user, AccessToken: 'local-token' });
+  if (route === 'Users/' + user || route === 'Users/Me') return json(login.User);
+  if (url.pathname === '/metadata/discover/movie') return json({ total_pages: 1, results: [{ id: 8, title: 'Metadata result' }] });
+  if (route.startsWith('api/danmu/')) return res.end('<i>Captions 🌙</i>');
+  if (route.startsWith('Sessions/') || req.method === 'HEAD') return res.writeHead(204).end();
+  return json({ route }, 404);
+});
+const sqlite = new DatabaseSync(':memory:');
+sqlite.exec(await readFile(path.join(root, 'packages/sqlite-engine/schema/schema.sql'), 'utf8'));
+const store = new ClientMediaStore({ query: (sql, params = []) => sqlite.prepare(sql).all(...params),
+  run(sql, params = []) { sqlite.prepare(sql).run(...params); } });
+let cloudConfirmed = false;
+const host = { open, sha256: b => crypto.subtle.digest('SHA-256', b),
+  async fetch(input, init) {
+    const url = new URL(input);
+    assert.equal(init.redirect, 'manual'); assert.equal(init.credentials, 'omit');
+    if (url.origin === 'https://connect.emby.media') {
+      if (url.pathname === '/service/pin') return Response.json(init.method === 'POST' ? { Pin: 'ABC12' } : { IsConfirmed: cloudConfirmed });
+      if (url.pathname === '/service/pin/authenticate') return Response.json({ UserId: 'cloud-user', AccessToken: 'cloud-token' });
+      assert.equal(url.pathname, '/service/servers');
+      assert.equal(new Headers(init.headers).get('X-Connect-UserToken'), 'cloud-token');
+      return Response.json([{ SystemId: 'server', AccessKey: 'exchange-token', Url: address }]);
+    }
+    assert.equal(url.origin, new URL(address).origin);
+    return fetch(url.href, init);
+  } };
+const context = (id, slot) => ({ storage: store.scopedPluginStorage(id, slot), deviceId: 'tv', locale: 'en-US', appVersion: '1', address });
+const sources = [], effects = [];
+const owners = [];
+function sandbox() { const owner = tvSources(sources, host); owners.push(owner); return owner; }
+try {
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  address = 'http://127.0.0.1:' + server.address().port + '/base/';
+  const dirs = path.join(root, 'packages/plugins');
+  const fixture = path.join(import.meta.dirname, 'plugin-fixtures/alternate-source');
+  const raw = spawnSync(driver, [path.join(fixture, 'provider.mjs')], { encoding: 'utf8' });
+  assert.equal(raw.status, 1); assert.match(raw.stderr, /Invalid plugin bytecode/);
+  const fixtures = ['alternate-shader', 'alternate-filter'].map(name => path.join(import.meta.dirname, 'plugin-fixtures', name));
+  const compiled = [fixture, ...fixtures].map(dir => path.join(dir, 'manifest.json')), discovered = [];
+  for (const dir of await readdir(dirs, { withFileTypes: true })) {
+    if (!dir.isDirectory()) continue;
+    const location = path.join(dirs, dir.name);
+    const file = path.join(location, 'manifest.json');
+    const manifest = JSON.parse(await readFile(file));
+    if (!['source', 'danmaku', 'video-shader', 'playback-filter', 'video-mask'].includes(manifest.slot)) continue;
+    discovered.push({ location, slot: manifest.slot });
+    if (!imageDirectory) compiled.push(file);
+  }
+  execFileSync(process.execPath, [path.join(root, 'apps/tv/plugins/build-danmaku.mjs'), ...compiled],
+    { env: { ...process.env, TV_PLUGIN_OUTPUT: temp }, stdio: 'inherit' });
+  for (const { location, slot } of discovered) {
+    if (slot === 'source') sources.push(await program(location, images));
+    else if (slot !== 'danmaku') effects.push(await program(location, images));
+  }
+  execFileSync(process.execPath, [path.join(import.meta.dirname, 'verify-danmaku.mjs'), path.join(images, 'danmaku-dandanplay.hbc'), driver],
+    { stdio: 'inherit' });
+  sources.push(await program(fixture, temp));
+  for (const dir of fixtures) effects.push(await program(dir, temp));
+
+  const owner = sandbox(), hub = createLibraryHub(owner.plugins, '1', { mediaStore: store });
+  const input = (pluginId, values = {}) => ({ pluginId, deviceId: 'tv', values: { address, username: 'Alice', ...values } });
+  const manager = await hub.connectSlot(input('source-mediamanager'));
+  const jelly = await hub.connectSlot(input('source-jellyfin', { danmuProbe: true }));
+  assert.deepEqual((await hub.listSyncGroups(manager.slotId)).groups.map(g => g.name), ['Sunday']);
+  assert.equal(hub.realtimeSlots().find(s => s.slotId === jelly.slotId).syncMessageTypes.length > 0, true);
+  assert.deepEqual(await hub.decodeSyncEvent(jelly.slotId, { MessageType: 'SyncPlayGroupUpdate',
+    Data: { GroupId: group, Type: 'GroupDoesNotExist', Data: '' } }), { type: 'error', reason: 'missing' });
+  assert.equal(await hub.decodeSyncEvent(jelly.slotId, {}), undefined);
+  assert.equal(await hub.readDanmakuSidecar(jelly.slotId, movie), '<i>Captions 🌙</i>');
+  const stream = await hub.prepare(movie, 0, [], true, { slotId: manager.slotId });
+  assert.equal(stream.playMethod, 'DirectPlay');
+  await hub.update(stream.id, 'start', 1, false);
+  await hub.selectSlot(jelly.slotId);
+  await hub.update(stream.id, 'stop', 5, true);
+  assert.ok(calls.some(r => r.path.endsWith('Sessions/Playing/Stopped') && JSON.parse(r.body).PlaySessionId === playback));
+  const response = await hub.openDownload(manager.slotId, movie, movie, { resume: { offset: 4, validator: '"v1"' }, signal: new AbortController().signal });
+  assert.equal(response.status, 206); assert.equal(response.headers.get('etag'), '"v1"');
+  assert.deepEqual([...new Uint8Array(await response.arrayBuffer())], [0, 255, 128, 10]);
+  assert.equal(calls.find(r => r.path.endsWith('/Download')).headers.range, 'bytes=4-');
+  assert.equal((await hub.listWatchStates({ slotId: manager.slotId, id: movie, type: 'movie', providerIds: { tmdb: '8' }, versions: [] })).next, null);
+  const api = id => owner.plugins.find(p => p.manifest.id === id);
+  const restored = await api('source-mediamanager').restore(context('source-mediamanager', manager.slotId));
+  assert.deepEqual(await restored.ingestCrossSourceWatchEvents([{ eventId: 'test-event' }]), { accepted: 1 });
+  await restored.dispose();
+
+  for (const id of ['source-mediamanager', 'source-jellyfin', 'source-emby']) {
+    pollMode = 'waiting'; cloudConfirmed = false;
+    const count = opens, pending = await hub.beginDeviceSignIn(input(id));
+    assert.equal(pending.code, id === 'source-emby' ? 'ABC12' : '123456');
+    assert.equal(await hub.pollDeviceSignIn(pending.id), undefined);
+    pollMode = 'confirmed'; cloudConfirmed = true;
+    const paired = await hub.pollDeviceSignIn(pending.id);
+    assert.equal(paired.userId, user);
+    assert.equal(opens, count + 1, 'Pairing must transfer the same VM to the session');
+    await hub.removeSlot(paired.slotId);
+  }
+  const cancelled = await hub.beginDeviceSignIn(input('source-jellyfin'));
+  pollMode = 'stall'; stallStarted = Promise.withResolvers(); stallClosed = Promise.withResolvers();
+  const polling = assert.rejects(hub.pollDeviceSignIn(cancelled.id));
+  await stallStarted.promise; await hub.cancelDeviceSignIn(cancelled.id); await polling; await stallClosed.promise;
+  assert.deepEqual(await store.scopedPluginStorage('source-jellyfin', cancelled.id).listKeys(), []);
+  const embyMount = await hub.connectSlot(input('source-emby', { address: new URL('emby/', address).href }));
+  assert.equal(new URL(hub.realtimeSlots().find(s => s.slotId === embyMount.slotId).url).pathname, '/base/embywebsocket');
+  await hub.removeSlot(embyMount.slotId);
+
+  await hub.setPluginEnabled('source-tmdb', true);
+  const metadata = await hub.connectSlot({ pluginId: 'source-tmdb', deviceId: 'tv',
+    values: { baseUrl: new URL('/metadata/', address).href, apiToken: 'metadata-token' } });
+  assert.equal(metadata.playable, false);
+  assert.equal(calls.find(r => r.path.endsWith('/discover/movie')).headers.authorization, 'Bearer metadata-token');
+  negotiation = { entered: Promise.withResolvers(), resume: Promise.withResolvers() };
+  const tunerCloses = () => calls.filter(r => r.path.endsWith('LiveStreams/Close')).length;
+  const beforeClose = tunerCloses();
+  const late = assert.rejects(hub.prepareLiveChannel(manager.slotId, channel, ['application/vnd.apple.mpegurl'], false), /request/);
+  await negotiation.entered.promise;
+  const closing = hub.close().then(() => owner.close());
+  negotiation.resume.resolve();
+  await Promise.all([closing, late]);
+  assert.equal(tunerCloses(), beforeClose + 1, 'Closing a library must return a late tuner allocation in its owning VM');
+  negotiation = undefined;
+  const second = sandbox(), reopened = createLibraryHub(second.plugins, '1', { mediaStore: store });
+  await reopened.restorePersistedState();
+  assert.deepEqual((await reopened.listSlots()).slots.map(s => s.slotId).sort(), [manager.slotId, jelly.slotId, metadata.slotId].sort());
+  assert.equal((await reopened.listSyncGroups(manager.slotId)).groups[0].name, 'Sunday');
+
+  const alternate = second.plugins.find(p => p.manifest.id === 'alternate-source');
+  const a = await alternate.connect({ username: 'one' }, context('alternate-source', 'first'));
+  const b = await alternate.connect({ username: 'two' }, context('alternate-source', 'second'));
+  assert.deepEqual(await a.browseMovies(), { entries: [{ id: '1', title: 'one' }], next: null });
+  assert.deepEqual(await b.browseMovies(), { entries: [{ id: '1', title: 'two' }], next: null });
+  assert.equal(a.privateValue, undefined); assert.equal(a.listSyncGroups, undefined);
+  const request = { signal: new AbortController().signal };
+  const empty = await a.openDownload(movie, 'no-content', request);
+  assert.equal(empty.body, null); assert.equal(await empty.text(), ''); assert.equal((await empty.arrayBuffer()).byteLength, 0);
+  assert.equal(await (await a.openDownload(movie, 'text', request)).text(), 'Hello 🌙');
+  const copied = await a.openDownload(movie, 'copy', request), clone = copied.clone();
+  assert.deepEqual([...new Uint8Array(await clone.arrayBuffer())], [91, 255]);
+  assert.equal(copied.bodyUsed, false);
+  assert.deepEqual([...new Uint8Array(await copied.arrayBuffer())], [91, 255]);
+  assert.equal(await a.readDanmakuSidecar('binary'), '0,255,128');
+  await assert.rejects(a.readDanmakuSidecar('/outside'));
+  await assert.rejects(a.readDanmakuSidecar('forward'));
+  await assert.rejects(a.readDanmakuSidecar('https://outside.invalid'));
+  assert.ok(!calls.some(r => r.path === '/outside'));
+  const transformed = await b.openDownload(movie, 'inverted', { signal: new AbortController().signal });
+  assert.equal(transformed.headers.get('x-transform'), 'invert');
+  assert.deepEqual(new Uint8Array(await transformed.arrayBuffer()), binary.map(n => n ^ 255));
+  const controller = new AbortController();
+  const large = await a.openDownload(movie, 'original', { signal: controller.signal });
+  const reader = large.body.getReader();
+  assert.ok((await reader.read()).value.length <= 65536);
+  controller.abort(); await assert.rejects(reader.read());
+  stallClosed = Promise.withResolvers();
+  const slow = await a.openDownload(movie, 'self-cancel', request), reading = slow.body.getReader();
+  assert.deepEqual([...(await reading.read()).value], [63]);
+  const rejected = assert.rejects(reading.read());
+  await a.readDanmakuSidecar('cancel-download'); await rejected; await stallClosed.promise;
+  stallStarted = Promise.withResolvers(); stallClosed = Promise.withResolvers();
+  const signal = new AbortController(), stalled = assert.rejects(b.readDanmakuSidecar('stall', signal.signal));
+  await stallStarted.promise; signal.abort(); await stalled; await stallClosed.promise;
+  await a.dispose(); await assert.rejects(a.browseMovies(), /closed/);
+  assert.equal(await context('alternate-source', 'first').storage.get('disposed'), 'one');
+  assert.equal((await b.browseMovies()).entries[0].title, 'two');
+  await b.signOut();
+  stallStarted = Promise.withResolvers(); stallClosed = Promise.withResolvers();
+  const connecting = assert.rejects(reopened.connectSlot(input('alternate-source', { stall: true })));
+  await stallStarted.promise; await reopened.setPluginEnabled('alternate-source', false);
+  await connecting; await stallClosed.promise;
+  await reopened.close(); await second.close();
+
+  const shaderOwner = scope => tvShaderCatalog(effects, scope, host, (id, slot) => store.scopedPluginStorage(id, slot), '1', 'en-US');
+  const shaders = shaderOwner('first'), otherShaders = shaderOwner('second');
+  const passes = await shaders.passes('shader-pack', 'hq');
+  assert.ok(passes.some(p => p.glsl.includes('glsl/FSR.glsl')));
+  const name = async catalog => (await catalog.passes('stateful-shader', 'hq'))[0].name;
+  assert.equal(await name(shaders), 'Heap 1, storage 1');
+  assert.equal(await name(otherShaders), 'Heap 1, storage 1');
+  assert.equal(await name(shaders), 'Heap 2, storage 2');
+  await shaders.release();
+  assert.equal(await name(shaders), 'Heap 1, storage 3');
+  await Promise.all([shaders.close(), otherShaders.close()]);
+  await assert.rejects(shaders.passes('shader-pack', 'hq'), /closed/);
+  const filters = tvFilterCatalog(effects, host), otherFilters = tvFilterCatalog(effects, host);
+  const filter = 'standard-playback-filters';
+  const [preset] = await filters.plans(filter, ['crop']);
+  assert.deepEqual(await filters.detect(filter, preset.id, { width: 10, height: 10, rows: [0,0,90,90,90,90,90,90,0,0],
+    columns: Array(10).fill(90), pts: 1, epoch: 0 }), { left: 0, top: 2, right: 0, bottom: 2 });
+  const filterName = async f => (await f.plans('stateful-filter', ['resample']))[0].name;
+  assert.equal(await filterName(filters), 'Heap 1');
+  assert.equal(await filterName(otherFilters), 'Heap 1');
+  assert.equal(await filterName(filters), 'Heap 2');
+  const stale = assert.rejects(filterName(filters), /closed/);
+  await filters.close(); await stale; await otherFilters.close();
+  const gate = Promise.withResolvers(), entered = Promise.withResolvers();
+  const opening = tvFilterCatalog(effects, { async open(image) { entered.resolve(); await gate.promise; return open(image); } });
+  const interrupted = assert.rejects(filterName(opening), /closed/);
+  await entered.promise;
+  const retired = opening.close(); gate.resolve(); await retired; await interrupted;
+  const mask = effects.find(p => p.manifest.slot === 'video-mask');
+  const maskPort = commentPort(await open(mask.bytecode()), async () => null, () => {});
+  try { await maskPort.call('initialize', { appVersion: '1', locale: 'en-US' }); assert.ok(await maskPort.call('describe', {})); }
+  finally { await maskPort.close(); }
+  assert.equal(releases, opens);
+  processVMs.stdin.end();
+  assert.equal((await exited)[0], 0);
+  console.log(`Verified ${opens} isolated Hermes VMs, scoped sessions, pairing, playback, sync, binary streams, cancellation and release.`);
+} finally {
+  await Promise.all(owners.map(owner => owner.close()));
+  if (processVMs.exitCode === null) processVMs.kill();
+  server.closeAllConnections(); server.close(); sqlite.close();
+  await rm(temp, { recursive: true, force: true });
+}

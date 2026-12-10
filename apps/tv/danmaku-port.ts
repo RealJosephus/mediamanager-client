@@ -1,16 +1,17 @@
-// All messages are metadata or comment text. The host chooses the service implementation
-// (and therefore the account scope) when the VM is created.
-export interface CommentVM { exchange(message: string): Promise<string>; release(): void }
+// The host binds services and their account scope before exchanging messages.
+export interface CommentVM { exchange(message: string): Promise<string>; release(): void | Promise<void> }
 export function commentPort(vm: CommentVM, service: (name: string, args: unknown[]) => Promise<unknown>, dispose: () => void) {
   const pending = new Map<number, { resolve(value: unknown): void; reject(reason: Error): void }>();
   let serial = 0, closed = false, queue = Promise.resolve();
+  let released: Promise<void>;
   function close() {
-    if (closed) return;
+    if (closed) return released;
     closed = true;
+    released = queue.then(() => vm.release());
     dispose();
     for (const waiter of pending.values()) waiter.reject(new Error('closed'));
     pending.clear();
-    void queue.finally(() => vm.release());
+    return released;
   }
   function send(input: object) {
     if (closed) return;
@@ -29,7 +30,7 @@ export function commentPort(vm: CommentVM, service: (name: string, args: unknown
             () => send({ reply: msg.id, error: 'request' }));
         }
       }
-    }).catch(close);
+    }).catch(() => { void close(); });
   }
   return {
     close,

@@ -46,7 +46,12 @@ export function StatisticsPanel({ read, source }: { read: () => PlaybackStatisti
     [t('player:renderedFrames'), stats.frames], [t('player:droppedFrames'), stats.dropped], [t('player:audioTrack'), stats.audioTrack],
     [t('player:syncError'), stats.syncErrorMs === undefined ? undefined : t('player:milliseconds', { value: (stats.syncErrorMs > 0 ? '+' : '') + stats.syncErrorMs.toFixed(2) })],
     ['Stream delivery', stats.streamStripStats?.deliveryMode],
+    ['Stream fallback', stats.streamStripStats?.fallbackReason],
     ['Bytes saved by track stripping', stats.streamStripStats?.strippedBytes],
+    ['Media bytes received', stats.streamStripStats?.retainedBytes],
+    ['Tracks stripped', stats.streamStripStats?.strippedTracks],
+    ['Media bandwidth saved', stats.streamStripStats?.retainedBytes && stats.streamStripStats.strippedBytes !== undefined
+      ? (100 * stats.streamStripStats.strippedBytes / (stats.streamStripStats.retainedBytes + stats.streamStripStats.strippedBytes)).toFixed(1) + '%' : undefined],
   ] : [];
   return <details className="playback-stats" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{t('player:statistics')}</summary>

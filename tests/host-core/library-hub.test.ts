@@ -329,7 +329,7 @@ test('library hub discovers plugins dynamically, enforces defaultEnabled=false, 
   assert.equal(await storageBackend.get(`source-jellyfin::${jfSlot.slotId}::externalProxy`), 'false');
   assert.equal(await storageBackend.get(`source-jellyfin::${jfSlot.slotId}::danmuProbe`), 'false');
   assert.ok(jfAuthHeaders.length > 0);
-  assert.ok(jfAuthHeaders.every(header => header.includes('Client="Jellyfin Web"') && !/mediamanager/i.test(header)));
+  assert.ok(jfAuthHeaders.every(header => header.includes('Client="MediaManager"')));
 
   // Default merged sort filters future unreleased items and orders newest release descending.
   const nowMs = Date.parse('2026-12-08T00:00:00Z');

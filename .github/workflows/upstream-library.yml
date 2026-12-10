@@ -6,11 +6,19 @@ on:
     paths:
       - '.github/workflows/upstream-library.yml'
       - 'tests/integration/upstream-library.mjs'
+      - 'tests/integration/upstream-audio.mjs'
+      - 'tests/integration/library-audio-fixture.mjs'
+      - 'packages/plugins/library-audio.mjs'
+      - 'tests/integration/upstream-emby-admin.mjs'
       - 'tests/integration/upstream-books.mjs'
       - 'tests/browser/book-fixtures.py'
       - 'tests/browser/fixtures/password-protected.pdf'
       - 'packages/plugins/source-emby/**'
       - 'packages/plugins/source-jellyfin/**'
+      - 'packages/plugins/matroska-proxy.mjs'
+      - 'packages/plugins/media-browser-auth.mjs'
+      - 'packages/libmedia-custom/src/cluster-window.ts'
+      - 'packages/libmedia-custom/src/matroska-cues.ts'
   workflow_dispatch:
 
 permissions:
@@ -53,6 +61,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: RealJosephus/mediamanager-proxy
+          ref: 58d6ef241547d58f504f7a32b0fbfa4c818db979
+          path: .test-input/proxy
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24.16.0
@@ -64,12 +78,22 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
         run: |
+          plugin_mount=()
+          if [[ "${{ matrix.kind }}-${{ matrix.version }}" == emby-4.9.5.0 ]]; then
+            plugin="$RUNNER_TEMP/Emby.TranscodingTestPlugin.dll"
+            curl --fail --silent --show-error --location --retry 3 -o "$plugin" \
+              https://embydata.com/admin/service/packageFiles/Emby.TranscodingTestPlugin.dll_4.8.5.0.exe
+            echo "d5c50e642b6181c07ead49cf19384aeacf135b7f82210edaf30bb7a0cf93eb7b  $plugin" | sha256sum --check
+            plugin_mount+=(--mount "type=bind,source=$plugin,target=/config/plugins/Emby.TranscodingTestPlugin.dll,readonly")
+            echo 'SOURCE_EMBY_TEST_PLUGIN=1' >> "$GITHUB_ENV"
+          fi
           mkdir "$RUNNER_TEMP/media" "$RUNNER_TEMP/books"
-          docker run -d --name upstream -p 127.0.0.1::8096 -v "$RUNNER_TEMP/media:/media:ro" -v "$RUNNER_TEMP/books:/books:ro" "$IMAGE"
+          docker run -d --name upstream -p 127.0.0.1::8096 "${plugin_mount[@]}" -v "$RUNNER_TEMP/media:/media:ro" -v "$RUNNER_TEMP/books:/books:ro" "$IMAGE"
           echo "SOURCE_ADDRESS=http://$(docker port upstream 8096/tcp)" >> "$GITHUB_ENV"
           echo "SOURCE_BOOKS=$RUNNER_TEMP/books" >> "$GITHUB_ENV"
           echo "SOURCE_MEDIA=$RUNNER_TEMP/media" >> "$GITHUB_ENV"
-      - run: node --test tests/integration/upstream-library.mjs
+      - name: Verify direct playback and profile-authorized Cluster delivery
+        run: node --test tests/integration/upstream-library.mjs
         env:
           SOURCE_KIND: ${{ matrix.kind }}
           SOURCE_VERSION: ${{ matrix.version }}

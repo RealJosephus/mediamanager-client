@@ -182,6 +182,17 @@ pub unsafe extern "C" fn mm_ios_player_select_track(
 }
 
 /// # Safety
+/// The caller serializes access to the live player and supplies a nul-terminated format.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mm_ios_player_library_audio(player: *mut IosPlayer, revision: u64, index: u32, format: *const c_char) -> *mut c_char {
+    let Some(player) = (unsafe { player.as_ref() }) else { return ptr::null_mut() };
+    if format.is_null() { return ptr::null_mut(); }
+    let Ok(format) = (unsafe { CStr::from_ptr(format) }).to_str() else { return ptr::null_mut() };
+    player.0.load_library_audio(revision, index, format).ok().and_then(|ids| CString::new(ids).ok())
+        .map_or(ptr::null_mut(), CString::into_raw)
+}
+
+/// # Safety
 /// The caller serializes access to the live player and supplies a nul-terminated request.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mm_ios_playback_filter(

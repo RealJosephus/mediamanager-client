@@ -465,6 +465,18 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_addRemoteS
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_libraryAudio(
+    mut env: JNIEnv, _: JClass, id: jlong, revision: jlong, index: jint, format: JString,
+) -> jstring {
+    let result = (|| {
+        let format: String = env.get_string(&format).map_err(|e| e.to_string())?.into();
+        let reply = with_player(id, |p| p.load_library_audio(revision as u64, index.try_into().map_err(|_| "Invalid audio index")?, &format))?;
+        env.new_string(reply).map(|s| s.into_raw()).map_err(|e| e.to_string())
+    })();
+    checked(&mut env, result)
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_filterRequest(
     mut env: JNIEnv,
     _: JClass,

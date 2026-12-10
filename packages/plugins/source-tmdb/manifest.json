@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "slot": "source",
   "entry": "catalog.mjs",
+  "networkOrigins": ["https://api.themoviedb.org"],
   "defaultEnabled": false,
   "sourceCapabilities": [
     "catalog",
