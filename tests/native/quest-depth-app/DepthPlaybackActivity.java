@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package dev.mediamanager.playback;
+
+import android.app.Activity;
+import android.graphics.PixelFormat;
+import android.hardware.HardwareBuffer;
+import android.media.Image;
+import android.media.ImageReader;
+import android.opengl.EGL14;
+import android.opengl.EGLConfig;
+import android.opengl.EGLContext;
+import android.opengl.EGLDisplay;
+import android.opengl.EGLSurface;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.system.Os;
+import android.util.Log;
+import android.view.Surface;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import org.json.JSONObject;
+
+/** Exercise the headset's playback path with a readable eye surface in place of the XR compositor. */
+public final class DepthPlaybackActivity extends Activity {
+    private static final String TAG = "MMDepthPlayback";
+    private static final int WIDTH = 512, HEIGHT = 288, PERIOD = 500000;
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        new Thread(() -> {
+            try {
+                runPlayback();
+                Log.i(TAG, "Passed libmpv stereo playback, seek and surface recreation");
+            } catch (Throwable failure) {
+                Log.e(TAG, "Failed libmpv stereo playback", failure);
+            }
+        }, "DepthPlayback").start();
+    }
+
+    private static void require(boolean value, String message) {
+        if (!value) throw new AssertionError(message);
+    }
+
+    private void runPlayback() throws Exception {
+        Os.setenv("MEDIAMANAGER_MPV_LOG", new File(getFilesDir(), "mpv.log").getPath(), true);
+        System.loadLibrary("mediamanager_quest");
+        DepthPluginAssets.Assets assets = getAssets()::open;
+        JSONObject descriptor = new JSONObject(new String(DepthPluginAssets.read(assets, "descriptor.json"), StandardCharsets.UTF_8));
+        DepthPluginAssets plugin = DepthPluginAssets.resolve(assets, descriptor);
+        require(plugin.acceptsSource(WIDTH, HEIGHT, (double)WIDTH / HEIGHT), "Incompatible source aspect ratio");
+        DepthModelFiles files = DepthModelFiles.install(getFilesDir(), assets, plugin, () -> false);
+        long model = QuestDepth.openModel(files.graph.getPath(), files.weights.getPath(), files.input, files.output,
+            plugin.width, plugin.height, getAssets(), plugin.preprocess, 1, 2);
+        try (FileOutputStream pairs = openFileOutput("eyes.rgba", MODE_PRIVATE)) {
+            play(model, plugin, pairs, new int[]{0, 2, 0});
+            play(model, plugin, pairs, new int[]{0});
+        } finally {
+            QuestDepth.closeModel(model);
+        }
+    }
+
+    private void play(long model, DepthPluginAssets plugin, FileOutputStream pairs, int[] frames) throws Exception {
+        try (Display display = new Display();
+             ImageReader output = ImageReader.newInstance(2 * WIDTH, HEIGHT, PixelFormat.RGBA_8888, 4,
+                 HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN)) {
+            long renderer = QuestDepth.openRenderer(model, getAssets(), plugin.scene, plugin.normalize, plugin.dibr,
+                output.getSurface(), WIDTH, HEIGHT, PERIOD, 1.0f);
+            Surface input = null;
+            long player = 0;
+            try {
+                input = QuestDepth.inputSurface(renderer);
+                player = PlaybackSurface.attach(input, null, false);
+                QuestActivity.configureVideo(player, WIDTH, HEIGHT, false, false);
+                PlaybackSurface.loadTracksAtDelay(player, new File(getFilesDir(), "sequence.mp4").getPath(), 0, true, -1, 0, PERIOD);
+                for (int i = 0; i < frames.length; ++i) {
+                    int pts = frames[i] * PERIOD;
+                    if (i > 0) PlaybackSurface.seekTo(player, pts / 1000000.0);
+                    JSONObject report = observe(player, renderer, output, pts, pairs);
+                    require(display.isCurrent(), "Renderer did not restore the presentation context");
+                    if (i == 2) require(report.getInt("discontinuities") > 0, "Backward seek left stale depth history");
+                }
+            } finally {
+                if (player != 0) PlaybackSurface.release(player);
+                if (input != null) input.release();
+                QuestDepth.closeRenderer(renderer);
+            }
+        }
+    }
+
+    private JSONObject observe(long player, long renderer, ImageReader output, int pts, FileOutputStream pairs) throws Exception {
+        long deadline = SystemClock.uptimeMillis() + 90000;
+        while (SystemClock.uptimeMillis() < deadline) {
+            QuestDepth.present(renderer, true);
+            try (Image image = output.acquireLatestImage()) {
+                if (image != null) {
+                    JSONObject report = new JSONObject(QuestDepth.diagnostics(renderer));
+                    Log.i(TAG, "Presented " + report);
+                    if (report.optLong("picturePtsUs", -1) == pts && report.optLong("depthPtsUs", -1) == pts) {
+                        JSONObject status = new JSONObject(PlaybackSurface.snapshot(player));
+                        JSONObject info = new JSONObject(PlaybackSurface.info(player));
+                        require(status.getBoolean("paused") && status.getBoolean("seekable")
+                            && Math.abs(status.getDouble("time") - pts / 1000000.0) < 0.01, "Wrong playback clock " + status);
+                        require("mediacodec_embed".equals(info.getString("output"))
+                            && "mediacodec".equals(info.getString("hardwareDecoder")), "Wrong decoder path " + info);
+                        require(image.getWidth() == 2 * WIDTH && image.getHeight() == HEIGHT, "Unexpected eye-pair size");
+                        Image.Plane plane = image.getPlanes()[0];
+                        require(plane.getPixelStride() == 4, "Unexpected pixel layout");
+                        ByteBuffer data = plane.getBuffer();
+                        byte[] row = new byte[8 * WIDTH];
+                        for (int y = 0; y < HEIGHT; ++y) {
+                            data.position(y * plane.getRowStride());
+                            data.get(row);
+                            pairs.write(row);
+                        }
+                        return report;
+                    }
+                }
+            }
+            SystemClock.sleep(8);
+        }
+        throw new AssertionError("Timeout at " + pts + ": " + QuestDepth.diagnostics(renderer)
+            + " " + PlaybackSurface.snapshot(player) + " " + PlaybackSurface.info(player));
+    }
+
+    private static final class Display implements AutoCloseable {
+        final EGLDisplay display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
+        final EGLContext context;
+        final EGLSurface surface;
+
+        Display() {
+            require(EGL14.eglInitialize(display, null, 0, null, 0), "Cannot initialize EGL");
+            int[] attributes = {EGL14.EGL_RENDERABLE_TYPE, 0x40, // EGL_OPENGL_ES3_BIT_KHR
+                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT | EGL14.EGL_PBUFFER_BIT,
+                EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8, EGL14.EGL_NONE};
+            EGLConfig[] configs = new EGLConfig[1];
+            int[] count = new int[1];
+            require(EGL14.eglChooseConfig(display, attributes, 0, configs, 0, 1, count, 0) && count[0] == 1, "Missing EGL configuration");
+            context = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT,
+                new int[]{EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE}, 0);
+            surface = EGL14.eglCreatePbufferSurface(display, configs[0],
+                new int[]{EGL14.EGL_WIDTH, 8, EGL14.EGL_HEIGHT, 8, EGL14.EGL_NONE}, 0);
+            require(EGL14.eglMakeCurrent(display, surface, surface, context), "Cannot bind presentation context");
+        }
+
+        boolean isCurrent() {
+            return context.equals(EGL14.eglGetCurrentContext()) && surface.equals(EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW));
+        }
+
+        @Override public void close() {
+            EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
+            EGL14.eglDestroySurface(display, surface);
+            EGL14.eglDestroyContext(display, context);
+            EGL14.eglTerminate(display);
+        }
+    }
+}

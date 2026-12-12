@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+src=tests/native/quest-depth-app
+out="$RUNNER_TEMP/depth-app"
+sdk="$ANDROID_HOME/build-tools/35.0.0"
+api="$ANDROID_HOME/platforms/android-35/android.jar"
+package=dev.mediamanager.depthtest
+remote=/data/local/tmp/zipdepth
+mkdir -p "$out"/{classes,lib/x86_64}
+cp -L .test-input/android/install/x86_64/lib/*.so .test-input/quest/x86_64/*.so "$out/lib/x86_64/"
+node tools/quest-depth-plugins.mjs "$out/assets"
+node --input-type=module -e '
+  import { describeSpatialDepth } from "./packages/plugins/zipdepth/depth.mjs";
+  console.log(JSON.stringify({pluginId: "zipdepth", ...describeSpatialDepth()}));
+' > "$out/assets/descriptor.json"
+javac --release 8 -classpath "$api" -d "$out/classes" \
+  apps/tauri/android/java/dev/mediamanager/playback/*.java apps/tauri/quest/*.java "$src/DepthPlaybackActivity.java"
+jar cf "$out/classes.jar" -C "$out/classes" .
+"$sdk/d8" --min-api 29 --lib "$api" --output "$out" "$out/classes.jar"
+"$sdk/aapt2" link -I "$api" --manifest "$src/AndroidManifest.xml" -A "$out/assets" -o "$out/unsigned.apk"
+(
+  cd "$out"
+  zip -q -0 unsigned.apk classes.dex lib/x86_64/*.so
+  "$sdk/zipalign" -P 16 -f 4 unsigned.apk aligned.apk
+  keytool -genkeypair -noprompt -keystore test.p12 -storepass android -alias test -keypass android \
+    -keyalg RSA -keysize 2048 -validity 2 -dname CN=DepthTest
+  "$sdk/apksigner" sign --ks test.p12 --ks-pass pass:android --out depth.apk aligned.apk
+  "$sdk/zipalign" -c -P 16 4 depth.apk
+)
+python3 tests/native/android_install.py "$out/depth.apk" "$package"
+
+# Use the exact bytes verified by the NDK fixture. The app verifies the hashes of both cached members.
+metadata="$out/assets/spatial-depth/zipdepth/model.json"
+cache="files/spatial-depth/zipdepth/default/$(sha256sum "$metadata" | cut -d' ' -f1)"
+adb shell run-as "$package" mkdir -p "$cache"
+for name in $(jq -r '.ncnn.graph.file, .ncnn.weights.file' "$metadata"); do
+  adb shell "run-as $package sh -c 'cat > $cache/$name' < $remote/$name"
+done
+adb shell "run-as $package sh -c 'cat > files/sequence.mp4' < $remote/sequence.mp4"
+adb logcat -c
+adb shell am start -W -n "$package/dev.mediamanager.playback.DepthPlaybackActivity"
+for attempt in {1..300}; do
+  adb logcat -d -s MMDepthPlayback:I AndroidRuntime:E > "$out/playback.log"
+  if grep -Eq 'Passed libmpv|Failed libmpv|FATAL EXCEPTION' "$out/playback.log"; then break; fi
+  if ! adb shell pidof "$package" > /dev/null; then break; fi
+  sleep 2
+done
+cat "$out/playback.log"
+if ! grep -Fq 'Passed libmpv stereo playback, seek and surface recreation' "$out/playback.log"; then
+  adb logcat -d -b crash
+  adb shell run-as "$package" tail -120 files/mpv.log
+  exit 1
+fi
+adb exec-out run-as "$package" cat files/eyes.rgba > "$out/mpv.rgba"
+adb pull "$remote/eyes.rgba" "$out/ndk.rgba"
+python3 - "$out" <<'PY'
+from pathlib import Path
+import sys
+out = Path(sys.argv[1])
+expected, actual = ((out / filename).read_bytes() for filename in ("ndk.rgba", "mpv.rgba"))
+size = 2 * 512 * 288 * 4
+assert len(expected) == len(actual) == 4 * size
+for i, frame in enumerate([0, 2, 0, 0]):
+    reference = expected[frame * size:(frame + 1) * size]
+    observed = actual[i * size:(i + 1) * size]
+    assert reference == observed, f"libmpv and MediaCodec eyes differ on observation {i}, frame {frame}"
+print("All four libmpv eye pairs match the direct MediaCodec renderer byte for byte")
+PY
+echo 'Verified the installed depth plugin with libmpv, MediaCodec, a backward seek and a recreated surface.' >> "$GITHUB_STEP_SUMMARY"

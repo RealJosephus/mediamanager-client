@@ -18,6 +18,11 @@ on:
       - 'tools/patches/ncnn-vulkan-secondary.patch'
       - 'apps/tauri/quest/**'
       - 'tests/native/quest-depth-*'
+      - 'tests/native/quest-depth-app/**'
+      - 'tests/native/android_install.py'
+      - '.github/actions/android-player/action.yml'
+      - 'apps/tauri/android/**'
+      - 'apps/tauri/playback/src/**'
       - 'tools/android-toolchain.sh'
       - 'tests/mobile/enable-emulator-kvm.sh'
       - 'tests/native/zipdepth-*'
@@ -117,7 +122,7 @@ jobs:
       matrix:
         abi: [arm64-v8a, x86_64]
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 65
     env:
       NDK_VERSION: 28.2.13676358
       ABI: ${{ matrix.abi }}
@@ -194,7 +199,12 @@ jobs:
             -Iapps/tauri/quest -Iapps/tauri/depth tests/native/{zipdepth-buffers,zipdepth-decoder,quest-depth-device}.cpp \
             apps/tauri/depth/depth-history.cpp -L"$quest" -lmediamanager_depth -lmediamanager_quest -lncnn \
             -lEGL -lvulkan -lmediandk -landroid -ldl "$page_flags" -o "$RUNNER_TEMP/zipdepth-buffers"
-      - name: Verify decoded GPU tensors, scene cuts and stereo output on Android 16
+      - name: Build libmpv and the JNI playback bridge for the headset playback test
+        if: matrix.abi == 'x86_64'
+        uses: ./.github/actions/android-player
+        with:
+          abi: x86_64
+      - name: Verify decoded GPU tensors, scene cuts and libmpv stereo output on Android 16
         if: matrix.abi == 'x86_64'
         run: |
           toolchain="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64"
@@ -208,7 +218,7 @@ jobs:
           export ANDROID_USER_HOME="$HOME/.android" ANDROID_AVD_HOME="$RUNNER_TEMP/depth-avds"
           mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
           system_image='system-images;android-36;google_apis_ps16k;x86_64'
-          sdkmanager emulator platform-tools "$system_image"
+          sdkmanager emulator platform-tools 'platforms;android-35' 'build-tools;35.0.0' "$system_image"
           avdmanager create avd --name depth --package "$system_image" --device pixel_6 --path "$ANDROID_AVD_HOME/depth.avd" <<<no
           emulator -list-avds | grep -Fx depth
           if [[ ! -f "$ANDROID_USER_HOME/adbkey" ]]; then adb keygen "$ANDROID_USER_HOME/adbkey"; fi
@@ -228,12 +238,15 @@ jobs:
             "$toolchain/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so" /data/local/tmp/zipdepth/
           adb shell chmod 755 /data/local/tmp/zipdepth/zipdepth-buffers
           set -o pipefail
+          status=0
           "$RUNNER_TEMP/depth-env/bin/python" -u tests/native/zipdepth-inference.py .test-input/models .test-input/depth-clip.mp4 --android-buffers \
-            | tee "$RUNNER_TEMP/depth-android.log"
-          grep -Fx 'Observed four PTS-matched full-resolution stereo pairs from the production renderer' "$RUNNER_TEMP/depth-android.log"
+            | tee "$RUNNER_TEMP/depth-android.log" || status=1
+          grep -Fx 'Observed four PTS-matched full-resolution stereo pairs from the production renderer' "$RUNNER_TEMP/depth-android.log" || status=1
+          bash tests/native/quest-depth-app/playback.sh || status=1
           {
             echo "Android 16 emulator, 16 KiB pages, commit $GITHUB_SHA"
             echo '~~~'
             grep -E '^Stereo (device|frame)|^Restored stereo|meanStereoDifference' "$RUNNER_TEMP/depth-android.log"
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
