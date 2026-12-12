@@ -24,7 +24,7 @@ export function OfflinePlayback({ file, item, source, back }: {
   const [opening, setOpening] = useState(false), [error, setError] = useState('');
   const [immersive, setImmersive] = useState(false);
   const [audioDelay, setAudioDelay] = useState(0), [subtitleDelay, setSubtitleDelay] = useState(0);
-  const { stage, inactive } = useIdleControls(!state.paused && !state.ended ? item.title : null);
+  const { stage, inactive, wake } = useIdleControls(!state.paused && !state.ended ? item.title : null);
   const player = active.current?.player;
   useForegroundPlayback(opening || !!player);
 
@@ -55,7 +55,7 @@ export function OfflinePlayback({ file, item, source, back }: {
   useLayoutEffect(() => {
     const leaving = () => { stop(); setOpening(false); setImmersive(false); setState(s => ({ ...s, paused: true })); };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { active.current?.player?.setImmersive(false); setImmersive(false); }
+      if (event.key === 'Escape' && !event.defaultPrevented) { active.current?.player?.setImmersive(false); setImmersive(false); }
     };
     window.addEventListener('pagehide', leaving);
     window.addEventListener('keydown', escape);
@@ -115,7 +115,7 @@ export function OfflinePlayback({ file, item, source, back }: {
         fingerprint={{ title: item.title, fileName: file.name, durationSeconds: state.duration }} clock={() => player.state().time} />}
       {!player && <button className="start" disabled={opening || prepared?.file !== file} aria-label={t(position.current > 0 ? 'library:resume' : 'player:start')}
         onClick={() => void start()}><Icon name="play" /></button>}
-      {player && <Transport state={state} video={player.video} chapters={item.chapters.length ? item.chapters : player.chapters}
+      {player && <Transport wake={wake} state={state} video={player.video} chapters={item.chapters.length ? item.chapters : player.chapters}
         immersive={immersive} onToggle={() => void control(() => state.paused ? player.play() : player.pause())}
         onSeek={seconds => void control(() => player.seek(seconds))} onFull={() => {
           player.setImmersive(!immersive); setImmersive(!immersive);

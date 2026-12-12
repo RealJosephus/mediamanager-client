@@ -127,7 +127,7 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
   .book-reader.inactive > :is(.library-heading, .reader-controls) { transition: opacity var(--overlay-fade, 500ms) ease-in-out; }
 }
 .stage.inactive, .native-stage.inactive { cursor: none; }
-.stage.inactive .controls:not(:focus-within) { opacity: 0; pointer-events: none; }
+.stage.inactive .controls:not(:has(:focus-visible, :active)) { opacity: 0; pointer-events: none; }
 .controls input { min-width: 16px; flex: 1; accent-color: white; cursor: pointer; }
 .controls input:disabled { cursor: default; }
 .seek-preview {
@@ -178,7 +178,7 @@ aside button[aria-current] { background: #1d1d1f; }
   .native-header button > span { display: none; }
   .native-stage > .native-settings-toggle { display: inline-flex; flex: none; }
   .native-stage > .native-statistics[data-expanded="false"] { display: none; }
-  .native-stage.inactive:not(:focus-within) > .native-settings-toggle[aria-expanded="false"] { opacity: 0; pointer-events: none; }
+  .native-stage.inactive:not(:has(:focus-visible, :active)) > .native-settings-toggle[aria-expanded="false"] { opacity: 0; pointer-events: none; }
 }
 .native-library { padding-top: var(--host-top, 0px); }
 .native-library:has(.native-library-playback) { visibility: hidden; }
@@ -210,7 +210,7 @@ aside button[aria-current] { background: #1d1d1f; }
 .native-statistics .choice-menu:has(.choice-list) { flex-wrap: wrap; }
 .native-statistics .choice-list { position: static; flex-basis: 100%; min-width: 0; max-width: 100%; }
 .native-stage.inactive .native-statistics:not(:focus-within):not(:has(details[open])) { opacity: 0; pointer-events: none; }
-.native-stage.inactive:not(:focus-within) .native-header, .native-stage.inactive:not(:focus-within) .controls { opacity: 0; pointer-events: none; }
+.native-stage.inactive:not(:has(:focus-visible, :active, details[open], [role=listbox])) :is(.native-header, .controls) { opacity: 0; pointer-events: none; }
 .native-error { max-width: 100%; max-height: 35%; overflow: auto; overflow-wrap: anywhere; color: #fca5a5; }
 .sources-panel { margin-block: 12px 18px; padding: 12px 14px; border: 1px solid var(--color-line); border-radius: 10px; background: #141416; }
 .sources-panel-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }

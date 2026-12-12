@@ -44,7 +44,7 @@ function PlayerApp() {
   const [phase, setPhase] = useState<'idle' | 'opening' | 'playing'>('idle'), [error, setError] = useState('');
   const [dragging, setDragging] = useState(false), [immersive, setImmersive] = useState(false);
   const title = titles[index], file = title?.file, companion = title?.companions[audioIndex];
-  const { stage, inactive } = useIdleControls(phase === 'playing' && !state.paused && !state.ended ? file?.name : null);
+  const { stage, inactive, wake } = useIdleControls(phase === 'playing' && !state.paused && !state.ended ? file?.name : null);
   const audio = session.current?.audio;
   const hasUnlistedAudio = session.current?.hasUnlistedAudioTracks?.();
   const captions = session.current?.captions;
@@ -82,7 +82,7 @@ function PlayerApp() {
     return () => clearInterval(timer);
   }, [phase]);
   useEffect(() => {
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setImmersive(false); };
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented) setImmersive(false); };
     addEventListener('keydown', escape);
     return () => { removeEventListener('keydown', escape); operation.current?.abort(); void session.current?.destroy(); };
   }, []);
@@ -218,7 +218,7 @@ function PlayerApp() {
             clock={() => session.current?.state().time ?? 0} />}
           {phase !== 'playing' && <button className="start" disabled={phase === 'opening' || prepared?.file !== file}
             aria-label={phase === 'opening' ? t('player:opening') : t('player:start')} onClick={() => void toggle()}><Icon name="play" /></button>}
-          {phase === 'playing' && <Transport state={state} video={session.current?.video} chapters={session.current?.chapters}
+          {phase === 'playing' && <Transport wake={wake} state={state} video={session.current?.video} chapters={session.current?.chapters}
             immersive={immersive} onToggle={() => void toggle()} onFull={full} onStop={stop}
             onSeek={time => {
               setState(previous => ({ ...previous, time }));

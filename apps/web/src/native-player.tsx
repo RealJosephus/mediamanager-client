@@ -63,7 +63,7 @@ export function NativePlayerApp() {
   const [error, setError] = useState(''), [immersive, setImmersive] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   useEffect(() => { if (!state.title) setSettingsOpen(false); }, [state.title]);
-  const { stage, inactive } = useIdleControls(!state.paused && !state.ended && !state.keepControlsVisible ? state.title : null);
+  const { stage, inactive, wake } = useIdleControls(!state.paused && !state.ended && !state.keepControlsVisible ? state.title : null);
   useEffect(() => {
     if (libraryOpen) return;
     let active = true;
@@ -152,7 +152,7 @@ export function NativePlayerApp() {
         save={layout => command('save_headset_layout', { documentRevision: state.documentRevision, layout })}
         enter={args => command('enter_immersive', { ...args, documentRevision: state.documentRevision })} />}
     </div>}
-    {state.title && <Transport state={state} mediaId={state.trackRevision || state.documentRevision || state.title}
+    {state.title && <Transport wake={wake} state={state} mediaId={state.trackRevision || state.documentRevision || state.title}
       chapters={media?.chapters} immersive={immersive} onToggle={() => void toggle()}
       onSeek={seconds => void command('seek', { seconds })} onFull={() => void full(!immersive)} onStop={() => void command('stop')} />}
   </main>;

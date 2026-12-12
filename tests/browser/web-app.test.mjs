@@ -197,6 +197,67 @@ test('navigates chapters and unchaptered recordings from the native seek bar', a
   assert.equal(await page.evaluate(() => window.seeks.at(-1)), 66.25);
 });
 
+test('desktop transport keys respect editing, focus, delayed clocks, live media and command ownership', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript(() => {
+    window.transport = { title: 'Steps.mp4', time: 12, duration: 96, paused: true, ended: false, trackRevision: 7 };
+    window.keys = [];
+    window.__TAURI_INTERNALS__ = { invoke: async (name, args) => {
+      if (name === 'playback_status') return { ...window.transport };
+      if (name === 'playback_tracks') return { revision: 7, tracks: [], chapters: [{ start: 0, title: 'Intro' }, { start: 30.125, title: 'First' }, { start: 66.25, title: 'Second' }] };
+      if (name === 'set_paused') window.transport.paused = args.paused;
+      else if (name === 'stop') window.transport.title = null;
+      else if (!['fullscreen', 'seek'].includes(name)) throw Error('Unexpected command ' + name);
+      window.keys.push([name, args?.seconds ?? args?.paused ?? args?.enabled]);
+    } };
+  });
+  await page.goto('http://127.0.0.1:' + server.address().port + '/?native');
+  const control = name => page.getByRole('button', { name, exact: true });
+  const press = key => page.keyboard.press(key);
+  await control('Play').waitFor();
+  await press('Space');
+  await control('Pause').waitFor();
+  await press('k');
+  await control('Play').waitFor();
+  await press('f');
+  await control('Exit immersive view').waitFor();
+  await press('Escape');
+  await control('Enter immersive view').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.keys), [
+    ['set_paused', false], ['set_paused', true], ['fullscreen', true], ['fullscreen', false],
+  ]);
+  await page.waitForFunction(() => document.querySelector('.controls input')?.getAttribute('aria-valuetext')?.includes('Intro'));
+  for (const key of ['Home', 'ArrowRight', 'Shift+ArrowRight', 'PageUp', 'j', 'l', '5', 'End']) await press(key);
+  await page.waitForFunction(() => window.keys.length >= 12);
+  assert.deepEqual(await page.evaluate(() => window.keys.slice(4).map(entry => entry[1])), [0, 5, 35, 66.25, 56.25, 66.25, 48, 96]);
+  await page.evaluate(() => {
+    const field = document.createElement('input');
+    field.type = 'text';
+    document.querySelector('.native-stage').append(field);
+    field.focus();
+  });
+  await page.keyboard.type('f klj012');
+  assert.equal(await page.evaluate(() => document.activeElement.value), 'f klj012');
+  await control('Play').focus();
+  await press('Space');
+  await control('Pause').waitFor();
+  await page.evaluate(() => { document.activeElement.blur(); window.transport.seekable = false; });
+  await page.waitForFunction(() => document.querySelector('.controls input')?.disabled);
+  await press('l');
+  await press('ArrowRight');
+  await press('Control+k');
+  assert.deepEqual(await page.evaluate(() => window.keys.slice(12)), [['set_paused', false]]);
+  await page.locator('body').dispatchEvent('keydown', { key: 'MediaStop', bubbles: true, cancelable: true });
+  await control('Pause').waitFor({ state: 'detached' });
+  await press('k');
+  assert.equal(await page.evaluate(() => window.keys.at(-1)[0]), 'stop');
+});
+
 test('touching hidden web and native controls reveals them before a second tap pauses the movie', async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

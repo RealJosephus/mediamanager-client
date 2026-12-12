@@ -118,7 +118,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
   const live = movie.type === 'channel';
   const position = live ? 0 : movie.position;
   const version = live ? undefined : movie.versionId;
-  const { stage, inactive } = useIdleControls(phase === 'playing' && !state.paused && !attempt.current?.player?.nativeDisplay?.keepControlsVisible ? movie.title : null);
+  const { stage, inactive, wake } = useIdleControls(phase === 'playing' && !state.paused && !attempt.current?.player?.nativeDisplay?.keepControlsVisible ? movie.title : null);
 
   function stop(finalPosition?: number, completed = false) {
     const active = attempt.current;
@@ -157,7 +157,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       setPhase('idle'); setImmersive(false);
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
       attempt.current?.player?.setImmersive(false);
       setImmersive(false);
     };
@@ -485,7 +485,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
         if (event.detail === 0) stage.current?.querySelector<HTMLInputElement>('.controls input[type="range"]')?.focus();
         control(Promise.resolve((controls ?? player).seek(Math.min(state.duration, segment.end))));
       }}>{segment.label || t(skipSegmentLabel[segment.kind])}</button>}
-      {phase === 'playing' && !inHeadset && player && <Transport state={live ? { ...state, seekable: false } : state} video={player.video}
+      {phase === 'playing' && !inHeadset && player && <Transport wake={wake} state={live ? { ...state, seekable: false } : state} video={player.video}
         cuePreview={player.cuePreview} chapters={matchingVersion && movie.chapters.length ? movie.chapters : player.chapters}
         mediaId={stream?.id} timelinePreview={matchingVersion ? movie.timelinePreview : undefined} immersive={immersive}
         onToggle={() => control(Promise.resolve(player.state().paused ? (controls ?? player).play() : (controls ?? player).pause()))}

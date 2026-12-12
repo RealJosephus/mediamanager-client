@@ -5,7 +5,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { chapterTitleAt, type PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
 import { watchMatroskaPreviews, type MatroskaPreviewSource } from '@mediamanager/libmedia-custom/matroska-preview';
 import type { SourceTimelinePreview } from '@mediamanager/plugin-sdk';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type CSSProperties } from 'react';
 import type { FilePlayback } from './file-player';
 import { watchPlayedFrames } from './played-frames';
 
@@ -57,6 +57,7 @@ interface Props {
   timelinePreview?: SourceTimelinePreview;
   cuePreview?: MatroskaPreviewSource;
   immersive: boolean;
+  wake(): void;
   onToggle(): void;
   onSeek(seconds: number): void;
   onFull(): void;
@@ -128,7 +129,7 @@ function SeekBar({ state, mediaId, video, chapters, timelinePreview, cuePreview,
   const tile = preview && timelineFrame(timelinePreview, preview.seconds);
   const times = { position: formatPlaybackTime(state.time), duration: formatPlaybackTime(duration) };
   const valueText = currentChapter ? t('player:seekChapterPosition', { ...times, chapter: currentChapter }) : t('player:seekPosition', times);
-  return <><input aria-label={t('player:seek')} type="range" min="0" max={duration} step="0.05" value={state.time} disabled={!canSeek}
+  return <><input aria-label={t('player:seek')} aria-keyshortcuts="Home End PageUp PageDown ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight J L" type="range" min="0" max={duration} step="0.05" value={state.time} disabled={!canSeek}
     aria-valuetext={duration > 0 ? valueText : undefined}
     aria-description={canSeek ? t(chapters?.length ? 'player:seekChapterKeys' : 'player:seekTimeKeys') : undefined}
     onKeyDown={e => {
@@ -181,15 +182,89 @@ export function PlaybackOutput({ player, onError }: {
   </fieldset>;
 }
 
-export function Transport({ state, mediaId, video, chapters, timelinePreview, cuePreview, immersive, onToggle, onSeek, onFull, onStop }: Props) {
+function useTransportKeys({ state, mediaId, video, chapters, onToggle, onSeek, onStop, onFull, wake }: Props) {
+  const toolbar = useRef<HTMLDivElement>(null);
+  const pending = useRef<{ source: Props['mediaId'] | Props['video']; at: number; target: number; expires: number } | null>(null);
+  const keydown = useEffectEvent((event: KeyboardEvent) => {
+    const controls = toolbar.current, stage = controls?.parentElement;
+    if (!controls || !stage || stage.closest('[inert], [hidden]') || document.hidden ||
+      event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+      document.querySelector('dialog[open], [role="dialog"][aria-modal="true"], [role="listbox"]')) return;
+    const target = event.target;
+    if (target instanceof Element && target !== document.body && target !== document.documentElement) {
+      if (!stage.contains(target) || target.closest('input, textarea, select, [contenteditable], [role="textbox"], [role="slider"], summary, a')) return;
+      if (target.closest('button, [role="button"], [role="switch"]') && (!controls.contains(target) || event.key === ' ')) return;
+    }
+    const key = event.key.toLowerCase();
+    const source = mediaId ?? video;
+    const { duration, time, paused, ended } = state;
+    const consume = () => { event.preventDefault(); wake(); };
+    switch (key) {
+      case ' ':
+      case 'k':
+      case 'mediaplaypause':
+      case 'mediaplay':
+      case 'mediapause':
+        consume();
+        if (event.repeat || (key === 'mediaplay' && !paused && !ended) || (key === 'mediapause' && (paused || ended))) return;
+        onToggle(); return;
+      case 'f':
+      case 'mediastop':
+        consume();
+        if (!event.repeat) (key === 'f' ? onFull : onStop)();
+        return;
+    }
+    if (state.seekable === false || !Number.isFinite(duration) || duration <= 0 || !Number.isFinite(time)) return;
+    const previous = pending.current, now = performance.now();
+    const base = previous && source === previous.source && previous.expires > now &&
+      (Math.abs(time - previous.at) < 1 || Math.abs(time - previous.target) < 0.1) ? previous.target : time;
+    let seconds: number;
+    switch (key) {
+      case 'home': seconds = 0; break;
+      case 'end': seconds = duration; break;
+      case 'pageup': case 'pagedown': case 'mediatracknext': case 'mediatrackprevious':
+        seconds = pageSeek(chapters, base, duration, key === 'pageup' || key === 'mediatracknext'); break;
+      case 'j': case 'l': seconds = base + (key === 'l' ? 10 : -10); break;
+      case 'arrowright': case 'arrowleft': {
+        const forward = (key === 'arrowright') !== (getComputedStyle(controls).direction === 'rtl');
+        seconds = base + (forward ? 1 : -1) * (event.shiftKey ? 30 : 5);
+        break;
+      }
+      default:
+        if (!/^[0-9]$/.test(key)) return;
+        seconds = duration * Number(key) / 10;
+    }
+    consume();
+    const next = Math.max(0, Math.min(duration, seconds));
+    pending.current = { source, at: time, target: next, expires: now + 1000 };
+    onSeek(next);
+  });
+  useEffect(() => {
+    const cancel = () => { pending.current = null; };
+    const handler = (event: KeyboardEvent) => keydown(event);
+    window.addEventListener('keydown', handler);
+    window.addEventListener('pointerdown', cancel, true);
+    window.addEventListener('focusin', cancel);
+    return () => {
+      window.removeEventListener('keydown', handler);
+      window.removeEventListener('pointerdown', cancel, true);
+      window.removeEventListener('focusin', cancel);
+    };
+  }, []);
+  return toolbar;
+}
+
+export function Transport(props: Props) {
+  const toolbar = useTransportKeys(props);
+  const { state, mediaId, video, chapters, timelinePreview, cuePreview, immersive, onToggle, onSeek, onFull, onStop } = props;
   const t = useMessages();
   const playLabel = state.ended ? t('common:replay') : state.paused ? t('common:play') : t('common:pause');
-  return <div className="controls">
-    <button aria-label={playLabel} onClick={onToggle}><Icon name={state.paused || state.ended ? 'play' : 'pause'} /></button>
+  return <div className="controls" ref={toolbar}>
+    <button aria-label={playLabel} aria-keyshortcuts="Space K MediaPlayPause" onClick={onToggle}><Icon name={state.paused || state.ended ? 'play' : 'pause'} /></button>
     <span className="time">{formatPlaybackTime(state.time)}</span>
     <SeekBar state={state} mediaId={mediaId} video={video} chapters={chapters} timelinePreview={timelinePreview} cuePreview={cuePreview} onSeek={onSeek} />
     <span className="time">{formatPlaybackTime(state.duration > 0 ? state.duration : NaN)}</span>
-    <button aria-label={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} onClick={onFull}><Icon name="expand" /></button>
-    <button aria-label={t('player:stop')} onClick={onStop}><Icon name="close" /></button>
+    <button aria-keyshortcuts="F" aria-label={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} onClick={onFull}><Icon name="expand" /></button>
+    <button aria-label={t('player:stop')} aria-keyshortcuts="MediaStop" onClick={onStop}><Icon name="close" /></button>
   </div>;
 }
