@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { createPluginRuntimeRegistry } from '@mediamanager/host-core';
 import { createWebEngine } from '@mediamanager/host-core/web-engine';
-import type { ScopedStorage, WorkspacePlugin, WorkspaceSession } from '@mediamanager/plugin-sdk';
+import type { ScopedStorage, WebDataRemoval, WorkspacePlugin, WorkspaceSession } from '@mediamanager/plugin-sdk';
 import type { LibraryHost } from './library-host-port';
 import { nativeWebStage } from './native-stage';
 import { discoverWorkspaces } from './plugin-loader';
@@ -53,6 +53,7 @@ function load(file: string): WorkspacePlugin['openWorkspace'] {
     try {
       worker.postMessage({ port: port2, program: new URL(file, document.baseURI).href, metadata: { deviceId, locale, appVersion }, values,
         engine: engine && { backend: engine.backend, namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
+          dataRemoval: engine.dataRemoval,
           methods: [...methods.keys()] },
       } satisfies WorkspaceStart, [port2]);
     } catch (reason) { close(); throw reason; }
@@ -82,7 +83,7 @@ function scopedStorage(host: LibraryHost, pluginId: string, slotId: string): Sco
 export async function nativeWorkspaces(host: LibraryHost) {
   const entries = discoverWorkspaces(load);
   if (!entries.length) return;
-  const capabilities = await invoke<{ namedProfiles: boolean; privateProfiles?: boolean }>('web_engine', { request: { operation: 'capabilities' } })
+  const capabilities = await invoke<{ namedProfiles: boolean; privateProfiles?: boolean; dataRemoval?: WebDataRemoval }>('web_engine', { request: { operation: 'capabilities' } })
     .catch(() => undefined);
   const options = { availableHostCapabilities: new Set<'webEngine'>(capabilities ? ['webEngine'] : []),
     scopedStorage: (id: string, slot: string) => scopedStorage(host, id, slot), locale: navigator.language };
@@ -123,6 +124,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
           request: stage.request,
           namedProfiles: capabilities.namedProfiles,
           privateProfiles: capabilities.privateProfiles,
+          dataRemoval: capabilities.dataRemoval,
           storage: slot => scopedStorage(host, pluginId, slot),
           async clear(slotId) { await host.storage({ operation: 'clearScope', pluginId, slotId }); },
         });

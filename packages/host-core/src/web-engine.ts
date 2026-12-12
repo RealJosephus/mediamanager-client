@@ -1,4 +1,4 @@
-import type { ScopedStorage, WebEngineController, WebEngineProfile, WebEngineTabViewport, WorkspaceDownloadItem } from '@mediamanager/plugin-sdk';
+import type { ScopedStorage, WebDataRemoval, WebEngineController, WebEngineProfile, WebEngineTabViewport, WorkspaceDownloadItem } from '@mediamanager/plugin-sdk';
 
 export interface ViewportBounds { x: number; y: number; width: number; height: number }
 export interface WebEngineTransport {
@@ -7,6 +7,7 @@ export interface WebEngineTransport {
   clear(slotId: string): Promise<void>;
   namedProfiles: boolean;
   privateProfiles?: boolean;
+  dataRemoval?: WebDataRemoval;
 }
 
 const key = /^[0-9a-f]{32}$/;
@@ -41,6 +42,9 @@ export function bindWebEngine(engine: WebEngineController, signal: AbortSignal,
   }, { once: true });
   const granted: WebEngineController = {
     backend: engine.backend, namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
+    dataRemoval: engine.dataRemoval,
+    listWebDataSites: id => grant(() => engine.listWebDataSites(id)),
+    clearWebData: (...args) => grant(() => engine.clearWebData(...args)),
     listProfiles: () => grant(() => engine.listProfiles()),
     ensureProfile: (...args) => grant(() => engine.ensureProfile(...args)),
     deleteProfile: id => grant(async () => {
@@ -111,10 +115,37 @@ export async function createWebEngine(transport: WebEngineTransport) {
   }
   let visible: string | undefined;
   let previous: string | undefined;
+  const removal = transport.dataRemoval && Object.freeze({
+    kinds: Object.freeze([...transport.dataRemoval.kinds]), recent: Object.freeze([...transport.dataRemoval.recent]),
+    bySite: Object.freeze([...transport.dataRemoval.bySite]), siteScope: transport.dataRemoval.siteScope,
+  });
+  function partition(id: string) {
+    const profile = profiles.get(id);
+    if (!profile) throw Error('Unknown profile');
+    return { id, ephemeral: profile.ephemeral };
+  }
   const controller: WebEngineController = {
     backend: 'system-webview',
     namedProfiles: transport.namedProfiles,
     privateProfiles: transport.privateProfiles !== false,
+    dataRemoval: removal,
+    async listWebDataSites(profileId) {
+      if (removal?.siteScope !== 'record') throw Error('Site records unavailable');
+      const { items } = await transport.request<{ items: string[] }>({ operation: 'webDataSites', profile: partition(profileId) });
+      return [...new Set(items.filter(site => typeof site === 'string' && site.length > 0 && site.length <= 512))].sort();
+    },
+    async clearWebData(profileId, { kind, site, hours }) {
+      if (!removal?.kinds.includes(kind)) throw Error('Unsupported data type');
+      if (hours !== undefined && (![1, 24, 168].includes(hours) || !removal.recent.includes(kind))) {
+        throw Error('Unsupported time range');
+      }
+      if (site !== undefined) {
+        if (typeof site !== 'string' || !site.trim() || site.length > 512 || site.includes('\0') || hours !== undefined
+          || removal.siteScope === 'none' || !removal.bySite.includes(kind)) throw Error('Invalid site selection');
+        if (removal.siteScope !== 'record' && new URL(target(site)).origin !== site) throw Error('Expected an HTTP origin');
+      }
+      await transport.request({ operation: 'clearWebData', profile: partition(profileId), kind, site, hours });
+    },
     async listProfiles() { return [...profiles.values()]; },
     async ensureProfile(profileId, opts = {}) {
       const current = profiles.get(profileId);

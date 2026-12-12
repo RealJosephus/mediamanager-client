@@ -27,6 +27,7 @@ export async function openWorkspace(_values, context) {
   let profiles = await engine.listProfiles();
   let activeProfileId = 'default', activeTabId, panel, editId, query = '', folder = '', finding = false, findText = '';
   let tabs = [], bookmarks = [], history = [], downloads = [], search = 'DuckDuckGo';
+  let sites = [], cleared = false;
   let disposed = false;
   const live = new Set();
   const current = () => tabs.find(t => t.tabId === activeTabId);
@@ -36,6 +37,8 @@ export async function openWorkspace(_values, context) {
     ({ tabId, parentTabId, url, title, stack, cursor })) });
 
   function show(next) {
+    cleared = false;
+    sites = [];
     panel = next;
     query = '';
     folder = '';
@@ -189,7 +192,18 @@ export async function openWorkspace(_values, context) {
   async function act(action, data) {
     const tab = current();
     switch (action) {
-      case 'panel': show(data.name); break;
+      case 'panel':
+        show(data.name);
+        if (panel === 'privacy' && engine.dataRemoval?.siteScope === 'record') sites = await engine.listWebDataSites(activeProfileId);
+        break;
+      case 'clearWebData': {
+        if (panel !== 'privacy' || data.profileId !== activeProfileId) throw Error('Profile changed');
+        cleared = false;
+        await engine.clearWebData(activeProfileId, { kind: data.kind, site: data.site, hours: data.hours });
+        cleared = true;
+        if (engine.dataRemoval.siteScope === 'record') sites = await engine.listWebDataSites(activeProfileId);
+        break;
+      }
       case 'go': {
         const url = address(data.address, search);
         if (!tab || panel === 'new') return open(url, tab?.tabId);
@@ -293,7 +307,8 @@ export async function openWorkspace(_values, context) {
         loading: t.loading, canGoBack: t.canGoBack || t.cursor > 0, canGoForward: t.canGoForward || t.cursor + 1 < t.stack.length,
         adblockPaused: t.adblockPaused, scriptsPaused: t.scriptsPaused, crashed: t.crashed })) };
     return { ...state, controls: controls(state, { panel, query, folder, editId, finding, findText, search,
-      engines: Object.keys(engines), namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles, locale: context.locale }) };
+      engines: Object.keys(engines), namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
+      removal: engine.dataRemoval, sites, cleared, locale: context.locale }) };
   }
 
   await switchProfile('default');

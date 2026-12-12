@@ -25,6 +25,13 @@ cli=("$root/node_modules/.bin/tauri")
 if [ ! -f gen/android/settings.gradle.kts ]; then
   "${cli[@]}" android init --ci --skip-targets-install
 fi
+# The generated project may still reference an older AndroidX WebKit. Profile
+# storage deletion requires the APIs introduced in WebKit 1.13.
+app_gradle=gen/android/app/build.gradle.kts
+webkit='dependencies { implementation("androidx.webkit:webkit:1.13.0") }'
+if ! grep -Fxq "$webkit" "$app_gradle"; then
+  printf '\n%s\n' "$webkit" >> "$app_gradle"
+fi
 main=gen/android/app/src/main
 python3 -B "$root/apps/tauri/playback/mask/catalog.py" "$root/packages/plugins" "$main/assets/VideoMasks"
 java="$main/java/dev/mediamanager/playback"

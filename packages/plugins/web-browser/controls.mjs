@@ -53,6 +53,7 @@ export function controls(state, ui) {
   const actions = tab && !tab.crashed ? [section(undefined, 'Return to page')] : [];
   const forms = [], rows = [];
   let title = '', empty;
+  if (panel === 'history' || panel === 'profiles') actions.push(section('privacy', 'Clear browsing data'));
   if (panel === 'history' || panel === 'bookmarks') {
     forms.push(form('filter-' + panel, [field('query', 'Filter by title or address', ui.query, false)], button('filter', 'Filter')));
   }
@@ -127,6 +128,40 @@ export function controls(state, ui) {
           actions: options });
       }
       break;
+    case 'privacy': {
+      title = (ui.cleared ? 'Site data cleared · ' : 'Clear browsing data · ') + profile.label;
+      actions.push(section('profiles', 'Profiles'));
+      const recent = [['Last hour', { hours: 1 }], ['Last day', { hours: 24 }], ['Last week', { hours: 168 }]];
+      const ranges = [['All time', {}], ...recent];
+      rows.push({ key: 'history', title: 'Browsing history', detail: 'Keep open tabs and bookmarks.',
+        actions: [...ranges, ...(site ? [[site, { site }]] : [])].map(([label, payload]) =>
+          button('clearVisits', label, payload, { confirmation: 'Remove visits for ' + label + ' in ' + profile.label + '?' })) });
+      rows.push({ key: 'downloads', title: 'Download history', detail: 'Keep files and active transfers.',
+        actions: [button('clearDownloads', 'Clear list', {}, { disabled: !downloads.some(d => d.status !== 'downloading'),
+          confirmation: 'Remove finished transfers for ' + profile.label + ' and keep all files?' })] });
+      const labels = { all: 'All website data', cookies: 'Cookies', storage: 'Site storage', cache: 'Web cache' };
+      const details = { all: 'Includes cookies, site storage and cached resources. You may be signed out.',
+        cookies: 'You may be signed out.', storage: 'Includes databases and offline site data.', cache: 'Pages may take longer to load.' };
+      const clear = (kind, label, scope, target) => button('clearWebData', label,
+        { kind, ...scope, profileId: activeProfileId }, {
+          confirmation: 'Clear ' + labels[kind].toLowerCase() + ' for ' + target + ' in ' + profile.label
+            + '? ' + details[kind] + ' Downloaded files are kept.',
+        });
+      const policy = ui.removal;
+      if (!policy) break;
+      for (const kind of policy.kinds) {
+        rows.push({ key: kind, title: labels[kind], detail: details[kind],
+          actions: (policy.recent.includes(kind) ? ranges : ranges.slice(0, 1)).map(([label, payload]) => clear(kind, label, payload, label)) });
+      }
+      const targets = policy.siteScope === 'record' ? ui.sites : tab ? [new URL(tab.url).origin] : [];
+      if (policy.bySite.length) for (const target of targets) {
+        const detail = policy.siteScope === 'domain' ? 'Includes the parent site and all its subdomains.' :
+          policy.siteScope === 'record' ? 'Includes all data grouped under this site by WebKit.' : 'For this origin only.';
+        rows.push({ key: 'site-' + target, title: target, detail, actions: policy.bySite.map(kind =>
+          clear(kind, labels[kind], { site: target }, target + ' (' + detail + ')')) });
+      }
+      break;
+    }
     case 'history':
       title = 'History';
       for (const [label, payload] of [['Last hour', { hours: 1 }], ['Last day', { hours: 24 }], ['All visits', {}],

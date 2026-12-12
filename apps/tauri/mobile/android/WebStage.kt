@@ -14,6 +14,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.ProfileStore
+import androidx.webkit.WebStorageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import app.tauri.plugin.JSObject
@@ -26,6 +27,23 @@ import org.json.JSONObject
 internal class WebStage(private val host: Activity, private val panel: WebView, private val scope: String) {
     companion object {
         val multipleProfiles get() = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+        val dataDeletion get() = WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)
+        fun capabilities(): JSObject {
+            return JSObject().apply {
+                put("namedProfiles", multipleProfiles)
+                put("privateProfiles", false)
+                // Legacy WebViews expose only the process default store. Never
+                // grant a workspace permission to erase that entire store.
+                if (multipleProfiles) {
+                    val kinds = JSONArray().put("cookies")
+                    if (dataDeletion) kinds.put("all")
+                    put("dataRemoval", JSONObject()
+                        .put("kinds", kinds).put("recent", JSONArray())
+                        .put("bySite", if (dataDeletion) JSONArray().put("all") else JSONArray())
+                        .put("siteScope", if (dataDeletion) "domain" else "none"))
+                }
+            }
+        }
         val token = Regex("[0-9a-f]{32}")
         fun allowed(address: String?): Boolean {
             if (address.isNullOrBlank() || address.length > 32768 || address.any { it.isISOControl() || it == '\\' }) return false
@@ -57,8 +75,35 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         val name = partition(profile)
         val view = WebView(host)
         // setProfile implicitly creates the partition and must precede all other view methods.
-        if (multipleProfiles) WebViewCompat.setProfile(view, name)
+        if (!multipleProfiles) return view
+        try { WebViewCompat.setProfile(view, name) }
+        catch (error: Exception) { view.destroy(); throw error }
         return view
+    }
+
+    fun clearData(request: JSONObject, done: () -> Unit) {
+        check(multipleProfiles) { "Cannot erase a shared WebView store" }
+        val info = request.getJSONObject("profile")
+        val kind = request.getString("kind")
+        require(request.isNull("hours") && !info.getBoolean("ephemeral"))
+        val site = if (request.isNull("site")) null else request.getString("site")
+        require(site == null || allowed(site))
+        require((kind == "all" && dataDeletion) || (kind == "cookies" && site == null))
+        // A temporary view also covers a profile whose tabs are hibernated. A
+        // ProfileStore.getProfile lookup would keep that partition in memory.
+        val view = isolated(info.getString("id"))
+        val complete = Runnable { destroy(view); done() }
+        try {
+            val owner = WebViewCompat.getProfile(view)
+            when {
+                kind == "cookies" -> owner.cookieManager.removeAllCookies { complete.run() }
+                site == null -> WebStorageCompat.deleteBrowsingData(owner.webStorage, complete)
+                else -> WebStorageCompat.deleteBrowsingDataForSite(owner.webStorage, site, complete)
+            }
+        } catch (error: Exception) {
+            destroy(view)
+            throw error
+        }
     }
 
     private fun destroy(view: WebView) {

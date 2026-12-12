@@ -122,7 +122,7 @@ final class PlaybackPlugin: Plugin {
             do {
                 let request = try invoke.parseArgs(WebStageRequest.self)
                 if request.operation == "capabilities" {
-                    invoke.resolve(JsonValue.dictionary(["namedProfiles": WebStage.supportsStores]))
+                    invoke.resolve(JsonValue.dictionary(WebStage.capabilities))
                     return
                 }
                 if request.operation == "begin" {

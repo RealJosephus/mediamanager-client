@@ -16,13 +16,15 @@ fn main() {
     {
         println!("cargo:rerun-if-changed=src/metal_surface.m");
         println!("cargo:rerun-if-changed=src/network_cost.m");
+        println!("cargo:rerun-if-changed=src/web_engine/data.m");
         cc::Build::new()
             .file("src/metal_surface.m")
             .file("src/network_cost.m")
+            .file("src/web_engine/data.m")
             .flag("-fblocks")
             .flag("-fobjc-arc")
             .compile("mm_metal_surface");
-        for framework in ["AppKit", "QuartzCore", "Metal", "Network"] {
+        for framework in ["AppKit", "QuartzCore", "Metal", "Network", "WebKit"] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
     }

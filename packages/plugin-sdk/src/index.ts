@@ -901,10 +901,22 @@ export interface WebEngineUserscriptRegistration {
   runAt: 'document-start' | 'document-end';
 }
 
+export type WebDataKind = 'all' | 'cookies' | 'storage' | 'cache';
+
+export interface WebDataRemoval {
+  readonly kinds: readonly WebDataKind[];
+  readonly recent: readonly WebDataKind[];
+  readonly bySite: readonly WebDataKind[];
+  readonly siteScope: 'record' | 'origin' | 'domain' | 'none';
+}
+
 export interface WebEngineController {
   readonly backend: WebEngineBackendKind;
   readonly namedProfiles: boolean;
   readonly privateProfiles: boolean;
+  readonly dataRemoval?: WebDataRemoval;
+  listWebDataSites(profileId: string): Promise<readonly string[]>;
+  clearWebData(profileId: string, selection: { kind: WebDataKind; site?: string; hours?: 1 | 24 | 168 }): Promise<void>;
   listProfiles(): Promise<readonly WebEngineProfile[]>;
   ensureProfile(profileId: string, options?: { label?: string; ephemeral?: boolean }): Promise<WebEngineProfile>;
   deleteProfile(profileId: string): Promise<void>;

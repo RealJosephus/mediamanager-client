@@ -1,5 +1,6 @@
 //! Web content lives in raw Wry views. They have no Tauri webview, URL schemes,
 //! IPC handler, initialization script or access to the player's WebContext.
+mod data;
 mod downloads;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -76,6 +77,14 @@ pub(super) enum Request {
     },
     DeleteProfile {
         profile_id: String,
+    },
+    WebDataSites {
+        profile: Profile,
+    },
+    ClearWebData {
+        profile: Profile,
+        #[serde(flatten)]
+        selection: data::Selection,
     },
     Downloads {
         profile_id: String,
@@ -196,11 +205,14 @@ impl Tab {
 struct Partition {
     context: WebContext,
     ephemeral: bool,
+    #[cfg(target_os = "macos")]
+    private_store: Option<objc2::rc::Retained<objc2_web_kit::WKWebsiteDataStore>>,
 }
 
 #[derive(Default)]
 struct SystemWebViewBackend {
     tabs: HashMap<String, Tab>,
+    maintenance: Option<Tab>,
     partitions: HashMap<String, Partition>,
     transfers: HashMap<String, downloads::Transfers>,
     visible: Option<String>,
@@ -252,6 +264,7 @@ impl SystemWebViewBackend {
     fn reset(&mut self) {
         self.detach_viewport();
         self.tabs.clear();
+        self.maintenance = None;
         self.partitions.clear();
         self.transfers.clear();
         self.scope = None;
@@ -301,6 +314,8 @@ impl SystemWebViewBackend {
                 Partition {
                     context,
                     ephemeral: profile.ephemeral,
+                    #[cfg(target_os = "macos")]
+                    private_store: None,
                 },
             );
         }
@@ -355,14 +370,29 @@ impl SystemWebViewBackend {
         };
         #[cfg(target_os = "macos")]
         let builder = {
-            use wry::WebViewBuilderExtDarwin;
+            use wry::{WebViewBuilderExtDarwin, WebViewBuilderExtMacos};
             let terminated = events.clone();
-            builder
+            let builder = builder
                 .with_incognito(profile.ephemeral)
                 .with_data_store_identifier(md5::compute(key.as_bytes()).0)
                 .with_on_web_content_process_terminate_handler(move || {
                     terminated.borrow_mut().crashed = true
-                })
+                });
+            if profile.ephemeral {
+                let thread = objc2::MainThreadMarker::new().ok_or("Expected the AppKit thread")?;
+                // A fresh user content controller per tab, one volatile data store per profile.
+                let config = unsafe {
+                    let store = slot.private_store.get_or_insert_with(|| {
+                        objc2_web_kit::WKWebsiteDataStore::nonPersistentDataStore(thread)
+                    });
+                    let config = objc2_web_kit::WKWebViewConfiguration::new(thread);
+                    config.setWebsiteDataStore(store);
+                    config
+                };
+                builder.with_webview_configuration(config)
+            } else {
+                builder
+            }
         };
         #[cfg(target_os = "linux")]
         let view = {
@@ -484,6 +514,13 @@ impl SystemWebViewBackend {
     }
 
     fn discard(&mut self, id: &str) {
+        if self
+            .maintenance
+            .as_ref()
+            .is_some_and(|tab| tab.profile == id)
+        {
+            self.maintenance = None;
+        }
         self.tabs.retain(|_, t| t.profile != id);
         self.partitions.remove(id);
         self.transfers.remove(id);
@@ -496,10 +533,19 @@ impl SystemWebViewBackend {
         }
     }
 
-    fn perform(&mut self, window: &WebviewWindow, request: Request) -> Reply {
+    fn perform(&mut self, window: &WebviewWindow, request: Request, tx: data::Sender) -> Reply {
         use Request::*;
         match request {
-            Capabilities => return Ok(json!({"namedProfiles": named_stores()})),
+            Capabilities if !named_stores() => return Ok(json!({"namedProfiles": false})),
+            Capabilities => {
+                return Ok(
+                    json!({"namedProfiles": named_stores(), "dataRemoval": data::capabilities()}),
+                );
+            }
+            WebDataSites { profile } => self.manage_data(window, profile, None, tx)?,
+            ClearWebData { profile, selection } => {
+                self.manage_data(window, profile, Some(selection), tx)?
+            }
             Begin { scope } => {
                 if scope.is_empty() || scope.len() > 512 || scope.contains('\0') {
                     return Err("Invalid scope".into());
@@ -556,6 +602,7 @@ impl SystemWebViewBackend {
                 }
             }
             Hibernate { profile_id } => {
+                self.maintenance = None;
                 self.tabs.retain(|_, tab| tab.profile == profile_id);
                 self.partitions
                     .retain(|id, p| id == &profile_id || p.ephemeral);
@@ -683,7 +730,14 @@ pub(super) async fn web_engine(window: WebviewWindow, request: Request) -> Reply
                     }
                     _ => None,
                 };
-                let reply = backend.perform(&parent, request);
+                let deferred = matches!(
+                    request,
+                    Request::WebDataSites { .. } | Request::ClearWebData { .. }
+                );
+                let reply = backend.perform(&parent, request, tx.clone());
+                if deferred && reply.is_ok() {
+                    return;
+                }
                 #[cfg(target_os = "macos")]
                 if reply.is_ok()
                     && let Some(uuid) = removing

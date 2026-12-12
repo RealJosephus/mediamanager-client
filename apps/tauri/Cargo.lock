@@ -1988,6 +1988,8 @@ dependencies = [
  "mediamanager-native-playback",
  "mediamanager-plugin-policy",
  "mediamanager-storage",
+ "objc2",
+ "objc2-web-kit",
  "pkg-config",
  "raw-window-handle",
  "reqwest",

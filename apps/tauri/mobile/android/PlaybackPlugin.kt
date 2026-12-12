@@ -340,12 +340,11 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 when (request.getString("operation")) {
                     "capabilities" -> {
                         check(!host.packageManager.hasSystemFeature("android.software.leanback")) { "Web workspaces unavailable on TV" }
-                        invoke.resolve(JSObject().apply {
-                            put("namedProfiles", WebStage.multipleProfiles)
-                            put("privateProfiles", false)
-                        })
+                        invoke.resolve(WebStage.capabilities())
                     }
+                    "clearWebData" -> requireNotNull(webStage) { "Web stage closed" }.clearData(request) { invoke.resolve() }
                     "begin" -> {
+                        check(!host.packageManager.hasSystemFeature("android.software.leanback"))
                         val scope = request.getString("scope")
                         require(scope.isNotBlank() && scope.length <= 512)
                         webStage?.shutdown()

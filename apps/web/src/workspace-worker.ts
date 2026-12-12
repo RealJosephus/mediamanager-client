@@ -1,4 +1,4 @@
-import type { SourcePluginFieldValues, WorkspaceSession } from '@mediamanager/plugin-sdk';
+import type { SourcePluginFieldValues, WebDataRemoval, WorkspaceSession } from '@mediamanager/plugin-sdk';
 import { providerChannel } from './provider-channel';
 import { providerStorage, restrictProvider } from './provider-environment';
 
@@ -6,7 +6,7 @@ export interface WorkspaceStart {
   port: MessagePort;
   program: string;
   metadata: { deviceId: string; locale: string; appVersion: string };
-  engine?: { backend: string; namedProfiles: boolean; privateProfiles: boolean; methods: string[] };
+  engine?: { backend: string; namedProfiles: boolean; privateProfiles: boolean; dataRemoval?: WebDataRemoval; methods: string[] };
   values: SourcePluginFieldValues;
 }
 
@@ -25,6 +25,7 @@ self.onmessage = ({ data: { port, program, metadata, engine, values } }: Message
   }, stop);
   const webEngine = engine && Object.freeze({
     backend: engine.backend, namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
+    dataRemoval: engine.dataRemoval,
     ...Object.fromEntries(engine.methods.map(name => [name, (...args: unknown[]) => channel.call('engine', name, ...args)])),
   });
   const context = Object.freeze({ ...metadata, storage: providerStorage(channel.call), webEngine, signal: lifetime.signal });

@@ -7,6 +7,8 @@ struct WebStageRequest: Decodable {
     struct Bounds: Decodable { let x, y, width, height: UInt32 }
     let operation: String
     let scope, profileId, id, tabId, url, text: String?
+    let kind, site: String?
+    let hours: Int?
     let backwards: Bool?
     let profile: Profile?
     let bounds: Bounds?
@@ -57,6 +59,42 @@ private func downloadURL(_ url: URL?) -> URL? {
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         if #available(iOS 18.4, *) { config.webExtensionController = extensions as? WKWebExtensionController }
         return config
+    }
+
+    func manageData(_ request: WebStageRequest, completion: @escaping (Result<[String: Any], Error>) -> Void) throws {
+        let all = WKWebsiteDataStore.allWebsiteDataTypes()
+        if request.operation == "webDataSites" {
+            store.fetchDataRecords(ofTypes: all) { records in
+                completion(.success(["items": records.map { $0.displayName }]))
+            }
+            return
+        }
+        let types: Set<String>
+        switch request.kind {
+        case "cookies": types = [WKWebsiteDataTypeCookies]
+        case "cache": types = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
+        case "storage": types = [WKWebsiteDataTypeLocalStorage, WKWebsiteDataTypeSessionStorage,
+                                  WKWebsiteDataTypeIndexedDBDatabases, WKWebsiteDataTypeWebSQLDatabases,
+                                  WKWebsiteDataTypeOfflineWebApplicationCache, WKWebsiteDataTypeFetchCache,
+                                  WKWebsiteDataTypeServiceWorkerRegistrations]
+        case "all": types = all
+        default: throw NativePlaybackError("Unknown web data type")
+        }
+        if let site = request.site {
+            guard !site.isEmpty, request.hours == nil else { throw NativePlaybackError("Invalid site selection") }
+            store.fetchDataRecords(ofTypes: types) { [store] records in
+                let selected = records.filter { $0.displayName == site }
+                if selected.isEmpty { completion(.failure(NativePlaybackError("No matching stored data"))); return }
+                store.removeData(ofTypes: types, for: selected) { completion(.success([:])) }
+            }
+        } else {
+            let from: Date
+            if let hours = request.hours {
+                guard [1, 24, 168].contains(hours) else { throw NativePlaybackError("Invalid time range") }
+                from = Date(timeIntervalSinceNow: -3600 * Double(hours))
+            } else { from = .distantPast }
+            store.removeData(ofTypes: types, modifiedSince: from) { completion(.success([:])) }
+        }
     }
 }
 
@@ -136,6 +174,12 @@ private func downloadURL(_ url: URL?) -> URL? {
 }
 
 @MainActor final class WebStage: NSObject, WKDownloadDelegate {
+    static var capabilities: [String: Any] {
+        if !supportsStores { return ["namedProfiles": false, "privateProfiles": true] }
+        let kinds = ["all", "cookies", "storage", "cache"]
+        return ["namedProfiles": supportsStores, "privateProfiles": true,
+                "dataRemoval": ["kinds": kinds, "recent": kinds, "bySite": kinds, "siteScope": "record"] as [String: Any]]
+    }
     static var supportsStores: Bool {
         if #available(iOS 17.0, *) { return true }
         return false
@@ -221,6 +265,17 @@ private func downloadURL(_ url: URL?) -> URL? {
         guard profile == "default" || validKey(profile) else { throw NativePlaybackError("Invalid profile") }
         let id = request.id ?? ""
         switch request.operation {
+        case "webDataSites", "clearWebData":
+            guard Self.supportsStores else { throw NativePlaybackError("Cannot erase a shared WebKit store") }
+            guard let info = request.profile, info.id == profile, !(profile == "default" && info.ephemeral),
+                  profile == "default" || info.ephemeral || Self.supportsStores else {
+                throw NativePlaybackError("Invalid data partition")
+            }
+            let partition = partitions[profile] ?? Partition(id: identifier(profile), ephemeral: info.ephemeral)
+            guard partition.ephemeral == info.ephemeral else { throw NativePlaybackError("Profile mode mismatch") }
+            partitions[profile] = partition
+            try partition.manageData(request, completion: completion)
+            return
         case "open":
             guard validKey(key), tabs[key] == nil, let info = request.profile,
                   let url = webURL(URL(string: request.url ?? "")), !(profile == "default" && info.ephemeral),

@@ -209,6 +209,59 @@ test('a backend without memory-only partitions never advertises private browsing
   await session.dispose();
 });
 
+test('data cleanup keeps native scopes exact, retains files and never promotes unsupported requests to full deletion', async () => {
+  const { transport, commands } = environment();
+  const send = transport.request;
+  transport.dataRemoval = { kinds: ['all', 'storage', 'cache', 'cookies'], recent: ['storage', 'cache'],
+    bySite: ['all', 'storage', 'cache', 'cookies'], siteScope: 'record' };
+  transport.request = async <T>(command: Record<string, unknown>) => {
+    if (command.operation === 'webDataSites') return { items: ['example.org', 'example.org', 'other.example'] } as T;
+    return send<T>(command);
+  };
+  const { session } = await packaged(transport);
+  const profile = await session.executeAction('createProfile', { label: 'Work' });
+  const profileId = profile.activeProfileId;
+  await session.executeAction('go', { address: 'example.org' });
+  await session.getSnapshot();
+  const panel = (await session.executeAction('panel', { name: 'privacy' })).controls!.panel!;
+  const site = panel.rows.find(row => row.title === 'example.org')!;
+  assert.equal(panel.rows.filter(row => row.title === 'example.org').length, 1);
+  assert.equal(panel.rows.find(row => row.title === 'Cookies')?.actions.length, 1);
+  const remove = site.actions.find(item => item.label === 'Cookies')!;
+  assert.match(remove.confirmation!, /example.org/);
+  assert.match(remove.confirmation!, /Work/);
+  await session.executeAction(remove.id, remove.payload);
+  await session.executeAction('clearWebData', { profileId, kind: 'storage', hours: 24 });
+  assert.equal((await session.getSnapshot()).history.length, 1);
+  await assert.rejects(session.executeAction('clearWebData', { profileId, kind: 'cookies', hours: 1 }), /time range/);
+  await assert.rejects(session.executeAction('clearWebData', { profileId, kind: 'storage', site: '', hours: 1 }), /site/);
+  await assert.rejects(session.executeAction('clearWebData', { profileId, kind: 'storage', site: 'x', hours: 24 }), /site/);
+  await assert.rejects(session.executeAction('clearWebData', { profileId: 'default', kind: 'all' }), /Profile changed/);
+  const cleared = commands.filter(command => command.operation === 'clearWebData');
+  assert.equal(cleared.length, 2);
+  assert.deepEqual(cleared[0]?.profile, { id: profileId, ephemeral: false });
+  assert.equal(cleared[0]?.site, 'example.org');
+  assert.equal(cleared[0]?.kind, 'cookies');
+  assert.equal(cleared[1]?.hours, 24);
+  assert.ok(commands.every(c => c.operation !== 'deleteDownload' && c.operation !== 'deleteProfile'));
+  await session.dispose();
+});
+
+test('origin cleanup is limited to exact web origins and supported categories', async () => {
+  const { transport, commands } = environment();
+  transport.dataRemoval = { kinds: ['all', 'storage', 'cookies'], recent: [], bySite: ['storage'], siteScope: 'origin' };
+  const { controller } = await createWebEngine(transport);
+  for (const site of ['about:blank', 'https://ipc.localhost', 'https://example.org/a', 'https://user@example.org']) {
+    await assert.rejects(controller.clearWebData('default', { kind: 'storage', site }));
+  }
+  const site = 'https://example.org:8443';
+  await assert.rejects(controller.clearWebData('default', { kind: 'all', site }));
+  await assert.rejects(controller.clearWebData('missing', { kind: 'storage', site }));
+  await controller.clearWebData('default', { kind: 'storage', site });
+  assert.equal(commands.length, 1);
+  assert.equal(commands[0]?.site, site);
+});
+
 test('download metadata follows the owning profile and removing a record never deletes the file', async () => {
   const { transport, commands } = environment();
   const send = transport.request;
