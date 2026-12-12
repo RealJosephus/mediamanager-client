@@ -74,7 +74,8 @@ export async function restoreNativeMusic(page, fixture) {
   const [[stop]] = await Promise.all([once(fixture.events, 'Sessions/Playing/Stopped', { signal: AbortSignal.timeout(15000) }),
     button(page, 'Stop playback').click()]);
   assert.equal(stop.PlaySessionId, tail.PlaySessionId);
-  assert.ok(stop.PositionTicks > start.PositionTicks);
+  console.log('Native MP3 clock', JSON.stringify({ start: start.PositionTicks, stop: stop.PositionTicks, paused: paused.time }));
+  assert.ok(stop.PositionTicks > start.PositionTicks && stop.PositionTicks >= 187_500_000);
   assert.deepEqual(fixture.opened, [fixture.intro, fixture.main, fixture.main, fixture.main]);
   assert.equal(new Set(fixture.reports.map(event => event.PlaySessionId)).size, 4);
   await button(page, 'Back').click();

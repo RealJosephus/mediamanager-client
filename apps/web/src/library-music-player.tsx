@@ -32,10 +32,18 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
     wasCompact.current = compact;
   }, [compact]);
   const controls = useRef<Controls | undefined>(undefined), nativeCleanup = useRef(Promise.resolve());
-  const actions = useRef({ previous, next, stop });
-  actions.current = { previous, next, stop };
   const audible = useRef({ entry, output });
   audible.current = { entry, output };
+  function stopAtClock() {
+    const player = controls.current;
+    if (!player || !output) { stop(); return; }
+    // A direct stop can land between native polls. Pause and read the actual
+    // audio clock before retiring this occurrence, including a trimmed stream.
+    const done = () => { if (audible.current.output === output && controls.current === player) stop(); };
+    void player.pause().then(done, done);
+  }
+  const actions = useRef({ previous, next, stop: stopAtClock });
+  actions.current = { previous, next, stop: stopAtClock };
   const [filterTarget, setFilterTarget] = useState<FilterTarget>();
   const [clock, setClock] = useState(idle), [ready, setReady] = useState(false);
   useEffect(() => {
@@ -95,16 +103,16 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
       };
     }
     if (!element || !frame.current) return;
-    let playing = false, usedFallback = false;
+    let playing = false, usedFallback = false, aligning = false, resume = !startPaused;
+    let alignmentTimer: number | undefined;
     const recover = () => {
       if (!playing && !usedFallback && stream.fallbackUrl) {
         usedFallback = true;
-        element.src = stream.fallbackUrl;
-        if (startTime > 0) element.currentTime = startTime;
-        if (!startPaused) void play();
+        load(stream.fallbackUrl);
       } else failed();
     };
     const play = () => {
+      if (aligning) { resume = true; return Promise.resolve(); }
       const requested = element.src;
       return element.play().catch(error => {
         // After network negotiation, browsers may require a fresh press on Play.
@@ -113,6 +121,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
     };
     const offset = (stream.timelineStartMs ?? 0) / 1000;
     const transport: Controls = { play, async pause() {
+      resume = false;
       element.pause();
       // The DOM pause event is queued. A quality change or close in the
       // same turn must already see the final clock and paused state.
@@ -130,7 +139,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
     }, { title: entry.track.title, artist: entry.track.artist, album: entry.track.albumTitle });
     presentation.activate();
     const read = (seeked = false) => {
-      if (element.readyState < HTMLMediaElement.HAVE_METADATA) return;
+      if (aligning || element.readyState < HTMLMediaElement.HAVE_METADATA) return;
       const paused = !playing || element.paused;
       presentation.setPlaying(!paused && !element.ended);
       sample({ time: element.currentTime, duration: element.duration, paused, ended: element.ended, seekable: element.seekable.length > 0 }, seeked);
@@ -143,12 +152,49 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
     element.addEventListener('error', recover, { signal });
     setFilterTarget(browserPlaybackFilters({ elementAudio: element,
       lifetime: shaderLifetime(frame.current, signal, stream.protectedContent) }));
-    element.src = stream.url;
-    if (startTime > 0) element.currentTime = startTime;
-    setReady(true);
-    if (!startPaused) void play();
+    function load(url: string) {
+      if (!element) return;
+      const media = element;
+      window.clearTimeout(alignmentTimer);
+      aligning = stream.playMethod === 'Transcode' && startTime > 0;
+      media.preload = aligning ? 'auto' : 'metadata';
+      media.src = url;
+      if (!aligning) {
+        if (startTime > 0) media.currentTime = startTime;
+        setReady(true);
+        if (resume) void play();
+        return;
+      }
+      // A progressive MP3 has no range support. Setting currentTime before
+      // its seekable range is known can silently reset it to zero.
+      setReady(false);
+      const deadline = performance.now() + 20000;
+      function align() {
+        if (signal.aborted) return;
+        if (performance.now() >= deadline) { recover(); return; }
+        if (!media.seeking && media.readyState >= HTMLMediaElement.HAVE_METADATA) {
+          if (Math.abs(media.currentTime - startTime) < 0.01 && media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+            aligning = false;
+            read(true);
+            setReady(true);
+            if (resume) void play();
+            return;
+          }
+          for (let i = 0; i < media.seekable.length; i++) {
+            if (media.seekable.start(i) <= startTime && startTime <= media.seekable.end(i)) {
+              if (Math.abs(media.currentTime - startTime) >= 0.01) media.currentTime = startTime;
+              break;
+            }
+          }
+        }
+        alignmentTimer = window.setTimeout(align, 50);
+      }
+      alignmentTimer = window.setTimeout(align, 0);
+    }
+    load(stream.url);
     return () => {
       controller.abort();
+      window.clearTimeout(alignmentTimer);
       presentation.destroy();
       controls.current = undefined;
       element.pause();
@@ -202,7 +248,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
         {compact ? <Icon name={!library.attached || clock.paused ? 'play' : 'pause'} /> : t(clock.paused || !library.attached ? 'common:play' : 'common:pause')}
       </button>
       <button className="secondary" disabled={!next} onClick={next} aria-label={t('library:nextTrack')}>{compact ? <Icon name="next" /> : t('library:nextTrack')}</button>
-      {!compact && <button className="secondary" onClick={stop}>{t('player:stop')}</button>}
+      {!compact && <button className="secondary" onClick={stopAtClock}>{t('player:stop')}</button>}
       {(compact || listening.readingLyrics) && <button className="secondary" onClick={listening.openQueue}>{t('library:musicQueue')} ({library.count})</button>}
       {!listening.readingLyrics && <button className="secondary" onClick={listening.openLyrics}>{t('library:lyrics')}</button>}
     </div>

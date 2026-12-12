@@ -123,6 +123,7 @@ for (const quality of [false, true]) test(quality
       const audio = document.querySelector('audio');
       return !audio?.currentSrc.includes('Static=true') && audio?.readyState >= 2 && audio.paused && !audio.seeking;
     });
+    await page.getByRole('group', { name: 'Quality' }).getByRole('button', { name: /96 kbps/, disabled: false }).waitFor();
     const tail = fixture.plans.at(-1);
     assert.equal(tail.StartTimeTicks, 150_000_000);
     assert.equal(tail.lastReport.PlaySessionId, originalPlan.PlaySessionId);
