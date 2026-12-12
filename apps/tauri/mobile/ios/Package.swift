@@ -12,6 +12,6 @@ let package = Package(
         .systemLibrary(name: "PlaybackBridge", path: "Bridge"),
         .target(name: "MediaManagerPlayback", dependencies: ["Tauri", "PlaybackBridge"], path: ".",
                 exclude: ["Bridge", "VideoToolboxSample.c", "VideoToolboxSample.h"],
-                sources: ["PlaybackPlugin.swift", "NativePlaybackSession.swift", "PlaybackVideoSurface.swift"]),
+                sources: ["PlaybackPlugin.swift", "NativePlaybackSession.swift", "PlaybackVideoSurface.swift", "WebStage.swift"]),
     ]
 )

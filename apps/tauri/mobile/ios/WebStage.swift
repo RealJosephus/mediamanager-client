@@ -1,0 +1,358 @@
+import CryptoKit
+import UIKit
+import WebKit
+
+struct WebStageRequest: Decodable {
+    struct Profile: Decodable { let id: String; let ephemeral: Bool }
+    struct Bounds: Decodable { let x, y, width, height: UInt32 }
+    let operation: String
+    let scope, profileId, id, tabId, url, text: String?
+    let backwards: Bool?
+    let profile: Profile?
+    let bounds: Bounds?
+}
+
+private func validKey(_ key: String) -> Bool {
+    key.utf8.count == 32 && key.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+}
+
+private func webURL(_ url: URL?) -> URL? {
+    guard let url, url.absoluteString.utf8.count <= 32768, let scheme = url.scheme?.lowercased(),
+          ["http", "https"].contains(scheme), let raw = url.host, url.user == nil, url.password == nil else { return nil }
+    let host = raw.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+    if host.isEmpty || ["ipc.localhost", "tauri.localhost", "asset.localhost", "settings-frame.localhost"].contains(host) { return nil }
+    return url
+}
+
+private func downloadURL(_ url: URL?) -> URL? {
+    if let url, url.scheme == "blob" {
+        return webURL(URL(string: String(url.absoluteString.dropFirst(5)))) == nil ? nil : url
+    }
+    return webURL(url)
+}
+
+@MainActor private final class Partition {
+    let store: WKWebsiteDataStore
+    let ephemeral: Bool
+    var extensions: AnyObject?
+
+    init(id: UUID, ephemeral: Bool) {
+        self.ephemeral = ephemeral
+        if ephemeral { store = .nonPersistent() }
+        else if #available(iOS 17.0, *) { store = WKWebsiteDataStore(forIdentifier: id) }
+        else { store = .default() }
+        if #available(iOS 18.4, *) {
+            let config = ephemeral ? WKWebExtensionController.Configuration.nonPersistent()
+                : WKWebExtensionController.Configuration(identifier: id)
+            config.defaultWebsiteDataStore = store
+            extensions = WKWebExtensionController(configuration: config)
+        }
+    }
+
+    func configuration() -> WKWebViewConfiguration {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = store
+        config.allowsInlineMediaPlayback = true
+        config.allowsPictureInPictureMediaPlayback = false
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        if #available(iOS 18.4, *) { config.webExtensionController = extensions as? WKWebExtensionController }
+        return config
+    }
+}
+
+@MainActor private final class WebTab: NSObject, WKNavigationDelegate, WKUIDelegate {
+    let profile: String
+    let view: WKWebView
+    weak var stage: WebStage?
+    var requested: URL
+    var popups: [String] = []
+    var crashed = false
+
+    init(profile: String, partition: Partition, stage: WebStage, url: URL) {
+        self.profile = profile
+        self.stage = stage
+        requested = url
+        view = WKWebView(frame: .zero, configuration: partition.configuration())
+        super.init()
+        view.navigationDelegate = self
+        view.uiDelegate = self
+        view.allowsBackForwardNavigationGestures = true
+        view.scrollView.contentInsetAdjustmentBehavior = .never
+        view.isHidden = true
+    }
+
+    func hide() {
+        view.endEditing(true)
+        view.isHidden = true
+        view.setAllMediaPlaybackSuspended(true, completionHandler: nil)
+    }
+
+    func close() {
+        hide()
+        view.stopLoading()
+        view.navigationDelegate = nil
+        view.uiDelegate = nil
+        view.removeFromSuperview()
+    }
+
+    func snapshot() -> [String: Any] {
+        defer { popups.removeAll() }
+        return ["url": (webURL(view.url) ?? requested).absoluteString,
+                "title": String((view.title ?? "").prefix(512)), "loading": view.isLoading,
+                "canGoBack": view.canGoBack, "canGoForward": view.canGoForward,
+                "crashed": crashed, "popups": popups]
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { crashed = true }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let url = webURL(navigationAction.request.url), popups.count < 8 { popups.append(url.absoluteString) }
+        return nil
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if action.shouldPerformDownload && downloadURL(action.request.url) != nil { decisionHandler(.download); return }
+        if action.targetFrame?.isMainFrame == false { decisionHandler(.allow); return }
+        decisionHandler(webURL(action.request.url) == nil ? .cancel : .allow)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
+        if !response.canShowMIMEType || disposition?.lowercased().hasPrefix("attachment") == true {
+            decisionHandler(downloadURL(response.response.url) == nil ? .cancel : .download)
+        } else { decisionHandler(.allow) }
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        stage?.receive(download, profile: profile)
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        stage?.receive(download, profile: profile)
+    }
+}
+
+@MainActor final class WebStage: NSObject, WKDownloadDelegate {
+    static var supportsStores: Bool {
+        if #available(iOS 17.0, *) { return true }
+        return false
+    }
+
+    private weak var panel: WKWebView?
+    private let scope: String
+    private var tabs: [String: WebTab] = [:]
+    private var partitions: [String: Partition] = [:]
+    private var visible: String?
+    private var transfers: [ObjectIdentifier: Transfer] = [:]
+
+    @MainActor private final class Transfer {
+        let download: WKDownload
+        let profile: String
+        let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        var name = "download"
+        var url = ""
+        var destination: URL?
+        var status = "downloading"
+        var mime = ""
+
+        init(_ download: WKDownload, profile: String) {
+            self.download = download
+            self.profile = profile
+        }
+
+        func snapshot() -> [String: Any] {
+            let progress = download.progress
+            var data: [String: Any] = ["id": id, "profileId": profile, "fileName": name, "url": url, "mimeType": mime,
+                "status": status, "receivedBytes": max(0, progress.completedUnitCount),
+                "playableInClient": status == "completed" && WebStage.playable(name)]
+            if progress.totalUnitCount > 0 { data["totalBytes"] = progress.totalUnitCount }
+            return data
+        }
+    }
+
+    init(panel: WKWebView, scope: String) {
+        self.panel = panel
+        self.scope = scope
+    }
+
+    func shutdown() {
+        for tab in tabs.values { tab.close() }
+        for item in transfers.values where item.status == "downloading" { item.download.cancel { _ in } }
+        transfers.removeAll()
+        tabs.removeAll()
+        partitions.removeAll()
+        visible = nil
+    }
+
+    private func identifier(_ profile: String) -> UUID {
+        let bytes = Array(SHA256.hash(data: Data((scope + "\0" + profile).utf8)).prefix(16))
+        return UUID(uuid: (bytes[0],bytes[1],bytes[2],bytes[3],bytes[4],bytes[5],bytes[6],bytes[7],
+                           bytes[8],bytes[9],bytes[10],bytes[11],bytes[12],bytes[13],bytes[14],bytes[15]))
+    }
+
+    private func tab(_ key: String) throws -> WebTab {
+        guard let tab = tabs[key] else { throw NativePlaybackError("Unknown web viewport") }
+        return tab
+    }
+
+    private func present(_ key: String, bounds: WebStageRequest.Bounds?) throws {
+        if let old = visible, old != key { tabs[old]?.hide(); visible = nil }
+        if key.isEmpty { return }
+        guard let panel, let parent = panel.superview, let bounds else { throw NativePlaybackError("Missing web viewport") }
+        let tab = try tab(key)
+        let scale = panel.window?.screen.scale ?? UIScreen.main.scale
+        let rect = CGRect(x: CGFloat(bounds.x) / scale, y: CGFloat(bounds.y) / scale,
+                          width: CGFloat(bounds.width) / scale, height: CGFloat(bounds.height) / scale).intersection(panel.bounds)
+        guard !rect.isEmpty else { throw NativePlaybackError("Invalid web viewport") }
+        tab.view.frame = panel.convert(rect, to: parent)
+        if tab.view.superview !== parent { parent.addSubview(tab.view) }
+        tab.view.isHidden = false
+        tab.view.setAllMediaPlaybackSuspended(false, completionHandler: nil)
+        visible = key
+    }
+
+    func handle(_ request: WebStageRequest, play: (URL) throws -> Void,
+                completion: @escaping (Result<[String: Any], Error>) -> Void) throws {
+        let key = request.tabId ?? ""
+        let profile = request.profileId ?? request.profile?.id ?? "default"
+        guard profile == "default" || validKey(profile) else { throw NativePlaybackError("Invalid profile") }
+        let id = request.id ?? ""
+        switch request.operation {
+        case "open":
+            guard validKey(key), tabs[key] == nil, let info = request.profile,
+                  let url = webURL(URL(string: request.url ?? "")), !(profile == "default" && info.ephemeral),
+                  profile == "default" || info.ephemeral || Self.supportsStores else {
+                throw NativePlaybackError("Invalid web viewport")
+            }
+            let partition = partitions[profile] ?? Partition(id: identifier(profile), ephemeral: info.ephemeral)
+            guard partition.ephemeral == info.ephemeral else { throw NativePlaybackError("Profile mode mismatch") }
+            partitions[profile] = partition
+            let item = WebTab(profile: profile, partition: partition, stage: self, url: url)
+            tabs[key] = item
+            item.view.load(URLRequest(url: url))
+        case "present":
+            try present(key, bounds: request.bounds)
+        case "read":
+            completion(.success(try tab(key).snapshot()))
+            return
+        case "navigate":
+            guard let url = webURL(URL(string: request.url ?? "")) else { throw NativePlaybackError("Invalid URL") }
+            let item = try tab(key)
+            item.requested = url
+            item.view.load(URLRequest(url: url))
+        case "back": try tab(key).view.goBack()
+        case "forward": try tab(key).view.goForward()
+        case "reload": try tab(key).view.reload()
+        case "find":
+            let options = WKFindConfiguration()
+            options.backwards = request.backwards == true
+            options.wraps = true
+            try tab(key).view.find(request.text ?? "", configuration: options) { _ in }
+        case "close":
+            tabs.removeValue(forKey: key)?.close()
+            if key == visible { visible = nil }
+        case "hibernate", "deleteProfile":
+            let deleting = request.operation == "deleteProfile"
+            if deleting && profile == "default" { throw NativePlaybackError("Cannot remove the default profile") }
+            for (id, tab) in tabs where (tab.profile == profile) == deleting {
+                tab.close()
+                tabs.removeValue(forKey: id)
+                if visible == id { visible = nil }
+            }
+            if deleting {
+                for (id, item) in transfers where item.profile == profile {
+                    if item.status == "downloading" { item.download.cancel { _ in } }
+                    transfers.removeValue(forKey: id)
+                }
+                let persistent = partitions.removeValue(forKey: profile)?.ephemeral != true
+                if #available(iOS 17.0, *), persistent {
+                    WKWebsiteDataStore.remove(forIdentifier: identifier(profile)) { error in
+                        if let error { completion(.failure(error)) } else { completion(.success([:])) }
+                    }
+                    return
+                }
+            } else {
+                partitions = partitions.filter { $0.key == profile || $0.value.ephemeral }
+            }
+        case "downloads":
+            completion(.success(["items": transfers.values.filter { $0.profile == profile }.map { $0.snapshot() }]))
+            return
+        case "playDownload":
+            let file = try finished(profile: profile, id: id)
+            guard Self.playable(file.lastPathComponent) else { throw NativePlaybackError("Unsupported media") }
+            try present("", bounds: nil)
+            try play(file)
+        case "forgetDownload", "deleteDownload":
+            if transfers.values.contains(where: { $0.id == id && $0.status == "downloading" }) {
+                throw NativePlaybackError("Download still running")
+            }
+            if request.operation == "deleteDownload" {
+                let file = try finished(profile: profile, id: id)
+                try FileManager.default.removeItem(at: file)
+            }
+            transfers = transfers.filter { $0.value.id != id || $0.value.profile != profile }
+        default: throw NativePlaybackError("Unknown web operation")
+        }
+        completion(.success([:]))
+    }
+
+    private func directory(profile: String, id: String) throws -> URL {
+        guard validKey(id) else { throw NativePlaybackError("Invalid file handle") }
+        let base = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        return base.appendingPathComponent("Downloads").appendingPathComponent(identifier(profile).uuidString).appendingPathComponent(id)
+    }
+
+    private func finished(profile: String, id: String) throws -> URL {
+        let dir = try directory(profile: profile, id: id)
+        let entries = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard entries.count == 1, let file = entries.first, file.lastPathComponent != "incoming.part",
+              try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true,
+              try file.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
+            throw NativePlaybackError("No matching completed transfer")
+        }
+        return file
+    }
+
+    nonisolated private static func playable(_ name: String) -> Bool {
+        let ext = (name as NSString).pathExtension.lowercased()
+        return ["mp4","mkv","mov","m4v","webm","avi","ts","m2ts","mpeg","mpg","flv","mp3","aac","flac","m4a","ogg","oga","opus","wav","aiff","alac","wma"].contains(ext)
+    }
+
+    fileprivate func receive(_ download: WKDownload, profile: String) {
+        transfers[ObjectIdentifier(download)] = Transfer(download, profile: profile)
+        download.delegate = self
+    }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
+                  completionHandler: @escaping (URL?) -> Void) {
+        guard let item = transfers[ObjectIdentifier(download)], let url = downloadURL(response.url),
+              let dir = try? directory(profile: item.profile, id: item.id) else { completionHandler(nil); return }
+        var original = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        original?.query = nil
+        original?.fragment = nil
+        item.url = original?.string ?? ""
+        item.mime = response.mimeType ?? ""
+        let name = (suggestedFilename as NSString).lastPathComponent.trimmingCharacters(in: .init(charactersIn: ". "))
+        item.name = name.isEmpty || name.lowercased() == "incoming.part" || name.utf8.count > 240 ? "download" : name
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            item.destination = dir.appendingPathComponent("incoming.part")
+            completionHandler(item.destination)
+        } catch { item.status = "failed"; completionHandler(nil) }
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let item = transfers[ObjectIdentifier(download)], let temp = item.destination else { return }
+        do {
+            try FileManager.default.moveItem(at: temp, to: temp.deletingLastPathComponent().appendingPathComponent(item.name))
+            item.status = "completed"
+        } catch { item.status = "failed" }
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        transfers[ObjectIdentifier(download)]?.status = "failed"
+    }
+}

@@ -39,6 +39,7 @@ final class PlaybackPlugin: Plugin {
     @MainActor private var originalWebAppearance: (opaque: Bool, webBg: UIColor?, scrollBg: UIColor?)?
     @MainActor private var surface: PlaybackVideoSurface?
     @MainActor private var session: NativePlaybackSession?
+    @MainActor private var webStage: WebStage?
 
     override func load(webview: WKWebView) {
         DispatchQueue.main.async {
@@ -62,6 +63,8 @@ final class PlaybackPlugin: Plugin {
     }
 
     @MainActor private func releaseSurface() {
+        webStage?.shutdown()
+        webStage = nil
         session?.close()
         session = nil
         surface?.detach()
@@ -112,6 +115,44 @@ final class PlaybackPlugin: Plugin {
 
     @objc func qualityNetwork(_ invoke: Invoke) {
         invoke.resolve(JsonValue.dictionary(["network": networkClass()]))
+    }
+
+    @objc func webEngine(_ invoke: Invoke) {
+        DispatchQueue.main.async {
+            do {
+                let request = try invoke.parseArgs(WebStageRequest.self)
+                if request.operation == "capabilities" {
+                    invoke.resolve(JsonValue.dictionary(["namedProfiles": WebStage.supportsStores]))
+                    return
+                }
+                if request.operation == "begin" {
+                    guard let panel = self.web, let scope = request.scope, !scope.isEmpty, scope.utf8.count <= 512 else {
+                        throw NativePlaybackError("Missing web stage owner")
+                    }
+                    self.webStage?.shutdown()
+                    self.webStage = WebStage(panel: panel, scope: scope)
+                    invoke.resolve()
+                    return
+                }
+                if request.operation == "shutdown" {
+                    self.webStage?.shutdown()
+                    self.webStage = nil
+                    invoke.resolve()
+                    return
+                }
+                guard let stage = self.webStage else { throw NativePlaybackError("Web stage closed") }
+                try stage.handle(request, play: { url in
+                    try self.playback().open(url)
+                    stage.shutdown()
+                    self.webStage = nil
+                }) { result in
+                    switch result {
+                    case .success(let data): invoke.resolve(JsonValue.dictionary(data))
+                    case .failure(let error): invoke.reject(error.localizedDescription)
+                    }
+                }
+            } catch { invoke.reject(error.localizedDescription) }
+        }
     }
 
     @objc func status(_ invoke: Invoke) {

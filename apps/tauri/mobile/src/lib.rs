@@ -27,6 +27,22 @@ async fn call(webview: Webview, name: &str, args: Value) -> Result<Value, String
 }
 
 #[tauri::command]
+async fn web_engine(webview: Webview, request: Value) -> Result<Value, String> {
+    if webview.label() != "player" {
+        return Err("Web stage unavailable".into());
+    }
+    let transfers = request["operation"] == "downloads";
+    let mut reply = call(webview, "webEngine", request).await?;
+    if transfers {
+        if !reply["items"].is_array() {
+            return Err("Invalid transfer list".into());
+        }
+        return Ok(reply["items"].take());
+    }
+    Ok(reply)
+}
+
+#[tauri::command]
 async fn choose_file(webview: Webview) -> Result<Value, String> {
     call(webview, "chooseFile", json!({})).await
 }
@@ -362,6 +378,7 @@ pub fn run() {
         .manage(library_http::LibraryHttp::default())
         .plugin(playback)
         .invoke_handler(tauri::generate_handler![
+            web_engine,
             library_storage,
             quality_network,
             library_http,
