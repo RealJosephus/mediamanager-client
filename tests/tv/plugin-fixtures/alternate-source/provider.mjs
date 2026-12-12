@@ -48,11 +48,13 @@ class Session {
   async dispose() { await this.context.storage.set('disposed', this.userId); }
 }
 export async function connectSource(values, context) {
-  if ([typeof require, typeof process, typeof nativeModuleProxy, typeof XMLHttpRequest].some(t => t !== 'undefined')) {
-    throw new Error('Unexpected app global');
+  // Inspect the actual Hermes global object. A bare require identifier can be
+  // replaced by the module bundler's own CommonJS interop helper.
+  for (const name of ['require', 'process', 'nativeModuleProxy', 'XMLHttpRequest', 'window', 'document']) {
+    if (typeof globalThis[name] !== 'undefined') throw new Error('Unexpected app global ' + name);
   }
   let canCompile = false;
-  try { canCompile = Function('return true')(); } catch {}
+  try { canCompile = globalThis.Function('return true')(); } catch {}
   if (canCompile) throw new Error('Dynamic compilation enabled');
   opens++;
   if (values.stall) await context.fetch(new URL('stall', context.address), { signal: context.signal });

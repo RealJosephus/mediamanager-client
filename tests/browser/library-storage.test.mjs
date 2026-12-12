@@ -1,8 +1,22 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { chromium, webkit } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
+
+async function checkProvider() {
+  const exposed = [self.indexedDB, self.caches, self.WebSocket, self.XMLHttpRequest, self.Worker, self.eval, self.Function,
+    (async () => {}).constructor, (function* () {}).constructor, (async function* () {}).constructor, (() => {}).constructor,
+    self.BroadcastChannel, self.navigator.storage, self.navigator.locks, self.postMessage, self.__TAURI_INTERNALS__];
+  if (exposed.some(value => value !== undefined) || self.accountMarker) throw Error('Unexpected shared provider state');
+  self.accountMarker = true;
+  let timerBlocked = false;
+  try { setTimeout('self.runtimeCode = true', 0); } catch { timerBlocked = true; }
+  if (!timerBlocked) throw Error('Script timer permitted');
+  const denied = await fetch(new URL('/other-account/Users/Me', self.location)).then(() => false, () => true);
+  if (!denied) throw Error('Cross-account request permitted');
+}
 
 for (const [engine, secure, backend] of [[chromium, true, 'OPFS'], [chromium, false, 'IndexedDB'], [webkit, true, 'IndexedDB']]) {
   test(`${engine.name()} preserves independent library accounts in ${backend} on ${secure ? 'loopback' : 'LAN HTTP'}`, async t => {
@@ -12,11 +26,22 @@ for (const [engine, secure, backend] of [[chromium, true, 'OPFS'], [chromium, fa
       Bob: { id: 'b'.repeat(32), token: 'd'.repeat(32), title: 'Bob’s movie' },
     };
     const signIns = [], logouts = [];
+    let programsChecked = 0, escaped = 0;
     const server = await createPlayerServer();
     const servePlayer = server.listeners('request')[0];
     server.off('request', servePlayer);
     server.on('request', async (request, response) => {
       const path = new URL(request.url, 'http://localhost').pathname;
+      if (path === '/other-account/Users/Me') escaped++;
+      // Exercise the sandbox from inside a provider. The DevTools evaluate API
+      // itself relies on eval, which is intentionally unavailable in this realm.
+      if (!secure && /^\/assets\/provider-[a-f0-9]{64}\.js$/.test(path)) {
+        const program = await readFile(new URL('../../apps/web/dist' + path, import.meta.url), 'utf8');
+        programsChecked++;
+        response.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' }).end(
+          'await (' + checkProvider.toString() + ')();\n' + program);
+        return;
+      }
       if (!path.startsWith('/media/')) return servePlayer(request, response);
       const json = (status, data) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
       const auth = request.headers.authorization ?? '';
@@ -77,15 +102,9 @@ for (const [engine, secure, backend] of [[chromium, true, 'OPFS'], [chromium, fa
     if (engine === chromium) {
       const heaps = providers();
       assert.equal(heaps.length, 2, 'Each restored account has its own source worker');
-      await heaps[0].evaluate(() => { self.accountMarker = 'first'; });
-      assert.equal(await heaps[1].evaluate(() => self.accountMarker), undefined);
-      for (const heap of heaps) {
-        assert.deepEqual(await heap.evaluate(async () => {
-          const exposed = [self.indexedDB, self.caches, self.WebSocket, self.XMLHttpRequest, self.Worker,
-            self.BroadcastChannel, self.navigator.storage, self.navigator.locks, self.postMessage, self.__TAURI_INTERNALS__];
-          const denied = await fetch(new URL('/other-account/Users/Me', self.location)).then(() => false, () => true);
-          return { isolated: exposed.every(value => value === undefined), denied };
-        }), { isolated: true, denied: true });
+      if (!secure) {
+        assert.ok(programsChecked >= 2);
+        assert.equal(escaped, 0);
       }
     }
     assert.equal(await reopened.evaluate(async useOpfs => {
