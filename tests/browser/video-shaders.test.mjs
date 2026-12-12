@@ -145,7 +145,10 @@ test('a separate site renders its original MSE video with no frame transport, st
     window.videoService = viewportFrames(window.exchange, activation.signal);
     return videoService.frames.initialization;
   });
-  await site.addInitScript({ content: source });
+  // Playwright's addInitScript wraps its argument in a function, which
+  // would discard the lexical channel before the first native-style read.
+  await renderer.send('Page.enable');
+  await renderer.send('Page.addScriptToEvaluateOnNewDocument', { source });
   await site.goto(origin + '/movie');
   await site.evaluate(async () => {
     const video = document.querySelector('video');
@@ -165,7 +168,8 @@ test('a separate site renders its original MSE video with no frame transport, st
   const original = await video.screenshot();
   const inspect = () => host.evaluate(() => videoService.frames.inspect('owned'));
   const select = () => host.evaluate(() => videoService.frames.select('owned', 'webgpu-canvas'));
-  assert.equal((await inspect()).status, 'available');
+  assert.deepEqual(errors, []);
+  assert.equal((await inspect())?.status, 'available');
   assert.equal((await select()).active, true);
   const plan = { ...listVideoShaderPasses().find(item => item.id === 'fsr1'), pluginId: 'shader-pack' };
   await host.evaluate(async plan => {

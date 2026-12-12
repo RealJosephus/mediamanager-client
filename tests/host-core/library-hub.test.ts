@@ -418,7 +418,14 @@ test('library hub discovers plugins dynamically, enforces defaultEnabled=false, 
 
   // Verify manifest-driven discovery and capability-based ordering without hardcoding names.
   const initialPlugins = await hub.listPlugins();
-  assert.equal(initialPlugins.length, 4);
+  assert.deepEqual(initialPlugins.map(plugin => plugin.id).sort(), discovered.map(plugin => plugin.manifest.id).sort());
+  const tvSources = discovered.filter(plugin => plugin.manifest.requiredHostCapabilities?.includes('tvRemote'));
+  assert.ok(tvSources.length);
+  for (const { manifest } of tvSources) {
+    const source = initialPlugins.find(plugin => plugin.id === manifest.id)!;
+    assert.ok(source.playable);
+    assert.equal(source.enabled, false);
+  }
   assert.equal(initialPlugins[0]?.capabilities.includes('crossSourceSyncHub'), true);
   const metadataPlugin = initialPlugins.find(p => !p.playable)!;
   assert.ok(metadataPlugin);
