@@ -13,19 +13,26 @@ export function createDanmakuRuntime(store?: LibraryPersistence, fetchSource?: R
   const registry = createPluginRuntimeRegistry(discoverPluginEntries(), {
     availableHostCapabilities: detectWebHostCapabilities(), scopedStorage, fetchSource,
   });
-  let plugin = '', scope = '';
+  let active: { plugin: string; scope: string } | undefined;
+  function requireCurrent(session = active) {
+    if (!session || active !== session) throw new Error('closed');
+    return session;
+  }
   let loaded: readonly DanmakuComment[] = [];
   return {
     ...createVideoMaskRuntime(scopedStorage),
     listDanmakuPlugins: () => registry.listPlugins('danmaku').filter(entry => entry.eligible),
     async activateDanmaku(id: string, instance: string): Promise<SourcePluginFieldValues> {
-      if (!registry.listPlugins('danmaku').some(entry => entry.id === id)) throw new Error('unsupported');
-      if (plugin) await registry.setPluginEnabled(plugin, false);
-      await registry.setPluginEnabled(id, true);
-      plugin = id;
-      scope = instance;
+      if (!registry.listPlugins('danmaku').some(entry => entry.id === id && entry.eligible)) throw new Error('unsupported');
+      const previous = active, next = { plugin: id, scope: instance };
+      active = next;
       loaded = [];
+      if (previous) await registry.setPluginEnabled(previous.plugin, false);
+      requireCurrent(next);
+      await registry.setPluginEnabled(id, true);
+      requireCurrent(next);
       const saved = await scopedStorage(id, instance).get('connection').catch(() => null);
+      requireCurrent(next);
       if (saved) {
         try {
           const fields = JSON.parse(saved);
@@ -35,21 +42,30 @@ export function createDanmakuRuntime(store?: LibraryPersistence, fetchSource?: R
       return {};
     },
     async findDanmaku(fp: DanmakuFingerprint, values: SourcePluginFieldValues, method: 'match' | 'search', media?: Blob) {
+      const session = requireCurrent();
       const fingerprint = media && method === 'match' ? { ...fp, prefixMd5: await mediaFingerprint(media), fileSizeBytes: fp.fileSizeBytes ?? media.size } : fp;
+      const { plugin, scope } = requireCurrent(session);
       const matches = await registry.findDanmakuMatches(plugin, fingerprint, values, method, scope);
+      requireCurrent(session);
       await scopedStorage(plugin, scope).set('connection', JSON.stringify(values)).catch(() => {});
+      requireCurrent(session);
       return matches;
     },
     async loadDanmaku(fp: DanmakuFingerprint, values: SourcePluginFieldValues, rules: readonly DanmakuFilterRule[],
       match?: DanmakuMatch, sidecar?: Blob) {
       if (sidecar && sidecar.size > 16 * 1024 * 1024) throw new Error('size');
+      const session = requireCurrent();
       const fingerprint = sidecar ? { ...fp, sidecarXmlText: await sidecar.text() } : fp;
+      const { plugin, scope } = requireCurrent(session);
       const timeline = await registry.fetchDanmaku(plugin, fingerprint, values, undefined, scope, match);
+      requireCurrent(session);
       const visible = await registry.filterDanmaku(plugin, timeline, rules);
+      requireCurrent(session);
       loaded = timeline;
       return { timeline, visible };
     },
     filterDanmaku(rules: readonly DanmakuFilterRule[], timeline = loaded) {
+      const { plugin } = requireCurrent();
       loaded = timeline;
       return registry.filterDanmaku(plugin, timeline, rules);
     },

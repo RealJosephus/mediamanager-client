@@ -510,7 +510,7 @@ export interface RawPluginModuleExports {
 
 export interface RawDiscoveredPlugin {
   manifest: unknown;
-  loadModule?(): Promise<RawPluginModuleExports>;
+  loadModule?(signal?: AbortSignal): Promise<RawPluginModuleExports>;
   readTextAsset?(relativePath: string): Promise<string>;
 }
 
@@ -616,13 +616,14 @@ export function createPluginRuntimeRegistry(
     eligible: boolean;
     missing: HostCapability[];
     defaultEnabled: boolean;
-    loadModule?: () => Promise<RawPluginModuleExports>;
+    loadModule?: RawDiscoveredPlugin['loadModule'];
     readTextAsset?: (relativePath: string) => Promise<string>;
   }
 
   const records = new Map<string, CatalogRecord>();
   const order: string[] = [];
-  const enabledSet = new Set<string>();
+  const activations = new Map<string, AbortController>();
+  const opening = new Map<string, Promise<WorkspaceSession>>();
   const activeWorkspaces = new Map<string, WorkspaceSession>();
 
   for (const raw of rawEntries) {
@@ -651,30 +652,62 @@ export function createPluginRuntimeRegistry(
     });
     order.push(manifest.id);
     if (defaultEnabled && gate.eligible) {
-      enabledSet.add(manifest.id);
+      activations.set(manifest.id, new AbortController());
     }
   }
 
-  function makeContext(plugin: PluginManifest, instanceSlotId = 'default', values?: SourcePluginFieldValues): SourcePluginConnectContext {
+  function makeContext({ manifest: plugin, signal }: { manifest: PluginManifest; signal: AbortSignal }, instanceSlotId = 'default', values?: SourcePluginFieldValues): SourcePluginConnectContext {
     const storage = options.scopedStorage?.(plugin.id, instanceSlotId) ?? createScopedStorage(backend, plugin.id, instanceSlotId);
     const address = values?.address;
+    const transport = typeof address === 'string' && address ? options.fetchSource?.(address) : undefined;
+    function granted<T>(run: () => Promise<T>) {
+      if (signal.aborted) return Promise.reject<T>(Error('forbidden'));
+      return during(signal, run());
+    }
     const grantsWebEngine = hostCaps.has('webEngine') && Boolean(plugin.requiredHostCapabilities?.includes('webEngine'));
     return {
       deviceId,
       appVersion,
       locale,
-      storage,
-      fetch: typeof address === 'string' && address ? options.fetchSource?.(address) : undefined,
+      signal,
+      storage: {
+        get: key => granted(() => storage.get(key)),
+        set: (key, value) => granted(() => storage.set(key, value)),
+        listKeys: () => granted(() => storage.listKeys()),
+        delete: key => granted(() => storage.delete(key)),
+      },
+      fetch: transport && ((input, init) => granted(() => transport(input, init))),
       webEngine: grantsWebEngine ? options.webEngine : undefined,
     };
   }
 
-  function requireActiveRecord(pluginId: string, expectedSlot: PluginSlot): CatalogRecord {
+  // Re-enabling a provider creates a new lifetime. A result from the retired
+  // lifetime must never be accepted merely because its ID is enabled again.
+  function during<T>(signal: AbortSignal, value: T | Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const stop = () => reject(Error('forbidden'));
+      if (signal.aborted) stop();
+      else signal.addEventListener('abort', stop, { once: true });
+      void Promise.resolve(value).then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+    });
+  }
+
+  function requireActiveRecord(pluginId: string, expectedSlot: PluginSlot) {
     const rec = records.get(pluginId);
     if (!rec || rec.manifest.slot !== expectedSlot) throw new Error('response');
     if (!rec.eligible) throw new Error('unsupported');
-    if (!enabledSet.has(pluginId)) throw new Error('forbidden');
-    return rec;
+    const signal = activations.get(pluginId)?.signal;
+    if (!signal) throw new Error('forbidden');
+    const check = () => { if (signal.aborted) throw Error('forbidden'); };
+    return {
+      manifest: rec.manifest, signal, check,
+      async loadModule() {
+        check();
+        if (!rec.loadModule) throw Error('response');
+        return during(signal, rec.loadModule(signal));
+      },
+      result<T>(value: T | Promise<T>) { return during(signal, value); },
+    };
   }
 
   function snapshot(slotFilter?: PluginSlot): RegisteredPluginStatus[] {
@@ -687,7 +720,7 @@ export function createPluginRuntimeRegistry(
         version: rec.manifest.version,
         slot: rec.manifest.slot,
         defaultEnabled: rec.defaultEnabled,
-        enabled: rec.eligible && enabledSet.has(rec.manifest.id),
+        enabled: rec.eligible && activations.has(rec.manifest.id),
         eligible: rec.eligible,
         missingHostCapabilities: rec.missing,
         manifest: rec.manifest,
@@ -708,40 +741,47 @@ export function createPluginRuntimeRegistry(
       if (!rec) throw new Error('response');
       if (enabled) {
         if (!rec.eligible) throw new Error('unsupported');
-        enabledSet.add(pluginId);
+        if (!activations.has(pluginId)) activations.set(pluginId, new AbortController());
       } else {
-        enabledSet.delete(pluginId);
-        for (const [key, session] of activeWorkspaces.entries()) {
-          if (key === pluginId || key.startsWith(`${pluginId}::`)) {
-            activeWorkspaces.delete(key);
-            await session.dispose().catch(() => {});
-          }
+        const lifetime = activations.get(pluginId);
+        activations.delete(pluginId);
+        const sessions: WorkspaceSession[] = [];
+        for (const key of opening.keys()) if (key.startsWith(pluginId + '::')) opening.delete(key);
+        for (const [key, session] of activeWorkspaces) {
+          if (!key.startsWith(pluginId + '::')) continue;
+          activeWorkspaces.delete(key);
+          sessions.push(session);
         }
+        lifetime?.abort();
+        await Promise.allSettled(sessions.map(session => session.dispose()));
       }
       return snapshot();
     },
 
     async readPluginTextAsset(pluginId: string, assetPath: string): Promise<string> {
       const rec = records.get(pluginId);
-      if (!rec || !rec.eligible || !enabledSet.has(pluginId)) throw new Error('forbidden');
+      const signal = activations.get(pluginId)?.signal;
+      if (!rec || !rec.eligible || !signal) throw new Error('forbidden');
       const allowed = rec.manifest.assets?.includes(assetPath)
         || rec.manifest.webMatches?.some(rule => rule.cssAssets?.includes(assetPath) || rule.jsAssets?.includes(assetPath));
       if (!allowed || !rec.readTextAsset) throw new Error('forbidden');
-      return rec.readTextAsset(assetPath);
+      return during(signal, rec.readTextAsset(assetPath));
     },
 
     async findDanmakuMatches(pluginId: string, fingerprint: DanmakuFingerprint, values: SourcePluginFieldValues,
       method: 'match' | 'search', instanceSlotId = 'default') {
       const rec = requireActiveRecord(pluginId, 'danmaku');
-      const mod = await rec.loadModule!();
+      const mod = await rec.loadModule();
+      rec.check();
       if (!mod.findDanmakuMatches) throw new Error('unsupported');
-      return mod.findDanmakuMatches(fingerprint, makeContext(rec.manifest, instanceSlotId, values), values, method);
+      return rec.result(mod.findDanmakuMatches(fingerprint, makeContext(rec, instanceSlotId, values), values, method));
     },
 
     async filterDanmaku(pluginId: string, comments: readonly DanmakuComment[], rules: readonly DanmakuFilterRule[]) {
       const rec = requireActiveRecord(pluginId, 'danmaku');
-      const mod = await rec.loadModule!();
-      return (mod.filterDanmakuComments ?? applyStandardDanmakuFilters)(comments, rules);
+      const mod = await rec.loadModule();
+      rec.check();
+      return rec.result((mod.filterDanmakuComments ?? applyStandardDanmakuFilters)(comments, rules));
     },
 
     async fetchDanmaku(
@@ -753,13 +793,14 @@ export function createPluginRuntimeRegistry(
       match?: DanmakuMatch,
     ): Promise<readonly DanmakuComment[]> {
       const rec = requireActiveRecord(pluginId, 'danmaku');
-      if (!rec.loadModule) throw new Error('response');
       const mod = await rec.loadModule();
+      rec.check();
       if (typeof mod.fetchDanmakuComments !== 'function') throw new Error('response');
-      const comments = await mod.fetchDanmakuComments(fingerprint, makeContext(rec.manifest, instanceSlotId, values), values, match);
+      const comments = await rec.result(mod.fetchDanmakuComments(fingerprint, makeContext(rec, instanceSlotId, values), values, match));
+      rec.check();
       if (rules?.length) {
         if (typeof mod.filterDanmakuComments === 'function') {
-          return mod.filterDanmakuComments(comments, rules);
+          return rec.result(mod.filterDanmakuComments(comments, rules));
         }
         return applyStandardDanmakuFilters(comments, rules);
       }
@@ -772,10 +813,10 @@ export function createPluginRuntimeRegistry(
       instanceSlotId = 'default',
     ): Promise<VideoMaskDescriptor> {
       const rec = requireActiveRecord(pluginId, 'video-mask');
-      if (!rec.loadModule) throw new Error('response');
       const mod = await rec.loadModule();
+      rec.check();
       if (typeof mod.describeVideoMask !== 'function') throw new Error('response');
-      return await mod.describeVideoMask(values, makeContext(rec.manifest, instanceSlotId));
+      return rec.result(mod.describeVideoMask(values, makeContext(rec, instanceSlotId)));
     },
 
     async describeSpatialDepth(
@@ -784,9 +825,10 @@ export function createPluginRuntimeRegistry(
       instanceSlotId = 'default',
     ): Promise<SpatialDepthDescriptor> {
       const rec = requireActiveRecord(pluginId, 'spatial-depth');
-      const mod = await rec.loadModule!();
+      const mod = await rec.loadModule();
+      rec.check();
       if (typeof mod.describeSpatialDepth !== 'function') throw new Error('response');
-      const descriptor = await mod.describeSpatialDepth(values, makeContext(rec.manifest, instanceSlotId));
+      const descriptor = await rec.result(mod.describeSpatialDepth(values, makeContext(rec, instanceSlotId)));
       const roles = [descriptor.modelMetadataAsset, descriptor.preprocessShaderAsset, descriptor.sceneShaderAsset,
         descriptor.normalizeShaderAsset, descriptor.dibrShaderAsset];
       if (!roles.every(asset => rec.manifest.assets?.includes(asset))) throw new Error('Undeclared depth asset');
@@ -794,15 +836,19 @@ export function createPluginRuntimeRegistry(
     },
 
     async listPlaybackFilters(pluginId: string) {
-      const module = await requireActiveRecord(pluginId, 'playback-filter').loadModule?.();
+      const rec = requireActiveRecord(pluginId, 'playback-filter');
+      const module = await rec.loadModule();
+      rec.check();
       if (!module?.listPlaybackFilters) throw new Error('Unsupported playback filter provider');
-      return module.listPlaybackFilters();
+      return rec.result(module.listPlaybackFilters());
     },
 
     async detectPlaybackCrop(pluginId: string, preset: string, frame: VideoEdgeProfile) {
-      const module = await requireActiveRecord(pluginId, 'playback-filter').loadModule?.();
+      const rec = requireActiveRecord(pluginId, 'playback-filter');
+      const module = await rec.loadModule();
+      rec.check();
       if (!module?.detectPlaybackCrop) throw new Error('Unsupported crop detector');
-      return module.detectPlaybackCrop(preset, frame);
+      return rec.result(module.detectPlaybackCrop(preset, frame));
     },
 
     async listVideoShaderPasses(
@@ -811,10 +857,10 @@ export function createPluginRuntimeRegistry(
       instanceSlotId = 'default',
     ): Promise<readonly VideoShaderPassDescriptor[]> {
       const rec = requireActiveRecord(pluginId, 'video-shader');
-      if (!rec.loadModule) throw new Error('response');
       const mod = await rec.loadModule();
+      rec.check();
       if (typeof mod.listVideoShaderPasses !== 'function') throw new Error('response');
-      return await mod.listVideoShaderPasses(values, makeContext(rec.manifest, instanceSlotId));
+      return rec.result(mod.listVideoShaderPasses(values, makeContext(rec, instanceSlotId)));
     },
 
     async openWorkspace(
@@ -823,20 +869,35 @@ export function createPluginRuntimeRegistry(
       instanceSlotId = 'default',
     ): Promise<WorkspaceSession> {
       const rec = requireActiveRecord(pluginId, 'workspace');
-      if (!rec.loadModule) throw new Error('response');
       const cacheKey = `${pluginId}::${instanceSlotId}`;
       const existing = activeWorkspaces.get(cacheKey);
       if (existing) return existing;
-      const mod = await rec.loadModule();
-      if (typeof mod.openWorkspace !== 'function') throw new Error('response');
-      const session = await mod.openWorkspace(values, makeContext(rec.manifest, instanceSlotId));
-      activeWorkspaces.set(cacheKey, session);
-      return session;
+      const previous = opening.get(cacheKey);
+      if (previous) return previous;
+      const next = rec.result((async () => {
+        const mod = await rec.loadModule();
+        rec.check();
+        if (typeof mod.openWorkspace !== 'function') throw new Error('response');
+        const session = await mod.openWorkspace(values, makeContext(rec, instanceSlotId));
+        if (rec.signal.aborted) {
+          await session.dispose();
+          throw Error('forbidden');
+        }
+        activeWorkspaces.set(cacheKey, session);
+        return session;
+      })());
+      opening.set(cacheKey, next);
+      try { return await next; }
+      finally { if (opening.get(cacheKey) === next) opening.delete(cacheKey); }
     },
 
     async disposeAll(): Promise<void> {
       const sessions = [...activeWorkspaces.values()];
       activeWorkspaces.clear();
+      opening.clear();
+      const lifetimes = [...activations.values()];
+      activations.clear();
+      for (const lifetime of lifetimes) lifetime.abort();
       await Promise.allSettled(sessions.map(session => session.dispose()));
     },
   };

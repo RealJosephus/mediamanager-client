@@ -31,8 +31,16 @@ export function discoverPluginEntries(): RawDiscoveredPlugin[] {
       raw.push({ manifest, loadModule: async () => module });
       continue;
     }
-    const module = effectModule(checked.manifest, program);
-    raw.push({ manifest, loadModule: async () => module });
+    const modules = new WeakMap<AbortSignal, RawPluginModuleExports>();
+    raw.push({ manifest, async loadModule(signal) {
+      if (!signal) throw Error('forbidden');
+      let module = modules.get(signal);
+      if (!module) {
+        module = effectModule(checked.manifest, program, signal);
+        modules.set(signal, module);
+      }
+      return module;
+    } });
   }
   return raw;
 }
@@ -41,18 +49,25 @@ export function discoverSourcePlugins(availableHostCapabilities: ReadonlySet<Hos
   return buildDiscoveredSourcePlugins(discoverPluginEntries(), { availableHostCapabilities });
 }
 
-function effectModule(manifest: PluginManifest, program: { file: string; exports: readonly string[] }): RawPluginModuleExports {
+function effectModule(manifest: PluginManifest, program: { file: string; exports: readonly string[] },
+  lifetime: AbortSignal): RawPluginModuleExports {
   const local: SourceAccess = { authorize: () => false, inSlot: () => false };
   let filters: SourceInstance | undefined;
   async function invoke<T>(name: string, args: unknown[], context?: SourcePluginConnectContext,
     values: SourcePluginFieldValues = {}): Promise<T> {
+    if (lifetime.aborted) throw Error('closed');
     const access = context ? providerAccess(manifest, values, context) : local;
     // The crop detector retains its own small edge history for this playback. Descriptors
     // and network lookups get a fresh heap with only the caller's storage and HTTP grants.
     const retain = manifest.slot === 'playback-filter';
     if (filters?.lifetime.aborted) filters = undefined;
     const instance = filters ?? openProvider(program.file, access, context);
-    if (retain) filters = instance;
+    if (!filters) {
+      const stop = () => { void instance.close(); };
+      lifetime.addEventListener('abort', stop, { once: true });
+      instance.lifetime.addEventListener('abort', () => lifetime.removeEventListener('abort', stop), { once: true });
+      if (retain) filters = instance;
+    }
     const info = context && { address: access.primary, locale: context.locale, deviceId: context.deviceId, appVersion: context.appVersion };
     try { return await instance.call<T>('effect', name, args, info); }
     finally { if (!retain) await instance.close(); }
