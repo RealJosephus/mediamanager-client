@@ -201,12 +201,17 @@ def test_android_decoder():
         assert restored["eyePairs"] == reports[-1]["eyePairs"] + 2 and restored["monoPairs"] == reports[-1]["monoPairs"] + 1
         assert restored["submitted"] == len(sequence) and restored["depthPtsUs"] == reports[-1]["depthPtsUs"]
         replay, = [json.loads(line.removeprefix("Rewound stereo ")) for line in result.stdout.splitlines() if line.startswith("Rewound stereo ")]
-        assert replay["captured"] == 2 * len(sequence) and replay["discontinuities"] == 1 and replay["cuts"] == 4
-        assert replay["depthPtsUs"] == replay["picturePtsUs"] == reports[-1]["picturePtsUs"]
-        assert replay["completed"] == replay["submitted"] and replay["lateResults"] > restored["lateResults"]
         eyes_file = Path(work) / "eyes.rgba"
         subprocess.run(["adb", "pull", f"{remote}/eyes.rgba", eyes_file], check=True)
-        eyes = np.fromfile(eyes_file, dtype=np.uint8).reshape(4, 288, 2, 512, 4)[..., :3].astype(np.float32) / 255
+        replay_file = Path(work) / "rewound.rgba"
+        subprocess.run(["adb", "pull", f"{remote}/eyes.rgba.replay", replay_file], check=True)
+        rgba = np.fromfile(eyes_file, dtype=np.uint8).reshape(4, 288, 2, 512, 4)
+        rewound = np.fromfile(replay_file, dtype=np.uint8).reshape(rgba.shape[1:])
+        for action, observation in (("after cut", rgba[-1]), ("after rewind", rewound)):
+            delta = np.abs(rgba[0].astype(np.int16) - observation)
+            print(json.dumps({"repeat": action, "maxError": int(delta.max()), "meanError": float(delta.mean()),
+                              "samplesChangedRGBA": np.count_nonzero(delta, axis=(0, 1, 2)).tolist()}), flush=True)
+        eyes = rgba[..., :3].astype(np.float32) / 255
         reference = decoded.transpose(0, 2, 3, 1)
         for i in range(len(sequence)):
             left, right = eyes[i, :, 0], eyes[i, :, 1]
@@ -226,7 +231,11 @@ def test_android_decoder():
             assert difference > 0.001, "The two rendered eyes are identical"
             for eye in (left, right):
                 assert np.mean(np.abs(eye - reference[i])) < 0.09, "Wrong color frame or orientation in a depth view"
-        assert np.array_equal(eyes[0], eyes[-1]), "A repeated picture retained disparity or normalization from the preceding shot"
+        assert np.array_equal(rgba[0], rgba[-1]), "A repeated picture retained disparity or normalization from the preceding shot"
+        assert replay["captured"] == 2 * len(sequence) and replay["discontinuities"] == 1 and replay["cuts"] == 4
+        assert replay["depthPtsUs"] == replay["picturePtsUs"] == reports[-1]["picturePtsUs"]
+        assert replay["completed"] == replay["submitted"] and replay["lateResults"] > restored["lateResults"]
+        assert np.array_equal(rgba[0], rewound), "An old inference leaked into the repeated picture after rewind"
         print("Observed four PTS-matched full-resolution stereo pairs from the production renderer", flush=True)
 
 

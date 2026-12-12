@@ -94,10 +94,8 @@ int run_depth_presentation(const ncnn::VulkanDevice& gpu, char** args) {
         }
         throw std::runtime_error("No eye pair with the decoded picture's PTS: " + renderer.diagnostics());
     };
-    std::vector<char> opening;
     decode_movie(args[6], renderer.inputWindow(), [&](int index, int64_t pts, AMediaFormat*, AMediaFormat*) {
         const auto stereo = renderEyes(true, pts);
-        if (index == 0) opening = stereo;
         std::cout << "Stereo frame " << renderer.diagnostics() << std::endl;
         pairs.write(stereo.data(), stereo.size());
         check(pairs.good(), "Writing the rendered eyes failed");
@@ -115,7 +113,10 @@ int run_depth_presentation(const ncnn::VulkanDevice& gpu, char** args) {
     // Wait only for acquisition, so old results really arrive during a different shot.
     decode_movie(args[6], renderer.inputWindow(), [&](int index, int64_t pts, AMediaFormat*, AMediaFormat*) {
         if (index == 3) {
-            check(renderEyes(true, pts) == opening, "An old inference leaked into the repeated picture after rewind");
+            const auto stereo = renderEyes(true, pts);
+            std::ofstream replay(std::string(args[10]) + ".replay", std::ios::binary);
+            replay.write(stereo.data(), stereo.size());
+            check(replay.good(), "Writing the rewound eye pair failed");
             std::cout << "Rewound stereo " << renderer.diagnostics() << std::endl;
             return;
         }
