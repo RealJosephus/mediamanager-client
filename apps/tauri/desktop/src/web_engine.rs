@@ -210,8 +210,9 @@ fn layer(window: &WebviewWindow) -> Result<gtk::Fixed, String> {
     overlay.add(&root);
     parent.add(&overlay);
     let layer = gtk::Fixed::new();
+    layer.set_halign(gtk::Align::Start);
+    layer.set_valign(gtk::Align::Start);
     overlay.add_overlay(&layer);
-    layer.show();
     overlay.show();
     Ok(layer)
 }
@@ -226,8 +227,17 @@ fn profile_dir(window: &WebviewWindow, key: &str) -> Result<PathBuf, String> {
 }
 
 impl SystemWebViewBackend {
-    fn reset(&mut self) {
+    fn detach_viewport(&mut self) {
         self.visible = None;
+        #[cfg(target_os = "linux")]
+        if let Some(layer) = &self.layer {
+            use gtk::prelude::*;
+            layer.hide();
+        }
+    }
+
+    fn reset(&mut self) {
+        self.detach_viewport();
         self.tabs.clear();
         self.partitions.clear();
         self.transfers.clear();
@@ -384,7 +394,7 @@ impl SystemWebViewBackend {
             && id.as_ref() != Some(old)
         {
             self.tab(old)?.hide()?;
-            self.visible = None;
+            self.detach_viewport();
         }
         if let Some(id) = id {
             let bounds = bounds.ok_or("Missing viewport bounds")?;
@@ -397,8 +407,23 @@ impl SystemWebViewBackend {
                 return Err("Invalid viewport bounds".into());
             }
             let tab = self.tab(&id)?;
+            // GtkOverlay creates an input window even where the overlay is
+            // transparent. Constrain that window to the child, leaving all
+            // host controls directly reachable by pointer and touch.
+            #[cfg(target_os = "linux")]
+            let position = {
+                use gtk::prelude::*;
+                let layer = self.layer.as_ref().ok_or("Missing GTK layer")?;
+                let scale = layer.scale_factor().max(1);
+                layer.set_margin_start(bounds.x as i32 / scale);
+                layer.set_margin_top(bounds.y as i32 / scale);
+                layer.show();
+                wry::dpi::PhysicalPosition::new(0, 0)
+            };
+            #[cfg(not(target_os = "linux"))]
+            let position = wry::dpi::PhysicalPosition::new(bounds.x as i32, bounds.y as i32);
             let rect = wry::Rect {
-                position: wry::dpi::PhysicalPosition::new(bounds.x as i32, bounds.y as i32).into(),
+                position: position.into(),
                 size: wry::dpi::PhysicalSize::new(
                     bounds.width.min(screen.width - bounds.x),
                     bounds.height.min(screen.height - bounds.y),
@@ -421,7 +446,7 @@ impl SystemWebViewBackend {
             .as_ref()
             .is_some_and(|id| !self.tabs.contains_key(id))
         {
-            self.visible = None;
+            self.detach_viewport();
         }
     }
 
@@ -481,7 +506,7 @@ impl SystemWebViewBackend {
             Close { tab_id } => {
                 self.tabs.remove(&tab_id);
                 if self.visible.as_ref() == Some(&tab_id) {
-                    self.visible = None;
+                    self.detach_viewport();
                 }
             }
             Hibernate { profile_id } => {
@@ -493,7 +518,7 @@ impl SystemWebViewBackend {
                     .as_ref()
                     .is_some_and(|id| !self.tabs.contains_key(id))
                 {
-                    self.visible = None;
+                    self.detach_viewport();
                 }
             }
             DeleteProfile { profile_id } => {
