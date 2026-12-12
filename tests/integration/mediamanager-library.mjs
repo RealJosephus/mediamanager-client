@@ -12,6 +12,7 @@ import { beginDeviceSignIn, connectCatalog, connectSource, playbackTypes, restor
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
+import { musicProfiles } from '../../packages/app-state/src/music-playback.ts';
 import { timelineFrame } from '../../packages/app-state/src/timeline.ts';
 
 async function listen(t, server) {
@@ -45,6 +46,14 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   const media = join(root, 'media'), title = 'Library playback', dir = join(media, title + ' (2026)');
   await mkdir(dir, { recursive: true });
   const sidecars = await makeLibraryAudioFixture(media);
+  const music = join(root, 'music'), album = join(music, 'Test Orchestra', 'Live');
+  await mkdir(album, { recursive: true });
+  const trackTitle = 'Clock change';
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=5',
+    '-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=48000:duration=11',
+    '-filter_complex', '[0:a][1:a]concat=n=2:v=0:a=1[out]', '-map', '[out]', '-ac', '2', '-c:a', 'flac',
+    '-metadata', 'title=' + trackTitle, '-metadata', 'artist=Test Orchestra', '-metadata', 'album=Live',
+    join(album, trackTitle + '.flac')]);
   const filename = join(dir, title + ' (2026).mp4');
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=4',
     '-f', 'ffmetadata', '-i', 'pipe:0', '-map', '0:v', '-map_chapters', '1', '-t', '60', '-an',
@@ -103,6 +112,9 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   } }));
   const storageConfiguration = await writeLocalFixtureStorage(join(root, 'storage.json'), media);
   const storage = JSON.parse(await readFile(storageConfiguration, 'utf8'));
+  storage.instances.push({ id: 'music-fixture', type: 'local', config: { root: music, writable: true } });
+  storage.mounts.push({ path: '/music-fixture', instanceId: 'music-fixture', root: '/', capabilities: {} });
+  storage.prefixes.push({ ...storage.prefixes[0], identityRoot: music, accessRoot: '/music-fixture' });
   storage.instances.push({ id: 'media-alist', type: 'alist', config: { baseUrl: origin } });
   storage.mounts.push({ path: '/media-alist', instanceId: 'media-alist', root: '/', capabilities: {},
     streamDelivery: [{ pathPrefix: '/', mode: 'redirect-proxy' }] });
@@ -134,6 +146,9 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   await provision('/Library/VirtualFolders?name=Delegated&collectionType=movies&refreshLibrary=false', {
     LibraryOptions: { PathInfos: [{ Path: delegatedLibrary }], EnableRealtimeMonitor: false, EnableInternetProviders: false },
   });
+  await provision('/Library/VirtualFolders?name=Music&collectionType=music&refreshLibrary=false', {
+    LibraryOptions: { PathInfos: [{ Path: music }], EnableRealtimeMonitor: false, EnableInternetProviders: false },
+  });
   const scan = waitForLibraryScan(runtime.tasks, { signal: AbortSignal.timeout(90000) });
   await provision('/Library/Refresh');
   const [{ Result }] = await scan;
@@ -147,6 +162,41 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   }
   const catalog = await createViewer('Movie viewer', 'fra');
   try {
+    await t.test('an indexed FLAC can switch to a real timed MP3 stream and return to the same edition', async () => {
+      const song = (await catalog.browseTracks('', 0)).entries.find(track => track.title === trackTitle);
+      assert.ok(song, 'scanned audio track');
+      const original = await catalog.prepareTrack(song.id, musicProfiles);
+      assert.equal(original.playMethod, 'DirectPlay');
+      assert.ok(original.qualities.some(option => option.id === 'mp3:128000'));
+      await catalog.update(original.id, 'start', 0, false);
+      await catalog.update(original.id, 'stop', 6.125, true);
+      const encoded = await catalog.prepareTrack(song.id, musicProfiles,
+        { positionMs: 6125, qualityId: 'mp3:128000', mediaSourceId: original.mediaSourceId });
+      assert.notEqual(encoded.id, original.id);
+      assert.equal(encoded.mediaSourceId, original.mediaSourceId);
+      assert.equal(encoded.selectedQualityId, 'mp3:128000');
+      assert.equal(encoded.playMethod, 'Transcode');
+      assert.equal(encoded.timelineStartMs, 6125);
+      const rate = [...new URL(encoded.url).searchParams].find(([key]) => key.toLowerCase() === 'audiobitrate');
+      assert.equal(Number(rate?.[1]), 128000);
+      const response = await fetch(encoded.url, { signal: AbortSignal.timeout(20000) });
+      assert.equal(response.status, 200);
+      const pcm = execFileSync('ffmpeg', ['-v', 'error', '-f', 'mp3', '-i', 'pipe:0', '-f', 's16le', '-ar', '48000', '-ac', '1', 'pipe:1'],
+        { input: Buffer.from(await response.arrayBuffer()), maxBuffer: 2 * 1024 * 1024 });
+      const duration = pcm.length / 96000;
+      assert.ok(Math.abs(duration - 9.875) < 0.15, 'MP3 duration ' + duration);
+      let cycles = 0;
+      for (let i = 24000; i < 120000; i += 2)
+        if (pcm.readInt16LE(i) <= 0 && pcm.readInt16LE(i + 2) > 0) cycles++;
+      assert.ok(Math.abs(cycles - 880) <= 3, 'expected the second passage, measured ' + cycles + ' Hz');
+      await catalog.update(encoded.id, 'start', 6.125, false);
+      await catalog.update(encoded.id, 'stop', 8, true);
+      const resumed = await catalog.prepareTrack(song.id, musicProfiles,
+        { positionMs: 8000, qualityId: 'original', mediaSourceId: original.mediaSourceId });
+      assert.equal(resumed.mediaSourceId, original.mediaSourceId);
+      assert.equal(resumed.playMethod, 'DirectPlay');
+      await catalog.update(resumed.id, 'stop', 8, true);
+    });
     await t.test('ordinary user opens three indexed physical soundtracks and reports the second MKA stream', async () => {
       const [movie] = (await catalog.browse(sidecarTitle, 0)).entries;
       const options = { supportsExternalAudio: true };
