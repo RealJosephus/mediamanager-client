@@ -100,9 +100,13 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
     setReturning(undefined); setPanel(undefined); onOpen(false); interact();
     requestAnimationFrame(() => trigger.current?.requestTVFocus?.());
   }
+  // A tvOS modal has its own controller, outside the React root used by requestTVFocus.
+  // Give UIKit a single initial focus candidate until it has restored the launching row.
+  const restoring = Platform.OS === 'ios' && !!returning;
   function menuLink(next: Panel) {
     const preferred = returning === next;
-    return { ref: preferred ? parentAction : undefined, preferred, press() {
+    return { ref: preferred ? parentAction : undefined, preferred, focusable: !restoring || preferred,
+      onFocus: restoring && preferred ? () => setReturning(undefined) : undefined, press() {
       setReturning(undefined);
       setPanel(next);
     } };
@@ -212,19 +216,19 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
       onDismiss={() => { if (!panel) trigger.current?.requestTVFocus?.(); }}>
       <View className="flex-1 items-end bg-black/60">
         <View className="h-full w-2/3 bg-canvas p-6 gap-3">
-          <TVFocusGuideView autoFocus style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <TVFocusGuideView autoFocus={!restoring} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
             <Text className="text-ink text-xl" accessibilityRole="header">{t(panel === 'xml' ? 'danmaku:commentFile' : panel === 'online'
               ? 'danmaku:online' : panel === 'connection' ? 'danmaku:connection' : panel === 'filters' ? 'danmaku:filter' : 'danmaku:title')}</Text>
-            <Action preferred={!returning} label={t('common:close')} press={close} />
+            <Action focusable={!restoring} preferred={!returning} label={t('common:close')} press={close} />
           </TVFocusGuideView>
           <ScrollView key={panel} contentContainerStyle={{ gap: 8, padding: 3 }}>
             {panel === 'main' && <>
-              <Action toggle label={t('danmaku:enable')} checked={enabled} press={() => enable(!enabled)} />
+              <Action focusable={!restoring} toggle label={t('danmaku:enable')} checked={enabled} press={() => enable(!enabled)} />
               {enabled && <>
-                {providers.length > 1 && providers.map(p => <Action key={p.manifest.id} label={p.manifest.name}
+                {providers.length > 1 && providers.map(p => <Action focusable={!restoring} key={p.manifest.id} label={p.manifest.name}
                   checked={p === provider} press={() => setProvider(p)} />)}
                 <Action {...menuLink('xml')} label={t('danmaku:openXml')} />
-                {media.readSidecar && <Action label={t('danmaku:sidecar')} disabled={unavailable}
+                {media.readSidecar && <Action focusable={!restoring} label={t('danmaku:sidecar')} disabled={unavailable}
                   press={() => run((s, signal) => load(s, signal, { kind: 'server' }))} />}
                 <Action {...menuLink('online')} label={t('danmaku:online')} />
                 <Action {...menuLink('filters')} label={t('danmaku:filter')} />
@@ -250,16 +254,16 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
             {panel === 'online' && <>
               {schema && <Action {...menuLink('connection')} label={t('danmaku:connection')} />}
               {!unavailable && fieldError && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{fieldError}</Text>}
-              <Input label={t('danmaku:searchTitle')} value={query} disabled={busy} change={v => { setQuery(v); resetMatches(); }} />
-              <Input label={t('danmaku:episode')} value={episode} numeric disabled={busy} change={v => { setEpisode(v); resetMatches(); }} />
-              <Action label={t(media.localUri ? 'danmaku:match' : 'danmaku:matchDetails')} disabled={lookupDisabled} press={() => find('match')} />
-              <Action label={t('danmaku:search')} disabled={lookupDisabled} press={() => find('search')} />
-              {matches?.slice(page, page + 12).map(match => <Action label={match.label} key={match.id} disabled={unavailable}
+              <Input label={t('danmaku:searchTitle')} value={query} disabled={busy || restoring} change={v => { setQuery(v); resetMatches(); }} />
+              <Input label={t('danmaku:episode')} value={episode} numeric disabled={busy || restoring} change={v => { setEpisode(v); resetMatches(); }} />
+              <Action focusable={!restoring} label={t(media.localUri ? 'danmaku:match' : 'danmaku:matchDetails')} disabled={lookupDisabled} press={() => find('match')} />
+              <Action focusable={!restoring} label={t('danmaku:search')} disabled={lookupDisabled} press={() => find('search')} />
+              {matches?.slice(page, page + 12).map(match => <Action focusable={!restoring} label={match.label} key={match.id} disabled={unavailable}
                 checked={match.id === selected} press={() => run((s, signal) => load(s, signal, {
                   kind: 'online', match, values: pluginInputValues(schema, fields),
                 }))} />)}
-              {page > 0 && <Action label={t('danmaku:previousMatches')} press={() => setPage(page - 12)} />}
-              {matches && page + 12 < matches.length && <Action label={t('danmaku:moreMatches')} press={() => setPage(page + 12)} />}
+              {page > 0 && <Action focusable={!restoring} label={t('danmaku:previousMatches')} press={() => setPage(page - 12)} />}
+              {matches && page + 12 < matches.length && <Action focusable={!restoring} label={t('danmaku:moreMatches')} press={() => setPage(page + 12)} />}
               {matches?.length === 0 && <Text className="text-ink text-lg">{t('danmaku:noMatches')}</Text>}
             </>}
             {panel === 'filters' && <>

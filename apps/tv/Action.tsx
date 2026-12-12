@@ -18,13 +18,13 @@ const styles = StyleSheet.create({
   tabular: { fontVariant: ["tabular-nums"] },
 });
 
-export function Action({ ref, label, press, onFocus, onBlur, nextFocusDown, preferred = false, overlay = false, primary = false, checked, multiple, tabularNums = false, light = false, toggle = false, disabled = false }: {
+export function Action({ ref, label, press, onFocus, onBlur, nextFocusDown, preferred = false, focusable = true, overlay = false, primary = false, checked, multiple, tabularNums = false, light = false, toggle = false, disabled = false }: {
   ref?: Ref<PressableInstance>; label: string; press: () => void; preferred?: boolean; overlay?: boolean; checked?: boolean;
   tabularNums?: boolean; onFocus?: () => void; onBlur?: () => void; primary?: boolean; nextFocusDown?: number;
-  light?: boolean; toggle?: boolean; multiple?: boolean; disabled?: boolean;
+  light?: boolean; toggle?: boolean; multiple?: boolean; disabled?: boolean; focusable?: boolean;
 }) {
   return <Pressable ref={ref} accessibilityRole={toggle ? "switch" : checked === undefined ? "button" : multiple ? "checkbox" : "radio"} accessibilityLabel={label}
-    focusable={!disabled} disabled={disabled} accessibilityState={{ checked, disabled }} hasTVPreferredFocus={preferred}
+    focusable={focusable && !disabled} disabled={disabled} accessibilityState={{ checked, disabled }} hasTVPreferredFocus={preferred}
     nextFocusDown={nextFocusDown} onFocus={onFocus} onBlur={onBlur} onPress={press}
     style={({ focused }) => [styles.button, light && styles.light, primary && (light ? styles.lightPrimary : styles.primary),
       focused && (light ? (primary ? styles.lightPrimaryFocus : styles.lightFocus) : (primary ? styles.primaryFocused : styles.focused)),
