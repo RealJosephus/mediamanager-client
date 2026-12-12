@@ -283,7 +283,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
       const compact = await candidate;
       cursor.throwIfAborted();
       if (compact && position < compact.end) {
-        if (cache.get(start) === candidate && indexed.has(start)) buffered.set(start, compact);
+        if (cache.get(start) === candidate) buffered.set(start, compact);
         return compact;
       }
     }
@@ -310,9 +310,10 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     bufferedRange(start: number, end: number) {
       if (signal.aborted || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
         start < 0 || end < start || end >= prefix.size || end - start >= 512 * 1024) return;
-      if (end < prefix.bytes.length) return prefix.bytes.slice(start, end + 1);
+      // Compact windows without relative positions are addressed by timestamp.
+      // Skipping other tracks may bring a full keyframe inside the preview limit.
       const cached = buffered.get(start);
-      if (!cached) return;
+      if (!cached) return end < prefix.bytes.length ? prefix.bytes.slice(start, end + 1) : undefined;
       const result = new Uint8Array(Math.min(end + 1, cached.end) - start);
       writeWindow(result, cached, 0, result.length);
       return result;

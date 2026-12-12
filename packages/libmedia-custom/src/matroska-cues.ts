@@ -236,7 +236,10 @@ function independentBlock(bytes: Uint8Array, group: EbmlElement) {
   for (const field of ebmlElements(bytes, group)) {
     // Both ReferenceBlock and CodecState can follow the Block payload.
     if (!field.complete || field.id === 0xfb || field.id === 0xa4) return;
-    if (field.id === 0xa1) block = field;
+    if (field.id === 0xa1) {
+      if (block) return;
+      block = field;
+    }
     end = field.end;
   }
   if (end === group.end) return block;
@@ -286,10 +289,10 @@ export function matroskaCuePacket<T extends ArrayBufferLike>(bytes: Uint8Array<T
   for (const element of ebmlElements(bytes, cluster)) {
     if (!element.complete || element.id === CLUSTER_ID) break;
     if (element.id === 0xe7) timestamp = readUint(bytes, element);
-    if (position !== undefined && element.offset !== position) continue;
     if (element.id !== 0xa3 && element.id !== 0xa0) continue;
+    if (position !== undefined && (position < element.offset || position >= element.end)) continue;
     const block = element.id === 0xa0 ? independentBlock(bytes, element) : element;
-    if (!block) continue;
+    if (!block || (position !== undefined && position !== element.offset && position !== block.offset)) continue;
     const number = readVint(bytes, block.start, block.end, 'number');
     if (number?.value !== track) continue;
     const timeAt = number.next;

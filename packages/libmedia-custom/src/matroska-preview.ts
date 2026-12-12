@@ -69,15 +69,16 @@ export function watchMatroskaPreviews(source: MatroskaPreviewSource, isBuffered:
       if (!await supported || signal.aborted) return null;
       const local = await source.bufferedCue(range.timeSeconds, range.start, range.end - range.start + 1);
       if (signal.aborted) return null;
-      if (!local || local === 'buffered') {
-        const bytes = source.bufferedRange?.(range.start, range.end);
-        if (!bytes) return local === 'buffered' ? null : undefined;
-        const packet = matroskaCuePacket(bytes, range, index.trackNumber, index.timestampScaleNs);
-        return packet ? decodeKeyframe(index.config, packet, range.timeSeconds, signal) : null;
+      if (local && local !== 'buffered') {
+        const packet = 'packet' in local ? local.packet
+          : matroskaCuePacket(local.cluster, range, index.trackNumber, index.timestampScaleNs);
+        if (packet) return decodeKeyframe(index.config, packet, range.timeSeconds, signal);
       }
-      // The playback loader may have compacted this Cluster's unselected tracks.
-      const packet = 'packet' in local ? local.packet
-        : matroskaCuePacket(local.cluster, { ...range, relativePosition: undefined }, index.trackNumber, index.timestampScaleNs);
+      // The demuxer's read-ahead may end inside the block. The playback
+      // loader can already hold the complete Cluster in its window cache.
+      const bytes = source.bufferedRange?.(range.start, range.end);
+      if (!bytes) return local ? null : undefined;
+      const packet = matroskaCuePacket(bytes, range, index.trackNumber, index.timestampScaleNs);
       return packet ? decodeKeyframe(index.config, packet, range.timeSeconds, signal) : null;
     },
     async fetchRange(range, signal) {

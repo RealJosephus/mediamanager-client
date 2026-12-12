@@ -36,12 +36,12 @@ function concat(...arrays: readonly Uint8Array[]): Uint8Array {
   return out;
 }
 
-function indexedMovie() {
+function indexedMovie(payload = ebmlElement([0xec], new Uint8Array(120000).fill(42))) {
   const tracks = ebmlElement([0x16, 0x54, 0xae, 0x6b], concat(...[1, 2, 2].map((type, i) =>
     ebmlElement([0xae], concat(ebmlElement([0xd7], ebmlUint(i + 1)), ebmlElement([0x83], ebmlUint(type)))))));
   const cues = (offset: number) => ebmlElement([0x1c, 0x53, 0xbb, 0x6b], ebmlElement([0xbb], concat(
     ebmlElement([0xb3], ebmlUint(0)), ebmlElement([0xb7], concat(ebmlElement([0xf7], ebmlUint(1)), ebmlElement([0xf1], Uint8Array.of(offset)))))));
-  const cluster = ebmlElement([0x1f, 0x43, 0xb6, 0x75], ebmlElement([0xec], new Uint8Array(120000).fill(42)));
+  const cluster = ebmlElement([0x1f, 0x43, 0xb6, 0x75], payload);
   return concat(ebmlElement([0x1a, 0x45, 0xdf, 0xa3], new Uint8Array()), ebmlElement([0x18, 0x53, 0x80, 0x67],
     concat(tracks, cues(tracks.length + cues(0).length), cluster)));
 }
@@ -125,7 +125,11 @@ test('relative subtitle and video Cues survive sparse audio removal, arbitrary r
 });
 
 test('seeking or stopping one decoder releases its pending reads without consuming a shared Cluster', { timeout: 5000 }, async t => {
-  const file = indexedMovie();
+  const timestamp = ebmlElement([0xe7], ebmlUint(0));
+  const skipped = ebmlElement([0xa3], concat(Uint8Array.of(0x82, 0, 0, 0x80), new Uint8Array(120000).fill(42)));
+  const keyframe = ebmlElement([0xa3], Uint8Array.of(0x81, 0, 0, 0x80, 0x56));
+  const file = indexedMovie(concat(timestamp, skipped, keyframe));
+  const start = parseMatroskaHeaderIndex(file)!.firstCluster!;
   const aborted = -(1 << 20) + 4, endOfFile = -(1 << 20);
   let release!: () => void, entered!: () => void, windows = 0;
   const delayed = new Promise<void>(resolve => { release = resolve; });
@@ -142,7 +146,7 @@ test('seeking or stopping one decoder releases its pending reads without consumi
       entered();
       await delayed;
       assert.equal(init?.signal?.aborted, false);
-      return new Response(Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff, 0xe7, 0x81, 0x00), { headers: {
+      return new Response(concat(Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff), timestamp, keyframe).slice(), { headers: {
         'X-Stream-Window-Range': extent, 'X-Stream-Keep-Tracks': '1,3', 'X-Stream-Raw-Bytes': String(hi - lo + 1) } });
     } });
   assert.ok(stream);
@@ -165,6 +169,11 @@ test('seeking or stopping one decoder releases its pending reads without consumi
   assert.equal(await video.read(head), 8);
   assert.deepEqual(head, file.slice(8, 16));
   assert.deepEqual(mark, new Uint8Array(8).fill(99));
+  for (const end of [start + 31, file.length - 1]) {
+    const bytes = stream.bufferedRange(start, end);
+    assert.ok(bytes);
+    assert.deepEqual(matroskaCuePacket(bytes, { start, end, timeSeconds: 0 }, 1, 1_000_000), Uint8Array.of(0x56));
+  }
   assert.equal(windows, 1);
   assert.equal(stream.stats().fallbackReason, undefined);
   await Promise.all([audio.stop(), video.stop()]);
@@ -378,12 +387,24 @@ test('extracts the cued video block when multiple tracks and keyframes share a p
   const other = packet(0xa3, 1, 0, 0x80, 1), delta = packet(0xa3, track, 10, 0, 2);
   const first = packet(0xa3, track, 10, 0x80, 3), second = packet(0xa1, track, 20, 0, 4);
   const dependent = ebmlElement([0xa0], concat(second, ebmlElement([0xfb], Uint8Array.of(255))));
-  const independent = ebmlElement([0xa0], second);
+  const padding = ebmlElement([0xec], Uint8Array.of(0));
+  const independent = ebmlElement([0xa0], concat(padding, second));
   const prefix = concat(timestamp, other, delta, first, dependent);
   const bytes = ebmlElement([0x1f, 0x43, 0xb6, 0x75], concat(prefix, independent, packet(0xa3, track, 30, 0x82, 5)));
   const range = { start: 100, end: 100 + bytes.length - 1, timeSeconds: 1.02 };
   assert.deepEqual(matroskaCuePacket(bytes, range, track, scale), Uint8Array.of(4));
   assert.deepEqual(matroskaCuePacket(bytes.subarray(0, -2), { ...range, relativePosition: prefix.length }, track, scale), Uint8Array.of(4));
+  const inner = prefix.length + independent.length - second.length;
+  assert.deepEqual(matroskaCuePacket(bytes, { ...range, relativePosition: inner }, track, scale), Uint8Array.of(4));
+  for (const relativePosition of [inner - 1, inner + 1, prefix.length + 2, prefix.length - dependent.length + 2]) {
+    assert.equal(matroskaCuePacket(bytes, { ...range, relativePosition }, track, scale), undefined);
+  }
+  for (const sibling of [second, ebmlElement([0xa4], ebmlUint(1)), ebmlElement([0xfb], ebmlUint(1))]) {
+    for (const fields of [concat(second, sibling), concat(sibling, second)]) {
+      const invalid = ebmlElement([0x1f, 0x43, 0xb6, 0x75], concat(timestamp, ebmlElement([0xa0], fields)));
+      assert.equal(matroskaCuePacket(invalid, range, track, scale), undefined);
+    }
+  }
   assert.deepEqual(matroskaCuePacket(bytes, { ...range, timeSeconds: 1.01 }, track, scale), Uint8Array.of(3));
   assert.equal(matroskaCuePacket(bytes, { ...range, relativePosition: prefix.length - dependent.length }, track, scale), undefined);
   assert.equal(matroskaCuePacket(bytes.subarray(0, -9), range, track, scale), undefined);
