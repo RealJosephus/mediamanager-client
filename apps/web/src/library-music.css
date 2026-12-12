@@ -9,6 +9,10 @@
 .music-item small { display: block; color: var(--color-secondary-ink); }
 .music-number, .music-player label { font-variant-numeric: tabular-nums; }
 .music-player { position: sticky; inset-block-end: 0; z-index: 1; max-width: 48rem; margin: 1rem auto 0; border: 1px solid var(--color-line); border-radius: 1rem; background: #161616; padding: .85rem 1rem; }
+.music-listening-options { display: flex; flex-wrap: wrap; gap: .75rem; align-items: flex-start; }
+.music-listening-options .audio-options { min-width: 0; max-width: 100%; }
+.music-listening-options .choice-list { inset-block: auto calc(100% + .25rem); max-height: min(45vh, 18rem); }
+.music-listening-options time { font-variant-numeric: tabular-nums; color: var(--color-secondary-ink); }
 .music-player .library-nav { margin-block: .5rem; }
 .music-player input[type="range"] { accent-color: white; }
 .music-player.compact {

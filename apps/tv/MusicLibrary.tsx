@@ -24,10 +24,10 @@ export function MusicLibrary({ hub, slots, currentSlot, insets, expanded, expand
   const { output } = player;
   const network = useMemo<NetworkPlayback | undefined>(() => output && ({
     stream: output.stream, position: output.startTime, paused: output.paused, audioOnly: true, failed: output.failed,
-    advance: output.advance, trackDuration: current?.track.duration, reposition: output.reposition,
+    advance: output.advance, chapters: current?.track.chapters, trackDuration: current?.track.duration, reposition: output.reposition,
     async switchStream(change) { if (change.qualityId !== undefined) output.selectQuality(change.qualityId); },
     observe: state => output.observe(state),
-  }), [output, current?.track.duration]);
+  }), [output, current?.track]);
   const back = readingLyrics ? listening.closeLyrics : library.nested ? library.back : listening.minimize;
   const backRef = useRef(back);
   backRef.current = back;
@@ -37,7 +37,7 @@ export function MusicLibrary({ hub, slots, currentSlot, insets, expanded, expand
     return () => subscription.remove();
   }, [expanded]);
   useEffect(() => {
-    const subscription = AppState.addEventListener('change', state => { if (state !== 'active') library.controls.flush(); });
+    const subscription = AppState.addEventListener('change', state => { if (state !== 'active') library.controls.flush(); else library.controls.checkSleep(); });
     return () => subscription.remove();
   }, [library.controls]);
 
@@ -70,7 +70,7 @@ export function MusicLibrary({ hub, slots, currentSlot, insets, expanded, expand
           <Text className="text-ink text-lg" numberOfLines={1}>{current.track.title}</Text>
         </Pressable>}
       {network && <VideoPlayer key={output?.decoderId} item={{ uri: network.stream.url, name: current.track.title }}
-        network={network} insets={insets} close={library.stop} compactAudio={!expanded}
+        network={network} sleep={{ selected: library.sleep?.preset ?? 0, select: library.controls.setSleep }} insets={insets} close={library.stop} compactAudio={!expanded}
         audioContent={readingLyrics ? (time, seek) => <MusicLyrics lyrics={listening.lyrics} time={time} seek={seek} /> : undefined} />}
       {readingLyrics && !network && <MusicLyrics lyrics={listening.lyrics} time={library.position}
         seek={!library.attached ? library.controls.seekWhileSuspended : undefined} />}
@@ -89,7 +89,7 @@ export function MusicLibrary({ hub, slots, currentSlot, insets, expanded, expand
         {library.next && <Action label={t('library:nextTrack')} press={() => library.step(current.key, 1)} />}
         {expanded && <Action label={t('player:stop')} press={library.stop} />}
         {(!expanded || readingLyrics) && <Action label={t('library:musicQueue') + ' (' + library.count + ')'} press={listening.openQueue} />}
-        {!readingLyrics && <Action label={t('library:lyrics')} press={listening.openLyrics} />}
+        {!current.track.isAudiobook && !readingLyrics && <Action label={t('library:lyrics')} press={listening.openLyrics} />}
       </View>
     </View>}
     {expanded && library.queueReady && !readingLyrics && <MusicCatalog library={library} slots={slots} />}

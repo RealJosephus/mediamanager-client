@@ -32,6 +32,34 @@ test('spoken resumes rewind once and exact chapter selections survive suspension
   assert.equal(next.resumePosition(), 0);
 });
 
+test('the sleep timer follows track changes, cancels cleanly and stops at the last observed position', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  const queue = createMusicQueue({ async loadMusicQueue() { return { entries: [], position: 0 }; }, async saveMusicQueue() {} });
+  await queue.restore();
+  queue.enqueue('listener', [track, track], 0);
+  queue.setSleep(15);
+  t.mock.timers.tick(60_000);
+  queue.ended(1);
+  assert.equal(queue.snapshot().current, 2);
+  assert.equal(queue.snapshot().sleep?.until, 901000);
+  queue.setSleep(0);
+  t.mock.timers.tick(900_000);
+  assert.ok(queue.snapshot().attached);
+  queue.setSleep(30);
+  t.mock.timers.tick(1_799_999);
+  queue.observe(2, 88, false, false);
+  assert.ok(queue.snapshot().attached);
+  t.mock.timers.tick(1);
+  assert.equal(queue.snapshot().attached, false);
+  assert.equal(queue.snapshot().position, 88);
+  assert.equal(queue.snapshot().sleep, undefined);
+  queue.select(1);
+  queue.setSleep('track');
+  queue.ended(1);
+  assert.equal(queue.snapshot().current, undefined);
+  assert.equal(queue.snapshot().entries.length, 2);
+});
+
 test('restore validates occurrences and stores only display metadata for accessible accounts', () => {
   const saved = { current: 3, position: 140, mediaSourceId: 'https://example.com/?token=secret', entries: [null, ...collection.map(entry => ({ ...entry, token: 'secret',
     track: { ...entry.track, url: 'https://example.com/?token=secret', posterUrl: 'signed-url' } })), ...collection] };

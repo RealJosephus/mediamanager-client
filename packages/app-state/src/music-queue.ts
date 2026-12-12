@@ -1,5 +1,11 @@
 import type { SourceTrackEntry } from '@mediamanager/plugin-sdk';
 
+export const sleepPresets = [0, 15, 30, 45, 60, 'track'] as const;
+export type SleepPreset = typeof sleepPresets[number];
+export function sleepLabel(preset: SleepPreset) {
+  return preset === 'track' ? 'End of track' : preset ? preset + ' min' : 'Off';
+}
+
 export interface QueuedTrack {
   key: number;
   slotId: string;
@@ -80,10 +86,11 @@ interface QueueStorage {
 
 /** The live decoder owns the clock. Only queue edits, seeks, pauses and periodic checkpoints go to storage. */
 export function createMusicQueue(storage: QueueStorage) {
-  let state: SavedMusicQueue & { ready: boolean; attached: boolean; storageError: boolean } =
+  let state: SavedMusicQueue & { ready: boolean; attached: boolean; storageError: boolean; sleep?: { preset: SleepPreset; until?: number } } =
     { entries: [], position: 0, ready: false, attached: false, storageError: false };
   let serial = 0, position = 0, lastSaved = 0, revision = 0;
   let dirty = false, paused = true, explicitCue = false;
+  let alarm: ReturnType<typeof setTimeout> | undefined;
   let loading: Promise<void> | undefined;
   const listeners = new Set<() => void>();
   const notify = () => { for (const listener of listeners) listener(); };
@@ -103,7 +110,30 @@ export function createMusicQueue(storage: QueueStorage) {
       if (saving === revision) { dirty = true; storageError(true); }
     });
   }
+  function disarm() {
+    clearTimeout(alarm);
+    alarm = undefined;
+    if (state.sleep) state = { ...state, sleep: undefined };
+  }
+  function checkSleep() {
+    if (!state.attached || !state.sleep?.until) return false;
+    const remaining = state.sleep.until - Date.now();
+    if (remaining > 0) return false;
+    change(state, false, position);
+    return true;
+  }
+  function schedule() {
+    if (!checkSleep() && state.sleep?.until) alarm = setTimeout(schedule, Math.min(60_000, Math.max(1, state.sleep.until - Date.now())));
+  }
+  function setSleep(preset: SleepPreset) {
+    if (!state.attached || !sleepPresets.includes(preset)) return;
+    disarm();
+    if (preset) state = { ...state, sleep: { preset, until: preset === 'track' ? undefined : Date.now() + preset * 60_000 } };
+    schedule();
+    notify();
+  }
   function change(queue: MusicQueue, attached: boolean, start: number) {
+    if (!attached || !queue.current || (state.sleep?.preset === 'track' && state.current !== queue.current)) disarm();
     position = start;
     explicitCue = false;
     state = { ...state, entries: queue.entries, current: queue.current, mediaSourceId: queue.current === state.current ? state.mediaSourceId : undefined,
@@ -172,8 +202,12 @@ export function createMusicQueue(storage: QueueStorage) {
         change({ entries: added, current: key }, true, track.isAudiobook ? musicResume(track) : 0);
       }
     },
-    select, step,
-    ended(key: number) { if (state.attached) step(key, 1); },
+    select, step, setSleep, checkSleep,
+    ended(key: number) {
+      if (!state.attached || key !== state.current || checkSleep()) return;
+      if (state.sleep?.preset === 'track') change({ entries: state.entries }, false, 0);
+      else step(key, 1);
+    },
     remove(key: number) {
       const next = stepMusicQueue(state, key, 1);
       const entries = next.entries.filter(entry => entry.key !== key);
@@ -194,9 +228,11 @@ export function createMusicQueue(storage: QueueStorage) {
       const moved = Math.abs(position - time) > 2 || (isPaused && time !== position);
       dirty ||= time !== position;
       position = time;
+      if (checkSleep()) return;
       if (seeked || moved || isPaused !== paused || Date.now() - lastSaved >= 5000) flush();
       paused = isPaused;
     },
+    dispose() { disarm(); flush(); },
     flush,
   };
 }

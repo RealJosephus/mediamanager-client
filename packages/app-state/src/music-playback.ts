@@ -144,7 +144,7 @@ export function musicSuccessor(entry: QueuedTrack, queue: Pick<QueueControls, 's
   }
   function following() {
     const state = queue.snapshot();
-    if (!state.attached || state.current !== entry.key) return;
+    if (!state.attached || state.current !== entry.key || state.sleep?.preset === 'track') return;
     const index = state.entries.findIndex(item => item.key === entry.key);
     const next = index < 0 ? undefined : state.entries[index + 1];
     // Spoken-word resumes need a nonzero opening cue.
@@ -365,9 +365,9 @@ export function useMusicListening(api: MusicLibraryApi, profiles: readonly Sourc
     }
   }, [occupied, controls, expanded, expand]);
   const player = useMusicPlayback(api, profiles, attached && !occupied ? current : undefined, controls.ended, controls);
-  const readingLyrics = !!current && expanded && reading;
+  const readingLyrics = !!current && !current.track.isAudiobook && expanded && reading;
   const lyrics = useTrackLyrics(api, current, mediaSourceId, readingLyrics && (!attached || !!player.output || !!player.failed));
-  useEffect(() => { if (!current) setReading(false); }, [current]);
+  useEffect(() => { if (!current || current.track.isAudiobook) setReading(false); }, [current]);
   return { player, readingLyrics, lyrics,
     openLyrics() { setReading(true); expand(true); },
     closeLyrics() { setReading(false); },

@@ -1,4 +1,4 @@
-import type { QueuedTrack, useMusicLibrary } from '@mediamanager/app-state/music';
+import { sleepLabel, sleepPresets, type SleepPreset, type QueuedTrack, type useMusicLibrary } from '@mediamanager/app-state/music';
 import { musicTrackClock, type MusicClock, type useMusicListening } from '@mediamanager/app-state/music-playback';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -11,6 +11,7 @@ import { PlaybackFilterControls } from './playback-filter-controls';
 import { browserPlaybackFilters } from './playback-filter-target';
 import { shaderLifetime } from './video-shader-target';
 import type { FilterTarget } from '@mediamanager/host-core/playback-filters';
+import { ChoiceMenu } from './selection-controls';
 import { Icon } from './transport';
 
 const idle: MusicClock = { time: 0, duration: 0, paused: true, ended: false, seekable: false };
@@ -206,7 +207,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
 
   useEffect(() => {
     window.addEventListener('pagehide', queue.suspend);
-    const checkpoint = () => { if (document.hidden) queue.flush(); };
+    const checkpoint = () => { if (document.hidden) queue.flush(); else queue.checkSleep(); };
     document.addEventListener('visibilitychange', checkpoint);
     return () => {
       window.removeEventListener('pagehide', queue.suspend);
@@ -226,6 +227,8 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
     else if (output?.reposition) output.reposition(target);
     else command(player => player.seek(target));
   }
+  const chapters = entry.track.chapters ?? [];
+  const chapter = chapters.reduce((chosen, item, index) => item.start <= time ? index : chosen, -1);
   const title = <><strong dir="auto">{entry.track.title}</strong>{entry.track.artist && <span dir="auto"> · {entry.track.artist}</span>}</>;
   return <section className={'music-player' + (compact ? ' compact' : '')} aria-label={t('player:mediaPlayer')} ref={frame}
     onKeyDown={event => event.stopPropagation()}>
@@ -236,8 +239,24 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
       <button className="secondary" onClick={retry}>{t('common:retry')}</button></p>
       : library.attached && !output && <p role="status">{t('library:loading')}</p>}
     {filterTarget && <div hidden={compact}><PlaybackFilterControls target={filterTarget} /></div>}
-    {!compact && output && <PlaybackQuality options={output.stream.qualities} selected={output.stream.selectedQualityId}
-      disabled={!ready} select={quality => output.selectQuality(quality.id)} />}
+    {!compact && <div className="music-listening-options">
+      {output && <PlaybackQuality options={output.stream.qualities} selected={output.stream.selectedQualityId}
+        disabled={!ready} select={quality => output.selectQuality(quality.id)} />}
+      {chapters.length > 0 && <fieldset className="audio-options">
+        <legend>{t('player:chapters')}</legend>
+        <ChoiceMenu<number> label={t('player:chapters')} hideLabel disabled={!canSeek} value={chapter < 0 ? undefined : chapter}
+          choices={chapters.map(({ start, title }, index) => ({ value: index,
+            label: formatPlaybackTime(start) + ' · ' + (title || t('player:numberedChapter', { number: index + 1 })) }))}
+          onChange={index => seek(chapters[index]!.start)} />
+      </fieldset>}
+      {library.attached && <fieldset className="audio-options">
+        <legend>Sleep timer</legend>
+        <ChoiceMenu<SleepPreset> label="Sleep timer" hideLabel value={library.sleep?.preset ?? 0}
+          choices={sleepPresets.map(value => ({ value, label: sleepLabel(value) }))} onChange={queue.setSleep} />
+        {library.sleep?.until && <time dateTime={new Date(library.sleep.until).toISOString()}>
+          {new Date(library.sleep.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>}
+      </fieldset>}
+    </div>}
     {listening.readingLyrics && <MusicLyrics lyrics={listening.lyrics} time={time} seek={canSeek ? seek : undefined} />}
     <div className="library-nav">
       <button className="secondary" disabled={!previous} onClick={previous} aria-label={t('library:previousTrack')}>
@@ -251,7 +270,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
       <button className="secondary" disabled={!next} onClick={next} aria-label={t('library:nextTrack')}>{compact ? <Icon name="next" /> : t('library:nextTrack')}</button>
       {!compact && <button className="secondary" onClick={stopAtClock}>{t('player:stop')}</button>}
       {(compact || listening.readingLyrics) && <button className="secondary" onClick={listening.openQueue}>{t('library:musicQueue')} ({library.count})</button>}
-      {!listening.readingLyrics && <button className="secondary" onClick={listening.openLyrics}>{t('library:lyrics')}</button>}
+      {!entry.track.isAudiobook && !listening.readingLyrics && <button className="secondary" onClick={listening.openLyrics}>{t('library:lyrics')}</button>}
     </div>
     {!compact && canSeek && duration > 0 && <label>{t('player:seekPosition', { position: formatPlaybackTime(time), duration: formatPlaybackTime(duration) })}
       <input type="range" min={0} max={duration} step="any" value={Math.min(duration, time)} aria-label={t('player:seek')}

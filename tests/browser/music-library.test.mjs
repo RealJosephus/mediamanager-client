@@ -154,6 +154,35 @@ for (const quality of [false, true]) test(quality
     assert.ok(Math.abs(displayed - at) < 0.01 && Math.abs(1e-7 * paused.PositionTicks - at) < 0.01);
     await button('Stop playback').click();
     await page.locator('.music-player').waitFor({ state: 'detached' });
+    await button('Audiobooks').click();
+    await page.getByRole('button', { name: /Tidal Reading/ }).first().click();
+    await button('Pause').click();
+    assert.equal(fixture.opened.at(-1), fixture.spoken);
+    assert.equal(fixture.plans.at(-1).StartTimeTicks, 70_000_000);
+    assert.equal(await button('Lyrics').count(), 0);
+    const chapters = page.getByRole('group', { name: 'Chapters' });
+    await chapters.getByRole('button', { name: /Arrival/ }).click();
+    await chapters.getByRole('option', { name: /Return/ }).click();
+    await page.waitForFunction(() => Math.abs(document.querySelector('audio').currentTime - 25) < 0.02);
+    const sleep = page.getByRole('group', { name: 'Sleep timer' });
+    const setSleep = async name => {
+      await sleep.getByRole('button', { expanded: false }).click();
+      await sleep.getByRole('option', { name, exact: true }).click();
+    };
+    await setSleep('15 min');
+    await sleep.locator('time[datetime]').waitFor();
+    await setSleep('Off');
+    assert.equal(await sleep.locator('time').count(), 0);
+    await setSleep('End of track');
+    await page.locator('.music-row').getByRole('button', { name: /Add to queue/ }).first().click();
+    await button('Queue (2)').click();
+    const [closed] = await Promise.all([stopped(), page.locator('audio').evaluate(audio => {
+      audio.currentTime = audio.duration - 0.3;
+      return audio.play();
+    })]);
+    await page.locator('.music-player').waitFor({ state: 'detached' });
+    assert.equal(closed[0].ItemId, fixture.spoken);
+    assert.equal(fixture.opened.filter(id => id === fixture.spoken).length, 1);
     assert.deepEqual(errors, []);
     return;
   }

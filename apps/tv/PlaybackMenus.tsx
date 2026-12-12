@@ -4,7 +4,8 @@ import { requireOptionalNativeModule } from 'expo';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { FlatList, Modal, ScrollView, StyleSheet, Text, View, type PressableInstance } from 'react-native';
 import type { PlaybackTrack, PlaybackTracks, TrackKind } from '../tauri/playback/tracks';
-import type { QualityOption, SourceAudioTrack, SourceExternalSubtitle } from '@mediamanager/plugin-sdk';
+import { sleepLabel, sleepPresets, type SleepPreset } from '@mediamanager/app-state/music';
+import type { SourceChapter, QualityOption, SourceAudioTrack, SourceExternalSubtitle } from '@mediamanager/plugin-sdk';
 import { Action } from './Action';
 
 const systemNames = requireOptionalNativeModule<{ displayLanguage(tag: string, locale: string): string | null }>('TVPlayback');
@@ -28,7 +29,11 @@ export interface LibraryAudioControls {
   milliseconds(): number;
 }
 
-export function PlaybackMenus({ quality, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles }: {
+export type SleepMenu = { selected: SleepPreset; select(value: SleepPreset): void };
+
+export function PlaybackMenus({ quality, sleep, bookChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles }: {
+  sleep?: SleepMenu;
+  bookChapters?: readonly SourceChapter[];
   quality?: { options: readonly QualityOption[]; selected: string; select(id: string): void };
   libraryAudio?: LibraryAudioControls;
   surface: RefObject<TrackControls | null>; revision: number;
@@ -43,9 +48,10 @@ export function PlaybackMenus({ quality, libraryAudio, surface, revision, insets
   const t = useMessages();
   const [list, setList] = useState<PlaybackTracks>();
   const [error, setError] = useState('');
-  const [open, setOpen] = useState<'tracks' | 'chapters' | 'quality' | null>(null);
+  const [open, setOpen] = useState<'tracks' | 'chapters' | 'quality' | 'sleep' | null>(null);
   type FocusButton = PressableInstance & { requestTVFocus?(): void };
   const tracksButton = useRef<FocusButton>(null), chaptersButton = useRef<FocusButton>(null);
+  const sleepButton = useRef<FocusButton>(null);
   const qualityButton = useRef<FocusButton>(null);
   const returnFocus = useRef<FocusButton | null>(null);
   const pending = useRef<symbol | null>(null);
@@ -127,18 +133,18 @@ export function PlaybackMenus({ quality, libraryAudio, surface, revision, insets
   // Keep the focusable trigger when the decoder reopens this title. Only the new track IDs can be selected.
   const current = list?.revision === revision;
   const showTracks = !!libraryAudio || audio.length > 1 || subtitles.length > 0 || !!external?.length || Boolean(error);
-  const chapters = list?.chapters ?? [];
+  const chapters = bookChapters?.length ? bookChapters : list?.chapters ?? [];
   const showChapters = chapterTime !== undefined && chapters.length > 0;
   const selectedQuality = quality?.options.find(entry => entry.id === quality.selected);
   const qualityLabel = (entry: QualityOption) => entry.original ? t('library:originalQuality')
     : entry.auto && entry.deliveryKind !== 'rendition' ? t('common:automatic') : entry.label;
-  if (!showTracks && !showChapters && !selectedQuality && !open) return null;
+  if (!showTracks && !showChapters && !selectedQuality && !sleep && !open) return null;
   const next = open === 'chapters' && chapterTime !== undefined ? chapters.findIndex(c => c.start > chapterTime) : -1;
   const active = (next < 0 ? chapters.length : next) - 1;
-  const menuTitle = t(open === 'chapters' ? 'player:chapters' : open === 'quality' ? 'library:quality' : 'player:audioAndSubtitles');
+  const menuTitle = open === 'sleep' ? 'Sleep timer' : t(open === 'chapters' ? 'player:chapters' : open === 'quality' ? 'library:quality' : 'player:audioAndSubtitles');
   const option = (track: PlaybackTrack & { label: string }) => <Action key={track.kind + track.id} overlay
     label={track.label} checked={track.selected} press={() => { onInteract?.(); void load(track); }} />;
-  return <View className="flex-row gap-3">
+  return <View className="flex-row flex-wrap gap-3">
     {showTracks && <Action ref={tracksButton} overlay onFocus={onInteract} label={t('player:audioAndSubtitles')} press={() => {
       onInteract?.(); returnFocus.current = tracksButton.current; setOpen('tracks');
     }} />}
@@ -150,6 +156,10 @@ export function PlaybackMenus({ quality, libraryAudio, surface, revision, insets
         onInteract?.(); returnFocus.current = qualityButton.current; setOpen('quality');
       }} /> :
       <Text className="self-center text-osd text-lg px-3 py-1 rounded-xl" style={styles.panel}>{qualityLabel(selectedQuality)}</Text>)}
+    {sleep && <Action ref={sleepButton} overlay onFocus={onInteract}
+      label={'Sleep timer' + (sleep.selected ? ' · ' + sleepLabel(sleep.selected) : '')} press={() => {
+        onInteract?.(); returnFocus.current = sleepButton.current; setOpen('sleep');
+      }} />}
     <Modal visible={open !== null} transparent onRequestClose={() => setOpen(null)} onDismiss={() => returnFocus.current?.requestTVFocus?.()}>
       <View style={styles.backdrop}>
         <View className="h-full w-1/2 gap-3" style={[styles.panel, insets]}>
@@ -157,7 +167,11 @@ export function PlaybackMenus({ quality, libraryAudio, surface, revision, insets
             <Text accessibilityRole="header" className="flex-1 text-osd text-xl font-semibold">{menuTitle}</Text>
             <Action overlay preferred label={t('common:close')} press={() => setOpen(null)} />
           </View>
-          {open !== 'quality' && !current && !error && <Text className="text-osd text-lg">{t('player:opening')}</Text>}
+          {open === 'sleep' && sleep && <ScrollView contentContainerStyle={{ gap: 8, padding: 2 }}>
+            {sleepPresets.map(value => <Action key={value} overlay label={sleepLabel(value)} checked={sleep.selected === value}
+              press={() => { onInteract?.(); sleep.select(value); setOpen(null); }} />)}
+          </ScrollView>}
+          {open !== 'sleep' && open !== 'quality' && !current && !error && <Text className="text-osd text-lg">{t('player:opening')}</Text>}
           {open === 'quality' && quality && <ScrollView contentContainerStyle={{ gap: 8, padding: 2 }}>
             {quality.options.map(entry => <Action key={entry.id} overlay label={qualityLabel(entry)} checked={entry.id === quality.selected}
               press={() => {

@@ -15,7 +15,7 @@ import { useTvOverlay } from "./useTvOverlay";
 import { Animated, AppState, Image, StyleSheet, Text, TVFocusGuideView, useTVEventHandler, View, type ViewProps } from "react-native";
 import { Action } from "./Action";
 import { nativeLibraryAudio } from '../tauri/playback/library-audio';
-import { PlaybackMenus, type LibraryAudioControls, type TrackControls } from "./PlaybackMenus";
+import { PlaybackMenus, type SleepMenu, type LibraryAudioControls, type TrackControls } from "./PlaybackMenus";
 import { ForegroundMask } from './ForegroundMask';
 import type { TVMaskTarget } from './MaskedCommentWindow';
 import type { MaskPlan } from '@mediamanager/host-core/video-mask';
@@ -28,7 +28,7 @@ import { DanmakuOverlay, type CommentDisplay } from './DanmakuOverlay';
 import type { CommentMedia } from './danmaku-media';
 import type { ShaderTier } from '@mediamanager/host-core/video-shaders';
 import type { CachedMedia } from "./media-files";
-import type { SourceExternalSubtitle, SourceMediaSegment, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
+import type { SourceChapter, SourceExternalSubtitle, SourceMediaSegment, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
 import type { PlaybackTracks } from '../tauri/playback/tracks';
 
 const outputs = { auto: "common:automatic", gpu: "player:gpu", direct: "player:decoderSurface" } as const;
@@ -85,6 +85,7 @@ export interface NetworkPlayback {
   audioOnly?: boolean;
   advance?: MusicOutput['advance'];
   trackDuration?: number;
+  chapters?: readonly SourceChapter[];
   reposition?(position: number): void;
   segments?: readonly SourceMediaSegment[];
   timelinePreview?: SourceTimelinePreview;
@@ -109,6 +110,7 @@ const styles = StyleSheet.create({
 interface VideoProps {
   item: CachedMedia; close: () => void; insets: { paddingHorizontal: number; paddingVertical: number };
   network?: NetworkPlayback;
+  sleep?: SleepMenu;
   compactAudio?: boolean;
   audioContent?: (time: number, seek?: (time: number) => void) => ReactNode;
 }
@@ -158,7 +160,7 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
     item={{ ...props.item, uri: network.stream.url }} snapshot={snapshot} />;
 }
 
-function PlayerSurface({ item, close, insets, network, compactAudio, audioContent, snapshot }: VideoProps & {
+function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audioContent, snapshot }: VideoProps & {
   snapshot?: { current: { state: PlaybackState; tracks: Parameters<NetworkPlayback['observe']>[1]; delay: number; qualityId?: string } | undefined };
 }) {
   const t = useMessages();
@@ -526,7 +528,7 @@ function PlayerSurface({ item, close, insets, network, compactAudio, audioConten
   if (network?.audioOnly) return <View className={compactAudio ? 'flex-row items-center gap-2' : audioContent ? 'flex-1 gap-2' : 'gap-2'}>
     {Surface && <Surface ref={surface} onSurfaceAttached={onSurfaceAttached} style={styles.audioSurface} />}
     {filterControls}
-    {!compactAudio && quality && <PlaybackMenus revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
+    {!compactAudio && <PlaybackMenus chapterTime={canSeek ? rawTime : undefined} bookChapters={network.chapters} sleep={sleep} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
       seek={seekTo} onOpenChange={setMenuOpen} onInteract={wakeOsd} quality={quality} />}
     {audioContent?.(rawTime, canSeek ? seconds => seekTo(Math.max(0, Math.min(duration, seconds))) : undefined)}
     <View className="flex-row items-center gap-3">

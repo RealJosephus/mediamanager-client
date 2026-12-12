@@ -12,13 +12,13 @@ function wave(seconds) {
 
 /** Music-only routes shared by Chromium and the Windows libmpv acceptance case. */
 export function createMusicFixture(user, token, introDuration = 0.7) {
-  const [artist, album, intro, main] = [2, 3, 4, 5].map(i => String(i).repeat(32));
-  const files = new Map([[intro, wave(introDuration)], [main, wave(20)]]);
+  const [artist, album, intro, main, spoken] = [2, 3, 4, 5, 6].map(i => String(i).repeat(32));
+  const files = new Map([[intro, wave(introDuration)], [main, wave(20)], [spoken, wave(42)]]);
   const reports = [], reads = [], opened = [], discReads = [], lyricReads = [];
   const events = new EventEmitter();
   let serial = 0;
   const plans = [], release = [];
-  const fixture = { intro, main, reports, reads, opened, plans, release, discReads, lyricReads, events, lyrics: 'timed', respond };
+  const fixture = { intro, main, spoken, reports, reads, opened, plans, release, discReads, lyricReads, events, lyrics: 'timed', respond };
   function respond(path, params, req, res, body) {
     const json = (data, status = 200) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
     if (fixture.transcode && path === 'Audio/' + main + '/stream.mp3') {
@@ -49,11 +49,17 @@ export function createMusicFixture(user, token, introDuration = 0.7) {
     const prepare = /^Items\/(\d+)\/PlaybackInfo$/.exec(path)?.[1];
     const lyrics = /^Audio\/(\d+)\/Lyrics$/.exec(path)?.[1];
     const report = path.startsWith('Sessions/Playing') && files.has(body?.ItemId);
-    if (path !== 'Artists' && type !== 'MusicAlbum' && type !== 'Audio' && !files.has(prepare) && !files.has(lyrics) && !report) return;
+    if (path !== 'Artists' && type !== 'MusicAlbum' && type !== 'Audio' && type !== 'AudioBook' && !files.has(prepare) && !files.has(lyrics) && !report) return;
     if (!req.headers.authorization?.includes('Token="' + token + '"')) return json({}, 401);
     if (path === 'Artists') return json({ Items: [{ Id: artist, Type: 'MusicArtist', Name: 'The Quartet' }], TotalRecordCount: 1 });
     if (type === 'MusicAlbum' && params.get('ArtistIds') === artist) {
       return json({ Items: [{ Id: album, Type: 'MusicAlbum', Name: 'Two Sides', AlbumArtist: 'The Quartet' }], TotalRecordCount: 1 });
+    }
+    if (type === 'AudioBook' && params.get('Fields')?.includes('Chapters')) {
+      return json({ Items: [{ Id: spoken, Type: 'AudioBook', Name: 'Tidal Reading', RunTimeTicks: 420_000_000,
+        UserData: { PlaybackPositionTicks: 170_000_000 }, Chapters: [
+          { Name: 'Arrival', StartPositionTicks: 0 }, { Name: 'Return', StartPositionTicks: 250_000_000 },
+        ] }], TotalRecordCount: 1 });
     }
     if (type === 'Audio' && params.get('ParentId') === album) {
       discReads.push(params.get('StartIndex'));

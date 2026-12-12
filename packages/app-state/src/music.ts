@@ -3,7 +3,7 @@ import type { SourceAlbumEntry, SourceArtistEntry, SourceMusicPage, SourceTrackE
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { createLibraryHub } from './library.ts';
 import { createMusicQueue } from './music-queue.ts';
-export { stepMusicQueue, type QueuedTrack } from './music-queue.ts';
+export { sleepLabel, sleepPresets, type SleepPreset, stepMusicQueue, type QueuedTrack } from './music-queue.ts';
 export { useTrackLyrics, lyricText, type TrackLyrics } from './music-lyrics.ts';
 
 export type MusicLibraryApi = Pick<ReturnType<typeof createLibraryHub>,
@@ -85,7 +85,7 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
   const queue = useSyncExternalStore(controls.subscribe, controls.snapshot);
   useEffect(() => {
     void controls.restore();
-    return controls.flush;
+    return controls.dispose;
   }, [controls]);
   useLayoutEffect(() => {
     controls.retain(new Set(slots.map(slot => slot.slotId)));
@@ -116,7 +116,7 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
     shelves: musicShelves.filter(shelf => shelf !== 'audiobooks' || slot.capabilities.includes('audiobooks')),
     slot, route, entries, draft, setDraft, failed, loading, nested: trail.length > 1, queueView, discHeading,
     count: queue.entries.length, current: queue.entries[currentIndex], visibleTracks, discs, discNumber,
-    controls, queueReady: queue.ready, attached: queue.attached, position: queue.position, mediaSourceId: queue.mediaSourceId, storageError: queue.storageError,
+    controls, sleep: queue.sleep, queueReady: queue.ready, attached: queue.attached, position: queue.position, mediaSourceId: queue.mediaSourceId, storageError: queue.storageError,
     retryStorage() { if (queue.ready) controls.flush(); else void controls.restore(); },
     chooseDisc(number?: number) { setDiscChoice({ route, number }); },
     previous: currentIndex > 0, next: currentIndex >= 0 && currentIndex + 1 < queue.entries.length,
