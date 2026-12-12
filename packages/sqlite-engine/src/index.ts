@@ -205,6 +205,16 @@ export class ClientMediaStore {
       ON CONFLICT(plugin_id) DO UPDATE SET enabled = excluded.enabled`, [pluginId, enabled ? 1 : 0]);
   }
 
+  async linkPlaybackPlugin(pluginId: string, slotId: string): Promise<boolean> {
+    const rows = await this.#db.query(
+      `INSERT INTO playback_plugin_scope (slot_id, plugin_id)
+       SELECT slot_id, ?1 FROM connection_slot WHERE slot_id = ?2 AND enabled = 1 AND plugin_id <> ?1
+       ON CONFLICT(slot_id, plugin_id) DO UPDATE SET plugin_id = excluded.plugin_id RETURNING slot_id`,
+      [pluginId, slotId],
+    );
+    return rows.length === 1;
+  }
+
   async clearPluginStorage(pluginId: string, instanceSlotId: string): Promise<void> {
     await this.#db.run('DELETE FROM plugin_storage WHERE plugin_id = ?1 AND instance_slot_id = ?2', [pluginId, instanceSlotId]);
   }
@@ -228,7 +238,7 @@ export class ClientMediaStore {
         await this.#db.run(
           `INSERT INTO plugin_storage (plugin_id, instance_slot_id, storage_key, value, updated_at)
            SELECT ?1, ?2, ?3, ?4, ?5 WHERE ?6 = 0 OR EXISTS
-             (SELECT 1 FROM connection_slot WHERE plugin_id = ?1 AND slot_id = ?2 AND enabled = 1)
+             (SELECT 1 FROM active_plugin_scope WHERE plugin_id = ?1 AND slot_id = ?2)
            ON CONFLICT(plugin_id, instance_slot_id, storage_key) DO UPDATE SET
              value = excluded.value, updated_at = excluded.updated_at`,
           [pluginId, instanceSlotId, validateKey(key), value, this.#now(), requireConnection ? 1 : 0],
@@ -438,7 +448,25 @@ export type LibraryPersistence = Pick<ClientMediaStore, 'listConnectionSlots' | 
   | 'rememberCatalog' | 'findCatalog'
   | 'readMusicQueue' | 'writeMusicQueue'
   | 'swapConnectionPriorities' | 'activeSlot' | 'setActiveSlot' | 'listPluginEnabledStates' | 'setPluginEnabled'
-  | 'scopedPluginStorage' | 'clearPluginStorage' | 'upsertWatchProgress' | 'getWatchProgress' | 'listUnsyncedWatchProgress'
+  | 'linkPlaybackPlugin' | 'scopedPluginStorage' | 'clearPluginStorage' | 'upsertWatchProgress' | 'getWatchProgress' | 'listUnsyncedWatchProgress'
   | 'markWatchProgressSynced' | 'enqueueWatchEvent' | 'pendingWatchEvents' | 'acknowledgeWatchEvents'
   | 'watchSyncDestinations' | 'setWatchSyncDestination' | 'confirmConnection'>
   & { upsertConnectionSlot(slot: ConnectionSlot): Promise<void> };
+
+/** Bind only account-backed effects. Local playback has no connection to retire. */
+export function playbackPluginStorage(store: Pick<LibraryPersistence, 'scopedPluginStorage' | 'linkPlaybackPlugin'>,
+  pluginId: string, slotId: string): ScopedStorage {
+  const storage = store.scopedPluginStorage(pluginId, slotId, slotId !== 'local');
+  if (slotId === 'local') return storage;
+  let linked: Promise<boolean> | undefined;
+  async function access<T>(run: () => Promise<T>) {
+    if (!await (linked ??= store.linkPlaybackPlugin(pluginId, slotId))) throw Error('closed');
+    return run();
+  }
+  return {
+    get: key => access(() => storage.get(key)),
+    set: (key, value) => access(() => storage.set(key, value)),
+    delete: key => access(() => storage.delete(key)),
+    listKeys: () => access(() => storage.listKeys()),
+  };
+}

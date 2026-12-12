@@ -113,6 +113,10 @@ pub enum LibraryStorageRequest {
         origin_slot_id: String,
         target_slot_id: Option<String>,
     },
+    LinkPlaybackPlugin {
+        plugin_id: String,
+        slot_id: String,
+    },
     ClearScope {
         plugin_id: String,
         slot_id: String,
@@ -485,6 +489,16 @@ impl MediaStore {
                 )?;
                 Ok(Value::Null)
             }
+            LinkPlaybackPlugin { plugin_id, slot_id } => {
+                validate_scope(&plugin_id, &slot_id)?;
+                let linked = self.0.execute(
+                    "INSERT INTO playback_plugin_scope (slot_id, plugin_id)
+                     SELECT slot_id, ?1 FROM connection_slot WHERE slot_id = ?2 AND enabled = 1 AND plugin_id <> ?1
+                     ON CONFLICT(slot_id, plugin_id) DO UPDATE SET plugin_id = excluded.plugin_id",
+                    [plugin_id, slot_id],
+                )?;
+                Ok(json!(linked == 1))
+            }
             ClearScope { plugin_id, slot_id } => {
                 validate_scope(&plugin_id, &slot_id)?;
                 self.0.execute(
@@ -588,7 +602,23 @@ mod tests {
             run(json!({"operation":"listSlots"}))[0]["capabilities"],
             json!(["catalog"])
         );
+        let link =
+            json!({"operation":"linkPlaybackPlugin","slotId":"one","pluginId":"effect-fixture"});
+        let mut effect_write = write.clone();
+        let mut effect_read = read.clone();
+        effect_write["pluginId"] = json!("effect-fixture");
+        effect_read["pluginId"] = json!("effect-fixture");
+        run(effect_write.clone());
+        assert_eq!(run(effect_read.clone()), Value::Null);
+        assert_eq!(run(link.clone()), true);
+        assert_eq!(run(link.clone()), true);
+        run(effect_write.clone());
+        assert_eq!(run(effect_read.clone()), "current");
         run(json!({"operation":"deleteSlot", "slotId":"one"}));
+        assert_eq!(run(effect_read.clone()), Value::Null);
+        assert_eq!(run(link), false);
+        run(effect_write);
+        assert_eq!(run(effect_read), Value::Null);
         run(write);
         assert_eq!(run(read), Value::Null);
         assert_eq!(run(confirm), false);

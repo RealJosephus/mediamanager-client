@@ -5,7 +5,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createConnectionSlot } from '../../packages/host-core/src/index.ts';
 import {
-  ClientMediaStore, initializeSchema, selectWebSqliteVfs,
+  ClientMediaStore, initializeSchema, playbackPluginStorage, selectWebSqliteVfs,
   type SqlExecutor, type SqlRow, type SqlValue,
 } from '../../packages/sqlite-engine/src/index.ts';
 
@@ -90,6 +90,15 @@ test('initializes the shared SQLite schema and persists connections, scoped plug
   assert.equal(await storageB.get('token'), 'tok-other');
   assert.deepEqual(await storageA.listKeys(), ['token']);
 
+  const effects = playbackPluginStorage(store, 'sample-effect', 'slot-home');
+  const sibling = playbackPluginStorage(store, 'sample-effect', 'slot-remote');
+  const local = playbackPluginStorage(store, 'sample-effect', 'local');
+  await effects.set('token', 'secret');
+  await sibling.set('token', 'remote');
+  await local.set('token', 'local');
+  assert.equal(await playbackPluginStorage(store, 'sample-effect', 'slot-home').get('token'), 'secret');
+  assert.equal(await store.linkPlaybackPlugin(slotA.pluginId, 'slot-home'), false);
+
   // Independent watch progress per MediaSourceId with timestamp-ordered idempotent offline replay.
   await store.upsertWatchProgress({
     slotId: 'slot-home', itemId: 'm1', mediaSourceId: 'cut-a',
@@ -135,6 +144,12 @@ test('initializes the shared SQLite schema and persists connections, scoped plug
   await store.deleteConnectionSlot('slot-home');
   assert.equal(await store.activeSlot(), undefined);
   assert.equal(await adjacentPlugin.get('token'), 'separate-scope');
+  assert.equal(await effects.get('token'), null);
+  await effects.set('token', 'late');
+  assert.deepEqual(await store.scopedPluginStorage('sample-effect', 'slot-home').listKeys(), []);
+  await assert.rejects(playbackPluginStorage(store, 'sample-effect', 'slot-home').set('token', 'reopened'), /closed/);
+  assert.equal(await sibling.get('token'), 'remote');
+  assert.equal(await local.get('token'), 'local');
   assert.equal(await store.getWatchProgress('slot-home', 'm1', 'cut-a'), null);
   assert.deepEqual(await store.listCachedMedia('series'), []);
 });

@@ -32,6 +32,27 @@ CREATE TABLE IF NOT EXISTS plugin_storage (
     PRIMARY KEY (plugin_id, instance_slot_id, storage_key)
 ) WITHOUT ROWID;
 
+-- Playback effects can own settings in a source's account without sharing
+-- that source's keys. An unrelated plugin may use the same instance name.
+CREATE TABLE IF NOT EXISTS playback_plugin_scope (
+    slot_id TEXT NOT NULL,
+    plugin_id TEXT NOT NULL,
+    PRIMARY KEY (slot_id, plugin_id)
+) WITHOUT ROWID;
+
+CREATE VIEW IF NOT EXISTS active_plugin_scope AS
+    SELECT slot_id, plugin_id FROM connection_slot WHERE enabled = 1
+    UNION ALL
+    SELECT account.slot_id, scope.plugin_id
+    FROM connection_slot AS account JOIN playback_plugin_scope AS scope ON account.slot_id = scope.slot_id
+    WHERE account.enabled = 1;
+
+CREATE TRIGGER IF NOT EXISTS cleanup_playback_plugins AFTER DELETE ON connection_slot BEGIN
+    DELETE FROM plugin_storage WHERE instance_slot_id = OLD.slot_id AND plugin_id IN
+        (SELECT plugin_id FROM playback_plugin_scope WHERE slot_id = OLD.slot_id);
+    DELETE FROM playback_plugin_scope WHERE slot_id = OLD.slot_id;
+END;
+
 CREATE TABLE IF NOT EXISTS media_cache (
     slot_id TEXT NOT NULL CHECK (length(slot_id) > 0),
     domain TEXT NOT NULL CHECK (domain IN ('movie', 'series', 'episode', 'album', 'track', 'book', 'photo', 'channel')),

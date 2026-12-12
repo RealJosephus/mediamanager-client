@@ -7,7 +7,7 @@ import { requireNativeModule } from 'expo';
 import { fetch as streamFetch } from 'expo/fetch';
 import { CryptoDigestAlgorithm, digest } from 'expo-crypto';
 import { commentPort, type CommentVM } from './danmaku-port';
-import { openLibraryStore } from './library';
+import { effectStorage } from './library';
 import { version } from './package.json';
 
 interface NativeComments {
@@ -26,7 +26,7 @@ export const providers = danmaku.flatMap(entry => {
 });
 export type CommentProvider = typeof providers[number];
 export async function openComments(provider: CommentProvider, scope: string, locale: string) {
-  const storage = (await openLibraryStore()).scopedPluginStorage(provider.manifest.id, scope);
+  const storage = effectStorage(provider.manifest.id, scope);
   let access: SourceAccess | undefined;
   const { service, dispose } = commentServices(storage, streamFetch as typeof fetch, bytes => digest(CryptoDigestAlgorithm.SHA256, bytes),
     (url, headers, delivery) => access?.authorize(url, headers, delivery) === true, true);

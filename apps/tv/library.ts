@@ -1,6 +1,6 @@
 import { createLibraryHub } from '@mediamanager/app-state/library';
 import type { ScopedStorage } from '@mediamanager/plugin-sdk';
-import { ClientMediaStore, type SqlRow } from '@mediamanager/sqlite-engine';
+import { ClientMediaStore, playbackPluginStorage, type SqlRow } from '@mediamanager/sqlite-engine';
 import { schema, sources } from '@mediamanager/tv-library-bundle';
 import { openAsync } from '@op-engineering/op-sqlite';
 import { randomUUID } from 'expo-crypto';
@@ -38,7 +38,8 @@ export function openLibraryStore() {
 }
 
 export function effectStorage(pluginId: string, scope: string): ScopedStorage {
-  const storage = async () => (await openLibraryStore()).scopedPluginStorage(pluginId, scope);
+  let handle: Promise<ScopedStorage> | undefined;
+  const storage = () => handle ??= openLibraryStore().then(store => playbackPluginStorage(store, pluginId, scope));
   return { get: async key => (await storage()).get(key), set: async (key, value) => (await storage()).set(key, value),
     delete: async key => (await storage()).delete(key), listKeys: async () => (await storage()).listKeys() };
 }

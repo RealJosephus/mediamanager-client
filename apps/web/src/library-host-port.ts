@@ -24,7 +24,7 @@ export type StorageCommand =
   | { operation: 'pendingWatchEvents'; targetSlotId: string; originSlotIds?: readonly string[] }
   | { operation: 'acknowledgeWatchEvents'; targetSlotId: string; eventIds: readonly string[] }
   | { operation: 'setWatchSyncDestination'; originSlotId: string; targetSlotId: string | null }
-  | ({ operation: 'clearScope' | 'listKeys' } & Scope)
+  | ({ operation: 'linkPlaybackPlugin' | 'clearScope' | 'listKeys' } & Scope)
   | ({ operation: 'get' | 'delete'; key: string } & Scope)
   | ({ operation: 'set'; key: string; value: string; updatedAt: number; requireConnection: boolean } & Scope);
 
@@ -132,6 +132,7 @@ export function libraryServicesFromPort(port: MessagePort) {
     acknowledgeWatchEvents: (targetSlotId, eventIds) => call({ operation: 'acknowledgeWatchEvents', targetSlotId, eventIds }),
     watchSyncDestinations: () => call({ operation: 'watchSyncDestinations' }),
     setWatchSyncDestination: (originSlotId, targetSlotId) => call({ operation: 'setWatchSyncDestination', originSlotId, targetSlotId }),
+    linkPlaybackPlugin: (pluginId, slotId) => call<boolean>({ operation: 'linkPlaybackPlugin', pluginId, slotId }),
     clearPluginStorage: (pluginId, slotId) => call({ operation: 'clearScope', pluginId, slotId }),
     scopedPluginStorage(pluginId, slotId, requireConnection = false) {
       return {

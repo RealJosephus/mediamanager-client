@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
-import { ClientMediaStore, initializeSchema } from '../../packages/sqlite-engine/src/index.ts';
+import { ClientMediaStore, initializeSchema, playbackPluginStorage } from '../../packages/sqlite-engine/src/index.ts';
 import { connectSource, restoreSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 
 const [file, address] = process.argv.slice(2);
@@ -22,7 +22,7 @@ try {
   } });
   await hub.selectSlot(viewer.slotId);
   const provider = JSON.parse(await readFile(new URL('../../packages/plugins/danmaku-dandanplay/manifest.json', import.meta.url), 'utf8'));
-  await new ClientMediaStore(sqlite).scopedPluginStorage(provider.id, viewer.slotId)
+  await playbackPluginStorage(new ClientMediaStore(sqlite), provider.id, viewer.slotId)
     .set('connection', JSON.stringify({ service: 'misaka', address, token: 'tv-comments' }));
   await new ClientMediaStore(sqlite).scopedPluginStorage(provider.id, 'local')
     .set('connection', JSON.stringify({ service: 'misaka', address, token: 'tv-local' }));

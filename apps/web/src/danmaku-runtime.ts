@@ -1,7 +1,7 @@
 import { createPluginRuntimeRegistry } from '@mediamanager/host-core';
 import { createMemoryBackend, createScopedStorage, type DanmakuComment, type DanmakuFilterRule, type DanmakuFingerprint,
   type DanmakuMatch, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
-import type { LibraryPersistence } from '@mediamanager/sqlite-engine';
+import { playbackPluginStorage, type LibraryPersistence } from '@mediamanager/sqlite-engine';
 import { detectWebHostCapabilities, discoverPluginEntries } from './plugin-loader';
 import type { libraryServicesFromPort } from './library-host-port';
 import { mediaFingerprint } from './danmaku-fingerprint';
@@ -9,7 +9,7 @@ import { createVideoMaskRuntime } from './video-mask-plugins';
 
 export function createDanmakuRuntime(store?: LibraryPersistence, fetchSource?: ReturnType<typeof libraryServicesFromPort>['fetchSource']) {
   const memory = createMemoryBackend();
-  const scopedStorage = (id: string, slot: string) => store?.scopedPluginStorage(id, slot) ?? createScopedStorage(memory, id, slot);
+  const scopedStorage = (id: string, slot: string) => store ? playbackPluginStorage(store, id, slot) : createScopedStorage(memory, id, slot);
   const registry = createPluginRuntimeRegistry(discoverPluginEntries(), {
     availableHostCapabilities: detectWebHostCapabilities(!!fetchSource), scopedStorage, fetchSource,
   });

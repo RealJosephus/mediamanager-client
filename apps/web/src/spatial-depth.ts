@@ -15,14 +15,20 @@ export function queryDepth(request: DepthRequest, signal: AbortSignal, { host, s
     const worker = new Worker(new URL('./spatial-depth-worker.ts', import.meta.url), { type: 'module' });
     const { port1, port2 } = new MessageChannel();
     const services = new MessageChannel();
+    let linked: Promise<unknown> | undefined;
     const storage = providerChannel(services.port1, async (operation, [key, value]) => {
       const pluginId = request.pluginId;
       if (!host || !pluginId) throw Error('forbidden');
+      const requireConnection = slotId !== 'local';
+      if (requireConnection) {
+        linked ??= host.storage({ operation: 'linkPlaybackPlugin', pluginId, slotId });
+        if (await linked !== true || signal.aborted) throw Error('closed');
+      }
       if (operation === 'listKeys') return host.storage({ operation, pluginId, slotId });
       if (typeof key !== 'string') throw Error('forbidden');
       if (operation === 'get' || operation === 'delete') return host.storage({ operation, pluginId, slotId, key });
       if (operation === 'set' && typeof value === 'string') {
-        return host.storage({ operation, pluginId, slotId, key, value, requireConnection: false, updatedAt: Date.now() });
+        return host.storage({ operation, pluginId, slotId, key, value, requireConnection, updatedAt: Date.now() });
       }
       throw Error('forbidden');
     }, failed);

@@ -4,6 +4,7 @@ import { createPlaybackFilterCatalog } from '@mediamanager/host-core/playback-fi
 import { createVideoShaderCatalog, type ShaderBackend } from '@mediamanager/host-core/video-shaders';
 import { createLibraryHub } from '@mediamanager/app-state/library';
 import type { LibraryRequest } from './library-source';
+import { playbackPluginStorage } from '@mediamanager/sqlite-engine';
 import { openWebMediaStore } from './web-sqlite';
 import { libraryServicesFromPort } from './library-host-port';
 import type { createDanmakuRuntime } from './danmaku-runtime';
@@ -159,7 +160,7 @@ async function execute(command: LibraryRequest) {
 
 function shaderCatalog(backend: ShaderBackend, store?: Awaited<ReturnType<typeof openServices>>['store']) {
   return createVideoShaderCatalog(discoverPluginEntries(), backend, backend === 'webgpu' ? detectWebHostCapabilities() : new Set(), {
-    scopedStorage: store && ((plugin, slot) => store.scopedPluginStorage(plugin, slot)), appVersion: version, locale: initialLocale,
+    scopedStorage: store && ((plugin, slot) => playbackPluginStorage(store, plugin, slot)), appVersion: version, locale: initialLocale,
   });
 }
 

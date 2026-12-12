@@ -20,7 +20,7 @@ test('the Quest library negotiates once, reports the immersive clock and restore
     const idle = () => ({ title: null, paused: true, ended: false, time: 0, duration: 0, videoLimits: limits });
     const fixture = window.fixture = { grants: [], entries: [], profiles: [], reports: [], captions: [], orphanStops: 0,
       state: { ...idle(), title: 'Previous owner', immersiveActive: true, libraryMovieActive: true }, mode: 'stereo' };
-    const slots = new Map(), kv = new Map();
+    const slots = new Map(), kv = new Map(), linked = new Set();
     let activeSlot, revision = 0, externalId = 0;
     window.__TAURI_INTERNALS__ = { invoke: async (method, args) => {
       if (method === 'library_storage') {
@@ -37,8 +37,13 @@ test('the Quest library negotiates once, reports the immersive clock and restore
             if (r.capabilities) saved.capabilities = r.capabilities;
             return true;
           }
+          case 'linkPlaybackPlugin':
+            if (!slots.get(r.slotId)?.enabled) return false;
+            linked.add(JSON.stringify([r.slotId, r.pluginId]));
+            return true;
           case 'set':
-            if (!r.requireConnection || slots.get(r.slotId)?.pluginId === r.pluginId) kv.set(key, r.value);
+            if (!r.requireConnection || slots.get(r.slotId)?.pluginId === r.pluginId ||
+                slots.get(r.slotId)?.enabled && linked.has(JSON.stringify([r.slotId, r.pluginId]))) kv.set(key, r.value);
             return;
           case 'get': return kv.get(key);
           case 'getWatchProgress': return null;
