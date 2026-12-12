@@ -254,6 +254,7 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
     poll();
     return {
       onClock(sample) { clockChanged = sample; },
+      sampleMusicClock: () => session.command(readStatus),
       queueMusic: (revision, url) => command(() => invoke('queue_music', { revision, url })),
       get headset() {
         const revision = status.documentRevision;

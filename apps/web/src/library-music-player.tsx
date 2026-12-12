@@ -14,7 +14,7 @@ import type { FilterTarget } from '@mediamanager/host-core/playback-filters';
 import { Icon } from './transport';
 
 const idle: MusicClock = { time: 0, duration: 0, paused: true, ended: false, seekable: false };
-type Controls = { play(): Promise<void>; pause(): Promise<void>; seek(time: number): Promise<void> };
+type Controls = { beforeStop?(): Promise<void>; play(): Promise<void>; pause(): Promise<void>; seek(time: number): Promise<void> };
 
 export function LibraryMusicPlayer({ entry, library, listening, playback, compact, restore }: {
   entry: QueuedTrack; library: ReturnType<typeof useMusicLibrary>; listening: ReturnType<typeof useMusicListening>;
@@ -37,10 +37,10 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
   function stopAtClock() {
     const player = controls.current;
     if (!player || !output) { stop(); return; }
-    // A direct stop can land between native polls. Pause and read the actual
-    // audio clock before retiring this occurrence, including a trimmed stream.
+    // A paused audio sink can report a different delay. Read the running
+    // native clock before teardown instead of sampling a newly paused sink.
     const done = () => { if (audible.current.output === output && controls.current === player) stop(); };
-    void player.pause().then(done, done);
+    void (player.beforeStop?.() ?? player.pause()).then(done, done);
   }
   const actions = useRef({ previous, next, stop: stopAtClock });
   actions.current = { previous, next, stop: stopAtClock };
@@ -82,6 +82,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
           sample(pausedSeek === undefined ? state : { ...state, time: pausedSeek }, seeked);
         };
         controls.current = {
+          beforeStop: player.sampleMusicClock && (async () => { await player.sampleMusicClock!(); refresh(); }),
           async play() { await player.play(); refresh(); },
           async pause() { await player.pause(); refresh(); },
           async seek(time) {

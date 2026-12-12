@@ -71,10 +71,12 @@ export async function restoreNativeMusic(page, fixture) {
   assert.equal(start.PlaySessionId, tail.PlaySessionId);
   assert.ok(Math.abs(start.PositionTicks / 1e7 - 18.5) < 0.5);
   await page.waitForFunction(async () => (await window.__TAURI_INTERNALS__.invoke('playback_status')).time > 3.75);
+  const running = await status(page);
   const [[stop]] = await Promise.all([once(fixture.events, 'Sessions/Playing/Stopped', { signal: AbortSignal.timeout(15000) }),
     button(page, 'Stop playback').click()]);
   assert.equal(stop.PlaySessionId, tail.PlaySessionId);
-  console.log('Native MP3 clock', JSON.stringify({ start: start.PositionTicks, stop: stop.PositionTicks, paused: paused.time }));
+  console.log('Native MP3 clock', JSON.stringify({ start: start.PositionTicks, stop: stop.PositionTicks, paused: paused.time, running: running.time,
+    reports: fixture.reports.filter(r => r.PlaySessionId === tail.PlaySessionId).map(r => [r.path, r.PositionTicks]) }));
   assert.ok(stop.PositionTicks > start.PositionTicks && stop.PositionTicks >= 187_500_000);
   assert.deepEqual(fixture.opened, [fixture.intro, fixture.main, fixture.main, fixture.main]);
   assert.equal(new Set(fixture.reports.map(event => event.PlaySessionId)).size, 4);
