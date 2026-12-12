@@ -40,6 +40,31 @@ def worker_programs(web, programs, expected):
     return output
 
 
+def viewport_assets(web, packages):
+    output = {}
+    expected = set()
+    for plugin, (directory, manifest) in packages.items():
+        names = {path for rule in manifest.get("webMatches", []) for key in ("cssAssets", "jsAssets")
+                 for path in rule.get(key, [])}
+        for path in sorted(names):
+            source = directory / path
+            if (path not in manifest.get("assets", []) or source.is_symlink() or
+                    source.resolve() != source.absolute() or not source.resolve().is_relative_to(directory.resolve())):
+                raise ValueError(f"Invalid page asset for {plugin}")
+            data = source.read_bytes().decode("utf-8-sig").encode("utf-8")
+            info = measured(data)
+            name = f"assets/page-{info['sha256']}.txt"
+            entry = web / name
+            if entry.is_symlink() or not entry.is_file() or digest(entry) != info["sha256"]:
+                raise ValueError(f"Missing or changed page asset for {plugin}")
+            expected.add(name)
+            output.setdefault(plugin, []).append({"source": f"{plugin}/{path}", "webFile": name, **info})
+    shipped = {p.relative_to(web).as_posix() for p in (web / "assets").glob("page-*.txt")}
+    if shipped != expected:
+        raise ValueError("Unregistered page assets in the player")
+    return output
+
+
 class Payload:
     def __init__(self, path, target, abi, sources):
         self.target = target
@@ -232,6 +257,7 @@ class Payload:
     def plugins(self, modules, web, programs):
         plugins = {}
         workers = {}
+        pages = viewport_assets(web, self.packages) if web else {}
         index = json.loads((web / "plugins/assets.json").read_bytes()) if web else []
         if web:
             expected = {name for name, (_, manifest) in self.packages.items() if manifest["slot"] != "spatial-depth"}
@@ -248,7 +274,7 @@ class Payload:
                     raise ValueError(f"The embedded spatial depth provider changed: {path}")
         metro = (ROOT / "apps/tv/.expo/library-assets.js").read_text(encoding="utf-8") if self.tv_bundle else ""
         for plugin, (directory, manifest) in self.packages.items():
-            item = {"version": manifest["version"], "slot": manifest["slot"], "assets": []}
+            item = {"version": manifest["version"], "slot": manifest["slot"], "assets": pages.get(plugin, [])}
             for file in sorted(directory.rglob("*")):
                 if not file.is_file():
                     continue

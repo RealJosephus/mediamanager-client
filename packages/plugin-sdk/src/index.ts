@@ -1200,7 +1200,7 @@ const PORTABLE_ENTRY_EXT = /\.(?:mjs|js)$/i;
 const PORTABLE_ASSET_EXT = /\.(?:js|mjs|json|css|tflite|onnx|ncnn|param|bin|glsl|wgsl|vert|frag|comp)$/i;
 const CSS_ASSET_EXT = /\.css$/i;
 const JS_ASSET_EXT = /\.(?:js|mjs)$/i;
-const HTTPS_MATCH_PATTERN_RE = /^https:\/\/[a-z0-9*.-]+\/\S*$/i;
+const HTTPS_MATCH_PATTERN_RE = /^https:\/\/(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\/[^\s#]*$/;
 const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/;
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?$/i;
 
@@ -1413,7 +1413,8 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
     } else {
       for (const rule of raw.webMatches) {
         if (!isPlainRecord(rule) || !Array.isArray(rule.matches) || !rule.matches.length
-          || rule.matches.some(pattern => typeof pattern !== 'string' || !HTTPS_MATCH_PATTERN_RE.test(pattern))) {
+          || rule.matches.some(pattern => typeof pattern !== 'string' || pattern.length > 2048 || !HTTPS_MATCH_PATTERN_RE.test(pattern)
+            || /\.localhost\//.test(pattern))) {
           errors.push('Each webMatches rule requires HTTPS domain match patterns.');
           continue;
         }
@@ -1421,12 +1422,14 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
           errors.push(`Unsupported webMatches runAt: ${String(rule.runAt)}`);
         }
         for (const css of Array.isArray(rule.cssAssets) ? rule.cssAssets : rule.cssAssets !== undefined ? [null] : []) {
-          if (typeof css !== 'string' || !isSafeRelativePath(css) || !CSS_ASSET_EXT.test(css)) {
+          if (typeof css !== 'string' || !isSafeRelativePath(css) || !CSS_ASSET_EXT.test(css)
+            || !Array.isArray(raw.assets) || !raw.assets.includes(css)) {
             errors.push('webMatches cssAssets must be safe relative .css paths.');
           }
         }
         for (const js of Array.isArray(rule.jsAssets) ? rule.jsAssets : rule.jsAssets !== undefined ? [null] : []) {
-          if (typeof js !== 'string' || !isSafeRelativePath(js) || !JS_ASSET_EXT.test(js)) {
+          if (typeof js !== 'string' || !isSafeRelativePath(js) || !JS_ASSET_EXT.test(js)
+            || !Array.isArray(raw.assets) || !raw.assets.includes(js) || js === raw.entry) {
             errors.push('webMatches jsAssets must be safe relative .js or .mjs paths.');
           }
         }

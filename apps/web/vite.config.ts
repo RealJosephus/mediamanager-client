@@ -36,7 +36,14 @@ async function localAssets() {
 
 const programs = await webPrograms();
 const scripts = new Map([...programs.values()].map(({ file, code }) => [file, code]));
-const index = Object.fromEntries([...programs].map(([id, program]) => [id, { file: program.file, exports: program.exports }]));
+const index = Object.fromEntries([...programs].map(([id, program]) => {
+  const pages: Record<string, string> = {};
+  for (const [name, asset] of program.pageAssets) {
+    scripts.set(asset.file, asset.source);
+    pages[name] = asset.file;
+  }
+  return [id, { file: program.file, exports: program.exports, pages }];
+}));
 
 export default defineConfig({
   base: './',
@@ -68,7 +75,7 @@ export default defineConfig({
       server.middlewares.use(async (request, response, next) => {
         const path = new URL(request.url ?? '/', 'http://localhost').pathname.replace(/^\//, '');
         if (scripts.has(path)) {
-          response.setHeader('Content-Type', 'text/javascript');
+          response.setHeader('Content-Type', path.endsWith('.txt') ? 'text/plain' : 'text/javascript');
           response.end(scripts.get(path));
           return;
         }

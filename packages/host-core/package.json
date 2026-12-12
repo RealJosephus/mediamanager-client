@@ -12,7 +12,8 @@
     "./video-mask": "./src/video-mask.ts",
     "./video-shaders": "./src/video-shaders.ts",
     "./web-engine": "./src/web-engine.ts",
-    "./web-scripts": "./src/web-scripts.ts"
+    "./web-scripts": "./src/web-scripts.ts",
+    "./web-viewport": "./src/web-viewport.ts"
   },
   "dependencies": {
     "@mediamanager/plugin-sdk": "workspace:*",

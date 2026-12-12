@@ -103,7 +103,8 @@ export async function nativeWorkspaces(host: LibraryHost) {
       return new Response(reply.body, { status: reply.status });
     },
     scopedStorage: (id: string, slot: string) => scopedStorage(host, id, slot), locale: navigator.language };
-  const registry = createPluginRuntimeRegistry(entries, options);
+  const registry = createPluginRuntimeRegistry(entries.filter(entry => capabilities?.documentScripts ||
+    !(entry.manifest as { webMatches?: unknown }).webMatches), options);
   const list = () => registry.listPlugins('workspace').filter(item => item.eligible);
   if (!list().length) return;
   const saved = new Map(await host.storage({ operation: 'pluginEnabledStates' }) as [string, boolean][]);
@@ -136,7 +137,11 @@ export async function nativeWorkspaces(host: LibraryHost) {
       try {
         await stage?.open();
         signal.throwIfAborted();
+        const viewportPolicy = item.manifest.webMatches && await (await import('@mediamanager/host-core/web-viewport'))
+          .compileViewportPolicy(item.manifest.webMatches, name => registry.readPluginTextAsset(pluginId, name));
+        signal.throwIfAborted();
         const engine = stage && capabilities && await createWebEngine({
+          viewportPolicy,
           request: stage.request,
           namedProfiles: capabilities.namedProfiles,
           privateProfiles: capabilities.privateProfiles,

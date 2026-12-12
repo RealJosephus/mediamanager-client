@@ -83,6 +83,7 @@ pub(super) enum Request {
         tab_id: String,
         url: String,
         initialization: Option<String>,
+        site_hosts: Option<Vec<String>>,
     },
     ScriptExchange {
         tab_id: String,
@@ -190,6 +191,28 @@ fn key_valid(value: &str) -> bool {
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
 
+fn within_site(address: &str, sites: Option<&[String]>) -> bool {
+    let Some(sites) = sites else {
+        return true;
+    };
+    let Ok(url) = Url::parse(address.strip_prefix("blob:").unwrap_or(address)) else {
+        return false;
+    };
+    url.scheme() == "https"
+        && url.port().is_none()
+        && url.host_str().is_some_and(|host| {
+            sites.iter().any(|rule| match rule.strip_prefix("*.") {
+                Some(domain) => {
+                    host == domain
+                        || host
+                            .strip_suffix(domain)
+                            .is_some_and(|prefix| prefix.ends_with('.'))
+                }
+                None => host == rule,
+            })
+        })
+}
+
 fn named_stores() -> bool {
     #[cfg(target_os = "macos")]
     unsafe {
@@ -217,6 +240,7 @@ struct Events {
 
 struct Tab {
     view: Rc<WebView>,
+    site_hosts: Option<Vec<String>>,
     profile: String,
     events: Rc<RefCell<Events>>,
 }
@@ -345,7 +369,7 @@ impl SystemWebViewBackend {
     }
 
     fn build(&mut self, window: &WebviewWindow, profile: &Profile) -> Result<Tab, String> {
-        self.build_with_script(window, profile, None)
+        self.build_with_script(window, profile, None, None)
     }
 
     fn build_with_script(
@@ -353,6 +377,7 @@ impl SystemWebViewBackend {
         window: &WebviewWindow,
         profile: &Profile,
         initialization: Option<String>,
+        site_hosts: Option<Vec<String>>,
     ) -> Result<Tab, String> {
         let key = self.key(&profile.id)?;
         if profile.ephemeral && profile.id == "default" {
@@ -407,12 +432,14 @@ impl SystemWebViewBackend {
         let filtering = self.filters.page(profile.id.clone());
         let navigating = filtering.clone();
         let loaded = filtering.clone();
+        let sites = site_hosts.clone();
+        let popup_sites = site_hosts.clone();
         let builder = WebViewBuilder::new_with_web_context(&mut slot.context)
             .with_visible(false)
             .with_focused(false)
             .with_devtools(false)
             .with_navigation_handler(move |url| {
-                if !downloads::allowed(&url) {
+                if !downloads::allowed(&url) || !within_site(&url, sites.as_deref()) {
                     return false;
                 }
                 navigating.navigate(&url, false);
@@ -426,6 +453,7 @@ impl SystemWebViewBackend {
                 if let Some(url) = permitted_url(&url) {
                     let mut state = popup.borrow_mut();
                     if state.popups.len() < 8
+                        && within_site(&url, popup_sites.as_deref())
                         && popup_rules.allows(
                             state.document.as_ref().unwrap_or(&state.requested_url),
                             |r| r.popups,
@@ -556,6 +584,7 @@ impl SystemWebViewBackend {
         filtering.bind(&view)?;
         Ok(Tab {
             view,
+            site_hosts,
             profile: profile.id.clone(),
             events,
         })
@@ -694,12 +723,16 @@ impl SystemWebViewBackend {
                 tab_id,
                 url,
                 initialization,
+                site_hosts,
             } => {
                 let url = permitted_url(&url).ok_or("Enter an HTTP or HTTPS address")?;
                 if !key_valid(&tab_id) || self.tabs.contains_key(&tab_id) {
                     return Err("Invalid viewport".into());
                 }
-                let tab = self.build_with_script(window, &profile, initialization)?;
+                if !within_site(&url, site_hosts.as_deref()) {
+                    return Err("Address outside workspace".into());
+                }
+                let tab = self.build_with_script(window, &profile, initialization, site_hosts)?;
                 tab.events.borrow_mut().requested_url = url.clone();
                 tab.events.borrow_mut().loading = true;
                 tab.view.load_url(&url).map_err(error)?;
@@ -722,6 +755,9 @@ impl SystemWebViewBackend {
             Navigate { tab_id, url } => {
                 let url = permitted_url(&url).ok_or("Enter an HTTP or HTTPS address")?;
                 let tab = self.tab(&tab_id)?;
+                if !within_site(&url, tab.site_hosts.as_deref()) {
+                    return Err("Address outside workspace".into());
+                }
                 tab.view.load_url(&url).map_err(error)?;
                 tab.events.borrow_mut().requested_url = url;
             }
@@ -927,6 +963,19 @@ pub(super) async fn web_engine(window: WebviewWindow, request: Request) -> Reply
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn limits_site_views_to_their_declared_https_hosts() {
+        let sites = vec!["*.example.org".to_owned(), "login.example.net".to_owned()];
+        let allows = |s| within_site(s, Some(&sites));
+        assert!(allows("https://example.org/"));
+        assert!(allows("https://watch.example.org/"));
+        assert!(allows("https://login.example.net/"));
+        assert!(!allows("https://other.example.net/"));
+        assert!(!allows("https://notexample.org/"));
+        assert!(!allows("http://example.org/"));
+        assert!(!allows("https://example.org:9000/"));
+        assert!(!allows("blob:https://example.org.other/uuid"));
+    }
     #[test]
     fn site_restrictions_follow_the_exact_origin_and_reach_open_views() {
         let rules = SiteRules::default();

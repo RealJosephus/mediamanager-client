@@ -13,6 +13,7 @@ struct WebStageRequest: Decodable {
     let hosts: [String]?
     let compiled: String?
     let initialization: String?
+    let siteHosts: [String]?
     let ruleCount: Int?
     let hours: Int?
     let backwards: Bool?
@@ -120,12 +121,25 @@ private func siteOrigin(_ url: URL?) -> String? {
     var popups: [String] = []
     private var contextMenu: [String: String]?
     var crashed = false
+    let sites: [String]?
 
-    init(profile: String, partition: Partition, stage: WebStage, url: URL, initialization: String?) throws {
+    func permits(_ address: URL?) -> Bool {
+        guard let url = webURL(address), let name = url.host?.lowercased() else { return false }
+        guard let sites else { return true }
+        guard url.scheme?.lowercased() == "https", url.port == nil || url.port == 443 else { return false }
+        return sites.contains { rule in
+            if rule.hasPrefix("*.") { return name == String(rule.dropFirst(2)) || name.hasSuffix(String(rule.dropFirst())) }
+            return name == rule
+        }
+    }
+
+    init(profile: String, partition: Partition, stage: WebStage, url: URL, initialization: String?, sites: [String]?) throws {
         self.profile = profile
+        self.sites = sites
         self.stage = stage
         requested = url
         let configuration = partition.configuration()
+        if sites != nil { configuration.defaultWebpagePreferences.preferredContentMode = .desktop }
         if let source = initialization {
             guard source.utf8.count <= 16 * 1024 * 1024 else { throw NativePlaybackError("Script installation too large") }
             configuration.userContentController.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart,
@@ -133,6 +147,7 @@ private func siteOrigin(_ url: URL?) -> String? {
         }
         view = WKWebView(frame: .zero, configuration: configuration)
         super.init()
+        guard permits(url) else { throw NativePlaybackError("Address outside workspace") }
         view.navigationDelegate = self
         view.uiDelegate = self
         view.allowsBackForwardNavigationGestures = true
@@ -175,7 +190,7 @@ private func siteOrigin(_ url: URL?) -> String? {
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = webURL(navigationAction.request.url), popups.count < 8,
+        if let url = webURL(navigationAction.request.url), permits(url), popups.count < 8,
            stage?.allows(profile, webView.url ?? requested, popups: true) == true { popups.append(url.absoluteString) }
         return nil
     }
@@ -190,7 +205,7 @@ private func siteOrigin(_ url: URL?) -> String? {
         if action.targetFrame != nil, let url = webURL(action.request.url) {
             stage?.applyFilter(self, url: url)
         }
-        decisionHandler(webURL(action.request.url) == nil ? .cancel : .allow)
+        decisionHandler(permits(action.request.url) ? .allow : .cancel)
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -200,6 +215,10 @@ private func siteOrigin(_ url: URL?) -> String? {
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
         let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
+        if sites != nil && response.isForMainFrame && !permits(response.response.url) {
+            decisionHandler(.cancel)
+            return
+        }
         if !response.canShowMIMEType || disposition?.lowercased().hasPrefix("attachment") == true {
             decisionHandler(mayDownload(response.response.url) ? .download : .cancel)
         } else { decisionHandler(.allow) }
@@ -393,7 +412,8 @@ private func siteOrigin(_ url: URL?) -> String? {
             let partition = partitions[profile] ?? Partition(id: identifier(profile), ephemeral: info.ephemeral)
             guard partition.ephemeral == info.ephemeral else { throw NativePlaybackError("Profile mode mismatch") }
             partitions[profile] = partition
-            let item = try WebTab(profile: profile, partition: partition, stage: self, url: url, initialization: request.initialization)
+            let item = try WebTab(profile: profile, partition: partition, stage: self, url: url, initialization: request.initialization,
+                                  sites: request.siteHosts)
             tabs[key] = item
             applyFilter(item, url: url)
             item.view.load(URLRequest(url: url))
@@ -415,6 +435,7 @@ private func siteOrigin(_ url: URL?) -> String? {
         case "navigate":
             guard let url = webURL(URL(string: request.url ?? "")) else { throw NativePlaybackError("Invalid URL") }
             let item = try tab(key)
+            guard item.permits(url) else { throw NativePlaybackError("Address outside workspace") }
             item.requested = url
             item.view.load(URLRequest(url: url))
         case "back": try tab(key).view.goBack()

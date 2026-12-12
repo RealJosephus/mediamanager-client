@@ -1,5 +1,6 @@
 import type { ScopedStorage, WebDataRemoval, WebEngineController, WebEngineProfile, WebEngineTabViewport, WorkspaceDownloadItem } from '@mediamanager/plugin-sdk';
 import type { ScriptProfile } from './web-scripts.ts';
+import type { ViewportPolicy } from './web-viewport.ts';
 
 export interface ViewportBounds { x: number; y: number; width: number; height: number }
 export interface WebEngineTransport {
@@ -10,6 +11,7 @@ export interface WebEngineTransport {
   privateProfiles?: boolean;
   dataRemoval?: WebDataRemoval;
   documentScripts?(profile: WebEngineProfile, store: ScopedStorage): Promise<ScriptProfile>;
+  viewportPolicy?: ViewportPolicy;
 }
 
 const key = /^[0-9a-f]{32}$/;
@@ -93,6 +95,12 @@ export function bindWebEngine(engine: WebEngineController, signal: AbortSignal,
 /** A single plugin activation owns this controller and the underlying native stage.
  * The program cannot pick an owner, use another activation's view, or position a child. */
 export async function createWebEngine(transport: WebEngineTransport) {
+  const policy = transport.viewportPolicy;
+  function destination(address: string) {
+    const url = target(address);
+    if (policy && !policy.accepts(url)) throw Error('Address outside the workspace sites');
+    return url;
+  }
   const registry = transport.storage('web-index');
   const profiles = new Map<string, WebEngineProfile>();
   const stores = new Map<string, ScopedStorage>();
@@ -276,20 +284,21 @@ export async function createWebEngine(transport: WebEngineTransport) {
       if (!profile) throw Error('Unknown profile');
       await restoreExceptions(profileId);
       const tabId = crypto.randomUUID().replaceAll('-', '');
-      const view = { tabId, profileId, url: target(url), title: '', loading: true,
+      const view = { tabId, profileId, url: destination(url), title: '', loading: true,
         canGoBack: false, canGoForward: false, adblockPaused: paused(profileId, url), scriptsPaused: false };
       const owner = transport.documentScripts && await scripts(profileId);
       view.scriptsPaused = owner?.paused(view.url) ?? false;
       const program = owner?.prepare(tabId);
       await transport.request({ operation: 'open', tabId, profile: { id: profileId, ephemeral: profile.ephemeral },
-        url: view.url, initialization: program?.initialization });
+        url: view.url, siteHosts: policy?.hosts,
+        initialization: [program?.initialization, policy?.initialization].filter(Boolean).join('\n') || undefined });
       try { program?.start(); }
       catch (reason) { await transport.request({ operation: 'close', tabId }); throw reason; }
       tabs.set(tabId, view);
       return { ...view };
     },
     async navigateTab(tabId, url) {
-      const view = { ...tab(tabId), url: target(url), title: '', loading: true };
+      const view = { ...tab(tabId), url: destination(url), title: '', loading: true };
       view.adblockPaused = paused(view.profileId, view.url);
       view.scriptsPaused = scriptProfiles.get(view.profileId)?.paused(view.url) ?? false;
       await transport.request({ operation: 'navigate', tabId, url: view.url });
@@ -306,13 +315,13 @@ export async function createWebEngine(transport: WebEngineTransport) {
       // or stale popups. Restore only the last trusted top-level navigation.
       const view = state.crashed
         ? { ...old, crashed: true, loading: false, canGoBack: false, canGoForward: false }
-        : { ...old, ...state, url: target(state.url), tabId, profileId: old.profileId };
+        : { ...old, ...state, url: destination(state.url), tabId, profileId: old.profileId };
       view.adblockPaused = paused(view.profileId, view.url);
       const owner = scriptProfiles.get(view.profileId);
       view.scriptsPaused = owner?.paused(view.url) ?? false;
       if (state.crashed) owner?.close(tabId);
       tabs.set(tabId, view);
-      return { view: { ...view }, popups: state.crashed ? [] : popups.map(target),
+      return { view: { ...view }, popups: state.crashed ? [] : popups.map(target).filter(url => !policy || policy.accepts(url)),
         contextMenu: !state.crashed && contextMenu ? {
           link: hitAddress(contextMenu.link), media: hitAddress(contextMenu.media),
         } : undefined };

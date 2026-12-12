@@ -184,7 +184,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         view.destroy()
     }
 
-    private inner class Tab(val profile: String, var requested: String) {
+    private inner class Tab(val profile: String, var requested: String, val sites: List<String>?) {
         val view = isolated(profile)
         val pending = ArrayList<String>()
         var contextMenu: JSONObject? = null
@@ -192,6 +192,18 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         var crashed = false
         @Volatile private var document = requested
         private var styled = false
+
+        fun permits(address: String): Boolean {
+            if (!allowed(address)) return false
+            if (sites == null) return true
+            val uri = Uri.parse(address)
+            if (uri.scheme != "https" || (uri.port != -1 && uri.port != 443)) return false
+            val domain = uri.host?.lowercase() ?: return false
+            return sites.any { rule ->
+                if (rule.startsWith("*.")) domain == rule.drop(2) || domain.endsWith(rule.drop(1))
+                else domain == rule
+            }
+        }
 
         fun refreshFilters() {
             if (crashed) return
@@ -208,6 +220,10 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 allowFileAccess = false
                 allowContentAccess = false
                 javaScriptEnabled = true
+                if (sites != null) {
+                    userAgentString = userAgentString.replaceFirst(Regex("\\([^)]*Android[^)]*\\)"), "(X11; Linux x86_64)")
+                        .replace(" Mobile Safari/", " Safari/")
+                }
                 domStorageEnabled = true
                 setSupportMultipleWindows(true)
                 javaScriptCanOpenWindowsAutomatically = false
@@ -231,18 +247,22 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             }
             view.webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(web: WebView, request: WebResourceRequest): Boolean =
-                    request.isForMainFrame && !allowed(request.url.toString())
+                    request.isForMainFrame && !permits(request.url.toString())
                 @Deprecated("Compatibility with older WebView versions")
-                override fun shouldOverrideUrlLoading(web: WebView, url: String): Boolean = !allowed(url)
+                override fun shouldOverrideUrlLoading(web: WebView, url: String): Boolean = !permits(url)
                 override fun shouldInterceptRequest(web: WebView, request: WebResourceRequest): WebResourceResponse? {
                     // This callback runs off the main thread. Never access a WebView property here.
                     val page = document
+                    if (request.isForMainFrame && sites != null && !permits(request.url.toString())) {
+                        return WebResourceResponse("text/plain", "utf-8", 403, "Outside workspace", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                    }
                     if (request.isForMainFrame || !filtersActive(profile, page)) return null
                     if (!blocks(filterOwner, request.url.toString(), page, resourceKind(request), request.method)) return null
                     return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", mapOf("Cache-Control" to "no-store"),
                         ByteArrayInputStream(ByteArray(0)))
                 }
                 override fun onPageStarted(web: WebView, url: String, icon: Bitmap?) {
+                    if (sites != null && !permits(url)) { web.stopLoading(); return }
                     loading = true; contextMenu = null; document = url
                 }
                 override fun onPageFinished(web: WebView, url: String) {
@@ -270,7 +290,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                     child.settings.allowContentAccess = false
                     child.webViewClient = object : WebViewClient() {
                         private fun capture(url: String): Boolean {
-                            if (allowed(url) && popups.contains(child) && pending.size < 8) pending.add(url)
+                            if (permits(url) && popups.contains(child) && pending.size < 8) pending.add(url)
                             panel.post { release() }
                             return true
                         }
@@ -402,14 +422,19 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 val info = data.getJSONObject("profile")
                 val url = data.getString("url")
                 require(allowed(url) && token.matches(key) && !tabs.containsKey(key) && !info.getBoolean("ephemeral"))
-                val item = Tab(info.getString("id"), url)
-                try { item.start(if (data.isNull("initialization")) null else data.getString("initialization")); tabs[key] = item }
+                val sites = data.optJSONArray("siteHosts")?.let { list -> List(list.length()) { list.getString(it) } }
+                val item = Tab(info.getString("id"), url, sites)
+                try {
+                    require(item.permits(url))
+                    item.start(if (data.isNull("initialization")) null else data.getString("initialization"))
+                    tabs[key] = item
+                }
                 catch (error: Exception) { item.close(); throw error }
             }
             "read" -> return tabs.getValue(key).snapshot()
             "navigate" -> {
                 val url = data.getString("url")
-                require(allowed(url))
+                require(tab().permits(url))
                 tab().apply { requested = url; loading = true; view.loadUrl(url) }
             }
             "back" -> tab().view.goBack()

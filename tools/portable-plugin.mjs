@@ -125,7 +125,21 @@ export async function portablePlugin(manifestPath) {
     if (!id.startsWith('\0') && id !== 'rolldown:runtime' && !inputs.has(resolve(id))) throw Error('Undeclared plugin build input: ' + id);
   }
   const hash = createHash('sha256').update(output.code).digest('hex');
-  return { manifest, code: output.code, file: 'assets/provider-' + hash + '.js', exports: exposed };
+  // Page assets travel as data. They are never dependencies of a worker or
+  // the player UI, even if they happen to have a JavaScript extension.
+  const pageAssets = new Map();
+  for (const rule of manifest.webMatches ?? []) {
+    for (const name of [...(rule.cssAssets ?? []), ...(rule.jsAssets ?? [])]) {
+      if (pageAssets.has(name)) continue;
+      const path = resolve(directory, name);
+      if (!inside(directory, path) || await realpath(path) !== path || inputs.has(path)) throw Error('Invalid page asset ' + name);
+      const source = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(path));
+      if (!source.trim() || source.includes('\0') || Buffer.byteLength(source) > 1024 * 1024) throw Error('Invalid page text');
+      const digest = createHash('sha256').update(source).digest('hex');
+      pageAssets.set(name, { file: 'assets/page-' + digest + '.txt', source });
+    }
+  }
+  return { manifest, code: output.code, file: 'assets/provider-' + hash + '.js', exports: exposed, pageAssets };
 }
 
 export async function webPrograms() {

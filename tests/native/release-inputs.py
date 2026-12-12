@@ -16,7 +16,7 @@ sys.path.insert(0, str(TOOLS))
 from cargo_layout import asset_directories, release_fingerprints
 from desktop import msys_git_licenses, upstream_licenses, verify_msys_source
 from native import apple_linked_objects
-from payload import worker_programs
+from payload import viewport_assets, worker_programs
 from registries import maven_licenses, maven_source_notices
 from sources import Sources, git
 
@@ -50,6 +50,31 @@ class ReleaseInputs(unittest.TestCase):
         (script.parent / ("provider-" + hashlib.sha256(b"old").hexdigest() + ".js")).write_bytes(b"old")
         with self.assertRaisesRegex(ValueError, "Unregistered"):
             worker_programs(self.root, programs, expected)
+
+    def test_viewport_assets_are_pinned_to_their_package_and_shipped_once(self):
+        plugin = self.root.resolve() / "site"
+        plugin.mkdir()
+        data = b"video {width: 100%}"
+        (plugin / "style.css").write_bytes(b"\xef\xbb\xbf" + data)
+        rule = {"cssAssets": ["style.css"]}
+        packages = {"site": (plugin, {"assets": ["style.css"], "webMatches": [rule, rule]})}
+        sha = hashlib.sha256(data).hexdigest()
+        name = f"assets/page-{sha}.txt"
+        asset = self.root / name
+        asset.parent.mkdir()
+        asset.write_bytes(data)
+        self.assertEqual(viewport_assets(self.root, packages)["site"],
+                         [{"source": "site/style.css", "webFile": name, "bytes": len(data), "sha256": sha}])
+        asset.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            viewport_assets(self.root, packages)
+        asset.write_bytes(data)
+        (asset.parent / "page-stale.txt").write_bytes(b"old")
+        with self.assertRaisesRegex(ValueError, "Unregistered"):
+            viewport_assets(self.root, packages)
+        rule["cssAssets"] = ["other.css"]
+        with self.assertRaisesRegex(ValueError, "Invalid"):
+            viewport_assets(self.root, packages)
 
     def test_msys_upstream_license_excludes_vendored_texts_and_nonlicenses(self):
         compressed = io.BytesIO()

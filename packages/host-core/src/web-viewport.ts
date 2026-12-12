@@ -1,0 +1,54 @@
+import type { WebViewportMatchRule } from '@mediamanager/plugin-sdk';
+import { matchesPage, pattern, validateBody } from './userscript-metadata.ts';
+
+export interface ViewportPolicy {
+  hosts: string[];
+  initialization: string;
+  accepts(address: string): boolean;
+}
+
+/** Compiled only for the owning workspace. Top-level navigation is restricted
+ * to the HTTPS sites, while each asset has its own narrower path rules. */
+export async function compileViewportPolicy(rules: readonly WebViewportMatchRule[], read: (path: string) => Promise<string>): Promise<ViewportPolicy> {
+  const hosts = new Set<string>();
+  const programs: string[] = [];
+  for (const rule of rules) {
+    const matches = rule.matches.map(pattern);
+    for (const match of matches) {
+      if (match.scheme !== 'https' || match.host === '*' || match.host.endsWith('.localhost')) throw Error('Expected a site hostname');
+      hosts.add(match.host);
+    }
+    const styles = await Promise.all((rule.cssAssets ?? []).map(read));
+    const scripts = await Promise.all((rule.jsAssets ?? []).map(read));
+    if (!styles.length && !scripts.length) continue;
+    for (const code of scripts) validateBody(code);
+    const css = styles.length ? [
+      'const node = document.createElement("style");',
+      'node.textContent = ' + JSON.stringify(styles.join('\n')) + ';',
+      'function add() { (document.head || document.documentElement).appendChild(node); }',
+      'if (document.documentElement) add(); else {',
+      ' const observer = new MutationObserver(() => { if (document.documentElement) { observer.disconnect(); add(); } });',
+      ' observer.observe(document, { childList: true });',
+      '}',
+    ].join('\n') : '';
+    const action = 'function(){\n' + css + '\n' + scripts.map(code => '(function(){\n' + code + '\n}).call(window);').join('\n') + '\n}';
+    programs.push('if (' + JSON.stringify(matches) + '.some(rule => matches(rule, address))) {'
+      + (rule.runAt === 'document-end' ? 'document.addEventListener("DOMContentLoaded", ' + action + ', {once:true});'
+        : '(' + action + ')();') + '}');
+  }
+  if (!hosts.size) throw Error('Empty site policy');
+  const initialization = '(function(matches){\n'
+    + 'if (window !== window.top || location.protocol !== "https:" || location.port) return;\n'
+    + 'const address = new URL(location.href);\n' + programs.join('\n') + '\n})(' + matchesPage.toString() + ');';
+  validateBody(initialization);
+  return {
+    hosts: [...hosts],
+    initialization,
+    accepts(address) {
+      const url = new URL(address);
+      if (url.protocol !== 'https:' || url.username || url.password || url.port) return false;
+      for (const host of hosts) if (matchesPage({ host, scheme: 'https', path: '/*' }, url)) return true;
+      return false;
+    },
+  };
+}

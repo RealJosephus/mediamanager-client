@@ -9,7 +9,7 @@ const manifestModules = import.meta.glob<Record<string, unknown>>(
   { eager: true, import: 'default' },
 );
 
-declare const __MM_PROGRAMS__: Record<string, { file: string; exports: readonly string[] }>;
+declare const __MM_PROGRAMS__: Record<string, { file: string; exports: readonly string[]; pages: Record<string, string> }>;
 
 /** Workspaces run in their own window-owned workers, outside the library worker. */
 export function discoverWorkspaces(load: (file: string) => NonNullable<RawPluginModuleExports['openWorkspace']>) {
@@ -18,7 +18,19 @@ export function discoverWorkspaces(load: (file: string) => NonNullable<RawPlugin
     if (manifest.slot !== 'workspace' || typeof manifest.id !== 'string') continue;
     const program = __MM_PROGRAMS__[manifest.id];
     if (!program?.exports.includes('openWorkspace')) continue;
-    entries.push({ manifest, loadModule: async () => ({ openWorkspace: load(program.file) }) });
+    entries.push({ manifest, loadModule: async () => ({ openWorkspace: load(program.file) }),
+      async readTextAsset(name) {
+        const file = program.pages[name];
+        if (!file || !/^assets\/page-[a-f0-9]{64}\.txt$/.test(file)) throw Error('Unknown page asset');
+        const response = await fetch(new URL(file, document.baseURI), { redirect: 'error' });
+        if (!response.ok) throw Error('Missing page asset');
+        const data = await response.arrayBuffer();
+        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+        if (file !== 'assets/page-' + Array.from(digest, n => n.toString(16).padStart(2, '0')).join('') + '.txt') {
+          throw Error('Page asset verification failed');
+        }
+        return new TextDecoder('utf-8', { fatal: true }).decode(data);
+      } });
   }
   return entries;
 }
