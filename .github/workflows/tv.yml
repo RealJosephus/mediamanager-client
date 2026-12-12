@@ -57,6 +57,7 @@ on:
       - 'tools/patches/mpv-playback-filter-probes.patch'
       - 'tools/patches/mpv-foreground-mask.patch'
       - 'tests/tv/**'
+      - 'tests/plugins/bilibili-endpoints.ts'
       - 'tests/native/android_install.py'
       - 'tests/native/track-fixture.py'
       - 'tests/mobile/ios/TestHost.swift'

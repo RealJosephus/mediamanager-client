@@ -14,6 +14,7 @@ import { tvFilterCatalog } from '../../apps/tv/filter-runtime.ts';
 import { commentPort } from '../../apps/tv/danmaku-port.ts';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
 import { ClientMediaStore } from '../../packages/sqlite-engine/src/index.ts';
+import { bilibiliEndpoints, bvid, key } from '../plugins/bilibili-endpoints.ts';
 
 // The executable embeds DanmakuVM.h from the production TV module. No source interpreter fallback.
 const [, , executable, imageDirectory] = process.argv;
@@ -117,10 +118,18 @@ sqlite.exec(await readFile(path.join(root, 'packages/sqlite-engine/schema/schema
 const store = new ClientMediaStore({ query: (sql, params = []) => sqlite.prepare(sql).all(...params),
   run(sql, params = []) { sqlite.prepare(sql).run(...params); } });
 let cloudConfirmed = false;
+const bilibili = bilibiliEndpoints();
 const host = { open, sha256: b => crypto.subtle.digest('SHA-256', b),
   async fetch(input, init) {
     const url = new URL(input);
     assert.equal(init.redirect, 'manual'); assert.equal(init.credentials, 'omit');
+    if (url.origin === 'https://passport.bilibili.com' || url.origin === 'https://api.bilibili.com') {
+      const headers = new Headers(init.headers);
+      assert.equal(init.sessionCookies, undefined);
+      const cookie = headers.get('cookie');
+      const cookies = cookie ? Object.fromEntries(cookie.split('; ').map(pair => pair.split('='))) : undefined;
+      return bilibili.respond(url, cookies);
+    }
     if (url.origin === 'https://connect.emby.media') {
       if (url.pathname === '/service/pin') return Response.json(init.method === 'POST' ? { Pin: 'ABC12' } : { IsConfirmed: cloudConfirmed });
       if (url.pathname === '/service/pin/authenticate') return Response.json({ UserId: 'cloud-user', AccessToken: 'cloud-token' });
@@ -189,6 +198,37 @@ try {
   const restored = await api('source-mediamanager').restore(context('source-mediamanager', manager.slotId));
   assert.deepEqual(await restored.ingestCrossSourceWatchEvents([{ eventId: 'test-event' }]), { accepted: 1 });
   await restored.dispose();
+
+  {
+    const pluginId = 'source-bilibili-api';
+    await hub.setPluginEnabled(pluginId, true);
+    const count = opens;
+    const pending = await hub.beginDeviceSignIn({ pluginId, deviceId: 'tv', values: { codec: 'hevc' } });
+    assert.equal(pending.code, '');
+    assert.equal(new URL(pending.qrUrl).searchParams.get('qrcode_key'), key);
+    assert.equal(await hub.pollDeviceSignIn(pending.id), undefined);
+    assert.equal(await hub.pollDeviceSignIn(pending.id), undefined);
+    const paired = await hub.pollDeviceSignIn(pending.id);
+    assert.equal(paired.userId, '42');
+    assert.equal(opens, count + 1);
+    const delivery = await hub.prepare(bvid, 0, [], true, { slotId: paired.slotId, mediaSourceId: '2' });
+    assert.equal(delivery.renewable, true);
+    assert.equal(delivery.mediaReferrer, 'https://www.bilibili.com');
+    assert.equal(delivery.selectedQualityId, 'dash:80:hevc');
+    assert.equal(delivery.separateVideo.length, 3);
+    assert.equal(JSON.stringify(delivery).includes('private'), false);
+    await hub.update(delivery.id, 'start', 0, false);
+    bilibili.state.deadline += 900;
+    const renewed = await hub.refreshStream(delivery.id, delivery.expiresAtMs);
+    assert.equal(renewed.id, delivery.id);
+    assert.equal(renewed.mediaReferrer, delivery.mediaReferrer);
+    assert.notEqual(renewed.url, delivery.url);
+    assert.notEqual(renewed.separateVideo[0].url, delivery.separateVideo[0].url);
+    assert.equal(bilibili.state.signed, 2);
+    await hub.update(renewed.id, 'stop', 35, true);
+    await hub.removeSlot(paired.slotId);
+    assert.deepEqual(await store.scopedPluginStorage(pluginId, paired.slotId).listKeys(), []);
+  }
 
   for (const id of ['source-mediamanager', 'source-jellyfin', 'source-emby']) {
     pollMode = 'waiting'; cloudConfirmed = false;
