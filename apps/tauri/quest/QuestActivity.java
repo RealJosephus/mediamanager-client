@@ -135,7 +135,13 @@ public class QuestActivity extends Activity {
         Intent request = getIntent();
         return new Intent().setData(request.getData()).putExtra("position", position).putExtra("paused", paused || ended)
             .putExtra("audioTrack", request.getIntExtra("audioTrack", -1))
+            .putExtra("audioDelay", request.getDoubleExtra("audioDelay", 0))
+            .putExtra("subtitleDelay", request.getDoubleExtra("subtitleDelay", 0))
             .putExtra("flatSubtitleTrack", request.getIntExtra("flatSubtitleTrack", -1));
+    }
+
+    private double userDelayMs(String key) {
+        return stream == null ? getIntent().getDoubleExtra(key, 0) : stream.getDouble(key);
     }
 
     // JNI calls these methods on the thread that owns the EGL context and the libmpv handle.
@@ -175,8 +181,10 @@ public class QuestActivity extends Activity {
                 source = stream.getString("url");
                 if (stream.containsKey("subtitleUrl")) subtitle = 0; // sub-add selects its new decoder ID after FILE_LOADED.
             }
-            PlaybackSurface.loadTracksAtDelay(player, source, position, paused, request.getIntExtra("audioTrack", -1),
-                depthModel != 0 && subtitles == null ? 0 : subtitle, depthModel != 0 ? request.getIntExtra("depthPeriodUs", 0) : 0);
+            // Apply the user's offsets and the extra video latency together, including on the paused first picture.
+            PlaybackSurface.loadSource(player, source, position, paused, request.getIntExtra("audioTrack", -1),
+                depthModel != 0 && subtitles == null ? 0 : subtitle, depthModel != 0 ? request.getIntExtra("depthPeriodUs", 0) : 0,
+                userDelayMs("audioDelay"), userDelayMs("subtitleDelay"), false);
             streamFailed = false;
             restoredTracks = false;
             return true;
@@ -238,8 +246,8 @@ public class QuestActivity extends Activity {
                 .put("modelWidth", getIntent().getIntExtra("depthWidth", 0)).put("modelHeight", getIntent().getIntExtra("depthHeight", 0))
                 .put("hardwareDecoder", info.optString("hardwareDecoder", ""))
                 .put("audioDelayUs", info.getLong("audioDelayUs")).put("subtitleDelayUs", info.getLong("subtitleDelayUs"))
-                .put("userAudioDelayUs", stream == null ? 0 : Math.round(stream.getDouble("audioDelay") * 1000))
-                .put("userSubtitleDelayUs", stream == null ? 0 : Math.round(stream.getDouble("subtitleDelay") * 1000))
+                .put("userAudioDelayUs", Math.round(userDelayMs("audioDelay") * 1000))
+                .put("userSubtitleDelayUs", Math.round(userDelayMs("subtitleDelay") * 1000))
                 .put("thermalStatus", Build.VERSION.SDK_INT >= 29 ? power.getCurrentThermalStatus() : JSONObject.NULL);
             Log.d("MMDepthSoak", row.toString());
         } catch (RuntimeException | JSONException error) { Log.w("MMDepthSoak", "Cannot read depth diagnostics", error); }
@@ -281,7 +289,7 @@ public class QuestActivity extends Activity {
                     duration = state.optDouble("duration", duration);
                     paused = state.optBoolean("paused", paused);
                     if (!restoredTracks) {
-                        restoreStreamTracks(state.getLong("trackRevision"));
+                        restoreStreamSubtitle(state.getLong("trackRevision"));
                         restoredTracks = true;
                     }
                 }
@@ -300,15 +308,10 @@ public class QuestActivity extends Activity {
         return closing || ended || failure != null;
     }
 
-    private void restoreStreamTracks(long revision) {
+    private void restoreStreamSubtitle(long revision) {
         boolean spatialSubtitles = getIntent().getIntExtra("subtitleTrack", 0) > 0;
         if (stream.containsKey("subtitleUrl") && (depthModel == 0 || spatialSubtitles))
             PlaybackSurface.addRemoteSubtitle(player, revision, stream.getString("subtitleUrl"), "", "");
-        double delayMs = depthModel == 0 ? 0 : getIntent().getIntExtra("depthPeriodUs", 0) / 1000.0;
-        for (boolean subtitle : new boolean[]{false, true}) {
-            double userDelay = stream.getDouble(subtitle ? "subtitleDelay" : "audioDelay");
-            if (userDelay != 0) PlaybackSurface.delayTrack(player, revision, subtitle, userDelay + delayMs);
-        }
     }
 
     @Override public boolean onKeyUp(int keyCode, KeyEvent event) {

@@ -64,6 +64,22 @@ pub enum TrackKind {
     Subtitle,
 }
 
+/// Options that have to take effect on the first frame of a new playlist entry.
+#[derive(Default)]
+pub struct PlaybackOptions {
+    pub presentation_delay: std::time::Duration,
+    pub audio_delay_ms: f64,
+    pub subtitle_delay_ms: f64,
+    pub protected: bool,
+}
+
+fn track_delay_seconds(milliseconds: f64) -> Result<f64, String> {
+    if !milliseconds.is_finite() || milliseconds.abs() > 100_000.0 {
+        return Err("Invalid playback track delay".into());
+    }
+    Ok(milliseconds / 1000.0)
+}
+
 #[derive(Debug, serde::Serialize)]
 pub struct PlaybackTrack {
     pub kind: TrackKind,
@@ -349,33 +365,13 @@ impl<S> NativePlayer<S> {
         audio: Option<u32>,
         subtitle: Option<u32>,
     ) -> Result<(), String> {
-        self.open_with_presentation_delay(
+        self.open_at_with_options(
             source,
             seconds,
             paused,
             audio,
             subtitle,
-            std::time::Duration::ZERO,
-        )
-    }
-
-    pub fn open_with_presentation_delay(
-        &self,
-        source: &str,
-        seconds: f64,
-        paused: bool,
-        audio: Option<u32>,
-        subtitle: Option<u32>,
-        delay: std::time::Duration,
-    ) -> Result<(), String> {
-        let delay = delay.as_secs_f64();
-        self.load_timed(
-            source,
-            seconds,
-            paused,
-            audio,
-            subtitle,
-            format!("audio-delay={delay},sub-delay={delay}"),
+            PlaybackOptions::default(),
         )
     }
 
@@ -387,30 +383,40 @@ impl<S> NativePlayer<S> {
         audio: Option<u32>,
         subtitle: Option<u32>,
     ) -> Result<(), String> {
-        // The flag belongs to the playlist entry and takes effect before decoder or VO configuration.
-        self.load_timed(
+        self.open_at_with_options(
             source,
             seconds,
             paused,
             audio,
             subtitle,
-            "audio-delay=0,sub-delay=0,foreground-mask-protected=yes".into(),
+            PlaybackOptions {
+                protected: true,
+                ..Default::default()
+            },
         )
     }
 
-    fn load_timed(
+    pub fn open_at_with_options(
         &self,
         source: &str,
         seconds: f64,
         paused: bool,
         audio: Option<u32>,
         subtitle: Option<u32>,
-        timing: String,
+        entry: PlaybackOptions,
     ) -> Result<(), String> {
         if !seconds.is_finite() || seconds < 0.0 {
             return Err("Invalid playback position".into());
         }
-        let mut options = format!("start={seconds:.6},{timing},vid=auto");
+        let delay = entry.presentation_delay.as_secs_f64();
+        let audio_delay = track_delay_seconds(entry.audio_delay_ms)? + delay;
+        let subtitle_delay = track_delay_seconds(entry.subtitle_delay_ms)? + delay;
+        let mut options = format!(
+            "start={seconds:.6},audio-delay={audio_delay},sub-delay={subtitle_delay},vid=auto"
+        );
+        if entry.protected {
+            options.push_str(",foreground-mask-protected=yes");
+        }
         if let Some(id) = audio {
             if id == 0 {
                 return Err("Invalid audio track".into());
@@ -742,14 +748,12 @@ impl<S> NativePlayer<S> {
         if revision == 0 || self.track_revision.get() != revision {
             return Err("The selected media has changed".into());
         }
-        if !milliseconds.is_finite() || milliseconds.abs() > 100_000.0 {
-            return Err("Invalid playback track delay".into());
-        }
+        let seconds = track_delay_seconds(milliseconds)?;
         let property = match kind {
             TrackKind::Audio => "audio-delay",
             TrackKind::Subtitle => "sub-delay",
         };
-        self.command(&["set", property, &(milliseconds / 1000.0).to_string()])
+        self.command(&["set", property, &seconds.to_string()])
     }
 
     pub fn load_subtitle(

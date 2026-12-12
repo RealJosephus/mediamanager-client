@@ -86,6 +86,7 @@ public final class DepthPlaybackActivity extends Activity {
         Intent request = new Intent(this, DepthSessionActivity.class).setData(document)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             .putExtra("width", WIDTH).putExtra("height", HEIGHT).putExtra("paused", true)
+            .putExtra("audioDelay", 12.5).putExtra("subtitleDelay", -125.0)
             .putExtra("audioTrack", 1).putExtra("ownerPid", android.os.Process.myPid());
         QuestActivity.configureDepth(request, files, MediaFormat.COLOR_STANDARD_BT709, MediaFormat.COLOR_RANGE_LIMITED,
             40000, 1.0f);
@@ -98,6 +99,8 @@ public final class DepthPlaybackActivity extends Activity {
             require(requestCode == 1 && resultCode == RESULT_OK && result != null && document.equals(result.getData()),
                 "Missing immersive activity result");
             require(result.getStringExtra("error") == null, result.getStringExtra("error"));
+            require(result.getDoubleExtra("audioDelay", 0) == 12.5 && result.getDoubleExtra("subtitleDelay", 0) == -125,
+                "The headset latency must not be added to the offsets returned to the library");
             double position = result.getDoubleExtra("position", -1);
             require(result.getBooleanExtra("paused", false) && position >= 7.5 && position <= 8.1
                 && result.getIntExtra("audioTrack", 0) == 1, "Wrong final movie state at " + position);

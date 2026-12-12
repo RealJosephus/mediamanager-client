@@ -120,8 +120,9 @@ for row in rows:
     assert row["xrFrames"] == 0 and row["interruptions"] == 0
     assert row["depthActive"] and row["plugin"] == "zipdepth" and row["hardwareDecoder"] == "mediacodec"
     assert (row["sourceWidth"], row["sourceHeight"], row["modelWidth"], row["modelHeight"]) == (512, 288, 512, 288)
-    assert row["periodUs"] == row["audioDelayUs"] == row["subtitleDelayUs"] == 40000, row
-    assert row["userAudioDelayUs"] == row["userSubtitleDelayUs"] == 0
+    assert row["periodUs"] == 40000
+    assert row["userAudioDelayUs"] == 12500 and row["userSubtitleDelayUs"] == -125000
+    assert row["audioDelayUs"] == 52500 and row["subtitleDelayUs"] == -85000, row
     assert 0 <= row["thermalStatus"] <= 6 and 0 <= row["maxDepthAgeUs"] <= 80000
     assert 0 <= row["lateResults"] <= row["completed"] <= row["submitted"] <= row["captured"]
     if row["depthPtsUs"] is not None:

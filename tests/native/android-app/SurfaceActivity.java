@@ -114,6 +114,10 @@ public final class SurfaceActivity extends Activity {
                 report("Stopped document " + empty);
                 return;
             case "Recreate":
+                long revision = status().optLong("trackRevision");
+                surface.setTrackDelay(revision, false, 12.5);
+                surface.setTrackDelay(revision, true, -125);
+                checkDelays(12500, -125000);
                 FrameLayout.LayoutParams size = (FrameLayout.LayoutParams) surface.getLayoutParams();
                 stage.removeView(surface);
                 stage.post(() -> {
@@ -141,9 +145,10 @@ public final class SurfaceActivity extends Activity {
             if (state.optDouble("time") > 0.1 && Math.abs(state.optDouble("duration") - 60) < 0.2
                     && "MediaManager surface fixture.mkv".equals(state.optString("title"))
                     && !state.optBoolean("paused") && !state.optBoolean("ended")
-                    && surface.statistics().contains("ffv1") && FixtureDocuments.openHandles(getContentResolver(), document) > 0)
+                    && surface.statistics().contains("ffv1") && FixtureDocuments.openHandles(getContentResolver(), document) > 0) {
+                checkDelays(0, 0);
                 report("Playing from a MediaStore descriptor " + state);
-            else if (attempts < 80) observeDocument(attempts + 1);
+            } else if (attempts < 80) observeDocument(attempts + 1);
             else report("Document did not start " + state + " " + surface.statistics()
                 + " handles=" + FixtureDocuments.openHandles(getContentResolver(), document));
         }, 150);
@@ -154,12 +159,21 @@ public final class SurfaceActivity extends Activity {
         catch (JSONException error) { throw new IllegalStateException(error); }
     }
 
+    private void checkDelays(long audio, long subtitle) {
+        try {
+            JSONObject info = new JSONObject(surface.statistics());
+            if (info.getLong("audioDelayUs") != audio || info.getLong("subtitleDelayUs") != subtitle)
+                throw new AssertionError("Unexpected restored track offsets " + info);
+        } catch (JSONException error) { throw new IllegalStateException(error); }
+    }
+
     private void observeRestoredSurface(int attempts) {
         stage.postDelayed(() -> {
             double position = surface.currentTime();
             if (position >= 39.9 && position < 40.2 && surface.statistics().contains("gpu-next")) {
                 stage.postDelayed(() -> {
                     if (status().optBoolean("paused") && Math.abs(position - surface.currentTime()) < 0.02) {
+                        checkDelays(12500, -125000);
                         report("Restored paused at " + position + " seconds " + surface.statistics());
                     }
                 }, 650);

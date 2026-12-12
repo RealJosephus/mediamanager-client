@@ -151,7 +151,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             sentToHeadset = restored?.getParcelable<Intent>("immersiveMovie")
             restored?.getString("uri")?.let { document ->
                 val uri = Uri.parse(document)
-                surface.openDocument(uri, restored.getInt("audioTrack", -1), restored.getInt("flatSubtitleTrack", -1))
+                surface.openDocument(uri, restored.getInt("audioTrack", -1), restored.getInt("flatSubtitleTrack", -1),
+                    restored.getDouble("audioDelay"), restored.getDouble("subtitleDelay"))
                 surface.seek(restored.getDouble("time"))
                 surface.setPaused(restored.getBoolean("paused"))
                 documentRevision++
@@ -181,6 +182,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                             putBoolean("paused", paused)
                             putInt("audioTrack", surface.preferredAudioTrack())
                             putInt("flatSubtitleTrack", surface.preferredSubtitleTrack())
+                            putDouble("audioDelay", surface.preferredAudioDelayMs())
+                            putDouble("subtitleDelay", surface.preferredSubtitleDelayMs())
                         }
                     }
                 }
@@ -262,7 +265,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
 
     private fun restoreHeadsetMovie(surface: PlaybackSurface, data: Intent) {
         val uri = data.data ?: return
-        surface.openDocument(uri, data.getIntExtra("audioTrack", -1), data.getIntExtra("flatSubtitleTrack", -1))
+        surface.openDocument(uri, data.getIntExtra("audioTrack", -1), data.getIntExtra("flatSubtitleTrack", -1),
+            data.getDoubleExtra("audioDelay", 0.0), data.getDoubleExtra("subtitleDelay", 0.0))
         documentRevision++
         resetProbe()
         readLayout(uri.toString())
@@ -583,6 +587,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             return@withVideo null
         }
         // Release the flat decoder and Android window before the OpenXR process opens its own.
+        request.putExtra("audioDelay", surface.preferredAudioDelayMs())
+            .putExtra("subtitleDelay", surface.preferredSubtitleDelayMs())
         surface.stop()
         sentToHeadset = request
         try { launcher.launch(request) } catch (error: Exception) {
@@ -666,7 +672,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 resetProbe()
                 try {
                     movie.subtitleUrl = null // The library reattaches the selected external track to the new revision.
-                    requireNotNull(video).openNetwork(movie.url, movie.title, clock.time, clock.paused, false, movie.audio, movie.subtitle)
+                    requireNotNull(video).openNetwork(movie.url, movie.title, clock.time, clock.paused, false,
+                        movie.audio, movie.subtitle, movie.audioDelay, movie.subtitleDelay)
                     readLayout(movie.layoutKey)
                 } catch (_: Exception) { movie.failed = true }
             }

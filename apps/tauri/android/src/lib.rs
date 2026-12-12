@@ -5,7 +5,7 @@ mod layouts;
 use jni::JNIEnv;
 use jni::objects::{GlobalRef, JClass, JObject, JString};
 use jni::sys::{JNI_TRUE, jboolean, jdouble, jint, jlong, jstring};
-use mediamanager_native_playback::{NativePlayer, TrackKind};
+use mediamanager_native_playback::{NativePlayer, PlaybackOptions, TrackKind};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
@@ -173,6 +173,8 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_loadSource
     audio: jint,
     subtitle: jint,
     delay_us: jint,
+    audio_delay_ms: jdouble,
+    subtitle_delay_ms: jdouble,
     protected: jboolean,
 ) {
     if !(0..=1_000_000).contains(&delay_us) {
@@ -184,22 +186,18 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_loadSource
         .map_err(|e| e.to_string())
         .and_then(|path| {
             with_player(id, |p| {
-                if protected == JNI_TRUE {
-                    return p.open_protected_at(
-                        &path,
-                        position,
-                        paused == JNI_TRUE,
-                        u32::try_from(audio).ok(),
-                        u32::try_from(subtitle).ok(),
-                    );
-                }
-                p.open_with_presentation_delay(
+                p.open_at_with_options(
                     &path,
                     position,
                     paused == JNI_TRUE,
                     u32::try_from(audio).ok(),
                     u32::try_from(subtitle).ok(),
-                    std::time::Duration::from_micros(delay_us as u64),
+                    PlaybackOptions {
+                        presentation_delay: std::time::Duration::from_micros(delay_us as u64),
+                        audio_delay_ms,
+                        subtitle_delay_ms,
+                        protected: protected == JNI_TRUE,
+                    },
                 )
             })
         });
