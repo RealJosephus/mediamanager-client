@@ -104,6 +104,7 @@ private func downloadURL(_ url: URL?) -> URL? {
     weak var stage: WebStage?
     var requested: URL
     var popups: [String] = []
+    private var contextMenu: [String: String]?
     var crashed = false
 
     init(profile: String, partition: Partition, stage: WebStage, url: URL) {
@@ -134,11 +135,20 @@ private func downloadURL(_ url: URL?) -> URL? {
     }
 
     func snapshot() -> [String: Any] {
-        defer { popups.removeAll() }
-        return ["url": (webURL(view.url) ?? requested).absoluteString,
+        defer { popups.removeAll(); contextMenu = nil }
+        var state: [String: Any] = ["url": (webURL(view.url) ?? requested).absoluteString,
                 "title": String((view.title ?? "").prefix(512)), "loading": view.isLoading,
                 "canGoBack": view.canGoBack, "canGoForward": view.canGoForward,
                 "crashed": crashed, "popups": popups]
+        if let contextMenu { state["contextMenu"] = contextMenu }
+        return state
+    }
+
+    func webView(_ webView: WKWebView, contextMenuConfigurationForElement elementInfo: WKContextMenuElementInfo,
+                 completionHandler: @escaping (UIContextMenuConfiguration?) -> Void) {
+        if let url = webURL(elementInfo.linkURL) { contextMenu = ["link": url.absoluteString] }
+        else { contextMenu = [:] }
+        completionHandler(nil)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { crashed = true }

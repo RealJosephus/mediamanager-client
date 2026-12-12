@@ -157,6 +157,37 @@ test('standalone workspace follows SPA changes, owns its tab tree and restores h
   await assert.rejects(registry.openWorkspace(id), /forbidden/);
 });
 
+test('a context menu uses the last trusted hit once and cannot promote privileged addresses', async () => {
+  const { transport, pages } = environment();
+  const send = transport.request;
+  let hit: { link: string; media: string } | undefined;
+  transport.request = async <T>(command: Record<string, unknown>) => {
+    const result = await send<T>(command);
+    if (command.operation !== 'read' || !hit) return result;
+    const menu = hit;
+    hit = undefined;
+    return { ...result, contextMenu: menu };
+  };
+  const { session } = await packaged(transport);
+  const parent = await session.executeAction('go', { address: 'example.org/page' });
+  hit = { link: 'https://example.org/detail', media: 'https://tauri.localhost/private' };
+  const menu = (await session.getSnapshot()).controls!.panel!;
+  assert.equal(menu.title, 'Page actions');
+  assert.deepEqual(menu.rows.map(row => row.title), ['Link', 'Page']);
+  const link = menu.rows[0]!;
+  assert.equal(link.actions.find(action => action.copyAddress)?.copyAddress, 'https://example.org/detail');
+  const edit = link.actions.find(action => action.id === 'edit')!;
+  const form = (await session.executeAction(edit.id, edit.payload)).controls!.panel!.forms![0]!;
+  assert.equal(form.fields.find(field => field.name === 'url')?.value, 'https://example.org/detail');
+  await session.executeAction('panel', {});
+  assert.equal((await session.getSnapshot()).controls?.panel, undefined);
+  const open = link.actions.find(action => action.id === 'open')!;
+  const child = await session.executeAction(open.id, open.payload);
+  assert.equal(child.tabs[1]?.parentTabId, parent.activeTabId);
+  assert.equal(pages.get(child.activeTabId!)?.url, 'https://example.org/detail');
+  await session.dispose();
+});
+
 test('private profiles remain in memory and deletion removes the native partition and its scoped data', async () => {
   const { transport, backend, commands, storage } = environment();
   const { session } = await packaged(transport);

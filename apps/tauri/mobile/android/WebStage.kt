@@ -114,6 +114,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
     private inner class Tab(val profile: String, var requested: String) {
         val view = isolated(profile)
         val pending = ArrayList<String>()
+        var contextMenu: JSONObject? = null
         var loading = true
         var crashed = false
 
@@ -134,12 +135,23 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 builtInZoomControls = true
                 displayZoomControls = false
             }
+            view.setOnLongClickListener {
+                val hit = view.hitTestResult ?: return@setOnLongClickListener false
+                val address = hit.extra?.takeIf { allowed(it) } ?: return@setOnLongClickListener false
+                val field = when (hit.type) {
+                    WebView.HitTestResult.SRC_ANCHOR_TYPE -> "link"
+                    WebView.HitTestResult.IMAGE_TYPE, WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> "media"
+                    else -> return@setOnLongClickListener false
+                }
+                contextMenu = JSONObject().put(field, address)
+                true
+            }
             view.webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(web: WebView, request: WebResourceRequest): Boolean =
                     request.isForMainFrame && !allowed(request.url.toString())
                 @Deprecated("Compatibility with older WebView versions")
                 override fun shouldOverrideUrlLoading(web: WebView, url: String): Boolean = !allowed(url)
-                override fun onPageStarted(web: WebView, url: String, icon: Bitmap?) { loading = true }
+                override fun onPageStarted(web: WebView, url: String, icon: Bitmap?) { loading = true; contextMenu = null }
                 override fun onPageFinished(web: WebView, url: String) { loading = false }
                 override fun onRenderProcessGone(web: WebView, detail: RenderProcessGoneDetail): Boolean {
                     crashed = true
@@ -213,6 +225,8 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             put("canGoBack", !crashed && view.canGoBack())
             put("canGoForward", !crashed && view.canGoForward())
             put("popups", JSONArray(pending))
+            contextMenu?.let { put("contextMenu", it) }
+            contextMenu = null
             pending.clear()
         }
     }

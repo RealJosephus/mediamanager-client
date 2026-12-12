@@ -926,7 +926,8 @@ export interface WebEngineController {
   forgetDownload(profileId: string, id: string): Promise<void>;
   openTab(input: { profileId?: string; url: string }): Promise<WebEngineTabViewport>;
   navigateTab(tabId: string, url: string): Promise<WebEngineTabViewport>;
-  readTab(tabId: string): Promise<{ view: WebEngineTabViewport; popups: readonly string[] }>;
+  readTab(tabId: string): Promise<{ view: WebEngineTabViewport; popups: readonly string[];
+    contextMenu?: { link?: string; media?: string } }>;
   controlTab(tabId: string, command: 'back' | 'forward' | 'reload' | 'find', text?: string, backwards?: boolean): Promise<void>;
   closeTab(tabId: string): Promise<void>;
   hibernateInactiveProfiles(activeProfileId: string): Promise<void>;
@@ -975,6 +976,8 @@ export interface WorkspaceAction {
   disabled?: boolean;
   pressed?: boolean;
   confirmation?: string;
+  /** The host writes the displayed address only after a direct user gesture. */
+  copyAddress?: string;
   /** Resolved by the host on a user gesture, never by a worker RPC. */
   download?: { profileId: string; id: string; operation: 'play' | 'delete' };
 }

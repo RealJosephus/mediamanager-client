@@ -1,7 +1,8 @@
 //! Web content lives in raw Wry views. They have no Tauri webview, URL schemes,
-//! IPC handler, initialization script or access to the player's WebContext.
+//! IPC handler, player scripts or access to the player's WebContext.
 mod data;
 mod downloads;
+mod menu;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -154,6 +155,7 @@ struct Events {
     title: String,
     loading: bool,
     popups: Vec<String>,
+    context_menu: Option<Value>,
     crashed: bool,
     requested_url: String,
 }
@@ -178,6 +180,10 @@ impl Tab {
         let back = self.view.can_go_back().unwrap_or(false);
         let forward = self.view.can_go_forward().unwrap_or(false);
         let mut state = self.events.borrow_mut();
+        #[cfg(target_os = "macos")]
+        {
+            state.context_menu = menu::take(&self.view);
+        }
         Ok(json!({
             "url": url.as_ref().unwrap_or(&state.requested_url),
             "title": state.title,
@@ -186,6 +192,7 @@ impl Tab {
             "canGoForward": forward,
             "crashed": state.crashed,
             "popups": std::mem::take(&mut state.popups),
+            "contextMenu": state.context_menu.take(),
         }))
     }
 
@@ -350,6 +357,7 @@ impl SystemWebViewBackend {
                 state.loading = matches!(kind, wry::PageLoadEvent::Started);
                 if state.loading {
                     state.title.clear();
+                    state.context_menu = None;
                 }
             });
         let builder = self
@@ -447,6 +455,7 @@ impl SystemWebViewBackend {
                 .map_err(error)?;
             }
         }
+        menu::attach(&view, &events)?;
         Ok(Tab {
             view,
             profile: profile.id.clone(),

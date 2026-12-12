@@ -42,6 +42,7 @@ export function controls(state, ui) {
       section('bookmarks', 'Bookmarks'), section('history', 'History'),
       section('downloads', downloads.length ? 'Downloads (' + downloads.length + ')' : 'Downloads'),
       ...(tab && !panel ? [button('find', 'Find', {}, { pressed: ui.finding })] : []),
+      ...(tab && !panel ? [section('context', 'Page')] : []),
       section('profiles', (profile.ephemeral ? 'Private · ' : 'Profile · ') + profile.label),
     ],
   };
@@ -86,12 +87,31 @@ export function controls(state, ui) {
               { confirmation: 'Delete ' + item.label + ' and its saved pages, history and site data?' })] : [])] });
       }
       break;
+    case 'context': {
+      title = 'Page actions';
+      actions.push(button('reload', 'Reload'), button('find', 'Find in page'),
+        button('close', 'Close tab', { tabId: tab.tabId }));
+      const seen = new Set();
+      for (const [label, url] of [['Link', ui.contextMenu?.link], ['Image or media', ui.contextMenu?.media], ['Page', tab.url]]) {
+        if (!url || seen.has(url)) continue;
+        seen.add(url);
+        const bookmark = bookmarks.find(item => item.url === url);
+        rows.push({ key: label, title: label, detail: url, actions: [
+          ...(url === tab.url ? [] : [button('go', 'Open here', { address: url })]),
+          button('open', 'Open in new tab', { url }),
+          button('edit', bookmark ? 'Edit bookmark' : 'Bookmark', { id: bookmark?.id, url }),
+          button('copy', 'Copy address', {}, { copyAddress: url }),
+        ] });
+      }
+      break;
+    }
     case 'edit': {
       const row = bookmarks.find(item => item.id === ui.editId);
+      const url = row?.url || ui.bookmarkTarget || tab?.url;
       title = row ? 'Edit bookmark' : 'Save bookmark';
       forms.push(form('bookmark-' + (row?.id ?? tab?.tabId), [
-        field('title', 'Title', row?.title || tab?.title || tab?.url, true, true),
-        field('url', 'Web address', row?.url || tab?.url), field('folder', 'Folder', row?.folder, false),
+        field('title', 'Title', row?.title || (url === tab?.url && tab?.title) || url, true, true),
+        field('url', 'Web address', url), field('folder', 'Folder', row?.folder, false),
       ], button('bookmark', 'Save')));
       break;
     }

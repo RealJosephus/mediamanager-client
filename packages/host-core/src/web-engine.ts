@@ -12,6 +12,10 @@ export interface WebEngineTransport {
 
 const key = /^[0-9a-f]{32}$/;
 function validId(id: string) { return typeof id === 'string' && key.test(id); }
+function hitAddress(value: unknown) {
+  if (typeof value !== 'string') return;
+  try { return target(value); } catch { return; }
+}
 function target(value: string) {
   if (typeof value !== 'string' || value.length > 32768 || /[\u0000-\u001f\u007f]/.test(value)) throw Error('Invalid address');
   const url = new URL(value);
@@ -207,7 +211,9 @@ export async function createWebEngine(transport: WebEngineTransport) {
     },
     async readTab(tabId) {
       const old = tab(tabId);
-      const { popups, ...state } = await transport.request<{ popups: string[] } &
+      const { popups, contextMenu, ...state } = await transport.request<{
+        popups: string[]; contextMenu?: { link?: string; media?: string };
+      } &
         Pick<WebEngineTabViewport, 'url' | 'title' | 'loading' | 'canGoBack' | 'canGoForward' | 'crashed'>>({ operation: 'read', tabId });
       // Disconnected controllers may return their initial URL, a blank document
       // or stale popups. Restore only the last trusted top-level navigation.
@@ -215,7 +221,10 @@ export async function createWebEngine(transport: WebEngineTransport) {
         ? { ...old, crashed: true, loading: false, canGoBack: false, canGoForward: false }
         : { ...old, ...state, url: target(state.url), tabId, profileId: old.profileId };
       tabs.set(tabId, view);
-      return { view: { ...view }, popups: state.crashed ? [] : popups.map(target) };
+      return { view: { ...view }, popups: state.crashed ? [] : popups.map(target),
+        contextMenu: !state.crashed && contextMenu ? {
+          link: hitAddress(contextMenu.link), media: hitAddress(contextMenu.media),
+        } : undefined };
     },
     async controlTab(tabId, command, text = '', backwards = false) {
       tab(tabId);

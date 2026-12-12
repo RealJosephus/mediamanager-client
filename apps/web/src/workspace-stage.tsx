@@ -8,7 +8,7 @@ type Execute = (action: WorkspaceAction, data?: Record<string, string>) => void;
 
 function Controls({ actions, run }: { actions?: readonly WorkspaceAction[]; run: Execute }) {
   return actions?.map((action, index) => <button key={action.id + '-' + index} type="button" disabled={action.disabled}
-    aria-pressed={action.pressed} onClick={() => run(action)}>{action.download
+    aria-pressed={action.pressed} onClick={() => run(action)}>{action.copyAddress ? 'Copy address' : action.download
       ? action.download.operation === 'play' ? 'Play in player' : 'Delete file' : action.label}</button>);
 }
 
@@ -18,10 +18,19 @@ function Fields({ form, run }: { form: WorkspaceForm; run: Execute }) {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(event.currentTarget).entries()) as Record<string, string>;
     values.current = {};
+    if (document.activeElement instanceof HTMLInputElement && document.activeElement.form === event.currentTarget) {
+      document.activeElement.blur();
+    }
     run(form.submit, data);
   }}>
     {form.fields.map(field => <input key={field.name} name={field.name} aria-label={field.label} placeholder={field.label}
       autoFocus={field.focus} required={field.required} spellCheck={false} defaultValue={field.value} autoCapitalize="off"
+      onKeyDown={event => {
+        if (event.key !== 'Escape') return;
+        delete values.current[field.name];
+        event.currentTarget.value = field.value ?? '';
+        event.currentTarget.blur();
+      }}
       onFocus={event => event.currentTarget.select()} onInput={event => { values.current[field.name] = event.currentTarget.value; }}
       ref={node => {
         if (node && node !== document.activeElement && !Object.hasOwn(values.current, field.name)) node.value = field.value ?? '';
@@ -133,7 +142,16 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave }: {
   }, [tabId, !!ui?.tools, !!error, !!snapshot]);
   const run: Execute = (action, data) => {
     if (action.disabled) return;
-    if (action.download) {
+    if (action.copyAddress) {
+      try {
+        const url = new URL(action.copyAddress);
+        if (url.username || url.password || !['https:', 'http:'].includes(url.protocol) || url.href.length > 32768) {
+          throw Error('Invalid address');
+        }
+        setConfirm({ action: { id: action.id, label: 'Copy address', copyAddress: url.href,
+          confirmation: 'Copy this address to the clipboard? ' + url.href } });
+      } catch { setError('Invalid address'); }
+    } else if (action.download) {
       const confirmation = action.download.operation === 'delete'
         ? 'Permanently delete this downloaded file from the device?' : 'Leave this workspace and play the downloaded file?';
       setConfirm({ action: { ...action, confirmation }, data });
@@ -145,6 +163,11 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave }: {
     const { action, data } = confirm;
     const file = action.download;
     setConfirm(undefined);
+    if (action.copyAddress) {
+      try { await navigator.clipboard.writeText(action.copyAddress); setError(''); }
+      catch { setError('Could not write to the clipboard'); }
+      return;
+    }
     if (file) {
       try {
         const active = owner.current;

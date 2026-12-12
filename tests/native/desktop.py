@@ -154,6 +154,13 @@ def exercise_workspace():
                 assert len(list(downloads.rglob(name))) == 1, "Download routed to more than one tab"
             command("xdotool", "mousemove", str(x + 40), str(y + 26), "click", "1")
             wait_for("The workspace did not release its web surface", lambda: not workspace_ready() and not magenta_pixel())
+            command("xdotool", "key", "F6")
+            wait_for("Reopening did not restore the child tab and its persistent profile", magenta_pixel)
+            command("xdotool", "mousemove", str(x + w // 4), str(y + h // 2), "click", "3")
+            wait_for("Right click did not replace the child surface with the plugin menu",
+                     lambda: workspace_ready() and not magenta_pixel())
+            command("xdotool", "mousemove", str(x + 40), str(y + 26), "click", "1")
+            wait_for("The workspace menu did not release the stage", lambda: not workspace_ready())
         finally:
             server.shutdown()
 

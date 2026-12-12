@@ -28,6 +28,7 @@ export async function openWorkspace(_values, context) {
   let activeProfileId = 'default', activeTabId, panel, editId, query = '', folder = '', finding = false, findText = '';
   let tabs = [], bookmarks = [], history = [], downloads = [], search = 'DuckDuckGo';
   let sites = [], cleared = false;
+  let contextMenu, bookmarkTarget;
   let disposed = false;
   const live = new Set();
   const current = () => tabs.find(t => t.tabId === activeTabId);
@@ -39,6 +40,7 @@ export async function openWorkspace(_values, context) {
   function show(next) {
     cleared = false;
     sites = [];
+    contextMenu = bookmarkTarget = undefined;
     panel = next;
     query = '';
     folder = '';
@@ -136,7 +138,7 @@ export async function openWorkspace(_values, context) {
   async function refresh() {
     const tab = current();
     if (!tab || !live.has(tab.tabId) || tab.crashed) return;
-    const { view, popups } = await engine.readTab(tab.tabId);
+    const { view, popups, contextMenu: hit } = await engine.readTab(tab.tabId);
     const changed = tab.url !== view.url || tab.title !== view.title;
     Object.assign(tab, view);
     if (tab.crashed) { show('tabs'); return; }
@@ -164,6 +166,10 @@ export async function openWorkspace(_values, context) {
       }
       if (changed || moved || tab.needsSave) { await save(); tab.needsSave = false; }
     } else if (changed) tab.needsSave = true;
+    if (hit && !panel && !popups.length) {
+      show('context');
+      contextMenu = hit;
+    }
     for (const url of popups) await open(url, tab.tabId);
   }
 
@@ -193,6 +199,7 @@ export async function openWorkspace(_values, context) {
     const tab = current();
     switch (action) {
       case 'panel':
+        if (data.name === 'context' && !tab) throw Error('This tab has closed');
         show(data.name);
         if (panel === 'privacy' && engine.dataRemoval?.siteScope === 'record') sites = await engine.listWebDataSites(activeProfileId);
         break;
@@ -219,9 +226,11 @@ export async function openWorkspace(_values, context) {
       case 'back': return move(tab, -1);
       case 'forward': return move(tab, 1);
       case 'reload':
+        show();
         if (tab.crashed || !live.has(tab.tabId)) return activate(tab);
         return engine.controlTab(tab.tabId, 'reload');
       case 'find':
+        if (panel) show();
         finding = !finding;
         break;
       case 'match':
@@ -256,6 +265,7 @@ export async function openWorkspace(_values, context) {
       case 'edit':
         show('edit');
         editId = data.id;
+        bookmarkTarget = data.url;
         break;
       case 'bookmark': {
         const item = bookmarks.find(b => b.id === editId);
@@ -308,7 +318,7 @@ export async function openWorkspace(_values, context) {
         adblockPaused: t.adblockPaused, scriptsPaused: t.scriptsPaused, crashed: t.crashed })) };
     return { ...state, controls: controls(state, { panel, query, folder, editId, finding, findText, search,
       engines: Object.keys(engines), namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
-      removal: engine.dataRemoval, sites, cleared, locale: context.locale }) };
+      removal: engine.dataRemoval, sites, cleared, contextMenu, bookmarkTarget, locale: context.locale }) };
   }
 
   await switchProfile('default');
