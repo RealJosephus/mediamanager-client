@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'tools/ci/install-ubuntu.sh'
       - 'LICENSE'
       - 'packages/i18n/**'
       - 'packages/host-core/**'
@@ -44,7 +45,7 @@ jobs:
           SHADER_TEST_VULKAN: mesa
           DEBUG: pw:browser
         run: |
-          pnpm exec playwright install --with-deps chromium
+          bash tools/ci/install-ubuntu.sh --playwright chromium
           sudo apt-get install -y --no-install-recommends ffmpeg xvfb mesa-vulkan-drivers
           export VK_DRIVER_FILES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)"
           test -f "$VK_DRIVER_FILES"
@@ -64,7 +65,7 @@ jobs:
           package-manager-cache: false
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: bash tools/ci/install-ubuntu.sh --playwright chromium webkit
       - run: pnpm --filter @mediamanager/web build
       - run: node --test tests/browser/library-storage.test.mjs tests/browser/library-realtime.test.mjs tests/browser/photo-library.test.mjs
       - run: node --test tests/browser/isolation.test.mjs
@@ -109,7 +110,7 @@ jobs:
           npm run build-avtranscoder
       - name: Install browsers and generate the video fixture
         run: |
-          pnpm exec playwright install --with-deps chromium firefox webkit
+          bash tools/ci/install-ubuntu.sh --playwright chromium firefox webkit
           sudo apt-get install -y ffmpeg xvfb libgl1-mesa-dri
           python tests/browser/ictcp-fixture.py .test-input
           ffmpeg -loglevel error -f lavfi -i testsrc2=size=128x72:rate=8 -t 2 -pix_fmt yuv420p10le \

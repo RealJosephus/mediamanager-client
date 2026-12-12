@@ -72,6 +72,7 @@ on:
       - 'tests/native/android-app/**'
       - 'tests/native/android-tv-policy/**'
       - 'tests/mobile/enable-emulator-kvm.sh'
+      - 'tests/mobile/wake-emulator.sh'
   workflow_dispatch:
 
 permissions:
@@ -189,8 +190,7 @@ jobs:
           status=0
           bash tests/native/android-decode.sh ".test-input/android/install/$ABI" .test-output || status=1
           bash tests/native/android-surface.sh ".test-input/android/install/$ABI" .test-output || status=1
-          adb shell input keyevent KEYCODE_WAKEUP
-          adb shell wm dismiss-keyguard
+          timeout 90 bash tests/mobile/wake-emulator.sh
           python3 tests/native/track-fixture.py ffmpeg .test-output/tauri-tracks.mkv .test-output/surface-apk/assets/colors.mkv
           /usr/bin/python3 tests/native/android-tauri.py "$MM_ANDROID_APK" .test-output/tauri-tracks.mkv .test-output/tauri-android || status=1
           if [[ -s .test-output/tauri-android/reader-playback.txt ]]; then
@@ -237,8 +237,7 @@ jobs:
           trap 'kill "$emulator_pid" 2>/dev/null || true; wait "$emulator_pid" || true' EXIT
           timeout 160 adb wait-for-device || { cat "$RUNNER_TEMP/tv-emulator.log"; exit 1; }
           timeout 280 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
-          adb shell input keyevent KEYCODE_WAKEUP
-          adb shell wm dismiss-keyguard
+          timeout 90 bash tests/mobile/wake-emulator.sh
           /usr/bin/python3 tests/native/android-tv.py .test-output/android-tv .test-output/surface-apk/surface.apk
       - name: Upload television playback diagnostics
         if: ${{ !cancelled() && steps.television.outcome == 'failure' }}

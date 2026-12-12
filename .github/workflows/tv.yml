@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'tools/ci/install-ubuntu.sh'
       - 'packages/i18n/**'
       - 'packages/app-state/**'
       - 'packages/host-core/**'
@@ -59,6 +60,7 @@ on:
       - 'tests/native/track-fixture.py'
       - 'tests/mobile/ios/TestHost.swift'
       - 'tests/mobile/enable-emulator-kvm.sh'
+      - 'tests/mobile/wake-emulator.sh'
   workflow_dispatch:
 
 permissions:
@@ -117,9 +119,9 @@ jobs:
       - name: Exercise packaged Android book pages and PDF passwords
         if: matrix.platform == 'android'
         run: |
-          sudo apt-get install -y --no-install-recommends p7zip-full
+          bash tools/ci/install-ubuntu.sh --no-install-recommends p7zip-full python3-pil
           python3 tests/browser/book-fixtures.py .test-input/tv-books --long-chapter
-          pnpm exec playwright install --with-deps chromium
+          bash tools/ci/install-ubuntu.sh --playwright chromium
           node apps/tv/reader/android/build.mjs .test-output/reader-check/android
           node --test tests/tv/reader/android-render.mjs
       - name: Export a bytecode bundle for the target television
@@ -185,7 +187,6 @@ jobs:
         if: matrix.platform == 'android'
         timeout-minutes: 26
         run: |
-          sudo apt-get install -y python3-pil
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           export ANDROID_USER_HOME="$HOME/.android" ANDROID_AVD_HOME="$RUNNER_TEMP/tv-gallery-avds"
           mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" .test-output/tv
@@ -200,8 +201,7 @@ jobs:
           trap 'kill "$emulator_pid" 2>/dev/null || true; wait "$emulator_pid" || true' EXIT
           timeout 160 adb wait-for-device || { cat .test-output/tv/emulator.log; exit 1; }
           timeout 280 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
-          adb shell input keyevent KEYCODE_WAKEUP
-          adb shell wm dismiss-keyguard
+          timeout 90 bash tests/mobile/wake-emulator.sh
           bash tests/tv/android/install.sh "$TV_APK" dev.mediamanager.tv
           bash tests/tv/android/seed.sh .test-input/tv-fixtures
           bash tests/tv/network-media.sh .test-input/tv-network-media '.test-input/tv-fixtures/assets/videos/Television colors.mkv'

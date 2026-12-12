@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'tools/ci/install-ubuntu.sh'
       - '.github/workflows/subtitles.yml'
       - 'packages/libmedia-custom/src/**'
       - 'packages/libmedia-custom/package.json'
@@ -36,7 +37,7 @@ jobs:
           python -m venv .test-input/font-tools
           .test-input/font-tools/bin/pip install fonttools==4.58.5
           .test-input/font-tools/bin/python tests/browser/subtitle-font-fixture.py .test-input/caption.ttc
-          pnpm exec playwright install --with-deps chromium
+          bash tools/ci/install-ubuntu.sh --playwright chromium
           sudo apt-get install -y ffmpeg
           ffmpeg -loglevel error -f lavfi -i color=black:size=320x180:rate=12 -t 2 -c:v libvpx \
             -threads 1 -an -fflags +bitexact -flags:v +bitexact .test-input/black.webm

@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'tools/ci/install-ubuntu.sh'
       - '.github/workflows/wasm.yml'
       - 'packages/libmedia-custom/engine.json'
       - 'packages/libmedia-custom/player.patch'
@@ -104,7 +105,7 @@ jobs:
           WASM_DIST: .test-input/output
           AUDIO_FIXTURE_DIR: .test-input/audio
         run: |
-          pnpm exec playwright install --with-deps chromium
+          bash tools/ci/install-ubuntu.sh --playwright chromium
           sudo apt-get install -y ffmpeg
           mkdir .test-input/audio
           for codec in truehd mlp dca alac; do
