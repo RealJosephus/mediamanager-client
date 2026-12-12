@@ -149,6 +149,7 @@ async function execute(command: LibraryRequest) {
     case 'setFavorite': return hub.setFavorite(...command.args);
     case 'flushWatchQueue': return hub.flushWatchQueue();
     case 'prepare': return hub.prepare(...command.args);
+    case 'refreshStream': return hub.refreshStream(...command.args);
     case 'renewMatroskaWindows': return hub.renewMatroskaWindows(...command.args);
     case 'matroskaProxyBase': return hub.matroskaProxyBase(...command.args);
     case 'update': return hub.update(...command.args);

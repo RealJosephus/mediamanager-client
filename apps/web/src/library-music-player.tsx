@@ -38,7 +38,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
   useEffect(() => {
     setClock(idle); setReady(false); setFilterTarget(undefined);
     if (!output) return;
-    const { stream, startTime, observe, failed } = output;
+    const { stream, startTime, observe, failed, paused: startPaused } = output;
     const controller = new AbortController(), { signal } = controller;
     const element = audio.current;
     function sample(state: MusicClock, seeked = false) {
@@ -51,7 +51,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
       const container = surface.current, stage = frame.current;
       const opening = nativeCleanup.current.then(async () => {
         if (signal.aborted) return;
-        return playback.open(container, stage, { ...stream, title: entry.track.title, startTime }, signal,
+        return playback.open(container, stage, { ...stream, title: entry.track.title, startTime, startPaused }, signal,
           () => { if (!signal.aborted) failed(); });
       });
       let timer: number | undefined;
@@ -94,7 +94,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
         usedFallback = true;
         element.src = stream.fallbackUrl;
         if (startTime > 0) element.currentTime = startTime;
-        void play();
+        if (!startPaused) void play();
       } else failed();
     };
     const play = () => {
@@ -128,7 +128,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
     element.src = stream.url;
     if (startTime > 0) element.currentTime = startTime;
     setReady(true);
-    void play();
+    if (!startPaused) void play();
     return () => {
       controller.abort();
       presentation.destroy();

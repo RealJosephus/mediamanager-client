@@ -72,7 +72,7 @@ export type LibrarySeries = SourceSeriesDetail & { slotId?: string };
 export type LibraryEpisode = SourceEpisodeEntry;
 export type LibraryNextUpPage = SourceNextUpPage;
 export type LibraryMovie = SourceVideoDetail & { slotId?: string; canReadDanmakuSidecar?: boolean };
-export type LibraryStream = SourcePreparedStream & { slotId?: string };
+export type LibraryStream = SourcePreparedStream & { slotId?: string; renewable?: boolean };
 export type LibraryBook = SourceBookManifest & { slotId: string };
 type WatchItem = Pick<SourceVideoDetail, 'type' | 'providerIds' | 'duration' | 'played'>;
 type WatchOptions = SourcePrepareOptions & { slotId?: string; watchItem?: WatchItem; quality?: QualityOption };
@@ -133,6 +133,7 @@ export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFi
 };
 
 interface PlaybackBinding {
+  lease?: { stream: SourcePreparedStream; pending?: Promise<LibraryStream> };
   windowEndpoint?: string;
   slotId: string;
   sourceSessionId?: string;
@@ -521,6 +522,19 @@ export function createLibraryHub(
     } catch { return false; }
   }
 
+  function currentStream(stream: SourcePreparedStream) {
+    if (!sidecarsBelongToStream(stream)) return false;
+    if (stream.expiresAtMs === undefined) return true;
+    if (!stream.id || !Number.isSafeInteger(stream.expiresAtMs) || stream.expiresAtMs <= Date.now()) return false;
+    try {
+      return [stream.url, stream.fallbackUrl].every(address => {
+        if (address === undefined) return true;
+        const url = new URL(address);
+        return (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password;
+      }) && !!stream.url;
+    } catch { return false; }
+  }
+
   function preparePlayback(slotId: string, session: SourceSession, position: number,
     prepare: () => Promise<SourcePreparedStream>, watchFor?: (stream: SourcePreparedStream) => PlaybackBinding['watch']) {
     if (closed || disconnecting.has(slotId)) throw new Error('closed');
@@ -528,15 +542,16 @@ export function createLibraryHub(
     const pending = (async () => {
       const stream = await prepare();
       if (generation !== releaseGeneration || disconnecting.has(slotId) || runtimes.get(slotId)?.session !== session
-        || !sidecarsBelongToStream(stream)) {
+        || !currentStream(stream)) {
         await session.update?.(stream.id, 'stop', position, true);
         throw new Error('request');
       }
       // The server's playback ID may be identical on two accounts.
       const id = createId();
-      playbackSessions.set(id, { slotId, sourceSessionId: stream.id, position, paused: true, watch: watchFor?.(stream),
+      const lease = stream.expiresAtMs !== undefined && session.refreshStream ? { stream } : undefined;
+      playbackSessions.set(id, { slotId, sourceSessionId: stream.id, position, paused: true, watch: watchFor?.(stream), lease,
         windowEndpoint: stream.matroskaWindows?.expiresAtMs ? stream.matroskaWindows.endpoint : undefined });
-      return { ...stream, id, slotId };
+      return { ...stream, id, slotId, renewable: !!lease };
     })();
     negotiating.set(pending, slotId);
     return pending.finally(() => negotiating.delete(pending));
@@ -630,7 +645,9 @@ export function createLibraryHub(
     async prepareLiveChannel(slotId: string, channelId: string, supported: readonly string[], useDecoder: boolean): Promise<LibraryStream> {
       const session = liveSession(slotId);
       if (!session.prepareLiveChannel || !session.update) throw new Error('unsupported');
-      return { ...await preparePlayback(slotId, session, 0, () => session.prepareLiveChannel!(channelId, supported, useDecoder)), isLive: true };
+      return preparePlayback(slotId, session, 0, async () => ({
+        ...await session.prepareLiveChannel!(channelId, supported, useDecoder), isLive: true,
+      }));
     },
     restorePersistedState,
     cancelDeviceSignIn,
@@ -1097,12 +1114,42 @@ export function createLibraryHub(
         stream => watchItem && { ...watchItem, itemId, versionId: stream.mediaSourceId ?? streamOptions.mediaSourceId ?? itemId });
     },
 
+    async refreshStream(id: string, deadline: number): Promise<LibraryStream> {
+      const binding = playbackSessions.get(id);
+      const lease = binding?.lease;
+      if (!binding || !lease || binding.stopping || closed || disconnecting.has(binding.slotId)
+        || lease.stream.expiresAtMs !== deadline || Date.now() >= deadline) throw new Error('request');
+      if (lease.pending) return lease.pending;
+      const { slotId } = binding;
+      const previous = lease.stream;
+      const session = runtimes.get(slotId)?.session;
+      if (!session?.refreshStream || !binding.sourceSessionId) throw new Error('unsupported');
+      const generation = releaseGeneration;
+      const pending = session.refreshStream(binding.sourceSessionId).then(next => {
+        if (closed || generation !== releaseGeneration || disconnecting.has(slotId) || binding.stopping
+          || playbackSessions.get(id) !== binding || runtimes.get(slotId)?.session !== session
+          || Date.now() >= deadline || next.id !== binding.sourceSessionId || !currentStream(next)
+          || next.expiresAtMs === undefined || next.expiresAtMs <= deadline
+          || next.mediaSourceId !== previous.mediaSourceId || next.selectedQualityId !== previous.selectedQualityId
+          || next.audioIndex !== previous.audioIndex || next.playMethod !== previous.playMethod
+          || !!next.protectedContent !== !!previous.protectedContent || !!(next.isLive ?? previous.isLive) !== !!previous.isLive)
+          throw new Error('request');
+        lease.stream = { ...next, isLive: previous.isLive };
+        binding.windowEndpoint = next.matroskaWindows?.expiresAtMs ? next.matroskaWindows.endpoint : undefined;
+        return { ...lease.stream, id, slotId, renewable: true };
+      });
+      negotiating.set(pending, slotId);
+      lease.pending = pending.finally(() => { negotiating.delete(pending); lease.pending = undefined; });
+      return lease.pending;
+    },
+
     async renewMatroskaWindows(id: string) {
       const binding = playbackSessions.get(id);
       if (!binding?.sourceSessionId || !binding.windowEndpoint || closed || binding.stopping || disconnecting.has(binding.slotId)) return;
       const session = runtimes.get(binding.slotId)?.session;
-      const descriptor = await session?.renewMatroskaWindows?.(binding.sourceSessionId, binding.windowEndpoint);
-      if (!closed && !binding.stopping && !disconnecting.has(binding.slotId)
+      const endpoint = binding.windowEndpoint;
+      const descriptor = await session?.renewMatroskaWindows?.(binding.sourceSessionId, endpoint);
+      if (!closed && !binding.stopping && binding.windowEndpoint === endpoint && !disconnecting.has(binding.slotId)
         && playbackSessions.get(id) === binding && runtimes.get(binding.slotId)?.session === session) return descriptor;
     },
 

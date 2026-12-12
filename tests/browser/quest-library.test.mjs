@@ -3,8 +3,39 @@ import test from 'node:test';
 import { chromium } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 
-test('the Quest library negotiates once, reports the immersive clock and restores the selected stream', async t => {
+for (const renewal of [false, true]) test(renewal
+  ? 'a source can rotate short-lived URLs without losing the paused clock, captions or playback identity'
+  : 'the Quest library negotiates once, reports the immersive clock and restores the selected stream', async t => {
   const server = await createPlayerServer(process.env.QUEST_PLAYER_DIST);
+  if (renewal) {
+    // Give the packaged source a short-lived URL using the standard source
+    // callbacks. The library worker and native stage use their normal ports.
+    const serve = server.listeners('request')[0];
+    server.off('request', serve);
+    server.on('request', (req, res) => {
+      if (!/^\/assets\/provider-[a-f0-9]{64}\.js$/.test(req.url)) return serve(req, res);
+      const original = JSON.stringify(req.url + '?original');
+      res.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' }).end(`
+        import * as original from ${original};
+        export * from ${original};
+        export async function connectSource(...args) {
+          const session = await original.connectSource(...args);
+          let stream;
+          return { ...session,
+            async prepare(...args) {
+              stream = await session.prepare(...args);
+              return { ...stream, expiresAtMs: Date.now() + 8000 };
+            },
+            async refreshStream(id) {
+              if (id !== stream.id) throw Error('Wrong source session');
+              const url = new URL(stream.url);
+              url.searchParams.set('lease', 'second');
+              return { ...stream, url: url.href, expiresAtMs: Date.now() + 60000 };
+            }
+          };
+        }`);
+    });
+  }
   server.on('upgrade', (_req, socket) => socket.destroy());
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
@@ -120,6 +151,30 @@ test('the Quest library negotiates once, reports the immersive clock and restore
   await play.click();
   await page.getByRole('button', { name: /^Subtitle track/ }).click();
   await page.getByRole('option', { name: 'Gallery captions' }).click();
+  if (renewal) {
+    await page.waitForFunction(() => window.fixture.captions.length === 1);
+    await page.evaluate(() => {
+      Object.assign(window.fixture.state, { time: 12.375, paused: true });
+      dispatchEvent(new Event('quest-playback-clock'));
+    });
+    await page.waitForFunction(() => window.fixture.grants.length === 2 && window.fixture.captions.length === 2);
+    await page.getByRole('button', { name: 'Stop playback' }).click();
+    await play.waitFor();
+    const result = await page.evaluate(() => window.fixture);
+    const [first, second] = result.grants;
+    assert.equal(result.profiles.length, 1);
+    assert.equal(second.headsetMovie.sessionId, first.headsetMovie.sessionId);
+    assert.ok(second.headsetMovie.expiresAtMs > first.headsetMovie.expiresAtMs);
+    assert.equal(second.seconds, 12.375);
+    assert.equal(new URL(second.url).searchParams.get('lease'), 'second');
+    assert.deepEqual(result.reports.filter(r => !r.path.endsWith('/Progress')).map(r => r.path),
+      ['Sessions/Playing', 'Sessions/Playing/Stopped']);
+    assert.equal(result.reports.at(-1).SubtitleStreamIndex, 7);
+    assert.equal(result.reports.at(-1).PositionTicks, 123750000);
+    assert.equal(result.reports.at(-1).IsPaused, true);
+    assert.deepEqual(errors, []);
+    return;
+  }
   await panel.click();
   assert.equal(await page.getByRole('switch', { name: /ZipDepth/ }).count(), 0);
   const enter = page.getByRole('button', { name: 'Enter headset view' });

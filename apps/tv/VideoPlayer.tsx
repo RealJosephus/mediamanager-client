@@ -1,3 +1,5 @@
+import type { LibraryStream } from '@mediamanager/app-state/library';
+import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
 import { activeMediaSegment, skipSegmentLabel, timelineFrame } from '@mediamanager/app-state/timeline';
 import { nativeRenditions, qualityMenu, type Renditions } from '@mediamanager/app-state/renditions';
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
@@ -23,7 +25,7 @@ import { DanmakuOverlay, type CommentDisplay } from './DanmakuOverlay';
 import type { CommentMedia } from './danmaku-media';
 import type { ShaderTier } from '@mediamanager/host-core/video-shaders';
 import type { CachedMedia } from "./media-files";
-import type { SourceExternalSubtitle, SourceMediaSegment, SourcePreparedStream, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
+import type { SourceExternalSubtitle, SourceMediaSegment, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
 import type { PlaybackTracks } from '../tauri/playback/tracks';
 
 const outputs = { auto: "common:automatic", gpu: "player:gpu", direct: "player:decoderSurface" } as const;
@@ -67,7 +69,8 @@ export interface NetworkPlayback {
   comments?: CommentMedia;
   group?: GroupPlayback;
   failed?(): void;
-  stream: SourcePreparedStream & { slotId?: string };
+  stream: LibraryStream;
+  refreshStream?(id: string, deadline: number): Promise<LibraryStream>;
   position: number;
   paused?: boolean;
   audioDelay?: number;
@@ -96,11 +99,60 @@ const styles = StyleSheet.create({
   tabularTime: { fontVariant: ["tabular-nums"], backgroundColor: "rgba(10, 10, 10, 0.72)", borderRadius: 10 },
 });
 
-export function VideoPlayer({ item, close, insets, network, compactAudio, audioContent }: {
+interface VideoProps {
   item: CachedMedia; close: () => void; insets: { paddingHorizontal: number; paddingVertical: number };
   network?: NetworkPlayback;
   compactAudio?: boolean;
   audioContent?: (time: number, seek?: (time: number) => void) => ReactNode;
+}
+
+export function VideoPlayer(props: VideoProps) {
+  const { network } = props;
+  if (!network?.refreshStream || network.stream.expiresAtMs === undefined)
+    return <PlayerSurface {...props} key={network?.stream.expiresAtMs} />;
+  return <LeasedVideo key={network.stream.id} {...props} network={network} />;
+}
+
+function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
+  const [network, setNetwork] = useState<NetworkPlayback | undefined>(props.network);
+  const close = useRef(props.close);
+  close.current = props.close;
+  const snapshot = useRef<{ state: PlaybackState; tracks: Parameters<NetworkPlayback['observe']>[1]; delay: number } | undefined>(undefined);
+  useEffect(() => {
+    if (!network?.refreshStream) return;
+    let active = true;
+    const stop = () => {
+      if (!active) return;
+      active = false;
+      setNetwork(undefined);
+      if (network.failed) network.failed();
+      else close.current();
+    };
+    const cancel = watchStreamLease(network.stream, network.refreshStream, next => {
+      const current = snapshot.current;
+      if (current?.state.ended) return stop();
+      // Keep the old URL's cutoff in force while the native view supplies its track snapshot.
+      const limit = setTimeout(stop, Math.max(0, network.stream.expiresAtMs! - Date.now()));
+      void (current?.tracks() ?? Promise.resolve(undefined)).catch(() => undefined).then(tracks => {
+        clearTimeout(limit);
+        if (!active) return;
+        const latest = snapshot.current;
+        if (Date.now() >= network.stream.expiresAtMs! || latest?.state.ended) return stop();
+        setNetwork({ ...network, stream: next,
+          position: next.isLive ? 0 : latest?.state.time ?? network.position,
+          paused: latest?.state.paused ?? network.paused, audioDelay: latest?.delay ?? network.audioDelay,
+          restoreAudio: tracks?.audio ?? network.restoreAudio, restoreSubtitle: tracks?.subtitle ?? network.restoreSubtitle });
+      });
+    }, stop);
+    return () => { active = false; cancel(); };
+  }, [network]);
+  if (!network) return null;
+  return <PlayerSurface {...props} key={network.stream.expiresAtMs} network={network}
+    item={{ ...props.item, uri: network.stream.url }} snapshot={snapshot} />;
+}
+
+function PlayerSurface({ item, close, insets, network, compactAudio, audioContent, snapshot }: VideoProps & {
+  snapshot?: { current: { state: PlaybackState; tracks: Parameters<NetworkPlayback['observe']>[1]; delay: number } | undefined };
 }) {
   const t = useMessages();
   const surface = useRef<PlaybackHandle>(null);
@@ -158,7 +210,7 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
   const triedFallback = useRef(false);
   const externalIds = useRef(new Map<number, number>());
   const trackRevision = useRef(0);
-  const desiredAudio = useRef(network?.stream.audioIndex);
+  const desiredAudio = useRef(network?.restoreAudio ?? network?.stream.audioIndex);
   const audioDelay = useRef(network?.audioDelay ?? 0);
   const nativeAudio = useMemo(() => {
     const s = network?.stream;
@@ -275,12 +327,14 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
                 if (!active) return;
                 trackRevision.current = value.trackRevision;
               }
-              network.observe(observed, async () => {
+              const readTracks = async () => {
                 const list: PlaybackTracks = JSON.parse(await handle.playbackTracks());
                 const mapped = sourceTracks(list, network.stream, externalIds.current);
                 return { audio: nativeAudio ? nativeAudio.selected(list) : network.stream.playMethod === 'DirectPlay' ? mapped.audio.selected : network.stream.audioIndex,
                   subtitle: mapped.subtitle.selected };
-              });
+              };
+              if (snapshot) snapshot.current = { state: observed, tracks: readTracks, delay: audioDelay.current };
+              network.observe(observed, readTracks);
             }
           }
         }

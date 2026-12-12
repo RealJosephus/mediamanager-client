@@ -1,5 +1,6 @@
 import type { SourceDirectAudioProfile } from '@mediamanager/plugin-sdk';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { watchStreamLease } from './stream-lease.ts';
 import type { LibraryStream } from './library.ts';
 import type { MusicLibraryApi, QueuedTrack, useMusicLibrary } from './music.ts';
 import { useTrackLyrics } from './music-lyrics.ts';
@@ -27,6 +28,7 @@ export interface MusicClock {
 export interface MusicOutput {
   stream: LibraryStream;
   startTime: number;
+  paused?: boolean;
   observe(state: MusicClock, seeked?: boolean): void;
   failed(): void;
 }
@@ -84,7 +86,7 @@ export function createMusicSessions(api: Pick<MusicLibraryApi, 'prepareTrack' | 
 }
 
 type Attempt = { entry: QueuedTrack; revision: number; output?: MusicOutput; failed?: 'playback-limit' | 'playback-failed'; reportError?: boolean };
-export function useMusicPlayback(api: Pick<MusicLibraryApi, 'prepareTrack' | 'update' | 'retainPlaybackStop'>, profiles: readonly SourceDirectAudioProfile[],
+export function useMusicPlayback(api: Pick<MusicLibraryApi, 'prepareTrack' | 'refreshStream' | 'update' | 'retainPlaybackStop'>, profiles: readonly SourceDirectAudioProfile[],
   entry: QueuedTrack | undefined, ended: (key: number) => void, controls?: ReturnType<typeof useMusicLibrary>['controls']) {
   const open = useMemo(() => createMusicSessions(api, profiles), [api, profiles]);
   const [revision, setRevision] = useState(0);
@@ -93,27 +95,40 @@ export function useMusicPlayback(api: Pick<MusicLibraryApi, 'prepareTrack' | 'up
     if (!entry) { setAttempt(undefined); return; }
     let active = true;
     const startTime = controls?.resumePosition() ?? 0;
+    let currentTime = startTime, paused = false;
+    let cancelLease: (() => void) | undefined;
     const session = open(entry, ended, () => {
       if (active) setAttempt(previous => previous && { ...previous, reportError: true });
     }, startTime);
     const failed = (reason?: unknown) => {
       if (!active) return;
       active = false;
+      cancelLease?.();
       void session.stop().catch(() => undefined);
       setAttempt({ entry, revision, failed: reason instanceof Error && reason.message === 'playback-limit' ? 'playback-limit' : 'playback-failed' });
     };
-    void session.ready.then(stream => {
-      if (!active || !stream) return;
+    let generation = 0;
+    function play(stream: LibraryStream | undefined) {
+      if (!active || !stream || !entry) return;
+      const token = ++generation;
       controls?.bindEdition(entry.key, stream.mediaSourceId);
-      setAttempt({ entry, revision, output: { stream, startTime, failed,
+      cancelLease = watchStreamLease(stream, api.refreshStream, play, failed);
+      setAttempt({ entry, revision, output: { stream, startTime: currentTime, paused,
+        failed: () => { if (token === generation) failed(); },
         observe(state, seeked = false) {
-          if (!active) return;
-          if (!state.ended) controls?.observe(entry.key, state.time, state.paused, seeked);
+          if (!active || generation !== token) return;
+          if (!state.ended) {
+            if (Number.isFinite(state.time)) currentTime = Math.max(0, state.time);
+            paused = state.paused;
+            controls?.observe(entry.key, state.time, state.paused, seeked);
+          } else cancelLease?.();
           session.observe(state, seeked);
         } } });
-    }, failed);
+    }
+    void session.ready.then(play, failed);
     return () => {
       active = false;
+      cancelLease?.();
       const done = session.stop().catch(() => undefined);
       api.retainPlaybackStop?.(done);
     };

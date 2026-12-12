@@ -23,7 +23,7 @@ export function MusicLibrary({ hub, slots, currentSlot, insets, expanded, expand
   const { player, readingLyrics } = listening;
   const { output } = player;
   const network = useMemo<NetworkPlayback | undefined>(() => output && ({
-    stream: output.stream, position: output.startTime, audioOnly: true, failed: output.failed, observe: state => output.observe(state),
+    stream: output.stream, position: output.startTime, paused: output.paused, audioOnly: true, failed: output.failed, observe: state => output.observe(state),
   }), [output]);
   const back = readingLyrics ? listening.closeLyrics : library.nested ? library.back : listening.minimize;
   const backRef = useRef(back);

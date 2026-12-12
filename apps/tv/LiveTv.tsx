@@ -169,7 +169,7 @@ function LiveChannel({ hub, slotId, channel, insets, close }: { hub: Hub; slotId
       if (!active) { stop(); return; }
       await hub.update(stream.id, 'opening', 0, true);
       if (!active) { stop(); return; }
-      setNetwork({ stream, position: 0, failed, observe(state) {
+      setNetwork({ stream, position: 0, refreshStream: hub.refreshStream, failed, observe(state) {
         if (stopped || !active) return;
         const now = Date.now(), changed = state.paused !== previous?.paused;
         previous = state;

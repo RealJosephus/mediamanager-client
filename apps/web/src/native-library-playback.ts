@@ -219,7 +219,7 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
         if (track && !track.selected) await setTrack('audio', track.id);
       }
       signal.throwIfAborted();
-      if (!movie.groupTransport) await invoke('set_paused', { paused: false });
+      if (!movie.groupTransport && !movie.startPaused) await invoke('set_paused', { paused: false });
       await readStatus();
     }, async () => {
       closed = true;

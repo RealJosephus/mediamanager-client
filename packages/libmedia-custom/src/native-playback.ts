@@ -8,6 +8,7 @@ export interface NativePlaybackSource {
   crossOrigin?: 'anonymous';
   preferredAudio?: { ordinal: number; count: number; decoderAvailable: boolean };
   startTime?: number;
+  startPaused?: boolean;
   groupTransport?: PresentationTransport;
   metadata?: MediaMetadataInit;
   textTracks?: readonly { url: string | Blob | (() => Promise<Blob>); language: string; label: string; default?: boolean; onError?(): void }[];
@@ -244,7 +245,7 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
       };
       try {
         video.playsInline = true;
-        if (native.groupTransport) video.preload = 'auto';
+        if (native.groupTransport || native.startPaused) video.preload = 'auto';
         if (native.crossOrigin) video.crossOrigin = native.crossOrigin;
         const selectAudio = () => {
           if (!preference) return true;
@@ -265,7 +266,7 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
         video.addEventListener('playing', () => presentation.setPlaying(true), { signal: events.signal });
         for (const name of ['pause', 'ended']) video.addEventListener(name, () => presentation.setPlaying(false), { signal: events.signal });
         for (const name of ['durationchange', 'seeked', 'ratechange']) video.addEventListener(name, presentation.updatePosition, { signal: events.signal });
-        await startVideo(video, native.contentType, signal, !!native.groupTransport);
+        await startVideo(video, native.contentType, signal, !!native.groupTransport || !!native.startPaused);
         signal?.throwIfAborted();
         if (preference && !selectAudio() && preference.decoderAvailable) {
           throw new DOMException('The browser did not expose the requested audio track', 'NotSupportedError');

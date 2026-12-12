@@ -254,6 +254,7 @@ function withOrderedSeeks(playback: FilePlayback, signal: AbortSignal, chapters 
 export interface NetworkMovie {
   headsetMovie?: { sessionId: string; layoutKey: string; spatialVideo?: SourceSpatialVideo };
   expiresAtMs?: number;
+  startPaused?: boolean;
   protectedContent?: boolean;
   groupTransport?: PresentationTransport;
   isLive?: boolean;
@@ -297,9 +298,9 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
           ext: format, tracks })),
       ] : undefined,
       startTime: movie.startTime, audioIndex: movie.isHls ? undefined : movie.audioIndex, isHls: movie.isHls, playMethod: movie.playMethod,
-      cluster: filtered, isLive: movie.isLive, groupTransport: movie.groupTransport,
+      cluster: filtered, isLive: movie.isLive, groupTransport: movie.groupTransport, startPaused: movie.startPaused,
       native: movie.contentType ? { contentType: movie.contentType, hasAudio: movie.hasAudio, startTime: movie.startTime,
-        crossOrigin: 'anonymous', preferredAudio, groupTransport: movie.groupTransport } : undefined,
+        crossOrigin: 'anonymous', preferredAudio, groupTransport: movie.groupTransport, startPaused: movie.startPaused } : undefined,
     }, signal, message => { if (!opening || !movie.fallbackUrl && !filtered) onError(message); }, undefined, []);
     opening = false;
     return playback;
@@ -335,6 +336,7 @@ interface MediaInput {
   libraryAudio?: Parameters<typeof openHybridPlayback<EngineInput>>[0]['libraryAudio'];
   protectedContent?: boolean;
   groupTransport?: PresentationTransport;
+  startPaused?: boolean;
   cuePreviewUrl?: string;
   isLive?: boolean;
   input: File | string; title: string; startTime?: number; extension?: string; audioTrackCount?: number; audioIndex?: number;
@@ -417,7 +419,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       preparedVideo: prepared && { ...prepared, subtitles: Boolean(choices) },
       metadata: { title }, createPlayer: options => {
         const player = new Engine({ ...options, wasmBaseUrl: engineBase.href.replace(/\/$/, '') });
-        if (media.groupTransport && opening) { volumes.set(player, player.getVolume()); player.setVolume(0); }
+        if ((media.groupTransport || media.startPaused) && opening) { volumes.set(player, player.getVolume()); player.setVolume(0); }
         return player;
       } });
     let releaseText: (() => void) | undefined;
@@ -434,7 +436,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       await hybrid.play(selected);
       if (media.libraryAudio && media.startTime) await hybrid.seek(media.startTime);
       opening = false;
-      if (media.groupTransport) {
+      if (media.groupTransport || media.startPaused) {
         await hybrid.pause();
         for (const [player, volume] of volumes) player.setVolume(volume);
       }
@@ -525,7 +527,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
             else onError(t('player:decoderFailed'));
           });
           presentation.activate();
-          const volume = media.groupTransport ? player.getVolume() : undefined;
+          const volume = media.groupTransport || media.startPaused ? player.getVolume() : undefined;
           if (volume !== undefined) player.setVolume(0);
           if (startAtMs !== undefined) await waitForMedia(navigation.seekMilliseconds(startAtMs), signal);
           await waitForMedia(player.play(initialAudioId === undefined ? undefined

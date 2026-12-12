@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
 import { HOST_PLAYBACK_MIME_TYPES } from '../../apps/web/src/playback-probe.ts';
 import { buildDiscoveredSourcePlugins, type RawDiscoveredPlugin } from '../../packages/host-core/src/index.ts';
-import { createMemoryBackend, type CrossSourceWatchEvent, type QualityOption, type SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
+import { createMemoryBackend, type CrossSourceWatchEvent, type QualityOption, type SourcePreparedStream, type SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
 import { ClientMediaStore, initializeSchema, type SqlRow, type SqlValue } from '../../packages/sqlite-engine/src/index.ts';
 
 async function readJson(req: IncomingMessage) {
@@ -80,6 +80,58 @@ test('pre-encoded options with equal bitrates preserve source identity, edition 
   await hub.update(result.id, 'stop', 13, true);
   assert.deepEqual(events, ['sdr-avc', 'provider-session/stop']);
   await hub.close();
+});
+
+test('stream refresh is single-flight, account-bound and cannot retarget or revive a stopped player', async () => {
+  const end = Date.now() + 60_000;
+  const stream: SourcePreparedStream = { id: 'opaque', selectedQualityId: 'auto', mediaSourceId: 'edition',
+    url: 'https://media.example/first', audioIndices: [3], subtitleIndices: [], hasAudio: true,
+    audioTracks: [], externalSubtitles: [], isHls: false, playMethod: 'DirectPlay', qualities: [], expiresAtMs: end };
+  const events: string[] = [];
+  let refresh = Promise.withResolvers<SourcePreparedStream>();
+  const plugin: SourcePlugin = {
+    manifest: { id: 'leased-source', name: 'Leased', version: '1.0.0', slot: 'source', sourceCapabilities: ['playback'] },
+    async connect({ user }) {
+      return {
+        serverId: 's', serverName: 'Media', userId: String(user), playable: true, async signOut() {},
+        async prepare() { return { ...stream }; },
+        async refreshStream(id) { events.push(user + '/renew/' + id); return refresh.promise; },
+        async update(id, event) { events.push(user + '/' + event + '/' + id); },
+      };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1');
+  const connect = (user: string) => hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: user,
+    values: { user, address: 'https://media.example' } });
+  const a = await connect('a'), b = await connect('b');
+  const play = (slotId: string) => hub.prepare('film', 0, [], true, { slotId });
+  const first = await play(a.slotId), other = await play(b.slotId);
+  assert.notEqual(first.id, other.id);
+  assert.ok(first.renewable);
+  const next = { ...stream, url: 'https://cdn.example/second', expiresAtMs: end + 60_000 };
+  const pending = [hub.refreshStream(first.id, end), hub.refreshStream(first.id, end)];
+  refresh.resolve(next);
+  const [renewed, shared] = await Promise.all(pending);
+  assert.deepEqual(events, ['a/renew/opaque']);
+  assert.deepEqual(renewed, shared);
+  assert.equal(renewed!.id, first.id);
+  assert.equal(renewed!.slotId, a.slotId);
+  assert.equal(renewed!.url, next.url);
+  await assert.rejects(hub.refreshStream(first.id, end), /request/);
+  for (const change of [{ id: 'other' }, { selectedQualityId: 'uhd' }, { mediaSourceId: 'another' },
+    { expiresAtMs: end }, { protectedContent: true }, { url: 'file:///local' }, { audioIndex: 9 }]) {
+    refresh = Promise.withResolvers<SourcePreparedStream>();
+    refresh.resolve({ ...next, ...change });
+    await assert.rejects(hub.refreshStream(other.id, end), /request/);
+  }
+  refresh = Promise.withResolvers<SourcePreparedStream>();
+  const late = hub.refreshStream(other.id, end);
+  await hub.update(other.id, 'stop', 5, true);
+  refresh.resolve(next);
+  await assert.rejects(late, /request/);
+  assert.equal(events.at(-1), 'b/stop/opaque');
+  await hub.close();
+  assert.equal(events.at(-1), 'a/stop/opaque');
 });
 
 test('device sign-in keeps the challenge in the hub and commits an approved slot only once', async () => {

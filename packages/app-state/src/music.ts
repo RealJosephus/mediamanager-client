@@ -7,7 +7,7 @@ export { stepMusicQueue, type QueuedTrack } from './music-queue.ts';
 export { useTrackLyrics, lyricText, type TrackLyrics } from './music-lyrics.ts';
 
 export type MusicLibraryApi = Pick<ReturnType<typeof createLibraryHub>,
-  'browseArtists' | 'browseAlbums' | 'browseTracks' | 'albumTracks' | 'lyrics' | 'prepareTrack' | 'update' | 'loadMusicQueue' | 'saveMusicQueue'> & {
+  'browseArtists' | 'browseAlbums' | 'browseTracks' | 'albumTracks' | 'lyrics' | 'prepareTrack' | 'refreshStream' | 'update' | 'loadMusicQueue' | 'saveMusicQueue'> & {
     retainPlaybackStop?(done: Promise<void>): void;
   };
 export type MusicShelf = 'artists' | 'albums' | 'tracks' | 'queue';

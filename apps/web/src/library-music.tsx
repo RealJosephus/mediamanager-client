@@ -22,6 +22,7 @@ export default function LibraryMusic({ source, slots, currentSlot, playback, exp
     lyrics: (...args) => source.call('lyrics', ...args),
     loadMusicQueue: () => source.call('loadMusicQueue'),
     saveMusicQueue: queue => source.call('saveMusicQueue', queue),
+    refreshStream: (...args) => source.call('refreshStream', ...args),
     prepareTrack: (...args) => source.call('prepareTrack', ...args),
     update: (...args) => source.call('update', ...args),
     retainPlaybackStop: source.retainPlaybackStop,

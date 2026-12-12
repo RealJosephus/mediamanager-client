@@ -231,7 +231,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
         supportsExternalAudio: !target.protectedContent, directVideoProfiles: nativeDirectVideoProfiles, watchItem: target,
       }).finally(release);
       const session: Run = { movie: target, stream, reportedAt: 0, running: Promise.resolve(), started: false, stopped: false,
-        network: { stream, position, paused: resume.paused, audioDelay: resume.audioDelay, comments: libraryCommentMedia(hub, target),
+        network: { stream, position, refreshStream: hub.refreshStream, paused: resume.paused, audioDelay: resume.audioDelay, comments: libraryCommentMedia(hub, target),
           restoreAudio: resume.audioStreamIndex, restoreSubtitle: resume.subtitleStreamIndex,
           async switchStream(change, delay) {
             if (session.stopped || !session.seen || playerRef.current !== session) return;

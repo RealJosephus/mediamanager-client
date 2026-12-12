@@ -1,3 +1,4 @@
+import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
 import { activeMediaSegment, skipSegmentLabel } from '@mediamanager/app-state/timeline';
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
@@ -50,6 +51,8 @@ interface Attempt {
   player?: LibraryPlayer;
   sample?: () => void;
   stoppedSessionId?: string;
+  retiring?: Promise<void>;
+  resume?: { clock: TransportState; tracks: ReturnType<typeof trackSelection> };
 }
 interface StartOptions { position?: number; paused?: boolean; quality?: QualityOption; audioStreamIndex?: number }
 type PlayerError = 'library:playbackLimit' | 'library:unsupported' | 'library:playError' | 'library:reportError' | 'library:tapToPlay' | 'library:trackError' | 'library:outputError'
@@ -75,6 +78,22 @@ function trackSelection(player: LibraryPlayer, stream: LibraryStream) {
   };
 }
 
+async function restoreTracks(player: LibraryPlayer, stream: LibraryStream, tracks: ReturnType<typeof trackSelection>,
+  delays: { audio: number; subtitle: number }, signal: AbortSignal) {
+  async function restore(menu: LibraryPlayer['audio'] | LibraryPlayer['captions'], index: number | undefined, indices: readonly number[]) {
+    if (!menu || index === undefined || signal.aborted) return;
+    const match = menu.tracks.find(track => track.index === index)
+      ?? (indices.length === menu.tracks.length ? menu.tracks[indices.indexOf(index)] : undefined);
+    const id = index === -1 ? -1 : match?.id;
+    if (id !== undefined && menu.selected() !== id) await menu.select(id);
+  }
+  if (stream.playMethod === 'DirectPlay' && !player.switchAudioRequiresNewSession)
+    await restore(player.audio, tracks.audio, stream.externalAudio?.length ? stream.audioTracks.map(track => track.index) : stream.audioIndices);
+  await restore(player.captions, tracks.subtitle, stream.subtitleIndices);
+  if (!signal.aborted && delays.audio) await player.audio?.delay?.(delays.audio);
+  if (!signal.aborted && delays.subtitle) await player.captions?.delay(delays.subtitle);
+}
+
 export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped, playback = browserPlayback, group, groupControls }: {
   movie: LibraryMovie | { type: 'channel'; id: string; title: string; slotId: string };
   source: ReturnType<typeof openLibrarySource>;
@@ -92,6 +111,8 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
   useForegroundPlayback(phase !== 'idle');
   const [state, setState] = useState<TransportState>(idle), [immersive, setImmersive] = useState(false);
   const [audioDelay, setAudioDelay] = useState(0), [subtitleDelay, setSubtitleDelay] = useState(0);
+  const delays = useRef({ audio: 0, subtitle: 0 });
+  delays.current = { audio: audioDelay, subtitle: subtitleDelay };
   const [error, setError] = useState<PlayerError>();
   const live = movie.type === 'channel';
   const position = live ? 0 : movie.position;
@@ -102,13 +123,13 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     const active = attempt.current;
     attempt.current = null;
     if (!active) return Promise.resolve(false);
-    const snapshot = active.player?.state();
+    const snapshot = active.player?.state() ?? active.resume?.clock;
     // Both the media element and the decoder release their clocks during teardown.
-    const tracks = active.stream && active.player && trackSelection(active.player, active.stream);
+    const tracks = active.stream && active.player ? trackSelection(active.player, active.stream) : active.resume?.tracks;
     active.controller.abort();
     const shouldReport = active.stream && active.stoppedSessionId !== active.stream.id;
     if (shouldReport && active.stream) active.stoppedSessionId = active.stream.id;
-    const cleanup = () => active.player?.destroy() ?? active.opening?.then(player => player.destroy(), () => {});
+    const cleanup = () => active.retiring ?? active.player?.destroy() ?? active.opening?.then(player => player.destroy(), () => {});
     const stream = active.stream;
     const report = (clock = snapshot) => shouldReport && stream
       ? source.call('update', stream.id, 'stop', finalPosition ?? clock?.time ?? position, clock?.paused ?? true, tracks, completed || clock?.ended === true)
@@ -166,8 +187,14 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     attempt.current = active;
     const signal = active.controller.signal;
     const startPosition = options.position ?? group?.position ?? position;
-    setPhase('opening'); setError(undefined); setAudioDelay(0); setSubtitleDelay(0);
+    setPhase('opening'); setError(undefined);
+    if (!active.resume) { setAudioDelay(0); setSubtitleDelay(0); }
     try {
+      if (active.retiring) {
+        await active.retiring;
+        active.retiring = undefined;
+        if (signal.aborted) return;
+      }
       if (!active.stream) {
         active.videoLimits = live ? undefined : await playback.videoLimits?.();
         if (signal.aborted) return;
@@ -198,7 +225,31 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       }
       if (signal.aborted) return;
       const stream = active.stream;
-      if (live) {
+      if (stream.expiresAtMs !== undefined) {
+        if (stream.expiresAtMs <= Date.now()) throw Error('expired');
+        const expire = () => {
+          if (signal.aborted) return;
+          group?.failed();
+          setError(live ? 'library:livePlaybackError' : 'library:playError');
+          void finish();
+        };
+        const releaseLease = watchStreamLease(stream, (id, deadline) => source.call('refreshStream', id, deadline), next => {
+          if (signal.aborted || attempt.current !== active) return;
+          const previous = active.player;
+          if (!previous || previous.state().ended) return expire();
+          const clock = previous.state();
+          // Keep the source session and its watch binding alive across decoder lifetimes.
+          const replacement: Attempt = { controller: new AbortController(), stream: next, videoLimits: active.videoLimits,
+            resume: { clock, tracks: trackSelection(previous, stream) } };
+          attempt.current = replacement;
+          active.controller.abort();
+          replacement.retiring = Promise.resolve().then(() => previous.destroy());
+          setImmersive(false);
+          void start({ position: live ? 0 : clock.time, paused: clock.paused }, true);
+        }, expire);
+        signal.addEventListener('abort', releaseLease, { once: true });
+      }
+      if (live && !active.resume) {
         await source.call('update', stream.id, 'opening', 0, true);
         if (signal.aborted) return;
       }
@@ -218,23 +269,22 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
         spatialVideo: { fileName: stream.spatialVideo?.fileName ?? edition?.spatialVideo?.fileName,
           packing: stream.spatialVideo?.packing ?? edition?.spatialVideo?.packing },
       } : undefined;
-      active.opening = playback.open(container, frame, { ...active.stream, headsetMovie, protectedContent, title: movie.title, startTime: startPosition,
+      active.opening = playback.open(container, frame, { ...active.stream, headsetMovie, protectedContent, title: movie.title, startTime: startPosition, startPaused: options.paused || !!active.resume,
         renewMatroskaWindows: stream.matroskaWindows?.expiresAtMs ? () => source.call('renewMatroskaWindows', stream.id) : undefined,
         groupTransport: group && groupTransport(group),
         hasTimelinePreview: 'timelinePreview' in movie && stream.mediaSourceId === movie.versionId && Boolean(movie.timelinePreview) },
         signal, playbackFailed, () => { if (!signal.aborted) setError('library:trackError'); });
       const player = await active.opening;
       active.opening = undefined;
-      if (signal.aborted) {
-        await player.destroy();
-        if (active.stoppedSessionId !== stream.id) {
-          active.stoppedSessionId = stream.id;
-          await source.call('update', stream.id, 'stop', startPosition, true).catch(() => {});
-        }
-        return;
-      }
+      // stop() owns the pending open promise and its decoder cleanup.
+      if (signal.aborted) return;
       active.player = player;
       if (failed) throw new Error('playback');
+      if (active.resume) {
+        await restoreTracks(player, stream, active.resume.tracks, delays.current, signal)
+          .catch(() => { if (!signal.aborted) setError('library:trackError'); });
+        if (!signal.aborted && !options.paused && !group && player.state().paused) await player.play();
+      }
       if ((options.paused || group) && !player.state().paused) await player.pause();
       if (signal.aborted) return;
       let previous = player.state();
@@ -243,7 +293,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       let previousFilterTarget = player.filterTarget;
       let previousHeadsetOptions: string | undefined;
       setState(previous);
-      const started = source.call('update', stream.id, 'start', previous.time, previous.paused, trackSelection(player, stream));
+      const started = source.call('update', stream.id, active.resume ? 'progress' : 'start', previous.time, previous.paused, trackSelection(player, stream));
       let lastCheck = performance.now(), sending = false, changed = false;
       function progress(immediate: boolean) {
         if (signal.aborted) return;
@@ -299,7 +349,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       // Some mobile browsers require another gesture after asynchronous server negotiation.
       if (reason instanceof DOMException && reason.name === 'NotAllowedError') {
         setError(live ? 'library:liveTapToPlay' : 'library:tapToPlay');
-        if (live) await stop().catch(() => {});
+        if (live || active.resume || active.stream?.expiresAtMs !== undefined) await stop().catch(() => {});
       }
       else {
         group?.failed();

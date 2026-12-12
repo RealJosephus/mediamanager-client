@@ -19,6 +19,7 @@
     "./renditions": "./src/renditions.ts",
     "./schema-fields": "./src/schema-fields.tsx",
     "./realtime-sockets": "./src/realtime-sockets.ts",
+    "./stream-lease": "./src/stream-lease.ts",
     "./sync-play": "./src/sync-play.ts",
     "./sync-play-view": "./src/sync-play-view.ts",
     "./timeline": "./src/timeline.ts"

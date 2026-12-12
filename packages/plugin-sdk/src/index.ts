@@ -607,6 +607,9 @@ export interface SourceSession {
   ): Promise<SourcePreparedStream>;
   /** Negotiate a replacement after the outgoing playback has stopped. */
   selectQuality?(optionId: string, positionMs: number, request: SourceQualityRequest): Promise<SourcePreparedStream>;
+  /** Renew the current authorization without allocating a new playback session.
+   * Keep the same id, edition, quality, track selection and protection. Return
+   * the complete stream with new URLs and a later absolute expiresAtMs. */
   refreshStream?(sessionId: string): Promise<SourcePreparedStream>;
   /** Recheck this slot's approval and return the current ticket, renewing near expiry. */
   renewMatroskaWindows?(sessionId: string, initialEndpoint: string): Promise<SourceMatroskaWindows | undefined>;
