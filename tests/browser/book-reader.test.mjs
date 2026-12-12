@@ -149,7 +149,9 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
     getComputedStyle(document.querySelector(name)).opacity === '0'));
   assert.equal(await content.evaluate(el => getComputedStyle(el).cursor), 'none');
   const inView = await chapter('The first chapter');
-  await inView.locator('body').click({ position: { x: 15, y: 120 } });
+  const paragraph = await inView.getByText('MediaManager reader fixture', { exact: true }).boundingBox();
+  assert.ok(paragraph && paragraph.height > 0);
+  await page.mouse.move(paragraph.x + paragraph.width / 2, paragraph.y + paragraph.height / 2);
   await page.locator('.book-reader:not(.inactive)').waitFor();
   await page.getByRole('button', { name: 'Exit full screen' }).click();
   await page.locator('.book-reader:not(.expanded)').waitFor();
