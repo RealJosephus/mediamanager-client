@@ -1,4 +1,5 @@
 import { mediaLanguageName, mediaTrackLabel, message as t } from '@mediamanager/i18n';
+import { createRenditions, type Renditions, type VideoVariant } from '@mediamanager/app-state/renditions';
 import { attachVideoTextTracks, openWebPlayback, type NativePlaybackSource } from '@mediamanager/libmedia-custom/native-playback';
 import type { LocalCaption } from '@mediamanager/libmedia-custom/local-library';
 import { subRipToWebVtt } from '@mediamanager/libmedia-custom/subrip';
@@ -34,7 +35,10 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
   setVolume(value: number): void;
   getSelectedVideoStreamId(): number;
   bufferedCue: MatroskaPreviewSource['bufferedCue'];
-  getStats(): { width: number; height: number; videocodec: string; videoFrameRenderCount: bigint; videoFrameDropCount: number };
+  getStats(): { width: number; height: number; videocodec: string; videoFrameRenderCount: bigint; videoFrameDropCount: number;
+    bandwidth: number; videoPacketQueueLength: number; videoEncodeFramerate: number };
+  getVideoList(): Promise<{ list: VideoVariant[]; selectedIndex: number }>;
+  selectVideo(index: number, smooth: boolean, waitForPresentation: boolean): Promise<void>;
   getHybridAudioStreamId(): number;
   readonly currentTime: bigint;
   on(event: string, handler: () => void): void;
@@ -74,6 +78,7 @@ export function audioTrackLabel(track: AudioTrack) {
 }
 
 export interface FilePlayback {
+  renditions?: Renditions;
   filterTarget?: import('@mediamanager/host-core/playback-filters').FilterTarget;
   shaderTarget?: ShaderTarget;
   video?: HTMLVideoElement;
@@ -464,7 +469,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           if (media.audioIndex !== undefined) {
             initialAudioId = player.getStreams().find(stream => stream.mediaType === 'Audio' && stream.index === media.audioIndex)?.id;
           }
-          if (failure === undefined && !media.isLive && !media.isHls && typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function') {
+          if (failure === undefined && !media.isLive && !media.isHls && media.extension !== 'mpd' && typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function') {
             const id = player.getHybridAudioStreamId();
             if (id !== -1) embeddedIndex = initialAudioId !== undefined ? media.audioIndex : player.getStreams().find(stream => stream.id === id)?.index;
           }
@@ -510,7 +515,41 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           const audio = playerAudioTracks(player);
           destroyPlayer = audio.destroy;
           const video = player.isMSE() ? host.querySelector('video') ?? undefined : undefined;
-          return { video, cuePreview: cuePreview(player),
+          const manifest = media.isHls || media.extension === 'mpd' || media.extension === 'm3u8'
+            ? await waitForMedia(player.getVideoList(), signal) : undefined;
+          function bufferedSeconds() {
+            if (video) {
+              const ranges = video.buffered;
+              for (let i = 0; i < ranges.length; ++i) {
+                if (ranges.start(i) <= video.currentTime && video.currentTime <= ranges.end(i)) return ranges.end(i) - video.currentTime;
+              }
+            }
+            const stats = player.getStats();
+            return stats.videoEncodeFramerate > 0 ? stats.videoPacketQueueLength / stats.videoEncodeFramerate : 0;
+          }
+          const variants = manifest && createRenditions(manifest.list, manifest.selectedIndex, async index => {
+            const remaining = Number(player.getDuration() - player.currentTime) / 1000;
+            // If all segments were prefetched, reload the locked rendition at the current clock.
+            const smooth = !!media.isLive || (!paused && remaining > bufferedSeconds() + 0.5);
+            await waitForMedia(player.selectVideo(index, smooth, false), filterLife.signal);
+            const after = await waitForMedia(player.getVideoList(), filterLife.signal);
+            if (after.selectedIndex !== index) throw new Error('Video rendition switch failed');
+          }, filterLife.signal);
+          if (variants) {
+            let last = player.currentTime;
+            const timer = window.setInterval(() => {
+              const position = player.currentTime;
+              const stalled = position === last;
+              last = position;
+              if (paused || ended || filterLife.signal.aborted) return;
+              const buffer = bufferedSeconds();
+              if (!media.isLive && Number(player.getDuration() - position) / 1000 <= buffer + 0.5) return;
+              void variants.sample({ bitsPerSecond: player.getStats().bandwidth * 8, bufferedSeconds: buffer,
+                stalled: stalled && buffer < 0.5 }).catch(() => { /* Keep the last confirmed variant on a transient fetch failure. */ });
+            }, 1000);
+            filterLife.signal.addEventListener('abort', () => window.clearInterval(timer), { once: true });
+          }
+          return { video, renditions: variants?.controls, cuePreview: cuePreview(player),
             filterTarget: browserPlaybackFilters({ video, lifetime: filterLife.signal,
               elementAudio: player.isMSE() && player.getSelectedAudioStreamId() >= 0 ? video : undefined,
               pcm: player.isMSE() ? undefined : () => decodedPcmOutput(player) }),

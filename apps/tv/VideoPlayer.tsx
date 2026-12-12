@@ -58,7 +58,8 @@ export interface PlaybackState {
   ended: boolean;
   outputMode?: OutputMode;
   outputNotice?: string;
-  statistics?: { output?: string; hardwareDecoder?: string; videoCodec?: string };
+  statistics?: { output?: string; hardwareDecoder?: string; videoCodec?: string; context?: string; mediaType?: string;
+    width?: number; height?: number; sourceFps?: number; dropped?: number; transfer?: string };
 }
 export interface NetworkPlayback {
   comments?: CommentMedia;
@@ -430,8 +431,16 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
           <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{error}</Text>
         </View> : null}
         {statistics && state?.statistics ? <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">
-          {[state.statistics.output, state.statistics.hardwareDecoder, state.statistics.videoCodec].filter(Boolean).join(" · ")}
+          {[state.statistics.output, state.statistics.context, state.statistics.hardwareDecoder, state.statistics.mediaType,
+            state.statistics.videoCodec, state.statistics.transfer,
+            state.statistics.width && state.statistics.height ? state.statistics.width + ' × ' + state.statistics.height : undefined,
+            state.statistics.sourceFps ? Number(state.statistics.sourceFps.toFixed(3)) + ' fps' : undefined,
+            state.statistics.dropped != null ? t('player:droppedFrames') + ' ' + state.statistics.dropped : undefined].filter(Boolean).join(" · ")}
         </Text> : null}
+        {statistics && network && <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">
+          {[network.stream.slotId, network.stream.mediaSourceId, network.stream.selectedQualityId,
+            network.stream.streamStripStats?.deliveryMode, network.stream.streamStripStats?.fallbackReason].filter(Boolean).join(" · ")}
+        </Text>}
         {statistics && formattedNotice ? <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">{formattedNotice}</Text> : null}
         {filterControls}
         {!!state?.trackRevision && state.videoShaderAvailable && !network?.stream.protectedContent &&

@@ -933,6 +933,10 @@ export interface QualityOption {
   bitrate?: number;
   width?: number;
   height?: number;
+  frameRate?: number;
+  hdr?: string;
+  tierHint?: 'audio' | 'low' | 'medium' | 'high' | 'ultra' | 'original' | 'auto';
+  deliveryKind?: 'original' | 'transcode' | 'rendition' | 'preencoded';
   codec?: string;
   original: boolean;
   auto?: boolean;

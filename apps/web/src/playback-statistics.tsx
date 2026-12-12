@@ -19,7 +19,14 @@ export interface PlaybackStatistics {
   streamStripStats?: SourceStreamStripStats;
 }
 
-export function StatisticsPanel({ read, source }: { read: () => PlaybackStatistics | Promise<PlaybackStatistics>; source?: string }) {
+interface StreamSummary {
+  slotId?: string;
+  mediaSourceId?: string;
+  quality?: string;
+  rendition?: string;
+}
+
+export function StatisticsPanel({ read, source, stream }: { read: () => PlaybackStatistics | Promise<PlaybackStatistics>; source?: string; stream?: StreamSummary }) {
   const t = useMessages();
   const [open, setOpen] = useState(false);
   const [stats, setStats] = useState<PlaybackStatistics>();
@@ -39,6 +46,8 @@ export function StatisticsPanel({ read, source }: { read: () => PlaybackStatisti
     return () => { active = false; clearTimeout(timer); };
   }, [open, read]);
   const rows: [string, string | number | undefined][] = stats ? [
+    ['Connection slot', stream?.slotId], ['Media source', stream?.mediaSourceId],
+    [t('library:quality'), stream?.quality], ['Active rendition', stream?.rendition],
     [t('player:source'), source ?? t('player:localFile')], [t('player:pipeline'), stats.pipeline], [t('player:fallbackReason'), stats.fallback], [t('player:mediaType'), stats.mediaType],
     [t('player:videoCodec'), stats.videoCodec], [t('player:gpuContext'), stats.context], [t('player:hardwareDecoder'), stats.hardwareDecoder],
     [t('player:headsetCompute'), stats.headsetCompute],

@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createRenditions } from '../../packages/app-state/src/renditions.ts';
+
+const list = [
+  { width: 1280, height: 720, bandwidth: 4e6, codec: 'avc1.42e01e,mp4a.40.2', frameRate: 59.94 },
+  { width: 1920, height: 1080, bandwidth: 9e6 },
+  { width: 640, height: 360, bandwidth: 900000 },
+];
+const slow = { bufferedSeconds: 1, bitsPerSecond: 1400000, stalled: false };
+const fast = { bufferedSeconds: 8, bitsPerSecond: 24000000, stalled: false };
+
+test('ABR uses buffer pressure, measured throughput and recovery hysteresis in manifest index order', async () => {
+  const calls: number[] = [];
+  const { controls, sample } = createRenditions(list, 1, async index => { calls.push(index); }, new AbortController().signal)!;
+  assert.equal(controls.selected(), 'abr');
+  assert.equal(controls.options[1]?.label, '720p60 · 4 Mbps · avc1.42e01e');
+  await sample({ ...slow, bufferedSeconds: 9, bitsPerSecond: 0 });
+  await sample(slow);
+  assert.deepEqual(calls, []);
+  await sample(slow);
+  assert.equal(controls.current().height, 360);
+  for (let i = 0; i < 4; i++) await sample(fast);
+  assert.deepEqual(calls, [2]);
+  await sample(fast);
+  assert.deepEqual(calls, [2, 0]);
+  await controls.select('variant:1');
+  await sample({ ...slow, stalled: true });
+  assert.equal(controls.current().height, 1080);
+  await controls.select('abr');
+  await sample({ ...slow, stalled: true });
+  assert.deepEqual(calls, [2, 0, 1, 2]);
+  assert.equal(controls.selected(), 'abr');
+});
+
+test('a later lock wins over a pending switch and failed or aborted requests retain the confirmed variant', async () => {
+  const signal = new AbortController(), gate = Promise.withResolvers<void>();
+  const calls: number[] = [];
+  const { controls, sample } = createRenditions(list, 0, async index => {
+    calls.push(index);
+    if (index === 0) throw new Error('playlist unavailable');
+    await gate.promise;
+  }, signal.signal)!;
+  const automatic = sample({ ...slow, stalled: true });
+  await Promise.resolve();
+  const manual = controls.select('variant:1');
+  assert.deepEqual(calls, [2]);
+  gate.resolve();
+  await Promise.all([automatic, manual]);
+  assert.deepEqual(calls, [2, 1]);
+  await assert.rejects(controls.select('variant:0'), /playlist unavailable/);
+  await assert.rejects(controls.select('variant:50'), /Unknown/);
+  assert.equal(controls.selected(), 'variant:1');
+  signal.abort();
+  await assert.rejects(controls.select('abr'), { name: 'AbortError' });
+  assert.equal(controls.current().height, 1080);
+});
+
+test('single representations have no switch and indistinguishable manifest labels stay addressable', () => {
+  const signal = new AbortController().signal;
+  assert.equal(createRenditions([list[0]!], 0, async () => {}, signal), undefined);
+  const { controls } = createRenditions([{ height: 480 }, { height: 480 }], 1, async () => {}, signal)!;
+  assert.equal(controls.selected(), 'variant:1');
+  assert.deepEqual(controls.options.map(choice => choice.label), ['480p · #1', '480p · #2']);
+});

@@ -207,6 +207,32 @@
    /** Preferred embedded audio stream for independent playback beside native video, or -1. */
    public getHybridAudioStreamId(): number {
      if (defined(ENABLE_MSE) && support.mse && support.audioWorklet && this.formatContext
+@@ -3925,5 +3931,5 @@
+    * @returns 
+    */
+-  public async selectVideo(id: number, smooth?: boolean) {
++  public async selectVideo(id: number, smooth?: boolean, waitForPresentation = true) {
+     if (defined(ENABLE_PROTOCOL_HLS) && this.isHls() || defined(ENABLE_PROTOCOL_DASH) && this.isDash()) {
+       logger.info(`call IOThread selectVideo, index: ${id}, taskId: ${this.taskId}`)
+@@ -3956,7 +3962,15 @@
+       }
+       else {
+-        const start = await AVPlayer.IOThread.selectVideo(this.taskId, id)
+-        this.status = this.lastStatus
+-        if (start >= 0) {
++        let start = -1
++        try {
++          start = await AVPlayer.IOThread.selectVideo(this.taskId, id)
++        }
++        finally {
++          if (this.status === AVPlayerStatus.CHANGING) {
++            this.status = this.lastStatus
++          }
++        }
++        // A paused or ended clock may never cross the next segment boundary.
++        if (waitForPresentation && start >= 0) {
+           const task = this.changingStreamPending.find((task) => {
+             return task.mediaType === AVMediaType.AVMEDIA_TYPE_VIDEO
 diff --git a/packages/avformat/package.json b/packages/avformat/package.json
 --- a/packages/avformat/package.json
 +++ b/packages/avformat/package.json

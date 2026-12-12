@@ -676,23 +676,26 @@ test('switches between movie versions with independent resume positions and chap
   await page.getByRole('button', { name: 'Sign in' }).waitFor();
 });
 
-test('switches between original playback and server HLS transcoding and clears active encodings', { timeout: 90000 }, async t => {
+test('switches server quality and locks a local HLS rendition without opening another encoding', { timeout: 90000 }, async t => {
   const player = await listen(t, await createPlayerServer());
   const directory = await mkdtemp(join(tmpdir(), 'mm-library-hls-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const directFile = join(directory, 'original.webm');
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=8',
-    '-f', 'lavfi', '-i', 'sine=frequency=480:sample_rate=48000', '-t', '12',
+    '-f', 'lavfi', '-i', 'sine=frequency=480:sample_rate=48000', '-t', '24',
     '-c:v', 'libvpx', '-c:a', 'libopus', '-threads', '1', '-g', '8', directFile]);
   const directBytes = await readFile(directFile);
-  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=8',
-    '-f', 'lavfi', '-i', 'sine=frequency=960:sample_rate=48000', '-t', '12',
-    '-c:v', 'libx264', '-profile:v', 'baseline', '-c:a', 'aac', '-threads', '1',
-    '-g', '8', '-keyint_min', '8', '-sc_threshold', '0', '-bf', '0',
-    '-f', 'hls', '-hls_time', '3', '-hls_playlist_type', 'vod', '-hls_segment_type', 'fmp4',
-    '-hls_fmp4_init_filename', 'init.mp4', '-hls_segment_filename', 'seg%d.m4s', 'transcode.m3u8'], { cwd: directory });
-  const initBytes = await readFile(join(directory, 'init.mp4'));
-  const segmentBytes = await Promise.all([0, 1, 2, 3].map(i => readFile(join(directory, `seg${i}.m4s`))));
+  const renditions = new Map();
+  for (const [name, size] of [['main', '128x72'], ['low', '96x54']]) {
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=' + size + ':rate=8',
+      '-f', 'lavfi', '-i', 'sine=frequency=960:sample_rate=48000', '-t', '24',
+      '-c:v', 'libx264', '-profile:v', 'baseline', '-c:a', 'aac', '-threads', '1',
+      '-g', '8', '-keyint_min', '8', '-sc_threshold', '0', '-bf', '0',
+      '-f', 'hls', '-hls_time', '3', '-hls_playlist_type', 'vod', '-hls_segment_type', 'fmp4',
+      '-hls_fmp4_init_filename', name + '.mp4', '-hls_segment_filename', name + '%d.m4s', name + '.m3u8'], { cwd: directory });
+    renditions.set(name, { init: await readFile(join(directory, name + '.mp4')),
+      segments: await Promise.all(Array.from({ length: 8 }, (_, i) => readFile(join(directory, name + i + '.m4s')))) });
+  }
 
   const user = 'a'.repeat(32), token = 'b'.repeat(32), itemId = '7'.repeat(32);
   const requests = [];
@@ -720,24 +723,28 @@ test('switches between original playback and server HLS transcoding and clears a
     if (url.pathname === `/media/videos/${itemId}/master.m3u8` && url.searchParams.get('ApiKey') === token) {
       const playlist = ['#EXTM3U', '#EXT-X-VERSION:7',
         '#EXT-X-STREAM-INF:BANDWIDTH=720000,RESOLUTION=128x72,CODECS="avc1.42e01e,mp4a.40.2"',
-        `main.m3u8?ApiKey=${token}`].join('\r\n') + '\r\n';
+        `main.m3u8?ApiKey=${token}`,
+        '#EXT-X-STREAM-INF:BANDWIDTH=200000,RESOLUTION=96x54,CODECS="avc1.42e01e,mp4a.40.2"',
+        `low.m3u8?ApiKey=${token}`].join('\r\n') + '\r\n';
       res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' }).end(playlist);
       return;
     }
-    if (url.pathname === `/media/videos/${itemId}/main.m3u8` && url.searchParams.get('ApiKey') === token) {
+    const name = /^\/media\/videos\/[^/]+\/(main|low)\.m3u8$/.exec(url.pathname)?.[1];
+    if (name && url.searchParams.get('ApiKey') === token) {
       const lines = ['#EXTM3U', '#EXT-X-PLAYLIST-TYPE:VOD', '#EXT-X-VERSION:7', '#EXT-X-TARGETDURATION:3', '#EXT-X-MEDIA-SEQUENCE:0',
-        `#EXT-X-MAP:URI="hls1/main/-1.mp4?ApiKey=${token}"`];
-      for (let i = 0; i < segmentBytes.length; i++) {
-        lines.push('#EXTINF:3.000000, nodesc', `hls1/main/${i}.mp4?ApiKey=${token}`);
+        `#EXT-X-MAP:URI="hls1/${name}/-1.mp4?ApiKey=${token}"`];
+      for (let i = 0; i < renditions.get(name).segments.length; i++) {
+        lines.push('#EXTINF:3.000000, nodesc', `hls1/${name}/${i}.mp4?ApiKey=${token}`);
       }
       lines.push('#EXT-X-ENDLIST', '');
       res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' }).end(lines.join('\r\n'));
       return;
     }
-    const segMatch = /^\/media\/videos\/[^/]+\/hls1\/main\/(-?\d+)\.mp4$/.exec(url.pathname);
+    const segMatch = /^\/media\/videos\/[^/]+\/hls1\/(main|low)\/(-?\d+)\.mp4$/.exec(url.pathname);
     if (segMatch && url.searchParams.get('ApiKey') === token) {
-      const index = Number(segMatch[1]);
-      const payload = index === -1 ? initBytes : segmentBytes[index];
+      const { init, segments } = renditions.get(segMatch[1]);
+      const index = Number(segMatch[2]);
+      const payload = index === -1 ? init : segments[index];
       if (!payload) { json(404, {}); return; }
       res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': payload.length }).end(payload);
       return;
@@ -750,7 +757,7 @@ test('switches between original playback and server HLS transcoding and clears a
     if (url.pathname === '/media/Users/' + user + '/Items') {
       json(200, { Items: [{ Id: itemId, Type: 'Movie', Name: 'Adaptive Film', ProductionYear: 2026 }], TotalRecordCount: 1, StartIndex: 0 });
     } else if (url.pathname === '/media/Users/' + user + '/Items/' + itemId) {
-      json(200, { Id: itemId, Type: 'Movie', Name: 'Adaptive Film', ProductionYear: 2026, RunTimeTicks: 120000000, UserData: { PlaybackPositionTicks: 0 } });
+      json(200, { Id: itemId, Type: 'Movie', Name: 'Adaptive Film', ProductionYear: 2026, RunTimeTicks: 240000000, UserData: { PlaybackPositionTicks: 0 } });
     } else if (url.pathname === '/media/Items/' + itemId + '/PlaybackInfo') {
       const sessionId = String(++negotiations).padStart(32, 'c');
       const allowDirect = body.EnableDirectPlay !== false;
@@ -792,7 +799,27 @@ test('switches between original playback and server HLS transcoding and clears a
   const stats = page.locator('.playback-stats');
   await stats.locator('summary').click();
   await stats.getByText('Tier 4 · Server HLS transcode', { exact: true }).waitFor();
+  await stats.getByText(itemId, { exact: true }).waitFor();
   await stats.locator('summary').click();
+
+  await pause.click();
+  const play = page.getByRole('button', { name: 'Play', exact: true });
+  await play.waitFor();
+  const clock = () => page.evaluate(() => Number(window.AVPlayer.Instances[0].currentTime));
+  const before = await clock();
+  await chooseTrack(quality, /^54p · 200 kbps/);
+  await quality.getByRole('button', { name: /54p · 200 kbps/ }).waitFor();
+  assert.ok(Math.abs((await clock()) - before) < 400);
+  await play.click();
+  await page.waitForFunction(() => document.querySelector('.surface video')?.videoWidth === 96
+    || window.AVPlayer.Instances.some(instance => !instance.isMSE() && instance.getStats().width === 96));
+  await outputTone(page, 960);
+  assert.ok(requests.some(({ url }) => url.pathname.endsWith('/low/-1.mp4')));
+  assert.ok(requests.some(({ url }) => /\/low\/\d+\.mp4$/.test(url.pathname)));
+  await chooseTrack(quality, 'Auto (ABR)');
+  await quality.getByRole('button', { name: /Auto \(ABR\)/ }).waitFor();
+  assert.equal(negotiations, 2);
+  assert.equal(requests.filter(({ url }) => url.pathname.endsWith('/Stopped')).length, 1);
 
   await page.getByRole('button', { name: 'Stop playback' }).click();
   await page.getByRole('button', { name: 'Start playback', exact: true }).or(page.getByRole('button', { name: 'Resume playback' })).first().waitFor();

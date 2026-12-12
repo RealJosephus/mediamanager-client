@@ -1,0 +1,110 @@
+import type { QualityOption } from '@mediamanager/plugin-sdk';
+
+export interface VideoVariant {
+  width?: number;
+  height?: number;
+  bandwidth?: number;
+  codec?: string;
+  frameRate?: number;
+  hdr?: string;
+}
+
+export interface Renditions {
+  options: readonly QualityOption[];
+  selected(): string;
+  current(): QualityOption;
+  select(id: string): Promise<void>;
+}
+
+function positive(number?: number) {
+  return number && Number.isFinite(number) && number > 0 ? number : undefined;
+}
+
+function option(variant: VideoVariant, index: number): QualityOption {
+  const width = positive(variant.width), height = positive(variant.height);
+  const bitrate = positive(variant.bandwidth), frameRate = positive(variant.frameRate);
+  const rate = bitrate && (bitrate >= 1e6 ? Number((bitrate / 1e6).toFixed(2)) + ' Mbps' : Math.round(bitrate / 1000) + ' kbps');
+  const codec = variant.codec?.split(',').map(part => part.trim()).find(part =>
+    part && !/^(?:mp4a|opus|ac-3|ec-3|flac|vorbis)/i.test(part));
+  const label = [height && height + 'p' + (frameRate ? Math.round(frameRate) : ''), variant.hdr, rate, codec].filter(Boolean).join(' · ');
+  const tierHint = !height ? undefined : height >= 2160 ? 'ultra' : height >= 1080 ? 'high' : height >= 720 ? 'medium' : 'low';
+  return { id: 'variant:' + index, label: label || '#' + (index + 1), deliveryKind: 'rendition', tierHint,
+    width, height, bitrate, frameRate, codec, hdr: variant.hdr, original: false };
+}
+
+export interface NetworkSample {
+  bitsPerSecond: number;
+  bufferedSeconds: number;
+  stalled: boolean;
+}
+
+/** Drive the active manifest only. A source's bitrate budget and playback session remain unchanged. */
+export function createRenditions(variants: readonly VideoVariant[], initial: number,
+  switchTo: (index: number) => Promise<void>, signal: AbortSignal) {
+  if (variants.length < 2 || !variants[initial]) return;
+  const manual = variants.map(option);
+  const labels = manual.map(entry => entry.label);
+  manual.forEach((entry, index) => {
+    if (labels.indexOf(entry.label) !== labels.lastIndexOf(entry.label)) entry.label += ' · #' + (index + 1);
+  });
+  const automatic: QualityOption = { id: 'abr', original: false, auto: true, label: 'Auto (ABR)', tierHint: 'auto', deliveryKind: 'rendition' };
+  const rates = manual.map((entry, index) => ({ index, rate: entry.bitrate ?? 0 }))
+    .filter(entry => entry.rate > 0).sort((a, b) => a.rate - b.rate);
+  const adaptive = rates.length > 1 && rates[0]!.rate !== rates.at(-1)!.rate;
+  let actual = initial, selected = adaptive ? automatic.id : manual[initial]!.id;
+  let estimate = 0, healthy = 0, starvation = 0, cooldown = 0, pending = 0, revision = 0;
+  let tail = Promise.resolve();
+  function change(index: number, version: number) {
+    pending++;
+    const operation = tail.then(async () => {
+      signal.throwIfAborted();
+      if (version !== revision || actual === index) return;
+      await switchTo(index);
+      signal.throwIfAborted();
+      actual = index;
+      cooldown = 5;
+    }).finally(() => { pending--; });
+    tail = operation.catch(() => {});
+    return operation;
+  }
+  const controls: Renditions = {
+    options: adaptive ? [automatic, ...manual] : manual,
+    selected: () => selected,
+    current: () => manual[actual]!,
+    async select(id) {
+      signal.throwIfAborted();
+      const index = manual.findIndex(entry => entry.id === id);
+      if (index < 0 && !(adaptive && id === automatic.id)) throw new Error('Unknown video rendition');
+      const version = ++revision;
+      healthy = starvation = estimate = 0;
+      await change(index < 0 ? actual : index, version);
+      if (version === revision) selected = id;
+    },
+  };
+  // One sample per playing second. A full buffer naturally causes idle network intervals.
+  async function sample({ bitsPerSecond, bufferedSeconds: buffer, stalled }: NetworkSample) {
+    if (signal.aborted || pending || selected !== automatic.id) return;
+    if (positive(bitsPerSecond)) {
+      const weight = bitsPerSecond < estimate ? 0.65 : 0.25;
+      estimate = estimate ? estimate * (1 - weight) + bitsPerSecond * weight : bitsPerSecond;
+    }
+    const current = manual[actual]!.bitrate ?? 0;
+    const budget = estimate * 0.75;
+    const best = rates.findLast(item => item.rate <= budget) ?? rates[0]!;
+    if (cooldown > 0) cooldown--;
+    const low = buffer < 2 && (!bitsPerSecond || budget < current);
+    starvation = low ? starvation + 1 : 0;
+    healthy = !stalled && buffer >= 5 && best.rate > current && bitsPerSecond > 0 ? healthy + 1 : 0;
+    let next: number | undefined;
+    if (stalled || starvation >= 2) {
+      const lower = rates.filter(item => item.rate < current);
+      next = (lower.findLast(item => item.rate <= budget) ?? lower[0])?.index;
+    } else if (healthy >= 3 && !cooldown) {
+      next = rates.find(item => item.rate > current && item.rate <= budget)?.index;
+    }
+    if (next === undefined) return;
+    healthy = starvation = 0;
+    await change(next, revision);
+  }
+  return { controls, sample };
+}

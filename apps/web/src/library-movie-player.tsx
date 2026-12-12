@@ -1,6 +1,7 @@
 import { activeMediaSegment, skipSegmentLabel } from '@mediamanager/app-state/timeline';
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
+import type { QualityOption } from '@mediamanager/plugin-sdk';
 import { attachGroupPlayer, groupTransport } from './library-sync-player';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
@@ -362,7 +363,18 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     '--host-top': (insets.top / scale) + 'px', '--host-right': (insets.right / scale) + 'px',
     '--host-bottom': (insets.bottom / scale) + 'px', '--host-left': (insets.left / scale) + 'px',
   } as CSSProperties;
-  const statistics = phase === 'playing' && player && <StatisticsPanel read={player.statistics} source={t('library:library')} />;
+  const rendition = player?.renditions;
+  const qualityLabel = (entry: QualityOption) => entry.original ? t('library:originalQuality') : entry.auto ? t('common:automatic') : entry.label;
+  const negotiated = stream?.qualities.find(entry => entry.id === stream.selectedQualityId);
+  const qualityChoices = [
+    ...(stream?.qualities ?? []).filter(entry => !rendition || entry !== negotiated)
+      .map(entry => ({ value: 'source:' + entry.id, label: qualityLabel(entry) })),
+    ...(rendition?.options ?? []).map(entry => ({ value: 'local:' + entry.id, label: entry.label })),
+  ];
+  const qualityId = rendition ? 'local:' + rendition.selected() : 'source:' + stream?.selectedQualityId;
+  const statistics = phase === 'playing' && player && <StatisticsPanel read={player.statistics} source={t('library:library')}
+    stream={{ slotId: stream?.slotId ?? movie.slotId, mediaSourceId: stream?.mediaSourceId,
+      quality: negotiated ? qualityLabel(negotiated) : undefined, rendition: rendition?.current().label }} />;
   const danmaku = !live && phase === 'playing' && player && <DanmakuPanel stage={stage} host={source.host} scope={movie.slotId}
     maskSource={player.maskSource}
     fingerprint={{ title: movie.seriesName || movie.title, seasonNumber: movie.seasonNumber, episodeNumber: movie.episodeNumber,
@@ -379,18 +391,19 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       <PlaybackFilterControls target={player.filterTarget} />
       <VideoShaderControls target={player.shaderTarget} scope={movie.slotId} />
       {!group && <PlaybackOutput player={player} onError={() => { if (active === attempt.current) setError('library:outputError'); }} />}
-      {stream && stream.qualities.length > 1 && <fieldset className="audio-options" disabled={disabled}>
+      {qualityChoices.length > 0 && <fieldset className="audio-options" disabled={disabled}>
         <legend>{t('library:quality')}</legend>
-        <ChoiceMenu<string> label={t('library:quality')} hideLabel value={stream.selectedQualityId} disabled={disabled}
-          choices={stream.qualities.map(entry => ({
-            value: entry.id,
-            label: entry.original ? t('library:originalQuality') : entry.auto ? t('common:automatic') : entry.label,
-          }))}
-          onChange={nextId => {
-            if (nextId === stream.selectedQualityId) return;
-            const chosen = stream.qualities.find(entry => entry.id === nextId);
+        {qualityChoices.length === 1 ? <span>{qualityChoices[0]!.label}</span> :
+          <ChoiceMenu<string> label={t('library:quality')} hideLabel value={qualityId} disabled={disabled}
+          choices={qualityChoices} onChange={nextId => {
+            if (nextId === qualityId) return;
+            if (rendition && nextId.startsWith('local:')) {
+              changeTrack(() => rendition.select(nextId.slice('local:'.length)));
+              return;
+            }
+            const chosen = stream?.qualities.find(entry => 'source:' + entry.id === nextId);
             if (chosen) void switchStream({ maxBitrate: chosen.bitrate });
-          }} />
+          }} />}
       </fieldset>}
       {player.captions && <SubtitleTracks captions={player.captions} select={changeTrack} delay={subtitleDelay}
         onDelay={setSubtitleDelay} onError={trackError} />}
