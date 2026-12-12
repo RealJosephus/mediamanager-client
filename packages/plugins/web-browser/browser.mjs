@@ -293,7 +293,7 @@ export async function openWorkspace(_values, context) {
         loading: t.loading, canGoBack: t.canGoBack || t.cursor > 0, canGoForward: t.canGoForward || t.cursor + 1 < t.stack.length,
         adblockPaused: t.adblockPaused, scriptsPaused: t.scriptsPaused, crashed: t.crashed })) };
     return { ...state, controls: controls(state, { panel, query, folder, editId, finding, findText, search,
-      engines: Object.keys(engines), namedProfiles: engine.namedProfiles, locale: context.locale }) };
+      engines: Object.keys(engines), namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles, locale: context.locale }) };
   }
 
   await switchProfile('default');

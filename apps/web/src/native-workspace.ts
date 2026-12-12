@@ -52,7 +52,8 @@ function load(file: string): WorkspacePlugin['openWorkspace'] {
     const { deviceId, locale, appVersion } = context;
     try {
       worker.postMessage({ port: port2, program: new URL(file, document.baseURI).href, metadata: { deviceId, locale, appVersion }, values,
-        engine: engine && { backend: engine.backend, namedProfiles: engine.namedProfiles, methods: [...methods.keys()] },
+        engine: engine && { backend: engine.backend, namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
+          methods: [...methods.keys()] },
       } satisfies WorkspaceStart, [port2]);
     } catch (reason) { close(); throw reason; }
     return {
@@ -81,7 +82,7 @@ function scopedStorage(host: LibraryHost, pluginId: string, slotId: string): Sco
 export async function nativeWorkspaces(host: LibraryHost) {
   const entries = discoverWorkspaces(load);
   if (!entries.length) return;
-  const capabilities = await invoke<{ namedProfiles: boolean }>('web_engine', { request: { operation: 'capabilities' } })
+  const capabilities = await invoke<{ namedProfiles: boolean; privateProfiles?: boolean }>('web_engine', { request: { operation: 'capabilities' } })
     .catch(() => undefined);
   const options = { availableHostCapabilities: new Set<'webEngine'>(capabilities ? ['webEngine'] : []),
     scopedStorage: (id: string, slot: string) => scopedStorage(host, id, slot), locale: navigator.language };
@@ -121,6 +122,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
         const engine = stage && capabilities && await createWebEngine({
           request: stage.request,
           namedProfiles: capabilities.namedProfiles,
+          privateProfiles: capabilities.privateProfiles,
           storage: slot => scopedStorage(host, pluginId, slot),
           async clear(slotId) { await host.storage({ operation: 'clearScope', pluginId, slotId }); },
         });

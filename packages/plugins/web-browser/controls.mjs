@@ -75,7 +75,7 @@ export function controls(state, ui) {
       break;
     case 'profiles':
       title = 'Profiles';
-      actions.push(button('createProfile', 'New private profile', { ephemeral: true }));
+      if (ui.privateProfiles) actions.push(button('createProfile', 'New private profile', { ephemeral: true }));
       if (ui.namedProfiles) forms.push(form('profile', [field('label', 'Profile name')], button('createProfile', 'Create profile')));
       for (const item of profiles) {
         const id = item.profileId;

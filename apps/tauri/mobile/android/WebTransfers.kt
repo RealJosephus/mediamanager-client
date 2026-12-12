@@ -1,0 +1,241 @@
+package dev.mediamanager.playback
+
+import android.app.Activity
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
+import android.webkit.CookieManager
+import android.webkit.URLUtil
+import android.webkit.WebView
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.UUID
+import java.util.concurrent.Executors
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** The system download listener supplies the response metadata. Never expose
+ * filesystem names or a general native message interface to the document. */
+internal class WebTransfers(host: Activity, key: String, private val profile: String) {
+    companion object {
+        private val formats = setOf("mp4", "mkv", "mov", "m4v", "webm", "avi", "ts", "m2ts", "mpeg", "mpg",
+            "flv", "mp3", "aac", "flac", "m4a", "ogg", "oga", "opus", "wav", "aiff", "alac", "wma")
+        fun playable(file: File) = file.extension.lowercase() in formats
+    }
+
+    private val root = File(host.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: host.filesDir, "Web/$key")
+    private val main = Handler(Looper.getMainLooper())
+    private val worker = Executors.newFixedThreadPool(2)
+    private val entries = linkedMapOf<String, Transfer>()
+    @Volatile private var closed = false
+
+    private inner class Transfer(val address: String, val name: String, val mime: String, val length: Long) {
+        val id = UUID.randomUUID().toString().replace("-", "")
+        val directory = File(root, id)
+        val pending = File(directory, "incoming.part")
+        @Volatile var status = "downloading"
+        @Volatile var connection: HttpURLConnection? = null
+        @Volatile var received = 0L
+        var page: WebView? = null
+
+        fun snapshot() = JSONObject().apply {
+            put("id", id)
+            put("profileId", profile)
+            put("fileName", name)
+            put("url", address.substringBefore('?').substringBefore('#'))
+            put("mimeType", mime)
+            put("receivedBytes", received)
+            if (length >= 0) put("totalBytes", length)
+            put("status", status)
+            put("playableInClient", status == "completed" && playable(File(name)))
+        }
+
+        @Synchronized fun finish(ok: Boolean) {
+            if (status != "downloading") return
+            val destination = File(directory, name)
+            if (ok && !closed && !destination.exists() && pending.renameTo(destination)) {
+                received = destination.length()
+                status = "completed"
+            } else {
+                status = "failed"
+                pending.delete()
+                directory.delete()
+            }
+        }
+
+        fun fetch(cookies: CookieManager, agent: String, referer: String?) {
+            try {
+                var url = URL(address)
+                for (redirect in 0..10) {
+                    check(!closed && WebStage.allowed(url.toString()))
+                    val http = url.openConnection() as HttpURLConnection
+                    connection = http
+                    try {
+                        http.instanceFollowRedirects = false
+                        http.connectTimeout = 15000
+                        http.readTimeout = 60000
+                        http.setRequestProperty("User-Agent", agent)
+                        http.setRequestProperty("Accept-Encoding", "identity")
+                        if (referer != null) {
+                            val origin = URL(referer)
+                            if (url.protocol == origin.protocol && url.authority == origin.authority) {
+                                http.setRequestProperty("Referer", referer.substringBefore('#'))
+                            }
+                        }
+                        cookies.getCookie(url.toString())?.let { http.setRequestProperty("Cookie", it) }
+                        val code = http.responseCode
+                        http.headerFields.entries.filter { it.key.equals("Set-Cookie", true) }.forEach { header ->
+                            header.value.forEach { cookies.setCookie(url.toString(), it) }
+                        }
+                        if (code in listOf(301, 302, 303, 307, 308)) {
+                            val next = URL(url, requireNotNull(http.getHeaderField("Location")))
+                            check(url.protocol != "https" || next.protocol == "https")
+                            url = next
+                            continue
+                        }
+                        check(code == 200)
+                        val size = http.getHeaderField("Content-Length")?.toLongOrNull()
+                        FileOutputStream(pending).use { output ->
+                            http.inputStream.use { input ->
+                                val buffer = ByteArray(64 * 1024)
+                                while (!closed && status == "downloading") {
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    output.write(buffer, 0, count)
+                                    received += count
+                                }
+                            }
+                        }
+                        finish(!closed && (size == null || size == received))
+                        return
+                    } finally {
+                        http.disconnect()
+                        connection = null
+                    }
+                }
+                finish(false)
+            } catch (_: Exception) { finish(false) }
+        }
+
+        // Read one bounded chunk per native acknowledgement. The page owns its
+        // Blob, and the closure returns bytes only through evaluateJavascript.
+        fun blob(view: WebView) {
+            page = view
+            val slot = JSONObject.quote("__transfer_" + id)
+            val source = JSONObject.quote(address)
+            view.evaluateJavascript("""
+                (() => {
+                  const value = { next: null, done: false, error: false };
+                  let acknowledge;
+                  Object.defineProperty(window, $slot, {configurable: true, value: () => {
+                    if (value.error) return 'error';
+                    if (value.next !== null) {
+                      const chunk = value.next; value.next = null; acknowledge(); return chunk;
+                    }
+                    return value.done ? 'done' : 'wait';
+                  }});
+                  fetch($source).then(async response => {
+                    const blob = await response.blob();
+                    for (let offset = 0; offset < blob.size; offset += 65536) {
+                      const part = new Uint8Array(await blob.slice(offset, offset + 65536).arrayBuffer());
+                      let binary = '';
+                      for (let i=0; i<part.length; i+=8192) binary += String.fromCharCode(...part.subarray(i,i+8192));
+                      await new Promise(resolve => { acknowledge = resolve; value.next = btoa(binary); });
+                    }
+                    value.done = true;
+                  }).catch(() => { value.error = true; });
+                  return true;
+                })()
+            """.trimIndent()) { started ->
+                if (started == "true") nextChunk(view, slot, 0) else finish(false)
+            }
+        }
+
+        private fun nextChunk(view: WebView, slot: String, waits: Int) {
+            if (closed || status != "downloading" || page !== view) return
+            view.evaluateJavascript("window[$slot]?.()") { reply ->
+                if (closed || status != "downloading" || page !== view) return@evaluateJavascript
+                val chunk = runCatching { JSONArray("[$reply]").getString(0) }.getOrNull()
+                when {
+                    chunk == "wait" && waits < 1500 -> main.postDelayed({ nextChunk(view, slot, waits + 1) }, 20)
+                    chunk == "done" -> {
+                        view.evaluateJavascript("delete window[$slot]", null)
+                        page = null
+                        worker.execute {
+                            try {
+                                if (received == 0L) pending.createNewFile()
+                                finish(length <= 0 || length == received)
+                            } catch (_: Exception) { finish(false) }
+                        }
+                    }
+                    chunk == null || chunk.length !in 4..87384 || chunk in setOf("error", "wait", "null") -> finish(false)
+                    else -> worker.execute {
+                        try {
+                            val bytes = Base64.decode(chunk, Base64.NO_WRAP)
+                            check(!closed && status == "downloading" && bytes.size in 1..65536)
+                            FileOutputStream(pending, true).use { it.write(bytes) }
+                            received += bytes.size
+                            main.post { nextChunk(view, slot, 0) }
+                        } catch (_: Exception) { finish(false) }
+                    }
+                }
+            }
+        }
+    }
+
+    fun start(view: WebView, cookies: CookieManager, address: String, agent: String?, disposition: String?, mime: String?, size: Long) {
+        if (closed || !WebStage.allowed(address.removePrefix("blob:"))) return
+        val guessed = URLUtil.guessFileName(address, disposition, mime)
+        val name = File(guessed).name.filterNot { it.isISOControl() || it == '\\' }.trim('.', ' ')
+            .takeIf { it.isNotEmpty() && it.toByteArray().size <= 240 && !it.equals("incoming.part", true) } ?: "download"
+        val item = Transfer(address, name, mime ?: "application/octet-stream", size)
+        entries[item.id] = item
+        if (!item.directory.mkdirs()) { item.finish(false); return }
+        if (address.startsWith("blob:")) item.blob(view)
+        else {
+            val userAgent = agent ?: view.settings.userAgentString
+            val referer = view.url?.takeIf { WebStage.allowed(it) }
+            worker.execute { item.fetch(cookies, userAgent, referer) }
+        }
+    }
+
+    fun detach(view: WebView) {
+        for (item in entries.values.filter { it.page === view }) { item.page = null; item.finish(false) }
+    }
+
+    fun items() = JSONArray(entries.values.map { it.snapshot() })
+
+    fun resolve(id: String): File {
+        require(WebStage.token.matches(id))
+        val directory = File(root, id)
+        check(directory.canonicalFile.parentFile == root.canonicalFile)
+        val file = requireNotNull(directory.listFiles()?.singleOrNull())
+        check(file.isFile && file.name != "incoming.part" && file.canonicalFile.parentFile == directory.canonicalFile)
+        return file
+    }
+
+    fun forget(id: String) {
+        check(entries[id]?.status != "downloading")
+        entries.remove(id)
+    }
+
+    fun delete(id: String) {
+        val file = resolve(id)
+        check(file.delete())
+        file.parentFile?.delete()
+        forget(id)
+    }
+
+    fun shutdown() {
+        closed = true
+        for (item in entries.values) {
+            item.connection?.disconnect()
+            item.finish(false)
+        }
+        worker.shutdownNow()
+        entries.clear()
+    }
+}

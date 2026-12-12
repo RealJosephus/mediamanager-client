@@ -904,6 +904,7 @@ export interface WebEngineUserscriptRegistration {
 export interface WebEngineController {
   readonly backend: WebEngineBackendKind;
   readonly namedProfiles: boolean;
+  readonly privateProfiles: boolean;
   listProfiles(): Promise<readonly WebEngineProfile[]>;
   ensureProfile(profileId: string, options?: { label?: string; ephemeral?: boolean }): Promise<WebEngineProfile>;
   deleteProfile(profileId: string): Promise<void>;

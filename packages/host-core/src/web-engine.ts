@@ -6,6 +6,7 @@ export interface WebEngineTransport {
   storage(slotId: string): ScopedStorage;
   clear(slotId: string): Promise<void>;
   namedProfiles: boolean;
+  privateProfiles?: boolean;
 }
 
 const key = /^[0-9a-f]{32}$/;
@@ -65,6 +66,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
   const controller: WebEngineController = {
     backend: 'system-webview',
     namedProfiles: transport.namedProfiles,
+    privateProfiles: transport.privateProfiles !== false,
     async listProfiles() { return [...profiles.values()]; },
     async ensureProfile(profileId, opts = {}) {
       const current = profiles.get(profileId);
@@ -73,6 +75,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
         return current;
       }
       const ephemeral = opts.ephemeral === true;
+      if (ephemeral && transport.privateProfiles === false) throw Error('In-memory profiles are unavailable');
       if (!validId(profileId) || (!ephemeral && !transport.namedProfiles)) throw Error('Invalid profile');
       const label = opts.label?.trim();
       if (!label || label.length > 80) throw Error('Enter a profile name of up to 80 characters');

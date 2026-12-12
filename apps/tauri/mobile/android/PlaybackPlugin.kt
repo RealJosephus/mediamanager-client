@@ -56,6 +56,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private var networkView: QuestStreamLease? = null
     private val stopping = mutableListOf<Invoke>()
     private var panel: WebView? = null
+    private var webStage: WebStage? = null
     private val main = Handler(Looper.getMainLooper())
     private var expiry: Runnable? = null
     private fun wakeLibrary() {
@@ -134,6 +135,10 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     }
 
     override fun load(webView: WebView) {
+        if (webView !== panel) {
+            webStage?.shutdown()
+            webStage = null
+        }
         panel = webView
         webView.setBackgroundColor(Color.TRANSPARENT)
         webView.post {
@@ -325,6 +330,48 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                     } catch (error: Exception) { invoke.reject(error.message ?: "Cannot read the selected document") }
                 }
             } catch (error: Exception) { invoke.reject(error.message ?: "Cannot read the selected document") }
+        }
+    }
+
+    @Command fun webEngine(invoke: Invoke) {
+        host.runOnUiThread {
+            try {
+                val request = invoke.getArgs()
+                when (request.getString("operation")) {
+                    "capabilities" -> {
+                        check(!host.packageManager.hasSystemFeature("android.software.leanback")) { "Web workspaces unavailable on TV" }
+                        invoke.resolve(JSObject().apply {
+                            put("namedProfiles", WebStage.multipleProfiles)
+                            put("privateProfiles", false)
+                        })
+                    }
+                    "begin" -> {
+                        val scope = request.getString("scope")
+                        require(scope.isNotBlank() && scope.length <= 512)
+                        webStage?.shutdown()
+                        webStage = WebStage(host, requireNotNull(panel), scope)
+                        invoke.resolve()
+                    }
+                    "shutdown" -> {
+                        webStage?.shutdown()
+                        webStage = null
+                        invoke.resolve()
+                    }
+                    else -> {
+                        val stage = requireNotNull(webStage) { "Web stage closed" }
+                        invoke.resolve(stage.handle(request) { file ->
+                            requireNotNull(video).open(file.absolutePath)
+                            documentRevision++
+                            clearNetwork()
+                            resetProbe()
+                            selectionError = null
+                            headsetNotice = null
+                            stage.shutdown()
+                            webStage = null
+                        })
+                    }
+                }
+            } catch (failure: Exception) { invoke.reject(failure.message ?: failure.toString()) }
         }
     }
 
@@ -841,6 +888,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             documentRevision++
             clearNetwork()
             networkView?.revoke()
+            webStage?.shutdown()
+            webStage = null
             panel = null
             headsetIO.shutdown()
             video?.let { it.close(); (it.parent as? ViewGroup)?.removeView(it) }

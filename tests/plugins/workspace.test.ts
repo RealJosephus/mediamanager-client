@@ -140,6 +140,16 @@ test('viewport authority rejects unknown profiles, stale tabs, host schemes and 
   assert.deepEqual(commands.map(c => c.operation), ['open', 'present', 'close']);
 });
 
+test('a backend without memory-only partitions never advertises private browsing or stores it on disk', async () => {
+  const { transport, backend } = environment();
+  const { session } = await packaged({ ...transport, privateProfiles: false });
+  const manager = await session.executeAction('panel', { name: 'profiles' });
+  assert.ok(!manager.controls?.panel?.actions.some(action => action.payload?.ephemeral));
+  await assert.rejects(session.executeAction('createProfile', { ephemeral: true }), /In-memory/);
+  assert.deepEqual(await backend.keys(''), []);
+  await session.dispose();
+});
+
 test('download metadata follows the owning profile and removing a record never deletes the file', async () => {
   const { transport, commands } = environment();
   const send = transport.request;

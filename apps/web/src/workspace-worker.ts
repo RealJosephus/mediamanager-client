@@ -6,7 +6,7 @@ export interface WorkspaceStart {
   port: MessagePort;
   program: string;
   metadata: { deviceId: string; locale: string; appVersion: string };
-  engine?: { backend: string; namedProfiles: boolean; methods: string[] };
+  engine?: { backend: string; namedProfiles: boolean; privateProfiles: boolean; methods: string[] };
   values: SourcePluginFieldValues;
 }
 
@@ -24,7 +24,7 @@ self.onmessage = ({ data: { port, program, metadata, engine, values } }: Message
     }
   }, stop);
   const webEngine = engine && Object.freeze({
-    backend: engine.backend, namedProfiles: engine.namedProfiles,
+    backend: engine.backend, namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
     ...Object.fromEntries(engine.methods.map(name => [name, (...args: unknown[]) => channel.call('engine', name, ...args)])),
   });
   const context = Object.freeze({ ...metadata, storage: providerStorage(channel.call), webEngine, signal: lifetime.signal });
