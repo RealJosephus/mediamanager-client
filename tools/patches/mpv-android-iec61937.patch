@@ -22,4 +22,4 @@
 +            goto error;
      } else {
          struct mp_chmap_sel sel = {0};
-         for (int i = 0; i < MP_ARRAY_SIZE(layouts); i++)
+         for (int i = 0; i < MP_ARRAY_SIZE(layouts); i++) {
