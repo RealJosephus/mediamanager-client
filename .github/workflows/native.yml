@@ -25,6 +25,7 @@ on:
       - 'tests/native/stereo-fixtures.py'
       - 'tests/native/track-fixture.py'
       - 'tests/native/manifest-fixture.sh'
+      - 'tests/native/manifest-server.py'
       - 'tests/native/hdr-fixtures.py'
       - 'tests/native/multiview-fixture.py'
       - 'tests/native/build-multiview-fixture.sh'
@@ -167,7 +168,8 @@ jobs:
             -c:v ffv1 -threads 1 -flags:v +bitexact -fflags +bitexact "$NATIVE_MEDIA_FIXTURE"
           sha256sum "$NATIVE_MEDIA_FIXTURE" "$prefix/lib/"libmpv.so.*.*.*
           cargo fmt --manifest-path apps/tauri/Cargo.toml --all --check
-          xvfb-run -a -s '-screen 0 640x480x24' cargo test --locked --manifest-path apps/tauri/Cargo.toml -- --nocapture
+          python3 tests/native/manifest-server.py xvfb-run -a -s '-screen 0 640x480x24' \
+            cargo test --locked --manifest-path apps/tauri/Cargo.toml -- --nocapture
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24.16.0

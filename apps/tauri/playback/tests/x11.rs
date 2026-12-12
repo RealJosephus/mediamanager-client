@@ -92,11 +92,17 @@ fn check_tone(frequency: usize) -> Result<(), Box<dyn Error>> {
 
 fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
     let root = std::env::var("NATIVE_MANIFEST_FIXTURES")?;
+    let url = std::env::var("NATIVE_MANIFEST_URL")?;
     let mut player = NativePlayer::attach(surface.handle(), true)?;
     let mut previous = 0;
-    for file in ["master.m3u8", "master.mpd", "channel", "manifest"] {
-        let path = std::path::Path::new(&root).join(file);
-        player.open_at(path.to_str().unwrap(), 6.0, true)?;
+    for (base, file) in [
+        (&root, "master.m3u8"),
+        (&root, "master.mpd"),
+        (&url, "channel"),
+        (&url, "manifest"),
+    ] {
+        println!("Opening multivariant stream from {file}");
+        player.open_at(&format!("{base}/{file}"), 6.0, true)?;
         until("the multivariant stream did not open", || {
             assert!(player.take_error().is_none());
             player.status().track_revision != 0
