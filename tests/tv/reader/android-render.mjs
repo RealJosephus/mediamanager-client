@@ -64,6 +64,7 @@ test('TV reader assets render real EPUB, ZIP, RAR, 7z, TAR and password-protecte
     if (index === 0) assert.match(first.excerpt, /The first chapter/);
     else {
       assert.deepEqual(first.location, { page: 0, count: 2 });
+      if (index === 5) assert.equal(first.excerpt, 'The first PDF page');
       if (index !== 6) await color(index === 5 ? [0, 255, 0] : [16, 240, 16]);
     }
     const second = await message(() => page.evaluate(() => window.tvBook.turn(1)));
@@ -82,6 +83,7 @@ test('TV reader assets render real EPUB, ZIP, RAR, 7z, TAR and password-protecte
     }
     else {
       assert.deepEqual(second.location, { page: 1, count: 2 });
+      if (index === 5) assert.equal(second.excerpt, 'The second PDF page');
       if (index === 6) assert.match(await page.locator('.reader-text-layer').innerText(), /second protected page/i);
       else await color(index === 5 ? [255, 0, 0] : [240, 16, 16]);
     }

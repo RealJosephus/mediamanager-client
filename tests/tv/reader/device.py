@@ -19,6 +19,7 @@ def read_books(select_button, wait_focus, wait_text, remote, wait_pixel, adb):
                 wait_text(f"Page {number} of 2")
                 if title == "PDF pages":
                     rgb = (255, 0, 0) if second else (0, 255, 0)
+                    wait_focus(r"Reading page · .*The " + ("second" if second else "first") + " PDF page.*")
                 else:
                     rgb = (240, 16, 16) if second else (16, 240, 16)
                 wait_pixel(f"book-{index}-{number}", rgb)
@@ -36,6 +37,8 @@ def read_books(select_button, wait_focus, wait_text, remote, wait_pixel, adb):
             remote("DPAD_RIGHT")
             verify(True)
         if title == "PDF pages":
+            remote("DPAD_DOWN")
+            wait_focus("Back to books")
             select_button("Mark as read")
         remote("BACK")
         wait_focus(title)

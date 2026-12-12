@@ -37,6 +37,10 @@ class TVBookView(context: Context, appContext: AppContext) : ExpoView(context, a
 
     init {
         descendantFocusability = FOCUS_BLOCK_DESCENDANTS
+        // Chromium exposes virtual focusable descendants even when its native
+        // view cannot take focus. The parent page owns D-pad input and narration.
+        browser.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        browser.isFocusableInTouchMode = false
         browser.isFocusable = false
         browser.settings.apply {
             javaScriptEnabled = true

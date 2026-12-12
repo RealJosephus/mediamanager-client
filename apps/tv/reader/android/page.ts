@@ -106,7 +106,8 @@ async function open(format: SourceBookManifest['format'], position: number) {
       }
     }
     page = index;
-    send({ kind: 'page', location: { page, count } });
+    const excerpt = pdf ? host.textContent?.trim().replace(/\s+/gu, ' ').slice(0, 160) : undefined;
+    send({ kind: 'page', location: { page, count }, excerpt });
   }
   turn = direction => show(Math.max(0, Math.min(count - 1, page + direction)), direction);
   await show(page);
