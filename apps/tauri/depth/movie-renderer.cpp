@@ -23,17 +23,24 @@ void main() {
 const char* captureFragment = R"(#version 300 es
 #extension GL_OES_EGL_image_external_essl3 : require
 precision highp float;
-uniform samplerExternalOES image;
+uniform highp samplerExternalOES image;
 uniform vec4 crop;
 in vec2 uv;
 out vec4 result;
 void main() { result = vec4(texture(image, crop.xy + uv * crop.zw).rgb, 1.0); })";
 const char* sampleFragment = R"(#version 300 es
 precision highp float;
-uniform sampler2D image;
+precision highp int;
+uniform highp sampler2D image;
+uniform bool packedPairs;
 in vec2 uv;
 out vec4 result;
-void main() { result = texture(image, uv); })";
+void main() {
+    // At an even cell size the sample center is exactly between two texels.
+    // Select the right/bottom pair explicitly, without filtering binary16 bytes.
+    highp ivec2 at = (ivec2(gl_FragCoord.xy) * 2 + 1) * textureSize(image, 0) / ivec2(32, 18);
+    result = packedPairs ? texelFetch(image, at, 0) : texture(image, uv);
+})";
 
 void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
@@ -130,8 +137,6 @@ void MovieRenderer::open(ANativeWindow* target, const char* sceneShader, const c
     dibrProgram = program(dibrShader);
     glDisable(GL_DITHER); // The packed depth samples must preserve their exact bytes.
     glGenFramebuffers(1, &framebuffer);
-    glGenTextures(1, &externalTexture);
-    glGenTextures(1, &rawTexture);
     storage(sampleTexture, 16, 9, GL_RGBA8);
     storage(summaryTexture, 17, 1, GL_RGBA8);
     for (auto& grid : colorGrids) storage(grid, 16, 9, GL_RGBA8);
@@ -159,6 +164,7 @@ void MovieRenderer::sampleGrid(GLuint texture, GLuint grid) {
     targetTexture(grid, 16, 9);
     glUseProgram(sampleProgram);
     bindTexture(sampleProgram, "image", 0, texture);
+    glUniform1i(glGetUniformLocation(sampleProgram, "packedPairs"), texture == rawTexture);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
@@ -216,12 +222,17 @@ void MovieRenderer::capture(Clock::time_point now) {
     targetTexture(picture.texture, width, height);
     glUseProgram(captureProgram);
     glActiveTexture(GL_TEXTURE0);
+    glGenTextures(1, &externalTexture);
     importTexture(display, image.buffer, GL_TEXTURE_EXTERNAL_OES, externalTexture, GL_LINEAR);
     glUniform1i(glGetUniformLocation(captureProgram, "image"), 0);
     glUniform4f(glGetUniformLocation(captureProgram, "crop"), float(crop.left) / desc.width, float(crop.top) / desc.height,
                 float(width) / desc.width, float(height) / desc.height);
     glDrawArrays(GL_TRIANGLES, 0, 3);
-    // Completing this read also finishes GLES sampling before the inference worker imports the decoder buffer.
+    // Retire the EGL sibling in this submission. Rebinding it on a later
+    // frame can race the Vulkan import or a recycled MediaCodec buffer.
+    glDeleteTextures(1, &externalTexture);
+    externalTexture = 0;
+    // The following readback completes the sampling before transferring ownership.
     auto signature = summarize(picture.texture);
     const int64_t pts = stamp / 1000;
     if (scene.observe(pts, period, signature)) {
@@ -249,6 +260,7 @@ void MovieRenderer::collect() {
     }
     // The acquired Android swapchain image can be a different allocation on each frame.
     glActiveTexture(GL_TEXTURE0);
+    glGenTextures(1, &rawTexture);
     importTexture(display, worker.resultBuffer(), GL_TEXTURE_2D, rawTexture, GL_NEAREST);
     sampleGrid(rawTexture, sampleTexture);
     DepthSamples samples;
@@ -256,7 +268,11 @@ void MovieRenderer::collect() {
     checkGl("Sampling the inverse-depth range");
     const auto previous = scene.maps.at(request.ptsUs, 2 * period);
     if (!previous.map) scene.low = scene.high = 0;
-    if (!scene.normalize(samples)) return;
+    if (!scene.normalize(samples)) {
+        glDeleteTextures(1, &rawTexture);
+        rawTexture = 0;
+        return;
+    }
     GLuint texture = depthTextures[nextMap];
     nextMap ^= 1;
     targetTexture(texture, worker.depthWidth(), worker.depthHeight());
@@ -266,6 +282,8 @@ void MovieRenderer::collect() {
     glUniform2f(glGetUniformLocation(normalizeProgram, "depthRange"), scene.low, scene.high);
     glUniform1i(glGetUniformLocation(normalizeProgram, "hasHistory"), previous.map != 0);
     glDrawArrays(GL_TRIANGLES, 0, 3);
+    glDeleteTextures(1, &rawTexture);
+    rawTexture = 0;
     glFinish(); // Vulkan may overwrite the shared allocation on the next submission.
     checkGl("Normalizing the inverse-depth texture");
     mapsChanged = scene.maps.complete(request, texture);

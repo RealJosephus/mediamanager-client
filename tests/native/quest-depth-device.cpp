@@ -94,19 +94,22 @@ int run_depth_presentation(const ncnn::VulkanDevice& gpu, char** args) {
         }
         throw std::runtime_error("No eye pair with the decoded picture's PTS: " + renderer.diagnostics());
     };
+    std::vector<char> openingColor;
     decode_movie(args[6], renderer.inputWindow(), [&](int index, int64_t pts, AMediaFormat*, AMediaFormat*) {
         const auto stereo = renderEyes(true, pts);
         std::cout << "Stereo frame " << renderer.diagnostics() << std::endl;
         pairs.write(stereo.data(), stereo.size());
         check(pairs.good(), "Writing the rendered eyes failed");
-        if (index == 3) {
+        if (index == 0 || index == 3) {
             const auto mono = renderEyes(false, std::nullopt);
+            if (index == 0) openingColor = mono;
+            else check(mono == openingColor, "The repeated original picture changed after the cut");
             for (int y = 0; y < height; ++y) {
                 const auto* left = mono.data() + y * 8 * width;
                 check(!std::memcmp(left, left + 4 * width, 4 * width), "Bypassing depth must restore identical eyes");
             }
             check(renderEyes(true, pts) == stereo, "Re-enabling depth must restore the paused stereo picture");
-            std::cout << "Restored stereo " << renderer.diagnostics() << std::endl;
+            if (index == 3) std::cout << "Restored stereo " << renderer.diagnostics() << std::endl;
         }
     });
     // Rewind against the same live renderer and let the next two cuts overtake the worker.
@@ -118,6 +121,7 @@ int run_depth_presentation(const ncnn::VulkanDevice& gpu, char** args) {
             replay.write(stereo.data(), stereo.size());
             check(replay.good(), "Writing the rewound eye pair failed");
             std::cout << "Rewound stereo " << renderer.diagnostics() << std::endl;
+            check(renderEyes(false, std::nullopt) == openingColor, "The repeated original picture changed after rewind");
             return;
         }
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);

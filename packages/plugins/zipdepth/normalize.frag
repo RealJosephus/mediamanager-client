@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 precision highp float;
 precision highp int;
-uniform sampler2D packedDepth;
+uniform highp sampler2D packedDepth;
 uniform sampler2D previousDepth;
 uniform vec2 depthRange;
 uniform bool hasHistory;

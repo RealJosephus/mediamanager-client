@@ -78,12 +78,14 @@ for i, frame in enumerate([0, 2, 0, 0]):
     assert reference == observed, f"libmpv and MediaCodec eyes differ on observation {i}, frame {frame}"
 print("All four libmpv eye pairs match the direct MediaCodec renderer byte for byte")
 large = np.fromfile(out / "large.rgba", dtype=np.uint8).reshape(3, 576, 2, 1024, 4)[..., :3].astype(np.float32)
-assert np.array_equal(large[0], large[2]), "The repeated movie frame changed after the caption cleared"
+changes = np.abs(large[0] - large[2])
+print("Repeated 1024x576 RGB max, mean, changed samples:", changes.max(), changes.mean(), np.count_nonzero(changes))
 for pair in large:
     for eye in range(2):
         rows = pair[34:62, eye, 64:-64].mean(axis=(1, 2))
         assert rows[::2].max() < 24 and rows[1::2].min() > 230, (eye, rows)
     assert np.mean(np.abs(pair[64:, 0] - pair[64:, 1])) > 0.255
+assert np.array_equal(large[0], large[2]), "The repeated movie frame changed after the caption cleared"
 print("Both 1024x576 eyes preserve single source scanlines with 512x288 depth and an independent caption layer")
 PY
 echo 'Verified the depth plugin with libmpv, MediaCodec, backward seeks, surface recreation, timed audio, spatial captions and 1024x576 eyes.' >> "$GITHUB_STEP_SUMMARY"
