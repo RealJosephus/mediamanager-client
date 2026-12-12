@@ -180,6 +180,16 @@ try:
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_RIGHT")
     observe("direct-seek", lambda s: s["paused"] and abs(s["time"] - 40) < 0.1
             and s["statistics"].get("output") == "mediacodec_embed", (255, 0, 255), "cyan")
+    for key, name, caption, track in [("DPAD_LEFT", "start", "yellow", 1),
+                                      ("S", "disabled", "clear", None),
+                                      ("S", "enabled", "yellow", 1)]:
+        adb("shell", "input", "keyevent", "KEYCODE_" + key)
+        observe("direct-" + name, lambda s: s["paused"] and abs(s["time"]) < 0.1
+                and s["statistics"].get("output") == "mediacodec_embed"
+                and s["statistics"].get("subtitleTrack") == track, (0, 255, 0), caption)
+    adb("shell", "input", "keyevent", "KEYCODE_DPAD_RIGHT")
+    observe("direct-seek-restored", lambda s: s["paused"] and abs(s["time"] - 40) < 0.1
+            and s["statistics"].get("output") == "mediacodec_embed", (255, 0, 255), "cyan")
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_CENTER")
     observe("gpu-restored", lambda s: s["paused"] and abs(s["time"] - 40) < 0.1
             and s["statistics"].get("output") == "gpu-next", (255, 0, 255), "cyan")

@@ -36,6 +36,24 @@ index 1f8e7cb..848e1bc 100644
  
      struct m_geometry d3d11_composition_size;
  
+diff --git a/video/out/vo.c b/video/out/vo.c
+--- a/video/out/vo.c
++++ b/video/out/vo.c
+@@ -928,6 +928,14 @@ static bool render_frame(struct vo *vo)
+ 
+     mp_mutex_lock(&in->lock);
+ 
++    // vo_thread delivers VOCTRL_RESET after render_frame. Keep the first
++    // post-seek frame queued until the old subtitle surface is cleared.
++    // A paused decoder surface has no retained frame to paint it again.
++    if (in->send_reset && in->frame_queued && (vo->driver->caps & VO_CAP_NORETAIN)) {
++        more_frames = true;
++        goto done;
++    }
++
+     if (in->frame_queued) {
+         talloc_free(in->current_frame);
+         in->current_frame = in->frame_queued;
 diff --git a/video/out/vo_mediacodec_embed.c b/video/out/vo_mediacodec_embed.c
 index 985b526..bc40c87 100644
 --- a/video/out/vo_mediacodec_embed.c

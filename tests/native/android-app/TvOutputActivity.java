@@ -166,6 +166,17 @@ public final class TvOutputActivity extends Activity {
             case KeyEvent.KEYCODE_DPAD_DOWN:
                 surface.setVideoOutputMode("auto");
                 return true;
+            case KeyEvent.KEYCODE_S:
+                try {
+                    long revision = surface.status().getLong("trackRevision");
+                    boolean enabled = new JSONObject(surface.statistics()).optInt("subtitleTrack", 0) != 0;
+                    surface.selectTrack(revision, true, enabled ? 0 : 1);
+                } catch (JSONException error) { throw new IllegalStateException(error); }
+                return true;
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+                surface.setPaused(true);
+                surface.seek(0);
+                return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
                 surface.setPaused(true);
                 surface.seek(maskFixture == null ? 40 : 3);
