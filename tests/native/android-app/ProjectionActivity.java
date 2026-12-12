@@ -87,6 +87,10 @@ public final class ProjectionActivity extends Activity {
         EGLSurface pbuffer = eglCreatePbufferSurface(display, configs[0], new int[]{EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE}, 0);
         try {
             if (!eglMakeCurrent(display, pbuffer, pbuffer, context)) throw new AssertionError("No test EGL context");
+            if (getIntent().getBooleanExtra("eyes", false)) {
+                EyeLayerTest.run(this);
+                return;
+            }
             if (getIntent().getBooleanExtra("hdr", false)) {
                 int[] extensions = new int[1];
                 GLES30.glGetIntegerv(GLES30.GL_NUM_EXTENSIONS, extensions, 0);
@@ -213,7 +217,7 @@ public final class ProjectionActivity extends Activity {
         }
     }
 
-    private File movieFile(String name) throws Exception {
+    File movieFile(String name) throws Exception {
         File movie = new File(getCacheDir(), name);
         try (InputStream input = getAssets().open(name); FileOutputStream file = new FileOutputStream(movie)) {
             byte[] data = new byte[16384];
@@ -296,6 +300,7 @@ public final class ProjectionActivity extends Activity {
                             Math.abs(Color.blue(actual[i]) - Color.blue(expected)) > 25) matches = false;
                     }
                     if (matches) {
+                        if (!cubemap) EyeLayerTest.panorama(frame, packing, sought);
                         String info = PlaybackSurface.info(player);
                         if (!info.contains("\"hardwareDecoder\":\"mediacodec\"")) throw new AssertionError(info);
                         Log.i("MMProjection", name + " field=" + field + " sought=" + sought + " pixels=" + Arrays.toString(actual) + " " + info);

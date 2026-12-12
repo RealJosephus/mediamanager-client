@@ -113,7 +113,7 @@ done
 cp .test-input/quest/x86_64/*.so "$out/lib/x86_64/"
 cp .test-input/quest/x86_64/LICENSE "$out/assets/OpenXR-LICENSE"
 "$ANDROID_NDK_ROOT/shader-tools/linux-x86_64/glslc" --target-env=vulkan1.1 -mfmt=num packages/plugins/zipdepth/rgb.comp -o "$out/fixture-rgb.inc"
-"${cc[@]}" -fPIC -shared -O2 -I"$out" tests/native/android-buffer-input.c \
+"${cc[@]}" -fPIC -shared -O2 -I"$out" tests/native/android-buffer-input.c tests/native/android-app/eye-layers.c \
   -L"$out/lib/x86_64" -lmediamanager_quest -lvulkan -landroid -llog -Wl,--no-undefined,-z,max-page-size=16384 \
   -o "$out/lib/x86_64/libzipdepth_fixture.so"
 javac --release 8 -classpath "$api" -d "$out/classes" \
@@ -183,6 +183,11 @@ adb shell am force-stop dev.mediamanager.surfacetest
 adb logcat -c
 adb shell am start -W -n dev.mediamanager.surfacetest/dev.mediamanager.playback.ProjectionActivity --ez metadata true
 timeout 90 bash -c 'until adb logcat -d -s MMProjection:I | grep -F "Verified all 13 container layouts"; do sleep 1; done' || status=1
+adb logcat -d -s MMProjection:I AndroidRuntime:E
+adb shell am force-stop dev.mediamanager.surfacetest
+adb logcat -c
+adb shell am start -W -n dev.mediamanager.surfacetest/dev.mediamanager.playback.ProjectionActivity --ez eyes true
+timeout 90 bash -c 'until adb logcat -d -s MMProjection:I | grep -F "Verified direct stereo subimages in all four layouts and projections"; do sleep 1; done' || status=1
 adb logcat -d -s MMProjection:I AndroidRuntime:E
 adb shell am force-stop dev.mediamanager.surfacetest
 adb logcat -c
