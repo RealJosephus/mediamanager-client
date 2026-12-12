@@ -53,7 +53,7 @@ private:
     DepthRequest pendingRequest{};
     size_t nextPicture{}, nextMap{};
     std::optional<std::int64_t> shownPts, shownDepth;
-    bool mapsChanged{}, enabled = true;
+    bool mapsChanged{}, timelineRestart{}, enabled = true;
     uint64_t captured{}, submitted{}, completed{}, draws{}, mono{}, discarded{};
     double inferenceMs{}, maxInferenceMs{}, renderMs{};
     double deliveryMs{}, maxDeliveryMs{};

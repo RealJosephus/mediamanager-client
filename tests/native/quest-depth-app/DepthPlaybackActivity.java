@@ -172,7 +172,7 @@ public final class DepthPlaybackActivity extends Activity {
                 int advancing = 0;
                 double earliest = Double.POSITIVE_INFINITY, latest = Double.NEGATIVE_INFINITY;
                 while (SystemClock.uptimeMillis() < deadline && picture < 4500000) {
-                    QuestDepth.present(renderer, true);
+                    require(QuestDepth.present(renderer, true), "Continuous playback lost the movie layer at a cut");
                     try (Image image = output.acquireLatestImage()) {
                         if (image != null) {
                             JSONObject report = new JSONObject(QuestDepth.diagnostics(renderer));

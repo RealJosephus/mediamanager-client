@@ -235,9 +235,16 @@ void MovieRenderer::capture(Clock::time_point now) {
     // The following readback completes the sampling before transferring ownership.
     auto signature = summarize(picture.texture);
     const int64_t pts = stamp / 1000;
+    const auto discontinuities = scene.discontinuities;
     if (scene.observe(pts, period, signature)) {
-        for (auto& slot : pictures) slot.pts.reset();
-        shownPts.reset();
+        // Reset depth immediately, but the last submitted pair is still on the
+        // swapchain. Withdrawing it before the next deadline flashes the room
+        // through the film. Only a seek invalidates queued source pictures.
+        if (scene.discontinuities != discontinuities) {
+            for (auto& slot : pictures) slot.pts.reset();
+            timelineRestart = true;
+        }
+        mapsChanged = false;
         shownDepth.reset();
     }
     picture.pts = pts;
@@ -254,7 +261,7 @@ void MovieRenderer::collect() {
     inferenceMs += ready->milliseconds;
     maxInferenceMs = std::max(maxInferenceMs, ready->milliseconds);
     const auto request = ready->request;
-    if (!scene.maps.current(request) || (shownPts && request.ptsUs < *shownPts - 2 * period)) {
+    if (!scene.maps.current(request) || (!timelineRestart && shownPts && request.ptsUs < *shownPts - 2 * period)) {
         ++discarded;
         return;
     }
@@ -292,7 +299,7 @@ void MovieRenderer::collect() {
 void MovieRenderer::draw(const Picture& picture) {
     auto before = scene.maps.at(*picture.pts, 2 * period);
     if (!enabled) before = {};
-    auto after = scene.maps.after(*picture.pts, 2 * period);
+    auto after = before.map ? scene.maps.after(*picture.pts, 2 * period) : decltype(before){};
     float blend = before.map && after.map ? float(*picture.pts - before.ptsUs) / float(after.ptsUs - before.ptsUs) : 0.0f;
     require(eglMakeCurrent(display, window, window, context), "Cannot bind the depth output surface");
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -309,7 +316,7 @@ void MovieRenderer::draw(const Picture& picture) {
     }
     checkGl("Synthesizing stereo views");
     require(eglSwapBuffers(display, window), "Cannot queue the depth views for OpenXR");
-    if (shownPts != picture.pts) {
+    if (timelineRestart || shownPts != picture.pts) {
         timespec queued;
         clock_gettime(CLOCK_MONOTONIC, &queued);
         pictureQueuedNs = int64_t(queued.tv_sec) * 1000000000 + queued.tv_nsec;
@@ -322,16 +329,15 @@ void MovieRenderer::draw(const Picture& picture) {
     if (!before.map) ++mono;
     else maxMapAge = std::max(maxMapAge, *picture.pts - before.ptsUs);
     shownPts = picture.pts;
+    timelineRestart = false;
     shownDepth = before.map ? std::optional<int64_t>(before.ptsUs) : std::nullopt;
     mapsChanged = false;
 }
 
 bool MovieRenderer::present(bool depthActive) {
     const auto now = Clock::now();
-    if (depthActive != enabled) {
-        enabled = depthActive;
-        mapsChanged = true;
-    }
+    const bool toggled = depthActive != enabled;
+    enabled = depthActive;
     collect();
     capture(now);
     if (enabled && pendingImage && worker.submit(pendingRequest, std::move(*pendingImage))) {
@@ -342,7 +348,12 @@ bool MovieRenderer::present(bool depthActive) {
     for (const auto& picture : pictures) {
         if (picture.pts && picture.due <= Clock::now() && (!latest || *picture.pts > *latest->pts)) latest = &picture;
     }
-    if (latest && (!shownPts || *latest->pts > *shownPts || (*latest->pts == *shownPts && mapsChanged))) draw(*latest);
+    if (latest) {
+        // A map for the incoming shot must not redraw an outgoing picture.
+        const bool update = toggled || (enabled && mapsChanged && scene.maps.at(*latest->pts, 2 * period).map);
+        if (timelineRestart || !shownPts || *latest->pts > *shownPts || (*latest->pts == *shownPts && update))
+            draw(*latest);
+    }
     renderMs += std::chrono::duration<double, std::milli>(Clock::now() - now).count();
     return shownPts.has_value();
 }

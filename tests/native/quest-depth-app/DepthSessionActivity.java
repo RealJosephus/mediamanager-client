@@ -31,7 +31,8 @@ public final class DepthSessionActivity extends QuestActivity {
                 boolean running = false;
                 while (SystemClock.uptimeMillis() < deadline) {
                     if (shouldExit(false)) return running ? null : "Playback stopped before producing stereo";
-                    presentVideo(true);
+                    if (!presentVideo(true) && running)
+                        throw new AssertionError("The headset lost the movie layer after playback started");
                     if (!display.isCurrent()) throw new AssertionError("Lost the activity's EGL context");
                     try (Image image = output.acquireLatestImage()) {
                         if (image != null && !running && stereo(image)) {

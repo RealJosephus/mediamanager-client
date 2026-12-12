@@ -65,10 +65,16 @@ int run_depth_presentation(const ncnn::VulkanDevice& gpu, char** args) {
     renderer.open(window, readShader(args[7]).c_str(), readShader(args[8]).c_str(), readShader(args[9]).c_str());
     std::ofstream pairs(args[10], std::ios::binary);
     check(pairs.good(), "Cannot open the eye-pair observations");
+    bool visible = false;
+    auto present = [&](bool active) {
+        bool submitted = renderer.present(active);
+        check(!visible || submitted, "The movie layer disappeared between queued eye pairs");
+        visible = submitted;
+    };
     auto renderEyes = [&](bool active, std::optional<int64_t> expectedDepth) {
         auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(70);
         while (std::chrono::steady_clock::now() < deadline) {
-            renderer.present(active);
+            present(active);
             check(eglGetCurrentSurface(EGL_DRAW) == egl.surface, "Depth presentation changed the OpenXR draw surface");
             AImage* image = nullptr;
             auto status = AImageReader_acquireLatestImage(raw, &image);
@@ -126,7 +132,7 @@ int run_depth_presentation(const ncnn::VulkanDevice& gpu, char** args) {
         }
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         do {
-            renderer.present(true);
+            present(true);
             AImage* image = nullptr;
             const auto status = AImageReader_acquireLatestImage(raw, &image);
             std::unique_ptr<AImage, spatial_depth::DeleteImage> hold(image);
