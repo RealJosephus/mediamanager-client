@@ -430,9 +430,10 @@ impl<S> NativePlayer<S> {
             {
                 return Err("Invalid media referrer".into());
             }
-            // File-local options apply to both the main audio resource and
-            // video-add, then expire before another playlist entry opens.
-            options.push_str(&format!(",referrer={origin}/"));
+            // mpv can restore an unset string option as an empty string.
+            // stream_lavf would still emit a blank Referer. A restored empty
+            // header list emits nothing, including after video-add.
+            options.push_str(&format!(",http-header-fields=Referer: {origin}/"));
         }
         if let Some(id) = audio {
             if id == 0 {
