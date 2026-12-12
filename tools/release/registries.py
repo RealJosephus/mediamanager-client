@@ -184,6 +184,31 @@ def cargo(sources, manifests, texts):
     return reports
 
 
+def maven_source_notices(sources, coord, row, pom, pin):
+    """Match the resolved POM before reading upstream notices at an immutable revision."""
+    identity = ":".join((pom.findtext("{*}" + field) or "").strip()
+                        for field in ("groupId", "artifactId", "version"))
+    urls = {(entry.text or "").strip() for entry in pom.findall("{*}licenses/{*}license/{*}url")}
+    if (identity != coord or (pom.findtext("{*}scm/{*}url") or "").strip() != pin["repository"]
+            or pin["licenseUrl"] not in urls):
+        raise ValueError(f"Mismatched Maven license provenance for {coord}")
+    name, commit = pin["name"], pin["commit"]
+    repo = sources.checkout(pin["repository"], commit)
+    if name not in sources.components:
+        sources.add_git(name, pin["repository"], commit, repo=repo, recurse=False, recipes=pin["recipes"])
+    component = sources.components[name]
+    if component["commit"] != commit or component["repository"] != pin["repository"]:
+        raise ValueError(f"Conflicting upstream source for {coord}")
+    refs = []
+    for path in pin["notices"]:
+        data = git(repo, "show", commit + ":" + path)
+        if not data.strip() or b"\0" in data:
+            raise ValueError(f"Invalid upstream notice for {coord}: {path}")
+        refs.append(sources.license(coord + "/" + path, data))
+    row["sourceComponent"] = name
+    return refs
+
+
 def maven_licenses(sources, home, coord, row, pom, texts):
     """Resolve the nearest explicit declaration from the POMs Gradle actually used."""
     cache = home / "caches/modules-2/files-2.1"
@@ -227,11 +252,13 @@ def maven_licenses(sources, home, coord, row, pom, texts):
 def gradle(sources, home, evidence, project, texts, payload):
     abi = payload.native["abi"]
     libraries = payload.native["libraries"]
+    pins = json.loads((ROOT / "tools/release/components.json").read_bytes())
     resolved = sorted((evidence / "maven").glob("*[Rr]eleaseRuntimeClasspath.json"))
     if not resolved:
         raise ValueError("Gradle did not record the app's resolved release classpath")
     for graph in resolved:
         dependencies = json.loads(graph.read_bytes())
+        missing = []
         for coord, row in dependencies.items():
             refs = []
             for entry in row["artifacts"]:
@@ -268,6 +295,8 @@ def gradle(sources, home, evidence, project, texts, payload):
                     pom = ET.fromstring(path.read_bytes())
                     row["scm"] = pom.findtext("{*}scm/{*}url")
                     refs.extend(maven_licenses(sources, home, coord, row, pom, texts))
+                    if pin := pins["maven-sources"].get(coord):
+                        refs.extend(maven_source_notices(sources, coord, row, pom, pin))
             # React Native and Hermes AARs contain native code whose corresponding sources are Git inputs.
             if coord.startswith(("io.github.react-native-tvos:", "com.facebook.react:", "com.facebook.hermes:")):
                 component = "hermes" if ":hermes-" in coord else "react-native-tvos"
@@ -278,9 +307,8 @@ def gradle(sources, home, evidence, project, texts, payload):
                 row["sourceComponent"] = "fresco"
                 fresco = sources.components["fresco"]
                 refs.extend(fresco["licenses"])
-                pins = json.loads((ROOT / "tools/release/components.json").read_bytes())["fresco-codecs"]
                 properties = (sources.output / "evidence/fresco/gradle.properties").read_text().splitlines()
-                for name, pin in pins.items():
+                for name, pin in pins["fresco-codecs"].items():
                     if coord.split(":")[1] in pin["modules"]:
                         if pin["property"] not in properties:
                             raise ValueError(f"{name} differs from the Fresco build recipe")
@@ -292,10 +320,12 @@ def gradle(sources, home, evidence, project, texts, payload):
                         refs.extend(sources.components[name]["licenses"])
             if any(a["name"].endswith((".aar", ".jar")) for a in row["artifacts"]):
                 if not refs:
-                    raise ValueError(f"No license text for resolved Android component {coord}")
+                    missing.append(f"No license text for resolved Android component {coord}")
                 if "sourceComponent" not in row and not any(s["file"].endswith(".jar") for s in row["sources"]):
-                    raise ValueError(f"No corresponding sources for resolved Android component {coord}")
+                    missing.append(f"No corresponding sources for resolved Android component {coord}")
             row["licenses"] = sorted(set(refs))
+        if missing:
+            raise ValueError("\n".join(missing))
         write_json(sources.output / "locks/maven" / graph.name, dependencies)
     # AGP keeps local JNI compilation outside the app's Cargo and codec build trees.
     for row in json.loads((evidence / "maven/projects.json").read_bytes()):

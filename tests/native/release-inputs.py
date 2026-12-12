@@ -16,7 +16,7 @@ sys.path.insert(0, str(TOOLS))
 from cargo_layout import asset_directories, release_fingerprints
 from desktop import upstream_licenses, verify_msys_source
 from native import apple_linked_objects
-from registries import maven_licenses
+from registries import maven_licenses, maven_source_notices
 from sources import Sources
 
 
@@ -53,6 +53,39 @@ class ReleaseInputs(unittest.TestCase):
                 apple_linked_objects(path)
         path.write_bytes(b"# Arch: arm64\n# Object files:\n" + b"\n".join(objects) + b"\n# Sections:\n" + symbols)
         self.assertEqual(apple_linked_objects(path), objects)
+
+    def test_android_bsd_notices_are_bound_to_the_actual_package_and_revision(self):
+        coord = "com.parse.bolts:bolts-tasks:1.4.0"
+        pin = json.loads((TOOLS / "components.json").read_bytes())["maven-sources"][coord]
+        pom = ET.fromstring(
+            '<project xmlns="http://maven.apache.org/POM/4.0.0"><groupId>com.parse.bolts</groupId>'
+            '<artifactId>bolts-tasks</artifactId><version>1.4.0</version>'
+            '<scm><url>https://github.com/BoltsFramework/Bolts-Android</url></scm>'
+            '<licenses><license><name>BSD License</name>'
+            '<url>https://github.com/BoltsFramework/Bolts-Android/blob/master/LICENSE</url>'
+            '</license></licenses></project>')
+        sources = Sources(self.root / "output", self.root / "cache")
+        sources.components[pin["name"]] = dict(pin)
+        row = {}
+        with patch.object(sources, "checkout", return_value=self.root) as checkout, \
+                patch("registries.git", side_effect=[b"License text", b"Patent text"]) as read:
+            for path in ("{*}version", "{*}scm/{*}url", "{*}licenses/{*}license/{*}url"):
+                node = pom.find(path)
+                previous, node.text = node.text, "unrelated"
+                with self.assertRaisesRegex(ValueError, "Mismatched"):
+                    maven_source_notices(sources, coord, row, pom, pin)
+                node.text = previous
+            checkout.assert_not_called()
+            refs = maven_source_notices(sources, coord, row, pom, pin)
+            checkout.assert_called_once_with(pin["repository"], pin["commit"])
+            self.assertEqual([call.args[-1] for call in read.call_args_list],
+                             [pin["commit"] + ":" + path for path in ("LICENSE", "PATENTS")])
+            self.assertEqual([(sources.output / ref).read_bytes() for ref in refs],
+                             [b"License text", b"Patent text"])
+            self.assertEqual(row["sourceComponent"], "bolts-tasks")
+            read.side_effect = [b""]
+            with self.assertRaisesRegex(ValueError, "Invalid upstream notice"):
+                maven_source_notices(sources, coord, {}, pom, pin)
 
     def test_android_inherited_license_uses_only_the_resolved_parent(self):
         project = '<project xmlns="http://maven.apache.org/POM/4.0.0">'

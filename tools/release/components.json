@@ -232,6 +232,16 @@
       "recipes": ["build.gradle", "gradle.properties", "imagepipeline-native/build.gradle", "native-imagetranscoder/build.gradle", "static-webp/build.gradle", "animated-gif/build.gradle"]
     }
   },
+  "maven-sources": {
+    "com.parse.bolts:bolts-tasks:1.4.0": {
+      "name": "bolts-tasks",
+      "repository": "https://github.com/BoltsFramework/Bolts-Android",
+      "commit": "3def0de57eb06ea09056251be93e397ea28e34c1",
+      "licenseUrl": "https://github.com/BoltsFramework/Bolts-Android/blob/master/LICENSE",
+      "notices": ["LICENSE", "PATENTS"],
+      "recipes": ["gradle.properties", "build.gradle", "bolts-tasks/build.gradle"]
+    }
+  },
   "fresco-codecs": {
     "fresco-jpeg": {
       "repository": "libjpeg-turbo/libjpeg-turbo",
