@@ -52,14 +52,14 @@ const browser = await chromium.launch();
 try {
   const page = await browser.newPage();
   page.setDefaultTimeout(10_000);
-  for (const action of ['cancelled', 'lockout', 'invalid', 'external', 'download', 'reimport', 'background']) {
+  for (const action of ['cancelled', 'menu', 'lockout', 'invalid', 'external', 'download', 'reimport', 'background']) {
     const file = join(mailbox, action + '.json'), receipt = join(mailbox, action + '.result');
     const deadline = Date.now() + 90_000;
     while (!existsSync(file) && Date.now() < deadline) await delay(100);
     try {
       const { address, code } = JSON.parse(await readFile(file, 'utf8'));
       assert.match(code, /^[0-9]{8}$/);
-      if (action !== 'cancelled' && action !== 'background') {
+      if (!['cancelled', 'menu', 'background'].includes(action)) {
         assert.equal((await page.goto(address)).status(), 200);
         assert.ok(!(await page.content()).includes(code), 'pairing code is available only on TV');
         const pairing = page.getByLabel('Pairing code on your Apple TV');

@@ -35,6 +35,10 @@ extension FocusTests {
         let cancelled = try openFileTransfer(importButton)
         selectButton("Cancel transfer")
         try browser("cancelled", cancelled)
+        let dismissed = try openFileTransfer(importButton)
+        XCUIRemote.shared.press(.menu)
+        try browser("menu", dismissed)
+        XCTAssertTrue(app.buttons[importButton].waitForExistence(timeout: 5))
 
         try browser("lockout", openFileTransfer("Export filter settings"))
         XCTAssertTrue(app.staticTexts["Too many incorrect pairing codes. Start a new transfer."].waitForExistence(timeout: 10))

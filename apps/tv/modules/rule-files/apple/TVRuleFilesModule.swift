@@ -2,7 +2,7 @@ import ExpoModulesCore
 import UIKit
 
 @MainActor
-private final class RuleFileDialog: NSObject, UIAdaptivePresentationControllerDelegate {
+private final class RuleFileDialog {
     let id: String
     private let alert: UIAlertController
     private var server: RuleFileServer?
@@ -13,10 +13,11 @@ private final class RuleFileDialog: NSObject, UIAdaptivePresentationControllerDe
         self.completion = completion
         alert = UIAlertController(title: importing ? "Import rules file" : "Export rules file",
                                   message: "Opening a local transfer… Allow local network access if prompted.", preferredStyle: .alert)
-        super.init()
     }
 
     func present(from presenter: UIViewController, text: String?, regex: Bool, recover: Bool) {
+        // UIKit owns the alert's presentation delegate. The cancel action handles
+        // the remote's Menu button as well as an explicit Cancel selection.
         let cancelAction = UIAlertAction(title: "Cancel transfer", style: .cancel) { [weak self] _ in self?.cancel() }
         alert.addAction(cancelAction)
         alert.preferredAction = cancelAction
@@ -59,7 +60,6 @@ private final class RuleFileDialog: NSObject, UIAdaptivePresentationControllerDe
                 else { finish(["status": "failed", "message": reason]) }
             }
         }
-        alert.presentationController?.delegate = self
     }
 
     private func message(_ text: String, announcement: String? = nil) {
@@ -67,7 +67,6 @@ private final class RuleFileDialog: NSObject, UIAdaptivePresentationControllerDe
         UIAccessibility.post(notification: .announcement, argument: announcement ?? text)
     }
 
-    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { cancel() }
     func cancel() { finish(["status": "cancelled"]) }
 
     private func finish(_ result: [String: String]) {

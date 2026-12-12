@@ -47,12 +47,12 @@ export function MusicLibrary({ hub, slots, currentSlot, insets, expanded, expand
     marginHorizontal: insets.paddingHorizontal, marginBottom: insets.paddingVertical,
   }}>
     {expanded && <>
-      <View className="flex-row items-center gap-3">
+      <TVFocusGuideView autoFocus style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <Action label={t(readingLyrics || library.nested ? 'library:musicBack' : 'common:close')} press={back} />
         <Text accessibilityRole="header" className="flex-1 text-ink text-4xl font-semibold" numberOfLines={1}>
           {readingLyrics ? t('library:lyrics') : route.album?.title ?? route.artist?.title ?? t('library:music')}
         </Text>
-        <Action label={t(readingLyrics || library.nested ? 'library:musicBack' : 'common:close')} press={back} />
-      </View>
+      </TVFocusGuideView>
       {library.storageError && <View className="flex-row items-center gap-3">
         <Text accessibilityRole="alert" className="text-ink">{t('library:musicStorageError')}</Text>
         <Action label={t('common:retry')} press={library.retryStorage} />
