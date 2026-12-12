@@ -555,13 +555,14 @@ def test_cached_media():
         wait_focus("Video output · " + mode)
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
-            if any(output in node.get("text", "") and "h264" in node.get("text", "") for node in window()):
+            if any(re.search(output + r".*h264.*flac.*(?:aaudio|audiotrack).*(?:s16|s32|float)", node.get("text", ""))
+                   for node in window()):
                 break
         else:
-            raise AssertionError(f"{mode} did not select {output}")
-        # The statistics row covers the center while the output selector is open.
-        # Sample the picture between the title and statistics, outside the ASS blocks.
-        wait_pixel("video-" + output, (255, 0, 254), (0.5, 0.3))
+            raise AssertionError(f"{mode} did not report {output} with H.264 and FLAC speaker output")
+        # Audio diagnostics can wrap the statistics onto a second row. Compare
+        # the video and the blue subtitle at the same height, clear of the OSD.
+        wait_pixel("video-" + output, (255, 0, 254), (0.5, caption[1]))
         if output == "mediacodec_embed":
             select_button("Danmaku")
             select_button("Show danmaku")
