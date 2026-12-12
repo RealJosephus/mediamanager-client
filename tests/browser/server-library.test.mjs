@@ -900,6 +900,8 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
 
   const user = 'a'.repeat(32), token = 'b'.repeat(32), itemId = '8'.repeat(32);
   const requests = [], subtitleFetches = [];
+  const stopping = Promise.withResolvers(), allowStop = Promise.withResolvers();
+  t.after(() => allowStop.resolve());
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, range');
@@ -911,6 +913,10 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
     for await (const part of req) parts.push(part);
     const body = parts.length ? JSON.parse(Buffer.concat(parts)) : undefined;
     requests.push({ url, method: req.method, body });
+    if (url.pathname.endsWith('/Stopped')) {
+      stopping.resolve();
+      await allowStop.promise;
+    }
     const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
     if (url.pathname === '/media/Videos/' + itemId + '/stream' && url.searchParams.get('ApiKey') === token) {
       const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
@@ -993,7 +999,13 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
 
   await chooseTrack(subtitles, 'Off');
   await page.getByRole('button', { name: 'Stop playback' }).click();
-  await page.getByRole('button', { name: 'Start playback', exact: true }).or(page.getByRole('button', { name: 'Resume playback' })).first().waitFor();
+  const restart = page.getByRole('button', { name: /^(Start|Resume) playback$/ });
+  try {
+    await stopping.promise;
+    assert.equal(await page.locator('.stage[aria-busy="true"]').count(), 1);
+    assert.equal(await restart.count(), 0, 'No new session until the final track selection is acknowledged');
+  } finally { allowStop.resolve(); }
+  await restart.first().waitFor();
   const progress = requests.filter(({ url }) => url.pathname.endsWith('/Progress'));
   assert.ok(progress.some(({ body }) => body.SubtitleStreamIndex === 4));
   assert.ok(progress.some(({ body }) => body.SubtitleStreamIndex === 5));

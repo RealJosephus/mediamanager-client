@@ -119,7 +119,13 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       source.retainPlaybackStop(done);
       return done.then(() => true);
     }
-    return Promise.all([report(), cleanup()]).then(() => true);
+    // Closing a decoder and delivering Stopped run concurrently. Keep the
+    // worker alive until both have settled, even if one of them rejects.
+    const done = Promise.allSettled([report(), Promise.resolve().then(cleanup)]).then(results => {
+      for (const result of results) if (result.status === 'rejected') throw result.reason;
+    });
+    source.retainPlaybackStop(done);
+    return done.then(() => true);
   }
   useLayoutEffect(() => {
     mounted.current = true;
@@ -412,13 +418,13 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
   const alert = message && <p role="alert" className={nativeActive ? 'native-error' : 'error'}>{t(message)}</p>;
   return <>
     <section className={(nativeActive ? 'native-stage native-library-playback' : 'stage') + (inactive ? ' inactive' : '')}
-      ref={stage} style={safeArea} aria-label={t('player:mediaPlayer')}>
+      ref={stage} style={safeArea} aria-label={t('player:mediaPlayer')} aria-busy={phase === 'opening' || phase === 'stopping'}>
       <div className="surface" ref={surface} />
       {nativeActive && <header className="native-header">
         <h1 title={movie.title} dir="auto">{movie.title}</h1>
         {(phase === 'opening' || inHeadset) && <button className="secondary" onClick={stopFromControls}>{t('player:stop')}</button>}
       </header>}
-      {!nativeActive && phase !== 'playing' && (!group || error === 'library:tapToPlay') && <button className="start" disabled={disabled || phase !== 'idle'} onClick={() => void start()}
+      {phase === 'idle' && (!group || error === 'library:tapToPlay') && <button className="start" disabled={disabled} onClick={() => void start()}
         aria-label={t(position > 0 ? 'library:resume' : 'player:start')}><Icon name="play" /></button>}
       {phase === 'playing' && !inHeadset && player && segment && <button className="skip-media-segment" type="button" onClick={event => {
         if (event.detail === 0) stage.current?.querySelector<HTMLInputElement>('.controls input[type="range"]')?.focus();

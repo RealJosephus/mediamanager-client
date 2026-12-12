@@ -254,9 +254,9 @@ test('the packaged player masks only foreground glyphs with the local GPU model 
     const second = await lan.evaluate(infer, options);
     assert.deepEqual(second.mask, result.mask, 'LAN and loopback workers must use the same verified weights');
     await lan.context().route('**/*.tflite', async route => {
-      const response = await route.fetch(), body = Buffer.from(await response.body());
+      const body = await readFile(join(publishedDir, 'selfie_segmenter_landscape.tflite'));
       body[body.length >> 1] ^= 0xff;
-      await route.fulfill({ response, body });
+      await route.fulfill({ status: 200, contentType: 'application/octet-stream', body });
     });
     await assert.rejects(lan.evaluate(infer, options), /GPU mask inference failed/);
     await lan.close();
