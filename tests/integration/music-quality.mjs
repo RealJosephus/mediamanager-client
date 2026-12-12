@@ -28,6 +28,13 @@ export async function verifyMusicQuality(t, { catalog, file, origin, eventually,
   async function bytes(stream) {
     assert.equal(new URL(stream.url).origin, origin);
     const response = await fetch(stream.url, { signal: AbortSignal.timeout(20000), redirect: 'error' });
+    if (!response.ok) {
+      // Upstream errors can echo the complete signed URL. Keep only the exception type and known diagnostics.
+      const error = await response.text();
+      const names = error.match(/\b[A-Za-z.]+Exception\b/g) ?? [];
+      t.diagnostic(JSON.stringify({ operation: 'Audio', start: stream.timelineStartMs, quality: stream.selectedQualityId,
+        exceptions: [...new Set(names)].slice(0, 5), reasons: error.match(/premiere|limit|simultaneous|ffmpeg|transcod\w*|not found|denied|already exists/ig)?.slice(0, 8) }));
+    }
     assert.equal(response.status, 200);
     return Buffer.from(await response.arrayBuffer());
   }

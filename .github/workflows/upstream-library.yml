@@ -139,5 +139,17 @@ jobs:
           echo "SOURCE_MEDIA=$RUNNER_TEMP/media" >> "$GITHUB_ENV"
       - name: Verify direct playback and profile-authorized Cluster delivery
         run: node --test tests/integration/upstream-library.mjs
+      - name: Identify upstream playback errors without printing signed URLs or headers
+        if: failure() && matrix.kind == 'emby'
+        run: |
+          docker exec upstream sh -c 'cat /config/logs/embyserver*.txt' | python3 -c '
+          import re, sys
+          for line in sys.stdin:
+              if not re.search(r"Exception|Error |exited with code|ErrorCode|Premiere", line, re.I):
+                  continue
+              evidence = re.findall(r"\b[A-Za-z.]+Exception\b|\b[A-Za-z]+(?:\.[A-Za-z]+){2,}(?=\()|[Ee]xited with code \d+|[Ff]fmpeg|[Tt]ranscod\w+|[Pp]remiere|[Ll]imit|[Ss]imultaneous|[Aa]lready exists|[Nn]ot found|[Pp]ermission denied", line)
+              if evidence:
+                  print(*evidence[:8])
+          ' | tail -80
       - if: always()
         run: docker rm -f upstream
