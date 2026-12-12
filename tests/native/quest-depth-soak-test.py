@@ -76,6 +76,9 @@ class ObservationTests(unittest.TestCase):
         self.assertTrue(run.add(sample(1800)))
         result = run.result()
         self.assertEqual(result["elapsedSeconds"], 1800)
+        self.assertEqual(result["movieSeconds"], 1800)
+        self.assertEqual(result["audioSeconds"], 1800)
+        soak["check_result"](result)
         self.assertEqual(result["meanImportInferenceTransferMs"], 15)
         self.assertEqual(result["meanPresentationThreadMsPerXrFrame"], 2)
         self.assertEqual(result["meanCaptureToQueueMs"], 17)
@@ -88,6 +91,20 @@ class ObservationTests(unittest.TestCase):
         self.assertEqual(result["maxAbsoluteAudioToQueueUs"], 1000)
         self.assertEqual(result["maxAbsoluteAudioToQueueWithReadUncertaintyUs"], 1040)
         self.assertIsNotNone(soak["LOG_LINE"].match('1796900000.123  3456  3457 D MMDepthSoak: {"sessionNs":10}'))
+
+    def test_waits_for_both_media_clocks_even_within_the_sync_tolerance(self):
+        for clock, name in (("audioPtsUs", "audio"), ("picturePtsUs", "video")):
+            with self.subTest(clock=clock):
+                run = soak["Observation"]()
+                for second in range(0, 1800, 3):
+                    self.assertFalse(run.add(sample(second)))
+                row = sample(1800)
+                row[clock] -= 2000
+                self.assertFalse(run.add(row))
+                with self.assertRaisesRegex(ValueError, "Incomplete " + name):
+                    soak["check_result"](run.result())
+                self.assertTrue(run.add(sample(1801)))
+                soak["check_result"](run.result())
 
     def test_rejects_flat_or_stale_depth_despite_advancing_clocks(self):
         for high in (0.1, 0.9):

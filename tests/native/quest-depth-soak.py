@@ -102,7 +102,10 @@ class Observation:
         self.thermal.add(row["thermalStatus"])
         self.last = row
         self.samples += 1
-        return row["uptimeNs"] - self.first["uptimeNs"] >= REQUIRED_NS
+        # A stall can leave both media clocks behind the device clock. Keep
+        # recording until the movie itself has played for the entire interval.
+        return (row["uptimeNs"] - self.first["uptimeNs"] >= REQUIRED_NS
+                and all(row[k] - self.first[k] >= REQUIRED_NS // 1000 for k in ("picturePtsUs", "audioPtsUs")))
 
     def result(self):
         a, b = self.first, self.last
@@ -124,7 +127,7 @@ class Observation:
             "meanPresentationThreadMsPerXrFrame": delta("totalPresentationThreadMs") / delta("xrFrames"),
             "meanCaptureToQueueMs": delta("totalDeliveryMs") / delta("eyePairs"),
             "maxSessionCaptureToQueueMs": b["maxDeliveryMs"],
-            "movieSeconds": (b["picturePtsUs"] - a["picturePtsUs"]) / 1e6,
+            "movieSeconds": delta("picturePtsUs") / 1e6, "audioSeconds": delta("audioPtsUs") / 1e6,
             "samples": self.samples, "sceneCuts": b["cuts"] - a["cuts"],
             "nonflatDepthSamples": self.nonflat_samples, "depthRangeChanges": self.depth_changes,
             "thermalStates": sorted(self.thermal), "maxDepthAgeUs": b["maxDepthAgeUs"],
@@ -135,6 +138,8 @@ class Observation:
 
 def check_result(result):
     require(result["elapsedSeconds"] >= REQUIRED_NS / 1e9, "Incomplete device coverage")
+    require(result["movieSeconds"] >= REQUIRED_NS / 1e9, "Incomplete video coverage")
+    require(result["audioSeconds"] >= REQUIRED_NS / 1e9, "Incomplete audio coverage")
     require(result["sceneCuts"] > 0, "The sample did not exercise a scene-cut reset")
     require(result["depthRangeChanges"] > 0, "GLES never sampled a changing non-flat depth map")
     require(result["maxAbsoluteAudioToQueueWithReadUncertaintyUs"] < 15_000,
