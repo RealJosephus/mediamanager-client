@@ -12,18 +12,21 @@ movie = Path(sys.argv[1]).read_bytes()
 caption = b"1\n00:00:02,800 --> 00:00:03,700\nRemote subtitle\n\n"
 # Only a +375 ms delay places this external cue on the paused 500 ms picture.
 spatial_caption = b"1\n00:00:00,050 --> 00:00:00,300\nRemote subtitle\n\n"
+reopened_caption = spatial_caption + b"2\n00:00:01,600 --> 00:00:02,600\nSecond picture\n\n"
 requests = []
 
 
 class Stream(BaseHTTPRequestHandler):
     def do_GET(self):
         requests.append((self.command, self.path, self.headers.get("Range")))
-        if self.path in ("/movie.ssif?grant=2", "/movie.ssif?grant=4"):
+        if self.path in ("/movie.ssif?grant=2", "/movie.ssif?grant=4", "/movie.ssif?grant=5"):
             data, mime = movie, "video/mp2t"
         elif self.path == "/subtitle.srt?grant=2":
             data, mime = caption, "application/x-subrip"
         elif self.path == "/subtitle.srt?grant=4":
             data, mime = spatial_caption, "application/x-subrip"
+        elif self.path == "/subtitle.srt?grant=5":
+            data, mime = reopened_caption, "application/x-subrip"
         else:
             self.send_error(403)
             return
@@ -70,13 +73,15 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Stream) as server:
         deadline = time.monotonic() + 85
         while True:
             log = adb("logcat", "-d", "-s", "MMQuestStream:I", "AndroidRuntime:E")
-            done = "Returned and retired all four remote grants" in log
+            done = "Returned and retired all five remote grants" in log
             if done or "FATAL EXCEPTION" in log or time.monotonic() >= deadline:
                 print(log, flush=True)
                 assert done and "FATAL EXCEPTION" not in log
-                assert log.count("Read remote eyes") == 4
+                assert log.count("Read remote eyes") == 7
                 assert re.search(r"Remote subtitle pixels at phase 0 = [1-9]\d+", log)
                 assert "Remote subtitle pixels at phase 1 = 0" in log
+                assert re.search(r"Restored both eyes and [1-9]\d+ visible caption pixels", log)
+                assert len(set(re.findall(r"Bound owner pid=(\d+)", log))) == 1
                 break
             time.sleep(0.5)
     finally:
@@ -86,9 +91,10 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Stream) as server:
             adb("reverse", "--remove", f"tcp:{port}")
 
 assert not any("grant=1" in path for _, path, _ in requests), requests
-for grant in (2, 4):
+for grant in (2, 4, 5):
     assert any(method == "GET" and path == f"/movie.ssif?grant={grant}" and byte_range
                for method, path, byte_range in requests), requests
     assert any(method == "GET" and path == f"/subtitle.srt?grant={grant}" for method, path, _ in requests), requests
 assert any(path == "/movie.ssif?grant=3" for _, path, _ in requests), requests
-print("Verified remote SSIF ranges, timed external subtitle pixels, OpenXR fallback, revocation and HTTP denial")
+assert sum(method == "GET" and path == "/subtitle.srt?grant=5" for method, path, _ in requests) >= 2, requests
+print("Verified remote SSIF ranges, timed external subtitles, decoder reattachment, OpenXR fallback, revocation and HTTP denial")

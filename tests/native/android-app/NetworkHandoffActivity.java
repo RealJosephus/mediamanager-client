@@ -15,11 +15,11 @@ import android.util.Log;
 /** Keep the media grant in the library process while the immersive process owns playback. */
 public final class NetworkHandoffActivity extends Activity implements QuestStreamLease.Listener {
     private static final String TAG = "MMQuestStream";
-    private static final int NO_RUNTIME = 1, PLAY = 2, DENIED = 3, SPATIAL = 4;
+    private static final int NO_RUNTIME = 1, PLAY = 2, DENIED = 3, SPATIAL = 4, REOPEN = 5;
     private QuestStreamLease current;
     private long opened;
     private volatile int outcome, samples;
-    private volatile boolean playing, revoked;
+    private volatile boolean playing, revoked, reopening;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -33,7 +33,8 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         Bundle stream = new Bundle();
         stream.putString("url", base + "/movie.ssif?grant=" + test);
         stream.putString("subtitleUrl", base + "/subtitle.srt?grant=" + test);
-        stream.putDouble("subtitleDelay", test == SPATIAL ? 375 : 125);
+        reopening = test == REOPEN;
+        stream.putDouble("subtitleDelay", test == SPATIAL || reopening ? 375 : 125);
         outcome = -1;
         samples = 0;
         playing = revoked = false;
@@ -47,7 +48,8 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         current.attachTo(request);
         if (request.getStringExtra(QuestStreamLease.EXTRA) == null || request.hasExtra("url") || request.hasExtra("subtitleUrl"))
             throw new AssertionError("Only a one-time service key may cross the activity boundary");
-        if (test == SPATIAL) request.putExtra("subtitleTrack", 1).putExtra("subtitleDistanceMetres", 2f);
+        if (test == SPATIAL || reopening) request.putExtra("subtitleTrack", 1).putExtra("subtitleDistanceMetres", 2f)
+            .putExtra("reopen", reopening);
         startActivityForResult(request, test);
     }
 
@@ -55,7 +57,7 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         QuestStreamLease.Clock clock = lease.clock();
         samples++;
         if (!clock.paused) playing = true;
-        if (playing && clock.paused && clock.time >= 1.9 && !clock.ended && !revoked) {
+        if (playing && clock.paused && clock.time >= 1.9 && !clock.ended && !revoked && !reopening) {
             revoked = true;
             runOnUiThread(lease::revoke);
         }
@@ -87,10 +89,15 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
             if (outcome != QuestStreamLease.RETURNED || !playing || !revoked || !clock.paused || clock.ended ||
                     clock.time < 1.9 || clock.time >= 4 || samples < 3)
                 throw new AssertionError("Did not return the paused remote decoder after revocation");
-            launch(test == PLAY ? SPATIAL : DENIED);
+            launch(test == PLAY ? SPATIAL : REOPEN);
+        } else if (test == REOPEN) {
+            if (outcome != QuestStreamLease.RETURNED || !playing || revoked || !clock.paused || clock.ended ||
+                    clock.time < 1.9 || clock.time > 2.75 || samples < 4)
+                throw new AssertionError("Reattaching the decoder changed the paused network clock");
+            launch(DENIED);
         } else {
             if (outcome != QuestStreamLease.STREAM_FAILED) throw new AssertionError("A denied request could be reopened");
-            Log.i(TAG, "Returned and retired all four remote grants");
+            Log.i(TAG, "Returned and retired all five remote grants");
             finish();
         }
     }
@@ -120,19 +127,30 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
             if (getIntent().getIntExtra("owner", -1) == Process.myPid() || width != 256 || height != 72 || packing != 1)
                 throw new AssertionError("Expected a separate immersive process with two eye rectangles");
             boolean spatial = subtitleDistanceMetres > 0;
+            boolean reopen = getIntent().getBooleanExtra("reopen", false);
             if (spatial) {
                 try {
                     android.system.Os.setenv("MEDIAMANAGER_MPV_LOG",
-                        new java.io.File(getFilesDir(), "spatial-mpv-gpu-remote.log").getAbsolutePath(), true);
+                        new java.io.File(getFilesDir(), reopen ? "spatial-mpv-gpu-reopen.log" : "spatial-mpv-gpu-remote.log")
+                            .getAbsolutePath(), true);
                 } catch (android.system.ErrnoException error) { throw new AssertionError(error); }
             }
+            String result = readSurfaces(width, height, spatial, reopen, false);
+            if (!reopen || result != null || shouldExit(false)) return result;
+            // The session destroys its decoder when it becomes invisible. On visibility
+            // restoration both output surfaces start empty, under the same bound lease.
+            Log.i(TAG, "Reattaching the paused movie to fresh video and caption surfaces");
+            return readSurfaces(width, height, true, true, true);
+        }
+
+        private String readSurfaces(int width, int height, boolean spatial, boolean reopen, boolean restored) {
             try (ImageReader captions = spatial ? ImageReader.newInstance(SUB_WIDTH, SUB_HEIGHT, PixelFormat.RGBA_8888, 3) : null;
                  ImageReader output = ImageReader.newInstance(width, height, PixelFormat.RGBX_8888, 3,
                      HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN)) {
                 if (!startVideo(output.getSurface(), spatial ? captions.getSurface() : null,
                         spatial ? SUB_WIDTH : 0, spatial ? SUB_HEIGHT : 0)) return "Decoder setup failed";
                 try {
-                    int phase = 0, ink = -1;
+                    int phase = restored ? 1 : 0, ink = -1;
                     boolean eyesReady = false;
                     long resumeAfter = 0;
                     long deadline = SystemClock.uptimeMillis() + 25000;
@@ -157,12 +175,18 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
                                 }
                             }
                         }
+                        boolean expectCaption = phase == 0 || reopen;
                         if (eyesReady && SystemClock.uptimeMillis() >= resumeAfter &&
-                                (!spatial || (phase == 0 ? ink > 100 && ink < SUB_WIDTH * SUB_HEIGHT / 4 : ink == 0))) {
+                                (!spatial || (expectCaption ? ink > 100 && ink < SUB_WIDTH * SUB_HEIGHT / 4 : ink == 0))) {
+                            if (restored) {
+                                Log.i(TAG, "Restored both eyes and " + ink + " visible caption pixels");
+                                return null;
+                            }
                             if (spatial) Log.i(TAG, "Remote subtitle pixels at phase " + phase + " = " + ink);
                             eyesReady = false;
                             phase++;
                             if (shouldExit(true)) return null; // Resume on red/blue, pause on magenta/cyan.
+                            if (reopen && phase == 2) return null;
                         }
                         SystemClock.sleep(10);
                     }

@@ -197,6 +197,8 @@ timeout 45 bash -c 'until adb logcat -d -s MMHeadsetResult:I | grep -E "Paused d
 adb shell am force-stop dev.mediamanager.surfacetest
 if ! python3 "$root/tests/native/android-app/quest-stream.py" "$out/assets/stereo.ssif"; then
   status=1
-  adb exec-out run-as dev.mediamanager.surfacetest cat files/spatial-mpv-gpu-remote.log > "$out/spatial-mpv-gpu-remote.log" || true
+  for log in spatial-mpv-gpu-remote.log spatial-mpv-gpu-reopen.log; do
+    adb exec-out run-as dev.mediamanager.surfacetest cat "files/$log" > "$out/$log" || true
+  done
 fi
 exit "$status"

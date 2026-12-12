@@ -1,5 +1,6 @@
 package dev.mediamanager.playback;
 
+import android.content.Intent;
 import android.os.Bundle;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -18,7 +19,15 @@ final class QuestStreamLeaseCheck {
             public void finished(QuestStreamLease lease, int outcome) { failed.set(outcome == QuestStreamLease.STREAM_FAILED); releases.incrementAndGet(); }
         };
         QuestStreamLease lease = new QuestStreamLease(stream, Long.MAX_VALUE, initial, listener);
-        QuestStreamLease.Client player = new QuestStreamLease.Client(lease, () -> cancelled.set(true));
+        QuestStreamService service = new QuestStreamService();
+        Intent request = new Intent();
+        lease.attachTo(request);
+        String key = request.getStringExtra(QuestStreamLease.EXTRA);
+        if (key == null || request.getExtras().size() != 1) throw new AssertionError("Unexpected handoff data");
+        Intent binding = new Intent(key);
+        android.os.IBinder offered = service.onBind(binding);
+        if (offered != lease || service.onBind(binding) != null) throw new AssertionError("Replayed service key");
+        QuestStreamLease.Client player = new QuestStreamLease.Client(offered, () -> cancelled.set(true));
         Bundle grant = player.open();
         if (!stream.getString("url").equals(grant.getString("url")) ||
             !stream.getString("subtitleUrl").equals(grant.getString("subtitleUrl"))) throw new AssertionError("Wrong source");
@@ -36,7 +45,11 @@ final class QuestStreamLeaseCheck {
         QuestStreamLease expired = new QuestStreamLease(stream, System.currentTimeMillis() - 1, initial, listener);
         if (new QuestStreamLease.Client(expired, () -> {}).open() != null) throw new AssertionError("Expired stream opened");
         QuestStreamLease unclaimed = new QuestStreamLease(stream, Long.MAX_VALUE, initial, listener);
+        Intent unused = new Intent();
+        unclaimed.attachTo(unused);
         unclaimed.revoke();
+        if (service.onBind(new Intent(unused.getStringExtra(QuestStreamLease.EXTRA))) != null)
+            throw new AssertionError("Unclaimed service key survived revocation");
         if (new QuestStreamLease.Client(unclaimed, () -> {}).open() != null) throw new AssertionError("Revoked stream reopened");
         QuestStreamLease orphan = new QuestStreamLease(stream, Long.MAX_VALUE, initial, listener);
         if (new QuestStreamLease.Client(orphan, () -> {}).open() == null) throw new AssertionError("Missing grant");
