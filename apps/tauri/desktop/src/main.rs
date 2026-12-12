@@ -325,9 +325,13 @@ fn playback_track_delay(revision: u64, kind: TrackKind, milliseconds: f64) -> Re
 
 #[tauri::command]
 fn load_library_audio(window: WebviewWindow, revision: u64, url: String) -> Result<String, String> {
-    if window.label() != "player" { return Err("Player window required".into()); }
+    if window.label() != "player" {
+        return Err("Player window required".into());
+    }
     with_player(|state| {
-        if state.protected_content { return Err("Protected media".into()); }
+        if state.protected_content {
+            return Err("Protected media".into());
+        }
         state.player.load_library_audio(revision, &url)
     })
 }
