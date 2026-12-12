@@ -29,7 +29,7 @@ async function safeSection(data: unknown, type: string) {
 export async function openEpub(book: ReaderBook, surface: HTMLElement, signal: AbortSignal,
   position: (fraction: number) => void, navigate: (event: KeyboardEvent) => void, wake?: () => void) {
   let paper: ReadingTheme | undefined, hidePointer = false;
-  const styles = new WeakMap<Document, HTMLStyleElement>();
+  const styles = new WeakMap<Document, HTMLElement>();
   function paint(doc: Document) {
     if (!paper || !doc.head) return;
     let style = styles.get(doc);
