@@ -344,20 +344,22 @@ export async function connectEmby({ address, username, password, deviceId, clien
     if (queued) queuedMusic = undefined;
     else playback = undefined;
     if (!current) return;
-    /** @type {Promise<unknown>[]} */
-    const tasks = [];
-    // The stopped report releases the live stream and its encoding together, even if the decoder failed to open.
-    if (current.started || current.readRequested) tasks.push(report(current, 'stop'));
-    else if (current.liveStreamId) tasks.push(liveTv.closeTuner(current.liveStreamId));
+    // Stopped may itself terminate the encoder. Wait for that operation
+    // before tearing down the same files via ActiveEncodings. An abandoned
+    // prefetch still needs cleanup even though it never emitted a start.
+    let failure;
+    try {
+      if (current.started || current.readRequested) await report(current, 'stop');
+      else if (current.liveStreamId) await liveTv.closeTuner(current.liveStreamId);
+    } catch (reason) { failure = { reason }; }
     if (current.activeEncoding && !current.isLive) {
       const query = new URLSearchParams({ DeviceId: deviceId, PlaySessionId: current.id });
-      tasks.push(request('Videos/ActiveEncodings?' + query, { method: 'DELETE', keepalive: true }).catch(reason => {
-        if (!(reason instanceof Error && reason.message === 'unauthorized')) throw reason;
-      }));
+      try { await request('Videos/ActiveEncodings?' + query, { method: 'DELETE', keepalive: true }); }
+      catch (reason) {
+        if (!failure && !(reason instanceof Error && reason.message === 'unauthorized')) throw reason;
+      }
     }
-    const settled = await Promise.allSettled(tasks);
-    const failed = settled.find(item => item.status === 'rejected');
-    if (failed && failed.status === 'rejected') throw failed.reason;
+    if (failure) throw failure.reason;
   }
 
   /**

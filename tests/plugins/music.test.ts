@@ -100,7 +100,7 @@ for (const { name, connect } of sources) {
     const [user, artist, album, song, alternate, last] = Array.from({ length: 6 }, (_, index) =>
       name === 'Emby' ? String(index + 1) : String(index + 1).repeat(32)) as [string, string, string, string, string, string];
     const sessionId = 'c'.repeat(32), second = 'd'.repeat(32), token = 'music-account';
-    let playbackId = sessionId;
+    let playbackId = sessionId, stopping = false, rejectStop = false;
     const queries: URL[] = [], reports: { path: string; body: Record<string, unknown> }[] = [];
     let response: 'direct' | 'transcode' | 'foreign' = 'direct';
     let expectedEncoderStart = 33125678;
@@ -169,7 +169,16 @@ for (const { name, connect } of sources) {
         }
         if (path.startsWith('Sessions/Playing') || path === 'Videos/ActiveEncodings') {
           reports.push({ path, body });
-          if (path === 'Videos/ActiveEncodings') assert.ok([...params.values()].includes(playbackId));
+          if (path === 'Sessions/Playing/Stopped') {
+            stopping = true;
+            await new Promise(resolve => setImmediate(resolve));
+            stopping = false;
+            if (rejectStop) return new Response(null, { status: 500 });
+          }
+          if (path === 'Videos/ActiveEncodings') {
+            assert.equal(stopping, false, 'The stop report and cleanup must not race for one encoder');
+            assert.ok([...params.values()].includes(playbackId));
+          }
           return new Response(null, { status: 204 });
         }
         throw new Error('Unexpected request ' + path);
@@ -248,6 +257,11 @@ for (const { name, connect } of sources) {
     await assert.rejects(client.selectQuality!('mp3:42', 0, selection), /unsupported/);
     await assert.rejects(client.selectQuality!('mp3:128000', 0, { ...selection,
       audioProfiles: musicProfiles.filter(entry => entry.contentType !== 'audio/mpeg') }), /forbidden/);
+    const cleanup = await client.prepareTrack!(song, musicProfiles);
+    await client.update!(cleanup.id, 'start', 0, false);
+    rejectStop = true;
+    await assert.rejects(client.update!(cleanup.id, 'stop', 0.5, true));
+    assert.deepEqual(reports.slice(-2).map(row => row.path), ['Sessions/Playing/Stopped', 'Videos/ActiveEncodings']);
     response = 'foreign';
     await assert.rejects(client.prepareTrack!(song, musicProfiles), /response/);
   });
