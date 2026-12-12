@@ -3,7 +3,7 @@ import { compileShaderGraph } from './video-shader-gpu';
 import { hasMediaKeys, videoAdapter } from './video-shader-target';
 
 export async function presentShader(input: HTMLVideoElement | HTMLCanvasElement, frameNumber: (() => number) | undefined,
-  plan: ShaderPlan, signal: AbortSignal, failed: () => void) {
+  plan: ShaderPlan, signal: AbortSignal, failed: () => void, packaged?: ReadonlyMap<string, string>) {
   const video = input instanceof HTMLVideoElement ? input : undefined;
   const { adapter, tier } = await videoAdapter();
   signal.throwIfAborted();
@@ -28,7 +28,7 @@ export async function presentShader(input: HTMLVideoElement | HTMLCanvasElement,
     signal.throwIfAborted();
     void device.lost.then(fail);
     device.addEventListener('uncapturederror', fail, { signal: events.signal });
-    const graph = await compileShaderGraph(device, plan, events.signal);
+    const graph = await compileShaderGraph(device, plan, events.signal, packaged);
     signal.throwIfAborted();
     if (closed || !input.parentElement) throw new Error('Shader surface unavailable');
     context = canvas.getContext('webgpu');
@@ -44,14 +44,34 @@ export async function presentShader(input: HTMLVideoElement | HTMLCanvasElement,
     function layout() {
       const parent = input.parentElement;
       if (!parent) return;
-      const rect = input.getBoundingClientRect(), container = parent.getBoundingClientRect();
       const style = getComputedStyle(input);
+      if (packaged) {
+        // The canvas and cues share the video's actual containing block.
+        // No reparenting, portal, replacement of site controls or HTML sink.
+        const box = { position: 'absolute', pointerEvents: 'none', margin: '0',
+          inset: 'auto', top: input.offsetTop + 'px', left: input.offsetLeft + 'px',
+          width: input.offsetWidth + 'px', height: input.offsetHeight + 'px',
+          objectFit: style.objectFit, objectPosition: style.objectPosition, zIndex: style.zIndex,
+          transform: style.transform, transformOrigin: style.transformOrigin, borderRadius: style.borderRadius };
+        Object.assign(canvas.style, box);
+        Object.assign(cues.style, box, { boxSizing: 'border-box', alignContent: 'end', textAlign: 'center',
+          paddingBottom: '4%', color: 'white', font: '600 ' + Math.max(12, input.offsetHeight / 23) + 'px/1.3 sans-serif',
+          textShadow: '0 1px 3px black, 0 0 5px black' });
+        return;
+      }
+      const rect = input.getBoundingClientRect(), container = parent.getBoundingClientRect();
       Object.assign(canvas.style, { position: 'absolute', pointerEvents: 'none',
         left: (rect.left - container.left) + 'px', top: (rect.top - container.top) + 'px',
         width: rect.width + 'px', height: rect.height + 'px', objectFit: style.objectFit, objectPosition: style.objectPosition });
     }
     observer = new ResizeObserver(layout);
     observer.observe(input); observer.observe(input.parentElement); layout();
+    if (packaged) {
+      const changes = new MutationObserver(layout);
+      for (const node of [input, input.parentElement]) changes.observe(node, { attributes: true, attributeFilter: ['class', 'style'] });
+      events.signal.addEventListener('abort', () => changes.disconnect(), { once: true });
+      document.addEventListener('fullscreenchange', layout, { signal: events.signal });
+    }
 
     // Platform text tracks are normally painted inside the video element, below
     // the shader canvas. ASS, bitmap and decoder overlays already sit above it.

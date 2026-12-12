@@ -8,16 +8,26 @@ struct Vertex { @builtin(position) position: vec4f, @location(0) uv: vec2f }
 }`;
 
 /** Compile only the selected graph. All intermediate images stay on the GPU. */
-export async function compileShaderGraph(device: GPUDevice, plan: ShaderPlan, signal: AbortSignal) {
+export async function compileShaderGraph(device: GPUDevice, plan: ShaderPlan, signal: AbortSignal,
+  packaged?: ReadonlyMap<string, string>) {
   const kernels = new Map<string, Promise<GPUComputePipeline>>();
+  async function source(asset: string) {
+    // A site document must never resolve paths relative to its own origin.
+    if (packaged) {
+      const code = packaged.get(asset);
+      if (!code) throw new Error('Missing packaged shader');
+      return code;
+    }
+    const path = ['plugins', plan.pluginId, ...asset.split('/')].map(encodeURIComponent).join('/');
+    const response = await fetch(new URL(path, document.baseURI), { signal, redirect: 'error' });
+    if (!response.ok) throw new Error('Shader asset unavailable');
+    return response.text();
+  }
   function kernel(asset: string) {
     let cached = kernels.get(asset);
     if (!cached) {
       cached = (async () => {
-        const path = ['plugins', plan.pluginId, ...asset.split('/')].map(encodeURIComponent).join('/');
-        const response = await fetch(new URL(path, document.baseURI), { signal, redirect: 'error' });
-        if (!response.ok) throw new Error('Shader asset unavailable');
-        const code = await response.text();
+        const code = await source(asset);
         signal.throwIfAborted();
         const module = device.createShaderModule({ code, label: asset });
         return device.createComputePipelineAsync({ label: asset, layout: 'auto', compute: { module, entryPoint: 'computeMain' } });

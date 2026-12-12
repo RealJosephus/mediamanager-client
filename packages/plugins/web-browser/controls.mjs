@@ -41,6 +41,8 @@ export function controls(state, ui) {
     primary: form(blank ? 'new-' + activeProfileId : 'url-' + tab?.tabId,
       [field('address', 'Search or enter an address', blank ? '' : tab?.url, true, blank)], button('go', 'Go')),
     actions: [
+      ...(tab?.video && !panel ? [button('videoShaders', tab.video.status === 'protected' ? 'Protected video' : 'Video shaders',
+        { tabId: tab.tabId }, { disabled: tab.video.status !== 'available', pressed: !!tab.video.target })] : []),
       section('new', 'New tab'), section('tabs', 'Tabs (' + tabs.length + ')'),
       ...(tab ? [button('edit', saved ? 'Edit bookmark' : 'Save page', { id: saved?.id })] : []),
       section('bookmarks', 'Bookmarks'), section('history', 'History'),

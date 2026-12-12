@@ -225,6 +225,13 @@ export async function openWorkspace(_values, context) {
   async function act(action, data) {
     const tab = current();
     switch (action) {
+      case 'videoShaders': {
+        if (!tab || data.tabId !== tab.tabId || !tab.video || panel) throw Error('Video changed');
+        const result = await engine.setFrameCaptureTarget(tab.tabId, tab.video.target ? 'none' : 'webgpu-canvas');
+        tab.video = { status: result.protectedContentBypassed ? 'protected' : tab.video.status,
+          target: result.active ? 'webgpu-canvas' : undefined };
+        break;
+      }
       case 'panel':
         if (data.name === 'context' && !tab) throw Error('This tab has closed');
         show(data.name);
@@ -393,7 +400,7 @@ export async function openWorkspace(_values, context) {
     const state = { activeProfileId, profiles, activeTabId, bookmarks, history, downloads, searchQuery: query,
       tabs: tabs.map(t => ({ tabId: t.tabId, parentTabId: t.parentTabId, profileId: t.profileId, url: t.url, title: t.title,
         loading: t.loading, canGoBack: t.canGoBack || t.cursor > 0, canGoForward: t.canGoForward || t.cursor + 1 < t.stack.length,
-        adblockPaused: t.adblockPaused, scriptsPaused: t.scriptsPaused, crashed: t.crashed })) };
+        adblockPaused: t.adblockPaused, scriptsPaused: t.scriptsPaused, crashed: t.crashed, video: t.video })) };
     return { ...state, controls: controls(state, { panel, query, folder, editId, finding, findText, search,
       engines: Object.keys(engines), namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
       removal: engine.dataRemoval, sites, cleared, contextMenu, bookmarkTarget, permissions, scripts, filters: filters?.snapshot(), locale: context.locale }) };

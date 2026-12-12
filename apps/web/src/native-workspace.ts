@@ -139,8 +139,10 @@ export async function nativeWorkspaces(host: LibraryHost) {
         signal.throwIfAborted();
         const viewportPolicy = item.manifest.webMatches && await (await import('@mediamanager/host-core/web-viewport'))
           .compileViewportPolicy(item.manifest.webMatches, name => registry.readPluginTextAsset(pluginId, name));
+        const video = stage && capabilities?.documentScripts && (await import('./viewport-frames')).viewportFrames(stage.exchange, signal);
         signal.throwIfAborted();
         const engine = stage && capabilities && await createWebEngine({
+          frames: video ? video.frames : undefined,
           viewportPolicy,
           request: stage.request,
           namedProfiles: capabilities.namedProfiles,
@@ -164,6 +166,8 @@ export async function nativeWorkspaces(host: LibraryHost) {
         return {
           session,
           present: engine?.present,
+          host,
+          shaderTarget: video ? video.target : undefined,
           async download(profileId: string, id: string, operation: 'play' | 'delete') {
             if (!stage || !engine?.ownsProfile(profileId) || !/^[0-9a-f]{32}$/.test(id)) throw Error('Invalid download');
             if (operation === 'play') return stage.playDownload(profileId, id);

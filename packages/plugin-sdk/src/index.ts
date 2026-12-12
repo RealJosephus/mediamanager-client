@@ -890,6 +890,7 @@ export interface WebEngineTabViewport {
   adblockPaused: boolean;
   scriptsPaused: boolean;
   crashed?: boolean;
+  video?: { status: 'available' | 'protected' | 'unavailable'; target?: 'webgpu-canvas' | 'openxr-surface' };
 }
 
 export interface WebEngineUserscriptRegistration {
@@ -953,6 +954,8 @@ export interface WebEngineController {
   registerUserscript?(profileId: string, script: WebEngineUserscriptRegistration): Promise<WebEngineUserscript>;
   setUserscriptEnabled?(profileId: string, id: string, enabled: boolean): Promise<void>;
   removeUserscript?(profileId: string, id: string): Promise<void>;
+  /** Attach the host's frame controls. Only the player can approve an
+   * SDR conversion or choose a pass. No pixels or handles reach the plugin. */
   setFrameCaptureTarget?(tabId: string, target: 'none' | 'webgpu-canvas' | 'openxr-surface'): Promise<{ active: boolean; protectedContentBypassed: boolean }>;
 }
 

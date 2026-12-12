@@ -3,6 +3,7 @@ import type { WorkspaceAction, WorkspaceForm, WorkspaceSnapshot } from '@mediama
 import type { RegisteredPluginStatus } from '@mediamanager/host-core';
 import type { ScriptPrompt, ScriptServices } from '@mediamanager/host-core/web-scripts';
 import type { ActiveWorkspace, WorkspaceCatalog } from './native-workspace';
+import { VideoShaderControls } from './video-shader-controls';
 import './workspace.css';
 
 type Execute = (action: WorkspaceAction, data?: Record<string, string>) => void;
@@ -140,6 +141,7 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave }: {
   const panel = ui?.panel;
   const tabId = !panel && !confirm && !question && !leaving ? snapshot?.activeTabId : undefined;
   const tab = snapshot?.tabs.find(item => item.tabId === tabId);
+  const shaderTarget = tabId && tab?.video?.target === 'webgpu-canvas' ? owner.current?.shaderTarget?.(tabId) : undefined;
   useLayoutEffect(() => {
     const surface = viewport.current;
     const present = owner.current?.present;
@@ -250,6 +252,8 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave }: {
     </section> : <>
       {ui && <nav><Controls actions={ui.actions} run={run} /></nav>}
       {ui?.tools && <Fields key={ui.tools.key} form={ui.tools} run={run} />}
+      {shaderTarget && <VideoShaderControls expanded key={tabId} host={owner.current?.host}
+        target={shaderTarget} scope={pluginId + '-' + tab?.profileId} />}
       {panel ? <section>
         <h2>{panel.title}</h2>
         <div className="workspace-actions"><Controls actions={panel.actions} run={run} /></div>

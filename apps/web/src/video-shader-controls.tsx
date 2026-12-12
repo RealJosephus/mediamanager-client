@@ -8,18 +8,20 @@ import { openPluginWorker } from './library-source';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import type { ShaderTarget } from './video-shader-target';
 
-export function VideoShaderControls({ target, scope = 'local', host }: { target?: ShaderTarget; scope?: string; host?: LibraryHost }) {
+export function VideoShaderControls({ target, scope = 'local', host, expanded = false }: {
+  target?: ShaderTarget; scope?: string; host?: LibraryHost; expanded?: boolean;
+}) {
   const [opened, setOpened] = useState<ShaderTarget>();
   const details = useRef<HTMLDetailsElement>(null);
   const [blocked, setBlocked] = useState(false);
   useEffect(() => {
-    if (details.current) details.current.open = false;
-    setOpened(undefined);
+    if (details.current) details.current.open = expanded;
+    setOpened(expanded ? target : undefined);
     setBlocked(!!target?.lifetime?.aborted);
     const stop = () => setBlocked(true);
     target?.lifetime?.addEventListener('abort', stop);
     return () => target?.lifetime?.removeEventListener('abort', stop);
-  }, [target]);
+  }, [target, expanded]);
   if (!target || blocked || target.lifetime?.aborted) return null;
   return <details ref={details} className="audio-options" onToggle={e => { if (e.currentTarget.open) setOpened(target); }}>
     <summary>Video shaders</summary>

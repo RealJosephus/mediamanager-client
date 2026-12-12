@@ -62,7 +62,9 @@ export async function openWorkspace(_, { webEngine: engine, storage }) {
         action('forward', 'Forward', {}, unavailable || !tab?.canGoForward),
         action('reload', unavailable ? 'Restore' : 'Reload')],
       primary: { key: 'search-' + profileId, fields: [field('query', 'Search Bilibili or paste a video link')], submit: action('go', 'Go') },
-      actions: [action('home', 'Home'), action('following', 'Following'), action('history', 'Watch history'),
+      actions: [...(tab?.video && !panel ? [{ ...action('videoShaders', tab.video.status === 'protected' ? 'Protected video' : 'Video shaders',
+        { tabId: tab.tabId }, tab.video.status !== 'available'), pressed: !!tab.video.target }] : []),
+        action('home', 'Home'), action('following', 'Following'), action('history', 'Watch history'),
         action('signIn', 'Sign in'), action('profiles', 'Profile · ' + profile.label)],
     };
     if (panel) {
@@ -101,6 +103,12 @@ export async function openWorkspace(_, { webEngine: engine, storage }) {
       if (disposed) throw Error('Site closed');
       if (Object.hasOwn(links, id)) await visit(links[id]);
       else if (id === 'go') await visit(address(input.query));
+      else if (id === 'videoShaders') {
+        if (!tab?.video || input.tabId !== tab.tabId || panel) throw Error('Video changed');
+        const result = await engine.setFrameCaptureTarget(tab.tabId, tab.video.target ? 'none' : 'webgpu-canvas');
+        tab.video = { status: result.protectedContentBypassed ? 'protected' : tab.video.status,
+          target: result.active ? 'webgpu-canvas' : undefined };
+      }
       else if (id === 'profiles') panel = !panel;
       else if (id === 'choose' && panel) await selectProfile(input.id);
       else if (id === 'delete' && panel) {
