@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { build } from 'vite';
+import { portablePlugin } from '../../../tools/portable-plugin.mjs';
 import { releaseInputs } from '../../../tools/release/vite-inputs.mjs';
 
 // Each provider gets its own bytecode image. Metro never evaluates its entry in the app VM.
@@ -17,12 +18,15 @@ const adapters = { danmaku: 'entry.mjs', 'video-mask': 'mask-entry.mjs', source:
 const streams = readFileSync(require.resolve('expo/virtual/streams.js'), 'utf8');
 mkdirSync(output, { recursive: true });
 for (const manifestPath of process.argv.slice(2)) {
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  const entry = path.resolve(path.dirname(manifestPath), manifest.entry);
+  const { manifest, code } = await portablePlugin(manifestPath);
   const isolate = adapters[manifest.slot];
   if (!isolate) throw new Error('Unsupported TV plugin slot: ' + manifest.slot);
-  const [bundle] = await build({ configFile: false, publicDir: false, logLevel: 'error', plugins: releaseInputs(manifest.id),
-    resolve: { alias: { 'tv:provider': entry }, mainFields: ['module', 'main'], conditions: ['import'] },
+  const [bundle] = await build({ configFile: false, publicDir: false, logLevel: 'error', plugins: [...releaseInputs(manifest.id), {
+      name: 'tv-portable-provider',
+      resolveId(id) { if (id === 'tv:provider') return '\0tv:provider'; },
+      load(id) { if (id === '\0tv:provider') return code; },
+    }],
+    resolve: { mainFields: ['module', 'main'], conditions: ['import'] },
     build: { write: false, target: 'es2019', minify: false, rolldownOptions: { platform: 'neutral' },
       lib: { entry: path.join(import.meta.dirname, '../isolate', isolate), name: 'TVPlugin', formats: ['iife'] } },
   });

@@ -151,7 +151,7 @@ function resolveServerUrl(target, root) {
 
 /** @param {string} left @param {string} right */
 function sameId(left, right) {
-  return left.replaceAll('-', '').toLowerCase() === right.replaceAll('-', '').toLowerCase();
+  return left.replace(/-/g, '').toLowerCase() === right.replace(/-/g, '').toLowerCase();
 }
 
 /** @param {number} position */
@@ -890,7 +890,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
     /** @param {string} itemId @param {number} position @param {string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
     async prepare(itemId, position, supported, useDecoder = false, options = {}) {
       return serialized(async () => {
-        if (policy?.EnableMediaPlayback === false || /^0+$/.test(userId.replaceAll('-', ''))) throw new Error('forbidden');
+        if (policy?.EnableMediaPlayback === false || /^0+$/.test(userId.replace(/-/g, ''))) throw new Error('forbidden');
         const requestedSourceId = typeof options?.mediaSourceId === 'string' ? options.mediaSourceId : itemId;
         const requestedBitrate = typeof options?.maxBitrate === 'number' && Number.isSafeInteger(options.maxBitrate) && options.maxBitrate > 0
           ? options.maxBitrate : undefined;

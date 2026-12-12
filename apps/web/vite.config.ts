@@ -7,6 +7,7 @@ import { defineConfig } from 'vite';
 import { attachEngine, enginePath, offlineEngineFiles } from './engine-assets.mjs';
 import { videoPluginAssets } from './mask-assets.mjs';
 import { depthWorkerAssets } from '../../tools/quest-depth-plugins.mjs';
+import { webPrograms } from '../../tools/portable-plugin.mjs';
 import { releaseInputs } from '../../tools/release/vite-inputs.mjs';
 
 const publicAssets = ['manifest.webmanifest', 'app-icon.svg', 'app-icon-180.png', 'app-icon-192.png', 'app-icon-512.png'];
@@ -33,6 +34,10 @@ async function localAssets() {
   return files;
 }
 
+const programs = await webPrograms();
+const scripts = new Map([...programs.values()].map(({ file, code }) => [file, code]));
+const index = Object.fromEntries([...programs].map(([id, program]) => [id, { file: program.file, exports: program.exports }]));
+
 export default defineConfig({
   base: './',
   worker: { format: 'es', plugins: () => [...releaseInputs(), {
@@ -47,7 +52,7 @@ export default defineConfig({
     },
   }] },
   build: { license: { fileName: 'THIRD-PARTY-NOTICES.md' } },
-  define: { __MM_ENGINE_PATH__: JSON.stringify(enginePath) },
+  define: { __MM_ENGINE_PATH__: JSON.stringify(enginePath), __MM_PROGRAMS__: JSON.stringify(index) },
   server: {
     headers: {
       'Cross-Origin-Resource-Policy': 'same-origin',
@@ -62,6 +67,11 @@ export default defineConfig({
       const depthEntries = await depthWorkerAssets();
       server.middlewares.use(async (request, response, next) => {
         const path = new URL(request.url ?? '/', 'http://localhost').pathname.replace(/^\//, '');
+        if (scripts.has(path)) {
+          response.setHeader('Content-Type', 'text/javascript');
+          response.end(scripts.get(path));
+          return;
+        }
         if (path.startsWith('spatial-depth/')) {
           const entry = depthEntries.get(decodeURIComponent(path));
           if (entry === undefined) { next(); return; }
@@ -97,20 +107,24 @@ export default defineConfig({
       const reader = await localAssets();
       const pluginFiles = [...reader.keys()].filter(path => path.startsWith('plugins/')).sort();
       this.emitFile({ type: 'asset', fileName: 'plugins/assets.json', source: JSON.stringify(pluginFiles) });
-      const lazy = [...new Set([...Object.keys(bundle).filter(path => !shell.has(path)), ...reader.keys()])].sort();
+      const lazy = [...new Set([...Object.keys(bundle).filter(path => !shell.has(path)), ...reader.keys(), ...scripts.keys()])].sort();
       const hash = createHash('sha256');
       for (const path of [...assets, ...lazy]) {
         const entry = bundle[path];
         hash.update(path);
         if (entry) hash.update(entry.type === 'chunk' ? entry.code : entry.source);
-        else if (reader.has(path)) {
+        else if (scripts.has(path)) {
+          const source = scripts.get(path)!;
+          hash.update(source);
+          this.emitFile({ type: 'asset', fileName: path, source });
+        } else if (reader.has(path)) {
           const source = await readFile(reader.get(path)!);
           hash.update(source);
           this.emitFile({ type: 'asset', fileName: path, source });
         } else hash.update(await readFile(new URL('./public/' + path, import.meta.url)));
       }
       const worker = await readFile(new URL('./src/offline-worker.js', import.meta.url), 'utf8');
-      const playbackFiles = lazy.filter(path => offlineWorkerFiles.has(path)
+      const playbackFiles = lazy.filter(path => scripts.has(path) || offlineWorkerFiles.has(path)
         || /^assets\/(?:wa-sqlite-async|ass-overlay|bitmap-overlay|jassub|libbitsub|default)-/.test(path));
       const engineFiles = await offlineEngineFiles();
       hash.update(worker).update(enginePath).update(JSON.stringify([playbackFiles, engineFiles]));

@@ -9,7 +9,7 @@ import { companionOwner, companionStem } from '../plugin-sdk/src/companion-names
 function physicalPath(value) {
   if (typeof value !== 'string' || /[?#\x00-\x1f]|:\/\//.test(value)) return;
   const windows = /^[a-z]:[\\/]|^\\\\/i.test(value);
-  let path = value.replaceAll('\\', '/');
+  let path = value.replace(/\\/g, '/');
   if (path.split('/').some(part => part === '.' || part === '..')) return;
   if (windows) path = path.toLowerCase();
   const slash = path.lastIndexOf('/');

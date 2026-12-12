@@ -110,7 +110,7 @@ export function createTmdbSource(config) {
    * @returns {Promise<{ data: T, cache: 'fresh' | 'stale' | 'miss' }>}
    */
   async function cached(queryKey, loader) {
-    const storageKey = `${encodeURIComponent(locale)}|${queryKey.replaceAll(':', '%3A')}`;
+    const storageKey = `${encodeURIComponent(locale)}|${queryKey.replace(/:/g, '%3A')}`;
     const raw = config.storage ? await config.storage.get(storageKey) : null;
     /** @type {{ savedAt: number, data: T } | undefined} */
     let entry;

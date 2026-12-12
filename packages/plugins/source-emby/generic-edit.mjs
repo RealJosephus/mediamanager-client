@@ -38,7 +38,7 @@ function member(object, key) {
     if (key === 'length') return object.length;
     return /^colitem\d+$/.test(key) ? object[Number(key.slice(7))] : undefined;
   }
-  return record(object) && Object.hasOwn(object, key) ? object[key] : undefined;
+  return record(object) && Object.prototype.hasOwnProperty.call(object, key) ? object[key] : undefined;
 }
 /** @param {WireObject} object @param {string} path */
 function lookup(object, path) {
@@ -83,7 +83,7 @@ function condition(rule) {
   const fieldId = String(rule.TargetPropertyId);
   const effect = rule.ConditionType === 'Visible' ? 'visible' : rule.ConditionType === 'Enabled' ? 'enabled' : undefined;
   if (!effect) return;
-  if (typeof rule.ValueCondition === 'string' && Object.hasOwn(comparisons, rule.ValueCondition)) {
+  if (typeof rule.ValueCondition === 'string' && Object.prototype.hasOwnProperty.call(comparisons, rule.ValueCondition)) {
     const operator = comparisons[/** @type {keyof typeof comparisons} */ (rule.ValueCondition)];
     const value = rule.Value;
     if ((operator === 'equal' || operator === 'notEqual') && (typeof value === 'boolean' || typeof value === 'string' || value === null)
@@ -275,10 +275,10 @@ export function translateEditor(container, canSave, premiere, allowCommands) {
   // Conditions may reference a control from a statically hidden group. Fold its server
   // value locally instead of exposing that group's data just to drive another control.
   for (const field of fields) if (field.conditions) {
-    field.conditions = field.conditions.filter(rule => Object.hasOwn(values, rule.fieldId) ||
+    field.conditions = field.conditions.filter(rule => Object.prototype.hasOwnProperty.call(values, rule.fieldId) ||
       !matchesUiCondition(rule, lookup(object, rule.fieldId)));
-    if (field.conditions.some(rule => !Object.hasOwn(values, rule.fieldId) && rule.effect === 'visible')) hidden.add(field.id);
-    if (field.conditions.some(rule => !Object.hasOwn(values, rule.fieldId) && rule.effect === 'enabled')) {
+    if (field.conditions.some(rule => !Object.prototype.hasOwnProperty.call(values, rule.fieldId) && rule.effect === 'visible')) hidden.add(field.id);
+    if (field.conditions.some(rule => !Object.prototype.hasOwnProperty.call(values, rule.fieldId) && rule.effect === 'enabled')) {
       editable.delete(field.id); commands.delete(field.id);
     }
   }

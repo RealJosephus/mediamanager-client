@@ -182,7 +182,7 @@ function movieChapters(entries, duration) {
 
 /** @param {string} left @param {string} right */
 function sameId(left, right) {
-  return left.replaceAll('-', '').toLowerCase() === right.replaceAll('-', '').toLowerCase();
+  return left.replace(/-/g, '').toLowerCase() === right.replace(/-/g, '').toLowerCase();
 }
 
 /** @param {Record<string, unknown> | undefined} raw */
@@ -949,7 +949,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
      */
     async prepare(itemId, position, supported, useDecoder = false, options = {}) {
       return serialized(async () => {
-        if (policy?.EnableMediaPlayback === false || /^0+$/.test(login.User.Id.replaceAll('-', ''))) throw new Error('forbidden');
+        if (policy?.EnableMediaPlayback === false || /^0+$/.test(login.User.Id.replace(/-/g, ''))) throw new Error('forbidden');
         const requestedSourceId = typeof options?.mediaSourceId === 'string' ? options.mediaSourceId : itemId;
         const requestedBitrate = typeof options?.maxBitrate === 'number' && Number.isSafeInteger(options.maxBitrate) && options.maxBitrate > 0
           ? options.maxBitrate : undefined;
@@ -1312,7 +1312,7 @@ function settingValue(field, value, before) {
 /** @param {string} id */
 function configurationPageAdapter(id) {
   return [
-    'const owner = ' + JSON.stringify(id.replaceAll('-', '').toLowerCase()) + ';',
+    'const owner = ' + JSON.stringify(id.replace(/-/g, '').toLowerCase()) + ';',
     'function check(id) { if (typeof id !== "string" || id.replace(/-/g, "").toLowerCase() !== owner) throw new Error("Permission denied"); }',
     'window.ApiClient = Object.freeze({',
     '  async getPluginConfiguration(id) { check(id); return window.settingsDocument.read(); },',
@@ -1363,7 +1363,7 @@ function adminOperations(request, root) {
       const resources = await get('web/ConfigurationPages');
       if (!Array.isArray(resources)) throw new Error('response');
       const owned = resources.filter(entry => typeof entry?.PluginId === 'string' && typeof entry.Name === 'string'
-        && entry.PluginId.replaceAll('-', '').toLowerCase() === id.replaceAll('-', '').toLowerCase());
+        && entry.PluginId.replace(/-/g, '').toLowerCase() === id.replace(/-/g, '').toLowerCase());
       const record = settingsRecord(await get('Plugins/' + id + '/Configuration'));
       if (type === 'html') {
         const resource = owned.find(entry => encodeURIComponent(entry.Name) === name && !/\.(?:m?js|css)$/i.test(entry.Name));
@@ -1398,7 +1398,7 @@ function adminOperations(request, root) {
       const editableFields = section.fields.map(field => field.id);
       for (const entry of pages) {
         let fieldId = entry.value;
-        while (Object.hasOwn(values, fieldId)) fieldId = '_' + fieldId;
+        while (Object.prototype.hasOwnProperty.call(values, fieldId)) fieldId = '_' + fieldId;
         section.fields.push({ id: fieldId, kind: 'sandbox-html-link', label: entry.label });
         values[fieldId] = entry.value;
       }
@@ -1450,7 +1450,7 @@ function adminOperations(request, root) {
       || !Array.isArray(storage.instances) || !Array.isArray(backups)) throw new Error('response');
     /** @type {Record<string, unknown>} */
     const values = { Database: true, Metadata: false, Subtitles: false, Trickplay: false };
-    const fields = serverFields.filter(field => Object.hasOwn(configuration, field.id));
+    const fields = serverFields.filter(field => Object.prototype.hasOwnProperty.call(configuration, field.id));
     for (const field of fields) values[field.id] = configuration[field.id] ?? (field.kind === 'switch' ? true : '');
     const editableFields = fields.map(field => field.id);
     /** @type {AdminSection[]} */
@@ -1476,7 +1476,7 @@ function adminOperations(request, root) {
     }
     sections.push({ id: 'storage', title: 'Storage', fields: mountFields },
       { id: 'create', title: 'Create a backup', fields: backupFields });
-    const filenames = [...new Set(backups.flatMap(entry => typeof entry?.Path === 'string' ? [entry.Path.split(/[\\/]/).at(-1)] : []))]
+    const filenames = [...new Set(backups.flatMap(entry => typeof entry?.Path === 'string' ? [entry.Path.split(/[\\/]/).pop()] : []))]
       .filter(name => typeof name === 'string' && /\.zip$/i.test(name));
     if (filenames.length) {
       values.archive = filenames[0];
@@ -1506,7 +1506,7 @@ function adminOperations(request, root) {
       for (const key of new Set([...Object.keys(original), ...Object.keys(next)])) {
         if (JSON.stringify(original[key]) === JSON.stringify(next[key])) continue;
         if (JSON.stringify(original[key]) !== JSON.stringify(record[key])) throw new Error('configuration-changed');
-        if (Object.hasOwn(next, key)) merged.set(key, next[key]);
+        if (Object.prototype.hasOwnProperty.call(next, key)) merged.set(key, next[key]);
         else merged.delete(key);
       }
       await post('Plugins/' + page.split(':')[1] + '/Configuration', Object.fromEntries(merged));
@@ -1516,13 +1516,13 @@ function adminOperations(request, root) {
     const policy = user && section.id === 'policy.';
     const part = policy ? 'Policy' : 'Configuration';
     const target = user ? settingsRecord(record[part]) : record, before = user ? settingsRecord(original[part]) : original;
-    if (policy && Object.hasOwn(target, 'EnableLyricManagement') && !Object.hasOwn(changes, 'policy.EnableLyricManagement')) {
+    if (policy && Object.prototype.hasOwnProperty.call(target, 'EnableLyricManagement') && !Object.prototype.hasOwnProperty.call(changes, 'policy.EnableLyricManagement')) {
       throw new Error('lyric-permission-required');
     }
     for (const field of section.fields) {
-      if (!Object.hasOwn(changes, field.id)) continue;
+      if (!Object.prototype.hasOwnProperty.call(changes, field.id)) continue;
       const key = user ? field.id.slice(section.id.length) : field.id;
-      if (!Object.hasOwn(before, key) || JSON.stringify(before[key]) !== JSON.stringify(target[key])) throw new Error('configuration-changed');
+      if (!Object.prototype.hasOwnProperty.call(before, key) || JSON.stringify(before[key]) !== JSON.stringify(target[key])) throw new Error('configuration-changed');
       target[key] = settingValue(field, changes[field.id], before[key]);
     }
     if (user) await post('Users/' + page.slice(5) + '/' + part, target);
@@ -1537,7 +1537,7 @@ function adminOperations(request, root) {
     /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['browseAdminDirectory']>} */
     async browseAdminDirectory(baseline, fieldId, parent) {
       if (typeof baseline.page !== 'string' || !directorySettings.get(baseline.page)?.includes(fieldId)
-        || !Object.hasOwn(settingsRecord(baseline.record), fieldId)) throw new Error('forbidden');
+        || !Object.prototype.hasOwnProperty.call(settingsRecord(baseline.record), fieldId)) throw new Error('forbidden');
       const entries = await get(parent === undefined ? 'Environment/Drives' : 'Environment/DirectoryContents?' +
         new URLSearchParams({ path: parent, includeFiles: 'false', includeDirectories: 'true' }));
       if (!Array.isArray(entries)) throw new Error('response');
@@ -1595,7 +1595,7 @@ function adminOperations(request, root) {
         const original = /** @type {Readonly<Record<string, unknown>>} */ (baseline.configuration);
         for (const key of keys) {
           const field = serverFields.find(field => field.id === key);
-          if (!field || !Object.hasOwn(original, key) || !Object.hasOwn(latest, key)) throw new Error('forbidden');
+          if (!field || !Object.prototype.hasOwnProperty.call(original, key) || !Object.prototype.hasOwnProperty.call(latest, key)) throw new Error('forbidden');
           if (JSON.stringify(original[key]) !== JSON.stringify(latest[key])) throw new Error('configuration-changed');
           const value = changes[key];
           if (field.kind === 'switch' ? typeof value !== 'boolean' : typeof value !== 'string' || !value.trim()) throw new Error('response');

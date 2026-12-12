@@ -6,9 +6,7 @@ const manifestModules = import.meta.glob<Record<string, unknown>>(
   { eager: true, import: 'default' },
 );
 
-const entryModules = import.meta.glob<RawPluginModuleExports>(
-  '../../../packages/plugins/*/**/*.{mjs,js}',
-);
+declare const __MM_PROGRAMS__: Record<string, { file: string; exports: readonly string[] }>;
 
 export function detectWebHostCapabilities(): ReadonlySet<HostCapability> {
   const caps = new Set<HostCapability>();
@@ -20,10 +18,11 @@ export function detectWebHostCapabilities(): ReadonlySet<HostCapability> {
 /** Keep executable entries lazy. The registry validates manifests and gates each slot. */
 export function discoverPluginEntries(): RawDiscoveredPlugin[] {
   const raw: RawDiscoveredPlugin[] = [];
-  for (const [manifestPath, manifest] of Object.entries(manifestModules)) {
-    const entry = typeof manifest?.entry === 'string' ? manifest.entry : '';
-    const directory = manifestPath.slice(0, manifestPath.lastIndexOf('/') + 1);
-    const loadModule = entry ? entryModules[directory + entry] : undefined;
+  for (const manifest of Object.values(manifestModules)) {
+    const program = typeof manifest?.id === 'string' ? __MM_PROGRAMS__[manifest.id] : undefined;
+    if (!program?.file) continue;
+    const url = new URL('../' + program.file, import.meta.url);
+    const loadModule = (): Promise<RawPluginModuleExports> => import(/* @vite-ignore */ url.href);
     raw.push({ manifest, loadModule });
   }
   return raw;

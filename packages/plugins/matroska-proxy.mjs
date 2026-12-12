@@ -63,7 +63,7 @@ export function profileMatroskaProxy({ source, userId, deviceId, storage, token,
     if (active !== current) return;
     if (approved !== current.stream) { stop(); return; }
     if (current.lease?.expiresAtMs && current.lease.expiresAtMs > Date.now() + 5000) return current.lease;
-    current.pending ??= issue(current).finally(() => { current.pending = undefined; });
+    if (!current.pending) current.pending = issue(current).finally(() => { current.pending = undefined; });
     return current.pending;
   }
 

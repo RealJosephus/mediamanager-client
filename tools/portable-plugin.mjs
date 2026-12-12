@@ -1,0 +1,126 @@
+import { createHash } from 'node:crypto';
+import { readdir, readFile, realpath } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
+import { build } from 'vite';
+import { validatePluginManifest } from '../packages/plugin-sdk/src/index.ts';
+import { releaseInputs } from './release/vite-inputs.mjs';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const packages = resolve(root, 'packages/plugins');
+const sdk = resolve(root, 'packages/plugin-sdk/src');
+const exportsBySlot = {
+  source: ['connectSource', 'restoreSource', 'beginDeviceSignIn'],
+  danmaku: ['fetchDanmakuComments', 'findDanmakuMatches', 'filterDanmakuComments'],
+  'video-mask': ['describeVideoMask'],
+  'spatial-depth': ['describeSpatialDepth'],
+  'video-shader': ['listVideoShaderPasses'],
+  'playback-filter': ['listPlaybackFilters', 'detectPlaybackCrop'],
+  workspace: ['openWorkspace'],
+};
+
+function inside(base, path) {
+  const part = relative(base, path);
+  return !!part && !isAbsolute(part) && part !== '..' && !part.startsWith('..' + sep);
+}
+
+// Close the import graph before evaluating anything. No app, decoder, sibling provider,
+// npm or platform dependency may be pulled into a portable entry through a helper.
+async function dependencies(directory, entry) {
+  const inputs = new Set();
+  const standard = dirname(directory) === packages;
+  async function visit(path) {
+    if (inputs.has(path)) return;
+    if (await realpath(path) !== path) throw Error('Plugin dependency cannot be a symbolic link: ' + path);
+    const local = inside(directory, path) && /\.(?:m?js|json)$/i.test(path);
+    const shared = standard && dirname(path) === packages && path.endsWith('.mjs');
+    const version = standard && path === resolve(root, 'package.json');
+    if (!local && !shared && !version && !(inside(sdk, path) && path.endsWith('.ts'))) {
+      throw Error('Plugin dependency outside its package: ' + path);
+    }
+    inputs.add(path);
+    if (path.endsWith('.json')) return;
+    const source = ts.createSourceFile(path, await readFile(path, 'utf8'), ts.ScriptTarget.Latest, true);
+    const imports = [];
+    function check(node) {
+      if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+        const name = node.moduleSpecifier;
+        if (name && !node.isTypeOnly) {
+          if (!ts.isStringLiteral(name) || !/^\.{1,2}\//.test(name.text) || /[\\?#]/.test(name.text)) {
+            throw Error('Plugin imports must reference local files: ' + path);
+          }
+          imports.push(resolve(dirname(path), name.text));
+        }
+      } else if (node.kind === ts.SyntaxKind.ImportKeyword || ts.isImportEqualsDeclaration(node)
+        || (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'require')) {
+        throw Error('Plugin entry cannot load code at runtime: ' + path);
+      }
+      ts.forEachChild(node, check);
+    }
+    check(source);
+    for (const dependency of imports) await visit(dependency);
+  }
+  await visit(entry);
+  return inputs;
+}
+
+/** Compile the same freestanding ES module for the browser worker and the Hermes compiler. */
+export async function portablePlugin(manifestPath) {
+  const directory = dirname(resolve(manifestPath));
+  const checked = validatePluginManifest(JSON.parse(await readFile(manifestPath, 'utf8')));
+  if (!checked.valid) throw Error('Invalid portable plugin: ' + checked.errors.join(', '));
+  const manifest = checked.manifest;
+  const entry = resolve(directory, manifest.entry);
+  if (!inside(directory, entry)) throw Error('Invalid plugin entry');
+  const inputs = await dependencies(directory, entry);
+  const contract = exportsBySlot[manifest.slot];
+  const source = ts.createSourceFile(entry, await readFile(entry, 'utf8'), ts.ScriptTarget.Latest);
+  const names = new Set();
+  for (const statement of source.statements) {
+    if (ts.isExportDeclaration(statement) && statement.exportClause && ts.isNamedExports(statement.exportClause)) {
+      for (const specifier of statement.exportClause.elements) names.add(specifier.name.text);
+    } else if (statement.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)) {
+      if (statement.name) names.add(statement.name.text);
+      if (ts.isVariableStatement(statement)) for (const decl of statement.declarationList.declarations) names.add(decl.name.text);
+    }
+  }
+  const exposed = contract.filter(name => names.has(name));
+  if (exposed[0] !== contract[0]) throw Error('Missing plugin entry point: ' + contract[0]);
+  const facade = '\0portable-plugin-entry';
+  const [bundle] = await build({
+    root, configFile: false, publicDir: false, logLevel: 'error', envFile: false,
+    plugins: [...releaseInputs(manifest.id), {
+      name: 'portable-entry',
+      resolveId(id) { if (id === facade) return facade; },
+      load(id) {
+        if (id === facade) return 'export { ' + exposed.join(', ') + ' } from ' + JSON.stringify(entry.replaceAll('\\', '/')) + ';';
+      },
+    }],
+    build: { write: false, target: 'es2020', minify: false, rolldownOptions: { platform: 'neutral' },
+      lib: { entry: facade, formats: ['es'], fileName: () => 'provider.js' } },
+  });
+  const output = bundle.output[0];
+  if (bundle.output.length !== 1 || output.type !== 'chunk' || output.imports.length || output.dynamicImports.length ||
+      output.exports.length !== exposed.length || exposed.some(name => !output.exports.includes(name))) {
+    throw Error('Expected a standalone plugin module: ' + manifest.id);
+  }
+  for (const id of Object.keys(output.modules)) {
+    if (!id.startsWith('\0') && id !== 'rolldown:runtime' && !inputs.has(resolve(id))) throw Error('Undeclared plugin build input: ' + id);
+  }
+  const hash = createHash('sha256').update(output.code).digest('hex');
+  return { manifest, code: output.code, file: 'assets/provider-' + hash + '.js', exports: exposed };
+}
+
+export async function webPrograms() {
+  const programs = new Map();
+  for (const dir of (await readdir(packages, { withFileTypes: true })).filter(d => d.isDirectory()).map(d => d.name).sort()) {
+    const file = join(packages, dir, 'manifest.json');
+    // Spatial depth entries and shader sources travel together in the Quest asset inventory.
+    if (JSON.parse(await readFile(file, 'utf8')).slot === 'spatial-depth') continue;
+    const program = await portablePlugin(file);
+    if (program.manifest.id !== dir || programs.has(dir)) throw Error('Invalid plugin directory: ' + dir);
+    programs.set(dir, program);
+  }
+  return programs;
+}

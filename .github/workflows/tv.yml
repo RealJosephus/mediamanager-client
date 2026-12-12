@@ -9,6 +9,7 @@ on:
       - 'packages/host-core/**'
       - 'packages/plugin-sdk/**'
       - 'packages/plugins/**'
+      - 'tools/portable-plugin.mjs'
       - '.github/workflows/tv.yml'
       - '.github/actions/android-player/action.yml'
       - '.github/actions/apple-player/action.yml'

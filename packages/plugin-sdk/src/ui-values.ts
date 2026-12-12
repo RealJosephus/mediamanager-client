@@ -17,7 +17,7 @@ export function matchesUiCondition(rule: UiFieldCondition, actual: unknown) {
 
 function conditionsHold(field: UiSchemaField, effect: UiFieldCondition['effect'], values: Readonly<Record<string, unknown>>) {
   return !field.conditions || field.conditions.every(rule => rule.effect !== effect ||
-    matchesUiCondition(rule, Object.hasOwn(values, rule.fieldId) ? values[rule.fieldId] : undefined));
+    matchesUiCondition(rule, Object.prototype.hasOwnProperty.call(values, rule.fieldId) ? values[rule.fieldId] : undefined));
 }
 
 export function isUiFieldVisible(field: UiSchemaField, values: Readonly<Record<string, unknown>>) {
@@ -141,7 +141,7 @@ export function restoreSchemaValues(schema: UiSchemaDocument | undefined, saved:
   if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return values;
   const record = saved as Readonly<Record<string, unknown>>;
   for (const section of schema?.sections ?? []) for (const field of section.fields) {
-    if (!isInputField(field) || !Object.hasOwn(record, field.id)) continue;
+    if (!isInputField(field) || !Object.prototype.hasOwnProperty.call(record, field.id)) continue;
     let value = record[field.id];
     // Older option forms persisted multi-choice IDs as CSV and table drafts as text.
     if (typeof value === 'string') {
@@ -157,7 +157,7 @@ export function restoreSchemaValues(schema: UiSchemaDocument | undefined, saved:
 
 export function schemaInputError(schema: UiSchemaDocument | undefined, values: SourcePluginFieldValues) {
   for (const field of visibleInputs(schema, values)) {
-    const error = fieldValueError(field, Object.hasOwn(values, field.id) ? values[field.id] : undefined);
+    const error = fieldValueError(field, Object.prototype.hasOwnProperty.call(values, field.id) ? values[field.id] : undefined);
     if (error) return field.label + ' — ' + error;
   }
 }
@@ -166,6 +166,6 @@ export function schemaInputError(schema: UiSchemaDocument | undefined, values: S
 export function pluginInputValues(schema: UiSchemaDocument | undefined, values: SourcePluginFieldValues, check = true): SourcePluginFieldValues {
   const error = check && schemaInputError(schema, values);
   if (error) throw new Error(error);
-  return Object.fromEntries(visibleInputs(schema, values).filter(field => Object.hasOwn(values, field.id) && values[field.id] !== undefined)
+  return Object.fromEntries(visibleInputs(schema, values).filter(field => Object.prototype.hasOwnProperty.call(values, field.id) && values[field.id] !== undefined)
     .map(field => [field.id, values[field.id]]));
 }

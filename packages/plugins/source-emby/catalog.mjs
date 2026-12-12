@@ -229,7 +229,7 @@ function readMarkers(entries, duration) {
       if (marker.type === chapter.type) break;
       if (marker.type === rule.end && marker.time > chapter.time) { end = marker.time; break; }
     }
-    end ??= chapters[index + 1]?.time ?? duration;
+    end = end ?? chapters[index + 1]?.time ?? duration;
     if (duration > 0) end = Math.min(end, duration);
     return end > chapter.time ? [{ kind: rule.kind, start: chapter.time, end }] : [];
   });
@@ -896,7 +896,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
     /** @param {string} itemId @param {number} position @param {string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
     async prepare(itemId, position, supported, useDecoder = false, options = {}) {
       return serialized(async () => {
-        if (policy?.EnableMediaPlayback === false || /^0+$/.test(userId.replaceAll('-', ''))) throw new Error('forbidden');
+        if (policy?.EnableMediaPlayback === false || /^0+$/.test(userId.replace(/-/g, ''))) throw new Error('forbidden');
         if (!isSafePathSegment(itemId)) throw new Error('response');
         if (options?.mediaSourceId !== undefined && !isSafePathSegment(options.mediaSourceId)) throw new Error('response');
         const requestedBitrate = typeof options?.maxBitrate === 'number' && Number.isSafeInteger(options.maxBitrate) && options.maxBitrate > 0

@@ -14,6 +14,7 @@ on:
       - 'apps/web/**'
       - 'packages/libmedia-custom/**'
       - 'packages/plugins/**'
+      - 'tools/portable-plugin.mjs'
       - 'tests/browser/**'
       - 'tests/integration/library-audio-fixture.mjs'
       - 'tools/quest-depth-plugins.mjs'
