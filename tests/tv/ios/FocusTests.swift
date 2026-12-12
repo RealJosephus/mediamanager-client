@@ -145,7 +145,7 @@ final class FocusTests: XCTestCase {
         selectButton("Pause")
         XCTAssertTrue(focused("Play").waitForExistence(timeout: 5), app.debugDescription)
         selectButton("Minimize player")
-        XCTAssertTrue(app.buttons["Coda"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(focused("Coda").waitForExistence(timeout: 5), app.debugDescription)
         selectButton("Lyrics")
         selectButton("Quiet room")
         XCTAssertTrue(app.staticTexts["0:25 / 2:00"].waitForExistence(timeout: 5), app.debugDescription)

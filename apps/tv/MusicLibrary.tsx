@@ -4,15 +4,16 @@ import type { ConnectionSlot } from '@mediamanager/host-core';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { FlashList } from '@shopify/flash-list';
-import { useEffect, useMemo, useRef } from 'react';
-import { AppState, BackHandler, Image, Pressable, Text, TextInput, TVFocusGuideView, View } from 'react-native';
+import { useEffect, useMemo, useRef, type Ref } from 'react';
+import { AppState, BackHandler, Image, Pressable, Text, TextInput, TVFocusGuideView, View, type PressableInstance } from 'react-native';
 import { Action } from './Action';
 import { VideoPlayer, type NetworkPlayback } from './VideoPlayer';
 import { MusicLyrics } from './MusicLyrics';
 
 type Insets = { paddingHorizontal: number; paddingVertical: number };
-export function MusicLibrary({ hub, slots, currentSlot, insets, expanded, expand, occupied }: {
+export function MusicLibrary({ hub, slots, currentSlot, insets, expanded, expand, occupied, compactTitle }: {
   hub: MusicLibraryApi; slots: readonly ConnectionSlot[]; currentSlot?: string; insets: Insets;
+  compactTitle: Ref<PressableInstance>;
   expanded: boolean; expand(value: boolean): void; occupied: boolean;
 }) {
   const t = useMessages();
@@ -61,7 +62,7 @@ export function MusicLibrary({ hub, slots, currentSlot, insets, expanded, expand
     {current && <View className={expanded ? (readingLyrics ? 'flex-1 rounded-lg bg-stage p-3 gap-2' : 'rounded-lg bg-stage p-3 gap-2')
       : 'flex-row flex-wrap justify-center items-center rounded-full bg-stage px-4 py-2 gap-2'}>
       {expanded ? <Text className="text-ink text-xl" numberOfLines={1}>{[current.track.title, current.track.artist].filter(Boolean).join(' · ')}</Text>
-        : <Pressable accessibilityRole="button" accessibilityLabel={current.track.title} onPress={() => expand(true)} style={{ flex: 1, minWidth: 100 }}
+        : <Pressable ref={compactTitle} accessibilityRole="button" accessibilityLabel={current.track.title} onPress={() => expand(true)} style={{ flex: 1, minWidth: 100 }}
           className="px-2 py-1 rounded-lg border-2 border-transparent focus:border-white">
           <Text className="text-ink text-lg" numberOfLines={1}>{current.track.title}</Text>
         </Pressable>}
