@@ -2,6 +2,11 @@
 #import <Network/Network.h>
 #import <dispatch/dispatch.h>
 
+bool mm_has_web_data_stores(void) {
+    if (@available(macOS 14.0, *)) return true;
+    return false;
+}
+
 // Sample only when network-dependent settings are being applied. This runs
 // on a blocking worker, never the main queue. A path may not be available.
 int mm_network_cost(void) {

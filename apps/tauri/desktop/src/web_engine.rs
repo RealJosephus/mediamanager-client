@@ -1,0 +1,612 @@
+//! Web content lives in raw Wry views. They have no Tauri webview, URL schemes,
+//! IPC handler, initialization script or access to the player's WebContext.
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::rc::Rc;
+use tauri::{Manager, Url, WebviewWindow};
+use wry::{WebContext, WebView, WebViewBuilder};
+
+type Reply = Result<Value, String>;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Profile {
+    id: String,
+    ephemeral: bool,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Bounds {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "operation",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub(super) enum Request {
+    Capabilities,
+    Begin {
+        scope: String,
+    },
+    Open {
+        profile: Profile,
+        tab_id: String,
+        url: String,
+    },
+    Present {
+        tab_id: Option<String>,
+        bounds: Option<Bounds>,
+    },
+    Read {
+        tab_id: String,
+    },
+    Navigate {
+        tab_id: String,
+        url: String,
+    },
+    Back {
+        tab_id: String,
+    },
+    Forward {
+        tab_id: String,
+    },
+    Reload {
+        tab_id: String,
+    },
+    Find {
+        tab_id: String,
+        text: String,
+        backwards: bool,
+    },
+    Close {
+        tab_id: String,
+    },
+    Hibernate {
+        profile_id: String,
+    },
+    DeleteProfile {
+        profile_id: String,
+    },
+    Shutdown,
+}
+
+fn error(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn permitted_url(value: &str) -> Option<String> {
+    if value.len() > 32768 || value.chars().any(char::is_control) {
+        return None;
+    }
+    let url = Url::parse(value).ok()?;
+    let host = url.host_str()?.trim_end_matches('.');
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || host.is_empty()
+        || matches!(
+            host,
+            "ipc.localhost" | "tauri.localhost" | "settings-frame.localhost" | "asset.localhost"
+        )
+    {
+        return None;
+    }
+    Some(url.into())
+}
+
+fn key_valid(value: &str) -> bool {
+    value.len() == 32
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
+fn named_stores() -> bool {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        unsafe extern "C" {
+            fn mm_has_web_data_stores() -> bool;
+        }
+        mm_has_web_data_stores()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
+}
+
+#[derive(Default)]
+struct Events {
+    title: String,
+    loading: bool,
+    popups: Vec<String>,
+    crashed: bool,
+    requested_url: String,
+}
+
+struct Tab {
+    view: WebView,
+    profile: String,
+    events: Rc<RefCell<Events>>,
+}
+
+impl Tab {
+    fn snapshot(&self) -> Reply {
+        let url = self.view.url().ok().and_then(|u| permitted_url(&u));
+        let back = self.view.can_go_back().unwrap_or(false);
+        let forward = self.view.can_go_forward().unwrap_or(false);
+        let mut state = self.events.borrow_mut();
+        Ok(json!({
+            "url": url.as_ref().unwrap_or(&state.requested_url),
+            "title": state.title,
+            "loading": state.loading,
+            "canGoBack": back,
+            "canGoForward": forward,
+            "crashed": state.crashed,
+            "popups": std::mem::take(&mut state.popups),
+        }))
+    }
+
+    fn hide(&self) -> Result<(), String> {
+        let _ = self
+            .view
+            .evaluate_script("document.querySelectorAll('video,audio').forEach(m=>m.pause())");
+        self.view.set_visible(false).map_err(error)
+    }
+}
+
+struct Partition {
+    context: WebContext,
+    ephemeral: bool,
+}
+
+#[derive(Default)]
+struct SystemWebViewBackend {
+    tabs: HashMap<String, Tab>,
+    partitions: HashMap<String, Partition>,
+    visible: Option<String>,
+    scope: Option<String>,
+    #[cfg(target_os = "linux")]
+    layer: Option<gtk::Fixed>,
+}
+
+thread_local! {
+    static ENGINE: RefCell<SystemWebViewBackend> = RefCell::new(SystemWebViewBackend::default());
+}
+
+#[cfg(target_os = "linux")]
+fn layer(window: &WebviewWindow) -> Result<gtk::Fixed, String> {
+    use gtk::prelude::*;
+    let parent = window.gtk_window().map_err(error)?;
+    let root = parent.child().ok_or("Missing GTK content")?;
+    let overlay = gtk::Overlay::new();
+    parent.remove(&root);
+    overlay.add(&root);
+    parent.add(&overlay);
+    let layer = gtk::Fixed::new();
+    overlay.add_overlay(&layer);
+    layer.show();
+    overlay.show();
+    Ok(layer)
+}
+
+fn profile_dir(window: &WebviewWindow, key: &str) -> Result<PathBuf, String> {
+    Ok(window
+        .path()
+        .app_local_data_dir()
+        .map_err(error)?
+        .join("WebProfiles")
+        .join(key))
+}
+
+impl SystemWebViewBackend {
+    fn reset(&mut self) {
+        self.visible = None;
+        self.tabs.clear();
+        self.partitions.clear();
+        self.scope = None;
+    }
+
+    fn key(&self, id: &str) -> Result<String, String> {
+        if id != "default" && !key_valid(id) {
+            return Err("Invalid partition".into());
+        }
+        let owner = self.scope.as_deref().ok_or("No active web stage")?;
+        Ok(format!("{:x}", md5::compute(format!("{owner}\0{id}"))))
+    }
+
+    fn build(&mut self, window: &WebviewWindow, profile: &Profile) -> Result<Tab, String> {
+        let key = self.key(&profile.id)?;
+        if profile.ephemeral && profile.id == "default" {
+            return Err("Invalid private partition".into());
+        }
+        if !profile.ephemeral && profile.id != "default" && !named_stores() {
+            return Err("Named partitions are unavailable".into());
+        }
+        #[cfg(target_os = "linux")]
+        if self.layer.is_none() {
+            self.layer = Some(layer(window)?);
+        }
+        if !self.partitions.contains_key(&profile.id) {
+            let context = if profile.ephemeral {
+                #[cfg(target_os = "linux")]
+                {
+                    WebContext::new_ephemeral()
+                }
+                #[cfg(windows)]
+                {
+                    WebContext::new(Some(profile_dir(window, &key)?))
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    WebContext::new(None)
+                }
+            } else {
+                let dir = profile_dir(window, &key)?;
+                std::fs::create_dir_all(&dir).map_err(error)?;
+                WebContext::new(Some(dir))
+            };
+            self.partitions.insert(
+                profile.id.clone(),
+                Partition {
+                    context,
+                    ephemeral: profile.ephemeral,
+                },
+            );
+        }
+        let slot = self.partitions.get_mut(&profile.id).ok_or("No partition")?;
+        if slot.ephemeral != profile.ephemeral {
+            return Err("Partition mode mismatch".into());
+        }
+        let events = Rc::new(RefCell::new(Events::default()));
+        let title = events.clone();
+        let popup = events.clone();
+        let load = events.clone();
+        let builder = WebViewBuilder::new_with_web_context(&mut slot.context)
+            .with_visible(false)
+            .with_focused(false)
+            .with_devtools(false)
+            .with_navigation_handler(|url| permitted_url(&url).is_some())
+            .with_permission_handler(|_| wry::PermissionResponse::Deny)
+            .with_download_started_handler(|_, _| false)
+            .with_document_title_changed_handler(move |value| {
+                title.borrow_mut().title = value.chars().take(512).collect();
+            })
+            .with_new_window_req_handler(move |url, _| {
+                if let Some(url) = permitted_url(&url) {
+                    let mut state = popup.borrow_mut();
+                    if state.popups.len() < 8 {
+                        state.popups.push(url);
+                    }
+                }
+                wry::NewWindowResponse::Deny
+            })
+            .with_on_page_load_handler(move |kind, _| {
+                let mut state = load.borrow_mut();
+                state.loading = matches!(kind, wry::PageLoadEvent::Started);
+                if state.loading {
+                    state.title.clear();
+                    state.crashed = false;
+                }
+            });
+        #[cfg(windows)]
+        let builder = {
+            use wry::WebViewBuilderExtWindows;
+            builder
+                .with_profile_name(&key)
+                .with_incognito(profile.ephemeral)
+        };
+        #[cfg(target_os = "macos")]
+        let builder = {
+            use wry::WebViewBuilderExtDarwin;
+            let terminated = events.clone();
+            builder
+                .with_incognito(profile.ephemeral)
+                .with_data_store_identifier(md5::compute(key.as_bytes()).0)
+                .with_on_web_content_process_terminate_handler(move || {
+                    terminated.borrow_mut().crashed = true
+                })
+        };
+        #[cfg(target_os = "linux")]
+        let view = {
+            use wry::WebViewBuilderExtUnix;
+            builder
+                .build_gtk(self.layer.as_ref().ok_or("No web layer")?)
+                .map_err(error)?
+        };
+        #[cfg(not(target_os = "linux"))]
+        let view = builder.build_as_child(window).map_err(error)?;
+        #[cfg(windows)]
+        {
+            use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment10;
+            use windows::core::Interface;
+            use wry::WebViewExtWindows;
+            // Do not load any content if the runtime silently fell back to a shared controller.
+            view.environment()
+                .cast::<ICoreWebView2Environment10>()
+                .map_err(error)?;
+        }
+        Ok(Tab {
+            view,
+            profile: profile.id.clone(),
+            events,
+        })
+    }
+
+    fn tab(&self, id: &str) -> Result<&Tab, String> {
+        self.tabs
+            .get(id)
+            .ok_or_else(|| "No such web viewport".into())
+    }
+
+    fn present(
+        &mut self,
+        window: &WebviewWindow,
+        id: Option<String>,
+        bounds: Option<Bounds>,
+    ) -> Reply {
+        if let Some(old) = &self.visible
+            && id.as_ref() != Some(old)
+        {
+            self.tab(old)?.hide()?;
+            self.visible = None;
+        }
+        if let Some(id) = id {
+            let bounds = bounds.ok_or("Missing viewport bounds")?;
+            let screen = window.inner_size().map_err(error)?;
+            if bounds.x >= screen.width
+                || bounds.y >= screen.height
+                || bounds.width == 0
+                || bounds.height == 0
+            {
+                return Err("Invalid viewport bounds".into());
+            }
+            let tab = self.tab(&id)?;
+            let rect = wry::Rect {
+                position: wry::dpi::PhysicalPosition::new(bounds.x as i32, bounds.y as i32).into(),
+                size: wry::dpi::PhysicalSize::new(
+                    bounds.width.min(screen.width - bounds.x),
+                    bounds.height.min(screen.height - bounds.y),
+                )
+                .into(),
+            };
+            tab.view.set_bounds(rect).map_err(error)?;
+            tab.view.set_visible(true).map_err(error)?;
+            self.visible = Some(id);
+        }
+        Ok(Value::Null)
+    }
+
+    fn discard(&mut self, id: &str) {
+        self.tabs.retain(|_, t| t.profile != id);
+        self.partitions.remove(id);
+        if self
+            .visible
+            .as_ref()
+            .is_some_and(|id| !self.tabs.contains_key(id))
+        {
+            self.visible = None;
+        }
+    }
+
+    fn perform(&mut self, window: &WebviewWindow, request: Request) -> Reply {
+        use Request::*;
+        match request {
+            Capabilities => return Ok(json!({"namedProfiles": named_stores()})),
+            Begin { scope } => {
+                if scope.is_empty() || scope.len() > 512 || scope.contains('\0') {
+                    return Err("Invalid scope".into());
+                }
+                self.reset();
+                self.scope = Some(scope);
+            }
+            Open {
+                profile,
+                tab_id,
+                url,
+            } => {
+                let url = permitted_url(&url).ok_or("Enter an HTTP or HTTPS address")?;
+                if !key_valid(&tab_id) || self.tabs.contains_key(&tab_id) {
+                    return Err("Invalid viewport".into());
+                }
+                let tab = self.build(window, &profile)?;
+                tab.events.borrow_mut().requested_url = url.clone();
+                tab.events.borrow_mut().loading = true;
+                tab.view.load_url(&url).map_err(error)?;
+                self.tabs.insert(tab_id, tab);
+            }
+            Present { tab_id, bounds } => return self.present(window, tab_id, bounds),
+            Read { tab_id } => return self.tab(&tab_id)?.snapshot(),
+            Navigate { tab_id, url } => {
+                let url = permitted_url(&url).ok_or("Enter an HTTP or HTTPS address")?;
+                let tab = self.tab(&tab_id)?;
+                tab.view.load_url(&url).map_err(error)?;
+                tab.events.borrow_mut().requested_url = url;
+            }
+            Back { tab_id } => self.tab(&tab_id)?.view.go_back().map_err(error)?,
+            Forward { tab_id } => self.tab(&tab_id)?.view.go_forward().map_err(error)?,
+            Reload { tab_id } => self.tab(&tab_id)?.view.reload().map_err(error)?,
+            Find {
+                tab_id,
+                text,
+                backwards,
+            } => {
+                if text.len() > 4096 {
+                    return Err("Search text too long".into());
+                }
+                let query = serde_json::to_string(&text).map_err(error)?;
+                let script =
+                    format!("window.find({query},false,{backwards},true,false,true,false)");
+                self.tab(&tab_id)?
+                    .view
+                    .evaluate_script(&script)
+                    .map_err(error)?;
+            }
+            Close { tab_id } => {
+                self.tabs.remove(&tab_id);
+                if self.visible.as_ref() == Some(&tab_id) {
+                    self.visible = None;
+                }
+            }
+            Hibernate { profile_id } => {
+                self.tabs.retain(|_, tab| tab.profile == profile_id);
+                self.partitions
+                    .retain(|id, p| id == &profile_id || p.ephemeral);
+                if self
+                    .visible
+                    .as_ref()
+                    .is_some_and(|id| !self.tabs.contains_key(id))
+                {
+                    self.visible = None;
+                }
+            }
+            DeleteProfile { profile_id } => {
+                if profile_id == "default" {
+                    return Err("The default partition cannot be deleted".into());
+                }
+                let key = self.key(&profile_id)?;
+                #[cfg(windows)]
+                {
+                    use webview2_com::Microsoft::Web::WebView2::Win32::{
+                        ICoreWebView2_13, ICoreWebView2Profile8,
+                    };
+                    use windows::core::Interface;
+                    use wry::WebViewExtWindows;
+                    let private = self
+                        .partitions
+                        .get(&profile_id)
+                        .is_some_and(|p| p.ephemeral);
+                    let tab = self.build(
+                        window,
+                        &Profile {
+                            id: profile_id.clone(),
+                            ephemeral: private,
+                        },
+                    )?;
+                    unsafe {
+                        let web = tab
+                            .view
+                            .controller()
+                            .CoreWebView2()
+                            .map_err(error)?
+                            .cast::<ICoreWebView2_13>()
+                            .map_err(error)?;
+                        web.Profile()
+                            .map_err(error)?
+                            .cast::<ICoreWebView2Profile8>()
+                            .map_err(error)?
+                            .Delete()
+                            .map_err(error)?;
+                    }
+                }
+                self.discard(&profile_id);
+                #[cfg(not(windows))]
+                {
+                    let path = profile_dir(window, &key)?;
+                    if path.try_exists().map_err(error)? {
+                        std::fs::remove_dir_all(path).map_err(error)?;
+                    }
+                }
+                #[cfg(windows)]
+                let _ = key;
+            }
+            Shutdown => self.reset(),
+        }
+        Ok(Value::Null)
+    }
+}
+
+// Constructing a WebView2 controller pumps the message loop. Schedule after the
+// invoking IPC callback has returned, and reject reentrancy without panicking.
+#[tauri::command]
+pub(super) async fn web_engine(window: WebviewWindow, request: Request) -> Reply {
+    if window.label() != "player" {
+        return Err("Web stage unavailable".into());
+    }
+    let (tx, mut rx) = tauri::async_runtime::channel(1);
+    let parent = window.clone();
+    window
+        .run_on_main_thread(move || {
+            ENGINE.with(|state| {
+                let Ok(mut backend) = state.try_borrow_mut() else {
+                    let _ = tx.try_send(Err("Web stage is busy".into()));
+                    return;
+                };
+                #[cfg(target_os = "macos")]
+                let removing = match &request {
+                    Request::DeleteProfile { profile_id }
+                        if named_stores()
+                            && !backend
+                                .partitions
+                                .get(profile_id)
+                                .is_some_and(|p| p.ephemeral) =>
+                    {
+                        backend
+                            .key(profile_id)
+                            .ok()
+                            .map(|k| md5::compute(k.as_bytes()).0)
+                    }
+                    _ => None,
+                };
+                let reply = backend.perform(&parent, request);
+                #[cfg(target_os = "macos")]
+                if reply.is_ok()
+                    && let Some(uuid) = removing
+                {
+                    use wry::WebViewExtDarwin;
+                    WebView::remove_data_store(&uuid, move |result| {
+                        let _ = tx.try_send(result.map(|_| Value::Null).map_err(error));
+                    });
+                    return;
+                }
+                let _ = tx.try_send(reply);
+            })
+        })
+        .map_err(error)?;
+    rx.recv().await.ok_or("Web stage closed")?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn restricts_top_level_navigation_and_popup_targets() {
+        for url in [
+            "file:///tmp/x",
+            "javascript:void(0)",
+            "http://IPC.LOCALHOST./a",
+            "tauri://localhost",
+            "https://tauri.localhost",
+            "https://user:pass@example.org",
+            "data:text/html,hi",
+            "https://example.org\n/",
+        ] {
+            assert_eq!(permitted_url(url), None, "{url}");
+        }
+        assert_eq!(
+            permitted_url("HTTPS://EXAMPLE.org").as_deref(),
+            Some("https://example.org/")
+        );
+    }
+
+    #[test]
+    fn isolates_storage_and_rejects_paths_and_detached_scopes() {
+        let mut engine = SystemWebViewBackend::default();
+        assert!(engine.key("default").is_err());
+        engine.scope = Some("one".into());
+        assert!(engine.key("../default").is_err());
+        let key = engine.key("default").unwrap();
+        assert!(key_valid(&key));
+        engine.scope = Some("two".into());
+        assert_ne!(engine.key("default").unwrap(), key);
+    }
+}

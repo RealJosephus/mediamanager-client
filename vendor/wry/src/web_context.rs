@@ -50,8 +50,9 @@ impl WebContext {
     }
   }
 
+  /// Create an in-memory context that can be shared by multiple private views.
   #[cfg(gtk)]
-  pub(crate) fn new_ephemeral() -> Self {
+  pub fn new_ephemeral() -> Self {
     Self {
       os: WebContextImpl::new_ephemeral(),
       data_directory: None,

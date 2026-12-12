@@ -17,6 +17,7 @@ mod network;
 mod quality_network;
 #[path = "../../playback/settings_frame.rs"]
 mod settings_frame;
+mod web_engine;
 
 use mediamanager_native_playback::{NativePlayer, PlaybackTracks, TrackKind};
 use network::{NetworkMedia, RemoteSubtitle};
@@ -536,6 +537,7 @@ fn main() {
         .manage(library_http::LibraryHttp::default())
         .manage(mediamanager_plugin_policy::extractor::Extractors::from_environment())
         .invoke_handler(tauri::generate_handler![
+            web_engine::web_engine,
             library_storage,
             library_http,
             quality_network::quality_network,
