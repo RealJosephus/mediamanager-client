@@ -1,3 +1,4 @@
+import { connectionAddress } from '@mediamanager/host-core/source-runtime';
 import { WatchSyncEngine, type WatchProgressMutation } from './index.ts';
 import { readMusicQueue, type SavedMusicQueue } from './music-queue.ts';
 import {
@@ -152,7 +153,7 @@ export function createLibraryHub(
   plugins: readonly SourcePlugin[],
   version: string,
   options: { mediaStore?: LibraryPersistence; storageBackend?: KeyValueBackend; locale?: string;
-    fetchSource?: (address: string) => SourceFetch; createId?: () => string } = {},
+    fetchSource?: (address: string, pluginId: string) => SourceFetch; createId?: () => string } = {},
 ) {
   const { mediaStore, createId = newLibraryId } = options;
   const storageBackend = options.storageBackend ?? createMemoryBackend();
@@ -194,9 +195,10 @@ export function createLibraryHub(
   function contextFor(pluginId: string, slotId: string, deviceId: string, address?: string, restoring = false) {
     if (closed) throw new Error('closed');
     const controller = new AbortController();
+    const base = address || pluginMap.get(pluginId)?.manifest.networkOrigins?.[0];
     const context = { deviceId, appVersion: version, locale, address, signal: controller.signal,
       storage: mediaStore?.scopedPluginStorage(pluginId, slotId, restoring) ?? createScopedStorage(storageBackend, pluginId, slotId),
-      fetch: address ? options.fetchSource?.(address) : undefined,
+      fetch: base ? options.fetchSource?.(base, pluginId) : undefined,
     };
     starting.set(slotId, { pluginId, controller });
     return context;
@@ -658,7 +660,7 @@ export function createLibraryHub(
       if (!plugin) throw new Error('response');
       if (!enabledPlugins.has(input.pluginId)) throw new Error('forbidden');
       const slotId = createId();
-      const address = typeof input.values.address === 'string' ? input.values.address.trim() : undefined;
+      const address = connectionAddress(plugin.manifest, input.values);
       const context = contextFor(plugin.manifest.id, slotId, input.deviceId, address);
       try {
         const session = await plugin.connect(input.values, context);
@@ -678,7 +680,7 @@ export function createLibraryHub(
         pending.challenge.expiresAtMs <= Date.now() ? cancelDeviceSignIn(id) : undefined));
       if (!enabledPlugins.has(input.pluginId)) throw new Error('forbidden');
       const id = createId();
-      const address = typeof input.values.address === 'string' ? input.values.address.trim() : undefined;
+      const address = connectionAddress(plugin.manifest, input.values);
       const context = contextFor(plugin.manifest.id, id, input.deviceId, address);
       let challenge: SourceDeviceSignIn | undefined;
       try {

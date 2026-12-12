@@ -34,7 +34,7 @@ async function initializeDanmaku() {
 
 async function initialize() {
   const { store, fetchSource } = await (servicesReady ??= openServices());
-  const hub = createLibraryHub(discoverSourcePlugins(), version, { locale: initialLocale, mediaStore: store, fetchSource });
+  const hub = createLibraryHub(discoverSourcePlugins(detectWebHostCapabilities(!!fetchSource)), version, { locale: initialLocale, mediaStore: store, fetchSource });
   await hub.restorePersistedState();
   return hub;
 }

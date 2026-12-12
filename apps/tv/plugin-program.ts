@@ -19,7 +19,7 @@ export function openPluginPort(host: Pick<TVPluginHost, 'open'>, program: TVProg
   }, service, dispose);
 }
 
-export function openProgram(host: TVPluginHost, program: TVProgram, storage: ScopedStorage, authorize: (url: URL) => boolean) {
+export function openProgram(host: TVPluginHost, program: TVProgram, storage: ScopedStorage, authorize: (url: URL, headers?: Headers) => boolean) {
   const services = commentServices(storage, host.fetch, host.sha256, authorize);
   const lifetime = new AbortController();
   const writes = new Set<Promise<unknown>>();

@@ -1,3 +1,4 @@
+import { connectionAddress } from './source-runtime.ts';
 import {
   checkHostCapabilities, createMemoryBackend, createScopedStorage, validatePluginManifest,
   type CrossSourceWatchEvent, type DanmakuComment, type DanmakuFilterRule, type DanmakuFingerprint,
@@ -589,7 +590,7 @@ export interface PluginRuntimeRegistryOptions {
   availableHostCapabilities?: ReadonlySet<HostCapability>;
   storageBackend?: KeyValueBackend;
   scopedStorage?: (pluginId: string, instanceSlotId: string) => SourcePluginConnectContext['storage'];
-  fetchSource?: (address: string) => NonNullable<SourcePluginConnectContext['fetch']>;
+  fetchSource?: (address: string, pluginId: string) => NonNullable<SourcePluginConnectContext['fetch']>;
   deviceId?: string;
   appVersion?: string;
   locale?: string;
@@ -658,8 +659,8 @@ export function createPluginRuntimeRegistry(
 
   function makeContext({ manifest: plugin, signal }: { manifest: PluginManifest; signal: AbortSignal }, instanceSlotId = 'default', values?: SourcePluginFieldValues): SourcePluginConnectContext {
     const storage = options.scopedStorage?.(plugin.id, instanceSlotId) ?? createScopedStorage(backend, plugin.id, instanceSlotId);
-    const address = values?.address;
-    const transport = typeof address === 'string' && address ? options.fetchSource?.(address) : undefined;
+    const address = connectionAddress(plugin, values ?? {}) ?? plugin.networkOrigins?.[0];
+    const transport = address ? options.fetchSource?.(address, plugin.id) : undefined;
     function granted<T>(run: () => Promise<T>) {
       if (signal.aborted) return Promise.reject<T>(Error('forbidden'));
       return during(signal, run());

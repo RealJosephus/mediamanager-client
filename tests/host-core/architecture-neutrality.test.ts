@@ -32,17 +32,22 @@ test('host packages and apps remain strictly protocol-neutral with zero hardcode
     join(repoRoot, 'packages', 'i18n', 'src'),
     join(repoRoot, 'apps', 'web', 'src'),
     join(repoRoot, 'apps', 'tv'),
+    join(repoRoot, 'apps', 'tauri', 'desktop', 'src'),
+    join(repoRoot, 'apps', 'tauri', 'mobile', 'src'),
+    join(repoRoot, 'apps', 'tauri', 'playback'),
   ];
 
-  const forbiddenTokens = /\b(source-mediamanager|source-jellyfin|source-emby|source-tmdb|source-bilibili|danmaku-dandanplay|mask-mediapipe-selfie|shader-pack|standard-playback-filters|zipdepth|web-browser|jellyfin|emby|dandanplay|misaka_danmu|serverKind|server_kind|sourceMediaManager|sourceJellyfin|sourceEmby|sourceTmdb)\b/i;
+  const forbiddenTokens = /\b(source-mediamanager|source-jellyfin|source-emby|source-tmdb|source-bilibili|danmaku-dandanplay|mask-mediapipe-selfie|shader-pack|standard-playback-filters|zipdepth|web-browser|jellyfin|emby|dandanplay|x-stream-strip-mode|x-connect-usertoken|misaka_danmu|serverKind|server_kind|sourceMediaManager|sourceJellyfin|sourceEmby|sourceTmdb)\b/i;
   const forbiddenPluginImport = /packages\/plugins\/[a-z0-9-]+/i;
   const forbiddenNativeControls = /<select\b|type=['"]checkbox['"]/i;
   const forbiddenPreReleaseMigration = /user_version|001-vertical|002-multi/i;
 
   for (const root of hostRoots) {
     for (const file of await collectFiles(root)) {
-      if (!/\.(ts|tsx|js|mjs|json|sql)$/.test(file)) continue;
       const rel = relative(repoRoot, file).replaceAll('\\', '/');
+      if (rel.startsWith('apps/tauri/')) {
+        if (!rel.endsWith('.rs') || rel.includes('/tests/')) continue;
+      } else if (!/\.(ts|tsx|js|mjs|json|sql)$/.test(file)) continue;
       const content = await readFile(file, 'utf8');
 
       assert.equal(forbiddenTokens.test(content), false, `Protocol/plugin name leak in host file: ${rel}`);

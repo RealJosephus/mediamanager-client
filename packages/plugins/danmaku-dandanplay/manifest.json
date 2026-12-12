@@ -3,6 +3,7 @@
   "name": "DandanPlay danmaku",
   "version": "1.0.0",
   "slot": "danmaku",
+  "requestHeaders": ["x-appid", "x-signature", "x-timestamp"],
   "entry": "comments.mjs",
   "networkOrigins": ["https://api.dandanplay.net"],
   "defaultEnabled": false,

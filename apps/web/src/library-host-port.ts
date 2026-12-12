@@ -26,11 +26,13 @@ export type StorageCommand =
   | ({ operation: 'set'; key: string; value: string; updatedAt: number } & Scope);
 
 interface HttpRequest {
+  pluginId: string;
   base: string;
   url: string;
   method: string;
   headers: [string, string][];
   body?: string;
+  binary?: string;
   follow: boolean;
   timeoutMs?: number;
 }
@@ -38,6 +40,7 @@ interface HttpReply {
   status: number;
   headers: [string, string][];
   body: string | null;
+  binary?: string;
   redirected: boolean;
 }
 type HostCommand = StorageCommand | { operation: 'fetch'; request: HttpRequest };
@@ -60,6 +63,14 @@ export function attachLibraryHost(port: MessagePort, host: LibraryHost) {
     );
   };
   return () => { closed = true; port.close(); };
+}
+
+function encodeBinary(buffer: ArrayBuffer) {
+  const bytes = new Uint8Array(buffer);
+  if (bytes.length > 1024 * 1024) throw Error('size');
+  let raw = '';
+  for (let i = 0; i < bytes.length; i += 8192) raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(raw);
 }
 
 export function libraryServicesFromPort(port: MessagePort) {
@@ -123,17 +134,20 @@ export function libraryServicesFromPort(port: MessagePort) {
       };
     },
   };
-  function fetchSource(base: string): SourceFetch {
+  function fetchSource(base: string, pluginId: string): SourceFetch {
     return async (input, init) => {
       const request = new Request(input, init);
+      const body = request.body && typeof init?.body === 'string' ? init.body : undefined;
+      const binary = request.body && body === undefined ? encodeBinary(await request.arrayBuffer()) : undefined;
       const reply = await call<HttpReply>({ operation: 'fetch', request: {
-        base, url: request.url, method: request.method, headers: Array.from(request.headers.entries()),
-        body: request.body && typeof init?.body === 'string' ? init.body : undefined, follow: request.redirect === 'follow',
+        pluginId, base, url: request.url, method: request.method, headers: Array.from(request.headers.entries()),
+        body, binary, follow: request.redirect === 'follow',
         timeoutMs: init?.timeoutMs,
       } }, request.signal);
       const empty = request.method === 'HEAD' || [204, 205, 304].includes(reply.status);
-      const response = new Response(empty ? null : reply.body, { status: reply.status, headers: reply.headers });
-      Object.defineProperty(response, 'redirected', { value: reply.redirected });
+      const payload = reply.binary === undefined ? reply.body : Uint8Array.from(atob(reply.binary), c => c.charCodeAt(0));
+      const response = new Response(empty ? null : payload, { status: reply.status, headers: reply.headers });
+      Object.defineProperties(response, { url: { value: request.url }, redirected: { value: reply.redirected } });
       return response;
     };
   }

@@ -1,0 +1,12 @@
+[package]
+name = "mediamanager-plugin-policy"
+version = "0.1.0-dev.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+url = "2"
+
+[build-dependencies]
+serde_json = "1"

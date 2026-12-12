@@ -3,7 +3,7 @@ import type { ScopedStorage } from '@mediamanager/plugin-sdk';
 import { pluginHttp } from './plugin-http.ts';
 
 export function commentServices(storage: ScopedStorage, fetchText: typeof fetch, sha256: (bytes: Uint8Array<ArrayBuffer>) => Promise<ArrayBuffer>,
-  authorize?: (url: URL) => boolean, bounded = !authorize) {
+  authorize?: (url: URL, headers?: Headers) => boolean, bounded = !authorize) {
   const http = pluginHttp(fetchText, authorize, bounded);
   const timers = new Map<number, () => void>();
   async function service(method: string, args: unknown[]) {

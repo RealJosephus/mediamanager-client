@@ -25,18 +25,14 @@ function requests(access: SourceAccess, context?: SourcePluginConnectContext) {
   }
   async function start(id: number, options: ProviderHttpRequest) {
     const url = new URL(options.url);
-    if (!Number.isSafeInteger(id) || id < 1 || transfers.has(id) || transfers.size >= 32 || !access.authorize(url)) {
+    if (!Number.isSafeInteger(id) || id < 1 || transfers.has(id) || transfers.size >= 32) {
       throw Error('forbidden');
     }
     const headers = new Headers(options.headers);
-    for (const name of headers.keys()) {
-      if (/^(?:host|cookie2?|set-cookie|connection|content-length|transfer-encoding|upgrade|te|trailer|proxy-.*|sec-.*)$/i.test(name)) {
-        throw Error('forbidden');
-      }
-    }
+    if (!access.authorize(url, headers)) throw Error('forbidden');
     // A media route may direct a credential-free HEAD probe to the delivery origin.
     const follow = options.method === 'HEAD' && options.redirect === 'follow' && !headers.keys().next().value;
-    const transport: SourceFetch = access.inSlot(url) && context?.fetch ? context.fetch : fetch;
+    const transport: SourceFetch = context?.fetch ?? fetch;
     const timeout = Math.min(900000, Math.max(1, Number(options.timeoutMs) || 20000));
     const item: Transfer = { controller: new AbortController(), timeout };
     transfers.set(id, item);

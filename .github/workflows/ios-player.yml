@@ -18,6 +18,8 @@ on:
       - 'apps/tauri/apple-sources.json'
       - 'apps/tauri/ios/**'
       - 'apps/tauri/playback/src/**'
+      - 'apps/tauri/playback/library_http.rs'
+      - 'apps/tauri/playback/plugin-policy/**'
       - 'apps/tauri/playback/mask/**'
       - 'apps/tauri/playback/Cargo.toml'
       - 'apps/tauri/Cargo.lock'

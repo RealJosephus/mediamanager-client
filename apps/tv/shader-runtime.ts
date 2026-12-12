@@ -1,3 +1,4 @@
+import { providerAccess } from '@mediamanager/host-core/source-runtime';
 import { createVideoShaderCatalog } from '@mediamanager/host-core/video-shaders';
 import type { RawDiscoveredPlugin } from '@mediamanager/host-core';
 import { validatePluginManifest, type ScopedStorage } from '@mediamanager/plugin-sdk';
@@ -21,9 +22,9 @@ export function tvShaderCatalog(programs: readonly TVProgram[], scope: string, h
         if (closed || selected !== manifest.id) throw new Error('closed');
         if (current?.program !== program || current.instance.lifetime.aborted) {
           void retire();
-          const origins = new Set(manifest.networkOrigins);
+          const access = providerAccess(manifest, {});
           current = { program, instance: openProgram(host, program, storage(manifest.id, scope),
-            url => !url.username && !url.password && origins.has(url.origin)) };
+            access.authorize) };
         }
         return current.instance.call('passes', values, { locale, deviceId, appVersion });
       },

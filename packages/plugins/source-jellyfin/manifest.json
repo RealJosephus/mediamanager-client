@@ -3,6 +3,7 @@
   "name": "Jellyfin Server",
   "version": "1.0.0",
   "slot": "source",
+  "requestHeaders": ["x-emby-token"],
   "entry": "catalog.mjs",
   "defaultEnabled": true,
   "sourceCapabilities": [

@@ -3,6 +3,7 @@
   "name": "Emby Server",
   "version": "1.0.0",
   "slot": "source",
+  "requestHeaders": ["x-application", "x-connect-usertoken", "x-emby-authorization", "x-emby-token"],
   "entry": "catalog.mjs",
   "networkOrigins": ["https://connect.emby.media"],
   "defaultEnabled": true,

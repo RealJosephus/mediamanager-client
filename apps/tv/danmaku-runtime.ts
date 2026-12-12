@@ -29,7 +29,7 @@ export async function openComments(provider: CommentProvider, scope: string, loc
   const storage = (await openLibraryStore()).scopedPluginStorage(provider.manifest.id, scope);
   let access: SourceAccess | undefined;
   const { service, dispose } = commentServices(storage, streamFetch as typeof fetch, bytes => digest(CryptoDigestAlgorithm.SHA256, bytes),
-    url => access?.authorize(url) === true, true);
+    (url, headers) => access?.authorize(url, headers) === true, true);
   const port = commentPort(await native().Runtime.open(provider.bytecode()), service, dispose);
   try {
     await port.call('initialize', { appVersion: version, locale, deviceId: 'host-runtime' });

@@ -1,3 +1,4 @@
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::{
     Client, Method,
     header::{HeaderName, HeaderValue, LOCATION},
@@ -12,11 +13,13 @@ const MAX_BODY: usize = 1024 * 1024;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LibraryHttpRequest {
+    plugin_id: String,
     base: String,
     url: String,
     method: String,
     headers: Vec<(String, String)>,
     body: Option<String>,
+    binary: Option<String>,
     follow: bool,
     timeout_ms: Option<u64>,
 }
@@ -26,6 +29,8 @@ pub struct LibraryHttpReply {
     status: u16,
     headers: Vec<(&'static str, String)>,
     body: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    binary: Option<String>,
     redirected: bool,
 }
 
@@ -68,18 +73,8 @@ impl LibraryHttp {
     async fn request(&self, request: LibraryHttpRequest) -> Result<LibraryHttpReply, String> {
         let base = super::network::media_url(&request.base)?;
         let mut url = super::network::media_url(&request.url)?;
-        let path = base.path().trim_end_matches('/');
-        if base.query().is_some()
-            || base.origin() != url.origin()
-            || (!path.is_empty()
-                && url.path() != path
-                && !url
-                    .path()
-                    .strip_prefix(path)
-                    .is_some_and(|tail| tail.starts_with('/')))
-        {
-            return Err("The request is outside the connected source".into());
-        }
+        let policy = mediamanager_plugin_policy::authorize(&request.plugin_id, &base, &url)
+            .ok_or("The request is outside the connected source")?;
         let method =
             Method::from_bytes(request.method.as_bytes()).map_err(|_| "Invalid request method")?;
         if !matches!(
@@ -90,32 +85,36 @@ impl LibraryHttp {
                 | Method::PUT
                 | Method::DELETE
                 | Method::PATCH
-        ) || request.headers.len() > 16
+        ) || request.headers.len() > 42
             || request
                 .timeout_ms
                 .is_some_and(|timeout| !(1..=900_000).contains(&timeout))
-            || request
-                .body
-                .as_ref()
-                .is_some_and(|body| body.len() > MAX_BODY)
-            || request.follow
-                && (method != Method::HEAD || !request.headers.is_empty() || request.body.is_some())
+            || request.follow && (method != Method::HEAD || !request.headers.is_empty())
         {
             return Err("Invalid library request".into());
         }
+        let body = match (request.body, request.binary) {
+            (None, None) => None,
+            _ if method == Method::GET || method == Method::HEAD => {
+                return Err("Invalid request body".into());
+            }
+            (Some(text), None) if text.len() <= MAX_BODY => Some(text.into_bytes()),
+            (None, Some(binary)) if binary.len() <= MAX_BODY.div_ceil(3) * 4 => {
+                let bytes = STANDARD
+                    .decode(binary)
+                    .map_err(|_| "Invalid binary request body")?;
+                if bytes.len() > MAX_BODY {
+                    return Err("The request is too large".into());
+                }
+                Some(bytes)
+            }
+            _ => return Err("Invalid request body".into()),
+        };
         let mut headers = reqwest::header::HeaderMap::new();
         for (name, value) in request.headers {
             let header =
                 HeaderName::from_bytes(name.as_bytes()).map_err(|_| "Invalid request header")?;
-            if !matches!(
-                header.as_str(),
-                "authorization"
-                    | "x-emby-authorization"
-                    | "x-emby-token"
-                    | "content-type"
-                    | "accept"
-                    | "user-agent"
-            ) {
+            if !policy.allows_request(header.as_str()) || headers.contains_key(&header) {
                 return Err("Unsupported library request header".into());
             }
             headers.insert(
@@ -131,7 +130,7 @@ impl LibraryHttp {
             if let Some(timeout) = request.timeout_ms {
                 outbound = outbound.timeout(Duration::from_millis(timeout));
             }
-            if let Some(ref body) = request.body {
+            if let Some(ref body) = body {
                 outbound = outbound.body(body.clone());
             }
             let mut response = outbound
@@ -155,24 +154,17 @@ impl LibraryHttp {
                 continue;
             }
             let status = response.status().as_u16();
-            let headers = [
-                "content-type",
-                "content-length",
-                "content-range",
-                "accept-ranges",
-                "etag",
-                "x-stream-strip-mode",
-            ]
-            .into_iter()
-            .filter_map(|name| {
-                Some((
-                    name,
-                    response.headers().get(name)?.to_str().ok()?.to_owned(),
-                ))
-            })
-            .collect();
-            let body = if method == Method::HEAD || matches!(status, 204 | 205 | 304) {
-                None
+            let headers = policy
+                .response_headers()
+                .filter_map(|name| {
+                    Some((
+                        name,
+                        response.headers().get(name)?.to_str().ok()?.to_owned(),
+                    ))
+                })
+                .collect();
+            let (body, binary) = if method == Method::HEAD || matches!(status, 204 | 205 | 304) {
+                (None, None)
             } else {
                 let mut bytes = Vec::new();
                 while let Some(chunk) = response
@@ -185,12 +177,16 @@ impl LibraryHttp {
                     }
                     bytes.extend_from_slice(&chunk);
                 }
-                Some(String::from_utf8(bytes).map_err(|_| "Invalid source response encoding")?)
+                match String::from_utf8(bytes) {
+                    Ok(text) => (Some(text), None),
+                    Err(error) => (None, Some(STANDARD.encode(error.as_bytes()))),
+                }
             };
             return Ok(LibraryHttpReply {
                 status,
                 headers,
                 body,
+                binary,
                 redirected: hop > 0,
             });
         }

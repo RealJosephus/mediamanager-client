@@ -1028,6 +1028,10 @@ export interface PluginManifest {
   requiredHostCapabilities?: readonly HostCapability[];
   /** Fixed HTTPS API origins in addition to the user's configured connection endpoints. */
   networkOrigins?: readonly string[];
+  /** Lowercase extension headers, in addition to the SDK's standard HTTP request fields. */
+  requestHeaders?: readonly string[];
+  /** Additional response fields to expose over the native HTTP bridge. */
+  responseHeaders?: readonly string[];
   assets?: readonly string[];
   /** Optional source picture aspect requirement of a spatial-depth model, width then height. */
   sourceAspectRatio?: readonly [number, number];
@@ -1184,6 +1188,12 @@ export function validateUiSchema(input: unknown): { valid: true; schema: UiSchem
   return errors.length ? { valid: false, errors } : { valid: true, schema: doc as unknown as UiSchemaDocument };
 }
 
+const reservedHeader = /^(?:(?:access-control-|proxy-|sec-|x-forwarded-|x-original-|x-rewrite-).*|connection|content-length|cookie2?|expect|forwarded|host|keep-alive|origin|referer|set-cookie2?|te|trailer|transfer-encoding|upgrade|via|x-real-ip|x-http-method(?:-override)?|x-method-override)$/;
+
+export function isPluginHeader(name: unknown): name is string {
+  return typeof name === 'string' && /^[a-z][a-z0-9-]{0,62}$/.test(name) && !reservedHeader.test(name);
+}
+
 export function validatePluginManifest(input: unknown): { valid: true; manifest: PluginManifest } | { valid: false; errors: string[] } {
   const errors: string[] = [];
   if (!isPlainRecord(input)) return { valid: false, errors: ['Manifest must be an object.'] };
@@ -1207,6 +1217,14 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
     try { return typeof value !== 'string' || new URL(value).protocol !== 'https:' || new URL(value).origin !== value || value.includes('*'); }
     catch { return true; }
   }))) errors.push('networkOrigins must contain exact HTTPS origins.');
+  for (const key of ['requestHeaders', 'responseHeaders'] as const) {
+    const headers = raw[key];
+    if (headers !== undefined && (!Array.isArray(headers) || headers.length > 32 || new Set(headers).size !== headers.length
+      || headers.some(name => !isPluginHeader(name) || (name === 'user-agent' && !(Array.isArray(raw.requiredHostCapabilities)
+        && raw.requiredHostCapabilities.includes('rawHttpHeaders')))))) {
+      errors.push(key + ' must contain unique permitted lowercase HTTP header names.');
+    }
+  }
   if (raw.requiredHostCapabilities !== undefined) {
     if (!Array.isArray(raw.requiredHostCapabilities) || raw.requiredHostCapabilities.some(c => typeof c !== 'string' || !VALID_HOST_CAPS.has(c))) {
       errors.push('Manifest contains unknown requiredHostCapabilities.');

@@ -1,0 +1,54 @@
+use serde_json::Value;
+use std::{collections::BTreeMap, env, fmt::Write, fs, path::PathBuf};
+
+fn fields<'a>(manifest: &'a Value, key: &str) -> Vec<&'a str> {
+    manifest.get(key).map_or_else(Vec::new, |values| {
+        values
+            .as_array()
+            .expect("manifest string array")
+            .iter()
+            .map(|field| field.as_str().expect("manifest string"))
+            .collect()
+    })
+}
+
+fn main() {
+    // Read the same packages as the WebView loader. The IPC caller supplies an
+    // identity and connection base only, never the list of trusted headers.
+    let plugins = PathBuf::from("../../../../packages/plugins");
+    println!("cargo:rerun-if-changed={}", plugins.display());
+    let mut entries = BTreeMap::new();
+    for dir in fs::read_dir(plugins).unwrap() {
+        let dir = dir.unwrap();
+        if !dir.file_type().unwrap().is_dir() {
+            continue;
+        }
+        let file = dir.path().join("manifest.json");
+        if !file.is_file() {
+            continue;
+        }
+        let manifest: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+        if !manifest["entry"].is_string() {
+            continue;
+        }
+        let id = manifest["id"]
+            .as_str()
+            .expect("missing plugin ID")
+            .to_owned();
+        assert!(
+            entries.insert(id, manifest).is_none(),
+            "duplicate plugin ID"
+        );
+    }
+    let mut code = String::from("&[\n");
+    for (id, manifest) in entries {
+        let origins = fields(&manifest, "networkOrigins");
+        let request = fields(&manifest, "requestHeaders");
+        let response = fields(&manifest, "responseHeaders");
+        let raw = fields(&manifest, "requiredHostCapabilities").contains(&"rawHttpHeaders");
+        writeln!(code, "Policy {{ id: {id:?}, origins: &{origins:?}, request: &{request:?}, response: &{response:?}, raw: {raw} }},").unwrap();
+    }
+    code.push(']');
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    fs::write(out.join("network.rs"), code).unwrap();
+}

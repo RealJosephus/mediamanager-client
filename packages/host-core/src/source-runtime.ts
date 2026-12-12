@@ -1,3 +1,4 @@
+import { isPluginHeader } from '@mediamanager/plugin-sdk';
 import type { RawPluginModuleExports } from './index.ts';
 import type { PluginManifest, SourceDeviceSignIn, SourceDownloadRequest,
   SourcePluginConnectContext, SourcePluginFieldValues, SourceSession } from '@mediamanager/plugin-sdk';
@@ -16,10 +17,10 @@ export interface SourceInstance {
 export interface SourceAccess {
   primary?: string;
   inSlot(url: URL): boolean;
-  authorize(url: URL): boolean;
+  authorize(url: URL, headers?: Headers): boolean;
 }
 
-function connectionAddress(manifest: PluginManifest, values: SourcePluginFieldValues, context: Pick<SourcePluginConnectContext, 'address'>) {
+export function connectionAddress(manifest: PluginManifest, values: SourcePluginFieldValues, context: Pick<SourcePluginConnectContext, 'address'> = {}) {
   if (context.address) return context.address;
   if (typeof values.address === 'string' && values.address.trim()) return values.address.trim();
   for (const section of manifest.uiSchema?.sections ?? []) for (const field of section.fields) {
@@ -35,8 +36,17 @@ export function providerAccess(manifest: PluginManifest, values: SourcePluginFie
   if (base && (!['https:', 'http:'].includes(base.protocol) || base.username || base.password || base.search || base.hash)) throw new Error('address');
   const prefix = base?.pathname.replace(/\/+$/, '');
   const inSlot = (url: URL) => base?.origin === url.origin && (url.pathname === prefix || url.pathname.startsWith(prefix + '/'));
-  const authorize = (url: URL) => ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password
-    && (inSlot(url) || origins.has(url.origin));
+  const allowed = new Set(['accept', 'accept-language', 'authorization', 'content-type', 'if-match', 'if-none-match',
+    'if-modified-since', 'if-unmodified-since', 'range', 'if-range']);
+  for (const name of manifest.requestHeaders ?? []) {
+    if (isPluginHeader(name) && (name !== 'user-agent' || manifest.requiredHostCapabilities?.includes('rawHttpHeaders'))) allowed.add(name);
+  }
+  const authorize = (url: URL, headers?: Headers) => {
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.hash
+      || !(base?.origin === url.origin ? inSlot(url) : origins.has(url.origin))) return false;
+    if (headers) for (const [name] of headers.entries()) if (!allowed.has(name.toLowerCase())) return false;
+    return true;
+  };
   return { primary, authorize, inSlot };
 }
 

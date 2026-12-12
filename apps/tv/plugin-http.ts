@@ -13,10 +13,10 @@ interface FetchOptions {
 
 /** Recheck redirects in the host, before sending credentials or request bytes to a destination. */
 async function fetchAuthorized(transport: SourceFetch, url: URL, init: RequestInit,
-  redirect: RequestRedirect, authorize: (url: URL) => boolean) {
+  redirect: RequestRedirect, authorize: (url: URL, headers?: Headers) => boolean) {
   const headers = new Headers(init.headers);
   for (const [name] of headers.entries()) if (forbiddenHeader.test(name)) throw new Error('forbidden');
-  if (!authorize(url)) throw new Error('forbidden');
+  if (!authorize(url, headers)) throw new Error('forbidden');
   for (let count = 0; ; count++) {
     const response = await transport(url.href, { ...init, headers, redirect: 'manual' });
     const location = response.headers.get('location');
@@ -48,7 +48,7 @@ interface Transfer {
 }
 
 /** Transfer IDs are private to one VM. Only a read requested by the consumer pulls bytes. */
-export function pluginHttp(transport: SourceFetch, authorize?: (url: URL) => boolean, bounded = !authorize) {
+export function pluginHttp(transport: SourceFetch, authorize?: (url: URL, headers?: Headers) => boolean, bounded = !authorize) {
   const transfers = new Map<number, Transfer>();
   const limit = bounded ? commentLimit : Infinity;
   function abort(id: number) {

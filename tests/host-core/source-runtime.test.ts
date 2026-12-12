@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { providerAccess } from '../../packages/host-core/src/source-runtime.ts';
 import { sourceEndpoint } from '../../packages/host-core/src/source-endpoint.mjs';
-import type { PluginManifest } from '../../packages/plugin-sdk/src/index.ts';
+import { validatePluginManifest, type PluginManifest } from '../../packages/plugin-sdk/src/index.ts';
 
 const manifest: PluginManifest = {
   id: 'sample-service', name: 'Service', version: '1.0.0', slot: 'source',
@@ -26,6 +26,22 @@ test('restored accounts keep their mount and grant no slot credentials to extra 
   assert.ok(access.authorize(catalog));
   assert.throws(() => providerAccess(manifest, { address: 'https://user:pass@a.example' }), /address/);
   assert.equal(providerAccess(manifest, {}).authorize(new URL('https://a.example')), false);
+});
+
+test('protocol extension headers and static origins are validated per plugin and account', () => {
+  const pkg = { ...manifest, entry: 'index.mjs', requestHeaders: ['x-signature'], responseHeaders: ['x-mode'] };
+  assert.equal(validatePluginManifest(pkg).valid, true);
+  const api = new URL('https://catalog.example/v1/movies');
+  const access = providerAccess(pkg, { address: 'https://catalog.example/v1' });
+  assert.equal(access.authorize(new URL('/v2', api)), false);
+  assert.ok(access.authorize(api, new Headers({ 'X-Signature': 'ok', 'If-Match': '"1"' })));
+  assert.equal(providerAccess(manifest, {}).authorize(api, new Headers({ 'X-Signature': 'ok' })), false);
+  assert.equal(access.authorize(api, new Headers({ 'X-Mode': 'outbound' })), false);
+  for (const bad of [['x-id', 'x-id'], ['Host'], ['x-foo:bar'], ['user-agent'], ['x-forwarded-host'],
+    ['origin'], ['proxy-authorization'], ['cookie'], ['set-cookie'], ['sec-fetch-site'], ['content-length'], [0]]) {
+    for (const field of ['requestHeaders', 'responseHeaders']) assert.equal(validatePluginManifest({ ...pkg, [field]: bad }).valid, false);
+  }
+  assert.equal(validatePluginManifest({ ...pkg, requestHeaders: ['user-agent'], requiredHostCapabilities: ['rawHttpHeaders'] }).valid, true);
 });
 
 test('the endpoint exposes only SDK members, preserves optional arguments and bounds download pulls', async () => {

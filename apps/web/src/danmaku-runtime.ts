@@ -11,7 +11,7 @@ export function createDanmakuRuntime(store?: LibraryPersistence, fetchSource?: R
   const memory = createMemoryBackend();
   const scopedStorage = (id: string, slot: string) => store?.scopedPluginStorage(id, slot) ?? createScopedStorage(memory, id, slot);
   const registry = createPluginRuntimeRegistry(discoverPluginEntries(), {
-    availableHostCapabilities: detectWebHostCapabilities(), scopedStorage, fetchSource,
+    availableHostCapabilities: detectWebHostCapabilities(!!fetchSource), scopedStorage, fetchSource,
   });
   let active: { plugin: string; scope: string } | undefined;
   function requireCurrent(session = active) {

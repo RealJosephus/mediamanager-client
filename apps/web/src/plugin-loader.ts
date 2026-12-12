@@ -11,8 +11,9 @@ const manifestModules = import.meta.glob<Record<string, unknown>>(
 
 declare const __MM_PROGRAMS__: Record<string, { file: string; exports: readonly string[] }>;
 
-export function detectWebHostCapabilities(): ReadonlySet<HostCapability> {
+export function detectWebHostCapabilities(nativeTransport = false): ReadonlySet<HostCapability> {
   const caps = new Set<HostCapability>();
+  if (nativeTransport) caps.add('rawHttpHeaders');
   if (typeof WebGL2RenderingContext !== 'undefined') caps.add('webgl2');
   if (typeof navigator !== 'undefined' && 'gpu' in navigator) caps.add('webgpu');
   return caps;
