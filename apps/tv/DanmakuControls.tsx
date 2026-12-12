@@ -216,7 +216,9 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
       onDismiss={() => { if (!panel) trigger.current?.requestTVFocus?.(); }}>
       <View className="flex-1 items-end bg-black/60">
         <View className="h-full w-2/3 bg-canvas p-6 gap-3">
-          <TVFocusGuideView autoFocus={!restoring} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          {/* Fabric creates the native focus guide on mount. Toggling autoFocus later
+              can make the header itself selectable and strand the remote above the list. */}
+          <TVFocusGuideView autoFocus focusable={!restoring} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
             <Text className="text-ink text-xl" accessibilityRole="header">{t(panel === 'xml' ? 'danmaku:commentFile' : panel === 'online'
               ? 'danmaku:online' : panel === 'connection' ? 'danmaku:connection' : panel === 'filters' ? 'danmaku:filter' : 'danmaku:title')}</Text>
             <Action focusable={!restoring} preferred={!returning} label={t('common:close')} press={close} />
