@@ -16,7 +16,7 @@ for (const quality of [false, true]) test(quality
   if (quality) fixture.transcode = (wave, rate, ticks) => execFileSync('ffmpeg', [
     '-v', 'error', '-i', 'pipe:0', '-ss', String(ticks / 1e7), '-vn', '-ar', '44100', '-c:a', 'libmp3lame',
     '-b:a', String(rate), '-f', 'mp3', 'pipe:1'], { input: wave });
-  else fixture.lyrics = 'forbidden';
+  else { fixture.lyrics = 'forbidden'; fixture.elementOnly = true; }
   const server = await createServer({ root: fileURLToPath(new URL('../../apps/web', import.meta.url)), logLevel: 'error',
     server: { host: '127.0.0.1', port: 0, hmr: false, watch: null }, plugins: [{
       name: 'music-source-fixture',
@@ -49,6 +49,14 @@ for (const quality of [false, true]) test(quality
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(12_000);
+  if (quality) await page.addInitScript(() => {
+    window.scheduled = [];
+    const play = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (when, offset, ...args) {
+      window.scheduled.push({ when, offset, context: this.context, duration: this.buffer.duration, scheduled: this.context.currentTime });
+      return play.call(this, when, offset, ...args);
+    };
+  });
   await page.goto(origin);
   const button = name => page.getByRole('button', { name, exact: true });
   const stopped = () => once(fixture.events, 'Sessions/Playing/Stopped', { signal: AbortSignal.timeout(12_000) });
@@ -74,13 +82,23 @@ for (const quality of [false, true]) test(quality
   await page.getByRole('button', { name: /Two Sides/ }).click();
   await button('Play album').click();
   await page.waitForFunction(() => document.querySelector('.music-player strong')?.textContent === 'Finale'
-    && document.querySelector('audio')?.currentTime > 0);
+    && Number(document.querySelector('.music-player input[type=range]')?.value) > 0);
   const original = await page.locator('.music-player audio').elementHandle();
   if (quality) {
+    const timing = await page.evaluate(() => {
+      const [a, b] = window.scheduled;
+      return { sameClock: a?.context === b?.context, starts: window.scheduled.length, state: b?.context.state,
+        scheduledBeforeStart: b && b.when > b.scheduled, gapSamples: b && (b.when - a.when - a.duration) * a.context.sampleRate };
+    });
+    t.diagnostic('Gapless album ' + JSON.stringify(timing));
+    assert.ok(timing.sameClock && timing.starts === 2 && timing.state === 'running' && timing.scheduledBeforeStart);
+    assert.ok(Math.abs(timing.gapSamples) < 0.5);
+    assert.deepEqual(opened, [intro, main]);
+    assert.deepEqual(reads, [intro, main]);
     await button('Pause').click();
     await button('Lyrics').click();
     await button('Last verse').click();
-    await page.waitForFunction(() => document.querySelector('audio')?.currentTime === 8.25);
+    await page.waitForFunction(() => window.scheduled.at(-1)?.offset === 8.25 && window.scheduled[0].context.state === 'suspended');
     async function choose(label) {
       const field = page.getByRole('group', { name: 'Quality' });
       await field.getByRole('button', { expanded: false }).click();
@@ -91,6 +109,7 @@ for (const quality of [false, true]) test(quality
       const audio = document.querySelector('audio');
       return audio?.currentSrc.includes('stream.mp3') && audio.readyState >= 1 && audio.paused && audio.currentTime === 0;
     });
+    await page.waitForFunction(() => window.scheduled[0].context.state === 'closed');
     const locked = fixture.plans.at(-1);
     assert.equal(locked.lastReport.path, '/Sessions/Playing/Stopped');
     assert.equal(locked.lastReport.PositionTicks, 82_500_000);

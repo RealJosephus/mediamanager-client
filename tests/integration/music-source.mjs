@@ -37,6 +37,7 @@ export function createMusicFixture(user, token, introDuration = 0.7) {
     if (files.has(song)) {
       if (params.get('ApiKey') !== token || params.get('Static') !== 'true' || params.get('MediaSourceId') !== song) return json({}, 401);
       if (req.method === 'HEAD') return res.writeHead(200, { 'Content-Type': 'audio/wav' }).end();
+      if (fixture.elementOnly && req.headers['sec-fetch-dest'] === 'empty') return json({}, 403);
       const file = files.get(song);
       reads.push(song);
       const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');

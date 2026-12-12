@@ -7,6 +7,7 @@ import { inspectBookChapters } from '@mediamanager/libmedia-custom/local-media';
 import { createPlaybackPresentation } from '@mediamanager/libmedia-custom/playback-presentation';
 import { useEffect, useRef, useState } from 'react';
 import type { LibraryPlaybackBackend } from './library-movie-player';
+import { canSchedule, scheduledMusic } from './scheduled-music';
 import { musicLevels } from './music-levels';
 import { PlaybackQuality } from './playback-quality';
 import { MusicLyrics } from './library-music-lyrics';
@@ -59,6 +60,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
     }).catch(() => undefined).finally(() => window.clearTimeout(timer));
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [entry, output, playback]);
+  const [streaming, setStreaming] = useState<string>();
   const [filterTarget, setFilterTarget] = useState<FilterTarget>();
   const [clock, setClock] = useState(idle), [ready, setReady] = useState(false);
   useEffect(() => {
@@ -120,6 +122,42 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
       };
     }
     if (!element || !frame.current) return;
+    if (library.next && streaming !== output.decoderId && canSchedule(entry, output)) {
+      const stage = frame.current;
+      let presentation: ReturnType<typeof createPlaybackPresentation> | undefined;
+      let route: AbortController | undefined;
+      void scheduledMusic(entry, output, signal).then(player => {
+        if (signal.aborted) return;
+        controls.current = player;
+        setReady(true);
+        let active: number | undefined;
+        player.listen((state, seeked) => {
+          const current = audible.current;
+          if (!current.output || signal.aborted || current.output.decoderId !== output.decoderId
+            || current.output.advance(state, player.enqueue)) return;
+          if (active !== state.trackRevision) {
+            active = state.trackRevision;
+            presentation?.destroy();
+            const { title, artist, albumTitle } = current.entry.track;
+            presentation = createPlaybackPresentation(stage, { ...player,
+              previousTrack: () => actions.current.previous?.(), nextTrack: () => actions.current.next?.(), stop: () => actions.current.stop(),
+            }, { title, artist, album: albumTitle });
+            presentation.activate();
+            route?.abort();
+            route = new AbortController();
+            setFilterTarget(browserPlaybackFilters({ pcm: () => player.pcm, lifetime: route.signal }));
+          }
+          presentation?.setPlaying(!state.paused && !state.ended);
+          sample(state, seeked);
+        });
+      }, () => { if (!signal.aborted) setStreaming(output.decoderId); });
+      return () => {
+        route?.abort();
+        controller.abort();
+        presentation?.destroy();
+        controls.current = undefined;
+      };
+    }
     const gainDb = stream.protectedContent ? 0 : musicGainDb(entry.track);
     let levels: Awaited<ReturnType<typeof musicLevels>>;
     let tail: string | undefined;
@@ -262,7 +300,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
       element.load();
       if (tail) URL.revokeObjectURL(tail);
     };
-  }, [output?.decoderId, playback]);
+  }, [output?.decoderId, playback, streaming]);
 
   useEffect(() => {
     window.addEventListener('pagehide', queue.suspend);
