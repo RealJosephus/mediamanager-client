@@ -54,7 +54,9 @@ test('upstream source plays real media and persists per-account sessions', { tim
   const mkv = join(mkvFolder, mkvTitle + ' (2026).mkv');
   execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=8',
     '-f', 'lavfi', '-i', 'sine=frequency=480:sample_rate=48000', '-f', 'lavfi', '-i', 'sine=frequency=960:sample_rate=48000',
-    '-t', '6', '-map', '0:v', '-map', '1:a', '-map', '2:a', '-c:v', 'libx264', '-g', '8', '-c:a', 'pcm_s16le', mkv]);
+    '-f', 'srt', '-i', 'pipe:0', '-t', '6', '-map', '0:v', '-map', '1:a', '-map', '2:a', '-map', '3:s',
+    '-c:v', 'libx264', '-g', '8', '-c:a', 'pcm_s16le', '-c:s', 'srt', mkv],
+    { input: '1\n00:00:00,000 --> 00:00:03,000\nMountain opening\n\n2\n00:00:03,000 --> 00:00:06,000\nMountain ending\n' });
   await writeFile(join(mkvFolder, 'movie.nfo'), '<movie><title>' + mkvTitle + '</title><year>2026</year><lockdata>true</lockdata></movie>');
 
   const waitForServer = () => eventually('startup', async () => {
@@ -300,10 +302,20 @@ async function checkProfileWindows(t, root, plugin, reader, username, mkv) {
       assert.ok(stream.matroskaWindows, 'The same-origin issuer must authorize the actual server response');
       assert.equal(new URL(stream.matroskaWindows.endpoint).origin, env.CLIENT_PROXY_PUBLIC_URL);
       await opted.update(stream.id, 'start', 0, false, { audio: audioStreamIndex });
+      const layouts = [];
       const windows = await openMatroskaWindows({ descriptor: stream.matroskaWindows, originalUrl: stream.url, signal: t.signal,
         audioIndices: stream.audioIndices, selectedAudioIndex: audioStreamIndex,
         renew: () => opted.renewMatroskaWindows(stream.id, stream.matroskaWindows.endpoint),
-        fetcher: (input, init) => { const headers = new Headers(init.headers); headers.set('Origin', origin); return fetch(input, { ...init, headers }); } });
+        async fetcher(input, init) {
+          const headers = new Headers(init.headers);
+          headers.set('Origin', origin);
+          const response = await fetch(input, { ...init, headers });
+          if (new URL(input).searchParams.get('layout') === 'sparse') {
+            layouts.push([response.status, response.headers.get('X-Stream-Window-Layout'),
+              response.headers.get('X-Stream-Keep-Tracks')]);
+          }
+          return response;
+        } });
       assert.ok(windows);
       const io = windows.createLoader(class {}), buffer = Buffer.alloc(32768);
       const output = join(work, 'audio-' + ordinal + '.mkv'), file = await open(output, 'w');
@@ -317,11 +329,17 @@ async function checkProfileWindows(t, root, plugin, reader, username, mkv) {
           position += n;
         }
       } finally { await file.close(); await io.stop(); }
-      assert.equal(windows.stats().deliveryMode, 'client-proxy');
+      assert.ok(layouts.length > 0);
+      for (const received of layouts) assert.deepEqual(received, [200, 'sparse', '1,' + (ordinal + 2) + ',4']);
+      assert.equal(windows.stats().deliveryMode, 'client-proxy', JSON.stringify(windows.stats()));
       assert.ok(windows.stats().strippedBytes > 0);
       const hash = (file, track) => execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-map', track, '-f', 'hash', '-'], { encoding: 'utf8' });
       for (const track of ['0:v:0', '0:a:' + ordinal]) assert.equal(hash(output, track), hash(mkv, track));
       assert.notEqual(hash(output, '0:a:' + (1 - ordinal)), hash(mkv, '0:a:' + (1 - ordinal)));
+      const captions = file => execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-map', '0:s:0', '-f', 'srt', '-'], { encoding: 'utf8' });
+      const recovered = captions(output);
+      assert.match(recovered, /Mountain opening[\s\S]+Mountain ending/u);
+      assert.equal(recovered, captions(mkv));
       const current = await opted.renewMatroskaWindows(stream.id, stream.matroskaWindows.endpoint);
       assert.equal(current?.endpoint, stream.matroskaWindows.endpoint);
       await opted.update(stream.id, 'stop', 1, true, { audio: audioStreamIndex });
