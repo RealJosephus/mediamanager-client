@@ -68,6 +68,8 @@ case "$target" in
     if [[ "$target" == android-tv ]]; then
       unzip -p "$product" assets/index.android.bundle > "$workspace/android-tv.hbc"
       node tests/tv/verify-bytecode.mjs "$workspace/android-tv.hbc" | tee "$evidence/android-tv-bytecode.json"
+    else
+      python3 tools/verify-quest-apk.py "$product" "$evidence/android-manifest.xml"
     fi
     buildtools="$ANDROID_HOME/build-tools/36.0.0"
     "$buildtools/aapt2" dump badging "$product" > "$evidence/android-package.txt"
