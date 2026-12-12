@@ -15,6 +15,8 @@ mod library_http;
 #[path = "../../playback/network.rs"]
 mod network;
 mod quality_network;
+#[path = "../../web-policy/script_http.rs"]
+mod script_http;
 #[path = "../../playback/settings_frame.rs"]
 mod settings_frame;
 mod web_engine;
@@ -535,9 +537,11 @@ fn main() {
         })
         .manage(mediamanager_storage::LibraryDatabase::default())
         .manage(library_http::LibraryHttp::default())
+        .manage(script_http::Transfers::default())
         .manage(mediamanager_plugin_policy::extractor::Extractors::from_environment())
         .invoke_handler(tauri::generate_handler![
             web_engine::web_engine,
+            script_http::web_script_http,
             library_storage,
             library_http,
             quality_network::quality_network,

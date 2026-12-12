@@ -38,7 +38,7 @@ pub struct LibraryHttpReply {
 pub struct LibraryHttp(OnceLock<Result<Client, String>>);
 
 impl LibraryHttp {
-    fn client(&self) -> Result<&Client, String> {
+    pub(crate) fn client(&self) -> Result<&Client, String> {
         self.0
             .get_or_init(|| {
                 let mut roots = rustls::RootCertStore::empty();

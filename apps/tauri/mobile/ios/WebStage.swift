@@ -12,6 +12,7 @@ struct WebStageRequest: Decodable {
     let kind, site: String?
     let hosts: [String]?
     let compiled: String?
+    let initialization: String?
     let ruleCount: Int?
     let hours: Int?
     let backwards: Bool?
@@ -120,11 +121,17 @@ private func siteOrigin(_ url: URL?) -> String? {
     private var contextMenu: [String: String]?
     var crashed = false
 
-    init(profile: String, partition: Partition, stage: WebStage, url: URL) {
+    init(profile: String, partition: Partition, stage: WebStage, url: URL, initialization: String?) throws {
         self.profile = profile
         self.stage = stage
         requested = url
-        view = WKWebView(frame: .zero, configuration: partition.configuration())
+        let configuration = partition.configuration()
+        if let source = initialization {
+            guard source.utf8.count <= 16 * 1024 * 1024 else { throw NativePlaybackError("Script installation too large") }
+            configuration.userContentController.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart,
+                                                                            forMainFrameOnly: true))
+        }
+        view = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         view.navigationDelegate = self
         view.uiDelegate = self
@@ -214,9 +221,9 @@ private func siteOrigin(_ url: URL?) -> String? {
 
 @MainActor final class WebStage: NSObject, WKDownloadDelegate {
     static var capabilities: [String: Any] {
-        if !supportsStores { return ["namedProfiles": false, "privateProfiles": true] }
+        if !supportsStores { return ["namedProfiles": false, "privateProfiles": true, "documentScripts": true] }
         let kinds = ["all", "cookies", "storage", "cache"]
-        return ["namedProfiles": supportsStores, "privateProfiles": true,
+        return ["namedProfiles": supportsStores, "privateProfiles": true, "documentScripts": true,
                 "dataRemoval": ["kinds": kinds, "recent": kinds, "bySite": kinds, "siteScope": "record"] as [String: Any]]
     }
     static var supportsStores: Bool {
@@ -386,7 +393,7 @@ private func siteOrigin(_ url: URL?) -> String? {
             let partition = partitions[profile] ?? Partition(id: identifier(profile), ephemeral: info.ephemeral)
             guard partition.ephemeral == info.ephemeral else { throw NativePlaybackError("Profile mode mismatch") }
             partitions[profile] = partition
-            let item = WebTab(profile: profile, partition: partition, stage: self, url: url)
+            let item = try WebTab(profile: profile, partition: partition, stage: self, url: url, initialization: request.initialization)
             tabs[key] = item
             applyFilter(item, url: url)
             item.view.load(URLRequest(url: url))
@@ -394,6 +401,16 @@ private func siteOrigin(_ url: URL?) -> String? {
             try present(key, bounds: request.bounds)
         case "read":
             completion(.success(try tab(key).snapshot()))
+            return
+        case "scriptExchange":
+            let item = try tab(key)
+            guard let text = request.text, text.utf8.count <= 512 * 1024, !item.crashed else {
+                throw NativePlaybackError("Unavailable script channel")
+            }
+            item.view.evaluateJavaScript(text) { value, _ in
+                if let message = value as? String { completion(.success(["message": message])) }
+                else { completion(.success([:])) }
+            }
             return
         case "navigate":
             guard let url = webURL(URL(string: request.url ?? "")) else { throw NativePlaybackError("Invalid URL") }

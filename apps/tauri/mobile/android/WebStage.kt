@@ -72,6 +72,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             return JSObject().apply {
                 put("namedProfiles", multipleProfiles)
                 put("privateProfiles", false)
+                put("documentScripts", WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
                 // Legacy WebViews expose only the process default store. Never
                 // grant a workspace permission to erase that entire store.
                 if (multipleProfiles) {
@@ -201,7 +202,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         }
 
         @SuppressLint("SetJavaScriptEnabled")
-        fun start() {
+        fun start(initialization: String?) {
             view.visibility = View.INVISIBLE
             view.settings.apply {
                 allowFileAccess = false
@@ -293,6 +294,11 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                     files(profile).start(view, cookies, url, agent, disposition, type, length)
                 }
             }
+            if (initialization != null) {
+                require(initialization.toByteArray().size <= 16 * 1024 * 1024)
+                check(WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
+                WebViewCompat.addDocumentStartJavaScript(view, initialization, setOf("*"))
+            }
             view.loadUrl(requested)
         }
 
@@ -363,6 +369,16 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         visible = key
     }
 
+    fun exchange(data: JSONObject, callback: (JSObject) -> Unit) {
+        val tab = tabs.getValue(data.getString("tabId"))
+        val text = data.getString("text")
+        require(!tab.crashed && text.toByteArray().size <= 512 * 1024)
+        tab.view.evaluateJavascript(text) { raw ->
+            val message = runCatching { org.json.JSONTokener(raw).nextValue() as? String }.getOrNull()
+            callback(JSObject().apply { put("message", message ?: JSONObject.NULL) })
+        }
+    }
+
     fun handle(data: JSONObject, play: (File) -> Unit): JSObject {
         val key = data.optString("tabId", "")
         val profile = data.optString("profileId", "default")
@@ -387,7 +403,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 val url = data.getString("url")
                 require(allowed(url) && token.matches(key) && !tabs.containsKey(key) && !info.getBoolean("ephemeral"))
                 val item = Tab(info.getString("id"), url)
-                try { item.start(); tabs[key] = item }
+                try { item.start(if (data.isNull("initialization")) null else data.getString("initialization")); tabs[key] = item }
                 catch (error: Exception) { item.close(); throw error }
             }
             "read" -> return tabs.getValue(key).snapshot()

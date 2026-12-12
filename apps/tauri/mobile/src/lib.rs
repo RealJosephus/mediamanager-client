@@ -4,6 +4,8 @@
 mod library_http;
 #[path = "../../playback/network.rs"]
 mod network;
+#[path = "../../web-policy/script_http.rs"]
+mod script_http;
 #[path = "../../playback/settings_frame.rs"]
 mod settings_frame;
 
@@ -35,6 +37,12 @@ async fn web_engine(webview: Webview, request: Value) -> Result<Value, String> {
         return Err("Web stage unavailable".into());
     }
     let mut request = request;
+    if matches!(
+        request["operation"].as_str(),
+        Some("begin" | "shutdown" | "playDownload")
+    ) {
+        script_http::reset(&webview).await;
+    }
     #[cfg(target_os = "android")]
     if matches!(request["operation"].as_str(), Some("begin" | "shutdown")) {
         request["filterOwner"] = json!(web_filters::reset());
@@ -403,9 +411,11 @@ pub fn run() {
         })
         .manage(mediamanager_storage::LibraryDatabase::default())
         .manage(library_http::LibraryHttp::default())
+        .manage(script_http::Transfers::default())
         .plugin(playback)
         .invoke_handler(tauri::generate_handler![
             web_engine,
+            script_http::web_script_http,
             library_storage,
             quality_network,
             library_http,

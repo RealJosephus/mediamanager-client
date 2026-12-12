@@ -82,6 +82,11 @@ pub(super) enum Request {
         profile: Profile,
         tab_id: String,
         url: String,
+        initialization: Option<String>,
+    },
+    ScriptExchange {
+        tab_id: String,
+        text: String,
     },
     Present {
         tab_id: Option<String>,
@@ -340,6 +345,15 @@ impl SystemWebViewBackend {
     }
 
     fn build(&mut self, window: &WebviewWindow, profile: &Profile) -> Result<Tab, String> {
+        self.build_with_script(window, profile, None)
+    }
+
+    fn build_with_script(
+        &mut self,
+        window: &WebviewWindow,
+        profile: &Profile,
+        initialization: Option<String>,
+    ) -> Result<Tab, String> {
         let key = self.key(&profile.id)?;
         if profile.ephemeral && profile.id == "default" {
             return Err("Invalid private partition".into());
@@ -433,6 +447,13 @@ impl SystemWebViewBackend {
                     state.document = Some(url);
                 }
             });
+        let builder = match initialization {
+            Some(source) if source.len() <= 16 * 1024 * 1024 => {
+                builder.with_initialization_script(source)
+            }
+            Some(_) => return Err("Script installation too large".into()),
+            None => builder,
+        };
         let builder = self
             .transfers
             .entry(profile.id.clone())
@@ -630,10 +651,12 @@ impl SystemWebViewBackend {
     ) -> Reply {
         use Request::*;
         match request {
-            Capabilities if !named_stores() => return Ok(json!({"namedProfiles": false})),
+            Capabilities if !named_stores() => {
+                return Ok(json!({"namedProfiles": false, "documentScripts": true}));
+            }
             Capabilities => {
                 return Ok(
-                    json!({"namedProfiles": named_stores(), "dataRemoval": data::capabilities()}),
+                    json!({"namedProfiles": named_stores(), "documentScripts": true, "dataRemoval": data::capabilities()}),
                 );
             }
             WebDataSites { profile } => self.manage_data(window, profile, None, tx)?,
@@ -670,12 +693,13 @@ impl SystemWebViewBackend {
                 profile,
                 tab_id,
                 url,
+                initialization,
             } => {
                 let url = permitted_url(&url).ok_or("Enter an HTTP or HTTPS address")?;
                 if !key_valid(&tab_id) || self.tabs.contains_key(&tab_id) {
                     return Err("Invalid viewport".into());
                 }
-                let tab = self.build(window, &profile)?;
+                let tab = self.build_with_script(window, &profile, initialization)?;
                 tab.events.borrow_mut().requested_url = url.clone();
                 tab.events.borrow_mut().loading = true;
                 tab.view.load_url(&url).map_err(error)?;
@@ -683,6 +707,18 @@ impl SystemWebViewBackend {
             }
             Present { tab_id, bounds } => return self.present(window, tab_id, bounds),
             Read { tab_id } => return self.tab(&tab_id)?.snapshot(),
+            ScriptExchange { tab_id, text } => {
+                let tab = self.tab(&tab_id)?;
+                if tab.events.borrow().crashed || text.len() > 512 * 1024 {
+                    return Err("Unavailable script channel".into());
+                }
+                tab.view
+                    .evaluate_script_with_callback(&text, move |result| {
+                        let message = serde_json::from_str::<String>(&result).ok();
+                        let _ = tx.try_send(Ok(json!({"message":message})));
+                    })
+                    .map_err(error)?;
+            }
             Navigate { tab_id, url } => {
                 let url = permitted_url(&url).ok_or("Enter an HTTP or HTTPS address")?;
                 let tab = self.tab(&tab_id)?;
@@ -819,6 +855,12 @@ pub(super) async fn web_engine(window: WebviewWindow, request: Request) -> Reply
         return Err("Web stage unavailable".into());
     }
     let mut request = request;
+    if matches!(
+        &request,
+        Request::Begin { .. } | Request::Shutdown | Request::PlayDownload { .. }
+    ) {
+        super::script_http::reset(window.as_ref()).await;
+    }
     let prepared = if let Request::SetFilterRules { text } = &mut request {
         let source = std::mem::take(text);
         Some(
@@ -857,6 +899,7 @@ pub(super) async fn web_engine(window: WebviewWindow, request: Request) -> Reply
                 let deferred = matches!(
                     request,
                     Request::WebDataSites { .. }
+                        | Request::ScriptExchange { .. }
                         | Request::ClearWebData { .. }
                         | Request::SetFilterRules { .. }
                 );

@@ -343,6 +343,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                         invoke.resolve(WebStage.capabilities())
                     }
                     "clearWebData" -> requireNotNull(webStage) { "Web stage closed" }.clearData(request) { invoke.resolve() }
+                    "scriptExchange" -> requireNotNull(webStage) { "Web stage closed" }.exchange(request) { invoke.resolve(it) }
                     "begin" -> {
                         check(!host.packageManager.hasSystemFeature("android.software.leanback"))
                         val scope = request.getString("scope")
