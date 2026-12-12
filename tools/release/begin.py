@@ -30,7 +30,7 @@ shutil.copyfile(ROOT / "tools/release/android-dependencies.gradle", gradle / "in
 (gradle / "gradle.properties").write_text("org.gradle.configuration-cache=false\n", encoding="utf-8")
 env = {"MM_RELEASE_ROOT": temp, "MM_RELEASE_EVIDENCE": evidence, "MM_RELEASE_MODULES": evidence / "vite",
        "GRADLE_USER_HOME": gradle, "npm_config_store_dir": temp / "pnpm-store",
-       "npm_config_cache": temp / "npm-cache", "BASH_ENV": ROOT / "tools/release/trace.sh",
+       "npm_config_cache": temp / "npm-cache",
        "PYTHONDONTWRITEBYTECODE": "1", "SOURCE_DATE_EPOCH": git(ROOT, "show", "-s", "--format=%ct", revision).decode().strip()}
 with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as file:
     for key, value in env.items():

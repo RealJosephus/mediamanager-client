@@ -14,6 +14,7 @@ import zipfile
 from pathlib import Path
 
 from android_elf import inspect_elf
+from cargo_layout import asset_directories
 from sources import ROOT, LICENSE, archive_tree, digest, record
 
 
@@ -162,8 +163,10 @@ class Payload:
         workspace = ROOT / "apps/tauri"
         cargo = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--format-version", "1",
                                                    "--no-deps", "--manifest-path", workspace / "Cargo.toml"]))
-        packed = json.loads(subprocess.check_output(["node", ROOT / "tools/release/embedded-ui.mjs", web, crate,
-                                                    cargo["target_directory"], workspace], input=data))
+        dirs = list(asset_directories(cargo, crate))
+        if not dirs:
+            raise ValueError(f"No Tauri release assets for {crate} in {cargo.get('build_directory', cargo['target_directory'])}")
+        packed = json.loads(subprocess.check_output(["node", ROOT / "tools/release/embedded-ui.mjs", web, *dirs], input=data))
         return {"in": binary, "inputs": {name: {**info, "embedded": packed[name]} for name, info in inputs.items()}}
 
     def apk(self, path, abi):

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The official build scripts create the native projects and stage their resources.
 set -euo pipefail
+if [[ -n ${MM_RELEASE_EVIDENCE:-} ]]; then source "$(dirname "$0")/trace.sh"; fi
 target=$1
 variant=$2
 root=$(pwd)

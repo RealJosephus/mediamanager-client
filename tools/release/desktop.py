@@ -20,6 +20,19 @@ def download(url, dest):
     subprocess.run(["curl", "--fail", "--location", "--retry", "3", "--silent", "--show-error", url, "-o", dest], check=True)
 
 
+def verify_msys_source(msys, source):
+    # Use the trust database populated by MSYS2. Verification needs no keyring changes.
+    result = run(msys / "usr/bin/bash.exe", "-lc",
+                 'cd "$1" && /usr/bin/gpg --batch --homedir /etc/pacman.d/gnupg '
+                 '--no-auto-key-retrieve --no-auto-check-trustdb --status-fd 1 --verify "$2.sig" "$2"',
+                 "--", source.parent.as_posix(), source.name)
+    tags = re.findall(r"^\[GNUPG:\] (\w+)", result, re.M)
+    if tags.count("VALIDSIG") != 1 or not {"TRUST_FULLY", "TRUST_ULTIMATE"}.intersection(tags) or (
+            {"REVKEYSIG", "EXPKEYSIG", "EXPSIG", "BADSIG", "ERRSIG"}.intersection(tags)):
+        raise ValueError(f"Untrusted MSYS2 source signature for {source.name}: {tags}")
+    source.with_suffix(source.suffix + ".verification").write_text(result + "\n", encoding="utf-8")
+
+
 def windows(executable, prefix, output, evidence):
     runtime = Path(os.environ["UCRT_RUNTIME"])
     system = Path(os.environ["SystemRoot"]) / "System32"
@@ -52,9 +65,7 @@ def windows(executable, prefix, output, evidence):
                 elif not dest.exists():
                     download(url, dest)
                     download(url + ".sig", dest.with_suffix(".zst.sig"))
-                    bash = msys / "usr/bin/bash.exe"
-                    subprocess.run([bash, "-lc", 'cd "$1" && pacman-key --verify "$2.sig" "$2"', "--",
-                                    evidence.as_posix(), archive], check=True)
+                    verify_msys_source(msys, dest)
                 files = run(pacman, "-Qlq", pkg).splitlines()
                 for path in files:
                     src = msys / path.lstrip("/")
@@ -155,10 +166,17 @@ def macos(app, prefix, evidence):
             subprocess.run(["install_name_tool", "-change", ref, "@executable_path/../Frameworks/" + target.name, dest], check=True)
             queue.append((resolved, target))
     # MoltenVK's ICD must refer to the in-bundle library.
-    icd = next((brew / "opt/molten-vk/share/vulkan/icd.d").glob("*.json"))
+    icd = next((manifest for p in (brew / "opt/molten-vk/etc", brew / "etc", brew / "opt/molten-vk/share")
+                if (manifest := p / "vulkan/icd.d/MoltenVK_icd.json").is_file()), None)
+    if icd is None:
+        raise FileNotFoundError("Cannot locate the installed MoltenVK ICD manifest")
     config = json.loads(icd.read_bytes())
-    config["ICD"]["library_path"] = "../../../Frameworks/libMoltenVK.dylib"
-    write_json(app / "Contents/Resources/vulkan/icd.d" / icd.name, config)
+    destination = app / "Contents/Resources/vulkan/icd.d" / icd.name
+    driver = frameworks / "libMoltenVK.dylib"
+    if Path(config["ICD"]["library_path"]).name != driver.name or not driver.is_file():
+        raise ValueError(f"Unexpected Vulkan driver for {icd}")
+    config["ICD"]["library_path"] = os.path.relpath(driver, destination.parent)
+    write_json(destination, config)
     subprocess.run(["install_name_tool", "-rpath", str(prefix / "lib"), "@executable_path/../Frameworks", executable], check=True)
     for dylib in frameworks.glob("*.dylib"):
         subprocess.run(["codesign", "--force", "--sign", "-", dylib], check=True)

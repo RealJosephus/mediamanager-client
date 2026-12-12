@@ -8,13 +8,10 @@ import org.gradle.maven.MavenModule
 import org.gradle.maven.MavenPomArtifact
 
 gradle.beforeSettings { settings ->
-    settings.pluginManagement.repositories.gradlePluginPortal {
-        name = 'Toolchain Plugin Portal'
-        content {
-            includeGroup('org.gradle.toolchains')
-            includeGroup('org.gradle.toolchains.foojay-resolver-convention')
-        }
-    }
+    // Adding any custom plugin repository replaces Gradle's implicit portal,
+    // including in buildSrc and the included React Native and Expo builds.
+    settings.pluginManagement.repositories.mavenCentral()
+    settings.pluginManagement.repositories.gradlePluginPortal()
 }
 
 def evidence = new File(System.getenv('MM_RELEASE_EVIDENCE'), 'maven')

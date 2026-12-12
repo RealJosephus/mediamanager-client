@@ -7,6 +7,7 @@ import zipfile
 from pathlib import Path
 
 from android_elf import inspect_elf
+from cargo_layout import release_fingerprints
 from sources import ROOT, digest, git, record, write_json
 
 ANDROID = {"android", "android-quest", "android-tv"}
@@ -182,7 +183,7 @@ def native(sources, payload, work, variant, target, evidence):
     cargo = {}
     for root in [ROOT / "apps/tauri/target", work / "rust", work / "rust-target", work / "libdovi"]:
         if root.exists():
-            for f in root.glob("**/release/.fingerprint/*/*.json"):
+            for f in release_fingerprints(root):
                 cargo[f.relative_to(ROOT).as_posix()] = json.loads(f.read_bytes())
     if not any("/mediamanager-" in name for name in cargo):
         raise ValueError("Missing Cargo release fingerprints for the linked host")

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build the codec dependencies that the development builds take from the runner.
 set -euo pipefail
+if [[ -n ${MM_RELEASE_EVIDENCE:-} ]]; then source "$(dirname "$0")/trace.sh"; fi
 target=$1
 work=$2
 mkdir -p "$work"
