@@ -114,22 +114,36 @@ _ = try waitColor(resized.id)
 click(resized.frame, x: resized.frame.width * 0.68)
 let magenta = try waitColor(resized.id, magenta: true)
 click(resized.frame, x: resized.frame.width - 85)
+// AppKit can expose both final frame sizes while it is still animating the same Space.
+var enteredAt: Date?
 let full: Window = try wait("fullscreen") {
-    guard let w = current(), w.frame.size == CGDisplayBounds(CGMainDisplayID()).size else { return nil }
-    return w
+    guard let w = current(), w.frame.size == CGDisplayBounds(CGMainDisplayID()).size else {
+        enteredAt = nil
+        return nil
+    }
+    guard let start = enteredAt else { enteredAt = Date(); return nil }
+    return Date().timeIntervalSince(start) >= 0.8 ? w : nil
 }
 _ = try waitColor(full.id, magenta: true)
-var lastEscape = Date.distantPast
+var lastEscape: Date?
+var restoredAt: Date?
 let restored: Window = try wait("exit fullscreen") {
-    guard let w = current() else { return nil }
-    if w.frame.size == resized.frame.size { return w }
-    if w.frame.size == full.frame.size && Date().timeIntervalSince(lastEscape) > 1 {
+    guard let w = current() else { restoredAt = nil; return nil }
+    if lastEscape != nil && w.frame.size == resized.frame.size {
+        guard let start = restoredAt else { restoredAt = Date(); return nil }
+        return Date().timeIntervalSince(start) >= 0.8 ? w : nil
+    }
+    restoredAt = nil
+    if w.frame.size == full.frame.size && Date().timeIntervalSince(lastEscape ?? .distantPast) > 1.5 {
+        guard application.isActive else { _ = application.activate(options: []); return nil }
         CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true)?.post(tap: .cghidEventTap)
         CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: false)?.post(tap: .cghidEventTap)
         lastEscape = Date()
     }
     return nil
 }
+print("Restored WKWebView after Escape at \(restored.frame)")
+_ = try waitColor(restored.id, magenta: true)
 var lastStopClick = Date.distantPast
 let stopped: Window = try wait("stop") {
     guard let w = current() else { return nil }
