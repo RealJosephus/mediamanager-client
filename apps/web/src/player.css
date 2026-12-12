@@ -121,7 +121,12 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .start svg { width: 26px; height: 26px; }
 .controls { --edge-gap: 12px; position: absolute; z-index: 1; bottom: max(var(--edge-gap), var(--safe-bottom)); left: max(var(--edge-gap), var(--safe-left)); right: max(var(--edge-gap), var(--safe-right)); display: flex; align-items: center; gap: .5rem; border-radius: 16px; padding: 3px 6px; background: #0a0a0ad9; }
 .controls button:hover { background: #333336; }
-.stage.inactive { cursor: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .stage.inactive .controls, .stage.inactive > .danmaku-panel, .stage.inactive > .playback-stats,
+  .native-stage.inactive :is(.native-header, .controls, .native-statistics, .native-settings-toggle),
+  .book-reader.inactive > :is(.library-heading, .reader-controls) { transition: opacity var(--overlay-fade, 500ms) ease-in-out; }
+}
+.stage.inactive, .native-stage.inactive { cursor: none; }
 .stage.inactive .controls:not(:focus-within) { opacity: 0; pointer-events: none; }
 .controls input { min-width: 16px; flex: 1; accent-color: white; cursor: pointer; }
 .controls input:disabled { cursor: default; }

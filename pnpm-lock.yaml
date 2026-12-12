@@ -198,6 +198,9 @@ importers:
 
   packages/app-state:
     dependencies:
+      '@mediamanager/design-tokens':
+        specifier: workspace:*
+        version: link:../design-tokens
       '@mediamanager/host-core':
         specifier: workspace:*
         version: link:../host-core

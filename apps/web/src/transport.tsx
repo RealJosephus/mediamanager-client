@@ -1,3 +1,4 @@
+import { overlayFadeMs, useIdleOverlay } from '@mediamanager/app-state/idle-overlay';
 import { timelineFrame } from '@mediamanager/app-state/timeline';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -10,31 +11,25 @@ import { watchPlayedFrames } from './played-frames';
 
 export function useIdleControls(playingTitle: string | null | undefined) {
   const stage = useRef<HTMLElement>(null);
-  const [inactive, setInactive] = useState(false);
+  const { inactive, wake: show } = useIdleOverlay(playingTitle);
   useEffect(() => {
     const node = stage.current;
-    if (!node || !playingTitle) { setInactive(false); return; }
-    let timer: number;
-    const show = () => {
-      clearTimeout(timer);
-      setInactive(false);
-      timer = window.setTimeout(() => setInactive(true), 3000);
-    };
+    if (!node || !playingTitle) return;
+    node.style.setProperty('--overlay-fade', overlayFadeMs + 'ms');
     // Keep the tap's original hit target until the browser has dispatched its click.
     const pointer = (event: PointerEvent) => { if (event.pointerType !== 'touch') show(); };
-    const events = ['click', 'keydown', 'focusin'];
+    const events = ['click', 'keydown', 'focusin', 'wheel', 'input'];
     node.addEventListener('pointermove', pointer);
     node.addEventListener('pointerdown', pointer);
     for (const event of events) node.addEventListener(event, show);
     show();
     return () => {
-      clearTimeout(timer);
       node.removeEventListener('pointermove', pointer);
       node.removeEventListener('pointerdown', pointer);
       for (const event of events) node.removeEventListener(event, show);
     };
-  }, [playingTitle]);
-  return { stage, inactive };
+  }, [playingTitle, show]);
+  return { stage, inactive, wake: show };
 }
 
 type IconName = 'folder' | 'play' | 'pause' | 'previous' | 'next' | 'expand' | 'close' | 'film' | 'check' | 'down';

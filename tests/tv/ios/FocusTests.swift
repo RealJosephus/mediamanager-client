@@ -262,6 +262,13 @@ final class FocusTests: XCTestCase {
         remote.press(.playPause)
         XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(focused("Audio and subtitles").exists, app.debugDescription)
+        let button = focused("Audio and subtitles").frame
+        let point = CGPoint(x: button.midX / app.frame.width, y: button.midY / app.frame.height)
+        let start = Date()
+        _ = try pixel([0, 255, 0], name: "Video under idle controls", x: point.x, y: point.y)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 7)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        _ = try pixel([0, 255, 0], name: "Controls stay hidden", x: point.x, y: point.y)
         remote.press(.playPause)
         XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(focused("Audio and subtitles").exists, app.debugDescription)

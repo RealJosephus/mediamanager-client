@@ -1,7 +1,8 @@
 import type { LibraryBook } from '@mediamanager/app-state/library';
 import type { SourceBookProgressInput } from '@mediamanager/plugin-sdk';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, BackHandler, findNodeHandle, Pressable, Text, TextInput, TVFocusGuideView, useTVEventHandler, View, type PressableInstance } from 'react-native';
+import { useTvOverlay } from '../useTvOverlay';
+import { Animated, AppState, BackHandler, findNodeHandle, Pressable, Text, TextInput, TVFocusGuideView, useTVEventHandler, View, type PressableInstance } from 'react-native';
 import { Action } from '../Action';
 import { BookSurface, type SurfaceHandle } from './BookSurface';
 import { bookProgress, type Location, type ReaderEvent } from './session';
@@ -64,7 +65,10 @@ export function BookReader({ book, insets, save, close }: {
     turning.current = true; setBusy(true);
     surface.current.turn(direction);
   }
+  const [reading, setReading] = useState(false);
+  const { opacity, wake } = useTvOverlay(reading && !busy && !failed && !prompt && !saveError ? book.id : undefined);
   useTVEventHandler(event => {
+    wake();
     if (!pageFocused.current || (event.eventKeyAction != null && Number(event.eventKeyAction) === 0)) return;
     if (event.eventType === 'right' || event.eventType === 'swipeRight') turn(1);
     if (event.eventType === 'left' || event.eventType === 'swipeLeft') turn(-1);
@@ -81,13 +85,13 @@ export function BookReader({ book, insets, save, close }: {
   }
   const status = location && ('page' in location ? `Page ${location.page + 1} of ${location.count}` : `${Math.round(location.fraction * 100)}% read`);
   return <View style={insets} className="flex-1 gap-2 bg-canvas">
-    <View className="flex-row items-center gap-3">
+    <Animated.View style={{ flexDirection: "row", alignItems: "center", gap: 12, opacity }}>
       <Text accessibilityRole="header" numberOfLines={1} className="flex-1 text-ink text-2xl font-semibold">{book.title}</Text>
       <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{busy ? 'Loading…' : status}</Text>
-    </View>
+    </Animated.View>
     <TVFocusGuideView trapFocusLeft trapFocusRight style={{ flex: 1 }}>
       <Pressable focusable={!prompt && !failed} accessible accessibilityRole="button" accessibilityLabel={excerpt ? 'Reading page · ' + excerpt : 'Reading page'}
-        hasTVPreferredFocus={!prompt && !failed} onFocus={() => { pageFocused.current = true; }} onBlur={() => { pageFocused.current = false; }}
+        hasTVPreferredFocus={!prompt && !failed} onFocus={() => { pageFocused.current = true; setReading(true); }} onBlur={() => { pageFocused.current = false; setReading(false); }}
         nextFocusDown={footerEntry}
         onPress={() => turn(1)} className="flex-1 overflow-hidden rounded-lg border-2 border-transparent focus:border-white bg-stage">
         <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flex: 1 }}>
@@ -113,13 +117,13 @@ export function BookReader({ book, insets, save, close }: {
       <Action label="Retry save" press={() => void flush()} />
       <Action label="Leave without saving" press={() => { discard.current = true; leaving.current = true; close(); }} />
     </View>}
-    <View className="flex-row gap-2">
+    <Animated.View style={{ flexDirection: "row", gap: 8, opacity }}>
       <Action ref={footerRef} label="Back to books" press={() => void back()} />
       <Action label="Previous page" disabled={!previous || !!prompt || failed} press={() => turn(-1)} />
       <Action label="Next page" disabled={!next || !!prompt || failed} press={() => turn(1)} />
       <Action label={finished ? 'Finished' : 'Mark as read'} disabled={!location || finished || busy || failed} press={() => {
         if (location) { setFinished(true); reports.remember(location, true); void flush(); }
       }} />
-    </View>
+    </Animated.View>
   </View>;
 }

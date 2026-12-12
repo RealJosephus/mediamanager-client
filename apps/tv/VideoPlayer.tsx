@@ -11,7 +11,8 @@ import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
-import { AppState, Image, StyleSheet, Text, TVFocusGuideView, useTVEventHandler, View, type ViewProps } from "react-native";
+import { useTvOverlay } from "./useTvOverlay";
+import { Animated, AppState, Image, StyleSheet, Text, TVFocusGuideView, useTVEventHandler, View, type ViewProps } from "react-native";
 import { Action } from "./Action";
 import { nativeLibraryAudio } from '../tauri/playback/library-audio';
 import { PlaybackMenus, type LibraryAudioControls, type TrackControls } from "./PlaybackMenus";
@@ -32,7 +33,6 @@ import type { PlaybackTracks } from '../tauri/playback/tracks';
 
 const outputs = { auto: "common:automatic", gpu: "player:gpu", direct: "player:decoderSurface" } as const;
 type OutputMode = keyof typeof outputs;
-const OSD_IDLE_HIDE_MS = 10_000;
 const SEEK_ACCUMULATION_WINDOW_MS = 1000;
 
 interface PlaybackHandle extends TrackControls {
@@ -92,7 +92,6 @@ const Surface = supportsVideo ? requireNativeView<ViewProps & { ref?: Ref<Playba
 
 const styles = StyleSheet.create({
   audioSurface: { position: 'absolute', width: 1, height: 1 },
-  osdHidden: { opacity: 0 },
   transportGroup: { alignItems: "flex-start", gap: 8 },
   headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16 },
   titleText: { flex: 1, flexShrink: 1, backgroundColor: "rgba(10, 10, 10, 0.72)", borderRadius: 10 },
@@ -206,8 +205,6 @@ function PlayerSurface({ item, close, insets, network, compactAudio, audioConten
     scope: 'local', localUri: item.uri, fingerprint: { title: item.name.replace(/\.[^.]+$/, ''), fileName: item.name },
   }, [network, item.uri, item.name]);
   const [preferTransport, setPreferTransport] = useState(true);
-  const [osdVisible, setOsdVisible] = useState(true);
-  const [interactionTick, setInteractionTick] = useState(0);
   const [previewTime, setPreviewTime] = useState<number>();
   const [unavailableSheet, setUnavailableSheet] = useState<string>();
   const pendingSeek = useRef<{ target: number; expiresAt: number } | null>(null);
@@ -277,11 +274,6 @@ function PlayerSurface({ item, close, insets, network, compactAudio, audioConten
     externalIds.current.set(subtitle.index, id);
     return id;
   }, [t]);
-
-  const wakeOsd = useCallback(() => {
-    setOsdVisible(true);
-    setInteractionTick(tick => tick + 1);
-  }, []);
 
   useEffect(() => {
     // Fabric can assign the React tag before Expo can resolve it to a native view.
@@ -430,15 +422,8 @@ function PlayerSurface({ item, close, insets, network, compactAudio, audioConten
   }, []);
 
   const error = commandError || pollError;
-  const shouldAutoHide = Boolean(!network?.audioOnly && osdVisible && state && !state.paused && !state.ended && !error && !statistics && !menuOpen && state.time >= 1);
-  useEffect(() => {
-    if (!shouldAutoHide) {
-      setOsdVisible(true);
-      return;
-    }
-    const timer = setTimeout(() => setOsdVisible(false), OSD_IDLE_HIDE_MS);
-    return () => clearTimeout(timer);
-  }, [shouldAutoHide, interactionTick]);
+  const { opacity, wake: wakeOsd } = useTvOverlay(!network?.audioOnly && state && !state.paused && !state.ended &&
+    !error && !statistics && !menuOpen ? item.uri : undefined);
 
   const command = useCallback((run: (handle: PlaybackHandle) => Promise<void>) => {
     wakeOsd();
@@ -496,7 +481,7 @@ function PlayerSurface({ item, close, insets, network, compactAudio, audioConten
   const duration = state && Number.isFinite(state.duration) && state.duration > 0 ? state.duration : 0;
   const rawTime = state && Number.isFinite(state.time) && state.time > 0 ? state.time : 0;
   const segment = canSeek && !state?.ended ? activeMediaSegment(network?.segments, rawTime, duration) : undefined;
-  const preview = osdVisible && previewTime !== undefined ? timelineFrame(network?.timelinePreview, previewTime) : undefined;
+  const preview = previewTime !== undefined ? timelineFrame(network?.timelinePreview, previewTime) : undefined;
   const previewWidth = 160;
   const previewHeight = preview ? previewWidth / preview.aspectRatio : 90;
   function peek(delta: number) {
@@ -506,7 +491,7 @@ function PlayerSurface({ item, close, insets, network, compactAudio, audioConten
     setPreviewTime(Math.max(0, Math.min(duration, from + delta)));
   }
   const displayTime = state?.ended && duration > 0 ? duration : Math.floor(rawTime);
-  const progressPercent = osdVisible && duration > 0 ? Math.min(100, Math.max(0, (displayTime / duration) * 100)) : 0;
+  const progressPercent = duration > 0 ? Math.min(100, Math.max(0, (displayTime / duration) * 100)) : 0;
   const formattedNotice = state?.outputNotice
     ? (state.outputNotice.startsWith("Direct playback failed") ? t('player:directOutputFallback') : state.outputNotice)
     : "";
@@ -553,7 +538,7 @@ function PlayerSurface({ item, close, insets, network, compactAudio, audioConten
         seekTo(Math.min(duration, segment.end));
       }} />
     </View>}
-    <View pointerEvents="box-none" className="flex-1 justify-between" style={[insets, !osdVisible && styles.osdHidden]}>
+    <Animated.View pointerEvents="box-none" style={[insets, { flex: 1, justifyContent: "space-between", opacity }]}>
       <TVFocusGuideView autoFocus style={styles.headerRow}>
         <Text numberOfLines={1} ellipsizeMode="tail" style={styles.titleText} className="text-osd text-lg px-3 py-1">{item.name}</Text>
         {comments && maskRevision && !!eligibleMasks?.length && <ForegroundMask key={maskRevision}
@@ -614,6 +599,6 @@ function PlayerSurface({ item, close, insets, network, compactAudio, audioConten
         {statistics && output ? <Action overlay onFocus={wakeOsd} label={t('player:outputMode', { mode: t(outputs[output]) })} press={() =>
           command(handle => handle.setVideoOutputMode(output === "auto" ? "gpu" : output === "gpu" ? "direct" : "auto"))} /> : null}
       </TVFocusGuideView>
-    </View>
+    </Animated.View>
   </View>;
 }

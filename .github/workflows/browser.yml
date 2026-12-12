@@ -9,6 +9,7 @@ on:
       - 'packages/i18n/**'
       - 'packages/host-core/**'
       - 'packages/app-state/**'
+      - 'packages/design-tokens/**'
       - 'packages/plugin-sdk/**'
       - 'packages/sqlite-engine/**'
       - '.github/workflows/browser.yml'

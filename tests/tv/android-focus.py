@@ -503,6 +503,17 @@ def test_cached_media():
     wait_transport("Pause", "Audio and subtitles")
     remote("MEDIA_PLAY")
     wait_transport("Pause", "Audio and subtitles")
+    focused_control = next(node for node in window() if node.get("focused") == "true" and control_label(node) == "Audio and subtitles")
+    x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", focused_control.get("bounds")))
+    # Observe the picture under the focused pill, then confirm it stays clear until remote input.
+    time.sleep(3.9)
+    for check in range(2):
+        data = adb("exec-out", "screencap", "-p")
+        (out / f"idle-video-{check}.png").write_bytes(data)
+        with Image.open(io.BytesIO(data)).convert("RGB") as image:
+            pixel = image.getpixel(((x1 + x2) // 2, (y1 + y2) // 2))
+            assert max(abs(a - b) for a, b in zip(pixel, (0, 255, 0))) <= 8, pixel
+        time.sleep(0.35)
     remote("MEDIA_PAUSE")
     wait_transport("Play", "Audio and subtitles")
     remote("DPAD_CENTER")

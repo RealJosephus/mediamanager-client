@@ -9,6 +9,7 @@
     "./admin": "./src/admin.ts",
     "./danmaku": "./src/danmaku.ts",
     "./device-sign-in": "./src/device-sign-in.ts",
+    "./idle-overlay": "./src/idle-overlay.ts",
     "./library": "./src/library.ts",
     "./live-tv": "./src/live-tv.ts",
     "./music": "./src/music.ts",
@@ -29,6 +30,7 @@
     "react": "19.3.1"
   },
   "dependencies": {
+    "@mediamanager/design-tokens": "workspace:*",
     "@mediamanager/host-core": "workspace:*",
     "@mediamanager/plugin-sdk": "workspace:*",
     "@mediamanager/sqlite-engine": "workspace:*"
