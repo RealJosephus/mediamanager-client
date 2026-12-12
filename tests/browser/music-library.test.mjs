@@ -133,12 +133,24 @@ for (const quality of [false, true]) test(quality
     }));
     assert.ok(Math.abs(decoder.position - 3.5) < 0.05, JSON.stringify(decoder));
     assert.equal(await seek.inputValue(), '18.5');
-    await button('Play').click();
+    const [[started]] = await Promise.all([
+      once(fixture.events, 'Sessions/Playing', { signal: AbortSignal.timeout(12_000) }),
+      button('Play').click(),
+    ]);
+    assert.equal(started.PlaySessionId, tail.PlaySessionId);
+    assert.ok(started.PositionTicks >= 185_000_000 && started.PositionTicks < 190_000_000, JSON.stringify(started));
     await page.waitForFunction(() => document.querySelector('audio')?.currentTime > 3.75);
-    await button('Pause').click();
-    assert.ok(Number(await seek.inputValue()) >= 18.75);
-    assert.ok(reports.some(row => row.PlaySessionId === tail.PlaySessionId && row.path === '/Sessions/Playing'
-      && row.PositionTicks >= 185_000_000 && row.PositionTicks < 190_000_000));
+    const [[paused]] = await Promise.all([
+      once(fixture.events, 'Sessions/Playing/Progress', { signal: AbortSignal.timeout(12_000) }),
+      button('Pause').click(),
+    ]);
+    await button('Play').waitFor();
+    assert.equal(paused.PlaySessionId, tail.PlaySessionId);
+    assert.ok(paused.IsPaused && paused.PositionTicks >= 187_500_000, JSON.stringify(paused));
+    const at = await page.locator('audio').evaluate(audio => 15 + audio.currentTime);
+    const displayed = Number(await seek.inputValue());
+    t.diagnostic(JSON.stringify({ decoder, at, displayed, reported: paused.PositionTicks / 1e7 }));
+    assert.ok(Math.abs(displayed - at) < 0.01 && Math.abs(1e-7 * paused.PositionTicks - at) < 0.01);
     await button('Stop playback').click();
     await page.locator('.music-player').waitFor({ state: 'detached' });
     assert.deepEqual(errors, []);

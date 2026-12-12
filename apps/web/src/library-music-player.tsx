@@ -107,7 +107,12 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
       });
     };
     const offset = (stream.timelineStartMs ?? 0) / 1000;
-    const transport: Controls = { play, async pause() { element.pause(); }, async seek(time) {
+    const transport: Controls = { play, async pause() {
+      element.pause();
+      // The DOM pause event is queued. A quality change or close in the
+      // same turn must already see the final clock and paused state.
+      read();
+    }, async seek(time) {
       if (output?.reposition) output.reposition(time);
       else element.currentTime = time;
     } };
