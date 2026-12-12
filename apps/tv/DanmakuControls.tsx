@@ -6,7 +6,7 @@ import { pluginInputValues, restoreSchemaValues, schemaInputError, type DanmakuF
   type DanmakuMatches, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { File } from 'expo-file-system';
 import { memo, useEffect, useRef, useState } from 'react';
-import { Modal, Platform, ScrollView, Text, TextInput, View, type PressableInstance } from 'react-native';
+import { Modal, Platform, ScrollView, Text, TextInput, TVFocusGuideView, View, type PressableInstance } from 'react-native';
 import { Action } from './Action';
 import { exportRuleFile, importRuleFile, PluginFields } from './PluginFields';
 import type { CommentDisplay } from './DanmakuOverlay';
@@ -187,11 +187,11 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
       onDismiss={() => trigger.current?.requestTVFocus?.()}>
       <View className="flex-1 items-end bg-black/60">
         <View className="h-full w-2/3 bg-canvas p-6 gap-3">
-          <View className="flex-row items-center justify-between">
+          <TVFocusGuideView autoFocus style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
             <Text className="text-ink text-xl" accessibilityRole="header">{t(panel === 'xml' ? 'danmaku:commentFile' : panel === 'online'
               ? 'danmaku:online' : panel === 'connection' ? 'danmaku:connection' : panel === 'filters' ? 'danmaku:filter' : 'danmaku:title')}</Text>
             <Action preferred label={t('common:close')} press={close} />
-          </View>
+          </TVFocusGuideView>
           <ScrollView key={panel} contentContainerStyle={{ gap: 8, padding: 3 }}>
             {panel === 'main' && <>
               <Action toggle label={t('danmaku:enable')} checked={enabled} press={() => enable(!enabled)} />

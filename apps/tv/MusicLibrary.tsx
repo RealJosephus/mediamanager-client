@@ -38,11 +38,11 @@ export function MusicLibrary({ hub, slots, currentSlot, insets, expanded, expand
   }, [library.controls]);
 
   if (occupied || (!expanded && !current)) return null;
-  // A short final shelf may have no poster directly above the centered controls.
-  // Keep the guide full-width and keep the same native player across both layouts.
+  // The focusable title must extend under the first poster even on a one-item
+  // shelf. A guide around a narrow, centered player can leave no focus path.
   return <TVFocusGuideView autoFocus={!expanded}
-    style={expanded ? { flex: 1 } : { alignSelf: 'stretch', alignItems: 'center' }}>
-    <View className={expanded ? 'flex-1 bg-canvas gap-3' : 'self-center'} style={expanded ? insets : {
+    style={expanded ? { flex: 1 } : { alignSelf: 'stretch' }}>
+    <View className={expanded ? 'flex-1 bg-canvas gap-3' : 'self-stretch'} style={expanded ? insets : {
     marginHorizontal: insets.paddingHorizontal, marginBottom: insets.paddingVertical,
   }}>
     {expanded && <>
@@ -61,7 +61,7 @@ export function MusicLibrary({ hub, slots, currentSlot, insets, expanded, expand
     {current && <View className={expanded ? (readingLyrics ? 'flex-1 rounded-lg bg-stage p-3 gap-2' : 'rounded-lg bg-stage p-3 gap-2')
       : 'flex-row flex-wrap justify-center items-center rounded-full bg-stage px-4 py-2 gap-2'}>
       {expanded ? <Text className="text-ink text-xl" numberOfLines={1}>{[current.track.title, current.track.artist].filter(Boolean).join(' · ')}</Text>
-        : <Pressable accessibilityRole="button" accessibilityLabel={current.track.title} onPress={() => expand(true)} style={{ maxWidth: 250 }}
+        : <Pressable accessibilityRole="button" accessibilityLabel={current.track.title} onPress={() => expand(true)} style={{ flex: 1, minWidth: 100 }}
           className="px-2 py-1 rounded-lg border-2 border-transparent focus:border-white">
           <Text className="text-ink text-lg" numberOfLines={1}>{current.track.title}</Text>
         </Pressable>}

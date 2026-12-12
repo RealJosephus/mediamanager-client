@@ -524,7 +524,9 @@ def test_cached_media():
                 break
         else:
             raise AssertionError(f"{mode} did not select {output}")
-        wait_pixel("video-" + output, (255, 0, 254))
+        # The statistics row covers the center while the output selector is open.
+        # Sample the picture between the title and statistics, outside the ASS blocks.
+        wait_pixel("video-" + output, (255, 0, 254), (0.5, 0.3))
         if output == "mediacodec_embed":
             select_button("Danmaku")
             select_button("Show danmaku")
