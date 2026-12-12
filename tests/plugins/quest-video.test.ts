@@ -23,6 +23,8 @@ for (const connect of [connectCatalog, connectJellyfin, connectEmby]) {
       if (url.pathname.endsWith('/PlaybackInfo')) {
         const request = JSON.parse(String(init?.body));
         assert.equal(request.MediaSourceId ?? url.searchParams.get('MediaSourceId'), edition);
+        assert.ok(request.DeviceProfile.DirectPlayProfiles.some((profile: { Container: string; VideoCodec: string }) =>
+          profile.Container.split(',').includes(source.Container) && profile.VideoCodec.split(',').includes(source.MediaStreams[0]!.Codec)));
         codecProfiles.push(request.DeviceProfile.CodecProfiles);
         return Response.json({ PlaySessionId: session, MediaSources: [{ Id: movie }, source] });
       }
@@ -46,6 +48,17 @@ for (const connect of [connectCatalog, connectJellyfin, connectEmby]) {
         Conditions: Object.entries({ Width: 8192, Height: 8192, VideoFramerate: 60, VideoBitDepth: 10 }).map(([Property, limit]) => ({
           Property, Condition: 'LessThanEqual', Value: String(limit), IsRequired: false,
         })) }], undefined]);
+      source.MediaStreams[0]!.Codec = 'h264';
+      for (const container of ['ssif', 'm2ts', 'mpeg2ts', 'm2t', 'mk3d']) {
+        source.Container = container;
+        source.Path = 'https://share.example/private/Bay.MVC.' + container;
+        source.Video3DFormat = 'MVC';
+        const stream = await api.prepare(movie, 0, [], true, { ...options, videoLimits: limits });
+        assert.equal(stream.playMethod, 'DirectPlay');
+        assert.equal(stream.extension, container === 'mk3d' ? 'mkv' : 'ts');
+        assert.deepEqual(stream.spatialVideo, { packing: 'multiview', fileName: 'Bay.MVC.' + container });
+        await api.update(stream.id, 'stop', 0, true);
+      }
     } finally { await api.signOut(); }
   });
 }

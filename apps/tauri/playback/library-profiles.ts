@@ -3,9 +3,9 @@ const videoCodecs = 'h264 hevc av1 mpeg4 mpeg1video mpeg2video vp8 vp9 theora vc
 const audioCodecs = 'aac ac3 eac3 ac4 dts truehd mlp alac flac mp2 mp3 opus vorbis wmav1 wmav2 wmapro wavpack ape pcm_s16le pcm_s16be pcm_s24le pcm_s24be pcm_s32le pcm_f32le pcm_bluray'.split(' ');
 
 export const nativeDirectVideoProfiles = [
-  { extension: 'mkv', containers: ['mkv', 'matroska', 'webm'] },
+  { extension: 'mkv', containers: ['mkv', 'mk3d', 'matroska', 'webm'] },
   { extension: 'mp4', containers: ['mp4', 'm4v', 'mov', '3gp', 'mj2'] },
-  { extension: 'ts', containers: ['ts', 'mpegts', 'm2ts', 'mts'] },
+  { extension: 'ts', containers: ['ts', 'mpegts', 'mpeg2ts', 'm2t', 'm2ts', 'mts', 'ssif'] },
   { extension: 'mpg', containers: ['mpeg', 'mpg', 'vob'] },
   { extension: 'avi', containers: ['avi'] },
   { extension: 'wmv', containers: ['asf', 'wmv'] },
