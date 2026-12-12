@@ -3,12 +3,13 @@ import test from 'node:test';
 import { createMemoryBackend, createScopedStorage, type SourceFetch, type WebEngineController, type WorkspacePlugin } from '../../packages/plugin-sdk/src/index.ts';
 import { createWebEngine, type WebEngineTransport } from '../../packages/host-core/src/web-engine.ts';
 import { createScriptProfile } from '../../packages/host-core/src/web-scripts.ts';
+import { compileViewportPolicy } from '../../packages/host-core/src/web-viewport.ts';
 import { createPluginRuntimeRegistry } from '../../packages/host-core/src/index.ts';
 import { portablePlugin } from '../../tools/portable-plugin.mjs';
 
-function environment() {
+function environment(owner = 'web-browser') {
   const backend = createMemoryBackend();
-  const storage = (slot: string) => createScopedStorage(backend, 'web-browser', slot);
+  const storage = (slot: string) => createScopedStorage(backend, owner, slot);
   const pages = new Map<string, { url: string; popups: string[]; profile: string; crashed: boolean }>();
   const commands: Record<string, unknown>[] = [];
   const transport: WebEngineTransport = {
@@ -52,6 +53,61 @@ async function packaged(transport: WebEngineTransport, fetch?: SourceFetch) {
   assert.equal(registry.listPlugins('workspace')[0]?.enabled, true);
   return { registry, session: await registry.openWorkspace(id), id };
 }
+
+test('a site runs without a browser plugin and cannot leave the declared origins', async () => {
+  const program = await portablePlugin('packages/plugins/source-bilibili/manifest.json');
+  const { manifest } = program;
+  const id = manifest.id;
+  const { transport, pages, commands, storage } = environment(id);
+  const module: WorkspacePlugin = await import('data:text/javascript;base64,' + Buffer.from(program.code).toString('base64'));
+  const entry = { manifest, loadModule: async () => module,
+    readTextAsset: async (name: string) => program.pageAssets.get(name)!.source };
+  await assert.rejects(createPluginRuntimeRegistry([entry]).openWorkspace(id), /unsupported/);
+  let controller: WebEngineController;
+  const registry = createPluginRuntimeRegistry([entry], { scopedWebEngine: () => controller,
+    scopedStorage: (_plugin, slot) => storage(slot), availableHostCapabilities: new Set(['webEngine']) });
+  assert.equal(registry.listPlugins('workspace')[0]?.enabled, false);
+  await assert.rejects(registry.readPluginTextAsset(id, 'theater.js'), /forbidden/);
+  await registry.setPluginEnabled(id, true);
+  await assert.rejects(registry.readPluginTextAsset(id, 'site.mjs'), /forbidden/);
+  transport.viewportPolicy = await compileViewportPolicy(manifest.webMatches!, path => registry.readPluginTextAsset(id, path));
+  controller = (await createWebEngine(transport)).controller;
+  for (const url of ['https://notbilibili.com/', 'https://b23.tv.example.org/', 'https://www.bilibili.com:8443/',
+    'https://a.b23.tv/', 'http://www.bilibili.com/', 'https://name@www.bilibili.com/']) {
+    await assert.rejects(controller.openTab({ url }));
+  }
+  assert.equal(commands.length, 0);
+  const session = await registry.openWorkspace(id);
+  const first = await session.getSnapshot();
+  const tab = first.activeTabId!;
+  assert.equal(first.activeProfileId, 'default');
+  assert.equal(pages.get(tab)?.url, 'https://www.bilibili.com/');
+  assert.deepEqual(commands[0]?.siteHosts, transport.viewportPolicy.hosts);
+  assert.equal(commands[0]?.initialization, transport.viewportPolicy.initialization);
+  assert.doesNotMatch(program.code, /data-mm-theater/);
+  await assert.rejects(controller.navigateTab(tab, 'https://elsewhere.org/'), /outside/);
+  await assert.rejects(session.executeAction('go', { query: 'https://bilibili.com.example.org/video/' }));
+  await session.executeAction('go', { query: 'BV1xx411c7mD' });
+  assert.equal(pages.get(tab)?.url, 'https://www.bilibili.com/video/BV1xx411c7mD/');
+  await session.executeAction('go', { query: 'space & sky' });
+  assert.equal(pages.get(tab)?.url, 'https://search.bilibili.com/all?keyword=space%20%26%20sky');
+  pages.get(tab)!.popups.push('https://outside.org/', 'https://www.bilibili.com/video/av123/');
+  await session.getSnapshot();
+  assert.equal(pages.get(tab)?.url, 'https://www.bilibili.com/video/av123/');
+  assert.equal(pages.size, 1);
+  await session.executeAction('profiles');
+  const named = await session.executeAction('create', { label: 'Second' });
+  assert.notEqual(named.activeProfileId, 'default');
+  assert.ok(!pages.has(tab));
+  await session.executeAction('profiles');
+  const ephemeral = await session.executeAction('private');
+  assert.notEqual(ephemeral.activeProfileId, named.activeProfileId);
+  assert.equal(await storage('default').get('profile'), named.activeProfileId);
+  assert.ok(!(await storage('web-index').get('profiles'))?.includes(ephemeral.activeProfileId));
+  await registry.setPluginEnabled(id, false);
+  assert.equal(pages.size, 0);
+  await assert.rejects(registry.openWorkspace(id), /forbidden/);
+});
 
 test('engine grants expire on disable and release both live and late-arriving renderers', async () => {
   const { transport, pages, commands } = environment();
