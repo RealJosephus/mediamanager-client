@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import time
@@ -80,6 +81,17 @@ def click(x_fraction=None, right=None):
 
 class Page(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path in ["/mm-control.js", "/mm-advert.js"]:
+            value = "control" if self.path == "/mm-control.js" else "advert"
+            self.server.scripts.append(value)
+            data = f"window.{value} = true;".encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if self.path == "/download" and "login=local" in self.headers.get("Cookie", ""):
             data = b"authenticated response"
             self.send_response(200)
@@ -96,10 +108,12 @@ class Page(BaseHTTPRequestHandler):
         # A visible failure color also catches a script that never ran.
         html = """<!doctype html><title>Viewport</title>
         <body style="background:red"><a href="/child" target="_blank" style="position:fixed;inset:0"></a>
+        <script src="/mm-control.js"></script><script src="/mm-advert.js"></script>
         <script>
         if (!('__TAURI_INTERNALS__' in window) && !('__TAURI__' in window) && !('ipc' in window)) {
             if (CHILD) {
-                if (localStorage.marker === 'shared') document.body.style.background = '#ff00ff';
+                if (localStorage.marker === 'shared' && window.control && !!window.advert !== FILTERED)
+                    document.body.style.background = '#ff00ff';
                 const link = document.querySelector('a');
                 link.removeAttribute('target');
                 link.href = '/download';
@@ -118,9 +132,10 @@ class Page(BaseHTTPRequestHandler):
                 document.body.style.background = '#00ff00';
             }
         }
-        </script>""".replace("CHILD", json.dumps(child)).encode()
+        </script>""".replace("CHILD", json.dumps(child)).replace("FILTERED", json.dumps(self.server.filtered)).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(html)))
         self.end_headers()
         self.wfile.write(html)
@@ -134,6 +149,8 @@ def workspace_ready():
 
 def exercise_workspace():
     with ThreadingHTTPServer(("127.0.0.1", 0), Page) as server:
+        server.scripts = []
+        server.filtered = False
         Thread(target=server.serve_forever, daemon=True).start()
         try:
             command("xdotool", "key", "F6")
@@ -154,8 +171,21 @@ def exercise_workspace():
                 assert len(list(downloads.rglob(name))) == 1, "Download routed to more than one tab"
             command("xdotool", "mousemove", str(x + 40), str(y + 26), "click", "1")
             wait_for("The workspace did not release its web surface", lambda: not workspace_ready() and not magenta_pixel())
+            assert "advert" in server.scripts and "control" in server.scripts
+            # Use a deterministic cache in the fixture's isolated application
+            # directory so this test never contacts a public subscription host.
+            database, = data_home.rglob("library.sqlite3")
+            now = int(time.time() * 1000)
+            rules = "! Title: EasyList\n||ads.example.test^$script\n/mm-advert.js$script"
+            with closing(sqlite3.connect(database)) as connection, connection:
+                connection.execute("INSERT INTO plugin_storage VALUES (?, ?, ?, ?, ?)",
+                                   ("web-browser", "default", "filter-subscriptions-v1",
+                                    json.dumps({"easylist": {"body": rules, "updated": now}}), now))
+            server.filtered = True
+            server.scripts.clear()
             command("xdotool", "key", "F6")
-            wait_for("Reopening did not restore the child tab and its persistent profile", magenta_pixel)
+            wait_for("Reopening did not restore the child tab, profile and native rules", magenta_pixel)
+            assert "control" in server.scripts and "advert" not in server.scripts, server.scripts
             command("xdotool", "mousemove", str(x + w // 4), str(y + h // 2), "click", "3")
             wait_for("Right click did not replace the child surface with the plugin menu",
                      lambda: workspace_ready() and not magenta_pixel())
@@ -168,10 +198,14 @@ def exercise_workspace():
 fixture = Path(sys.argv[2]).resolve()
 wait_for_desktop()
 config = TemporaryDirectory()
+data_home = Path(config.name) / "data"
+data_home.mkdir()
 downloads = Path(config.name) / "Downloads"
 downloads.mkdir()
 (Path(config.name) / "user-dirs.dirs").write_text(f'XDG_DOWNLOAD_DIR="{downloads}"\n')
-process = subprocess.Popen([sys.argv[1], "--software-gpu", str(fixture)], env={**os.environ, "XDG_CONFIG_HOME": config.name})
+process = subprocess.Popen([sys.argv[1], "--software-gpu", str(fixture)], env={
+    **os.environ, "XDG_CONFIG_HOME": config.name, "XDG_DATA_HOME": str(data_home),
+})
 try:
     window = wait_for("The React controls did not receive the native file", lambda: find_window(re.escape(fixture.name) + r" \| MediaManager$"))
     command("xdotool", "windowactivate", "--sync", window)
