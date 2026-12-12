@@ -117,14 +117,14 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave }: {
     const present = owner.current?.present;
     if (!present) return;
     let active = true;
-    function resize() {
+    const resize = () => {
       const rect = surface?.getBoundingClientRect();
       const px = (value: number) => Math.max(0, Math.round(value * window.devicePixelRatio));
       const bounds = rect && rect.width && rect.height ? {
         x: px(rect.x), y: px(rect.y), width: px(rect.width), height: px(rect.height),
       } : undefined;
       void present(bounds ? tabId : undefined, bounds).catch(reason => { if (active) setError(String(reason)); });
-    }
+    };
     resize();
     const observer = new ResizeObserver(resize);
     if (surface) observer.observe(surface);
