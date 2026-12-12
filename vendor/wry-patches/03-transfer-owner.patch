@@ -1,0 +1,50 @@
+diff --git a/src/webkitgtk/mod.rs b/src/webkitgtk/mod.rs
+--- a/src/webkitgtk/mod.rs
++++ b/src/webkitgtk/mod.rs
+@@ -686,8 +686,9 @@
+     if attributes.download_started_handler.is_some()
+       || attributes.download_completed_handler.is_some()
+     {
+       web_context.register_download_handler(
++        webview,
+         attributes.download_started_handler.take(),
+         attributes.download_completed_handler.take(),
+       )
+     }
+diff --git a/src/webkitgtk/web_context.rs b/src/webkitgtk/web_context.rs
+--- a/src/webkitgtk/web_context.rs
++++ b/src/webkitgtk/web_context.rs
+@@ -116,8 +116,9 @@
+   fn register_automation(&mut self, webview: WebView);
+ 
+   fn register_download_handler(
+     &mut self,
++    owner: &WebView,
+     download_started_callback: Option<Box<dyn FnMut(String, &mut PathBuf) -> bool>>,
+     download_completed_callback: Option<Rc<dyn Fn(String, Option<PathBuf>, bool) + 'static>>,
+   );
+ }
+@@ -303,16 +304,23 @@
+   }
+ 
+   fn register_download_handler(
+     &mut self,
++    owner: &WebView,
+     download_started_handler: Option<Box<dyn FnMut(String, &mut PathBuf) -> bool>>,
+     download_completed_handler: Option<Rc<dyn Fn(String, Option<PathBuf>, bool) + 'static>>,
+   ) {
+     let context = &self.os.context;
+ 
+     let download_started_handler = Rc::new(RefCell::new(download_started_handler));
+ 
++    let owner = owner.downgrade();
+     context.connect_download_started(move |_context, download| {
++      // The context broadcasts every download to every tab using this store.
++      let Some(owner) = owner.upgrade() else { return };
++      if download.web_view().as_ref() != Some(&owner) {
++        return;
++      }
+       // Failure belongs to this download, not every download in the context.
+       let failed = Rc::new(RefCell::new(false));
+       let download_started_handler = download_started_handler.clone();
+       download.connect_decide_destination(move |download, suggested_filename| {

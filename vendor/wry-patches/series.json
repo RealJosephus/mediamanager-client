@@ -1,0 +1,22 @@
+{
+  "version": "0.58.2",
+  "sha256": "a9fadb3ce0a4ec6f7acddf364af8bbf14f5a1e532e5d5eed3b8141cdd3b3a774",
+  "patches": {
+    "01-application-frame.patch": [
+      "src/android/kotlin/Ipc.kt",
+      "src/android/kotlin/RustWebViewClient.kt",
+      "src/android/main-port.js",
+      "src/android/main_pipe.rs",
+      "src/android/mod.rs",
+      "src/lib.rs",
+      "src/webview2/mod.rs"
+    ],
+    "02-private-context.patch": [
+      "src/web_context.rs"
+    ],
+    "03-transfer-owner.patch": [
+      "src/webkitgtk/mod.rs",
+      "src/webkitgtk/web_context.rs"
+    ]
+  }
+}

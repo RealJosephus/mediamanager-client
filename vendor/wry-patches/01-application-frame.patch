@@ -1,0 +1,245 @@
+diff --git a/src/android/kotlin/Ipc.kt b/src/android/kotlin/Ipc.kt
+--- a/src/android/kotlin/Ipc.kt
++++ b/src/android/kotlin/Ipc.kt
+@@ -11,52 +11,48 @@
+ import androidx.webkit.WebViewCompat
+ import androidx.webkit.WebViewFeature
+ import java.util.concurrent.Executors
+ 
+-class Ipc(val webView: RustWebView, val webViewClient: RustWebViewClient) {
++class Ipc(val webView: RustWebView, val webViewClient: RustWebViewClient, initialPage: String) {
++    private val appOrigin = origin(Uri.parse(initialPage))
++    private val nativeListener = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
++    private var port: WebMessagePort? = null
++
+     init {
+-        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+-            WebViewCompat.addWebMessageListener(webView, "ipc", setOf("*")) { _, message, sourceOrigin, isMainFrame, _ ->
+-                // getData throws on ArrayBuffer payloads.
++        webViewClient.ipc = this
++        if (nativeListener && appOrigin != null) {
++            WebViewCompat.addWebMessageListener(webView, "ipc", setOf(appOrigin.toString())) { _, message, source, mainFrame, _ ->
++                if (!mainFrame || origin(source) != appOrigin) return@addWebMessageListener
++                val page = webView.url?.takeIf { origin(Uri.parse(it)) == appOrigin } ?: return@addWebMessageListener
+                 val body = try { message.data } catch (e: IllegalStateException) { null }
+-                body?.let { m ->
+-                    val url = requestUrl(sourceOrigin, isMainFrame)
+-                    // Keep the UI thread available for handlers that wait on the main pipe.
+-                    // TODO: call the handler on the UI thread once WebView methods called from IPC handlers no longer wait on it,
+-                    // as with the event loop on the UI thread in https://github.com/tauri-apps/tao/issues/1402.
+-                    dispatcher.execute { Rust.ipc(webView.id, url, m) }
+-                }
++                body?.let { dispatcher.execute { Rust.ipc(webView.id, page, it) } }
+             }
+-        } else {
+-            // No sender origin is available, so all frames use the tracked main-frame URL.
+-            // The URL may remain stale or `about:blank` until `onPageStarted` runs.
+-            webView.addJavascriptInterface(this, "ipc")
+         }
+     }
+ 
+-    @JavascriptInterface
+-    fun postMessage(message: String?) {
+-        message?.let {m ->
+-            // we're not using WebView::getUrl() here because it needs to be executed on the main thread
+-            // and it would slow down the Ipc
+-            // so instead we track the current URL on the webview client
+-            Rust.ipc(webView.id, webViewClient.currentUrl, m)
+-        }
++    private fun origin(uri: Uri): Uri? {
++        if ((uri.scheme != "http" && uri.scheme != "https") || uri.host == null || uri.userInfo != null) return null
++        return Uri.Builder().scheme(uri.scheme).encodedAuthority(uri.encodedAuthority).build()
+     }
+ 
+-    /** The page URL for main-frame messages from its origin, else the sender's origin. Opaque origins give about:blank. */
+-    private fun requestUrl(origin: Uri, isMainFrame: Boolean): String {
+-        if (origin.host == null) {
+-            return "about:blank"
+-        }
+-        // webView.url is Chromium's visible URL, which can already name a pending loadUrl target while
+-        // the previous page still sends, so it is used only when it matches the sender's origin.
+-        // https://chromium.googlesource.com/chromium/src/+/00e1412eb97d2149f4b63ff16154065f4c0eced2/content/public/browser/web_contents.h#510
+-        val page = if (isMainFrame) webView.url?.let(Uri::parse) else null
+-        if (page != null && page.scheme == origin.scheme && page.host == origin.host && page.port == origin.port) {
+-            return page.toString()
+-        }
+-        return origin.buildUpon().path("/").build().toString()
++    fun closePort() {
++        port?.close()
++        port = null
++    }
++
++    // Framework WebMessagePort works from API 23, including engines without AndroidX origin listeners.
++    fun connectPort(page: String) {
++        if (nativeListener || appOrigin == null || origin(Uri.parse(page)) != appOrigin || webView.url != page) return
++        closePort()
++        val pair = webView.createWebMessageChannel()
++        port = pair[0]
++        pair[0].setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
++            override fun onMessage(sender: WebMessagePort, message: WebMessage) {
++                if (port !== sender || origin(Uri.parse(webView.url ?: "")) != appOrigin) return
++                message.data?.let { body -> dispatcher.execute { Rust.ipc(webView.id, page, body) } }
++            }
++        })
++        webView.postWebMessage(WebMessage("wry:main-ipc", arrayOf(pair[1])), appOrigin)
+     }
+ 
+     companion object {
+         private val dispatcher = Executors.newSingleThreadExecutor()
+diff --git a/src/android/kotlin/RustWebViewClient.kt b/src/android/kotlin/RustWebViewClient.kt
+--- a/src/android/kotlin/RustWebViewClient.kt
++++ b/src/android/kotlin/RustWebViewClient.kt
+@@ -18,8 +18,9 @@
+ import java.io.ByteArrayInputStream
+ import java.io.InputStream
+ 
+ class RustWebViewClient(webView: RustWebView, context: Context): WebViewClient() {
++    var ipc: Ipc? = null
+     private val interceptedState = mutableMapOf<String, Boolean>()
+     @Volatile var currentUrl: String = "about:blank"
+     private var lastInterceptedUrl: Uri? = null
+     private var pendingUrlRedirect: String? = null
+@@ -94,8 +95,9 @@
+         return Rust.shouldOverride((view as RustWebView).id, request.url.toString())
+     }
+ 
+     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
++        ipc?.closePort()
+         // a POST redirected with 307 or 308 skips shouldOverrideUrlLoading and shouldInterceptRequest,
+         // so the real server's response would load on the custom protocol host; reload it locally instead
+         // interceptedState can't tell: it keeps every URL ever served, so a repeated POST to one would pass
+         if (takeServedMainFrameUrl() != url.substringBefore('#') && isCustomProtocolHost(Uri.parse(url))) {
+@@ -131,8 +133,9 @@
+ 
+     override fun onPageFinished(view: WebView, url: String) {
+         // the replaced page can still finish before the reload starts; it never reported onPageLoading
+         if (url == replacedPageUrl) return
++        ipc?.connectPort(url)
+         Rust.onPageLoaded((view as RustWebView).id, url)
+     }
+ 
+     override fun onReceivedError(
+diff --git a/src/android/main-port.js b/src/android/main-port.js
+new file mode 100644
+--- /dev/null
++++ b/src/android/main-port.js
+@@ -0,0 +1,21 @@
++// SPDX-License-Identifier: Apache-2.0 OR MIT
++if (window === window.top && typeof window.ipc === 'undefined') {
++  (() => {
++    let port;
++    const pending = [];
++    window.addEventListener('message', event => {
++      if (event.source !== null || event.data !== 'wry:main-ipc' || event.ports.length !== 1) return;
++      if (port) port.close();
++      port = event.ports[0];
++      for (const body of pending.splice(0)) port.postMessage(body);
++    });
++    Object.defineProperty(window, 'ipc', { value: Object.freeze({
++      postMessage(body) {
++        if (typeof body !== 'string') throw new TypeError('Expected an IPC string');
++        if (port) port.postMessage(body);
++        else if (pending.length < 256) pending.push(body);
++        else throw new Error('The main-frame IPC channel is unavailable');
++      },
++    }) });
++  })();
++}
+diff --git a/src/android/main_pipe.rs b/src/android/main_pipe.rs
+--- a/src/android/main_pipe.rs
++++ b/src/android/main_pipe.rs
+@@ -168,8 +168,9 @@
+           javascript_disabled,
+           ..
+         } = attrs;
+ 
++        let ipc_page = self.env.new_string(url.as_deref().unwrap_or_default())?;
+         let string_class = self.env.find_class("java/lang/String")?;
+         let initialization_scripts_array = self.env.new_object_array(
+           initialization_scripts.len() as i32,
+           string_class,
+@@ -299,10 +300,10 @@
+         // Ipc registers itself as `window.ipc`
+         let ipc_class = find_class(&mut self.env, &activity, format!("{package}/Ipc"))?;
+         self.env.new_object(
+           ipc_class,
+-          format!("(L{webview_class_name};L{client_class_name};)V"),
+-          &[(&webview).into(), (&webview_client).into()],
++          format!("(L{webview_class_name};L{client_class_name};Ljava/lang/String;)V"),
++          &[(&webview).into(), (&webview_client).into(), (&ipc_page).into()],
+         )?;
+ 
+         // Set content view
+         self.env.call_method(
+diff --git a/src/android/mod.rs b/src/android/mod.rs
+--- a/src/android/mod.rs
++++ b/src/android/mod.rs
+@@ -180,9 +180,9 @@
+       activity_id_for_window_manager(window_manager).expect("no available activity");
+     let WebViewAttributes {
+       url,
+       html,
+-      initialization_scripts,
++      mut initialization_scripts,
+       ipc_handler,
+       #[cfg(any(debug_assertions, feature = "devtools"))]
+       devtools,
+       custom_protocols,
+@@ -250,8 +250,14 @@
+         mapped_hosts.iter().map(|(_, host)| host.clone()).collect(),
+       );
+     }
+ 
++    if ipc_handler.is_some() {
++      initialization_scripts.insert(0, crate::InitializationScript {
++        script: include_str!("main-port.js").into(),
++        for_main_frame_only: true,
++      });
++    }
+     let initialization_scripts_ = initialization_scripts.clone();
+     REQUEST_HANDLER.lock().unwrap().insert(
+       id.clone(),
+       UnsafeRequestHandler::new(Arc::new(
+diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1026,9 +1026,9 @@
+   /// ```
+   ///
+   /// ## Platform-specific:
+   ///
+-  /// - **Windows:** scripts are always added to subframes regardless of the `for_main_frame_only` option.
++  /// - **Windows and Android:** main-frame scripts check the target frame before running.
+   /// - **Android**: When [addDocumentStartJavaScript] is not supported, scripts are always injected into main frame only.
+   ///
+   /// [addDocumentStartJavaScript]: https://developer.android.com/reference/androidx/webkit/WebViewCompat#addDocumentStartJavaScript(android.webkit.WebView,java.lang.String,java.util.Set%3Cjava.lang.String%3E)
+   pub fn with_initialization_script_for_main_only<S: Into<String>>(
+@@ -1037,8 +1037,14 @@
+     for_main_frame_only: bool,
+   ) -> Self {
+     let script = js.into();
+     if !script.is_empty() {
++      #[cfg(any(windows, target_os = "android"))]
++      let script = if for_main_frame_only {
++        format!("if (window === window.top) {{\n{script}\n}}")
++      } else {
++        script
++      };
+       self
+         .attrs
+         .initialization_scripts
+         .push(InitializationScript {
+diff --git a/src/webview2/mod.rs b/src/webview2/mod.rs
+--- a/src/webview2/mod.rs
++++ b/src/webview2/mod.rs
+@@ -998,9 +998,9 @@
+     unsafe {
+       Self::add_script_to_execute_on_document_created(
+         webview,
+         String::from(
+-          r#"Object.defineProperty(window, 'ipc', { value: Object.freeze({ postMessage: s => window.chrome.webview.postMessage(s) }) });"#,
++          r#"if (window === window.top) { Object.defineProperty(window, 'ipc', { value: Object.freeze({ postMessage: s => window.chrome.webview.postMessage(s) }) }); }"#,
+         ),
+       )?;
+ 
+       webview.add_WebMessageReceived(

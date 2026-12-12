@@ -32,6 +32,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck
       - run: pnpm test
+      - name: Reproduce the patched Wry source and check the Cargo override
+        if: runner.os == 'Linux'
+        run: python3 -B tools/vendor/wry.py check
       - run: python -B tests/native/release-inputs.py
       - if: runner.os == 'Linux'
         run: bash tests/native/gradle-download.sh

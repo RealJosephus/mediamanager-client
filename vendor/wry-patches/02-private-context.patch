@@ -1,0 +1,16 @@
+diff --git a/src/web_context.rs b/src/web_context.rs
+--- a/src/web_context.rs
++++ b/src/web_context.rs
+@@ -49,10 +49,11 @@
+       custom_protocols: Default::default(),
+     }
+   }
+ 
++  /// Create an in-memory context that can be shared by multiple private views.
+   #[cfg(gtk)]
+-  pub(crate) fn new_ephemeral() -> Self {
++  pub fn new_ephemeral() -> Self {
+     Self {
+       os: WebContextImpl::new_ephemeral(),
+       data_directory: None,
+       custom_protocols: Default::default(),
