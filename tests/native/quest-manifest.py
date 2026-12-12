@@ -33,7 +33,8 @@ with tempfile.TemporaryDirectory() as work:
     assert all(feature.attrib[android + "required"] == "false" for feature in root.findall("uses-feature"))
     assert root.find(meta + "uses-metavr-sdk") is not None
     assert sorted(names(root, "uses-permission")) == [
-        "android.permission.INTERNET", "org.khronos.openxr.permission.OPENXR",
+        "android.permission.ACCESS_NETWORK_STATE", "android.permission.INTERNET",
+        "org.khronos.openxr.permission.OPENXR",
         "org.khronos.openxr.permission.OPENXR_SYSTEM"]
     # Verify non-name permission attributes from a loader manifest are preserved verbatim.
     loader_with_attr = Path(work) / "loader-attr.xml"
