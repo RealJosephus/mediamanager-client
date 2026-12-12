@@ -167,29 +167,42 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   await page.evaluate(() => {
     const video = document.querySelector('.surface video');
     window.clusterEvents = [];
-    for (const event of ['seeking', 'seeked', 'waiting', 'playing', 'pause', 'ended', 'error']) {
+    for (const event of ['seeking', 'seeked', 'waiting', 'playing', 'pause', 'ended', 'error', 'timeupdate']) {
       video.addEventListener(event, () => {
-        window.clusterEvents.push([event, video.currentTime, video.readyState, video.paused, video.error?.code]);
-        if (window.clusterEvents.length > 32) window.clusterEvents.shift();
+        const attempt = window.clusterSeek;
+        if (event !== 'timeupdate') {
+          window.clusterEvents.push([event, video.currentTime, video.readyState, video.paused, video.error?.code]);
+          if (window.clusterEvents.length > 32) window.clusterEvents.shift();
+        }
+        if (!attempt?.input) return;
+        // Observe an actual seek and the resumption of decoded playback even if the runner
+        // does not get a chance to poll the page until the playhead has moved on.
+        if (event === 'seeked') attempt.seeked = true;
+        if (attempt.seeked && !video.seeking && !video.paused && video.readyState >= 2
+          && Math.abs(video.currentTime - attempt.target) < 1.5) attempt.resumed ??= video.currentTime;
       });
     }
   });
   async function reportSeek(error) {
-    t.diagnostic(JSON.stringify({ events: await page.evaluate(() => window.clusterEvents),
-      slider: await seek.inputValue(), reads: reads.slice(-6),
+    t.diagnostic(JSON.stringify({ ...await page.evaluate(() => ({
+      events: window.clusterEvents, attempt: window.clusterSeek,
+    })), slider: await seek.evaluateAll(elements => elements.map(input => [input.value, input.max])),
+      reads: reads.slice(-6),
       buffered: await page.locator('.surface video').evaluateAll(videos => videos.map(v => ({
         time: v.currentTime, ready: v.readyState, ranges: Array.from({ length: v.buffered.length },
           (_, i) => [v.buffered.start(i), v.buffered.end(i)]) }))),
       alerts: await page.getByRole('alert').allTextContents() }));
     throw error;
   }
-  const bounds = await seek.boundingBox();
-  for (const target of [12, 6, 18, 6]) {
-    await seek.click({ position: { x: bounds.width * target / 24, y: bounds.height / 2 } });
-    await page.waitForFunction(target => {
-      const video = document.querySelector('.surface video');
-      return video && !video.seeking && !video.paused && Math.abs(video.currentTime - target) < 1.5;
-    }, target).catch(reportSeek);
+  for (const target of [12, 6, 18, 6, 12, 6, 18, 6]) {
+    const bounds = await seek.boundingBox();
+    await seek.evaluate((slider, target) => {
+      window.clusterSeek = { target };
+      slider.addEventListener('input', () => { window.clusterSeek.input = slider.valueAsNumber; }, { once: true });
+    }, target);
+    await seek.click({ position: { x: bounds.width * target / 24, y: bounds.height / 2 } }).catch(reportSeek);
+    await page.waitForFunction(() => Number.isFinite(window.clusterSeek.resumed),
+      undefined, { polling: 50, timeout: 12000 }).catch(reportSeek);
   }
   await chooseTrack(page.getByRole('group', { name: 'Audio tracks' }), 'Commentary soundtrack');
   await page.getByRole('button', { name: 'Pause', exact: true }).waitFor({ timeout: 15000 }).catch(async error => {
