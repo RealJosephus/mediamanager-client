@@ -5,7 +5,9 @@
 
 namespace spatial_depth {
 bool MovieInference::supported(const ncnn::VulkanDevice& device) {
-    return device.info.support_fp16_storage() && device.info.support_ycbcr_conversion() &&
+    // Both ncnn paths produce a pair of IEEE half values per 32-bit word.
+    // SharedDepth verifies the actual buffer layout before the GPU transfer.
+    return (device.info.support_fp16_storage() || device.info.support_fp16_packed()) && device.info.support_ycbcr_conversion() &&
         device.info.support_VK_ANDROID_external_memory_android_hardware_buffer() && device.info.support_VK_EXT_queue_family_foreign();
 }
 

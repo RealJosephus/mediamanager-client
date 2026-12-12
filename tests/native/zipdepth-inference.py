@@ -17,10 +17,7 @@ backend = parser.add_mutually_exclusive_group()
 backend.add_argument("--vulkan", action="store_true")
 backend.add_argument("--buffer-runner", type=Path)
 backend.add_argument("--android-buffers", action="store_true")
-parser.add_argument("--require-presentation", action="store_true", help="Require FP16 eye-pair observations on the connected Android device")
 args = parser.parse_args()
-if args.require_presentation and not args.android_buffers:
-    parser.error("--require-presentation requires --android-buffers")
 manifest = json.loads(Path("packages/plugins/zipdepth/model.json").read_text())
 models = args.models / manifest["id"]
 clip = args.clip
@@ -190,18 +187,29 @@ def test_android_decoder():
                                  f"{remote}/{asset['graph']['file']}", f"{remote}/{asset['weights']['file']}",
                                  asset["inputName"], asset["outputName"], f"{remote}/{movie.name}",
                                  f"{remote}/scene.frag", f"{remote}/normalize.frag", f"{remote}/dibr.frag", f"{remote}/eyes.rgba",
-                                 f"{remote}/rgb.comp"], timeout=360)
-        if result.returncode == 77 and not args.require_presentation:
-            print("Device does not meet the production Vulkan requirements; hardware eye-pair check skipped", flush=True)
-            return
+                                 f"{remote}/rgb.comp"], timeout=360, stdout=subprocess.PIPE, text=True)
+        print(result.stdout, flush=True)
         result.check_returncode()
+        reports = [json.loads(line.removeprefix("Stereo frame ")) for line in result.stdout.splitlines() if line.startswith("Stereo frame ")]
+        assert len(reports) == len(sequence)
+        for i, report in enumerate(reports):
+            assert report["captured"] == report["submitted"] == report["completed"] == i + 1
+            assert report["picturePtsUs"] == report["depthPtsUs"] == i * 500000 and report["depthActive"]
+            assert report["pictureQueuedNs"] > 0 and report["totalInferenceMs"] > 0 and report["eyePairs"] > report["monoPairs"]
+        assert reports[-1]["cuts"] == 2 and reports[-1]["discontinuities"] == 0
+        restored, = [json.loads(line.removeprefix("Restored stereo ")) for line in result.stdout.splitlines() if line.startswith("Restored stereo ")]
+        assert restored["eyePairs"] == reports[-1]["eyePairs"] + 2 and restored["monoPairs"] == reports[-1]["monoPairs"] + 1
+        assert restored["submitted"] == len(sequence) and restored["depthPtsUs"] == reports[-1]["depthPtsUs"]
         eyes_file = Path(work) / "eyes.rgba"
         subprocess.run(["adb", "pull", f"{remote}/eyes.rgba", eyes_file], check=True)
         eyes = np.fromfile(eyes_file, dtype=np.uint8).reshape(4, 288, 2, 512, 4)[..., :3].astype(np.float32) / 255
         reference = decoded.transpose(0, 2, 3, 1)
         for i in range(len(sequence)):
             left, right = eyes[i, :, 0], eyes[i, :, 1]
-            assert np.mean(np.abs(left - right)) > 0.001, "The two rendered eyes are identical"
+            difference = float(np.mean(np.abs(left - right)))
+            print(json.dumps({"ptsUs": reports[i]["depthPtsUs"], "meanStereoDifference": difference,
+                              "meanRgbError": [float(np.mean(np.abs(eye - reference[i]))) for eye in (left, right)]}), flush=True)
+            assert difference > 0.001, "The two rendered eyes are identical"
             for eye in (left, right):
                 assert np.mean(np.abs(eye - reference[i])) < 0.09, "Wrong color frame or orientation in a depth view"
         assert np.array_equal(eyes[0], eyes[-1]), "A repeated picture retained disparity or normalization from the preceding shot"

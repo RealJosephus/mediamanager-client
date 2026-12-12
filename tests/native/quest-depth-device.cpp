@@ -46,10 +46,11 @@ struct TestEgl {
 }
 
 int run_depth_presentation(const ncnn::VulkanDevice& gpu, char** args) {
-    if (!spatial_depth::MovieInference::supported(gpu)) {
-        std::cerr << "Device lacks FP16 storage, sampler conversion or Android hardware buffer interop required by the production renderer\n";
-        return 77;
-    }
+    std::cout << "Stereo device " << gpu.info.device_name() << " packed FP16=" << gpu.info.support_fp16_packed()
+              << " storage FP16=" << gpu.info.support_fp16_storage() << " YCbCr=" << gpu.info.support_ycbcr_conversion()
+              << " hardware buffer=" << gpu.info.support_VK_ANDROID_external_memory_android_hardware_buffer()
+              << " foreign queue=" << gpu.info.support_VK_EXT_queue_family_foreign() << std::endl;
+    check(spatial_depth::MovieInference::supported(gpu), "Vulkan stereo presentation is unavailable");
     TestEgl egl;
     egl.open();
     AImageReader* raw = nullptr;
@@ -91,10 +92,11 @@ int run_depth_presentation(const ncnn::VulkanDevice& gpu, char** args) {
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(4));
         }
-        throw std::runtime_error("No eye pair with the decoded picture's PTS");
+        throw std::runtime_error("No eye pair with the decoded picture's PTS: " + renderer.diagnostics());
     };
     decode_movie(args[6], renderer.inputWindow(), [&](int index, int64_t pts, AMediaFormat*, AMediaFormat*) {
         const auto stereo = renderEyes(true, pts);
+        std::cout << "Stereo frame " << renderer.diagnostics() << std::endl;
         pairs.write(stereo.data(), stereo.size());
         check(pairs.good(), "Writing the rendered eyes failed");
         if (index == 3) {
@@ -104,6 +106,7 @@ int run_depth_presentation(const ncnn::VulkanDevice& gpu, char** args) {
                 check(!std::memcmp(left, left + 4 * width, 4 * width), "Bypassing depth must restore identical eyes");
             }
             check(renderEyes(true, pts) == stereo, "Re-enabling depth must restore the paused stereo picture");
+            std::cout << "Restored stereo " << renderer.diagnostics() << std::endl;
         }
     });
     return 0;

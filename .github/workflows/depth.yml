@@ -194,7 +194,7 @@ jobs:
             -Iapps/tauri/quest -Iapps/tauri/depth tests/native/{zipdepth-buffers,zipdepth-decoder,quest-depth-device}.cpp \
             apps/tauri/depth/depth-history.cpp -L"$quest" -lmediamanager_depth -lmediamanager_quest -lncnn \
             -lEGL -lvulkan -lmediandk -landroid -ldl "$page_flags" -o "$RUNNER_TEMP/zipdepth-buffers"
-      - name: Compare GPU tensors from an Android 16 device with the ONNX reference
+      - name: Verify decoded GPU tensors, scene cuts and stereo output on Android 16
         if: matrix.abi == 'x86_64'
         run: |
           toolchain="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64"
@@ -227,4 +227,13 @@ jobs:
           adb push "$RUNNER_TEMP/zipdepth-buffers" ".test-input/quest/$ABI/"*.so \
             "$toolchain/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so" /data/local/tmp/zipdepth/
           adb shell chmod 755 /data/local/tmp/zipdepth/zipdepth-buffers
-          "$RUNNER_TEMP/depth-env/bin/python" tests/native/zipdepth-inference.py .test-input/models .test-input/depth-clip.mp4 --android-buffers
+          set -o pipefail
+          "$RUNNER_TEMP/depth-env/bin/python" -u tests/native/zipdepth-inference.py .test-input/models .test-input/depth-clip.mp4 --android-buffers \
+            | tee "$RUNNER_TEMP/depth-android.log"
+          grep -Fx 'Observed four PTS-matched full-resolution stereo pairs from the production renderer' "$RUNNER_TEMP/depth-android.log"
+          {
+            echo "Android 16 emulator, 16 KiB pages, commit $GITHUB_SHA"
+            echo '~~~'
+            grep -E '^Stereo (device|frame)|^Restored stereo|meanStereoDifference' "$RUNNER_TEMP/depth-android.log"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
