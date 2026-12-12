@@ -1,5 +1,5 @@
 import { buildDiscoveredSourcePlugins, type RawDiscoveredPlugin, type RawPluginModuleExports } from '@mediamanager/host-core';
-import { isolatedSourceModule, providerAccess, type SourceInstance } from '@mediamanager/host-core/source-runtime';
+import { isolatedSourceModule, providerAccess, type SourceAccess, type SourceInstance } from '@mediamanager/host-core/source-runtime';
 import { openProvider } from './provider-instance';
 import { validatePluginManifest, type HostCapability, type PluginManifest, type SourcePlugin,
   type SourcePluginConnectContext, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
@@ -42,7 +42,7 @@ export function discoverSourcePlugins(availableHostCapabilities: ReadonlySet<Hos
 }
 
 function effectModule(manifest: PluginManifest, program: { file: string; exports: readonly string[] }): RawPluginModuleExports {
-  const local = { authorize: () => false, inSlot: () => false };
+  const local: SourceAccess = { authorize: () => false, inSlot: () => false };
   let filters: SourceInstance | undefined;
   async function invoke<T>(name: string, args: unknown[], context?: SourcePluginConnectContext,
     values: SourcePluginFieldValues = {}): Promise<T> {
