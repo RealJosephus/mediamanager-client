@@ -107,6 +107,7 @@ const server = createServer(async (req, res) => {
   if (route === 'Connect/Exchange') return json({ LocalUserId: user, AccessToken: 'local-token' });
   if (route === 'Users/' + user || route === 'Users/Me') return json(login.User);
   if (url.pathname === '/metadata/discover/movie') return json({ total_pages: 1, results: [{ id: 8, title: 'Metadata result' }] });
+  if (url.pathname === '/metadata/movie/8') return json({ id: 8, title: 'Metadata result', overview: 'Unabridged discovery synopsis' });
   if (route.startsWith('api/danmu/')) return res.end('<i>Captions 🌙</i>');
   if (route.startsWith('Sessions/') || req.method === 'HEAD') return res.writeHead(204).end();
   return json({ route }, 404);
@@ -214,6 +215,12 @@ try {
     values: { baseUrl: new URL('/metadata/', address).href, apiToken: 'metadata-token' } });
   assert.equal(metadata.playable, false);
   assert.equal(calls.find(r => r.path.endsWith('/discover/movie')).headers.authorization, 'Bearer metadata-token');
+  const discovery = (await hub.browseMerged('movie')).entries.find(entry => entry.cardSlotId === metadata.slotId);
+  assert.ok(discovery);
+  const publicDetail = await hub.resolveMergedEntry(discovery);
+  assert.equal(publicDetail.metadataOnlyFallback, true);
+  assert.equal(publicDetail.overview, 'Unabridged discovery synopsis');
+  assert.deepEqual(publicDetail.playableSources, []);
   negotiation = { entered: Promise.withResolvers(), resume: Promise.withResolvers() };
   const tunerCloses = () => calls.filter(r => r.path.endsWith('LiveStreams/Close')).length;
   const beforeClose = tunerCloses();

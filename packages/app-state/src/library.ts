@@ -2,7 +2,7 @@ import { WatchSyncEngine, type WatchProgressMutation } from './index.ts';
 import { readMusicQueue, type SavedMusicQueue } from './music-queue.ts';
 import {
   canReportPlaybackToSlot, canSyncCrossSourceStateToSlot, createConnectionSlot, isAdminApiKeyUserId, isPersonalMediaSlot, mergeCatalogEntries,
-  normalizeProviderIds, resolveCardPresentation,
+  normalizeProviderIds, providerIdsCompatible, resolveCardPresentation,
   resolveDetailTarget, resolveStreamDeliveryRoute, sortByLatestRelease,
   type CatalogCandidate, type ConnectionSlot, type StreamRouteContext,
 } from '@mediamanager/host-core';
@@ -296,6 +296,19 @@ export function createLibraryHub(
 
   function orderedSlots(): ConnectionSlot[] {
     return priorityOrder.map(id => runtimes.get(id)?.slot).filter((slot): slot is ConnectionSlot => Boolean(slot));
+  }
+
+  async function catalogPage(runtime: SlotRuntime, domain: 'movie' | 'series', search: string, offset: number, resume = false) {
+    const loader = domain === 'movie' ? runtime.session.browseMovies : runtime.session.browseSeries;
+    if (!loader) throw new Error('unsupported');
+    const cachedAt = Date.now();
+    const page = await loader(search, offset, resume);
+    if (mediaStore && runtime.slot.playable && page.entries.length && runtimes.get(runtime.slot.slotId) === runtime) {
+      const entries = page.entries.map(entry => ({ itemId: entry.id, title: entry.title, providerIds: normalizeProviderIds(entry.providerIds) }));
+      // List membership is short-lived. Never store signed posters or the user's watch state here.
+      await mediaStore.rememberCatalog(runtime.slot.slotId, domain, entries, cachedAt, 15 * 60_000);
+    }
+    return page;
   }
 
   function watchHubCandidates(origin: ConnectionSlot) {
@@ -941,14 +954,12 @@ export function createLibraryHub(
     async browse(search: string, offset: number, resumeOnly = false, slotId?: string): Promise<LibraryPage> {
       const runtime = requirePlayable(slotId);
       if (resumeOnly && !isPersonalMediaSlot(runtime.slot)) throw new Error('forbidden');
-      if (!runtime.session.browseMovies) throw new Error('unsupported');
-      return runtime.session.browseMovies(search, offset, resumeOnly);
+      return catalogPage(runtime, 'movie', search, offset, resumeOnly);
     },
 
     async browseSeries(search: string, offset: number, slotId?: string): Promise<LibrarySeriesPage> {
       const runtime = requirePlayable(slotId);
-      if (!runtime.session.browseSeries) throw new Error('unsupported');
-      return runtime.session.browseSeries(search, offset);
+      return catalogPage(runtime, 'series', search, offset);
     },
 
     async seriesSeasons(seriesId: string, slotId?: string): Promise<LibrarySeries> {
@@ -1158,7 +1169,7 @@ export function createLibraryHub(
       const settled = await Promise.allSettled(activeRuntimes.map(async runtime => {
         const loader = domain === 'movie' ? runtime.session.browseMovies : runtime.session.browseSeries;
         if (!loader) return { entries: [] as CatalogCandidate[], next: null as number | null };
-        const page = await loader(search, offset, false);
+        const page = await catalogPage(runtime, domain, search, offset);
         return {
           next: page.next,
           entries: page.entries.map((entry): CatalogCandidate => ({
@@ -1237,6 +1248,29 @@ export function createLibraryHub(
       return { entries: sorted, totalCountKnown: merged.totalCountKnown, warnings, nextOffset };
     },
 
+    async resolveMergedEntry(entry: MergedCatalogEntry): Promise<MergedCatalogEntry> {
+      if (entry.playable && !entry.metadataOnlyFallback) return entry;
+      const runtime = runtimes.get(entry.targetSlotId);
+      if (!runtime || runtime.slot.playable || !runtime.slot.enabled || runtime.slot.isApiKeyAdmin) throw new Error('forbidden');
+      const read = runtime.session.catalogDetails;
+      if (read) {
+        const detail = await read(entry.domain, entry.targetItemId);
+        if (runtimes.get(entry.targetSlotId) !== runtime) throw new Error('unauthorized');
+        const ids = normalizeProviderIds(detail.providerIds);
+        if (detail.id !== entry.targetItemId || Object.keys(ids).length && Object.keys(entry.providerIds).length &&
+          !providerIdsCompatible(entry.providerIds, ids)) throw new Error('response');
+        entry = { ...entry, title: detail.title || entry.title, year: detail.year ?? entry.year,
+          overview: detail.overview || entry.overview, posterUrl: detail.posterUrl ?? entry.posterUrl,
+          premiereDate: detail.premiereDate ?? entry.premiereDate, latestEpisodeAiredAt: detail.latestEpisodeAiredAt ?? entry.latestEpisodeAiredAt,
+          providerIds: { ...entry.providerIds, ...ids } };
+      }
+      const matches = await hub.resolvePlayableSources(entry);
+      const primary = matches[0];
+      if (!primary) return entry;
+      return { ...entry, playable: true, metadataOnlyFallback: false, targetSlotId: primary.slotId, targetItemId: primary.itemId,
+        playableSources: matches, allSources: [...entry.allSources.filter(item => !item.playable), ...matches] };
+    },
+
     /**
      * On-demand lookup across enabled playable slots when opening a metadata-only entry
      * whose match was not in the current browse page. Strictly matches via conflict-free ProviderIds.
@@ -1245,7 +1279,9 @@ export function createLibraryHub(
       const playableRuntimes = priorityOrder
         .map(id => runtimes.get(id))
         .filter((rt): rt is SlotRuntime => Boolean(rt && rt.slot.enabled && rt.slot.playable));
-      if (!playableRuntimes.length) return [];
+      const ids = normalizeProviderIds(entry.providerIds);
+      if (!playableRuntimes.length || !Object.keys(ids).length) return [];
+      const cached = await mediaStore?.findCatalog(entry.domain, ids, Date.now()) ?? [];
 
       const seed: CatalogCandidate = {
         slotId: '__seed__',
@@ -1253,13 +1289,15 @@ export function createLibraryHub(
         domain: entry.domain,
         playable: false,
         title: entry.title,
-        providerIds: entry.providerIds,
+        providerIds: ids,
       };
       const candidates: CatalogCandidate[] = [seed];
       const settled = await Promise.allSettled(playableRuntimes.map(async rt => {
+        const hits = cached.filter(row => row.slotId === rt.slot.slotId && providerIdsCompatible(ids, row.providerIds));
+        if (hits.length) return hits.map((row): CatalogCandidate => ({ ...row, domain: entry.domain, playable: true }));
         const loader = entry.domain === 'movie' ? rt.session.browseMovies : rt.session.browseSeries;
         if (!loader) return [];
-        const page = await loader(entry.title, 0, false);
+        const page = await catalogPage(rt, entry.domain, entry.title, 0);
         return page.entries.map((item): CatalogCandidate => ({
           slotId: rt.slot.slotId,
           itemId: item.id,
@@ -1272,8 +1310,9 @@ export function createLibraryHub(
           providerIds: item.providerIds,
         }));
       }));
-      for (const outcome of settled) {
-        if (outcome.status === 'fulfilled') candidates.push(...outcome.value);
+      for (const [index, outcome] of settled.entries()) {
+        const runtime = playableRuntimes[index]!;
+        if (outcome.status === 'fulfilled' && runtimes.get(runtime.slot.slotId) === runtime) candidates.push(...outcome.value);
       }
 
       const { groups } = mergeCatalogEntries(candidates);

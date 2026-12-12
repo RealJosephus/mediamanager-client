@@ -157,6 +157,10 @@ test('H-30: TMDB unified connectSource handles trailing colons, real pagination,
       json({ total_pages: 2, results: [{ id: 201, title: `Found ${q}`, release_date: '2025-01-01', overview: '' }] });
       return;
     }
+    if (url.pathname === '/3/tv/201') {
+      json({ id: 201, name: 'A series', last_air_date: '2025-05-01', external_ids: { tvdb_id: 205 } });
+      return;
+    }
     if (url.pathname === '/3/movie/201') {
       json({ id: 201, title: 'Star Trek: Detail', release_date: '2025-01-01', overview: 'Full overview', external_ids: { imdb_id: 'tt0201' } });
       return;
@@ -190,6 +194,11 @@ test('H-30: TMDB unified connectSource handles trailing colons, real pagination,
   const detail = await session.details!('201');
   assert.equal(detail.title, 'Star Trek: Detail');
   assert.equal(detail.providerIds?.imdb, 'tt0201');
+  const series = await session.catalogDetails!('series', '201');
+  assert.equal(series.title, 'A series');
+  assert.equal(series.providerIds?.tvdb, '205');
+  assert.equal((await session.catalogDetails!('movie', '201')).title, 'Star Trek: Detail');
+  assert.equal(seenUrls.filter(url => url.pathname === '/3/movie/201').length, 1);
   await session.signOut();
 });
 

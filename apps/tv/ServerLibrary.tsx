@@ -55,6 +55,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   const [series, setSeries] = useState<Series>();
   const [movie, setMovie] = useState<LibraryMovie>();
   const [alternatives, setAlternatives] = useState<MergedCatalogEntry>();
+  const [discovery, setDiscovery] = useState<MergedCatalogEntry>();
   const [player, setPlayer] = useState<Run>();
   const [photosOpen, setPhotosOpen] = useState(false);
   const [liveOpen, setLiveOpen] = useState(false);
@@ -126,7 +127,8 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
       const [registered, saved, watch] = await Promise.all([target.listPlugins(), target.listSlots(), target.watchSyncDestinations()]);
       return { target, registered, saved, watch };
     }, ({ target, registered, saved, watch }) => {
-      setHub(target); setPlugins(registered); setSlots(saved.slots); setScope(saved.activeSlotId ?? ''); setDestinations(watch);
+      setHub(target); setPlugins(registered); setSlots(saved.slots); setDestinations(watch);
+      setScope(saved.slots.find(slot => slot.slotId === saved.activeSlotId && slot.playable)?.slotId ?? '');
       setSources(saved.slots.every(slot => slot.isApiKeyAdmin));
       if (saved.slots.length === 1 && saved.slots[0]?.isApiKeyAdmin) setAdminSlotId(saved.slots[0].slotId);
     });
@@ -137,14 +139,14 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   }, []);
 
   useEffect(() => {
-    if (!hub || !slots.length || movie || series || sources || photosOpen || liveOpen || musicOpen || booksOpen) return;
+    if (!hub || !slots.length || movie || series || discovery || sources || photosOpen || liveOpen || musicOpen || booksOpen) return;
     let active = true;
     const slot = shelf === 'next' || shelf === 'resume' ? sourceSlot?.slotId : scope;
     load(hub, shelf, slot ?? '', query, 0).then(page => { if (active) setCatalog(page); }, () => {
       if (active) setError(t('library:requestError'));
     });
     return () => { active = false; };
-  }, [hub, slots, shelf, scope, query, sources, movie, series, photosOpen, liveOpen, musicOpen, booksOpen, sourceSlot?.slotId, t]);
+  }, [hub, slots, shelf, scope, query, sources, movie, series, discovery, photosOpen, liveOpen, musicOpen, booksOpen, sourceSlot?.slotId, t]);
 
   function refreshSlots(target: Hub) {
     return Promise.all([target.listSlots(), target.listPlugins(), target.watchSyncDestinations()]);
@@ -152,7 +154,9 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
 
   function applySlots([saved, registered, watch]: Awaited<ReturnType<typeof refreshSlots>>) {
     setSlots(saved.slots); setPlugins(registered); setDestinations(watch);
-    if (scope && !saved.slots.some(slot => slot.slotId === scope && slot.playable)) setScope(saved.activeSlotId ?? '');
+    if (scope && !saved.slots.some(slot => slot.slotId === scope && slot.playable)) {
+      setScope(saved.slots.find(slot => slot.slotId === saved.activeSlotId && slot.playable)?.slotId ?? '');
+    }
   }
 
   function open(entry: Card) {
@@ -160,16 +164,17 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     focus.current = entry.key;
     void run(async () => {
       let target = entry;
-      if (entry.merged?.metadataOnlyFallback) {
-        const [matched] = await hub.resolvePlayableSources(entry.merged);
-        if (!matched) throw new Error('unsupported');
-        target = { ...entry, id: matched.itemId, slotId: matched.slotId };
+      if (entry.merged && (entry.merged.metadataOnlyFallback || !entry.merged.playable)) {
+        const merged = await hub.resolveMergedEntry(entry.merged);
+        if (!merged.playable) return { discovery: merged };
+        target = { ...entry, id: merged.targetItemId, slotId: merged.targetSlotId, merged };
       }
-      if (target.kind !== 'series') return { movie: await hub.details(target.id, undefined, target.slotId) };
+      if (target.kind !== 'series') return { movie: await hub.details(target.id, undefined, target.slotId), alternatives: target.merged };
       const detail = await hub.seriesSeasons(target.id, target.slotId), seasonId = detail.seasons[0]?.id;
-      return { series: { detail, seasonId, episodes: await hub.seasonEpisodes(detail.id, seasonId, target.slotId), alternatives: entry.merged } };
+      return { series: { detail, seasonId, episodes: await hub.seasonEpisodes(detail.id, seasonId, target.slotId), alternatives: target.merged } };
     }, result => {
-      if (result.movie) { setMovie(result.movie); setAlternatives(entry.merged); }
+      if (result.discovery) setDiscovery(result.discovery);
+      if (result.movie) { setMovie(result.movie); setAlternatives(result.alternatives); }
       if (result.series) setSeries(result.series);
     });
   }
@@ -251,6 +256,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
       if (!deviceSignIn.challenge) { setLogin(undefined); setValues({}); }
     }
     else if (sources) { if (slots.length) setSources(false); else close(); }
+    else if (discovery) setDiscovery(undefined);
     else if (movie) { setMovie(undefined); setAlternatives(undefined); }
     else if (series) setSeries(undefined);
     else close();
@@ -316,14 +322,14 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   if (booksOpen && hub && readerSlots.length) return withMusic(<BookLibrary hub={hub} slots={readerSlots} insets={insets}
     currentSlot={sourceSlot?.slotId} close={() => setBooksOpen(false)} />);
 
-  const heading = login?.name ?? (sources ? t('library:sources') : movie?.title ?? series?.detail.title ?? t('library:library'));
+  const heading = login?.name ?? (sources ? t('library:sources') : discovery?.title ?? movie?.title ?? series?.detail.title ?? t('library:library'));
   const visibleError = error && <Text accessibilityRole="alert" className="text-lg text-red-200">{error}</Text>;
   const challenge = deviceSignIn.challenge;
   return withMusic(<View className="flex-1 gap-4 bg-canvas" style={insets}>
     <TVFocusGuideView autoFocus style={{ flexDirection: 'row', gap: 12, justifyContent: 'space-between', alignItems: 'center' }}>
       <Text accessibilityRole="header" className="flex-1 text-ink text-4xl font-semibold" numberOfLines={1}>{heading}</Text>
-      {hub && !sources && !movie && !series && <Action label={t('library:sources')} press={() => setSources(true)} />}
-      <Action label={t('common:close')} preferred={!!login && !challenge}
+      {hub && !sources && !movie && !series && !discovery && <Action label={t('library:sources')} press={() => setSources(true)} />}
+      <Action label={t('common:close')} preferred={!!discovery || !!login && !challenge}
         nextFocusDown={login && !challenge ? formEntry : undefined} press={backAction} />
     </TVFocusGuideView>
     {visibleError}
@@ -375,7 +381,15 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
         <Action label={plugin.name} checked={plugin.enabled} press={() => void run(async () => { await hub.setPluginEnabled(plugin.id, !plugin.enabled); return refreshSlots(hub); }, applySlots)} />
         {plugin.enabled && <Action label={`Sign in to ${plugin.name}`} press={() => startLogin(plugin)} />}
       </View>)}
-    </ScrollView> : hub && movie ? <ScrollView contentContainerStyle={{ gap: 12, padding: 3 }}>
+    </ScrollView> : discovery ? <View className="flex-1 flex-row gap-5">
+      {discovery.posterUrl && <Image source={{ uri: discovery.posterUrl }} resizeMode="contain" accessible={false}
+        style={{ width: '26%', height: '100%' }} />}
+      <ScrollView className="flex-1" contentContainerStyle={{ gap: 16, padding: 4 }}>
+        <Text className="text-ink text-xl">{[discovery.cardServerName, discovery.year, t('library:metadataOnlyBadge')].filter(Boolean).join(' · ')}</Text>
+        <Text className="text-secondary text-lg">{t('library:metadataOnlyNotice')}</Text>
+        {!!discovery.overview && <Text className="text-ink text-xl">{discovery.overview}</Text>}
+      </ScrollView>
+    </View> : hub && movie ? <ScrollView contentContainerStyle={{ gap: 12, padding: 3 }}>
       <View className="flex-row flex-wrap gap-3">
         <Action label={movie.position ? `Resume playback · ${formatPlaybackTime(movie.position)}` : t('common:play')} preferred press={() => play(movie, movie.position)} />
         {movie.position > 0 && <Action label="Play from beginning" press={() => play(movie, 0)} />}

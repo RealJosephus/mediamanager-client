@@ -93,7 +93,7 @@ test('device sign-in keeps the challenge in the hub and commits an approved slot
   assert.equal(polls, 3);
 });
 
-test('playback and favorites reach only the originating service and the selected durable watch hub', async t => {
+async function libraryDatabase(t: import('node:test').TestContext) {
   const raw = new DatabaseSync(':memory:');
   t.after(() => raw.close());
   const sqlite = {
@@ -102,6 +102,11 @@ test('playback and favorites reach only the originating service and the selected
     run(sql: string, values: readonly SqlValue[] = []) { raw.prepare(sql).run(...values); },
   };
   await initializeSchema(sqlite, await readFile(new URL('../../packages/sqlite-engine/schema/schema.sql', import.meta.url), 'utf8'));
+  return sqlite;
+}
+
+test('playback and favorites reach only the originating service and the selected durable watch hub', async t => {
+  const sqlite = await libraryDatabase(t);
   const plugins = await discoverPluginsFromDisk();
   const store = new ClientMediaStore(sqlite);
   const hub = createLibraryHub(plugins, '0.1.0', { mediaStore: store });
@@ -187,8 +192,8 @@ test('playback and favorites reach only the originating service and the selected
 
 test('library hub discovers plugins dynamically, enforces defaultEnabled=false, merges with two-level priority and isolates playback reporting', async t => {
   const discovered = await discoverPluginsFromDisk();
-  const storageBackend = createMemoryBackend();
-  const hub = createLibraryHub(discovered, '0.1.0', { storageBackend });
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const hub = createLibraryHub(discovered, '0.1.0', { mediaStore });
 
   // Verify manifest-driven discovery and capability-based ordering without hardcoding names.
   const initialPlugins = await hub.listPlugins();
@@ -210,6 +215,7 @@ test('library hub discovers plugins dynamically, enforces defaultEnabled=false, 
   const mmPlaybackCalls: string[] = [];
   const jfPlaybackCalls: string[] = [];
   const jfAuthHeaders: string[] = [];
+  let hiddenSearches = 0, discoveryReads = 0;
   let jfLoggedOut = false;
 
   const mmUrl = await listen(t, createServer(async (req, res) => {
@@ -226,6 +232,7 @@ test('library hub discovers plugins dynamically, enforces defaultEnabled=false, 
         { Id: mmMovie, Type: 'Movie', Name: 'Blade Runner (NAS Cut)', ProductionYear: 1982, PremiereDate: '1982-06-25T00:00:00Z', ProviderIds: { Tmdb: '78', Imdb: 'tt0083658' } },
       ];
       if (term.toLowerCase().includes('hidden gem')) {
+        hiddenSearches++;
         all.push({ Id: mmHidden, Type: 'Movie', Name: 'Hidden Gem (4K)', ProductionYear: 2025, PremiereDate: '2025-05-01T00:00:00Z', ProviderIds: { Tmdb: '8888' } });
       }
       json(200, { Items: all, TotalRecordCount: all.length });
@@ -289,6 +296,13 @@ test('library hub discovers plugins dynamically, enforces defaultEnabled=false, 
   const tmdbUrl = await listen(t, createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     if (req.headers.authorization !== 'Bearer meta-secret') { res.writeHead(401).end(); return; }
+    if (url.pathname === '/movie/8888') {
+      discoveryReads++;
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+        id: 8888, title: 'Hidden Gem', overview: 'Full discovery details', external_ids: { imdb_id: 'tt8888' },
+      }));
+      return;
+    }
     if (url.pathname === '/discover/movie') {
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
         total_pages: 1,
@@ -326,8 +340,9 @@ test('library hub discovers plugins dynamically, enforces defaultEnabled=false, 
   });
 
   // Plugin-owned third-party switches default strictly to false inside isolated scoped storage.
-  assert.equal(await storageBackend.get(`source-jellyfin::${jfSlot.slotId}::externalProxy`), 'false');
-  assert.equal(await storageBackend.get(`source-jellyfin::${jfSlot.slotId}::danmuProbe`), 'false');
+  const preferences = mediaStore.scopedPluginStorage(jfSlot.pluginId, jfSlot.slotId);
+  assert.equal(await preferences.get('externalProxy'), 'false');
+  assert.equal(await preferences.get('danmuProbe'), 'false');
   assert.ok(jfAuthHeaders.length > 0);
   assert.ok(jfAuthHeaders.every(header => header.includes('Client="MediaManager"')));
 
@@ -340,10 +355,23 @@ test('library hub discovers plugins dynamically, enforces defaultEnabled=false, 
   // On-demand single search resolves a metadata-only card to a playable server when matching by ProviderIds.
   const hiddenEntry = first.entries[0]!;
   assert.equal(hiddenEntry.metadataOnlyFallback, true);
-  const resolvedHidden = await hub.resolvePlayableSources(hiddenEntry);
+  assert.equal(discoveryReads, 0);
+  const resolved = await hub.resolveMergedEntry(hiddenEntry);
+  assert.equal(resolved.metadataOnlyFallback, false);
+  assert.equal(resolved.targetSlotId, mmSlot.slotId);
+  assert.equal(resolved.providerIds.imdb, 'tt8888');
+  const resolvedHidden = resolved.playableSources;
   assert.equal(resolvedHidden.length, 1);
   assert.equal(resolvedHidden[0]?.slotId, mmSlot.slotId);
   assert.equal(resolvedHidden[0]?.itemId, mmHidden);
+  assert.equal(hiddenSearches, 1);
+  assert.deepEqual((await hub.resolveMergedEntry(hiddenEntry)).playableSources, resolvedHidden);
+  assert.equal(hiddenSearches, 1, 'A fresh local match avoids repeating the title search on that account');
+  assert.equal(discoveryReads, 1, 'Discovery details use the plugin instance cache');
+  assert.deepEqual(await mediaStore.findCatalog('series', { tmdb: '8888' }, Date.now()), []);
+  assert.deepEqual(await mediaStore.findCatalog('movie', { tmdb: '8888' }, Date.now() + 16 * 60_000), []);
+  const conflicted = await hub.resolvePlayableSources({ domain: 'movie', title: 'Other cut', providerIds: { tmdb: '78', imdb: 'tt999' } });
+  assert.ok(!conflicted.some(item => item.slotId === mmSlot.slotId), 'A cache hit on one ID cannot override a conflicting ID');
 
   // Move metadata plugin to #1: Level-1 card title changes to metadata plugin, Level-2 playable target stays Home NAS!
   await hub.moveSlot(metaSlot.slotId, -1);
@@ -368,6 +396,7 @@ test('library hub discovers plugins dynamically, enforces defaultEnabled=false, 
 
   // Disconnecting one slot logs it out without affecting remaining slots.
   const remaining = await hub.removeSlot(jfSlot.slotId);
+  assert.ok(!(await mediaStore.findCatalog('movie', { tmdb: '78' }, Date.now())).some(row => row.slotId === jfSlot.slotId));
   assert.equal(jfLoggedOut, true);
   assert.equal(remaining.slots.length, 2);
   await hub.signOut();

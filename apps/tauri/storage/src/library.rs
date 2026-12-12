@@ -32,6 +32,18 @@ pub struct ConnectionSlot {
 )]
 pub enum LibraryStorageRequest {
     ListSlots,
+    RememberCatalog {
+        slot_id: String,
+        domain: String,
+        entries: Vec<Value>,
+        cached_at: i64,
+        ttl_ms: i64,
+    },
+    FindCatalog {
+        domain: String,
+        ids: Value,
+        now: i64,
+    },
     UpsertSlot {
         slot: ConnectionSlot,
     },
@@ -202,6 +214,52 @@ impl MediaStore {
             DeleteSlot { slot_id } => {
                 self.delete_connection_slot(&slot_id)?;
                 Ok(Value::Null)
+            }
+            RememberCatalog {
+                slot_id,
+                domain,
+                entries,
+                cached_at,
+                ttl_ms,
+            } => {
+                if !matches!(domain.as_str(), "movie" | "series") || cached_at < 0 || ttl_ms < 0 {
+                    return Err(Error::InvalidParameterName("Invalid catalog page".into()));
+                }
+                self.0.execute(
+                    "INSERT INTO media_cache (slot_id, domain, item_id, title, provider_ids_json, payload_json, cached_at, ttl_ms)
+                     SELECT ?1, ?2, json_extract(value, '$.itemId'), json_extract(value, '$.title'), json_extract(value, '$.providerIds'), '{}', ?4, ?5
+                     FROM json_each(?3)
+                     WHERE EXISTS (SELECT 1 FROM connection_slot WHERE slot_id = ?1 AND playable AND enabled AND NOT is_api_key_admin)
+                     ON CONFLICT(slot_id, domain, item_id) DO UPDATE SET title = excluded.title,
+                       provider_ids_json = excluded.provider_ids_json, cached_at = excluded.cached_at, ttl_ms = excluded.ttl_ms
+                     WHERE excluded.cached_at >= media_cache.cached_at",
+                    params![slot_id, domain, json!(entries).to_string(), cached_at, ttl_ms],
+                )?;
+                Ok(Value::Null)
+            }
+            FindCatalog { domain, ids, now } => {
+                if !matches!(domain.as_str(), "movie" | "series") || !ids.is_object() {
+                    return Err(Error::InvalidParameterName("Invalid catalog lookup".into()));
+                }
+                let mut statement = self.0.prepare(
+                    "SELECT c.slot_id, c.item_id, c.title, c.provider_ids_json
+                     FROM media_cache c JOIN connection_slot s ON s.slot_id = c.slot_id
+                     WHERE c.domain = ?1 AND c.cached_at + c.ttl_ms > ?3 AND s.playable AND s.enabled AND NOT s.is_api_key_admin
+                       AND EXISTS (SELECT 1 FROM json_each(?2) k WHERE json_extract(c.provider_ids_json, '$.' || k.key) = k.value)",
+                )?;
+                let rows = statement.query_map(params![domain, ids.to_string(), now], |row| {
+                    let raw: String = row.get(3)?;
+                    let ids: Value = serde_json::from_str(&raw).map_err(|error| {
+                        Error::FromSqlConversionFailure(3, Type::Text, Box::new(error))
+                    })?;
+                    Ok(json!({
+                        "slotId": row.get::<_, String>(0)?,
+                        "itemId": row.get::<_, String>(1)?,
+                        "title": row.get::<_, String>(2)?,
+                        "providerIds": ids
+                    }))
+                })?;
+                Ok(Value::Array(rows.collect::<Result<Vec<_>>>()?))
             }
             SwapPriorities { first, second } => {
                 self.0.execute(
@@ -422,6 +480,38 @@ impl MediaStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalog_identity_lookups_respect_domain_expiry_and_logout() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("catalog.sqlite3");
+        let execute = |request| {
+            MediaStore::open(&path)
+                .unwrap()
+                .library_storage(serde_json::from_value(request).unwrap())
+                .unwrap()
+        };
+        execute(json!({ "operation": "upsertSlot", "slot": {
+            "slotId": "one", "pluginId": "source-fixture", "serverId": "server", "serverName": "Server",
+            "deviceId": "viewer", "capabilities": ["playback"], "playable": true, "enabled": true, "isApiKeyAdmin": false
+        } }));
+        let page = json!({ "operation": "rememberCatalog", "slotId": "one", "domain": "movie",
+            "entries": [{ "itemId": "film", "title": "Original", "providerIds": { "imdb": "tt41" } }],
+            "cachedAt": 5, "ttlMs": 10 });
+        let find = |domain: &str, now: i64| {
+            execute(
+                json!({ "operation": "findCatalog", "domain": domain, "now": now,
+                "ids": { "imdb": "tt41" } }),
+            )
+        };
+        execute(page.clone());
+        assert_eq!(find("movie", 14)[0]["itemId"], "film");
+        assert_eq!(find("series", 14), json!([]));
+        assert_eq!(find("movie", 15), json!([]));
+        execute(json!({ "operation": "deleteSlot", "slotId": "one" }));
+        execute(page);
+        assert_eq!(find("movie", 14), json!([]));
+    }
 
     #[test]
     fn music_queue_replaces_and_reopens_through_the_library_bridge() {

@@ -172,7 +172,9 @@ export function createTmdbSource(config) {
       const endpoint = (domain === 'movie' ? 'movie/' : 'tv/') + tmdbId;
       return cached(`detail|${endpoint}`, async () => {
         const payload = await fetchJson(endpoint, { append_to_response: 'external_ids' });
-        return normalizeEntry(payload, domain, imageBase);
+        const detail = normalizeEntry(payload, domain, imageBase);
+        if (detail.id !== tmdbId) throw new Error('response');
+        return detail;
       });
     },
   };
@@ -211,8 +213,14 @@ async function openSource(values, context, restoring) {
     await client.discover('movie', 1);
     await context.storage.set('settings', JSON.stringify({ apiToken, baseUrl, locale: values.locale, ttlSeconds: values.ttlSeconds }));
   }
-  /** @type {Map<string, 'movie' | 'series'>} */
-  const knownDomains = new Map();
+  /** @param {TmdbEntry} entry */
+  function catalogEntry(entry) {
+    return {
+      id: entry.id, title: entry.title, year: entry.year, premiereDate: entry.premiereDate,
+      latestEpisodeAiredAt: entry.latestEpisodeAiredAt, overview: entry.overview,
+      posterUrl: entry.posterUrl, duration: 0, position: 0, providerIds: entry.providerIds,
+    };
+  }
 
   /** @param {'movie' | 'series'} domain @param {string} search @param {number} offset */
   async function query(domain, search, offset = 0) {
@@ -221,36 +229,16 @@ async function openSource(values, context, restoring) {
     const result = search.trim()
       ? await client.search(domain, search.trim(), page)
       : await client.discover(domain, page);
-    for (const entry of result.data.entries) knownDomains.set(entry.id, domain);
     const hasNext = result.data.entries.length > 0 && page < result.data.totalPages;
     return {
-      entries: result.data.entries.map((/** @type {TmdbEntry} */ entry) => ({
-        id: entry.id, title: entry.title, year: entry.year, premiereDate: entry.premiereDate,
-        latestEpisodeAiredAt: entry.latestEpisodeAiredAt, overview: entry.overview,
-        posterUrl: entry.posterUrl, duration: 0, position: 0, providerIds: entry.providerIds,
-      })),
+      entries: result.data.entries.map(catalogEntry),
       next: hasNext ? page * TMDB_PAGE_SIZE : null,
     };
   }
 
   /** @param {string} itemId */
   async function details(itemId) {
-    let domain = knownDomains.get(itemId);
-    let rawId = itemId;
-    if (itemId.startsWith('movie:')) { domain = 'movie'; rawId = itemId.slice(6); }
-    else if (itemId.startsWith('series:')) { domain = 'series'; rawId = itemId.slice(7); }
-    else if (itemId.startsWith('tv:')) { domain = 'series'; rawId = itemId.slice(3); }
-    let fetched;
-    if (domain) {
-      fetched = await client.details(domain, rawId);
-    } else {
-      try { fetched = await client.details('movie', rawId); }
-      catch (err) {
-        if (err instanceof Error && err.message === 'unauthorized') throw err;
-        fetched = await client.details('series', rawId);
-      }
-    }
-    const entry = fetched.data;
+    const { data: entry } = await client.details('movie', itemId.replace(/^movie:/, ''));
     return {
       id: entry.id,
       type: /** @type {'movie'} */ ('movie'),
@@ -275,6 +263,10 @@ async function openSource(values, context, restoring) {
     browseMovies: (search, offset = 0) => query('movie', search, offset),
     /** @param {string} search @param {number} [offset] */
     browseSeries: (search, offset = 0) => query('series', search, offset),
+    /** @param {'movie' | 'series'} domain @param {string} itemId */
+    async catalogDetails(domain, itemId) {
+      return catalogEntry((await client.details(domain, itemId)).data);
+    },
     details,
     signOut: () => client.flushRevalidations(),
   };

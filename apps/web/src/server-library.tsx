@@ -532,22 +532,10 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
 
   function openMergedEntry(entry: MergedCatalogEntry) {
     if (entry.metadataOnlyFallback || !entry.playable) {
-      if (!slots.some(slot => slot.playable)) {
-        setActiveMergedEntry(entry);
-        setMetadataOnlyItem(entry);
-        return;
-      }
-      // On-demand single search across enabled playable sources before falling back to metadata-only detail.
       void run(async active => {
-        const matches = await active.call('resolvePlayableSources', {
-          domain: entry.domain, title: entry.title, providerIds: entry.providerIds,
-        });
-        const primary = matches[0];
-        if (!primary) return { entry, resolved: undefined };
-        const updatedEntry: MergedCatalogEntry = {
-          ...entry, playable: true, metadataOnlyFallback: false,
-          targetSlotId: primary.slotId, targetItemId: primary.itemId, playableSources: matches,
-        };
+        const updatedEntry = await active.call('resolveMergedEntry', entry);
+        const primary = updatedEntry.playableSources[0];
+        if (!primary) return { entry: updatedEntry, resolved: undefined };
         if (entry.domain === 'series') {
           const show = await active.call('seriesSeasons', primary.itemId, primary.slotId);
           const firstSeason = show.seasons[0]?.id;
@@ -928,6 +916,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
           setError(undefined); setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
         }}>{t(section === 'shows' ? 'library:backToShows' : 'library:back')}</button>
         <h1 ref={title} tabIndex={-1} dir="auto">{metadataOnlyItem.title}</h1>
+        {metadataOnlyItem.posterUrl && <img className="discovery-poster" src={metadataOnlyItem.posterUrl} referrerPolicy="no-referrer" alt="" />}
         {metadataOnlyItem.year && <p>{metadataOnlyItem.year}</p>}
         <p className="metadata-only-notice">{t('library:metadataOnlyNotice')}</p>
         {metadataOnlyItem.overview && <p dir="auto">{metadataOnlyItem.overview}</p>}

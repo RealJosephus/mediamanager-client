@@ -152,6 +152,7 @@ async function execute(command: LibraryRequest) {
     case 'update': return hub.update(...command.args);
     case 'browseMerged': return hub.browseMerged(...command.args);
     case 'resolvePlayableSources': return hub.resolvePlayableSources(...command.args);
+    case 'resolveMergedEntry': return hub.resolveMergedEntry(...command.args);
   }
 }
 

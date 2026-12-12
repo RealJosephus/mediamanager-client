@@ -580,6 +580,8 @@ export interface SourceSession {
   approveDeviceSignIn?(code: string): Promise<void>;
   browseMovies?(search: string, offset: number, resumeOnly?: boolean): Promise<SourceCatalogPage>;
   browseSeries?(search: string, offset: number): Promise<SourceCatalogPage>;
+  /** Public metadata. Movie and series IDs can overlap within a discovery source. */
+  catalogDetails?(domain: 'movie' | 'series', itemId: string): Promise<SourceCatalogEntry>;
   seriesSeasons?(seriesId: string): Promise<SourceSeriesDetail>;
   seasonEpisodes?(seriesId: string, seasonId?: string): Promise<readonly SourceEpisodeEntry[]>;
   nextUp?(offset: number): Promise<SourceNextUpPage>;

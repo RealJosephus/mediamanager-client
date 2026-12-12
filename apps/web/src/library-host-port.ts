@@ -1,10 +1,12 @@
 import type { ConnectionSlot } from '@mediamanager/host-core';
-import type { SourceFetch } from '@mediamanager/plugin-sdk';
-import type { LibraryPersistence, WatchProgressRecord } from '@mediamanager/sqlite-engine';
+import type { ProviderIds, SourceFetch } from '@mediamanager/plugin-sdk';
+import type { CatalogDomain, CatalogIdentity, LibraryPersistence, WatchProgressRecord } from '@mediamanager/sqlite-engine';
 
 type Scope = { pluginId: string; slotId: string };
 type WatchProgressKey = Pick<WatchProgressRecord, 'slotId' | 'itemId' | 'mediaSourceId'>;
 export type StorageCommand =
+  | { operation: 'rememberCatalog'; slotId: string; domain: CatalogDomain; entries: readonly CatalogIdentity[]; cachedAt: number; ttlMs: number }
+  | { operation: 'findCatalog'; domain: CatalogDomain; ids: ProviderIds; now: number }
   | { operation: 'readMusicQueue' }
   | { operation: 'writeMusicQueue'; value: string }
   | { operation: 'listSlots' | 'activeSlot' | 'pluginEnabledStates' | 'listUnsyncedWatchProgress' | 'watchSyncDestinations' }
@@ -88,6 +90,8 @@ export function libraryServicesFromPort(port: MessagePort) {
     });
   }
   const store: LibraryPersistence = {
+    rememberCatalog: (slotId, domain, entries, cachedAt, ttlMs) => call({ operation: 'rememberCatalog', slotId, domain, entries, cachedAt, ttlMs }),
+    findCatalog: (domain, ids, now) => call({ operation: 'findCatalog', domain, ids, now }),
     readMusicQueue: () => call({ operation: 'readMusicQueue' }),
     writeMusicQueue: value => call({ operation: 'writeMusicQueue', value }),
     listConnectionSlots: () => call({ operation: 'listSlots' }),

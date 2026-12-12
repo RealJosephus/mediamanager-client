@@ -7,7 +7,7 @@ type SessionContract = {
 export const sourceMembers = {
   serverId: 'value', serverName: 'value', address: 'value', userId: 'value', username: 'value', playable: 'value',
   accountKind: 'value', isApiKeyAdmin: 'value', deliveryModes: 'value', websocketUrl: 'value', realtime: 'value', seriesTimeBasis: 'value',
-  approveDeviceSignIn: 'method', browseMovies: 'method', browseSeries: 'method', seriesSeasons: 'method',
+  approveDeviceSignIn: 'method', browseMovies: 'method', browseSeries: 'method', catalogDetails: 'method', seriesSeasons: 'method',
   seasonEpisodes: 'method', nextUp: 'method', details: 'method', prepare: 'method', refreshStream: 'method', renewMatroskaWindows: 'method',
   matroskaProxyBase: 'method',
   listDirectory: 'method', browseArtists: 'method', browseAlbums: 'method', browseTracks: 'method', albumTracks: 'method',
