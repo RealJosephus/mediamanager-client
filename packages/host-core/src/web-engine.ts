@@ -1,4 +1,5 @@
 import type { ScopedStorage, WebDataRemoval, WebEngineController, WebEngineProfile, WebEngineTabViewport, WorkspaceDownloadItem } from '@mediamanager/plugin-sdk';
+import type { ScriptProfile } from './web-scripts.ts';
 
 export interface ViewportBounds { x: number; y: number; width: number; height: number }
 export interface WebEngineTransport {
@@ -8,6 +9,7 @@ export interface WebEngineTransport {
   namedProfiles: boolean;
   privateProfiles?: boolean;
   dataRemoval?: WebDataRemoval;
+  documentScripts?(profile: WebEngineProfile, store: ScopedStorage): Promise<ScriptProfile>;
 }
 
 const key = /^[0-9a-f]{32}$/;
@@ -80,8 +82,10 @@ export function bindWebEngine(engine: WebEngineController, signal: AbortSignal,
   };
   if (engine.setDomainShields) granted.setDomainShields = (...args) => grant(() => engine.setDomainShields!(...args));
   if (engine.setFilterRules) granted.setFilterRules = text => grant(() => engine.setFilterRules!(text));
-  if (engine.registerUserscript) granted.registerUserscript = script => grant(() => engine.registerUserscript!(script));
-  if (engine.requestCrossOriginFetch) granted.requestCrossOriginFetch = (...args) => grant(() => engine.requestCrossOriginFetch!(...args));
+  if (engine.listUserscripts) granted.listUserscripts = id => grant(() => engine.listUserscripts!(id));
+  if (engine.registerUserscript) granted.registerUserscript = (...args) => grant(() => engine.registerUserscript!(...args));
+  if (engine.removeUserscript) granted.removeUserscript = (...args) => grant(() => engine.removeUserscript!(...args));
+  if (engine.setUserscriptEnabled) granted.setUserscriptEnabled = (...args) => grant(() => engine.setUserscriptEnabled!(...args));
   if (engine.setFrameCaptureTarget) granted.setFrameCaptureTarget = (...args) => grant(() => engine.setFrameCaptureTarget!(...args));
   return Object.freeze(granted);
 }
@@ -93,6 +97,17 @@ export async function createWebEngine(transport: WebEngineTransport) {
   const profiles = new Map<string, WebEngineProfile>();
   const stores = new Map<string, ScopedStorage>();
   const tabs = new Map<string, WebEngineTabViewport>();
+  const scriptProfiles = new Map<string, ScriptProfile>();
+  async function scripts(id: string) {
+    const profile = profiles.get(id);
+    if (!profile || !transport.documentScripts) throw Error('Document scripts unavailable');
+    let active = scriptProfiles.get(id);
+    if (!active) {
+      active = await transport.documentScripts(profile, profile.ephemeral ? privateStorage() : transport.storage('scripts-' + id));
+      scriptProfiles.set(id, active);
+    }
+    return active;
+  }
   const exceptions = new Map<string, Set<string>>();
   const register = (profile: WebEngineProfile) => {
     profiles.set(profile.profileId, Object.freeze(profile));
@@ -197,9 +212,12 @@ export async function createWebEngine(transport: WebEngineTransport) {
       const profile = profiles.get(profileId);
       if (!profile || profile.builtInDefault) throw Error('Cannot remove this profile');
       await transport.request({ operation: 'deleteProfile', profileId });
+      scriptProfiles.get(profileId)?.shutdown();
+      scriptProfiles.delete(profileId);
       for (const [id, view] of tabs) if (view.profileId === profileId) tabs.delete(id);
       if (!profile.ephemeral) {
         await transport.clear('web-' + profileId);
+        if (transport.documentScripts) await transport.clear('scripts-' + profileId);
         await registry.set('profiles', JSON.stringify(persistent(profileId)));
       }
       stores.delete(profileId);
@@ -229,9 +247,17 @@ export async function createWebEngine(transport: WebEngineTransport) {
     },
     async setDomainShields(tabId, shields) {
       const view = tab(tabId);
-      if (typeof shields.adblockPaused !== 'boolean' || shields.scriptsPaused !== undefined) throw Error('Unsupported shield');
       const { profileId } = view;
       const hostname = new URL(view.url).hostname;
+      if (typeof shields.scriptsPaused === 'boolean' && shields.adblockPaused === undefined) {
+        const owner = await scripts(profileId);
+        await owner.pause(hostname, shields.scriptsPaused);
+        for (const [id, open] of tabs) if (open.profileId === profileId) {
+          tabs.set(id, { ...open, scriptsPaused: owner.paused(open.url) });
+        }
+        return { ...tab(tabId) };
+      }
+      if (typeof shields.adblockPaused !== 'boolean' || shields.scriptsPaused !== undefined) throw Error('Unsupported shield');
       const previous = exceptions.get(profileId)!;
       const hosts = new Set(previous);
       if (shields.adblockPaused) hosts.add(hostname);
@@ -252,13 +278,20 @@ export async function createWebEngine(transport: WebEngineTransport) {
       const tabId = crypto.randomUUID().replaceAll('-', '');
       const view = { tabId, profileId, url: target(url), title: '', loading: true,
         canGoBack: false, canGoForward: false, adblockPaused: paused(profileId, url), scriptsPaused: false };
-      await transport.request({ operation: 'open', tabId, profile: { id: profileId, ephemeral: profile.ephemeral }, url: view.url });
+      const owner = transport.documentScripts && await scripts(profileId);
+      view.scriptsPaused = owner?.paused(view.url) ?? false;
+      const program = owner?.prepare(tabId);
+      await transport.request({ operation: 'open', tabId, profile: { id: profileId, ephemeral: profile.ephemeral },
+        url: view.url, initialization: program?.initialization });
+      try { program?.start(); }
+      catch (reason) { await transport.request({ operation: 'close', tabId }); throw reason; }
       tabs.set(tabId, view);
       return { ...view };
     },
     async navigateTab(tabId, url) {
       const view = { ...tab(tabId), url: target(url), title: '', loading: true };
       view.adblockPaused = paused(view.profileId, view.url);
+      view.scriptsPaused = scriptProfiles.get(view.profileId)?.paused(view.url) ?? false;
       await transport.request({ operation: 'navigate', tabId, url: view.url });
       tabs.set(tabId, view);
       return { ...view };
@@ -275,6 +308,9 @@ export async function createWebEngine(transport: WebEngineTransport) {
         ? { ...old, crashed: true, loading: false, canGoBack: false, canGoForward: false }
         : { ...old, ...state, url: target(state.url), tabId, profileId: old.profileId };
       view.adblockPaused = paused(view.profileId, view.url);
+      const owner = scriptProfiles.get(view.profileId);
+      view.scriptsPaused = owner?.paused(view.url) ?? false;
+      if (state.crashed) owner?.close(tabId);
       tabs.set(tabId, view);
       return { view: { ...view }, popups: state.crashed ? [] : popups.map(target),
         contextMenu: !state.crashed && contextMenu ? {
@@ -289,16 +325,23 @@ export async function createWebEngine(transport: WebEngineTransport) {
       await transport.request({ operation: command, tabId, text, backwards });
     },
     async closeTab(tabId) {
-      tab(tabId);
+      scriptProfiles.get(tab(tabId).profileId)?.close(tabId);
       await transport.request({ operation: 'close', tabId });
       tabs.delete(tabId);
     },
     async hibernateInactiveProfiles(activeProfileId) {
       if (!profiles.has(activeProfileId)) throw Error('Unknown profile');
       await transport.request({ operation: 'hibernate', profileId: activeProfileId });
+      for (const [id, owner] of scriptProfiles) if (id !== activeProfileId) owner.shutdown();
       for (const [id, view] of tabs) if (view.profileId !== activeProfileId) tabs.delete(id);
     },
   };
+  if (transport.documentScripts) {
+    controller.listUserscripts = async id => (await scripts(id)).list();
+    controller.registerUserscript = async (id, program) => (await scripts(id)).register(program);
+    controller.setUserscriptEnabled = async (id, key, enabled) => (await scripts(id)).enable(key, enabled);
+    controller.removeUserscript = async (id, key) => (await scripts(id)).remove(key);
+  }
   return {
     controller: Object.freeze(controller),
     ownsProfile: (id: string) => profiles.has(id),

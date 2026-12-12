@@ -1,6 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { createPluginRuntimeRegistry } from '@mediamanager/host-core';
 import { createWebEngine } from '@mediamanager/host-core/web-engine';
+import type { ScriptServices } from '@mediamanager/host-core/web-scripts';
+import { scriptHttp } from './native-script-http';
 import type { ScopedStorage, SourceFetch, WebDataRemoval, WorkspacePlugin, WorkspaceSession } from '@mediamanager/plugin-sdk';
 import type { LibraryHost } from './library-host-port';
 import { nativeWebStage } from './native-stage';
@@ -88,7 +90,7 @@ function scopedStorage(host: LibraryHost, pluginId: string, slotId: string): Sco
 export async function nativeWorkspaces(host: LibraryHost) {
   const entries = discoverWorkspaces(load);
   if (!entries.length) return;
-  const capabilities = await invoke<{ namedProfiles: boolean; privateProfiles?: boolean; dataRemoval?: WebDataRemoval }>('web_engine', { request: { operation: 'capabilities' } })
+  const capabilities = await invoke<{ namedProfiles: boolean; privateProfiles?: boolean; dataRemoval?: WebDataRemoval; documentScripts?: boolean }>('web_engine', { request: { operation: 'capabilities' } })
     .catch(() => undefined);
   const options = { availableHostCapabilities: new Set<'webEngine'>(capabilities ? ['webEngine'] : []),
     fetchSource: (base: string, pluginId: string): SourceFetch => async input => {
@@ -116,7 +118,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
       await host.storage({ operation: 'setPluginEnabled', pluginId, enabled });
       await registry.setPluginEnabled(pluginId, enabled);
     },
-    async open(pluginId: string, signal: AbortSignal) {
+    async open(pluginId: string, signal: AbortSignal, confirm: ScriptServices['confirm']) {
       const entry = entries.find(e => (e.manifest as { id: string }).id === pluginId);
       const item = list().find(record => record.id === pluginId);
       if (!entry || !item?.enabled) throw Error('Workspace unavailable');
@@ -139,6 +141,11 @@ export async function nativeWorkspaces(host: LibraryHost) {
           namedProfiles: capabilities.namedProfiles,
           privateProfiles: capabilities.privateProfiles,
           dataRemoval: capabilities.dataRemoval,
+          documentScripts: capabilities.documentScripts ? async (profile, store) => {
+            const { createScriptProfile } = await import('@mediamanager/host-core/web-scripts');
+            signal.throwIfAborted();
+            return createScriptProfile(profile, store, { signal, confirm, http: scriptHttp, exchange: stage.exchange });
+          } : undefined,
           storage: slot => scopedStorage(host, pluginId, slot),
           async clear(slotId) { await host.storage({ operation: 'clearScope', pluginId, slotId }); },
         });

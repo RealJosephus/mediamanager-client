@@ -893,12 +893,20 @@ export interface WebEngineTabViewport {
 }
 
 export interface WebEngineUserscriptRegistration {
+  id?: string;
+  /** Full source including its UserScript metadata block. */
+  code: string;
+}
+
+export interface WebEngineUserscript extends WebEngineUserscriptRegistration {
   id: string;
   name: string;
+  version?: string;
+  enabled: boolean;
   matches: readonly string[];
   connectDomains: readonly string[];
-  code: string;
-  runAt: 'document-start' | 'document-end';
+  grants: readonly string[];
+  runAt: 'document-start' | 'document-end' | 'document-idle';
 }
 
 export type WebDataKind = 'all' | 'cookies' | 'storage' | 'cache';
@@ -941,8 +949,10 @@ export interface WebEngineController {
   hibernateInactiveProfiles(activeProfileId: string): Promise<void>;
   setDomainShields?(tabId: string, shields: { adblockPaused?: boolean; scriptsPaused?: boolean }): Promise<WebEngineTabViewport>;
   setFilterRules?(rulesText: string): Promise<{ ruleCount: number }>;
-  registerUserscript?(script: WebEngineUserscriptRegistration): Promise<void>;
-  requestCrossOriginFetch?(scriptId: string, targetUrl: string): Promise<{ allowed: boolean; reason?: string }>;
+  listUserscripts?(profileId: string): Promise<readonly WebEngineUserscript[]>;
+  registerUserscript?(profileId: string, script: WebEngineUserscriptRegistration): Promise<WebEngineUserscript>;
+  setUserscriptEnabled?(profileId: string, id: string, enabled: boolean): Promise<void>;
+  removeUserscript?(profileId: string, id: string): Promise<void>;
   setFrameCaptureTarget?(tabId: string, target: 'none' | 'webgpu-canvas' | 'openxr-surface'): Promise<{ active: boolean; protectedContentBypassed: boolean }>;
 }
 
@@ -992,7 +1002,7 @@ export interface WorkspaceAction {
 
 export interface WorkspaceForm {
   key: string;
-  fields: readonly { name: string; label: string; value?: string; required?: boolean; focus?: boolean }[];
+  fields: readonly { name: string; label: string; value?: string; required?: boolean; focus?: boolean; multiline?: boolean }[];
   submit: WorkspaceAction;
 }
 

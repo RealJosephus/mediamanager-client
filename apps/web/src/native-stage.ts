@@ -74,6 +74,13 @@ export function nativeWebStage(scope: string) {
       if (stages.active !== owner) throw Error('This stage has closed');
       return request<T>(command);
     }),
+    // A renderer waiting on page load must not block a stage change. Tab
+    // keys are unique and the document nonce invalidates late replies.
+    async exchange(tabId: string, text: string) {
+      if (stages.active !== owner) throw Error('This stage has closed');
+      const { message } = await request<{ message?: string }>({ operation: 'scriptExchange', tabId, text });
+      return message;
+    },
     playDownload: (profileId: string, id: string) => runNative(async () => {
       if (stages.active !== owner) throw Error('This stage has closed');
       await request({ operation: 'playDownload', profileId, id });

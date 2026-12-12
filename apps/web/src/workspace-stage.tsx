@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { WorkspaceAction, WorkspaceForm, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
 import type { RegisteredPluginStatus } from '@mediamanager/host-core';
+import type { ScriptPrompt, ScriptServices } from '@mediamanager/host-core/web-scripts';
 import type { ActiveWorkspace, WorkspaceCatalog } from './native-workspace';
 import './workspace.css';
 
@@ -23,7 +24,10 @@ function Fields({ form, run }: { form: WorkspaceForm; run: Execute }) {
     }
     run(form.submit, data);
   }}>
-    {form.fields.map(field => <input key={field.name} name={field.name} aria-label={field.label} placeholder={field.label}
+    {form.fields.map(field => field.multiline ? <textarea key={field.name} name={field.name} aria-label={field.label}
+      placeholder={field.label} autoFocus={field.focus} required={field.required} spellCheck={false}
+      defaultValue={field.value} autoCapitalize="off" autoCorrect="off" dir="ltr" /> :
+      <input key={field.name} name={field.name} aria-label={field.label} placeholder={field.label}
       autoFocus={field.focus} required={field.required} spellCheck={false} defaultValue={field.value} autoCapitalize="off"
       onKeyDown={event => {
         if (event.key !== 'Escape') return;
@@ -80,6 +84,8 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave }: {
   const [error, setError] = useState('');
   const [confirm, setConfirm] = useState<{ action: WorkspaceAction; data?: Record<string, string> }>();
   const [leaving, setLeaving] = useState(false);
+  const [prompts, setPrompts] = useState<{ prompt: ScriptPrompt; answer(value: boolean): void }[]>([]);
+  const question = prompts[0];
   const viewport = useRef<HTMLDivElement>(null);
   const owner = useRef<ActiveWorkspace | undefined>(undefined);
   const lifetime = useRef<AbortController | undefined>(undefined);
@@ -112,14 +118,27 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave }: {
       });
     }
     dispatch.current = enqueue;
-    void catalog.open(pluginId, signal).then(active => {
+    const authorize: ScriptServices['confirm'] = (prompt, source) => new Promise(resolve => {
+      if (signal.aborted || source.aborted) { resolve(false); return; }
+      function cancel() { answer(false); }
+      function answer(allowed: boolean) {
+        signal.removeEventListener('abort', cancel);
+        source.removeEventListener('abort', cancel);
+        setPrompts(items => items.filter(item => item.answer !== answer));
+        resolve(allowed && !signal.aborted && !source.aborted);
+      }
+      signal.addEventListener('abort', cancel, { once: true });
+      source.addEventListener('abort', cancel, { once: true });
+      setPrompts(items => [...items, { prompt, answer }]);
+    });
+    void catalog.open(pluginId, signal, authorize).then(active => {
       if (!signal.aborted) { owner.current = active; enqueue(); }
     }, reason => { if (!signal.aborted) setError(String(reason)); });
     return () => { controller.abort(); owner.current = undefined; clearTimeout(timer); };
   }, [catalog, pluginId]);
   const ui = snapshot?.controls;
   const panel = ui?.panel;
-  const tabId = !panel && !confirm && !leaving ? snapshot?.activeTabId : undefined;
+  const tabId = !panel && !confirm && !question && !leaving ? snapshot?.activeTabId : undefined;
   const tab = snapshot?.tabs.find(item => item.tabId === tabId);
   useLayoutEffect(() => {
     const surface = viewport.current;
@@ -191,7 +210,8 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave }: {
     finally { lifetime.current?.abort(); onLeave(); }
   }
   return <main className="workspace" style={style} onKeyDown={event => {
-    if (event.key === 'Escape' && confirm) setConfirm(undefined);
+    if (event.key === 'Escape' && question) question.answer(false);
+    else if (event.key === 'Escape' && confirm) setConfirm(undefined);
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'l') {
       event.preventDefault();
       event.currentTarget.querySelector('input')?.select();
@@ -199,10 +219,30 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave }: {
   }}>
     <header>
       <button className="workspace-exit" disabled={leaving} onClick={() => void leave()}>Player</button>
-      {ui && <><Controls actions={ui.leading} run={run} />
+      {ui && !question && <><Controls actions={ui.leading} run={run} />
         {ui.primary && <Fields key={ui.primary.key} form={ui.primary} run={run} />}</>}
     </header>
     {error && <p role="alert">{error}</p>}
+    {question && <section className="workspace-prompt" role="alertdialog" aria-label="Script permission">
+      <h2>{question.prompt.install ? 'Install a page script?' : 'Allow a script connection?'}</h2>
+      <p><bdi>{question.prompt.name}</bdi> · <bdi>{question.prompt.profile}</bdi></p>
+      {question.prompt.install && <>
+        <p>This script can read and modify matching pages, including signed-in pages. Install only code you trust.</p>
+        <p>Pages · {question.prompt.install.matches.join(', ')}</p>
+        <p>Granted APIs · {question.prompt.install.grants.join(', ') || 'None'}</p>
+        <p>Network destinations · {question.prompt.install.connect.join(', ') || 'None'}</p>
+        {question.prompt.install.resources.map((url, index) => <p key={index}>Download · <bdi>{url}</bdi></p>)}
+      </>}
+      {question.prompt.connection && <>
+        <p>From <bdi>{question.prompt.connection.from}</bdi></p>
+        <p>{question.prompt.connection.method} to <bdi>{question.prompt.connection.to}</bdi></p>
+        <p>Allow this script to send requests between these origins in this profile for this session?</p>
+      </>}
+      <div className="workspace-actions">
+        <button autoFocus onClick={() => question.answer(false)}>Deny</button>
+        <button onClick={() => question.answer(true)}>{question.prompt.install ? 'Install' : 'Allow for session'}</button>
+      </div>
+    </section>}
     {confirm ? <section role="alertdialog" aria-label="Confirm action">
       <h2>{confirm.action.confirmation}</h2>
       <button onClick={() => setConfirm(undefined)} autoFocus>Cancel</button>

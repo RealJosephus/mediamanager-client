@@ -32,6 +32,7 @@ export async function openWorkspace(_values, context) {
   let sites = [], cleared = false;
   let contextMenu, bookmarkTarget;
   let permissions = [];
+  let scripts;
   let disposed = false;
   const live = new Set();
   const current = () => tabs.find(t => t.tabId === activeTabId);
@@ -82,12 +83,14 @@ export async function openWorkspace(_values, context) {
       read(profileId, 'permissions', []),
     ]);
     if (remembered.length) await engine.setSitePermissions(profileId, remembered);
+    const installed = await engine.listUserscripts?.(profileId);
     if (activeProfileId !== profileId) {
       await engine.hibernateInactiveProfiles(profileId);
       live.clear();
     }
     activeProfileId = profileId;
     permissions = remembered;
+    scripts = installed;
     search = Object.hasOwn(engines, session.search) ? session.search : 'DuckDuckGo';
     bookmarks = items;
     history = visits;
@@ -110,6 +113,22 @@ export async function openWorkspace(_values, context) {
     activeTabId = opened.tabId;
     show();
     await save();
+  }
+
+  // Document-start registrations belong to a renderer, including every
+  // future navigation in that renderer. Retire background views as well
+  // and restore their stacks lazily with the new profile configuration.
+  async function reloadScripts() {
+    scripts = await engine.listUserscripts(activeProfileId);
+    const selected = current();
+    for (const id of live) {
+      await engine.closeTab(id);
+      live.delete(id);
+    }
+    if (selected) {
+      try { await attach(selected); await save(); }
+      catch (error) { selected.crashed = true; show('tabs'); throw error; }
+    }
   }
 
   async function close(tabId) {
@@ -240,6 +259,31 @@ export async function openWorkspace(_values, context) {
         if (!filters || panel !== 'filters') throw Error('Filter settings are closed');
         await filters.update(data.id, data.remove === true);
         break;
+      case 'editScript':
+        if (!scripts || panel !== 'scripts' || data.profileId !== activeProfileId) throw Error('Script settings changed');
+        show('scriptEditor');
+        editId = data.id;
+        break;
+      case 'installScript':
+      case 'enableScript':
+      case 'removeScript':
+        if (!scripts || data.profileId !== activeProfileId) throw Error('Profile changed');
+        if (action === 'installScript') {
+          if (panel !== 'scriptEditor' || data.id !== editId) throw Error('Script editor changed');
+          await engine.registerUserscript(activeProfileId, { id: editId, code: data.code });
+        } else {
+          if (panel !== 'scripts') throw Error('Script settings are closed');
+          if (action === 'enableScript') await engine.setUserscriptEnabled(activeProfileId, data.id, data.enabled);
+          else await engine.removeUserscript(activeProfileId, data.id);
+        }
+        await reloadScripts();
+        show('scripts');
+        break;
+      case 'toggleScripts':
+        if (!scripts || !tab || data.tabId !== tab.tabId || data.site !== new URL(tab.url).hostname) throw Error('Site changed');
+        Object.assign(tab, await engine.setDomainShields(tab.tabId, { scriptsPaused: !tab.scriptsPaused }));
+        await reloadScripts();
+        break;
       case 'toggleFilter':
         if (!tab || data.tabId !== tab.tabId || data.site !== new URL(tab.url).hostname) throw Error('Site changed');
         Object.assign(tab, await engine.setDomainShields(tab.tabId, { adblockPaused: !tab.adblockPaused }));
@@ -352,7 +396,7 @@ export async function openWorkspace(_values, context) {
         adblockPaused: t.adblockPaused, scriptsPaused: t.scriptsPaused, crashed: t.crashed })) };
     return { ...state, controls: controls(state, { panel, query, folder, editId, finding, findText, search,
       engines: Object.keys(engines), namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
-      removal: engine.dataRemoval, sites, cleared, contextMenu, bookmarkTarget, permissions, filters: filters?.snapshot(), locale: context.locale }) };
+      removal: engine.dataRemoval, sites, cleared, contextMenu, bookmarkTarget, permissions, scripts, filters: filters?.snapshot(), locale: context.locale }) };
   }
 
   await switchProfile('default');

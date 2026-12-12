@@ -35,6 +35,8 @@ export function controls(state, ui) {
       button('reload', 'Reload', {}, { disabled: !tab || !!panel }),
       ...(tab && !panel && ui.filters?.count ? [button('toggleFilter', tab.adblockPaused ? 'Resume blocking' : 'Pause blocking',
         { tabId: tab.tabId, site }, { pressed: tab.adblockPaused })] : []),
+      ...(tab && !panel && ui.scripts?.some(item => item.enabled) ? [button('toggleScripts', tab.scriptsPaused ? 'Resume scripts' : 'Pause scripts',
+        { tabId: tab.tabId, site }, { pressed: tab.scriptsPaused })] : []),
     ],
     primary: form(blank ? 'new-' + activeProfileId : 'url-' + tab?.tabId,
       [field('address', 'Search or enter an address', blank ? '' : tab?.url, true, blank)], button('go', 'Go')),
@@ -46,6 +48,7 @@ export function controls(state, ui) {
       ...(tab && !panel ? [button('find', 'Find', {}, { pressed: ui.finding })] : []),
       ...(tab && !panel ? [section('context', 'Page')] : []),
       ...(ui.filters ? [section('filters', 'Filters')] : []),
+      ...(ui.scripts ? [section('scripts', 'Scripts')] : []),
       section('profiles', (profile.ephemeral ? 'Private · ' : 'Profile · ') + profile.label),
     ],
   };
@@ -165,6 +168,31 @@ export function controls(state, ui) {
         rows.push({ key: id, title: item.title, detail: updated ? 'Updated ' + new Date(updated).toLocaleString(ui.locale) : item.url,
           actions: [action] });
       }
+      break;
+    }
+    case 'scripts': {
+      title = 'Page scripts · ' + profile.label;
+      const profileId = activeProfileId;
+      actions.push(button('editScript', 'Add script', { profileId }));
+      empty = 'Add a user script to this profile. Scripts only run on matching pages.';
+      for (const script of ui.scripts) {
+        const { id, enabled, name, version } = script;
+        rows.push({ key: id, title: version ? name + ' · ' + version : name,
+          detail: [script.runAt, ...script.matches].join(' · '), actions: [
+            button('enableScript', enabled ? 'Disable' : 'Enable', { profileId, id, enabled: !enabled }, { pressed: enabled }),
+            button('editScript', 'Edit', { profileId, id }),
+            button('removeScript', 'Remove', { profileId, id }, { confirmation: 'Remove ' + name + ' and its saved values from ' + profile.label + '?' }),
+          ] });
+      }
+      break;
+    }
+    case 'scriptEditor': {
+      const item = ui.scripts.find(script => script.id === ui.editId);
+      title = item ? 'Edit ' + item.name : 'Add a user script';
+      actions.push(section('scripts', 'Cancel'));
+      forms.push(form('script-' + (item?.id ?? 'new'), [{ ...field('code', 'Paste a script including its UserScript metadata block',
+        item?.code, true, true), multiline: true }], button('installScript', 'Review and install', { id: item?.id, profileId: activeProfileId })));
+      empty = 'Use @match for pages and @connect for network destinations. Installing reloads the current page.';
       break;
     }
     case 'permissions': {

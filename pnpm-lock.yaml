@@ -225,6 +225,9 @@ importers:
       '@mediamanager/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
+      acorn:
+        specifier: 8.19.0
+        version: 8.19.0
 
   packages/i18n:
     dependencies:

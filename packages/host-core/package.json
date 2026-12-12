@@ -11,9 +11,11 @@
     "./source-endpoint": "./src/source-endpoint.mjs",
     "./video-mask": "./src/video-mask.ts",
     "./video-shaders": "./src/video-shaders.ts",
-    "./web-engine": "./src/web-engine.ts"
+    "./web-engine": "./src/web-engine.ts",
+    "./web-scripts": "./src/web-scripts.ts"
   },
   "dependencies": {
-    "@mediamanager/plugin-sdk": "workspace:*"
+    "@mediamanager/plugin-sdk": "workspace:*",
+    "acorn": "8.19.0"
   }
 }

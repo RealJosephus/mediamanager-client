@@ -10,7 +10,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
 
 from PIL import ImageGrab
 from Xlib.display import Display
@@ -81,6 +81,22 @@ def click(x_fraction=None, right=None):
 
 class Page(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/events":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.wfile.write(b"data: first\n\n")
+            self.wfile.flush()
+            # The second event is withheld until the user script has actually
+            # consumed the first chunk through the native HTTP bridge.
+            if self.server.first.wait(8):
+                self.wfile.write(b"data: last\n\n")
+            return
+        if self.path == "/received":
+            self.server.first.set()
+            self.send_response(204)
+            self.end_headers()
+            return
         if self.path in ["/mm-control.js", "/mm-advert.js"]:
             value = "control" if self.path == "/mm-control.js" else "advert"
             self.server.scripts.append(value)
@@ -112,8 +128,13 @@ class Page(BaseHTTPRequestHandler):
         <script>
         if (!('__TAURI_INTERNALS__' in window) && !('__TAURI__' in window) && !('ipc' in window)) {
             if (CHILD) {
-                if (localStorage.marker === 'shared' && window.control && !!window.advert !== FILTERED)
-                    document.body.style.background = '#ff00ff';
+                if (localStorage.marker === 'shared' && window.control && !!window.advert !== FILTERED
+                    && !('GM' in window) && !('GM_xmlhttpRequest' in window) && !Object.keys(window).some(key => key.startsWith('_mm'))) {
+                    if (!FILTERED) document.body.style.background = '#ff00ff';
+                    else if (window.earlyScript) window.scriptDone.then(ok => {
+                        if (ok) document.body.style.background = '#ff00ff';
+                    });
+                }
                 const link = document.querySelector('a');
                 link.removeAttribute('target');
                 link.href = '/download';
@@ -151,6 +172,7 @@ def exercise_workspace():
     with ThreadingHTTPServer(("127.0.0.1", 0), Page) as server:
         server.scripts = []
         server.filtered = False
+        server.first = Event()
         Thread(target=server.serve_forever, daemon=True).start()
         try:
             command("xdotool", "key", "F6")
@@ -177,14 +199,30 @@ def exercise_workspace():
             database, = data_home.rglob("library.sqlite3")
             now = int(time.time() * 1000)
             rules = "! Title: EasyList\n||ads.example.test^$script\n/mm-advert.js$script"
+            script = """// ==UserScript==
+// @name Early streaming
+// @match http://127.0.0.1/child
+// @connect self
+// @grant GM.xmlHttpRequest
+// @run-at document-start
+// ==/UserScript==
+window.earlyScript = !window.control;
+window.scriptDone = GM.xmlHttpRequest({url: '/events', onprogress(event) {
+    if (event.responseText === 'data: first\\n\\n') fetch('/received');
+}}).then(result => result.responseText === 'data: first\\n\\ndata: last\\n\\n');"""
             with closing(sqlite3.connect(database)) as connection, connection:
                 connection.execute("INSERT INTO plugin_storage VALUES (?, ?, ?, ?, ?)",
                                    ("web-browser", "default", "filter-subscriptions-v1",
                                     json.dumps({"easylist": {"body": rules, "updated": now}}), now))
+                connection.execute("INSERT INTO plugin_storage VALUES (?, ?, ?, ?, ?)",
+                                   ("web-browser", "scripts-default", "userscripts-v1",
+                                    json.dumps({"exceptions": [], "scripts": [{"id": "a" * 32, "enabled": True,
+                                                "code": script, "assets": [], "values": {}}]}), now))
             server.filtered = True
             server.scripts.clear()
             command("xdotool", "key", "F6")
             wait_for("Reopening did not restore the child tab, profile and native rules", magenta_pixel)
+            assert server.first.is_set(), "The page did not receive streaming script events"
             assert "control" in server.scripts and "advert" not in server.scripts, server.scripts
             command("xdotool", "mousemove", str(x + w // 4), str(y + h // 2), "click", "3")
             wait_for("Right click did not replace the child surface with the plugin menu",

@@ -17,6 +17,11 @@
 .workspace header form, .workspace input { flex: 1 1 12rem; min-width: 0; }
 .workspace input { border-radius: 10px; height: 38px; padding: 0 15px; background: #19191d; border: 1px solid #303036; }
 .workspace input:focus { outline: none; border-color: #9c9ca3; }
+.workspace textarea { flex: 1 1 100%; min-width: 0; min-height: min(38vh, 360px); padding: 14px; resize: vertical;
+  font: 14px/1.5 ui-monospace, monospace; color: inherit; background: #19191d; border: 1px solid #44444a; border-radius: 10px; }
+.workspace .workspace-prompt { flex: 1 1 auto; min-height: 0; overflow-wrap: anywhere; }
+.workspace .workspace-prompt p { margin-block: 10px; }
+.workspace-prompt ~ * { display: none; }
 .workspace-surface { flex: 1 1 auto; min-height: 0; border-top: 1px solid #27272c; }
 .workspace-surface[aria-busy=true] { border-color: #86c3ff; }
 .workspace section { padding: clamp(18px, 5vw, 56px) max(20px, (100% - 900px) / 2) 32px; border-top: 1px solid #29292f; overflow-y: auto; }
