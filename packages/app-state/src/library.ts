@@ -1,5 +1,7 @@
 import { connectionAddress } from '@mediamanager/host-core/source-runtime';
 import { WatchSyncEngine, type WatchProgressMutation } from './index.ts';
+import { defaultQualitySettings, parseQualityDefaults, playbackTier, preferredSeparateVideo,
+  type QualityDefaults, type QualityNetwork } from './quality-preferences.ts';
 import { readMusicQueue, type SavedMusicQueue } from './music-queue.ts';
 import {
   canReportPlaybackToSlot, canSyncCrossSourceStateToSlot, createConnectionSlot, isPersonalMediaSlot, mergeCatalogEntries,
@@ -72,7 +74,7 @@ export type LibrarySeries = SourceSeriesDetail & { slotId?: string };
 export type LibraryEpisode = SourceEpisodeEntry;
 export type LibraryNextUpPage = SourceNextUpPage;
 export type LibraryMovie = SourceVideoDetail & { slotId?: string; canReadDanmakuSidecar?: boolean };
-export type LibraryStream = SourcePreparedStream & { slotId?: string; renewable?: boolean };
+export type LibraryStream = SourcePreparedStream & { slotId?: string; renewable?: boolean; preferredTier?: SourcePrepareOptions['preferredTier'] };
 export type LibraryBook = SourceBookManifest & { slotId: string };
 type WatchItem = Pick<SourceVideoDetail, 'type' | 'providerIds' | 'duration' | 'played'>;
 type WatchOptions = SourcePrepareOptions & { slotId?: string; watchItem?: WatchItem; quality?: QualityOption };
@@ -153,7 +155,7 @@ export function newLibraryId(): string {
 export function createLibraryHub(
   plugins: readonly SourcePlugin[],
   version: string,
-  options: { mediaStore?: LibraryPersistence; storageBackend?: KeyValueBackend; locale?: string;
+  options: { qualityNetwork?: () => Promise<QualityNetwork | undefined>; mediaStore?: LibraryPersistence; storageBackend?: KeyValueBackend; locale?: string;
     fetchSource?: (address: string, pluginId: string) => SourceFetch; createId?: () => string } = {},
 ) {
   const { mediaStore, createId = newLibraryId } = options;
@@ -631,7 +633,24 @@ export function createLibraryHub(
     await clearConnectionStorage(pending.plugin.manifest.id, id);
   }
 
+  async function qualityDefaults(): Promise<QualityDefaults> {
+    const raw = mediaStore ? await mediaStore.readQualityDefaults() : await storageBackend.get('library.quality_defaults_v1');
+    return raw ? parseQualityDefaults(JSON.parse(raw)) : { ...defaultQualitySettings };
+  }
+  async function preferredTier(media: 'Music' | 'Video') {
+    // Unavailable storage must not block opening a manually selected source.
+    const defaults = await qualityDefaults().catch(() => defaultQualitySettings);
+    return playbackTier(defaults, media, options.qualityNetwork);
+  }
   const hub = {
+    qualityDefaults,
+    async setQualityDefaults(input: QualityDefaults) {
+      const defaults = parseQualityDefaults(input);
+      const encoded = JSON.stringify(defaults);
+      if (mediaStore) await mediaStore.writeQualityDefaults(encoded);
+      else await storageBackend.set('library.quality_defaults_v1', encoded);
+      return defaults;
+    },
     async liveChannels(slotId: string, offset = 0) {
       const session = liveSession(slotId);
       if (!session.listChannels) throw new Error('unsupported');
@@ -668,9 +687,10 @@ export function createLibraryHub(
     async prepareLiveChannel(slotId: string, channelId: string, supported: readonly string[], useDecoder: boolean): Promise<LibraryStream> {
       const session = liveSession(slotId);
       if (!session.prepareLiveChannel || !session.update) throw new Error('unsupported');
-      return preparePlayback(slotId, session, 0, async () => ({
+      const [stream, tier] = await Promise.all([preparePlayback(slotId, session, 0, async () => ({
         ...await session.prepareLiveChannel!(channelId, supported, useDecoder), isLive: true,
-      }));
+      })), preferredTier('Video')]);
+      return tier ? { ...stream, preferredTier: tier } : stream;
     },
     restorePersistedState,
     cancelDeviceSignIn,
@@ -964,10 +984,14 @@ export function createLibraryHub(
       const { positionMs, mediaSourceId, qualityId } = options;
       if (!Number.isFinite(positionMs) || positionMs < 0 || positionMs > Number.MAX_SAFE_INTEGER / 10000 || qualityId === '')
         throw new Error('request');
-      return preparePlayback(slotId, session, positionMs / 1000, () => qualityId && session.selectQuality
-        ? session.selectQuality(qualityId, positionMs, { itemId: trackId, audioProfiles: profiles,
-          supported: profiles.map(profile => profile.contentType), useDecoder: false, options: { mediaSourceId, qualityId } })
-        : session.prepareTrack!(trackId, profiles, options));
+      return preparePlayback(slotId, session, positionMs / 1000, async () => {
+        if (qualityId && session.selectQuality) return session.selectQuality(qualityId, positionMs, {
+          itemId: trackId, audioProfiles: profiles, supported: profiles.map(profile => profile.contentType),
+          useDecoder: false, options: { mediaSourceId, qualityId },
+        });
+        const tier = qualityId ? undefined : await preferredTier('Music');
+        return session.prepareTrack!(trackId, profiles, tier ? { ...options, preferredTier: tier } : options);
+      });
     },
 
     async reportBookProgress(itemId: string, progress: SourceBookProgressInput, slotId: string) {
@@ -1137,11 +1161,18 @@ export function createLibraryHub(
           (!quality.deliveryKind || quality.deliveryKind === 'transcode')) streamOptions.maxBitrate = quality.bitrate;
         else delete streamOptions.maxBitrate;
       }
-      return preparePlayback(runtime.slot.slotId, session, position,
-        () => quality && session.selectQuality
-          ? session.selectQuality(quality.id, position * 1000, { itemId, supported, useDecoder, options: streamOptions })
-          : session.prepare!(itemId, position, supported, useDecoder, streamOptions),
-        stream => watchItem && { ...watchItem, itemId, versionId: stream.mediaSourceId ?? streamOptions.mediaSourceId ?? itemId });
+      const prepared = await preparePlayback(runtime.slot.slotId, session, position, async () => {
+        if (quality && session.selectQuality) return session.selectQuality(quality.id, position * 1000, {
+          itemId, supported, useDecoder, options: streamOptions,
+        });
+        if (!quality && !streamOptions.qualityId && !streamOptions.maxBitrate && !streamOptions.preferredTier) {
+          const tier = await preferredTier('Video');
+          if (tier) streamOptions.preferredTier = tier;
+        }
+        return session.prepare!(itemId, position, supported, useDecoder, streamOptions);
+      }, stream => watchItem && { ...watchItem, itemId, versionId: stream.mediaSourceId ?? streamOptions.mediaSourceId ?? itemId });
+      const tier = streamOptions.preferredTier;
+      return tier ? { ...preferredSeparateVideo(prepared, tier), preferredTier: tier } : prepared;
     },
 
     async refreshStream(id: string, deadline: number): Promise<LibraryStream> {

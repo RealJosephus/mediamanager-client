@@ -101,6 +101,13 @@ for (const [engine, secure, backend] of [[chromium, true, 'OPFS'], [chromium, fa
     await Promise.all(pages.map(page => page.getByRole('button', { name: 'Sign out', exact: true }).waitFor()));
     assert.equal(signIns.length, 2);
     assert.equal(new Set(signIns.map(item => item.deviceId)).size, 2);
+    const chooseQuality = page => page.getByText('Playback quality defaults', { exact: true }).click();
+    const profile = 'Video on cellular or metered networks ';
+    await pages[0].getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
+    await chooseQuality(pages[0]);
+    await pages[0].getByRole('button', { name: profile + 'Source default', exact: true }).click();
+    await pages[0].getByRole('option', { name: 'Medium', exact: true }).click();
+    await pages[0].getByRole('button', { name: profile + 'Medium', exact: true }).waitFor();
     await Promise.all(pages.map(page => page.close()));
 
     const reopened = await context.newPage();
@@ -108,6 +115,9 @@ for (const [engine, secure, backend] of [[chromium, true, 'OPFS'], [chromium, fa
     await reopened.getByRole('button', { name: 'Sources (2)', exact: true }).waitFor();
     await reopened.getByText(accounts.Alice.title, { exact: true }).waitFor();
     await reopened.getByText(accounts.Bob.title, { exact: true }).waitFor();
+    await reopened.getByRole('button', { name: 'Sources (2)', exact: true }).click();
+    await chooseQuality(reopened);
+    await reopened.getByRole('button', { name: profile + 'Medium', exact: true }).waitFor();
     assert.equal(signIns.length, 2, 'Restoring saved tokens requires no new sign-in');
     assert.deepEqual(logouts, []);
     const providers = () => reopened.workers().filter(worker => worker.url().includes('provider-worker'));

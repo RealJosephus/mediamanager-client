@@ -286,7 +286,11 @@ export interface SourcePreparedStream {
   matroskaWindows?: SourceMatroskaWindows;
 }
 
+/** Optional host preference. Explicit user selections always take priority. */
+export type SourceQualityTier = 'original' | 'ultra' | 'high' | 'medium' | 'low';
+
 export interface SourceTrackOptions {
+  preferredTier?: SourceQualityTier;
   positionMs: number;
   mediaSourceId?: string;
   qualityId?: string;
@@ -302,6 +306,7 @@ export interface SourceQualityRequest {
 }
 
 export interface SourcePrepareOptions {
+  preferredTier?: SourceQualityTier;
   /** Opaque provider option, independent of the edition and any measured bitrate. */
   qualityId?: string;
   supportsExternalAudio?: boolean;

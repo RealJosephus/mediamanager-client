@@ -62,12 +62,14 @@ test('browser and Hermes provider inputs are standalone modules exposing only SD
     assert.equal((await select(restored, 'bitrate:4000000')).selectedQualityId, 'bitrate:4000000');
     assert.equal((await select(restored, 'auto')).selectedQualityId, 'auto');
     await assert.rejects(select(restored, 'bitrate:Infinity'), /unsupported/);
+    await restored.prepare(itemId, 34.021333, [], true, { preferredTier: 'medium' });
     allowed = false;
     const restricted = await provider.connectSource({ address: 'https://test.invalid/media', username: 'Reader', password: '' }, context);
     assert.deepEqual((await select(restricted, 'original')).qualities.map((q: QualityOption) => q.id), ['original']);
     await assert.rejects(select(restricted, 'bitrate:4000000'), /forbidden/);
-    assert.deepEqual(plans, [true, false, false, true].map((direct, index) => ({
-      direct, rate: index === 1 ? 4000000 : 2147483647, ticks: 340213330,
+    await restricted.prepare(itemId, 34.021333, [], true, { preferredTier: 'medium' });
+    assert.deepEqual(plans, [true, false, false, true, true, true].map((direct, index) => ({
+      direct, rate: index === 1 || index === 3 ? 4000000 : 2147483647, ticks: 340213330,
     })), id);
   }
 });

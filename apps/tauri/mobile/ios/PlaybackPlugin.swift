@@ -1,5 +1,6 @@
 import Tauri
 import UIKit
+import Network
 import WebKit
 
 private struct PauseArgs: Decodable { let paused: Bool }
@@ -17,6 +18,22 @@ private struct LibraryAudioArgs: Decodable { let revision: UInt64; let url: Stri
 private struct RemoteSubtitleArgs: Decodable { let revision: UInt64; let url: String; let title: String; let language: String }
 
 final class PlaybackPlugin: Plugin {
+    private let qualityMonitor: NWPathMonitor = {
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { _ in }
+        monitor.start(queue: .main)
+        return monitor
+    }()
+
+    deinit { qualityMonitor.cancel() }
+
+    private func networkClass() -> String {
+        let path = qualityMonitor.currentPath
+        guard path.status == .satisfied else { return "unknown" }
+        if path.isConstrained || path.isExpensive || path.usesInterfaceType(.cellular) { return "metered" }
+        return "standard"
+    }
+
     @MainActor private weak var web: WKWebView?
     @MainActor private var originalWebAppearance: (opaque: Bool, webBg: UIColor?, scrollBg: UIColor?)?
     @MainActor private var surface: PlaybackVideoSurface?
@@ -90,6 +107,10 @@ final class PlaybackPlugin: Plugin {
                 }
             } catch { invoke.reject(error.localizedDescription) }
         }
+    }
+
+    @objc func qualityNetwork(_ invoke: Invoke) {
+        invoke.resolve(JsonValue.dictionary(["network": networkClass()]))
     }
 
     @objc func status(_ invoke: Invoke) {

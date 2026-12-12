@@ -12,8 +12,9 @@ const budgets = [
   { id: 'bitrate:720000', bitrate: 720000, label: '360p · 720 kbps', tierHint: 'low', original: false },
 ];
 
-/** @param {import('../plugin-sdk/src/index.ts').SourcePrepareOptions} options @param {boolean} permitted */
-export function qualityBudget(options, permitted) {
+/** @param {import('../plugin-sdk/src/index.ts').SourcePrepareOptions} options
+ * @param {boolean} permitted @param {boolean} [canPlayHls] */
+export function qualityBudget(options, permitted, canPlayHls = true) {
   const id = options.qualityId;
   if (id === 'original') return;
   if (id === 'auto') {
@@ -22,7 +23,10 @@ export function qualityBudget(options, permitted) {
   }
   if (id !== undefined && !/^bitrate:[1-9]\d{0,9}$/.test(id)) throw new Error('unsupported');
   const rate = id === undefined ? options.maxBitrate : Number(id.slice('bitrate:'.length));
-  if (rate === undefined) return;
+  if (rate === undefined) {
+    if (!canPlayHls || !permitted || !options.preferredTier) return;
+    return budgets.filter(step => step.tierHint === options.preferredTier).slice(-1)[0]?.bitrate;
+  }
   if (!permitted) throw new Error('forbidden');
   if (!Number.isSafeInteger(rate) || rate <= 0 || rate > 2147483647) throw new Error('unsupported');
   return rate;
@@ -74,8 +78,11 @@ const musicRates = [320000, 256000, 192000, 128000, 96000, 64000];
 /**
  * @param {string | undefined} qualityId
  * @param {boolean} permitted
+ * @param {import('../plugin-sdk/src/index.ts').SourceQualityTier} [preference]
  */
-export function musicBudget(qualityId, permitted) {
+export function musicBudget(qualityId, permitted, preference) {
+  if (qualityId === undefined && preference && preference !== 'original' && permitted)
+    return { low: 96000, medium: 128000, high: 192000, ultra: 320000 }[preference];
   if (qualityId === undefined || qualityId === 'original') return;
   if (!permitted) throw new Error('forbidden');
   if (qualityId === 'auto') return;

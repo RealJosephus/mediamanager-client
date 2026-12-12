@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'r
 import { invoke } from '@tauri-apps/api/core';
 import { Icon, Transport, useIdleControls } from './transport';
 import { StatisticsPanel } from './playback-statistics';
+import { browserQualityNetwork } from '@mediamanager/app-state/quality-preferences';
 import { nativeLibraryPlayback, nativeMaskSource, readNativeStatistics, type NativePlaybackStatus } from './native-library-playback';
 import { openLibrarySource } from './library-source';
 import { leaveLocalStage, panelCommand, readPanelStatus } from './native-stage';
@@ -25,6 +26,13 @@ interface Status extends NativePlaybackStatus {
 }
 
 const nativeHost: LibraryHost = {
+  async qualityNetwork() {
+    try {
+      const { network } = await invoke<{ network?: string }>('quality_network');
+      if (network === 'metered' || network === 'standard') return network;
+    } catch { /* Desktop WebViews may expose the network class directly. */ }
+    return browserQualityNetwork(navigator);
+  },
   storage: request => invoke('library_storage', { request }),
   fetch: request => invoke('library_http', { request }),
   extractors: () => invoke<string[]>('library_extractor', { request: { operation: 'list' } }).catch(() => []),

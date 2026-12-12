@@ -2,6 +2,7 @@ import { version } from '../package.json';
 import { detectWebHostCapabilities, discoverPluginEntries, discoverSourcePlugins, hasExtractorPackages } from './plugin-loader';
 import { createPlaybackFilterCatalog } from '@mediamanager/host-core/playback-filters';
 import { createVideoShaderCatalog, type ShaderBackend } from '@mediamanager/host-core/video-shaders';
+import { browserQualityNetwork } from '@mediamanager/app-state/quality-preferences';
 import { createLibraryHub } from '@mediamanager/app-state/library';
 import type { LibraryRequest } from './library-source';
 import { playbackPluginStorage } from '@mediamanager/sqlite-engine';
@@ -24,7 +25,7 @@ async function openServices(withDownloads = true) {
   if (hostPort) return libraryServicesFromPort(hostPort);
   const { store } = await openWebMediaStore(withDownloads);
   downloads = store.downloads;
-  return { store, fetchSource: undefined, extractors: undefined, extract: undefined };
+  return { store, qualityNetwork: async () => browserQualityNetwork(navigator), fetchSource: undefined, extractors: undefined, extract: undefined };
 }
 
 async function initializeDanmaku() {
@@ -34,10 +35,10 @@ async function initializeDanmaku() {
 }
 
 async function initialize() {
-  const { store, fetchSource, extractors, extract } = await (servicesReady ??= openServices());
+  const { store, qualityNetwork, fetchSource, extractors, extract } = await (servicesReady ??= openServices());
   const available = hasExtractorPackages && extractors ? { allowed: new Set(await extractors()), extract } : undefined;
   const hub = createLibraryHub(discoverSourcePlugins(detectWebHostCapabilities(!!fetchSource), available),
-    version, { locale: initialLocale, mediaStore: store, fetchSource });
+    version, { locale: initialLocale, mediaStore: store, fetchSource, qualityNetwork });
   await hub.restorePersistedState();
   return hub;
 }
@@ -114,6 +115,8 @@ async function execute(command: LibraryRequest) {
     case 'browseTracks': return hub.browseTracks(...command.args);
     case 'albumTracks': return hub.albumTracks(...command.args);
     case 'lyrics': return hub.lyrics(...command.args);
+    case 'qualityDefaults': return hub.qualityDefaults();
+    case 'setQualityDefaults': return hub.setQualityDefaults(...command.args);
     case 'loadMusicQueue': return hub.loadMusicQueue();
     case 'saveMusicQueue': return hub.saveMusicQueue(...command.args);
     case 'prepareTrack': return hub.prepareTrack(...command.args);

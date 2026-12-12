@@ -2,6 +2,7 @@ import ExpoModulesCore
 import Metal
 import PlaybackBridge
 import UIKit
+import Network
 
 private func playbackError(_ message: String) -> NSError {
     NSError(domain: "TVPlayback", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
@@ -325,8 +326,25 @@ final class TVPlaybackView: ExpoView {
 }
 
 public final class TVPlaybackModule: Module {
+    private let qualityMonitor: NWPathMonitor = {
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { _ in }
+        monitor.start(queue: .main)
+        return monitor
+    }()
+
+    deinit { qualityMonitor.cancel() }
+
+    private func networkClass() -> String {
+        let path = qualityMonitor.currentPath
+        guard path.status == .satisfied else { return "unknown" }
+        if path.isConstrained || path.isExpensive || path.usesInterfaceType(.cellular) { return "metered" }
+        return "standard"
+    }
+
     public func definition() -> ModuleDefinition {
         Name("TVPlayback")
+        Function("qualityNetwork") { self.networkClass() }
         Function("displayLanguage") { (tag: String, locale: String) in
             Locale(identifier: locale).localizedString(forIdentifier: Locale.canonicalLanguageIdentifier(from: tag))
         }

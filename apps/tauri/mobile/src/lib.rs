@@ -44,6 +44,14 @@ async fn open_network(webview: Webview, media: NetworkMedia) -> Result<Value, St
 }
 
 #[tauri::command]
+async fn quality_network(webview: Webview) -> Result<Value, String> {
+    if webview.label() != "player" {
+        return Err("Player window required".into());
+    }
+    call(webview, "qualityNetwork", json!({})).await
+}
+
+#[tauri::command]
 async fn playback_status(webview: Webview) -> Result<Value, String> {
     call(webview, "status", json!({})).await
 }
@@ -335,6 +343,7 @@ pub fn run() {
         .plugin(playback)
         .invoke_handler(tauri::generate_handler![
             library_storage,
+            quality_network,
             library_http,
             choose_file,
             open_network,

@@ -1,3 +1,4 @@
+import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@mediamanager/app-state/quality-preferences';
 import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
 import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state/music-playback';
 import { FlashList } from '@shopify/flash-list';
@@ -34,6 +35,32 @@ type ResumeOptions = { audioStreamIndex?: number; subtitleStreamIndex?: number; 
 
 function card(entry: SourceCatalogEntry, kind: Card['kind'], slotId?: string): Card {
   return { key: `${slotId ?? ''}:${entry.id}`, id: entry.id, title: entry.title, kind, slotId, poster: entry.posterUrl };
+}
+
+function QualitySettings({ hub }: { hub: Hub }) {
+  const [values, setValues] = useState<QualityDefaults>();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState(false);
+  async function update(next?: QualityDefaults) {
+    if (pending) return;
+    setPending(true);
+    setError(false);
+    try { setValues(await (next ? hub.setQualityDefaults(next) : hub.qualityDefaults())); }
+    catch { setError(true); }
+    finally { setPending(false); }
+  }
+  return <View className="gap-2">
+    <Action label="Playback quality defaults" checked={!!values} press={() => {
+      if (!pending) values ? setValues(undefined) : void update();
+    }} />
+    {values && qualitySettings.map(field => <View key={field.key} className="gap-2">
+      <Text className="text-ink text-lg">{field.label}</Text>
+      <View className="flex-row flex-wrap gap-2">{field.choices.map(({ label, value }) =>
+        <Action key={value} label={label} checked={values[field.key] === value}
+          press={() => void update(parseQualityDefaults({ ...values, [field.key]: value }))} />)}</View>
+    </View>)}
+    {error && <Text accessibilityRole="alert" className="text-ink">Could not access quality settings.</Text>}
+  </View>;
 }
 
 export function ServerLibrary({ insets, close }: { insets: Inset; close(): void }) {
@@ -398,6 +425,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
         <Action label={plugin.name} checked={plugin.enabled} press={() => void run(async () => { await hub.setPluginEnabled(plugin.id, !plugin.enabled); return refreshSlots(hub); }, applySlots)} />
         {plugin.enabled && <Action label={`Sign in to ${plugin.name}`} press={() => startLogin(plugin)} />}
       </View>)}
+      <QualitySettings hub={hub} />
     </ScrollView> : discovery ? <View className="flex-1 flex-row gap-5">
       {discovery.posterUrl && <Image source={{ uri: discovery.posterUrl }} resizeMode="contain" accessible={false}
         style={{ width: '26%', height: '100%' }} />}

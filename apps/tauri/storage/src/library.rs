@@ -66,6 +66,10 @@ pub enum LibraryStorageRequest {
         second: String,
     },
     ActiveSlot,
+    ReadQualityDefaults,
+    WriteQualityDefaults {
+        value: String,
+    },
     ReadMusicQueue,
     WriteMusicQueue {
         value: String,
@@ -352,6 +356,25 @@ impl MediaStore {
                     SELECT 'active_slot', slot_id FROM connection_slot WHERE slot_id = ?1
                     ON CONFLICT(name) DO UPDATE SET value = excluded.value",
                     [slot_id],
+                )?;
+                Ok(Value::Null)
+            }
+            ReadQualityDefaults => {
+                let value: Option<String> = self
+                    .0
+                    .query_row(
+                        "SELECT value FROM library_preference WHERE name = 'quality_defaults_v1'",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                Ok(json!(value))
+            }
+            WriteQualityDefaults { value } => {
+                self.0.execute(
+                    "INSERT INTO library_preference (name, value) VALUES ('quality_defaults_v1', ?1)
+                     ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+                    [value],
                 )?;
                 Ok(Value::Null)
             }
@@ -674,6 +697,10 @@ mod tests {
         {
             let mut store = MediaStore::open(&path).unwrap();
             assert_eq!(execute(&mut store, read.clone()), Value::Null);
+            execute(
+                &mut store,
+                json!({ "operation": "writeQualityDefaults", "value": "metered" }),
+            );
             for value in ["{}", saved.as_str()] {
                 execute(
                     &mut store,
@@ -681,7 +708,12 @@ mod tests {
                 );
             }
         }
-        assert_eq!(execute(&mut MediaStore::open(&path).unwrap(), read), saved);
+        let mut reopened = MediaStore::open(&path).unwrap();
+        assert_eq!(execute(&mut reopened, read), saved);
+        assert_eq!(
+            execute(&mut reopened, json!({ "operation": "readQualityDefaults" })),
+            "metered"
+        );
     }
 
     #[test]

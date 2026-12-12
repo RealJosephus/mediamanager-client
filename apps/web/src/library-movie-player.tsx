@@ -3,6 +3,7 @@ import { activeMediaSegment, skipSegmentLabel } from '@mediamanager/app-state/ti
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import type { QualityOption } from '@mediamanager/plugin-sdk';
+import { matchingTier } from '@mediamanager/app-state/quality-preferences';
 import { retainVideoQuality } from '@mediamanager/app-state/renditions';
 import { attachGroupPlayer, groupTransport } from './library-sync-player';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -282,6 +283,11 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       if (signal.aborted) return;
       active.player = player;
       if (failed) throw new Error('playback');
+      if (stream.preferredTier && player.renditions && !player.renditions.videoQualityIds) {
+        const match = matchingTier(player.renditions.options, stream.preferredTier);
+        if (match) await player.renditions.select(match.id).catch(() => {});
+        if (signal.aborted) return;
+      }
       if (active.resume) {
         await restoreTracks(player, stream, active.resume.tracks, delays.current, signal)
           .catch(() => { if (!signal.aborted) setError('library:trackError'); });

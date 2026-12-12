@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.PixelFormat;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.CancellationSignal;
@@ -26,6 +28,20 @@ import org.json.JSONObject;
 
 /** Place this view below the transparent WebView. Surface destruction joins the native renderer. */
 public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.Callback, AutoCloseable {
+    public static String qualityNetwork(Context context) {
+        try {
+            ConnectivityManager manager = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (manager == null || Build.VERSION.SDK_INT < 23) return "unknown";
+            NetworkCapabilities capabilities = manager.getNetworkCapabilities(manager.getActiveNetwork());
+            if (capabilities == null) return "unknown";
+            if (manager.isActiveNetworkMetered() || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR))
+                return "metered";
+            return "standard";
+        } catch (SecurityException unavailable) {
+            return "unknown";
+        }
+    }
+
     static { System.loadLibrary("mediamanager_android"); }
     private final boolean allowSoftwareGpu;
     private final String shaderTier;

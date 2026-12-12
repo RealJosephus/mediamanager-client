@@ -1,6 +1,7 @@
 import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
 import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state/music-playback';
 import { formatPlaybackTime, i18n, type MessageKey } from '@mediamanager/i18n';
+import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@mediamanager/app-state/quality-preferences';
 import { useMessages } from '@mediamanager/i18n/react';
 import { pluginInputValues, schemaInputError } from '@mediamanager/plugin-sdk';
 import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './plugin-fields';
@@ -793,6 +794,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
           </li>;
           })}
         </ol>
+        {source.current && <QualitySettings source={source.current} />}
         {pluginTogglePanel}
         {addingSource && connectForm}
       </section>}
@@ -1071,6 +1073,31 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
     {busy && <p role="status">{t('library:loading')}</p>}
     {error && <p role="alert" className="error">{t(error)}</p>}
   </section>);
+}
+
+function QualitySettings({ source }: { source: Source }) {
+  const [values, setValues] = useState<QualityDefaults>();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState(false);
+  async function update(next?: QualityDefaults) {
+    if (pending) return;
+    setPending(true);
+    setError(false);
+    try {
+      setValues(await (next ? source.call('setQualityDefaults', next) : source.call('qualityDefaults')));
+    } catch { setError(true); }
+    finally { setPending(false); }
+  }
+  return <details onToggle={event => { if (event.currentTarget.open) void update(); }}>
+    <summary>Playback quality defaults</summary>
+    <div className="server-login">
+      <p>Changes apply to new streams on this device. If the network type is unavailable, choose it here.</p>
+      {values && qualitySettings.map(field => <ChoiceMenu<string> key={field.key} label={field.label}
+        value={values[field.key]} choices={field.choices} disabled={pending}
+        onChange={value => void update(parseQualityDefaults({ ...values, [field.key]: value }))} />)}
+      {error && <p role="alert">Could not access quality settings.</p>}
+    </div>
+  </details>;
 }
 
 function ProfileProxySettings({ source, slotId, busy }: { source: Source; slotId: string; busy: boolean }) {

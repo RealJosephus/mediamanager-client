@@ -3,6 +3,7 @@ import type { ScopedStorage } from '@mediamanager/plugin-sdk';
 import { ClientMediaStore, playbackPluginStorage, type SqlRow } from '@mediamanager/sqlite-engine';
 import { schema, sources } from '@mediamanager/tv-library-bundle';
 import { openAsync } from '@op-engineering/op-sqlite';
+import { requireOptionalNativeModule } from 'expo';
 import { randomUUID } from 'expo-crypto';
 import { Paths } from 'expo-file-system';
 import { tvPluginHost } from './plugin-native';
@@ -47,6 +48,10 @@ export function effectStorage(pluginId: string, scope: string): ScopedStorage {
 async function initialize(sandbox: ReturnType<typeof tvSources>) {
   const hub = createLibraryHub(sandbox.plugins, version, {
     mediaStore: await openLibraryStore(), createId: createLibraryDeviceId,
+    async qualityNetwork() {
+      const network = requireOptionalNativeModule<{ qualityNetwork?(): string }>('TVPlayback')?.qualityNetwork?.();
+      if (network === 'metered' || network === 'standard') return network;
+    },
   });
   await hub.restorePersistedState();
   return hub;

@@ -25,6 +25,7 @@ def named(parent, tag, name, **attributes):
 app = root.find("application")
 app.set(android + "usesCleartextTraffic", "true")
 named(root, "uses-permission", "android.permission.INTERNET")
+named(root, "uses-permission", "android.permission.ACCESS_NETWORK_STATE")
 panel = next(activity for activity in app.findall("activity") if activity.get(android + "name", "").endswith(".MainActivity"))
 launcher = next(f for f in panel.findall("intent-filter")
                 if any(c.get(android + "name") == "android.intent.category.LAUNCHER" for c in f.findall("category")))

@@ -519,7 +519,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       if (!Number.isFinite(position) || position < 0 || position > Number.MAX_SAFE_INTEGER / 10000000)
         throw new Error('request');
       const canTranscodeAudio = policy?.EnableAudioPlaybackTranscoding !== false && profiles.some(profile => profile.contentType === 'audio/mpeg');
-      const rate = musicBudget(options.qualityId, canTranscodeAudio);
+      const rate = musicBudget(options.qualityId, canTranscodeAudio, options.preferredTier);
       const plan = { StartTimeTicks: ticks(position), MediaSourceId: options.mediaSourceId,
         MaxStreamingBitrate: rate ?? 2147483647, EnableDirectPlay: !rate, EnableDirectStream: false,
         EnableTranscoding: canTranscodeAudio, AllowAudioStreamCopy: rate ? false : undefined };
@@ -566,11 +566,11 @@ export async function connectCatalog({ address, username, password, deviceId, ve
           canTranscodeAudio && source.SupportsTranscoding === true, audio.Codec, audio.BitRate);
         playback = { id: info.PlaySessionId, itemId, sourceId: source.Id, playMethod: direct ? 'DirectPlay' : 'Transcode',
           activeEncoding: !direct, started: false, position, paused: true };
-        const quality = rate ? options.qualityId : direct && options.qualityId !== 'auto' ? 'original' : 'auto';
+        const quality = rate ? 'mp3:' + rate : direct && (options.qualityId !== 'auto' || !source.SupportsTranscoding) ? 'original' : 'auto';
         return { id: playback.id, mediaSourceId: playback.sourceId, ...(direct ? await resolveDelivery(url) : { url: url.href }), playMethod: playback.playMethod,
           contentType: direct ? direct.contentType : 'audio/mpeg', isHls: false, hasAudio: true,
           audioIndex, audioIndices, audioTracks: audioIndices.map(index => ({ index })),
-          externalSubtitles: [], subtitleIndices: [], selectedQualityId: quality ?? 'auto', qualities, timelineStartMs };
+          externalSubtitles: [], subtitleIndices: [], selectedQualityId: quality, qualities, timelineStartMs };
       }
       throw new Error('unsupported');
     });
@@ -931,7 +931,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         if (policy?.EnableMediaPlayback === false || /^0+$/.test(login.User.Id.replace(/-/g, ''))) throw new Error('forbidden');
         const requestedSourceId = typeof options?.mediaSourceId === 'string' ? options.mediaSourceId : itemId;
         const videoTranscoding = policy?.EnableVideoPlaybackTranscoding !== false;
-        const requestedBitrate = qualityBudget(options, videoTranscoding);
+        const requestedBitrate = qualityBudget(options, videoTranscoding, supported.includes(hlsMime) || useDecoder);
         const requestedAudio = typeof options?.audioStreamIndex === 'number' && Number.isSafeInteger(options.audioStreamIndex) && options.audioStreamIndex >= 0
           ? options.audioStreamIndex : undefined;
         if (!guid.test(itemId) || !guid.test(requestedSourceId)) throw new Error('response');
@@ -951,7 +951,8 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         }
         const canPlayHls = supported.includes(hlsMime) || useDecoder;
         if (!DirectPlayProfiles.length && !canPlayHls) throw new Error('unsupported');
-        const allowDirectPlay = requestedBitrate === undefined && options.qualityId !== 'auto';
+        const allowDirectPlay = options.qualityId !== 'auto' && (requestedBitrate === undefined
+          || options.qualityId === undefined && options.maxBitrate === undefined && !!options.preferredTier);
         const maxBitrate = requestedBitrate ?? 2147483647;
         const result = await (await request('Items/' + encodeURIComponent(itemId) + '/PlaybackInfo', { method: 'POST', body: JSON.stringify({
           UserId: login.User.Id, MediaSourceId: requestedSourceId, StartTimeTicks: ticks(position),

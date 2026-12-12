@@ -125,6 +125,9 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
 class TVPlaybackModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("TVPlayback")
+        Function("qualityNetwork") {
+            appContext.reactContext?.let { PlaybackSurface.qualityNetwork(it) } ?: "unknown"
+        }
         Function("displayLanguage") { tag: String, locale: String ->
             val language = ULocale.createCanonical(ULocale.forLanguageTag(tag).name)
             if (language.language.isEmpty()) null else language.getDisplayName(ULocale.forLanguageTag(locale))

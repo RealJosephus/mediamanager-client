@@ -16,6 +16,7 @@
     "./playback-filters": "./src/playback-filters.ts",
     "./photos": "./src/photos.ts",
     "./render-stage": "./src/render-stage.ts",
+    "./quality-preferences": "./src/quality-preferences.ts",
     "./renditions": "./src/renditions.ts",
     "./schema-fields": "./src/schema-fields.tsx",
     "./realtime-sockets": "./src/realtime-sockets.ts",

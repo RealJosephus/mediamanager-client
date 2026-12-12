@@ -324,6 +324,10 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         }
     }
 
+    @Command fun qualityNetwork(invoke: Invoke) {
+        invoke.resolve(JSObject().apply { put("network", PlaybackSurface.qualityNetwork(host)) })
+    }
+
     @Command fun status(invoke: Invoke) = withVideo(invoke) {
         selectionError?.let { message -> throw IllegalStateException(message) }
         val movie = network

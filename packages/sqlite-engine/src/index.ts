@@ -179,6 +179,16 @@ export class ClientMediaStore {
     return typeof row?.value === 'string' ? row.value : undefined;
   }
 
+  async readQualityDefaults(): Promise<string | null> {
+    const [row] = await this.#db.query("SELECT value FROM library_preference WHERE name = 'quality_defaults_v1'");
+    return typeof row?.value === 'string' ? row.value : null;
+  }
+
+  async writeQualityDefaults(value: string): Promise<void> {
+    await this.#db.run(`INSERT INTO library_preference (name, value) VALUES ('quality_defaults_v1', ?1)
+      ON CONFLICT(name) DO UPDATE SET value = excluded.value`, [value]);
+  }
+
   async readMusicQueue(): Promise<string | null> {
     const [row] = await this.#db.query("SELECT value FROM library_preference WHERE name = 'music_queue_v1'");
     return typeof row?.value === 'string' ? row.value : null;
@@ -446,7 +456,7 @@ export class ClientMediaStore {
 
 export type LibraryPersistence = Pick<ClientMediaStore, 'listConnectionSlots' | 'deleteConnectionSlot'
   | 'rememberCatalog' | 'findCatalog'
-  | 'readMusicQueue' | 'writeMusicQueue'
+  | 'readMusicQueue' | 'writeMusicQueue' | 'readQualityDefaults' | 'writeQualityDefaults'
   | 'swapConnectionPriorities' | 'activeSlot' | 'setActiveSlot' | 'listPluginEnabledStates' | 'setPluginEnabled'
   | 'linkPlaybackPlugin' | 'scopedPluginStorage' | 'clearPluginStorage' | 'upsertWatchProgress' | 'getWatchProgress' | 'listUnsyncedWatchProgress'
   | 'markWatchProgressSynced' | 'enqueueWatchEvent' | 'pendingWatchEvents' | 'acknowledgeWatchEvents'

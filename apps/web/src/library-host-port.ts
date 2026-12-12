@@ -8,6 +8,8 @@ type WatchProgressKey = Pick<WatchProgressRecord, 'slotId' | 'itemId' | 'mediaSo
 export type StorageCommand =
   | { operation: 'rememberCatalog'; slotId: string; domain: CatalogDomain; entries: readonly CatalogIdentity[]; cachedAt: number; ttlMs: number }
   | { operation: 'findCatalog'; domain: CatalogDomain; ids: ProviderIds; now: number }
+  | { operation: 'readQualityDefaults' }
+  | { operation: 'writeQualityDefaults'; value: string }
   | { operation: 'readMusicQueue' }
   | { operation: 'writeMusicQueue'; value: string }
   | { operation: 'listSlots' | 'activeSlot' | 'pluginEnabledStates' | 'listUnsyncedWatchProgress' | 'watchSyncDestinations' }
@@ -47,11 +49,13 @@ interface HttpReply {
   redirected: boolean;
 }
 interface ExtractRequest { pluginId: string; base: string; url: string }
-type HostCommand = StorageCommand | { operation: 'fetch'; request: HttpRequest }
+type Network = import('@mediamanager/app-state/quality-preferences').QualityNetwork;
+type HostCommand = StorageCommand | { operation: 'qualityNetwork' } | { operation: 'fetch'; request: HttpRequest }
   | { operation: 'extractors' } | { operation: 'extract'; request: ExtractRequest } | { operation: 'cancelExtract'; id: number };
 type HostRequest = { id: number; command: HostCommand };
 type HostReply = { id: number } & ({ value: unknown } | { error: string });
 export interface LibraryHost {
+  qualityNetwork?(): Promise<Network | undefined>;
   storage(command: StorageCommand): Promise<unknown>;
   fetch(request: HttpRequest): Promise<HttpReply>;
   extractors?(): Promise<string[]>;
@@ -63,6 +67,7 @@ export function attachLibraryHost(port: MessagePort, host: LibraryHost) {
   const extracting = new Map<number, AbortController>();
   async function handle({ id, command }: HostRequest) {
     switch (command.operation) {
+      case 'qualityNetwork': return host.qualityNetwork?.();
       case 'fetch': return host.fetch(command.request);
       case 'extractors': return host.extractors?.() ?? [];
       case 'cancelExtract': extracting.get(command.id)?.abort(); return;
@@ -135,6 +140,8 @@ export function libraryServicesFromPort(port: MessagePort) {
   const store: LibraryPersistence = {
     rememberCatalog: (slotId, domain, entries, cachedAt, ttlMs) => call({ operation: 'rememberCatalog', slotId, domain, entries, cachedAt, ttlMs }),
     findCatalog: (domain, ids, now) => call({ operation: 'findCatalog', domain, ids, now }),
+    readQualityDefaults: () => call({ operation: 'readQualityDefaults' }),
+    writeQualityDefaults: value => call({ operation: 'writeQualityDefaults', value }),
     readMusicQueue: () => call({ operation: 'readMusicQueue' }),
     writeMusicQueue: value => call({ operation: 'writeMusicQueue', value }),
     listConnectionSlots: () => call({ operation: 'listSlots' }),
@@ -191,6 +198,7 @@ export function libraryServicesFromPort(port: MessagePort) {
     };
   }
   return { store, fetchSource,
+    qualityNetwork: () => call<Network | undefined>({ operation: 'qualityNetwork' }),
     extractors: () => call<string[]>({ operation: 'extractors' }),
     extract: (request: ExtractRequest, signal: AbortSignal) =>
       call<Record<string, unknown>>({ operation: 'extract', request }, signal),

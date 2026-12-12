@@ -1,4 +1,5 @@
 import type { LibraryStream } from '@mediamanager/app-state/library';
+import { matchingTier } from '@mediamanager/app-state/quality-preferences';
 import { musicTrackClock } from '@mediamanager/app-state/music-playback';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
 import { activeMediaSegment, skipSegmentLabel, timelineFrame } from '@mediamanager/app-state/timeline';
@@ -389,13 +390,17 @@ function PlayerSurface({ item, close, insets, network, compactAudio, audioConten
       const current: PlaybackTracks = JSON.parse(await handle!.playbackTracks());
       return current.revision === revision ? current.manifest : undefined;
     }
-    void readManifest().then(manifest => {
+    void readManifest().then(async manifest => {
       if (!manifest || life.signal.aborted) return;
       const adaptive = nativeRenditions(manifest, revision, life.signal, async (trackRevision, id) => {
         await handle.selectRendition(trackRevision, id);
         return readManifest();
       });
       if (!adaptive) return;
+      const tier = network?.stream.preferredTier;
+      const match = tier && matchingTier(adaptive.controls.options, tier);
+      if (match) await adaptive.controls.select(match.id).catch(() => {});
+      if (life.signal.aborted) return;
       setRenditions(adaptive.controls);
       async function sample() {
         const clock = playbackClock.current;
@@ -413,7 +418,7 @@ function PlayerSurface({ item, close, insets, network, compactAudio, audioConten
       timer = setTimeout(sample, 1000);
     }).catch(() => { if (!life.signal.aborted) setCommandError(t('player:stateUnavailable')); });
     return () => { life.abort(); clearTimeout(timer); };
-  }, [manifestSource, revision, network?.stream.isLive, item.uri, t]);
+  }, [manifestSource, revision, network?.stream.isLive, network?.stream.preferredTier, item.uri, t]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", nextState => {
