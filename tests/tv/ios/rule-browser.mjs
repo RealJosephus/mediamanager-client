@@ -86,12 +86,15 @@ try {
     try {
       const { address, code } = JSON.parse(await readFile(file, 'utf8'));
       assert.match(code, /^[0-9]{8}$/);
+      assert.equal(new URL(address).hostname, '127.0.0.1', 'A simulator transfer must be confined to its host');
       if (!['cancelled', 'menu', 'background'].includes(action)) {
         await openTransfer(page, address);
         assert.ok(!(await page.content()).includes(code), 'pairing code is available only on TV');
         const pairing = page.getByLabel('Pairing code on your Apple TV');
         const wrong = (code[0] === '0' ? '1' : '0') + code.slice(1);
         if (action === 'lockout') {
+          assert.equal((await page.request.get(address, { headers: { Origin: 'https://other.invalid' } })).status(), 403);
+          assert.equal((await page.request.get(address, { headers: { Host: 'other.invalid' } })).status(), 403);
           for (let i = 0; i < 5; i++) {
             assert.equal((await page.request.post(address + '/download', { form: { code: wrong } })).status(), 403);
           }

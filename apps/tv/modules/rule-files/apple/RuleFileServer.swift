@@ -68,9 +68,17 @@ final class RuleFileServer {
     }
 
     func start() throws {
-        guard let address = lanAddress() else { throw URLError(.notConnectedToInternet) }
         let tcp = NWParameters.tcp
+        #if targetEnvironment(simulator)
+        // The simulator shares its host's network stack. A browser on that
+        // host reaches the TV over lo0, even when en0 advertises a LAN IP.
+        // Never publish the simulated TV's pairing session to the host LAN.
+        let address = "127.0.0.1"
+        tcp.requiredInterfaceType = .loopback
+        #else
+        guard let address = lanAddress() else { throw URLError(.notConnectedToInternet) }
         tcp.acceptLocalOnly = true
+        #endif
         tcp.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(address), port: .any)
         let listener = try NWListener(using: tcp)
         self.listener = listener
