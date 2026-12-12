@@ -151,11 +151,11 @@ export function isolatedSourceModule(manifest: PluginManifest,
       client.session(await vm.call('connect', values, info))),
     restoreSource: context => start({}, context, async (vm, client, info) => client.session(await vm.call('restore', {}, info))),
     beginDeviceSignIn: (values, context) => start(values, context, async (vm, client, info) => {
-      const { code, verificationUrl, expiresAtMs, pollIntervalMs, disposable } =
+      const { code, verificationUrl, qrUrl, expiresAtMs, pollIntervalMs, disposable } =
         await vm.call<SourceDeviceSignIn & { disposable: boolean }>('pair', values, info);
       const dispose = disposer(vm, disposable);
       let transferred = false;
-      return { code, verificationUrl, expiresAtMs, pollIntervalMs,
+      return { code, verificationUrl, qrUrl, expiresAtMs, pollIntervalMs,
         dispose() { if (!transferred) return dispose(); },
         async poll(signal) {
           try {

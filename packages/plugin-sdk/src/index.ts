@@ -79,6 +79,8 @@ export interface SourceDeviceSignIn {
   dispose?(): void | Promise<void>;
   readonly code: string;
   readonly verificationUrl?: string;
+  /** HTTPS pairing link for a locally generated QR. Code can be empty in scan-only flows. */
+  readonly qrUrl?: string;
   readonly expiresAtMs: number;
   readonly pollIntervalMs: number;
   poll(signal: AbortSignal): Promise<SourceSession | undefined>;

@@ -661,9 +661,14 @@ export function ServerLibrary({ openSource = openLibrarySource, playback }: {
 
   const challenge = deviceSignIn.challenge;
   const connectForm = challenge ? <section className="server-login" aria-label={t('library:deviceSignIn')}>
-    <output className="device-sign-in-code" aria-live="polite" dir="ltr">{challenge.code}</output>
-    <p>{challenge.verificationUrl ? t('library:deviceSignInOnline', { address: challenge.verificationUrl })
-      : t('library:deviceSignInLocal')}</p>
+    {deviceSignIn.image && challenge.qrUrl && <>
+      <img alt="Sign-in QR code" width="240" height="240" style={{ maxWidth: '100%', height: 'auto' }}
+        src={'data:image/png;base64,' + btoa(Array.from(deviceSignIn.image, b => String.fromCharCode(b)).join(''))} />
+      <p>Scan with your phone to sign in to <bdi>{new URL(challenge.qrUrl).hostname}</bdi></p>
+    </>}
+    {challenge.code && <output className="device-sign-in-code" aria-live="polite" dir="ltr">{challenge.code}</output>}
+    {(!challenge.qrUrl || challenge.verificationUrl) && <p>{challenge.verificationUrl
+      ? t('library:deviceSignInOnline', { address: challenge.verificationUrl }) : t('library:deviceSignInLocal')}</p>}
     <p role="status">{t('library:deviceSignInPending')}</p>
     <button type="button" className="secondary" autoFocus onClick={deviceSignIn.cancel}>{t('common:cancel')}</button>
   </section> : !enabledPlugins.length ? <p>{t('library:noEnabledPlugins')}</p> : <form className="server-login" onSubmit={event => {

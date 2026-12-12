@@ -1,5 +1,6 @@
 import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@mediamanager/app-state/quality-preferences';
 import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
+import { toBase64 } from '@exodus/bytes/base64.js';
 import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state/music-playback';
 import { FlashList } from '@shopify/flash-list';
 import { formatPlaybackTime, i18n } from '@mediamanager/i18n';
@@ -379,10 +380,15 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     {visibleError}
     {busy && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
     {challenge ? <View className="items-start gap-3">
-      <Text accessibilityLiveRegion="polite" className="text-ink" style={{ fontSize: 48, fontWeight: '600',
-        letterSpacing: 7.68, fontVariant: ['tabular-nums'], writingDirection: 'ltr' }}>{challenge.code}</Text>
-      <Text className="text-ink text-xl">{challenge.verificationUrl ? t('library:deviceSignInOnline', { address: challenge.verificationUrl })
-        : t('library:deviceSignInLocal')}</Text>
+      {!!deviceSignIn.image && challenge.qrUrl && <View className="flex-row gap-5 items-center">
+        <Image accessibilityLabel="Sign-in QR code" source={{ uri: 'data:image/png;base64,' + toBase64(deviceSignIn.image) }}
+          style={{ width: 256, height: 256 }} />
+        <Text className="text-ink text-xl flex-1">Scan with your phone to sign in to {new URL(challenge.qrUrl).hostname}</Text>
+      </View>}
+      {!!challenge.code && <Text accessibilityLiveRegion="polite" className="text-ink" style={{ fontSize: 48, fontWeight: '600',
+        letterSpacing: 7.68, fontVariant: ['tabular-nums'], writingDirection: 'ltr' }}>{challenge.code}</Text>}
+      {(!challenge.qrUrl || challenge.verificationUrl) && <Text className="text-ink text-xl">{challenge.verificationUrl
+        ? t('library:deviceSignInOnline', { address: challenge.verificationUrl }) : t('library:deviceSignInLocal')}</Text>}
       <Text className="text-secondary text-lg">{t('library:deviceSignInPending')}</Text>
       <Action label={t('common:cancel')} preferred press={deviceSignIn.cancel} />
     </View> : hub && login ? <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, padding: 3 }}>

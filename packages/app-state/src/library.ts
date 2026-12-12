@@ -56,6 +56,7 @@ export interface DeviceSignInChallenge {
   id: string;
   code: string;
   verificationUrl?: string;
+  qrUrl?: string;
   expiresAtMs: number;
   pollIntervalMs: number;
 }
@@ -766,15 +767,23 @@ export function createLibraryHub(
       try {
         challenge = await plugin.beginDeviceSignIn(input.values, context);
         if (context.signal.aborted) throw new Error('device-sign-in-cancelled');
-        const { code, verificationUrl, expiresAtMs, pollIntervalMs } = challenge;
-        if (!code?.trim() || code.length > 64 || !Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()
+        const { code, verificationUrl, qrUrl, expiresAtMs, pollIntervalMs } = challenge;
+        if (typeof code !== 'string' || (!code.trim() && !qrUrl) || code.length > 64 || !Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()
           || !Number.isFinite(pollIntervalMs) || pollIntervalMs < 1000 || typeof challenge.poll !== 'function') throw new Error('response');
         if (verificationUrl) {
           const target = new URL(verificationUrl);
           if (target.protocol !== 'https:' || target.username || target.password) throw new Error('response');
         }
+        if (qrUrl !== undefined) {
+          if (typeof qrUrl !== 'string' || qrUrl.length > 1024 || /[^\x21-\x7e]/.test(qrUrl)) throw Error('response');
+          const target = new URL(qrUrl);
+          if (target.protocol !== 'https:' || target.username || target.password || target.href !== qrUrl
+            || !(plugin.manifest.networkOrigins?.includes(target.origin) || (address && target.origin === new URL(address).origin))) {
+            throw Error('response');
+          }
+        }
         pendingDeviceSignIns.set(id, { plugin, input, challenge, controller: new AbortController() });
-        return { id, code, verificationUrl, expiresAtMs, pollIntervalMs };
+        return { id, code, verificationUrl, expiresAtMs, pollIntervalMs, ...(qrUrl ? { qrUrl } : {}) };
       } catch (error) {
         await challenge?.dispose?.();
         await clearConnectionStorage(plugin.manifest.id, id);

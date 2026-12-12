@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { pairingImage } from './device-qr.ts';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import type { ConnectSlotRequest, DeviceSignInChallenge } from './library.ts';
 
@@ -65,5 +66,6 @@ export function useDeviceSignIn() {
     }
   }
 
-  return { challenge, cancel, connect };
+  const image = useMemo(() => challenge?.qrUrl && pairingImage(challenge.qrUrl), [challenge?.qrUrl]);
+  return { challenge, cancel, connect, image };
 }

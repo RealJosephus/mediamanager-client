@@ -45,8 +45,8 @@ export function sourceEndpoint(provider, storage, takeOriginalBody, encode, sha2
         if (method !== 'pair' || !provider.beginDeviceSignIn) throw new Error('unsupported');
         challenge = await provider.beginDeviceSignIn(values, context);
         if (typeof challenge.poll !== 'function') throw new Error('response');
-        const { code, verificationUrl, expiresAtMs, pollIntervalMs } = challenge;
-        return { code, verificationUrl, expiresAtMs, pollIntervalMs, disposable: typeof challenge.dispose === 'function' };
+        const { code, verificationUrl, qrUrl, expiresAtMs, pollIntervalMs } = challenge;
+        return { code, verificationUrl, qrUrl, expiresAtMs, pollIntervalMs, disposable: typeof challenge.dispose === 'function' };
       }
       case 'poll': case 'invoke': {
         const [operation, name, packed] = args;
