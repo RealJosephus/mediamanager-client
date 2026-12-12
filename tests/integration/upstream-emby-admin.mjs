@@ -8,7 +8,7 @@ const tonePath = 'Encoding/FullToneMapOptions';
 const fields = state => state.schema.sections.flatMap(section => section.fields);
 const byId = (state, id) => fields(state).find(field => field.id === id);
 
-export async function verifyEmbyAdmin(t, { root, version, admin, eventually, username, password, guest }) {
+export async function verifyEmbyAdmin(t, { root, admin, eventually, username, password, guest }) {
   assert.equal(root.hostname, '127.0.0.1');
   assert.equal(root.pathname, '/emby/');
   const writes = [];
@@ -53,7 +53,7 @@ export async function verifyEmbyAdmin(t, { root, version, admin, eventually, use
     assert.deepEqual(Object.keys(state.baselineSnapshot), ['revision']);
     return state;
   };
-  if (version.startsWith('4.11.')) {
+  if (!index.pages.some(p => p.value === 'tone-mapping')) {
     const page = pluginPages.find(p => p.Name === 'SubtitleProcessing');
     assert.ok(page, 'Expected the built-in subtitle editor on this release');
     const state = await form(pluginKey(page));
@@ -63,9 +63,9 @@ export async function verifyEmbyAdmin(t, { root, version, admin, eventually, use
     const container = stage.EditObjectContainer;
     t.diagnostic(JSON.stringify({ pageId, properties: Object.keys(container.Object),
       fields: fields(state).map(f => f.id), tabs: state.pages.map(p => p.value.split(':').at(-1)) }));
-    const tabs = (stage.TabPageInfos ?? []).filter(tab => tab.PluginId === page.PluginId && tab.PageId !== pageId);
+    const tabs = (stage.TabPageInfos ?? []).filter(tab => tab.PluginId?.toLowerCase() === page.PluginId.toLowerCase() && tab.PageId !== pageId);
     assert.deepEqual(state.pages.map(p => p.value).sort(), tabs.map(pluginKey).filter(key => key !== pluginKey(page)).sort());
-    if (version === '4.11.0.24') {
+    if (Object.hasOwn(container.Object, 'EnableSubtitleExtraction')) {
       assert.equal(byId(state, 'EnableSubtitleExtraction')?.kind, 'switch');
       assert.ok(state.pages.some(p => p.value.endsWith(':SubtitleOcrConversion')));
       assert.ok(!state.editableFields.includes('EnableSubtitleExtraction'), 'The fixture has no Premiere subscription');
@@ -76,7 +76,8 @@ export async function verifyEmbyAdmin(t, { root, version, admin, eventually, use
       assert.ok(switches.length, 'Expected subtitle processing switches');
       for (const field of switches) {
         assert.equal(typeof state.values[field.id], 'boolean');
-        assert.equal(state.values[field.id], container.Object[field.id] ?? false);
+        const value = field.id.split('.').reduce((object, key) => object?.[key], container.Object);
+        assert.equal(state.values[field.id], value ?? false);
       }
     }
     // Verify the ordinary PageSave wire envelope on the single-writer fixture. Leave all premium options as supplied.

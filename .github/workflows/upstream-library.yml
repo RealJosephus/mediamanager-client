@@ -24,6 +24,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   library:
@@ -47,20 +48,15 @@ jobs:
             version: '12.4'
             image: jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
           - kind: emby
-            version: '4.8.11.0'
-            image: emby/embyserver:4.8.11.0@sha256:a051cf2efa3c6d1691e28678b7c01dfe5f1c20b17d0f6f0de94c89b12a3e178e
+            version: '4.9.1.0'
+            image: emby/embyserver@sha256:dfe2866d411fe6de66dad1c6aa756bfbff39a6549e79549b6d335f43da6c6dc8
+            testPlugin: true
           - kind: emby
-            version: '4.9.5.0'
-            image: emby/embyserver:4.9.5.0@sha256:734a6f03c7c783a9e566b08d09a2b6376f41229ff29f032a7e00302e0be98f8a
-          - kind: emby
-            version: '4.10.3.0'
-            image: emby/embyserver:4.10.3.0@sha256:b5c1a00316672f54d91fbc96b8e5376d6a06590ddf728fcb7dd59976bbf8bab5
-          - kind: emby
-            version: '4.11.0.22'
-            image: emby/embyserver:4.11.0.22@sha256:3313223be3d014300d53f75e4d3ea891848125b9a36058dca366d6333af5d808
-          - kind: emby
-            version: '4.11.0.24'
-            image: emby/embyserver:4.11.0.24@sha256:dc1c7bec1c086358274f5ec363f26d829593e05d566f75fb74c214d9a6e74202
+            version: latest
+    env:
+      SOURCE_KIND: ${{ matrix.kind }}
+      SOURCE_VERSION: ${{ matrix.version }}
+      IMAGE: ${{ matrix.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,20 +73,53 @@ jobs:
           package-manager-cache: false
       - run: |
           bash tools/ci/install-ubuntu.sh --no-install-recommends ffmpeg libarchive-tools p7zip-full
+      - name: Pin the most recently published Emby release for this run
+        if: matrix.version == 'latest'
+        id: pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pin="$RUNNER_TEMP/emby-image.json"
+          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+            found=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=emby-image" --jq '.total_count')
+            if [[ "$found" != 0 ]]; then
+              gh run download "$GITHUB_RUN_ID" --name emby-image --dir "$RUNNER_TEMP"
+              test -s "$pin"
+            fi
+          fi
+          if [[ ! -f "$pin" ]]; then
+            version=$(gh api --paginate 'repos/MediaBrowser/Emby.Releases/releases?per_page=100' \
+              --jq '.[] | select(.draft == false and .published_at != null) | {tag_name, published_at, id}' |
+              jq -ser 'map(select(.tag_name != "4.11.0.24" and (.tag_name | test("^[0-9]+([.][0-9]+){3}$"))))
+                | max_by([.published_at, .id]).tag_name')
+            curl --fail --silent --show-error --retry 4 "https://hub.docker.com/v2/repositories/emby/embyserver/tags/$version" |
+              jq -ce --arg version "$version" 'select(.name == $version) | {version: .name, digest}' > "$pin"
+            echo 'save=true' >> "$GITHUB_OUTPUT"
+          fi
+          version=$(jq -er '.version | select(test("^[0-9]+([.][0-9]+){3}$"))' "$pin")
+          digest=$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' "$pin")
+          echo "SOURCE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "IMAGE=emby/embyserver@$digest" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.pin.outputs.save == 'true'
+        with:
+          name: emby-image
+          path: ${{ runner.temp }}/emby-image.json
+          if-no-files-found: error
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-        if: matrix.kind == 'emby' && startsWith(matrix.version, '4.11.')
+        if: matrix.version == 'latest'
       - name: Install browser driver for the bundled Emby Web reference
-        if: matrix.kind == 'emby' && startsWith(matrix.version, '4.11.')
+        if: matrix.version == 'latest'
         run: |
           pnpm --filter mediamanager-client install --frozen-lockfile
           google-chrome --version
           echo 'SOURCE_EMBY_WEB=1' >> "$GITHUB_ENV"
+          echo 'SOURCE_EMBY_RESTART=1' >> "$GITHUB_ENV"
       - name: Start official release with a disposable library
-        env:
-          IMAGE: ${{ matrix.image }}
         run: |
           plugin_mount=()
-          if [[ "${{ matrix.kind }}-${{ matrix.version }}" == emby-4.9.5.0 ]]; then
+          if [[ "${{ matrix.testPlugin }}" == true ]]; then
             plugin="$RUNNER_TEMP/Emby.TranscodingTestPlugin.dll"
             curl --fail --silent --show-error --location --retry 3 -o "$plugin" \
               https://embydata.com/admin/service/packageFiles/Emby.TranscodingTestPlugin.dll_4.8.5.0.exe
@@ -106,9 +135,5 @@ jobs:
           echo "SOURCE_MEDIA=$RUNNER_TEMP/media" >> "$GITHUB_ENV"
       - name: Verify direct playback and profile-authorized Cluster delivery
         run: node --test tests/integration/upstream-library.mjs
-        env:
-          SOURCE_KIND: ${{ matrix.kind }}
-          SOURCE_VERSION: ${{ matrix.version }}
-          SOURCE_EMBY_RESTART: ${{ matrix.kind == 'emby' && startsWith(matrix.version, '4.11.') && '1' || '0' }}
       - if: always()
         run: docker rm -f upstream

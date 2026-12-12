@@ -135,7 +135,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
       simultaneousStreams: Policy.SimultaneousStreamLimit, remoteAccess: Policy.EnableRemoteAccess }));
     assert.equal(Policy.IsAdministrator, false);
     assert.equal(Policy.EnableMediaPlayback, true);
-    if (version.startsWith('4.11.')) {
+    if (process.env.SOURCE_EMBY_RESTART === '1') {
       const sessions = await (await admin('Sessions')).json();
       const viewer = sessions.find(session => session.DeviceId === context.deviceId);
       const playing = sessions.filter(session => session.NowPlayingItem);
@@ -181,7 +181,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
     });
   }
   if (kind === 'emby') await t.test('declarative administration on the official server', child =>
-    verifyEmbyAdmin(child, { root, version, admin, eventually, username, password, guest }));
+    verifyEmbyAdmin(child, { root, admin, eventually, username, password, guest }));
   if (process.env.SOURCE_BOOKS) {
     await t.test('book ranges and reading state stay with the originating account', child => verifyUpstreamBooks(child, {
       kind, version, root, serverId: info.Id, plugin, admin, eventually, guest, directory: process.env.SOURCE_BOOKS,
