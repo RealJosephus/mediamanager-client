@@ -288,6 +288,8 @@ def visible_comment(name, rgb, present=True, horizontal=(0.25, 0.75)):
             image.save(out / (name + ".png"))
             return
         time.sleep(0.1)
+    image.save(out / (name + "-mismatch.png"))
+    window()
     raise AssertionError(f"{name}: expected {rgb} present={present}, found {ink} pixels")
 
 
@@ -303,9 +305,12 @@ def local_comments():
     select_button("Foreground mask · Off")
     select_button("Apply foreground mask", scroll=True)
     wait_button("Foreground mask · On")
+    visible_comment("comments-mask-paused", red)
     select_button("Forward 30 s")
+    wait_text(r"0:3\d / 1:00")
     visible_comment("comments-after-seek", cyan)
     select_button("Back 30 s")
+    wait_text(r"0:0\d / 1:00")
     visible_comment("comments-after-rewind", red)
     select_button("Foreground mask · On")
     select_button("Off")

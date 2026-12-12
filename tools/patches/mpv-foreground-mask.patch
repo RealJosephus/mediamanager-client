@@ -247,6 +247,24 @@ diff --git a/video/out/vo.h b/video/out/vo.h
  
      // A normal screenshot - VOs can react to this if vo_get_current_frame() is
      // not sufficient.
+diff --git a/video/out/vo.c b/video/out/vo.c
+--- a/video/out/vo.c
++++ b/video/out/vo.c
+@@ -928,6 +928,14 @@ static bool render_frame(struct vo *vo)
+ 
+     mp_mutex_lock(&in->lock);
+ 
++    // vo_thread delivers VOCTRL_RESET after render_frame. Leave the first
++    // post-seek frame queued for its next iteration. A late reset would
++    // suppress GPU overlays or clear direct subtitles while paused.
++    if (in->send_reset && in->frame_queued) {
++        more_frames = true;
++        goto done;
++    }
++
+     if (in->frame_queued) {
+         talloc_free(in->current_frame);
+         in->current_frame = in->frame_queued;
 diff --git a/video/out/vo_gpu_next.c b/video/out/vo_gpu_next.c
 --- a/video/out/vo_gpu_next.c
 +++ b/video/out/vo_gpu_next.c
