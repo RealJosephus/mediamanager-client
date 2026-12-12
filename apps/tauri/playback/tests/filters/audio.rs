@@ -52,20 +52,24 @@ fn filters_measure_pcm_and_restore_existing_chain() -> Result<(), Box<dyn std::e
     let level = |time| -> Result<[f64; 2], Box<dyn std::error::Error>> {
         player.command(&["af","add","@meter:lavfi=[astats=metadata=1:reset=1:measure_perchannel=RMS_level:measure_overall=none]"])?;
         player.seek(time)?;
+        // The playback clock can enter the measurement window before the
+        // new filter graph publishes its first per-channel metadata.
+        let mut sample = None;
         wait(&mut || {
-            player
+            if !player
                 .status()
                 .position
                 .is_some_and(|p| p > time + 0.45 && p < time + 1.5)
-        });
-        let result = [
-            player
+            {
+                return false;
+            }
+            sample = player
                 .filter_number(c"af-metadata/meter/by-key/lavfi.astats.1.RMS_level")
-                .ok_or("Missing left PCM measurement")?,
-            player
-                .filter_number(c"af-metadata/meter/by-key/lavfi.astats.2.RMS_level")
-                .ok_or("Missing right PCM measurement")?,
-        ];
+                .zip(player.filter_number(c"af-metadata/meter/by-key/lavfi.astats.2.RMS_level"));
+            sample.is_some()
+        });
+        let (left, right) = sample.ok_or("Missing stereo PCM measurement")?;
+        let result = [left, right];
         player.command(&["af", "remove", "@meter"])?;
         Ok(result)
     };
