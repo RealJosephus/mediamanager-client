@@ -53,7 +53,7 @@ test('a second packaged model can be selected from the headset panel and runs on
   assert.deepEqual(await page.evaluate(() => window.headsetRequest.depth), { ...fixtureDescriptor, targetDelayFrames: 2, pluginId: fixtureId, strength: 0.5 });
   const { updatedAt, ...write } = await page.evaluate(() => window.depthStorage);
   assert.ok(Number.isSafeInteger(updatedAt));
-  assert.deepEqual(write, { operation: 'set', pluginId: fixtureId, slotId: 'local', key: 'delay', value: '2' });
+  assert.deepEqual(write, { operation: 'set', pluginId: fixtureId, slotId: 'local', key: 'delay', value: '2', requireConnection: false });
   assert.deepEqual(scripts, ['spatial-depth/' + fixtureId + '/code/describe.js']);
   await page.evaluate(() => { window.movie = { title: 'Academy.mkv', documentRevision: 2, displayAspect: 4 / 3 }; });
   await page.getByRole('heading', { name: 'Academy.mkv' }).waitFor();
