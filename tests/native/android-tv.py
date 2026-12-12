@@ -182,7 +182,9 @@ try:
             and s["statistics"].get("output") == "mediacodec_embed", (255, 0, 255), "cyan")
     for key, name, caption, track in [("DPAD_LEFT", "start", "yellow", 1),
                                       ("S", "disabled", "clear", None),
-                                      ("S", "enabled", "yellow", 1)]:
+                                      ("S", "enabled", "yellow", 1),
+                                      ("S", "disabled-again", "clear", None),
+                                      ("S", "enabled-again", "yellow", 1)]:
         adb("shell", "input", "keyevent", "KEYCODE_" + key)
         observe("direct-" + name, lambda s: s["paused"] and abs(s["time"]) < 0.1
                 and s["statistics"].get("output") == "mediacodec_embed"

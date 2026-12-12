@@ -623,6 +623,7 @@ impl<S> NativePlayer<S> {
     }
 
     pub fn select_track(&self, revision: u64, kind: TrackKind, id: u32) -> Result<(), String> {
+        self.drain_events();
         if revision == 0 || self.track_revision.get() != revision {
             return Err("The selected media has changed".into());
         }
@@ -638,16 +639,24 @@ impl<S> NativePlayer<S> {
             TrackKind::Audio => "aid",
             TrackKind::Subtitle => "sid",
         };
-        self.command(&["set", property, &id.to_string()])?;
-        if kind == TrackKind::Subtitle
+        // Changing sid can advance the demuxer to the first subtitle packet.
+        // Capture the displayed frame before the change, including PTS zero.
+        let anchor = if kind == TrackKind::Subtitle
             && !track.selected
             && self.property(c"pause").as_deref() == Some("yes")
             && self.seekable() == Some(true)
             && self.property(c"eof-reached").as_deref() != Some("yes")
         {
-            // A newly selected stream may have no packets for the already displayed frame.
-            // Keep the new selection even if the input stops accepting seeks.
-            let _ = self.command(&["seek", "0", "relative+exact"]);
+            self.property(c"time-pos")
+                .and_then(|value| value.parse::<f64>().ok())
+                .filter(|time| time.is_finite() && *time >= 0.0)
+        } else {
+            None
+        };
+        self.command(&["set", property, &id.to_string()])?;
+        if let Some(time) = anchor {
+            // Keep the selection even if the source stops accepting seeks.
+            let _ = self.command(&["seek", &time.to_string(), "absolute+exact"]);
         }
         Ok(())
     }
