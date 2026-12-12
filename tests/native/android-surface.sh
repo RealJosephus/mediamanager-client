@@ -55,9 +55,11 @@ python3 tests/native/android-cube-fixtures.py "$out/assets"
 (cd .test-input/hdr && sha256sum -c SHA256SUMS)
 cp .test-input/hdr/headset-*.mp4 "$out/assets/"
 cp .test-input/multiview/movie/spatial.mov "$out/assets/spatial.mov"
-python3 tests/native/android-mvc.py "$out/assets/stereo.mkv"
+python3 tests/native/android-mvc.py "$out/assets/stereo.mkv" "$out/assets/stereo.ssif"
 ffmpeg -v error -i "$out/assets/stereo.mkv" -frames:v 16 -pix_fmt yuv420p -f rawvideo "$out/mvc-base.yuv"
 test "$(stat -c %s "$out/mvc-base.yuv")" -eq $((16 * 128 * 72 * 3 / 2))
+ffmpeg -v error -i "$out/assets/stereo.ssif" -map 0:v:0 -frames:v 16 -pix_fmt yuv420p -f rawvideo "$out/transport-base.yuv"
+cmp "$out/mvc-base.yuv" "$out/transport-base.yuv"
 bars='color=lime:s=1280x720:r=120:d=45,format=rgb24'
 bars+=',drawbox=0:0:256:ih:red:t=fill,drawbox=256:0:256:ih:0x2040a0:t=fill'
 bars+=',drawbox=768:0:256:ih:0x808080:t=fill,drawbox=1024:0:256:ih:blue:t=fill'

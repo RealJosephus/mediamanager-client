@@ -94,9 +94,10 @@ public final class ProjectionActivity extends Activity {
             eglReleaseThread();
         }
         Log.i("MMProjection", "Projected movies released");
-        verifyStereo(false);
+        verifyStereo("spatial.mov", false);
         Log.i("MMProjection", "Stereo HEVC movie released");
-        verifyStereo(true);
+        verifyStereo("stereo.mkv", true);
+        verifyStereo("stereo.ssif", true);
         Log.i("MMProjection", "Stereo MVC movie released");
     }
 
@@ -263,8 +264,9 @@ public final class ProjectionActivity extends Activity {
         throw new AssertionError(name + " sought=" + sought + " pixels=" + Arrays.toString(actual) + " " + PlaybackSurface.info(player));
     }
 
-    private void verifyStereo(boolean mvc) throws Exception {
-        File movie = movieFile(mvc ? "stereo.mkv" : "spatial.mov");
+    private void verifyStereo(String name, boolean mvc) throws Exception {
+        Log.i("MMProjection", "Opening stereo movie " + name);
+        File movie = movieFile(name);
         if (mvc) verifyPrimaryView(movie);
         // gpu-next presents an opaque EGL window. Its fourth byte is padding, not alpha.
         try (ImageReader output = ImageReader.newInstance(256, 72, PixelFormat.RGBX_8888, 3,

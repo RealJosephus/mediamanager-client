@@ -1,0 +1,106 @@
+--- a/libavformat/mpegts.c
++++ b/libavformat/mpegts.c
+@@ -130,6 +130,9 @@
+     int pmt_found;
+ };
+ 
++#include "mvc_transport.h"
++
+ struct MpegTSContext {
+     const AVClass *class;
++    MMViewPairing mvc;
+     /* user data */
+@@ -955,6 +958,13 @@
+     st->codecpar->codec_tag = pes->stream_type;
+ 
+     mpegts_find_stream_type(st, pes->stream_type, ISO_types);
++    if (pes->ts->raw_packet_size == 192 && pes->pid == MM_MVC_DEPENDENT &&
++        stream_type == STREAM_TYPE_VIDEO_MVC) {
++        pes->ts->mvc.enabled = 1;
++        sti->need_parsing = AVSTREAM_PARSE_NONE;
++        st->codecpar->codec_type = AVMEDIA_TYPE_DATA;
++        st->codecpar->codec_id = AV_CODEC_ID_BIN_DATA;
++    }
+     if (pes->stream_type == STREAM_TYPE_AUDIO_MPEG2 || pes->stream_type == STREAM_TYPE_AUDIO_AAC)
+         sti->request_probe = 50;
+     if (pes->stream_type == STREAM_TYPE_PRIVATE_DATA)
+@@ -1223,6 +1233,7 @@
+ 
+                     if ((pes->st && pes->st->discard == AVDISCARD_ALL &&
++                         !(ts->mvc.enabled && pes->pid == MM_MVC_DEPENDENT) &&
+                          (!pes->sub_st ||
+                           pes->sub_st->discard == AVDISCARD_ALL)) ||
+                         pes->stream_id == STREAM_ID_PADDING_STREAM)
+                         goto skip;
+@@ -3230,6 +3241,7 @@
+     if (avio_tell(s->pb) != ts->last_pos) {
+         int i;
++        mm_mvc_reset(&ts->mvc);
+         av_log(ts->stream, AV_LOG_TRACE, "Skipping after seek\n");
+         /* seek detected, flush pes buffer */
+         for (i = 0; i < NB_PID_MAX; i++) {
+             if (ts->pids[i]) {
+@@ -3499,7 +3511,7 @@
+     return 0;
+ }
+ 
+-static int mpegts_read_packet(AVFormatContext *s, AVPacket *pkt)
++static int mpegts_read_pes(AVFormatContext *s, AVPacket *pkt)
+ {
+     MpegTSContext *ts = s->priv_data;
+     int ret, i;
+@@ -3529,8 +3541,54 @@
+     return ret;
+ }
+ 
++static int mpegts_read_packet(AVFormatContext *s, AVPacket *pkt)
++{
++    MpegTSContext *ts = s->priv_data;
++    MMViewPairing *state = &ts->mvc;
++    int ret;
++
++    if (state->enabled && avio_tell(s->pb) != ts->last_pos)
++        mm_mvc_reset(state);
++    for (;;) {
++        AVStream *stream;
++        MMViewQueue *queue;
++        if (state->enabled) {
++            ret = mm_mvc_pop(state, pkt, 0);
++            if (ret != AVERROR(EAGAIN))
++                return ret;
++        }
++        ret = mpegts_read_pes(s, pkt);
++        if (!state->enabled)
++            return ret;
++        if (ret == AVERROR_EOF) {
++            av_packet_unref(pkt);
++            ret = mm_mvc_pop(state, pkt, 1);
++            if (ret != AVERROR(EAGAIN))
++                return ret;
++            mm_mvc_reset(state);
++            return AVERROR_EOF;
++        }
++        if (ret < 0 || (unsigned)pkt->stream_index >= s->nb_streams)
++            return ret;
++        stream = s->streams[pkt->stream_index];
++        if (stream->id == MM_MVC_BASE && stream->codecpar->codec_tag == STREAM_TYPE_VIDEO_H264)
++            queue = &state->base;
++        else if (stream->id == MM_MVC_DEPENDENT && stream->codecpar->codec_tag == STREAM_TYPE_VIDEO_MVC)
++            queue = &state->dependent;
++        else
++            return 0;
++        ret = mm_mvc_queue(state, queue, pkt);
++        if (ret < 0) {
++            av_packet_unref(pkt);
++            mm_mvc_reset(state);
++            return ret;
++        }
++    }
++}
++
+ static void mpegts_free(MpegTSContext *ts)
+ {
+     int i;
+ 
++    mm_mvc_reset(&ts->mvc);
+     clear_programs(ts);

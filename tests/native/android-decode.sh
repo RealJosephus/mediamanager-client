@@ -71,10 +71,14 @@ PY
 cc -std=c17 -Wall -Wextra -Werror -I"$script_dir/../../apps/tauri/android/native" \
   "$script_dir/android-mvc-probe.c" -o mvc-probe
 ./mvc-probe
-python3 "$script_dir/android-mvc.py" stereo.mkv
+python3 "$script_dir/android-mvc.py" stereo.mkv stereo.ssif
 adb push stereo.mkv "$remote/stereo.mkv"
+adb push stereo.ssif "$remote/stereo.ssif"
 decode -c:v h264_mvc -i "$remote/stereo.mkv" -map 0:v:0 -fps_mode passthrough -pix_fmt yuv420p -f rawvideo "$remote/stereo.yuv"
 adb pull "$remote/stereo.yuv" stereo.yuv
+decode -c:v h264_mvc -i "$remote/stereo.ssif" -map 0:v:0 -fps_mode passthrough -pix_fmt yuv420p -f rawvideo "$remote/transport.yuv"
+adb pull "$remote/transport.yuv" transport.yuv
+cmp stereo.yuv transport.yuv
 python3 - <<'PY'
 from pathlib import Path
 

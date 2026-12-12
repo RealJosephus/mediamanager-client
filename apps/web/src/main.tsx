@@ -195,7 +195,7 @@ function PlayerApp() {
       }}>{t(libraryOpen ? 'player:localPlayback' : 'library:library')}</button>
         {file && !libraryOpen && <><button className="secondary" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
           <button className="secondary" onClick={() => picker.current?.click()}><Icon name="folder" />{t('player:openFiles')}</button></>}</div></header>
-    <input ref={picker} type="file" multiple accept="video/*,audio/*,.mkv,.mka,.avi,.flv,.m2ts,.ts,.dts,.truehd,.aac,.m4b,.oga,.ogg,.opus,.vtt,.srt,.ass,.ssa,.sup,.mks,.idx,.sub,.xml" className="hidden"
+    <input ref={picker} type="file" multiple accept="video/*,audio/*,.mkv,.mka,.avi,.flv,.m2ts,.ssif,.ts,.dts,.truehd,.aac,.m4b,.oga,.ogg,.opus,.vtt,.srt,.ass,.ssa,.sup,.mks,.idx,.sub,.xml" className="hidden"
       aria-label={t('player:mediaFiles')} onChange={e => { if (e.target.files) choose(e.target.files); e.target.value = ''; }} />
     <input type="file" ref={folder} multiple {...{ webkitdirectory: '' }} className="hidden" aria-label={t('player:mediaFolder')}
       onChange={e => { if (e.target.files) choose(e.target.files, true); e.target.value = ''; }} />

@@ -19,6 +19,11 @@ if [[ ${3:-} == --with-player-libraries ]]; then
     --enable-libxml2 --extra-cflags="-I$prefix/include")
   # The headset uses arm64. Build the identical MVC decoder for the x86_64 emulator.
   if [[ "$abi" != armeabi-v7a ]]; then
+    patch="$patches/ffmpeg-android-mvc-transport.patch"
+    if ! git -C "$work/ffmpeg" apply --reverse --check "$patch" 2>/dev/null; then
+      git -C "$work/ffmpeg" apply "$patch"
+    fi
+    cp "$patches/../../apps/tauri/android/native/mvc_transport.h" "$work/ffmpeg/libavformat/"
     edge="$work/build-$abi-player/edge264mvc"
     mkdir -p "$edge"
     cp -R "$work/edge264mvc"/{Makefile,src,edge264mvc.h} "$edge/"

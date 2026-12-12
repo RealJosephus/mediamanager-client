@@ -51,10 +51,13 @@ def picture(view, frame, color):
     return nal(20 if view else 5, bits + ue(25), pcm + (align(ue(25)) + pcm) * 39)
 
 
-def sample(i):
+def units(i):
     left, right = ((81, 90, 240), (41, 240, 110)) if i < 8 else ((106, 202, 222), (170, 166, 16))
-    units = [sps(0), pps(0), sps(1), pps(1), nal(14, f"{5:024b}"), picture(0, i, left), picture(1, i, right)]
-    return b"".join(struct.pack(">I", len(unit)) + unit for unit in units)
+    return [sps(0), pps(0), sps(1), pps(1), nal(14, f"{5:024b}"), picture(0, i, left), picture(1, i, right)]
+
+
+def sample(i):
+    return b"".join(struct.pack(">I", len(unit)) + unit for unit in units(i))
 
 
 def number(n):
@@ -85,4 +88,55 @@ def movie():
     return header + element(0x18538067, segment + element(0x1C53BB6B, cues))
 
 
+def section(table, data):
+    body = struct.pack(">BH", table, 0xB000 | (9 + len(data))) + bytes.fromhex("0001c10000") + data
+    crc = 0xFFFFFFFF
+    for byte in body:
+        crc ^= byte << 24
+        for _ in range(8):
+            crc = ((crc << 1) & 0xFFFFFFFF) ^ (0x04C11DB7 if crc & 0x80000000 else 0)
+    return b"\x00" + body + struct.pack(">I", crc)
+
+
+def transport():
+    output = bytearray()
+    counters = {}
+
+    def write(pid, payload, pcr=None):
+        start = 0x4000
+        while payload:
+            adapt = b""
+            if start and pcr is not None:
+                adapt = b"\x50" + ((pcr << 15) | 0x7E00).to_bytes(6, "big")
+            length = min(len(payload), 183 - len(adapt) if adapt else 184)
+            if length < 184:
+                size = 183 - length
+                adapt = bytes([size]) + (adapt or b"\0")[:size].ljust(size, b"\xff")
+            count = counters.get(pid, 0)
+            flags = (0x30 if adapt else 0x10) | count
+            arrival = (len(output) // 192 * 3600) & 0x3FFFFFFF
+            output.extend(struct.pack(">IBHB", arrival, 0x47, start | pid, flags) + adapt + payload[:length])
+            assert len(output) % 192 == 0
+            payload = payload[length:]
+            counters[pid] = (count + 1) & 15
+            start = 0
+
+    # HDMV registration, AVC on 0x1011 and the MVC sub-bitstream on 0x1012.
+    # Alternate the order of the extents to exercise lookahead in both directions.
+    for group in range(4):
+        write(0, section(0, bytes.fromhex("0001e100")))
+        write(0x100, section(2, bytes.fromhex("f011f006050448444d56 1bf011f000 20f012f000")))
+        for view in ((0, 1) if group % 2 else (1, 0)):
+            for i in range(group * 4, group * 4 + 4):
+                video = units(i)
+                nals = video[2:4] + video[6:] if view else [b"\x09\x10"] + video[:2] + video[4:6]
+                data = b"".join(b"\0\0\0\1" + unit for unit in nals)
+                pts = 90000 + 22500 * i
+                stamp = struct.pack(">BHH", 0x21 | (pts >> 30) << 1, (pts >> 14 & 0xFFFE) | 1, (pts << 1 & 0xFFFE) | 1)
+                pes = b"\0\0\1\xe0" + struct.pack(">H", len(data) + 8) + b"\x80\x80\x05" + stamp
+                write(0x1011 + view, pes + data, None if view else pts - 45000)
+    return output
+
+
 Path(sys.argv[1]).write_bytes(movie())
+Path(sys.argv[2]).write_bytes(transport())
