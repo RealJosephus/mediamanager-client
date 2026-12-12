@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -29,10 +30,20 @@ async function tone(page, hz) {
   }, hz, { timeout: 10000 });
 }
 
-test('library playback maps HTTP sidecar tracks to audible PCM, seeks and reports the server index', { timeout: 90000 }, async t => {
+for (const split of [false, true]) test(split
+  ? 'preencoded video switches preserve the PCM node, paused clock and source playback session'
+  : 'library playback maps HTTP sidecar tracks to audible PCM, seeks and reports the server index', { timeout: 90000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'mm-audio-browser-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const files = await makeLibraryAudioFixture(dir);
+  const files = split ? { audio: join(dir, 'audio.flac'), high: join(dir, 'high.mp4'), low: join(dir, 'low.mp4') }
+    : await makeLibraryAudioFixture(dir);
+  if (split) {
+    const encode = ['-an', '-c:v', 'libx264', '-g', '12', '-bf', '0', '-pix_fmt', 'yuv420p', '-threads', '1', '-movflags', '+faststart'];
+    execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error',
+      '-f', 'lavfi', '-i', 'color=yellow:s=320x180:r=12:d=30', '-f', 'lavfi', '-i', 'color=cyan:s=160x90:r=12:d=30',
+      '-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=48000:duration=30',
+      '-map', '0:v', ...encode, files.high, '-map', '1:v', ...encode, files.low, '-map', '2:a', '-c:a', 'flac', files.audio]);
+  }
   const bytes = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([name, path]) => [name, await readFile(path)])));
   const user = 'a'.repeat(32), id = 'b'.repeat(32), token = 'fixture-token', session = 'f'.repeat(32);
   const movie = { Id: id, Type: 'Movie', Name: sidecarTitle, RunTimeTicks: 300000000 };
@@ -50,6 +61,31 @@ test('library playback maps HTTP sidecar tracks to audible PCM, seeks and report
   server.off('request', app);
   server.on('request', async (req, res) => {
     const url = new URL(req.url, 'http://localhost'), path = url.pathname;
+    if (split && /^\/assets\/provider-[a-f0-9]{64}\.js$/.test(req.url)) {
+      const original = JSON.stringify(req.url + '?original');
+      res.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' }).end(`
+        import * as original from ${original};
+        export * from ${original};
+        export async function connectSource(...args) {
+          const session = await original.connectSource(...args);
+          return { ...session, async prepare(...args) {
+            const stream = await session.prepare(...args);
+            const resource = name => {
+              const url = new URL(stream.url);
+              url.pathname = '/source/split/' + name;
+              return url.href;
+            };
+            const qualities = ['high', 'low', 'missing'].map(id => ({
+              id, label: id, original: false, deliveryKind: 'preencoded',
+            }));
+            return { ...stream, url: resource('audio'), extension: 'flac', externalAudio: undefined,
+              audioTracks: [{ index: 21, title: 'Recital' }], audioIndex: 21, audioIndices: [21],
+              qualities, selectedQualityId: 'high', separateVideo: qualities.map(({ id }) =>
+                ({ qualityId: id, url: resource(id), extension: 'mp4' })) };
+          } };
+        }`);
+      return;
+    }
     if (!path.startsWith('/source/')) return app(req, res);
     const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
     if (path === '/source/Users/AuthenticateByName') return json(200, { User: { Id: user, Policy: { EnableMediaPlayback: true } }, AccessToken: token });
@@ -69,7 +105,8 @@ test('library playback maps HTTP sidecar tracks to audible PCM, seeks and report
       return res.writeHead(204).end();
     }
     const match = /\/Audios\/(\d+)\/Stream\.(mka|flac|dts)$/.exec(path);
-    const key = match?.[2] ?? (path === '/source/Videos/' + id + '/stream' ? 'movie' : '');
+    const key = split && path.startsWith('/source/split/') ? path.split('/').pop() : match?.[2] ?? (path === '/source/Videos/' + id + '/stream' ? 'movie' : '');
+    if (split) requests.push(key);
     if (!bytes[key]) return json(404, {});
     if (match) {
       requests.push([+match[1], key, req.headers.range]);
@@ -81,7 +118,7 @@ test('library playback maps HTTP sidecar tracks to audible PCM, seeks and report
     if (start > end) return res.writeHead(416).end();
     if (range) res.setHeader('Content-Range', 'bytes ' + start + '-' + end + '/' + block.length);
     res.writeHead(range ? 206 : 200, { 'Accept-Ranges': 'bytes', 'Content-Length': end + 1 - start,
-      'Content-Type': key === 'movie' ? 'video/mp4' : key === 'mka' ? 'audio/x-matroska' : 'audio/' + key });
+      'Content-Type': key === 'audio' ? 'audio/flac' : split || key === 'movie' ? 'video/mp4' : key === 'mka' ? 'audio/x-matroska' : 'audio/' + key });
     res.end(req.method === 'HEAD' ? undefined : block.subarray(start, end + 1));
   });
   server.listen(0, '127.0.0.1');
@@ -98,6 +135,65 @@ test('library playback maps HTTP sidecar tracks to audible PCM, seeks and report
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('button', { name: sidecarTitle, exact: true }).click();
   await page.getByRole('button', { name: 'Start playback', exact: true }).click();
+  if (split) {
+    await tone(page, 880);
+    const menu = page.getByRole('group', { name: 'Quality' });
+    async function choose(label) {
+      await menu.getByRole('button', { expanded: false }).click();
+      await menu.getByRole('option', { name: label, exact: true }).click();
+    }
+    async function picture(width) {
+      await page.waitForFunction(expected => {
+        const video = document.querySelector('.surface video');
+        if (document.querySelectorAll('.surface video').length !== 1 || video?.videoWidth !== expected || video.readyState < 2) return false;
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.drawImage(video, 0, 0, 1, 1);
+        const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+        return g > 180 && (expected === 320 ? r > 180 && b < 60 : b > 180 && r < 60);
+      }, width);
+    }
+    await picture(320);
+    await page.waitForFunction(() => document.querySelector('.surface video').currentTime > 1);
+    const originalTime = await page.evaluate(() => {
+      const pcm = window.AVPlayer.Instances.find(p => p.getAudioOutputNode());
+      window.firstOutput = pcm.getAudioOutputNode();
+      window.audioCommands = [];
+      for (const command of ['pause', 'seek', 'destroy']) {
+        const original = pcm[command].bind(pcm);
+        pcm[command] = (...args) => { window.audioCommands.push(command); return original(...args); };
+      }
+      return document.querySelector('.surface video').currentTime;
+    });
+    const reads = () => requests.filter(key => key === 'audio').length;
+    const initial = reads();
+    assert.ok(initial > 0);
+    await choose('low');
+    await picture(160);
+    await tone(page, 880);
+    assert.deepEqual(await page.evaluate(() => window.audioCommands), []);
+    const clock = () => page.evaluate(() => document.querySelector('.surface video').currentTime);
+    assert.ok(await clock() >= originalTime - 0.1);
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
+    const pausedAt = await clock();
+    await choose('high');
+    await picture(320);
+    assert.ok(Math.abs(await clock() - pausedAt) < 0.03);
+    await choose('missing');
+    await page.getByRole('alert').filter({ hasText: 'The selected track could not be updated.' }).waitFor();
+    await picture(320);
+    assert.ok(Math.abs(await clock() - pausedAt) < 0.03);
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    await tone(page, 880);
+    assert.ok(await page.evaluate(() => window.AVPlayer.Instances.some(p => p.getAudioOutputNode() === window.firstOutput)));
+    assert.equal(reads(), initial);
+    assert.equal(preparations, 1);
+    assert.ok(requests.includes('missing'));
+    await page.getByRole('button', { name: 'Stop playback', exact: true }).click();
+    await page.waitForSelector('button.start:enabled');
+    assert.deepEqual(reports.at(-1), ['Stopped', 21]);
+    return;
+  }
   await tone(page, 960);
   const menu = page.getByRole('group', { name: 'Audio tracks' });
   async function select(label, hz) {

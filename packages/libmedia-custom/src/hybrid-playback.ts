@@ -255,9 +255,29 @@ export class HybridPlaybackClosedError extends Error {
   }
 }
 
+/** Let the decoder finish a seek before exposing its first picture. */
+function waitForVideoPicture(video: HTMLVideoElement, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const events = new AbortController();
+    function finish(error?: unknown) {
+      events.abort();
+      if (error) reject(error); else resolve();
+    }
+    function ready() {
+      if (video.error || video.ended) finish(Error('Cannot present video representation'));
+      else if (!video.seeking && video.readyState >= video.HAVE_CURRENT_DATA && video.videoWidth > 0) finish();
+    }
+    signal.addEventListener('abort', () => finish(signal.reason), { signal: events.signal });
+    for (const event of ['loadeddata', 'seeked', 'canplay', 'playing', 'error', 'ended'])
+      video.addEventListener(event, ready, { signal: events.signal });
+    if (signal.aborted) finish(signal.reason);
+    else ready();
+  });
+}
+
 /** Owns the video-only native pipeline and a separately selectable audio-only pipeline. */
 export async function openHybridPlayback<T>({ container, presentationContainer = container, video, preparedVideo, audio, libraryAudio, loadOptions, startAtMs, signal, createPlayer, observe, metadata, groupTransport }: HybridOptions<T>) {
-  const videoHost = preparedVideo?.host ?? container.ownerDocument.createElement('div');
+  let videoHost = preparedVideo?.host ?? container.ownerDocument.createElement('div');
   videoHost.style.cssText = 'width:100%;height:100%';
   const audioHost = container.ownerDocument.createElement('div');
   audioHost.hidden = true;
@@ -272,15 +292,20 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
   let delayMs = 0;
   let seeking = false;
   let seekBoundary: ReturnType<typeof seekClock> | undefined;
-  const mediaEvents = new AbortController();
-  const destroy = () => closing ??= pending.then(async () => {
-    mediaEvents.abort();
-    presentation?.destroy();
-    sync?.destroy();
-    try { await both(videoPlayer?.destroy() ?? Promise.resolve(),
-      Promise.all([...loaded.values()].map(entry => entry.session.destroy()))); }
-    finally { videoHost.remove(); audioHost.remove(); }
-  });
+  let mediaEvents = new AbortController();
+  const lifetime = new AbortController();
+  let switching: Promise<void> | undefined;
+  const destroy = () => {
+    lifetime.abort();
+    return closing ??= Promise.allSettled([pending, switching]).then(async () => {
+      mediaEvents.abort();
+      presentation?.destroy();
+      sync?.destroy();
+      try { await both(videoPlayer?.destroy() ?? Promise.resolve(),
+        Promise.all([...loaded.values()].map(entry => entry.session.destroy()))); }
+      finally { videoHost.remove(); audioHost.remove(); }
+    });
+  };
   const enqueue = (operation: () => Promise<void>) => {
     if (closing) return Promise.reject(new HybridPlaybackClosedError());
     const result = pending.then(operation);
@@ -288,7 +313,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
     return result;
   };
   try {
-    const native = videoPlayer = preparedVideo?.player ?? createPlayer({ container: videoHost, checkUseMSE: () => true });
+    let native = videoPlayer = preparedVideo?.player ?? createPlayer({ container: videoHost, checkUseMSE: () => true });
     async function loadAudio(file: AssociatedAudioFile<T>, ext?: string) {
       const cached = loaded.get(file.pathKey);
       if (cached) return cached;
@@ -328,7 +353,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
       if (closing) return;
       void enqueue(updateBuffering).catch(error => container.dispatchEvent(new CustomEvent('playbackerror', { detail: error })));
     }
-    const containerDuration = Number(native.getDuration()) / 1000;
+    let containerDuration = Number(native.getDuration()) / 1000;
     const duration = () => {
       const elementDuration = videoHost.querySelector('video')?.duration;
       return elementDuration !== undefined && Number.isFinite(elementDuration) && elementDuration > 0
@@ -375,7 +400,82 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
         }).catch(error => container.dispatchEvent(new CustomEvent('playbackerror', { detail: error })));
       }, { signal: mediaEvents.signal });
     }
+    async function switchVideo(input: T, extension: string, commit: (video: HTMLVideoElement) => void) {
+      if (!surface || closing || !libraryAudio) throw new HybridPlaybackClosedError();
+      const request = new AbortController();
+      const cancel = () => request.abort();
+      const timeout = setTimeout(cancel, 20_000);
+      const next = request.signal;
+      lifetime.signal.addEventListener('abort', cancel, { signal: next });
+      signal?.addEventListener('abort', cancel, { signal: next });
+      const host = container.ownerDocument.createElement('div');
+      host.className = videoHost.className;
+      host.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;opacity:0;pointer-events:none';
+      container.append(host);
+      let candidate: HybridPlayer<T> | undefined;
+      try {
+        signal?.throwIfAborted();
+        const replacement = candidate = createPlayer({ container: host, checkUseMSE: () => true });
+        await waitForMedia(replacement.load(input, { ...loadOptions, ext: extension,
+          formatOptions: { deferFontAttachments: true } }), next);
+        // Preload outside the transport queue. A pause or seek during the fetch
+        // changes the alignment target, without changing the PCM session.
+        const position = Math.round(surface.currentTime * 1000);
+        if (position) await waitForMedia(replacement.seek(BigInt(position)), next);
+        await waitForMedia(replacement.play({ video: true, audio: false, subtitle: false, preferMSE: true }), next);
+        const picture = host.querySelector('video');
+        if (!picture || !replacement.isMSE() || !picture.requestVideoFrameCallback) throw Error('Video decoder unavailable');
+        await waitForVideoPicture(picture, next);
+        await enqueue(async () => {
+          next.throwIfAborted();
+          if (!surface || surface.ended || closing) throw new HybridPlaybackClosedError();
+          if (!playing) await waitForMedia(replacement.pause(), next);
+          // Both inputs are on the same timeline. Only seek the new element.
+          // An out-of-buffer seek is delegated to the new demuxer.
+          for (let attempt = 0; attempt < 3; attempt++) {
+            const target = surface.currentTime;
+            if (Math.abs(picture.currentTime - target) < (playing ? 0.045 : 0.001)) break;
+            const cached = picture.buffered;
+            const local = Array.from({ length: cached.length }, (_, i) => i)
+              .some(i => cached.start(i) <= target && target < cached.end(i));
+            if (local) picture.currentTime = target;
+            else await waitForMedia(replacement.seek(BigInt(Math.round(target * 1000))), next);
+            await waitForVideoPicture(picture, next);
+          }
+          next.throwIfAborted();
+          if (closing || surface.ended || Math.abs(picture.currentTime - surface.currentTime) > (playing ? 0.2 : 0.025))
+            throw Error('Cannot align video representation');
+          const oldHost = videoHost, old = native;
+          mediaEvents.abort();
+          mediaEvents = new AbortController();
+          sync?.destroy();
+          host.style.cssText = oldHost.style.cssText;
+          native = videoPlayer = replacement;
+          videoHost = host;
+          candidate = undefined;
+          containerDuration = Number(native.getDuration()) / 1000;
+          attachVideo();
+          oldHost.remove();
+          try {
+            commit(picture);
+            presentation!.updatePosition();
+            if (audioHeld) onBuffering();
+          } finally {
+            await old.destroy().catch(() => {});
+          }
+        });
+      } finally {
+        clearTimeout(timeout);
+        request.abort();
+        if (candidate) await candidate.destroy().catch(() => {});
+        if (videoHost !== host) host.remove();
+      }
+    }
     const playback = {
+      replaceVideo(input: T, extension: string, commit: (video: HTMLVideoElement) => void) {
+        if (switching) return Promise.reject(Error('Video switch already in progress'));
+        return switching = switchVideo(input, extension, commit).finally(() => { switching = undefined; });
+      },
       tracks,
       chapters: engineChapters(native.getChapters?.()),
       getVideoStreams: () => native.getStreams(),

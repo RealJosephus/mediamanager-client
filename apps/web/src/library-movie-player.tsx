@@ -265,6 +265,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       };
       const edition = !live && stream.mediaSourceId === movie.versionId ? movie : undefined;
       const protectedContent = stream.protectedContent || (!live && movie.protectedContent);
+      if (protectedContent && stream.separateVideo) throw new Error('unsupported');
       const headsetMovie = active.videoLimits && !live && !group && !stream.isLive && !stream.separateVideo && stream.slotId && !protectedContent ? {
         sessionId: stream.id, layoutKey: JSON.stringify([stream.slotId, movie.id, stream.mediaSourceId ?? movie.versionId]),
         spatialVideo: { fileName: stream.spatialVideo?.fileName ?? edition?.spatialVideo?.fileName,
@@ -313,8 +314,24 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
         const duration = Number.isFinite(reported) && reported > 0 ? reported : live ? 0 : movie.duration;
         void finish(duration > 0 ? duration : undefined);
       }
+      let boundVideo: HTMLVideoElement | undefined;
+      let events: AbortController | undefined;
+      function bindVideo() {
+        const video = player.video;
+        if (boundVideo === video) return;
+        events?.abort();
+        boundVideo = video;
+        if (!video) return;
+        events = new AbortController();
+        const options = { signal: events.signal };
+        for (const event of ['play', 'pause', 'timeupdate', 'durationchange', 'seeked'])
+          video.addEventListener(event, () => { if (video === player.video) sample(event === 'seeked'); }, options);
+        video.addEventListener('ended', () => { if (video === player.video) complete(); }, options);
+        video.addEventListener('error', () => { if (video === player.video) playbackFailed(); }, options);
+      }
       function sample(immediate = false) {
         if (signal.aborted) return;
+        bindVideo();
         group?.observe();
         const snapshot = player.state();
         if (snapshot.ended) { complete(); return; }
@@ -334,11 +351,8 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       }
       player.onClock?.(sample);
       active.sample = () => sample(true);
-      const video = player.video;
-      video?.addEventListener('seeked', active.sample, { signal });
-      for (const event of ['play', 'pause', 'timeupdate', 'durationchange']) video?.addEventListener(event, () => sample(), { signal });
-      video?.addEventListener('ended', complete, { signal });
-      video?.addEventListener('error', playbackFailed, { signal });
+      bindVideo();
+      signal.addEventListener('abort', () => events?.abort(), { once: true });
       // The decoder can render to a canvas without a media element or DOM playback events.
       const timer = window.setInterval(sample, 250);
       signal.addEventListener('abort', () => window.clearInterval(timer), { once: true });

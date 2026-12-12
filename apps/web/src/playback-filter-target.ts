@@ -20,9 +20,9 @@ function readable(video: HTMLMediaElement) {
   catch { return false; }
 }
 
-export function browserPlaybackFilters({ video, elementAudio, pcm, lifetime }: BrowserFilterOptions): FilterTarget | undefined {
+export function browserPlaybackFilters({ video, elementAudio, pcm, lifetime }: BrowserFilterOptions): (FilterTarget & { attachVideo(element: HTMLVideoElement): void }) | undefined {
   if (lifetime.aborted || (!video && !elementAudio && !pcm)) return;
-  const media = video ?? elementAudio;
+  let media = video ?? elementAudio;
   const listeners = new Set<() => void>();
   let audio: Awaited<ReturnType<typeof connectFilterAudio>> | undefined, settings: AudioSettings = {};
   let audioSource: PcmOutput | undefined, audioTimer: ReturnType<typeof setInterval> | undefined;
@@ -60,16 +60,31 @@ export function browserPlaybackFilters({ video, elementAudio, pcm, lifetime }: B
     epoch++; sample = undefined; restoreCrop(); closeAudio();
     for (const notify of listeners) notify();
   }
-  const options = { signal: lifetime };
-  media?.addEventListener('enterpictureinpicture', () => { pip = true; reset(); }, options);
-  media?.addEventListener('leavepictureinpicture', () => { pip = false; reset(); }, options);
-  media?.addEventListener('webkitpresentationmodechanged', () => {
-    pip = (media as HTMLVideoElement & { webkitPresentationMode?: string }).webkitPresentationMode !== 'inline';
-    reset();
-  }, options);
-  for (const event of ['seeking', 'resize', 'emptied']) video?.addEventListener(event, () => { epoch++; restoreCrop(); }, options);
-  lifetime.addEventListener('abort', reset, { once: true });
+  let events = new AbortController();
+  function observe() {
+    const options = { signal: events.signal };
+    media?.addEventListener('enterpictureinpicture', () => { pip = true; reset(); }, options);
+    media?.addEventListener('leavepictureinpicture', () => { pip = false; reset(); }, options);
+    media?.addEventListener('webkitpresentationmodechanged', () => {
+      pip = (media as HTMLVideoElement & { webkitPresentationMode?: string }).webkitPresentationMode !== 'inline';
+      reset();
+    }, options);
+    for (const event of ['seeking', 'resize', 'emptied']) video?.addEventListener(event, () => { epoch++; restoreCrop(); }, options);
+  }
+  observe();
+  lifetime.addEventListener('abort', () => { events.abort(); reset(); }, { once: true });
   return {
+    attachVideo(element) {
+      if (lifetime.aborted || video === element) return;
+      events.abort();
+      events = new AbortController();
+      epoch++; restoreCrop();
+      video = media = element;
+      pip = false;
+      sample = sample && sampleVideoEdges(video);
+      observe();
+      for (const notify of listeners) notify();
+    },
     get kinds() { return kinds(); }, lifetime,
     subscribe(fn) { listeners.add(fn); return () => { listeners.delete(fn); }; },
     async execute(cmd) {

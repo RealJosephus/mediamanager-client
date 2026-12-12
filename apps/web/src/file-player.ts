@@ -1,5 +1,5 @@
 import { mediaLanguageName, mediaTrackLabel, message as t } from '@mediamanager/i18n';
-import { createRenditions, type Renditions, type VideoVariant } from '@mediamanager/app-state/renditions';
+import { createRenditions, separateVideoRenditions, type Renditions, type VideoVariant } from '@mediamanager/app-state/renditions';
 import { attachVideoTextTracks, openWebPlayback, type NativePlaybackSource } from '@mediamanager/libmedia-custom/native-playback';
 import type { LocalCaption } from '@mediamanager/libmedia-custom/local-library';
 import { subRipToWebVtt } from '@mediamanager/libmedia-custom/subrip';
@@ -80,6 +80,8 @@ export function audioTrackLabel(track: AudioTrack) {
 
 export interface FilePlayback {
   renditions?: Renditions;
+  replaceVideo?(input: string, extension: string,
+    commit: (binding: Pick<FilePlayback, 'video' | 'shaderTarget' | 'maskSource'>) => void): Promise<void>;
   filterTarget?: import('@mediamanager/host-core/playback-filters').FilterTarget;
   shaderTarget?: ShaderTarget;
   video?: HTMLVideoElement;
@@ -274,6 +276,8 @@ export interface NetworkMovie {
 
 export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLElement, movie: NetworkMovie, signal: AbortSignal,
   onError: (message: string) => void, onSubtitleError: (message: string) => void = onError) {
+  const split = movie.separateVideo?.find(entry => entry.qualityId === movie.selectedQualityId);
+  if (movie.separateVideo && (!split || !movie.audioTracks?.length || movie.protectedContent)) throw Error('unsupported');
   const ordinal = movie.audioIndex === undefined ? -1 : movie.audioIndices.indexOf(movie.audioIndex);
   const preferredAudio = !movie.isHls && ordinal >= 0 && movie.audioIndices.length > 1
     ? { ordinal, count: movie.audioIndices.length, decoderAvailable: Boolean(movie.extension) } : undefined;
@@ -290,11 +294,13 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
   }
   async function open(input: string, filtered = cluster) {
     let opening = true;
-    const playback = await openMedia(surface, stage, { input, title: movie.title, extension: movie.extension, protectedContent: movie.protectedContent,
-      cuePreviewUrl: !movie.protectedContent && !movie.isLive && !movie.hasTimelinePreview && !movie.isHls && movie.playMethod === 'DirectPlay' && movie.extension === 'mkv'
+    const playback = await openMedia(surface, stage, { input: split?.url ?? input, title: movie.title,
+      extension: split?.extension ?? movie.extension, protectedContent: movie.protectedContent,
+      cuePreviewUrl: !split && !movie.protectedContent && !movie.isLive && !movie.hasTimelinePreview && !movie.isHls && movie.playMethod === 'DirectPlay' && movie.extension === 'mkv'
         && typeof VideoDecoder === 'function' && typeof EncodedVideoChunk === 'function'
         ? input : undefined,
-      libraryAudio: files?.length ? [
+      libraryAudio: split ? [{ file: { directoryKey: '.', pathKey: 'audio', input }, ext: movie.extension,
+        tracks: movie.audioTracks! }] : files?.length ? [
         ...(movie.audioIndices.length ? [{ file: { directoryKey: '.', pathKey: 'video', input }, ext: movie.extension,
           tracks: movie.audioIndices.map(index => movie.audioTracks?.find(track => track.index === index) ?? { index }) }] : []),
         ...files.map(({ format, tracks, url }) => ({ file: { directoryKey: '.', pathKey: String(tracks[0]!.index), input: url },
@@ -302,7 +308,7 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
       ] : undefined,
       startTime: movie.startTime, audioIndex: movie.isHls ? undefined : movie.audioIndex, isHls: movie.isHls, playMethod: movie.playMethod,
       cluster: filtered, isLive: movie.isLive, groupTransport: movie.groupTransport, startPaused: movie.startPaused,
-      native: movie.contentType ? { contentType: movie.contentType, hasAudio: movie.hasAudio, startTime: movie.startTime,
+      native: !split && movie.contentType ? { contentType: movie.contentType, hasAudio: movie.hasAudio, startTime: movie.startTime,
         crossOrigin: 'anonymous', preferredAudio, groupTransport: movie.groupTransport, startPaused: movie.startPaused } : undefined,
     }, signal, message => { if (!opening || !movie.fallbackUrl && !filtered) onError(message); }, undefined, []);
     opening = false;
@@ -326,13 +332,26 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
     label: mediaTrackLabel({ title: entry.title, language: entry.language }, position + 1),
   }));
   const playback = await withSubtitleOverlays(session, surface, [], signal, onSubtitleError, remoteCaptions);
-  return withOrderedSeeks({ ...playback, switchAudioRequiresNewSession: Boolean(cluster), statistics() {
+  const player = withOrderedSeeks({ ...playback, switchAudioRequiresNewSession: Boolean(cluster), statistics() {
     const observed = cluster?.stats();
     const mode = observed?.deliveryMode;
     const deliveryMode = mode === 'server' || mode === 'proxy-via-server' || mode === 'redirect-302' || mode === 'redirect-proxy' || mode === 'client-proxy'
       ? mode : streamStripStats?.deliveryMode;
     return { ...playback.statistics(), streamStripStats: observed && deliveryMode ? { ...observed, deliveryMode } : streamStripStats };
   } }, signal);
+  if (split) {
+    player.renditions = separateVideoRenditions({ ...movie, qualities: movie.qualities ?? [], selectedQualityId: split.qualityId },
+      async variant => {
+        await session.replaceVideo!(variant.url, variant.extension, binding => {
+          Object.assign(session, binding);
+          Object.assign(player, binding);
+        });
+        const selected = player.captions?.selected();
+        if (!signal.aborted && selected !== undefined && selected !== -1)
+          await player.captions!.select(selected).catch(() => onSubtitleError(t('library:trackError')));
+      }, signal);
+  }
+  return player;
 }
 
 interface MediaInput {
@@ -444,12 +463,26 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
         for (const [player, volume] of volumes) player.setVolume(volume);
       }
       signal.throwIfAborted();
-      const video = surface.querySelector('video')!;
+      let video = surface.querySelector('video')!;
+      let visual = new AbortController();
+      const visualTargets = () => {
+        const lifetime = AbortSignal.any([filterLife.signal, visual.signal]);
+        return { video, shaderTarget: webShaderTarget(video, lifetime), maskSource: browserMaskSource(video, lifetime) };
+      };
       if (!choices) releaseText = attachVideoTextTracks(video, textTracks);
       const audioTracks = { tracks: hybrid.tracks, selected: () => selected,
         async select(id: number) { await hybrid.selectAudio(id); selected = id; }, delay: hybrid.setAudioDelay };
-      return { filterTarget: browserPlaybackFilters({ video, pcm: hybrid.getPcmOutput, lifetime: filterLife.signal }),
-        video, shaderTarget: webShaderTarget(video, shaderSignal), maskSource: browserMaskSource(video, shaderSignal), chapters: hybrid.chapters, cuePreview: cuePreview(prepared?.player), destroy,
+      const filterTarget = browserPlaybackFilters({ video, pcm: hybrid.getPcmOutput, lifetime: filterLife.signal });
+      return { filterTarget, ...visualTargets(), chapters: hybrid.chapters, cuePreview: cuePreview(prepared?.player), destroy,
+        replaceVideo(input, extension, commit) {
+          return hybrid.replaceVideo(input, extension, element => {
+            visual.abort();
+            visual = new AbortController();
+            video = element;
+            filterTarget?.attachVideo(video);
+            commit(visualTargets());
+          });
+        },
         loadSubtitleFonts: fontLoader(() => hybrid.getVideoStreams()), statistics() {
         return { ...surfaceStatistics(video, t('player:companionAudio')), syncErrorMs: hybrid.getSyncErrorMs(),
           audioTrack: selectedAudioLabel(audioTracks) };

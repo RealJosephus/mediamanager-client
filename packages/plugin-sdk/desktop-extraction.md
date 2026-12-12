@@ -36,3 +36,35 @@ instance and avoid logging it. Use opaque quality IDs for pre-encoded variants.
 Pass the new URLs and an extended expiry back from `refreshStream` with
 the same playback ID, edition, quality, selected audio and protection state.
 The host owns the playback clock and reports only to the originating account.
+
+## Split audio and video
+
+For clear, seekable direct playback on a single timeline, set the prepared
+stream's `url` and `extension` to the audio-only resource. List its audio tracks
+in demux order with stable indices. Give each video-only representation a
+unique quality ID, and include the same ID in a preencoded quality option.
+A provider can return the following fields as part of its prepared stream.
+
+```ts
+{
+  url: audioUrl, extension: 'flac', hasAudio: true,
+  audioTracks: [{ index: 0 }], audioIndices: [0], audioIndex: 0,
+  selectedQualityId: 'hd',
+  qualities: [
+    { id: 'hd', label: '1080p', original: false, deliveryKind: 'preencoded' },
+    { id: 'sd', label: '480p', original: false, deliveryKind: 'preencoded' },
+  ],
+  separateVideo: [
+    { qualityId: 'hd', url: hdVideoUrl, extension: 'mp4' },
+    { qualityId: 'sd', url: sdVideoUrl, extension: 'mp4' },
+  ],
+}
+```
+
+Video URLs must use HTTPS or share the audio URL's HTTP origin. All resources
+must support seeking without extra authorization headers. Do not mix these
+variants with external audio files or Matroska windows. The player switches
+between these videos locally. Other quality options still use the provider's
+selection callback. On renewal, return fresh URLs for every video and keep
+the originally negotiated selection. The player restores the viewer's last
+confirmed local choice.
