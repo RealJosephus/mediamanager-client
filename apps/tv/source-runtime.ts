@@ -69,6 +69,6 @@ export function tvSources(programs: readonly TVProgram[], host: TVPluginHost) {
     }, owner);
     return [{ manifest: checked.manifest, loadModule: async () => module }];
   });
-  return { plugins: buildDiscoveredSourcePlugins(raw, { availableHostCapabilities: new Set(['rawHttpHeaders', 'crossSourceSyncHub']) }),
+  return { plugins: buildDiscoveredSourcePlugins(raw, { availableHostCapabilities: new Set(['rawHttpHeaders', 'tvRemote', 'crossSourceSyncHub']) }),
     async close() { closed = true; await Promise.all(Array.from(active, vm => vm.close())); } };
 }

@@ -4,12 +4,21 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createMemoryBackend, createScopedStorage, type SourceFetch, type SourceSession } from '../../packages/plugin-sdk/src/index.ts';
 import { providerAccess } from '../../packages/host-core/src/source-runtime.ts';
+import { buildDiscoveredSourcePlugins } from '../../packages/host-core/src/index.ts';
 import { portablePlugin } from '../../tools/portable-plugin.mjs';
 import { queryKey, signedQuery } from '../../packages/plugins/source-bilibili-api/query.mjs';
 
 const path = fileURLToPath(new URL('../../packages/plugins/source-bilibili-api/manifest.json', import.meta.url));
 const program = await portablePlugin(path);
 const packed = await import('data:text/javascript;base64,' + Buffer.from(program.code).toString('base64'));
+test('only the TV remote host discovers the native source, even with native HTTP elsewhere', () => {
+  const entries = [{ manifest: program.manifest, loadModule: async () => packed }];
+  assert.deepEqual(buildDiscoveredSourcePlugins(entries, {
+    availableHostCapabilities: new Set(['rawHttpHeaders', 'webEngine', 'sidecarProcess']),
+  }), []);
+  const tv = buildDiscoveredSourcePlugins(entries, { availableHostCapabilities: new Set(['rawHttpHeaders', 'tvRemote']) });
+  assert.deepEqual(tv.map(plugin => plugin.manifest.id), [program.manifest.id]);
+});
 const key = '0123456789abcdef'.repeat(2);
 const images = {
   img_url: 'https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png',

@@ -40,8 +40,11 @@ for (const engine of [chromium, webkit]) {
     }, video);
     const toggle = page.locator(button);
     await toggle.waitFor();
-    assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
     const target = page.locator('.bpx-player-container');
+    assert.equal(await target.evaluate(node => getComputedStyle(node).position), 'static');
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
     assert.deepEqual(await target.boundingBox(), { x: 0, y: 0, width: 850, height: 490 });
     await page.keyboard.press('Escape');
     assert.equal(await target.evaluate(node => getComputedStyle(node).position), 'static');
@@ -52,6 +55,7 @@ for (const engine of [chromium, webkit]) {
     assert.equal(await page.evaluate(() => document.documentElement.hasAttribute('data-mm-theater-page')), false);
     await page.evaluate(() => history.replaceState(null, '', '/bangumi/play/ep1'));
     await toggle.waitFor();
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
     assert.ok(await page.evaluate(() => window.original === document.querySelector('video')));
     assert.deepEqual(requests.filter(url => !url.endsWith('favicon.ico')), [watch, 'https://www.bilibili.com/video/av456/']);
     for (const url of ['https://passport.bilibili.com/video/av1/', 'https://notbilibili.com/video/av1/',

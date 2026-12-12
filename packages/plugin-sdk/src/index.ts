@@ -6,6 +6,7 @@ export type PluginSlot = 'source' | 'danmaku' | 'video-mask' | 'spatial-depth' |
 
 export type HostCapability =
   | 'rawHttpHeaders'
+  | 'tvRemote'
   | 'sidecarProcess'
   | 'vulkanFp16'
   | 'tfliteGpu'
@@ -1194,7 +1195,7 @@ export interface ScopedStorage {
 
 const VALID_SLOTS = new Set<string>(['source', 'danmaku', 'video-mask', 'spatial-depth', 'video-shader', 'playback-filter', 'workspace']);
 const VALID_HOST_CAPS = new Set<string>([
-  'rawHttpHeaders', 'sidecarProcess', 'vulkanFp16', 'tfliteGpu', 'webgl2', 'webgpu', 'videoShader', 'playbackFilter', 'crossSourceSyncHub', 'localFilesystem', 'webEngine',
+  'rawHttpHeaders', 'tvRemote', 'sidecarProcess', 'vulkanFp16', 'tfliteGpu', 'webgl2', 'webgpu', 'videoShader', 'playbackFilter', 'crossSourceSyncHub', 'localFilesystem', 'webEngine',
 ]);
 const VALID_SOURCE_CAPS = new Set<string>([
   'offlineDownload',

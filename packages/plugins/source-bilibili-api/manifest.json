@@ -1,12 +1,12 @@
 {
   "id": "source-bilibili-api",
-  "name": "Bilibili · Native playback",
+  "name": "Bilibili TV",
   "version": "1.0.0",
   "slot": "source",
   "entry": "catalog.mjs",
   "defaultEnabled": false,
   "sourceCapabilities": ["catalog", "metadata", "search", "playback", "qualitySelection", "deviceSignIn"],
-  "requiredHostCapabilities": ["rawHttpHeaders"],
+  "requiredHostCapabilities": ["rawHttpHeaders", "tvRemote"],
   "requestHeaders": ["user-agent"],
   "networkOrigins": ["https://api.bilibili.com", "https://passport.bilibili.com", "https://www.bilibili.com"],
   "sessionCookies": {

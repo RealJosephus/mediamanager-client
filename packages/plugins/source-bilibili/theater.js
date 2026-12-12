@@ -4,7 +4,7 @@
   const button = document.createElement('button');
   button.type = 'button';
   button.setAttribute('data-mm-theater-toggle', '');
-  let player, route, active = true;
+  let player, route, active = false;
   function show() {
     if (!player) return;
     player.toggleAttribute('data-mm-theater', active);
@@ -29,7 +29,7 @@
       || video.closest('#bilibili-player, #bofqi'));
     if (route === current && player === next && (!player || button.isConnected)) return;
     if (player) player.removeAttribute('data-mm-theater');
-    if (route !== current) active = true;
+    if (route !== current) active = false;
     route = current;
     player = next;
     if (player) {
