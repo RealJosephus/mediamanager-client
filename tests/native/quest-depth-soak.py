@@ -16,6 +16,7 @@ import shlex
 import subprocess
 import threading
 import time
+import zipfile
 
 
 TAG = "MMDepthSoak"
@@ -134,7 +135,46 @@ def check_apks(digests, apk):
         require(digest in digests, "The installed APK differs from the requested build")
 
 
-def verify(path, apk=None):
+def release_identity(apk, path):
+    """Match the installed distributor-signed APK against the CI payload inventory."""
+    require(apk is not None, "A release manifest requires the exact installed APK")
+    data = path.read_bytes()
+    release = json.loads(data)
+    require(release.get("schemaVersion") == 1 and release.get("target") == "android-quest"
+            and release.get("variant") == "arm64-v8a" and "tauri-quest" in release.get("hosts", []),
+            "Expected a Quest arm64 release manifest")
+    revision = release.get("clientRevision", "")
+    require(re.fullmatch(r"[a-f0-9]{40}", revision), "Missing client revision")
+    original = release["product"]["sha256"]
+    require(re.fullmatch(r"[a-f0-9]{64}", original), "Missing packaged APK hash")
+    members = release["members"]
+    required = {"AndroidManifest.xml", "classes.dex"} | {
+        "lib/arm64-v8a/" + name for name in (
+            "libmediamanager_quest.so", "libmediamanager_depth.so", "libncnn.so", "libopenxr_loader.so", "libmpv.so")}
+    require(required.issubset(members), "Missing playback or depth runtime in the release inventory")
+    # APK signature blocks do not change ZIP entries. APK v1 signing may also
+    # add a JAR manifest and signer files. Check any such entries already in CI.
+    signing = re.compile(r"META-INF/(?:MANIFEST\.MF|[A-Za-z0-9_-]{1,8}\.(?:SF|RSA|DSA|EC))")
+    seen = set()
+    with zipfile.ZipFile(apk) as archive:
+        for entry in archive.infolist():
+            if entry.is_dir():
+                continue
+            name = entry.filename
+            require(name not in seen, f"Duplicate APK member {name}")
+            seen.add(name)
+            if name not in members and signing.fullmatch(name):
+                continue
+            require(name in members and entry.file_size == members[name]["bytes"], f"Unexpected APK member {name}")
+            with archive.open(entry) as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            require(digest == members[name]["sha256"], f"Changed APK member {name}")
+    require(set(members).issubset(seen), "Missing members in installed APK")
+    return {"clientRevision": revision, "manifestSha256": hashlib.sha256(data).hexdigest(),
+            "productSha256": original, "memberCount": len(members)}
+
+
+def verify(path, apk=None, manifest=None):
     """Recompute a captured report. This checks consistency, not hardware provenance."""
     observation = Observation()
     pid = None
@@ -148,6 +188,9 @@ def verify(path, apk=None):
         device = read("device")
         check_device(device["properties"])
         check_apks(device["apkSha256"], apk)
+        if manifest or "release" in device:
+            require(manifest and len(device["apkSha256"]) == 1, "Expected one signed APK and its release manifest")
+            require(release_identity(apk, manifest) == device.get("release"), "Release evidence differs from the receipt")
         while not finished:
             row = read("sample")
             if pid is None:
@@ -179,13 +222,17 @@ def collect(args):
     require(installed and all(line.startswith("package:") for line in installed), "Install the client APK first")
     packages = [command("shell", "sha256sum", shlex.quote(line[8:])).split()[0] for line in installed]
     check_apks(packages, args.apk)
+    identity = {"properties": device, "apkSha256": packages}
+    if args.release_manifest:
+        require(len(packages) == 1, "Expected the single APK from the Quest distribution")
+        identity["release"] = release_identity(args.apk, args.release_manifest)
     original = prop("log.tag." + TAG)
     with args.output.open("x", encoding="utf-8") as output:
         def write(kind, data):
             output.write(json.dumps({"kind": kind, **data}, allow_nan=False) + "\n")
             output.flush()
 
-        write("device", {"properties": device, "apkSha256": packages})
+        write("device", identity)
         process = None
         try:
             command("shell", "setprop", "log.tag." + TAG, "DEBUG")
@@ -235,22 +282,36 @@ def collect(args):
             write("incomplete", {"reason": str(error) or "Interrupted"})
             raise
         finally:
-            if process is not None:
-                process.terminate()
-                process.wait(timeout=10)
-            command("shell", "setprop", "log.tag." + TAG, shlex.quote(original))
+            try:
+                if process is not None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=10)
+            finally:
+                command("shell", "setprop", "log.tag." + TAG, shlex.quote(original))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("output", type=Path, help="JSONL receipt file")
+    parser.add_argument("output", type=Path, nargs="?", help="JSONL receipt file")
     parser.add_argument("--verify", action="store_true", help="Recompute an existing report offline without ADB")
     parser.add_argument("--apk", type=Path, help="Require a matching SHA-256 for this exact client APK")
+    parser.add_argument("--release-manifest", type=Path, help="Check all installed APK members against build-manifest.json")
+    parser.add_argument("--check-build", action="store_true", help="Check the APK and release manifest without a device or receipt")
     parser.add_argument("--adb", default=os.environ.get("ADB", "adb"), help="Android Debug Bridge executable")
     parser.add_argument("--serial", help="ADB serial when multiple Android devices are connected")
     parser.add_argument("--start-timeout", type=int, default=300, help="Seconds allowed to open the movie and start the model")
     options = parser.parse_args()
-    if options.verify:
-        print(json.dumps(verify(options.output, options.apk), indent=2))
+    if options.check_build:
+        if options.output or options.verify or not options.apk or not options.release_manifest:
+            parser.error("--check-build requires only --apk and --release-manifest")
+        print(json.dumps(release_identity(options.apk, options.release_manifest), indent=2))
+    elif not options.output or options.release_manifest and not options.apk:
+        parser.error("Provide a receipt path, and use --apk with --release-manifest")
+    elif options.verify:
+        print(json.dumps(verify(options.output, options.apk, options.release_manifest), indent=2))
     else:
         collect(options)

@@ -4,6 +4,7 @@ import runpy
 import tempfile
 from pathlib import Path
 import unittest
+import zipfile
 
 
 soak = runpy.run_path(str(Path(__file__).with_name("quest-depth-soak.py")))
@@ -23,7 +24,49 @@ def sample(second):
                 completed=second * 25 + 1, eyePairs=second * 60 + 1, monoPairs=second // 5, thermalStatus=1)
 
 
+def release(work):
+    apk = Path(work) / "fixture.apk"
+    path = Path(work) / "build-manifest.json"
+    files = {"AndroidManifest.xml": b"app", "classes.dex": b"dex", "assets/spatial-depth/plugin/manifest.json": b"{}"}
+    for library in ("mediamanager_quest", "mediamanager_depth", "ncnn", "openxr_loader", "mpv"):
+        files[f"lib/arm64-v8a/lib{library}.so"] = library.encode()
+    with zipfile.ZipFile(apk, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    manifest = dict(schemaVersion=1, target="android-quest", hosts=["tauri-android", "tauri-quest"],
+                    variant="arm64-v8a", clientRevision="c" * 40,
+                    product={"sha256": hashlib.sha256(apk.read_bytes()).hexdigest()},
+                    members={name: {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+                             for name, data in files.items()})
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    return apk, path, files
+
+
 class ObservationTests(unittest.TestCase):
+    def test_build_matches_all_assets_before_and_after_signing(self):
+        with tempfile.TemporaryDirectory() as work:
+            apk, path, files = release(work)
+            expected = soak["release_identity"](apk, path)
+            self.assertEqual(expected["memberCount"], len(files))
+            with zipfile.ZipFile(apk, "a") as archive:
+                for name in ("MANIFEST.MF", "MY_KEY.SF", "MY_KEY.RSA"):
+                    archive.writestr("META-INF/" + name, b"signing metadata")
+            self.assertNotEqual(hashlib.sha256(apk.read_bytes()).hexdigest(), expected["productSha256"])
+            self.assertEqual(soak["release_identity"](apk, path), expected)
+            for changed in ({**files, "classes.dex": b"bad"}, {**files, "META-INF/other.dex": b"x"},
+                            {**files, "assets/plugin.js": b"x"}, {k: v for k, v in files.items() if not k.startswith("assets/")}):
+                with zipfile.ZipFile(apk, "w") as archive:
+                    for name, data in changed.items():
+                        archive.writestr(name, data)
+                with self.assertRaisesRegex(ValueError, "member"):
+                    soak["release_identity"](apk, path)
+            apk, path, _ = release(work)
+            original = json.loads(path.read_bytes())
+            for override in (dict(variant="x86_64"), dict(target="android"), dict(clientRevision="main"), dict(members={})):
+                path.write_text(json.dumps({**original, **override}), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    soak["release_identity"](apk, path)
+
     def test_requires_full_device_elapsed_time_and_measures_audio_at_the_queue(self):
         run = soak["Observation"]()
         for i in range(1800):
@@ -53,11 +96,12 @@ class ObservationTests(unittest.TestCase):
 
     def test_receipt_requires_same_process_complete_run_and_correct_apk(self):
         with tempfile.TemporaryDirectory() as work:
-            apk = Path(work) / "fixture.apk"
-            apk.write_bytes(b"fixture")
+            apk, manifest, _ = release(work)
+            with zipfile.ZipFile(apk, "a") as archive:
+                archive.writestr("META-INF/CERT.RSA", b"signing metadata")
             properties = {"ro.product.device": "eureka", "ro.product.model": "Quest 3",
                           "ro.product.manufacturer": "Meta", "ro.kernel.qemu": "", "ro.boot.qemu": ""}
-            records = [dict(kind="device", properties=properties,
+            records = [dict(kind="device", properties=properties, release=soak["release_identity"](apk, manifest),
                             apkSha256=[hashlib.sha256(apk.read_bytes()).hexdigest()])]
             run = soak["Observation"]()
             for second in range(0, 1801, 3):
@@ -69,9 +113,13 @@ class ObservationTests(unittest.TestCase):
 
             def verify(rows):
                 path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
-                return soak["verify"](path, apk)
+                return soak["verify"](path, apk, manifest)
 
             self.assertEqual(verify(records), run.result())
+            with self.assertRaisesRegex(ValueError, "release manifest"):
+                soak["verify"](path, apk)
+            with self.assertRaisesRegex(ValueError, "Release evidence"):
+                verify([{**records[0], "release": {}}, *records[1:]])
             with self.assertRaisesRegex(ValueError, "complete"):
                 verify(records[:-1])
             with self.assertRaisesRegex(ValueError, "process changed"):

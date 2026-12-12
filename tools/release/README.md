@@ -99,3 +99,23 @@ notarization and store submission use the distributor's credentials in a separat
 Compare a rebuild against the original member hashes and configuration. SDK versions,
 signatures, linker UUIDs and absolute build paths can affect byte identity. Only hashes
 measured in a particular run describe that run's outputs.
+
+## Quest 3 playback evidence
+
+Keep the original `build-manifest.json` from Actions and the exact APK installed after
+distributor signing. From the client checkout, use Python 3.11 or newer to match
+the uncompressed files to the release and record the headset session.
+
+```sh
+python tests/native/quest-depth-soak.py --check-build --apk signed.apk --release-manifest build-manifest.json
+python tests/native/quest-depth-soak.py session.jsonl --apk signed.apk --release-manifest build-manifest.json
+python tests/native/quest-depth-soak.py --verify session.jsonl --apk signed.apk --release-manifest build-manifest.json
+```
+
+Start the second command with an authorized headset connected through ADB.
+Enter immersive playback with ZipDepth enabled, wear the headset and play a 16:9
+SDR movie with cuts and sound at normal speed for at least 30 uninterrupted minutes.
+The collector records the installed package hash and checks each release member by
+size and SHA-256. It allows extra APK v1 signature files. The last command checks
+the recording offline. Use the distributor's signing tools separately to verify
+the signing identity. Keep the original device records for hardware review.

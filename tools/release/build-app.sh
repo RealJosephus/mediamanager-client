@@ -127,3 +127,7 @@ fi
 python -B tools/release/package.py "$target" "$variant" --product "$product" --work "$work" \
   --evidence "$evidence" --store "$npm_config_store_dir" --cache "$workspace/source-cache" \
   --out "$workspace/release" ${web[@]+"${web[@]}"}
+if [[ "$target" == android-quest ]]; then
+  python -B tests/native/quest-depth-soak.py --check-build --apk "$product" \
+    --release-manifest "$workspace/release/build-manifest.json"
+fi
