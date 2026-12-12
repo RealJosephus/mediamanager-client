@@ -38,6 +38,21 @@ public final class ProjectionActivity extends Activity {
     }
 
     private void exercise() throws Exception {
+        if (getIntent().getBooleanExtra("metadata", false)) {
+            verifyMetadata("right-first.mkv", "sbs2r", null);
+            verifyMetadata("top-first.mp4", "ab2l", null);
+            for (String extension : new String[]{".mp4", ".mkv"}) {
+                verifyMetadata("sphere" + extension, null, "equirectangular");
+                verifyMetadata("half" + extension, null, "half-equirectangular");
+                verifyMetadata("partial" + extension, null, "partial-equirectangular");
+                verifyMetadata("cube" + extension, null, "cubemap");
+            }
+            verifyMetadata("apple-half.mp4", null, "half-equirectangular");
+            verifyMetadata("apple-fisheye.mp4", null, "fisheye");
+            verifyMetadata("cube-unknown.mkv", null, "unknown");
+            Log.i("MMProjection", "Verified all 13 container layouts");
+            return;
+        }
         if (getIntent().hasExtra("eightK")) {
             HeadsetCodecTest.run(this, getIntent().getStringExtra("eightK"));
             return;
@@ -291,6 +306,44 @@ public final class ProjectionActivity extends Activity {
             Thread.sleep(8);
         }
         throw new AssertionError(name + " sought=" + sought + " pixels=" + Arrays.toString(actual) + " " + PlaybackSurface.info(player));
+    }
+
+    // Read the same fields as the library panel, after an actual picture is visible.
+    private void verifyMetadata(String name, String stereo, String projection) throws Exception {
+        File movie = movieFile(name);
+        try (ImageReader output = ImageReader.newInstance(128, 72, PixelFormat.RGBX_8888, 3,
+                 HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN)) {
+            long player = PlaybackSurface.attach(output.getSurface(), null, true);
+            try {
+                PlaybackSurface.resize(player, 128, 72);
+                PlaybackSurface.load(player, movie.getAbsolutePath(), 0.5, true);
+                long deadline = SystemClock.uptimeMillis() + 12000;
+                while (SystemClock.uptimeMillis() < deadline) {
+                    try (Image image = output.acquireLatestImage()) {
+                        if (image != null && near(pixel(image.getPlanes()[0], 64, 36), Color.GREEN)) {
+                            JSONObject stats = new JSONObject(PlaybackSurface.info(player));
+                            if (stereo != null) {
+                                if (!stereo.equals(stats.optString("stereoMode")) ||
+                                        !stats.isNull("projection") || !stats.isNull("projectionPose"))
+                                    throw new AssertionError(name + " " + stats);
+                            } else {
+                                org.json.JSONArray pose = stats.getJSONArray("projectionPose");
+                                int[] expected = name.startsWith("apple-") ? new int[3] : new int[]{30, -15, 45};
+                                if (!projection.equals(stats.optString("projection")) || pose.length() != 3 ||
+                                        ("cubemap".equals(projection) ? stats.optInt("cubePadding") != 4 : !stats.isNull("cubePadding")))
+                                    throw new AssertionError(name + " " + stats);
+                                for (int i = 0; i < 3; ++i)
+                                    if (pose.getDouble(i) != expected[i]) throw new AssertionError(name + " " + stats);
+                            }
+                            Log.i("MMProjection", name + " " + stats);
+                            return;
+                        }
+                    }
+                    SystemClock.sleep(10);
+                }
+                throw new AssertionError(name + " had no decoded image " + PlaybackSurface.info(player));
+            } finally { PlaybackSurface.release(player); }
+        }
     }
 
     private void verifyAnamorphicStereo() throws Exception {

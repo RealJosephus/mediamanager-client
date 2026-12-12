@@ -64,6 +64,7 @@ done
 echo "d21fc3938a813b6ce25efe890074b23d966a5828c9a3d33de7e8591a25dd2036  $out/assets/dolby-5.mp4" | sha256sum -c -
 echo "2cbedc36cf1ec2fdaaa54d26942ff93faeda4d4b2baf9fd25ee74bfebc15287e  $out/assets/dolby-8-1.mp4" | sha256sum -c -
 cp .test-input/multiview/movie/spatial.mov "$out/assets/spatial.mov"
+cp .test-input/multiview/movie/metadata/* "$out/assets/"
 python3 tests/native/android-mvc.py "$out/assets/stereo.mkv" "$out/assets/stereo.ssif"
 ffmpeg -v error -f lavfi -i 'color=red:s=256x144:r=4:d=2,drawbox=x=128:y=0:w=128:h=144:color=blue:t=fill,setsar=2/1' \
   -threads 1 -c:v libx264 -preset ultrafast -crf 12 "$out/assets/anamorphic.mp4"
@@ -177,6 +178,11 @@ done
 adb logcat -c
 adb shell am start -W -n dev.mediamanager.surfacetest/dev.mediamanager.playback.ProjectionActivity --ez compute true
 timeout 30 bash -c 'until adb logcat -d -s MMProjection:I | grep -F "Released sampled decoder buffers"; do sleep 0.5; done' || status=1
+adb logcat -d -s MMProjection:I AndroidRuntime:E
+adb shell am force-stop dev.mediamanager.surfacetest
+adb logcat -c
+adb shell am start -W -n dev.mediamanager.surfacetest/dev.mediamanager.playback.ProjectionActivity --ez metadata true
+timeout 90 bash -c 'until adb logcat -d -s MMProjection:I | grep -F "Verified all 13 container layouts"; do sleep 1; done' || status=1
 adb logcat -d -s MMProjection:I AndroidRuntime:E
 adb shell am force-stop dev.mediamanager.surfacetest
 adb logcat -c

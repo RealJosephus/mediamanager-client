@@ -38,10 +38,14 @@ jobs:
           /usr/bin/ffmpeg -version
       - name: Encode and independently decode both views of a spatial HEVC movie
         run: bash tests/native/build-multiview-fixture.sh .test-input/multiview /usr/bin
+      - name: Encode and probe stereo and spherical Matroska and MP4 metadata
+        run: python3 tests/native/stereo-fixtures.py /usr/bin .test-input/multiview/movie/metadata
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: spatial-hevc-movie
-          path: .test-input/multiview/movie/spatial.mov
+          path: |
+            .test-input/multiview/movie/spatial.mov
+            .test-input/multiview/movie/metadata/
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()

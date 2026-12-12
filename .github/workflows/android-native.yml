@@ -14,6 +14,7 @@ on:
       - '.github/workflows/spatial-fixture.yml'
       - 'tests/native/build-multiview-fixture.sh'
       - 'tests/native/multiview-fixture.py'
+      - 'tests/native/stereo-fixtures.py'
       - 'tests/native/hdr-fixtures.py'
       - 'tests/native/track-fixture.py'
       - '.github/actions/android-player/action.yml'
