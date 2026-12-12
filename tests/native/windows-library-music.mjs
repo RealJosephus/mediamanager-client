@@ -1,8 +1,22 @@
 import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
 import { once } from 'node:events';
 
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 const status = page => page.evaluate(() => window.__TAURI_INTERNALS__.invoke('playback_status'));
+
+// Poll resolved IPC responses in Node. An async predicate returning a Promise
+// can pass waitForFunction's in-page truthiness check before its result arrives.
+async function untilClock(page, predicate) {
+  const deadline = Date.now() + 15000;
+  let clock;
+  do {
+    clock = await status(page);
+    if (predicate(clock)) return clock;
+    await delay(25);
+  } while (Date.now() < deadline);
+  throw Error('Timed out waiting for the playback clock ' + JSON.stringify(clock));
+}
 
 export async function playNativeMusic(page, fixture) {
   await button(page, 'Local playback').click();
@@ -46,11 +60,11 @@ export async function restoreNativeMusic(page, fixture) {
   assert.deepEqual(fixture.opened, [fixture.intro, fixture.main]);
   await button(page, 'Play').click();
   await button(page, 'Pause').waitFor();
-  await page.waitForFunction(async () => (await window.__TAURI_INTERNALS__.invoke('playback_status')).time >= 8.15);
+  await untilClock(page, clock => !clock.paused && clock.time >= 8.15);
   await button(page, 'Pause').click();
   await button(page, 'Lyrics').click();
   await button(page, 'Coda').click();
-  await page.waitForFunction(async () => Math.abs((await window.__TAURI_INTERNALS__.invoke('playback_status')).time - 18.5) < 0.1);
+  await untilClock(page, clock => clock.paused && Math.abs(clock.time - 18.5) < 0.1);
   const field = page.getByRole('group', { name: 'Quality' });
   await field.getByRole('button', { expanded: false }).click();
   const [[original]] = await Promise.all([
@@ -70,14 +84,13 @@ export async function restoreNativeMusic(page, fixture) {
     button(page, 'Play').click()]);
   assert.equal(start.PlaySessionId, tail.PlaySessionId);
   assert.ok(Math.abs(start.PositionTicks / 1e7 - 18.5) < 0.5);
-  await page.waitForFunction(async () => (await window.__TAURI_INTERNALS__.invoke('playback_status')).time > 3.75);
-  const running = await status(page);
+  const running = await untilClock(page, clock => clock.trackRevision === paused.trackRevision && !clock.paused && clock.time > 3.75);
   const [[stop]] = await Promise.all([once(fixture.events, 'Sessions/Playing/Stopped', { signal: AbortSignal.timeout(15000) }),
     button(page, 'Stop playback').click()]);
   assert.equal(stop.PlaySessionId, tail.PlaySessionId);
   console.log('Native MP3 clock', JSON.stringify({ start: start.PositionTicks, stop: stop.PositionTicks, paused: paused.time, running: running.time,
     reports: fixture.reports.filter(r => r.PlaySessionId === tail.PlaySessionId).map(r => [r.path, r.PositionTicks]) }));
-  assert.ok(stop.PositionTicks > start.PositionTicks && stop.PositionTicks >= 187_500_000);
+  assert.ok(stop.PositionTicks > start.PositionTicks && stop.PositionTicks >= 187_500_000 && stop.PositionTicks >= (15 + running.time - 0.01) * 1e7);
   assert.deepEqual(fixture.opened, [fixture.intro, fixture.main, fixture.main, fixture.main]);
   assert.equal(new Set(fixture.reports.map(event => event.PlaySessionId)).size, 4);
   await button(page, 'Back').click();
