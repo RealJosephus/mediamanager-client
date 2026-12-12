@@ -533,7 +533,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
       const canTranscodeAudio = policy?.EnableAudioPlaybackTranscoding !== false && profiles.some(profile => profile.contentType === 'audio/mpeg');
       const rate = musicBudget(options.qualityId, canTranscodeAudio, options.preferredTier);
       const plan = { StartTimeTicks: ticks(position), MediaSourceId: options.mediaSourceId,
-        MaxStreamingBitrate: rate ?? 2147483647, EnableDirectPlay: !rate, EnableDirectStream: false,
+        MaxStreamingBitrate: rate ?? 2147483647, EnableDirectPlay: !rate || !options.qualityId, EnableDirectStream: false,
         EnableTranscoding: canTranscodeAudio, AllowAudioStreamCopy: rate ? false : undefined };
       await finish().catch(() => undefined);
       const info = await playbackInfo(itemId, plan, {
@@ -553,7 +553,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
         const containers = String(source.Container ?? '').toLowerCase().split(',');
         const compatible = profiles.find(profile =>
           profile.containers.some(container => containers.includes(container)) && profile.audioCodecs.includes(String(audio.Codec).toLowerCase()));
-        const direct = !rate && source.SupportsDirectPlay === true ? compatible : undefined;
+        const direct = plan.EnableDirectPlay && source.SupportsDirectPlay === true ? compatible : undefined;
         let url;
         if (direct) {
           url = new URL('Audio/' + encodeURIComponent(itemId) + '/stream', root);
@@ -576,7 +576,8 @@ export async function connectEmby({ address, username, password, deviceId, clien
           canTranscodeAudio && source.SupportsTranscoding === true, audio.Codec, audio.BitRate);
         playback = { id: info.PlaySessionId, itemId, sourceId: source.Id, playMethod: direct ? 'DirectPlay' : 'Transcode',
           activeEncoding: !direct, started: false, position, paused: true };
-        const quality = rate ? 'mp3:' + rate : direct && (options.qualityId !== 'auto' || !source.SupportsTranscoding) ? 'original' : 'auto';
+        const quality = direct ? options.qualityId === 'auto' && source.SupportsTranscoding ? 'auto' : 'original'
+          : rate ? 'mp3:' + rate : 'auto';
         return { id: playback.id, mediaSourceId: playback.sourceId, url: url.href, playMethod: playback.playMethod,
           contentType: direct ? direct.contentType : 'audio/mpeg', isHls: false, hasAudio: true,
           audioIndex, audioIndices, audioTracks: audioIndices.map(index => ({ index })),

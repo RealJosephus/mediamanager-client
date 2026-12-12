@@ -96,27 +96,37 @@ export function musicBudget(qualityId, permitted, preference) {
  * @param {boolean} transcode
  * @param {unknown} codec
  * @param {unknown} bitrate
+ * @param {number} [ceiling]
  * @returns {QualityOption[]}
  */
-export function musicQualities(original, transcode, codec, bitrate) {
+export function musicQualities(original, transcode, codec, bitrate, ceiling = Infinity) {
   /** @type {QualityOption[]} */
   const result = [];
   if (original) result.push({ id: 'original', tierHint: 'original', original: true, label: '',
     deliveryKind: 'original', codec: typeof codec === 'string' ? codec : undefined, bitrate: positive(bitrate) });
   if (transcode) {
     result.push({ id: 'auto', tierHint: 'auto', original: false, auto: true, label: '', deliveryKind: 'transcode' });
-    for (const rate of musicRates) result.push({ id: 'mp3:' + rate, bitrate: rate, label: 'MP3 · ' + (rate / 1000) + ' kbps',
+    for (const rate of musicRates) if (rate <= ceiling) result.push({ id: 'mp3:' + rate, bitrate: rate, label: 'MP3 · ' + (rate / 1000) + ' kbps',
       tierHint: 'audio', original: false, deliveryKind: 'transcode', codec: 'mp3' });
   }
   return result;
 }
 
-/** @param {URL} url @param {number} positionTicks */
-export function musicTimelineStart(url, positionTicks) {
+/** @param {unknown} channels */
+export function mp3Ceiling(channels) {
+  return channels === 1 ? 128000 : channels === 2 ? 256000 : 320000;
+}
+
+/** @param {URL} url @param {number} positionTicks @param {unknown} [runtimeTicks] */
+export function musicTimelineStart(url, positionTicks, runtimeTicks) {
   const values = [...url.searchParams].filter(([key]) => key.toLowerCase() === 'starttimeticks');
   if (!values.length) return;
   const start = values[0]?.[1] ?? '';
   if (values.length !== 1 || !/^\d+$/.test(start) || !Number.isSafeInteger(Number(start)) || Number(start) > positionTicks)
     throw Error('response');
-  return Number(start) / 10000;
+  // Some encoders retain at least five seconds of input so their muxer
+  // receives packets. The remaining distance is a local decoder seek.
+  const runtime = Number(runtimeTicks);
+  const ceiling = Number.isSafeInteger(runtime) && runtime > 0 ? Math.max(0, runtime - 50000000) : Infinity;
+  return Math.min(Number(start), ceiling) / 10000;
 }

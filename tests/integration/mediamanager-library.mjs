@@ -168,6 +168,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       const original = await catalog.prepareTrack(song.id, musicProfiles);
       assert.equal(original.playMethod, 'DirectPlay');
       assert.ok(original.qualities.some(option => option.id === 'mp3:128000'));
+      assert.equal(original.qualities.some(option => option.id === 'mp3:320000'), false, 'stereo MP3 ceiling');
       await catalog.update(original.id, 'start', 0, false);
       await catalog.update(original.id, 'stop', 6.125, true);
       const encoded = await catalog.prepareTrack(song.id, musicProfiles,
@@ -191,8 +192,17 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.ok(Math.abs(cycles - 880) <= 3, 'expected the second passage, measured ' + cycles + ' Hz');
       await catalog.update(encoded.id, 'start', 6.125, false);
       await catalog.update(encoded.id, 'stop', 8, true);
+      const tail = await catalog.prepareTrack(song.id, musicProfiles,
+        { positionMs: 14500, qualityId: 'mp3:96000', mediaSourceId: original.mediaSourceId });
+      assert.equal(tail.timelineStartMs, 11000);
+      const tailResponse = await fetch(tail.url, { signal: AbortSignal.timeout(20000) });
+      assert.equal(tailResponse.status, 200);
+      const last = execFileSync('ffmpeg', ['-v', 'error', '-f', 'mp3', '-i', 'pipe:0', '-f', 's16le', '-ar', '48000', '-ac', '1', 'pipe:1'],
+        { input: Buffer.from(await tailResponse.arrayBuffer()) });
+      assert.ok(Math.abs(last.length / 96000 - 5) < 0.15, 'seek clamp must be reflected in the timeline origin');
+      await catalog.update(tail.id, 'stop', 14.5, true);
       const resumed = await catalog.prepareTrack(song.id, musicProfiles,
-        { positionMs: 8000, qualityId: 'original', mediaSourceId: original.mediaSourceId });
+        { positionMs: 14500, qualityId: 'original', mediaSourceId: original.mediaSourceId });
       assert.equal(resumed.mediaSourceId, original.mediaSourceId);
       assert.equal(resumed.playMethod, 'DirectPlay');
       await catalog.update(resumed.id, 'stop', 8, true);

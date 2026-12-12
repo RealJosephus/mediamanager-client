@@ -1,5 +1,5 @@
 // @ts-check
-import { buildQualities, qualityBudget, musicBudget, musicQualities, musicTimelineStart } from '../library-quality.mjs';
+import { buildQualities, qualityBudget, musicBudget, musicQualities, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
 import { isManagementIdentity, authorizationHeader } from '../media-browser-auth.mjs';
@@ -518,7 +518,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
       const canTranscodeAudio = policy?.EnableAudioPlaybackTranscoding !== false && profiles.some(profile => profile.contentType === 'audio/mpeg');
       const rate = musicBudget(options.qualityId, canTranscodeAudio, options.preferredTier);
       const plan = { StartTimeTicks: ticks(position), MediaSourceId: options.mediaSourceId,
-        MaxStreamingBitrate: rate ?? 2147483647, EnableDirectPlay: !rate, EnableDirectStream: false,
+        MaxStreamingBitrate: rate ?? 2147483647, EnableDirectPlay: !rate || !options.qualityId, EnableDirectStream: false,
         EnableTranscoding: canTranscodeAudio, AllowAudioStreamCopy: rate ? false : undefined };
       await finish().catch(() => undefined);
       const info = await (await request('Items/' + encodeURIComponent(itemId) + '/PlaybackInfo', {
@@ -531,7 +531,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
       if (typeof info?.PlaySessionId !== 'string' || !info.PlaySessionId.trim() || !Array.isArray(info.MediaSources)) throw new Error('response');
       for (const source of info.MediaSources) {
         if (typeof source?.Id !== 'string' || !source.Id || source.RequiresOpening || options.mediaSourceId && options.mediaSourceId !== source.Id) continue;
-        /** @type {{ Type: string, Codec?: string, BitRate?: number, Index?: number, IsAttachedPic?: boolean, IsDefault?: boolean }[]} */
+        /** @type {{ Type: string, Codec?: string, BitRate?: number, Channels?: number, Index?: number, IsAttachedPic?: boolean, IsDefault?: boolean }[]} */
         const streams = Array.isArray(source.MediaStreams) ? source.MediaStreams : [];
         const audioStreams = streams.filter(stream => stream?.Type === 'Audio');
         const audio = audioStreams.find(stream => stream.Index === source.DefaultAudioStreamIndex)
@@ -540,7 +540,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
         const containers = String(source.Container ?? '').toLowerCase().split(',');
         const compatible = profiles.find(profile =>
           profile.containers.some(container => containers.includes(container)) && profile.audioCodecs.includes(String(audio.Codec).toLowerCase()));
-        const direct = !rate && source.SupportsDirectPlay === true ? compatible : undefined;
+        const direct = plan.EnableDirectPlay && source.SupportsDirectPlay === true ? compatible : undefined;
         let url;
         if (direct) {
           url = new URL('Audio/' + encodeURIComponent(itemId) + '/stream', root);
@@ -558,12 +558,14 @@ export async function connectJellyfin({ address, username, password, deviceId, c
         } else continue;
         const audioIndices = audioStreams.flatMap(stream => typeof stream.Index === 'number' && Number.isSafeInteger(stream.Index) && stream.Index >= 0 ? [stream.Index] : []);
         const audioIndex = audio.Index !== undefined && audioIndices.includes(audio.Index) ? audio.Index : undefined;
-        const timelineStartMs = direct ? undefined : musicTimelineStart(url, plan.StartTimeTicks);
+        const timelineStartMs = direct ? undefined : musicTimelineStart(url, plan.StartTimeTicks, source.RunTimeTicks);
+        const ceiling = mp3Ceiling(audio.Channels);
         const qualities = musicQualities(Boolean(direct || (rate && compatible)),
-          canTranscodeAudio && source.SupportsTranscoding === true, audio.Codec, audio.BitRate);
+          canTranscodeAudio && source.SupportsTranscoding === true, audio.Codec, audio.BitRate, ceiling);
         playback = { id: info.PlaySessionId, itemId, sourceId: source.Id, playMethod: direct ? 'DirectPlay' : 'Transcode',
           activeEncoding: !direct, started: false, position, paused: true };
-        const quality = rate ? 'mp3:' + rate : direct && (options.qualityId !== 'auto' || !source.SupportsTranscoding) ? 'original' : 'auto';
+        const quality = direct ? options.qualityId === 'auto' && source.SupportsTranscoding ? 'auto' : 'original'
+          : rate ? 'mp3:' + Math.min(rate, ceiling) : 'auto';
         return { id: playback.id, mediaSourceId: playback.sourceId, url: url.href, playMethod: playback.playMethod,
           contentType: direct ? direct.contentType : 'audio/mpeg', isHls: false, hasAudio: true,
           audioIndex, audioIndices, audioTracks: audioIndices.map(index => ({ index })),
