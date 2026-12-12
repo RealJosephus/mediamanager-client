@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { pageSpread } from '../../../packages/app-state/src/reading.ts';
 import { bookProgress, epubPagePosition } from '../../../apps/tv/reader/session.ts';
 import { epubRuns, epubSpine, memberPath, resumeSection, sectionPage } from '../../../apps/tv/reader/epub.ts';
+
+test('spreads retain the current leaf across rotation and never skip an odd final page', () => {
+  assert.deepEqual(pageSpread(1, 5, true), { pages: [0, 1], previous: undefined, next: 2 });
+  assert.deepEqual(pageSpread(1, 5, false), { pages: [1], previous: 0, next: 2 });
+  assert.deepEqual(pageSpread(3, 5, true), { pages: [2, 3], previous: 0, next: 4 });
+  assert.deepEqual(pageSpread(4, 5, true), { pages: [4], previous: 2, next: undefined });
+  assert.deepEqual(pageSpread(0, 1, true), { pages: [0], previous: undefined, next: undefined });
+});
 
 test('slow and failed progress writes preserve the last visible page on exit', async () => {
   const first = Promise.withResolvers<void>(), writes: unknown[] = [];

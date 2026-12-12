@@ -88,7 +88,7 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .content { display: grid; grid-template-columns: minmax(0, 1fr) minmax(190px, 23%); gap: clamp(20px, 3.5vw, 56px); padding-top: clamp(32px, 7vh, 84px); }
 .now h1 { margin: 0 0 22px; font-size: clamp(24px, 3.6vw, 48px); }
 .stage { isolation: isolate; position: relative; aspect-ratio: 16 / 9; background: #000; color: #e5e5ea; }
-.stage, .native-stage {
+.stage, .native-stage, .book-reader {
   --safe-left: max(env(safe-area-inset-left, 0px), var(--host-left, 0px));
   --safe-right: max(env(safe-area-inset-right, 0px), var(--host-right, 0px));
   --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--host-bottom, 0px));
@@ -223,12 +223,39 @@ aside button[aria-current] { background: #1d1d1f; }
 .metadata-only-notice { margin-block: 12px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--color-line); background: #1c1c1e; color: var(--color-secondary-ink); }
 @media (max-width: 760px) { .content { grid-template-columns: 1fr; } .controls { gap: 0; --edge-gap: 4px; } }
 .book-reader .library-heading { justify-content: flex-start; }
-.reader-surface { min-height: 16rem; height: min(68dvh, 60rem); display: flex; justify-content: start; overflow: auto; background: #171719; }
-.reader-epub { background: #fff; color: #141414; }
+.book-reader .library-heading h1 { flex: 1 1 8rem; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.book-reader .secondary { min-height: 44px; }
+.book-reader button[aria-pressed=true] { background: #f5f5f7; color: #141416; }
+.reader-surface { min-height: 16rem; height: min(68dvh, 60rem); display: flex; justify-content: safe center; overflow: auto; background: var(--paper); color: var(--paper-ink); }
+.reader-surface:focus-visible { outline: 2px solid #6395d3; outline-offset: -2px; }
+.reader-comic { background: #000; }
 .reader-surface foliate-view { display: block; width: 100%; height: 100%; }
-.reader-surface img { max-width: 100%; max-height: 100%; object-fit: contain; margin: auto; }
+.reader-leaf { display: flex; flex: none; align-items: safe center; justify-content: safe center; height: 100%; }
+.reader-comic .reader-leaf { width: 100%; }
+.reader-comic.paired .reader-leaf { width: 50%; }
+.reader-leaf img { max-width: 100%; max-height: 100%; object-fit: contain; margin: auto; }
+.reader-comic .reader-leaf:first-child:not(:last-child) img { margin-inline-end: 0; }
+.reader-comic .reader-leaf + .reader-leaf img { margin-inline-start: 0; }
 .reader-controls { display: flex; align-items: end; flex-wrap: wrap; gap: .75rem; margin-block: 1rem; }
 .reader-controls input[type=number] { width: 6rem; }
+.reader-controls .choice-list { inset-block: auto 100%; }
+.book-reader.expanded { position: fixed; inset: 0; z-index: 20; background: var(--paper); isolation: isolate; overflow: hidden; }
+.book-reader.expanded .reader-surface { height: 100%; min-height: 0; }
+.book-reader.expanded > :is(.library-heading, .reader-controls, .error) {
+  position: absolute; z-index: 1; inset-inline: 0; margin: 0; background: #0a0a0ae8; color: #f5f5f7;
+  padding: .65rem max(12px, var(--safe-right)) .65rem max(12px, var(--safe-left));
+}
+.book-reader.expanded .library-heading { top: 0; padding-top: max(10px, env(safe-area-inset-top, 0px), var(--host-top, 0px)); }
+.book-reader.expanded .library-heading h1 { font-size: 1.15rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.book-reader.expanded .reader-controls { bottom: 0; padding-bottom: max(10px, var(--safe-bottom)); max-height: 46%; overflow: auto; justify-content: center; }
+.book-reader.expanded .reader-controls .choice-list { position: static; max-width: 100%; }
+.book-reader.expanded .error { top: 42%; color: #fca5a5; }
+.book-reader.inactive .reader-surface, .book-reader.inactive .reader-surface * { cursor: none; }
+.book-reader.inactive > :is(.library-heading, .reader-controls):not(:has(:focus-visible, input:focus, [role=listbox])) { opacity: 0; pointer-events: none; }
+@media (max-width: 540px) {
+  .book-reader.expanded .secondary { padding-inline: .75rem; }
+  .book-reader.expanded .library-heading h1 { order: 1; flex-basis: 100%; }
+}
 .reader-password { margin: auto; padding: 1rem; background: #171719; color: #f5f5f7; border-radius: 12px; }
 .reader-password form { display: grid; gap: 1rem; }
 @media (max-width: 400px) {

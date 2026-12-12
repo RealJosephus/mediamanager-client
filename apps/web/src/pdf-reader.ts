@@ -4,7 +4,8 @@ import './pdf-text-layer.css';
 
 export interface PdfReader {
   count: number;
-  load(index: number, container: HTMLElement, width: number, signal: AbortSignal, height?: number): Promise<void>;
+  load(index: number, container: HTMLElement, width: number, signal: AbortSignal, height?: number,
+    pageColors?: { foreground: string; background: string }): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -59,7 +60,7 @@ export async function openPdf(book: ReaderBook, signal: AbortSignal, password: (
   catch (error) { await close().catch(() => {}); throw error; }
   return {
     count: documentSource.numPages,
-    async load(index, container, available, localSignal, height = Infinity) {
+    async load(index, container, available, localSignal, height = Infinity, pageColors) {
       const page = await Promise.race([documentSource.getPage(index + 1), failed.promise]);
       localSignal.throwIfAborted();
       const initial = page.getViewport({ scale: 1 });
@@ -80,7 +81,7 @@ export async function openPdf(book: ReaderBook, signal: AbortSignal, password: (
       function cancel() { render?.cancel(); textLayer.cancel(); }
       localSignal.addEventListener('abort', cancel, { once: true });
       try {
-        render = page.render({ canvas, viewport, transform: [ratio, 0, 0, ratio, 0, 0] });
+        render = page.render({ canvas, viewport, pageColors, transform: [ratio, 0, 0, ratio, 0, 0] });
         await Promise.race([Promise.all([render.promise, textLayer.render()]), failed.promise]);
         localSignal.throwIfAborted();
         container.replaceChildren(paper);

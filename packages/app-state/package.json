@@ -16,6 +16,7 @@
     "./music-playback": "./src/music-playback.ts",
     "./playback-filters": "./src/playback-filters.ts",
     "./photos": "./src/photos.ts",
+    "./reading": "./src/reading.ts",
     "./render-stage": "./src/render-stage.ts",
     "./quality-preferences": "./src/quality-preferences.ts",
     "./renditions": "./src/renditions.ts",

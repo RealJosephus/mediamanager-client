@@ -1,6 +1,8 @@
+import { pageSpread, readingColors, type ReadingTheme } from '@mediamanager/app-state/reading';
+import { useReaderDisplay } from './reader-display';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceBookProgressInput } from '@mediamanager/plugin-sdk';
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type RefObject } from 'react';
 import type { openLibrarySource, LibraryBook } from './library-source';
 import type { ComicReader } from './comic-reader';
 import type { PdfReader } from './pdf-reader';
@@ -29,6 +31,34 @@ export default function BookReader({ book, source, release, back }: {
   const reports = useRef(Promise.resolve()), timer = useRef<number | undefined>(undefined), mounted = useRef(false);
   const acceptedPage = useRef<number | undefined>(undefined), keyboard = useRef<(event: KeyboardEvent) => void>(() => {});
   const finishedRef = useRef(book.finished === true), closeReader = useRef<(() => Promise<void>) | undefined>(undefined);
+
+  const [theme, setTheme] = useState<ReadingTheme>('light');
+  const [twoPages, setTwoPages] = useState(false), [height, setHeight] = useState(0);
+  const [landscape, setLandscape] = useState(() => matchMedia('(min-width: 640px) and (orientation: landscape)').matches);
+  const { stage, expanded, inactive, toggle, wake } = useReaderDisplay(reader && !busy && !prompt && !error ? book.id : null, surface);
+  const total = reader?.mode === 'epub' ? undefined : reader?.book.count;
+  const paired = twoPages && landscape && width >= 480;
+  const spread = pageSpread(page, total ?? 0, paired);
+  const { paper, ink } = readingColors(theme);
+  useEffect(() => {
+    const media = matchMedia('(min-width: 640px) and (orientation: landscape)');
+    const update = () => setLandscape(media.matches);
+    media.addEventListener('change', update);
+    update();
+    return () => media.removeEventListener('change', update);
+  }, []);
+  useEffect(() => {
+    if (reader?.mode === 'epub') reader.book.appearance(theme, inactive);
+  }, [reader, theme, inactive]);
+
+  useEffect(() => {
+    if (reader?.mode !== 'epub') return;
+    const { renderer } = reader.book.view;
+    const columns = paired ? '2' : '1';
+    const columnWidth = paired ? Math.max(240, Math.floor(width / 2)) + 'px' : '720px';
+    if (renderer.getAttribute('max-column-count') !== columns) renderer.setAttribute('max-column-count', columns);
+    if (renderer.getAttribute('max-inline-size') !== columnWidth) renderer.setAttribute('max-inline-size', columnWidth);
+  }, [reader, paired, width]);
 
   function flush() {
     window.clearTimeout(timer.current);
@@ -76,7 +106,11 @@ export default function BookReader({ book, source, release, back }: {
     const signal = controller.signal;
     const host = surface.current;
     if (!host) return;
-    const resize = new ResizeObserver(entries => setWidth(entries[0]?.contentRect.width ?? 0));
+    const resize = new ResizeObserver(entries => {
+      const area = entries[0]?.contentRect;
+      setWidth(Math.floor(area?.width ?? 0));
+      setHeight(Math.floor(area?.height ?? 0));
+    });
     resize.observe(host);
     let activeReader: Reader | undefined, closing: Promise<void> | undefined;
     const shutdown = () => closing ??= (async () => {
@@ -95,7 +129,7 @@ export default function BookReader({ book, source, release, back }: {
           const epub = await openEpub(book, host, signal, fraction => {
             setFraction(fraction);
             remember({ fraction }, initialized);
-          }, event => keyboard.current(event));
+          }, event => keyboard.current(event), wake);
           activeReader = { mode: 'epub', book: epub };
         } else if (book.format === 'pdf') {
           const { openPdf } = await import('./pdf-reader');
@@ -123,7 +157,7 @@ export default function BookReader({ book, source, release, back }: {
       }
     })();
     return () => { void shutdown().catch(() => undefined); };
-  }, [book]);
+  }, [book, wake]);
 
   useEffect(() => {
     if (!prompt) return;
@@ -137,22 +171,34 @@ export default function BookReader({ book, source, release, back }: {
     if (!reader || reader.mode === 'epub' || !host || (reader.mode === 'pdf' && width <= 0)) return;
     const controller = new AbortController();
     const { signal } = controller;
-    let url: string | undefined;
+    const urls: string[] = [];
     setBusy(true);
     void (async () => {
       try {
-        if (reader.mode === 'pdf') await reader.book.load(page, host, Math.max(160, Math.floor(width * zoom / 100)), signal);
-        else {
-          const blob = await reader.book.load(page, signal);
+        const pages = document.createDocumentFragment();
+        const available = Math.max(160, Math.floor(width * zoom / (paired ? 200 : 100)));
+        const limit = paired || expanded ? Math.max(1, Math.floor(height * zoom / 100)) : Infinity;
+        // A solid archive can only extract one entry at a time. Publish both pages together.
+        for (const index of spread.pages) {
+          const leaf = document.createElement('div');
+          leaf.className = 'reader-leaf';
+          if (reader.mode === 'pdf') await reader.book.load(index, leaf, available, signal, limit,
+            theme === 'light' ? undefined : { foreground: ink, background: paper });
+          else {
+            const blob = await reader.book.load(index, signal);
+            signal.throwIfAborted();
+            const url = URL.createObjectURL(blob);
+            urls.push(url);
+            const image = new Image();
+            image.src = url;
+            image.alt = t('library:readerPageImage', { page: index + 1 });
+            await image.decode();
+            leaf.append(image);
+          }
           signal.throwIfAborted();
-          url = URL.createObjectURL(blob);
-          const image = new Image();
-          image.src = url;
-          image.alt = t('library:readerPageImage', { page: page + 1 });
-          await image.decode();
-          signal.throwIfAborted();
-          host.replaceChildren(image);
+          pages.append(leaf);
         }
+        host.replaceChildren(pages);
         host.scrollTo(0, 0);
         const previous = acceptedPage.current;
         acceptedPage.current = page;
@@ -163,19 +209,26 @@ export default function BookReader({ book, source, release, back }: {
         if (!signal.aborted) setBusy(false);
       }
     })();
-    return () => { controller.abort(); if (url) URL.revokeObjectURL(url); };
-  }, [reader, page, width, zoom, t]);
+    return () => { controller.abort(); for (const url of urls) URL.revokeObjectURL(url); };
+  }, [reader, page, width, height, zoom, paired, expanded, theme, t]);
 
   function navigate(forward: boolean) {
     if (!reader || busy) return;
     if (reader.mode === 'epub') {
       const go = forward ? reader.book.view.next() : reader.book.view.prev();
       void go.catch(() => setError('library:readerError'));
-    } else setPage(value => Math.max(0, Math.min(reader.book.count - 1, value + (forward ? 1 : -1))));
+    } else {
+      const target = forward ? spread.next : spread.previous;
+      if (target !== undefined) setPage(target);
+    }
   }
   keyboard.current = event => {
-    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
-      (event.target as Element | null)?.closest?.('input,button,[role=option],a,textarea,select')) return;
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || prompt) return;
+    if (expanded && event.key === 'Escape' && !stage.current?.querySelector('[role=listbox]')) {
+      event.preventDefault(); toggle(); return;
+    }
+    if ((event.target as Element | null)?.closest?.('input,button,[role=option],a,textarea,select')) return;
+    if (event.key.toLowerCase() === 'f' && !event.repeat) { event.preventDefault(); toggle(); return; }
     if (event.key === 'PageDown' || event.key === 'ArrowRight' || event.key === 'PageUp' || event.key === 'ArrowLeft') {
       event.preventDefault();
       const next = event.key === 'PageDown' || (event.key === (heading.current?.closest('[dir=rtl]') ? 'ArrowLeft' : 'ArrowRight'));
@@ -199,7 +252,6 @@ export default function BookReader({ book, source, release, back }: {
     try { await close(); } catch { /* The position is still retained by the source's local storage. */ }
     if (mounted.current) back();
   }
-  const total = reader?.mode === 'epub' ? undefined : reader?.book.count;
   const toc: { value: string; label: string }[] = [];
   function collect(entries: EpubReader['toc'], depth = 0) {
     for (const entry of entries) {
@@ -208,14 +260,19 @@ export default function BookReader({ book, source, release, back }: {
     }
   }
   if (reader?.mode === 'epub') collect(reader.book.toc);
-  return <article className="book-reader" aria-busy={busy} onKeyDown={event => keyboard.current(event.nativeEvent)}>
+  return <article ref={stage} className={'book-reader' + (expanded ? ' expanded' : '') + (inactive ? ' inactive' : '')}
+    data-paper={theme} style={{ '--paper': paper, '--paper-ink': ink } as CSSProperties}
+    aria-busy={busy} onKeyDown={event => keyboard.current(event.nativeEvent)}>
     <header className="library-heading">
       <button className="secondary" disabled={exiting} onClick={() => void exit()}>{t('library:backToBooks')}</button>
       <h1 ref={heading} tabIndex={-1} dir="auto">{book.title}</h1>
+      <button className="secondary" aria-keyshortcuts="F" aria-pressed={expanded} onClick={toggle}>
+        {expanded ? 'Exit full screen' : 'Full screen'}</button>
     </header>
-    <div className={'reader-surface' + (book.format === 'epub' ? ' reader-epub' : '')} ref={surface} tabIndex={0} aria-label={t('library:readerContent')} />
+    <div className={'reader-surface reader-' + (reader?.mode ?? book.format) + (paired ? ' paired' : '')} ref={surface}
+      tabIndex={0} aria-label={t('library:readerContent')} />
     {reader && <div className="reader-controls">
-      <button className="secondary" disabled={busy || page === 0 && reader.mode !== 'epub'} onClick={() => navigate(false)}>{t('library:readerPrevious')}</button>
+      <button className="secondary" disabled={busy || spread.previous === undefined && reader.mode !== 'epub'} onClick={() => navigate(false)}>{t('library:readerPrevious')}</button>
       {total !== undefined ? <>
         <label>{t('library:readerPage', { total })}<input type="number" min="1" max={total} onChange={event => {
           const next = event.currentTarget.valueAsNumber;
@@ -226,10 +283,14 @@ export default function BookReader({ book, source, release, back }: {
           const target = Number(event.currentTarget.value) / 1000;
           if (reader.mode === 'epub') void reader.book.view.goToFraction(target).catch(() => setError('library:readerError'));
         }} /></label>}
-      <button className="secondary" disabled={busy || total !== undefined && page >= total - 1} onClick={() => navigate(true)}>{t('library:readerNext')}</button>
+      <button className="secondary" disabled={busy || total !== undefined && spread.next === undefined} onClick={() => navigate(true)}>{t('library:readerNext')}</button>
       {toc.length > 0 && <ChoiceMenu<string> label={t('library:readerContents')} choices={toc} onChange={href => {
         if (reader.mode === 'epub') void reader.book.view.goTo(href).catch(() => setError('library:readerError'));
       }} value={undefined} />}
+      {reader.mode !== 'comic' && <ChoiceMenu<ReadingTheme> label="Paper" value={theme} onChange={setTheme}
+        choices={[{ value: 'light', label: 'White' }, { value: 'sepia', label: 'Sepia' }, { value: 'dark', label: 'Dark' }]} />}
+      {(reader.mode === 'epub' || (total ?? 0) > 1) && landscape && width >= 480 &&
+        <button className="secondary" aria-pressed={paired} onClick={() => setTwoPages(value => !value)}>Two pages</button>}
       {reader.mode === 'pdf' && <label>{t('library:readerZoom')}<input type="range" min="50" max="200" step="10" value={zoom}
         onChange={event => setZoom(Number(event.currentTarget.value))} /></label>}
       <button className="secondary" disabled={busy || finished} onClick={finish}>{t(finished ? 'library:readerFinished' : 'library:readerMarkFinished')}</button>

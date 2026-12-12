@@ -16,6 +16,8 @@ declare module 'foliate-js/epub.js' {
 declare module 'foliate-js/view.js' {
   import type { EPUB } from 'foliate-js/epub.js';
   export class View extends HTMLElement {
+    readonly renderer: HTMLElement & { page?: number; pages?: number; getContents(): { doc?: Document }[] };
+    getSectionFractions(): number[];
     open(book: EPUB): Promise<void>;
     init(options: { lastLocation?: string; showTextStart?: boolean }): Promise<void>;
     goTo(target: number | string): Promise<unknown>;
