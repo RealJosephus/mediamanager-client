@@ -2,6 +2,7 @@
 // Portable optional pure metadata discovery source (default OFF) with stale-while-revalidate caching.
 
 const DEFAULT_API_BASE = 'https://api.themoviedb.org/3/';
+const DEFAULT_API_KEY = '4219e299c89411838049ab0dab19ebd5';
 const DEFAULT_IMAGE_BASE = 'https://image.tmdb.org/t/p/w500';
 const DEFAULT_TTL_MS = 3600_000;
 const TMDB_PAGE_SIZE = 20;
@@ -61,10 +62,14 @@ function normalizeEntry(raw, domain, imageBase) {
 }
 
 /**
- * @param {{ apiToken: string, locale?: string, baseUrl?: string, imageBaseUrl?: string, ttlMs?: number, storage?: CacheStorage, now?: () => number }} config
+ * @param {{ apiToken?: string, locale?: string, baseUrl?: string, imageBaseUrl?: string, ttlMs?: number, storage?: CacheStorage, now?: () => number }} config
  */
 export function createTmdbSource(config) {
   const base = normalizeApiBase(config.baseUrl ?? DEFAULT_API_BASE);
+  const token = config.apiToken?.trim();
+  // Only the canonical TMDB API can use the built-in credential. Mirrors require their own.
+  if (!token && base !== DEFAULT_API_BASE) throw new Error('unauthorized');
+  const key = token ? (/^[a-f0-9]{32}$/i.test(token) ? token : undefined) : DEFAULT_API_KEY;
   const imageBase = config.imageBaseUrl ?? DEFAULT_IMAGE_BASE;
   const locale = config.locale ?? 'en-US';
   const ttlMs = config.ttlMs ?? DEFAULT_TTL_MS;
@@ -74,12 +79,14 @@ export function createTmdbSource(config) {
   /** @param {string} path @param {Record<string, string>} [params] */
   async function fetchJson(path, params = {}) {
     const url = new URL(path.replace(/^\/+/, ''), base);
+    if (!url.href.startsWith(base)) throw new Error('address');
     url.searchParams.set('language', locale);
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+    if (key) url.searchParams.set('api_key', key);
     let response;
     try {
       response = await fetch(url, {
-        headers: { Authorization: 'Bearer ' + config.apiToken, Accept: 'application/json' },
+        headers: key ? { Accept: 'application/json' } : { Authorization: 'Bearer ' + token, Accept: 'application/json' },
         credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
         signal: AbortSignal.timeout(15000),
       });
@@ -203,7 +210,6 @@ export async function restoreSource(context) {
  */
 async function openSource(values, context, restoring) {
   const apiToken = String(values.apiToken ?? '').trim();
-  if (!apiToken) throw new Error('unauthorized');
   const baseUrl = typeof values.baseUrl === 'string' && values.baseUrl.trim() ? values.baseUrl.trim() : undefined;
   const locale = typeof values.locale === 'string' && values.locale.trim() ? values.locale.trim() : context.locale;
   const ttlSeconds = Number(values.ttlSeconds);

@@ -273,6 +273,26 @@ test('Emby Connect exchanges the confirmed PIN only at an address registered for
   assert.equal(exchanges, 1);
 });
 
+test('TMDB API keys and bearer tokens are exclusive and the built-in credential never reaches a mirror', async t => {
+  const requests: { authorization?: string; key: string | null }[] = [];
+  const server = createServer((request, response) => {
+    const url = new URL(request.url!, 'http://localhost');
+    requests.push({ authorization: request.headers.authorization, key: url.searchParams.get('api_key') });
+    response.writeHead(200, { 'Content-Type': 'application/json' }).end('{"results":[]}');
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise<void>(resolve => server.close(() => resolve())); });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const baseUrl = `http://127.0.0.1:${address.port}/3/`;
+  for (const custom of [baseUrl, 'https://api.themoviedb.org.evil.invalid/3/', 'https://api.themoviedb.org/other/', 'http://api.themoviedb.org/3/']) {
+    assert.throws(() => createTmdbSource({ baseUrl: custom }), /unauthorized/);
+  }
+  await createTmdbSource({ baseUrl, apiToken: 'd'.repeat(32) }).discover('movie');
+  await createTmdbSource({ baseUrl, apiToken: 'custom-bearer' }).discover('series');
+  assert.deepEqual(requests, [{ authorization: undefined, key: 'd'.repeat(32) }, { authorization: 'Bearer custom-bearer', key: null }]);
+});
+
 test('source-tmdb serves stale-while-revalidate cache and composes with playable servers under two-level priority', async t => {
   let hits = 0;
   let clock = 1_000_000;
