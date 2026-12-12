@@ -24,6 +24,33 @@ async function findMailbox() {
   }
 }
 
+async function openTransfer(page, address) {
+  // The simulator publishes a new, ephemeral listener for each action. Only a
+  // connection failure before the first response is safe to retry. Never
+  // replay a pairing attempt or a one-shot transfer.
+  const navigation = new URL(address).href;
+  let received = false;
+  const response = result => { if (result.url() === navigation) received = true; };
+  page.on('response', response);
+  try {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const document = await page.goto(address, { waitUntil: 'domcontentloaded', timeout: 5000 });
+        assert.equal(document?.status(), 200);
+        assert.equal(document.url(), navigation);
+        return;
+      } catch (error) {
+        const reason = /net::(ERR_(?:SOCKET_NOT_CONNECTED|CONNECTION_(?:REFUSED|RESET|CLOSED)))/.exec(String(error))?.[1];
+        if (received || !reason || attempt >= 3) throw error;
+        const connection = await fetch(address, { redirect: 'error', signal: AbortSignal.timeout(2000) })
+          .then(async result => { await result.body?.cancel(); return result.status; }, cause => cause.cause?.code ?? cause.name);
+        console.log('TV transfer start, browser:', reason, 'HTTP probe:', connection, 'attempt:', attempt);
+        await delay(250 * attempt);
+      }
+    }
+  } finally { page.off('response', response); }
+}
+
 async function assertClosed(address) {
   const deadline = Date.now() + 3000;
   do {
@@ -60,7 +87,7 @@ try {
       const { address, code } = JSON.parse(await readFile(file, 'utf8'));
       assert.match(code, /^[0-9]{8}$/);
       if (!['cancelled', 'menu', 'background'].includes(action)) {
-        assert.equal((await page.goto(address)).status(), 200);
+        await openTransfer(page, address);
         assert.ok(!(await page.content()).includes(code), 'pairing code is available only on TV');
         const pairing = page.getByLabel('Pairing code on your Apple TV');
         const wrong = (code[0] === '0' ? '1' : '0') + code.slice(1);
