@@ -94,10 +94,10 @@ test('upstream source plays real media and persists per-account sessions', { tim
       TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: [] }] },
   });
   await admin('Library/Refresh', 'POST');
-  await eventually('the indexed movie', async () => {
+  const indexed = await eventually('the indexed movie', async () => {
     const query = new URLSearchParams({ UserId: login.User.Id, Recursive: 'true', IncludeItemTypes: 'Movie', Fields: 'MediaSources' });
     const page = await (await admin('Items?' + query)).json();
-    return page.Items.some(item => item.Name === title && item.MediaSources?.some(source => source.RunTimeTicks > 0));
+    return page.Items.find(item => item.Name === title && item.MediaSources?.some(source => source.RunTimeTicks > 0));
   });
 
   // Exercise the first viewer session before other devices, playback or configuration changes.
@@ -141,6 +141,12 @@ test('upstream source plays real media and persists per-account sessions', { tim
   await t.test('sidecar choices follow the edition playback grant', child => verifyUpstreamAudio(child, {
     root, plugin, guest, eventually, kind, version, storage: createScopedStorage(createMemoryBackend(), 'source-' + kind, 'sidecars'),
   }));
+  if (kind === 'emby' && process.env.SOURCE_EMBY_WEB === '1') {
+    await t.test('bundled Emby Web negotiates and renders the same movie for the same viewer', async child => {
+      const { verifyEmbyWeb } = await import('./upstream-emby-web.mjs');
+      await verifyEmbyWeb(child, root, guest, reader.userId, info.Id, indexed.Id);
+    });
+  }
   if (kind === 'emby') await t.test('declarative administration on the official server', child =>
     verifyEmbyAdmin(child, { root, version, admin, eventually, username, password, guest }));
   if (process.env.SOURCE_BOOKS) {

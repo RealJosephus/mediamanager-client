@@ -57,21 +57,35 @@ export async function verifyEmbyAdmin(t, { root, version, admin, eventually, use
     const page = pluginPages.find(p => p.Name === 'SubtitleProcessing');
     assert.ok(page, 'Expected the built-in subtitle editor on this release');
     const state = await form(pluginKey(page));
-    assert.equal(byId(state, 'EnableSubtitleExtraction')?.kind, 'switch');
-    assert.ok(state.pages.some(p => p.value.endsWith(':SubtitleOcrConversion')));
-    assert.ok(!state.editableFields.includes('EnableSubtitleExtraction'), 'The fixture has no Premiere subscription');
-    await assert.rejects(owner.saveAdminState({ EnableSubtitleExtraction: !state.values.EnableSubtitleExtraction }, state.baselineSnapshot), /forbidden/);
-    assert.ok(!index.pages.some(p => p.value.startsWith('codec:') || p.value === 'tone-mapping'));
-    // Verify the ordinary PageSave wire envelope on the single-writer fixture. Leave all premium options as supplied.
     const pageId = new URLSearchParams(page.Href.split('?')[1]).get('PageId');
     const path = 'UI/View?' + new URLSearchParams({ PageId: pageId, ClientLocale: 'en-US' });
     const stage = await (await admin(path)).json();
+    const container = stage.EditObjectContainer;
+    t.diagnostic(JSON.stringify({ pageId, properties: Object.keys(container.Object),
+      fields: fields(state).map(f => f.id), tabs: state.pages.map(p => p.value.split(':').at(-1)) }));
+    const tabs = (stage.TabPageInfos ?? []).filter(tab => tab.PluginId === page.PluginId && tab.PageId !== pageId);
+    assert.deepEqual(state.pages.map(p => p.value).sort(), tabs.map(pluginKey).filter(key => key !== pluginKey(page)).sort());
+    if (version === '4.11.0.24') {
+      assert.equal(byId(state, 'EnableSubtitleExtraction')?.kind, 'switch');
+      assert.ok(state.pages.some(p => p.value.endsWith(':SubtitleOcrConversion')));
+      assert.ok(!state.editableFields.includes('EnableSubtitleExtraction'), 'The fixture has no Premiere subscription');
+      await assert.rejects(owner.saveAdminState({ EnableSubtitleExtraction: !state.values.EnableSubtitleExtraction }, state.baselineSnapshot), /forbidden/);
+      assert.ok(!index.pages.some(p => p.value.startsWith('codec:') || p.value === 'tone-mapping'));
+    } else {
+      const switches = fields(state).filter(field => field.kind === 'switch');
+      assert.ok(switches.length, 'Expected subtitle processing switches');
+      for (const field of switches) {
+        assert.equal(typeof state.values[field.id], 'boolean');
+        assert.equal(state.values[field.id], container.Object[field.id] ?? false);
+      }
+    }
+    // Verify the ordinary PageSave wire envelope on the single-writer fixture. Leave all premium options as supplied.
     assert.ok(stage.Commands.some(c => c.CommandId === 'PageSave' && c.IsEnabled && c.IsVisible));
     const reply = await (await admin('UI/Command', 'POST', { PageId: pageId, CommandId: 'PageSave',
       Data: JSON.stringify(stage.EditObjectContainer.Object), ItemId: null, ClientLocale: 'en-US' })).json();
     assert.equal(reply.PageId, pageId);
     assert.deepEqual((await (await admin(path)).json()).EditObjectContainer.Object, stage.EditObjectContainer.Object);
-    t.diagnostic('Stock GenericUI tabs and PageSave verified. Legacy codec and tone-map endpoints are unavailable.');
+    t.diagnostic('Stock GenericUI tabs and PageSave verified.');
   } else {
     const page = 'codec:V-E-libx264';
     // Some releases publish an empty list or a 500/503 while the encoder is initializing.

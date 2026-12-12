@@ -10,6 +10,7 @@ on:
       - 'tests/integration/library-audio-fixture.mjs'
       - 'packages/plugins/library-audio.mjs'
       - 'tests/integration/upstream-emby-admin.mjs'
+      - 'tests/integration/upstream-emby-web.mjs'
       - 'tests/integration/upstream-books.mjs'
       - 'tests/browser/book-fixtures.py'
       - 'tests/browser/fixtures/password-protected.pdf'
@@ -76,6 +77,14 @@ jobs:
           package-manager-cache: false
       - run: |
           bash tools/ci/install-ubuntu.sh --no-install-recommends ffmpeg libarchive-tools p7zip-full
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        if: matrix.kind == 'emby' && startsWith(matrix.version, '4.11.')
+      - name: Install browser driver for the bundled Emby Web reference
+        if: matrix.kind == 'emby' && startsWith(matrix.version, '4.11.')
+        run: |
+          pnpm --filter mediamanager-client install --frozen-lockfile
+          google-chrome --version
+          echo 'SOURCE_EMBY_WEB=1' >> "$GITHUB_ENV"
       - name: Start official release with a disposable library
         env:
           IMAGE: ${{ matrix.image }}
