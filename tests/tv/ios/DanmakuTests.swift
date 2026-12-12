@@ -48,8 +48,15 @@ extension FocusTests {
         selectButton("Apply foreground mask")
         XCTAssertTrue(app.buttons["Foreground mask · On"].waitForExistence(timeout: 10), app.debugDescription)
         selectButton("Forward 30 s")
+        // The first Metal inference can still be compiling when Select is delivered.
+        // Require the decoded frame and playback clock before sampling the overlay.
+        let advanced = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", #"0:3[0-9] / 1:00"#)).firstMatch
+        XCTAssertTrue(advanced.waitForExistence(timeout: 35), app.debugDescription)
+        _ = try pixel([255, 0, 254], name: "Paused mask seek")
         try commentInk(cyan, name: "Comments after seek")
+        XCTAssertTrue(app.buttons["Foreground mask · On"].exists, app.debugDescription)
         selectButton("Back 30 s")
+        _ = try pixel([0, 255, 0], name: "Paused mask rewind")
         try commentInk(red, name: "Comments after rewind")
         selectButton("Foreground mask · On")
         selectButton("Off", type: .any)
