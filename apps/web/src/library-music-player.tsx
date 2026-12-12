@@ -34,19 +34,23 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
   const controls = useRef<Controls | undefined>(undefined), nativeCleanup = useRef(Promise.resolve());
   const actions = useRef({ previous, next, stop });
   actions.current = { previous, next, stop };
+  const audible = useRef({ entry, output });
+  audible.current = { entry, output };
   const [filterTarget, setFilterTarget] = useState<FilterTarget>();
   const [clock, setClock] = useState(idle), [ready, setReady] = useState(false);
   useEffect(() => {
     setClock(idle); setReady(false); setFilterTarget(undefined);
     if (!output) return;
-    const { stream, startTime, observe, failed, paused: startPaused } = output;
+    const { stream, startTime, failed, paused: startPaused } = output;
     const controller = new AbortController(), { signal } = controller;
     const element = audio.current;
     function sample(state: MusicClock, seeked = false) {
       if (signal.aborted) return;
-      const trackClock = musicTrackClock(state, stream, entry.track.duration);
+      const current = audible.current;
+      if (!current.output || current.output.decoderId !== output?.decoderId) return;
+      const trackClock = musicTrackClock(state, current.output.stream, current.entry.track.duration);
       setClock(trackClock);
-      observe(trackClock, seeked);
+      current.output.observe(trackClock, seeked);
     }
 
     if (playback && surface.current && frame.current) {
@@ -54,7 +58,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
       const opening = nativeCleanup.current.then(async () => {
         if (signal.aborted) return;
         return playback.open(container, stage, { ...stream, title: entry.track.title, startTime, startPaused }, signal,
-          () => { if (!signal.aborted) failed(); });
+          () => { if (!signal.aborted) audible.current.output?.failed(); });
       });
       let timer: number | undefined;
       void opening.then(player => {
@@ -63,7 +67,8 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
         const refresh = (seeked = false) => {
           if (signal.aborted) return;
           setFilterTarget(stream.protectedContent ? undefined : player.filterTarget);
-          const state = player.state();
+          const state = player.nativeDisplay ?? player.state();
+          if (player.queueMusic && audible.current.output?.advance(state, player.queueMusic)) return;
           if (!state.paused || state.ended) pausedSeek = undefined;
           // A paused native audio clock can still include the output queue's delay.
           sample(pausedSeek === undefined ? state : { ...state, time: pausedSeek }, seeked);
@@ -150,7 +155,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
       element.removeAttribute('src');
       element.load();
     };
-  }, [output, entry, playback]);
+  }, [output?.decoderId, playback]);
 
   useEffect(() => {
     window.addEventListener('pagehide', queue.suspend);

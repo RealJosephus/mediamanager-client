@@ -26,6 +26,7 @@ export interface NativePlaybackStatus extends TransportState {
   networkPlaybackFailed?: boolean; headsetViewFailed?: boolean;
   buffering?: boolean;
   trackRevision?: number;
+  musicFrom?: number | null;
   videoMaskProviders?: string[];
   playbackFilters?: PlaybackFilterKind[];
   videoShaderAvailable?: boolean;
@@ -253,6 +254,7 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
     poll();
     return {
       onClock(sample) { clockChanged = sample; },
+      queueMusic: (revision, url) => command(() => invoke('queue_music', { revision, url })),
       get headset() {
         const revision = status.documentRevision;
         if (!grant || !status.immersiveAvailable || !revision) return;

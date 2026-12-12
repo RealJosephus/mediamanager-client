@@ -45,7 +45,12 @@ export async function alignMusicDecoder<T extends { trackRevision?: number; buff
 
 type MusicSelection = { qualityId: string; mediaSourceId?: string };
 
+export type MusicDecoderClock = MusicClock & { trackRevision?: number; musicFrom?: number | null };
+export type QueueMusic = (revision: number, url: string) => Promise<void>;
 export interface MusicOutput {
+  /** Stable only while the same native audio device is advancing the queue. */
+  decoderId: string;
+  advance(clock: MusicDecoderClock, enqueue: QueueMusic): boolean;
   selectQuality(id: string): void;
   reposition?(position: number): void;
   stream: LibraryStream;
@@ -63,7 +68,7 @@ export function createMusicSessions(api: Pick<MusicLibraryApi, 'prepareTrack' | 
     lane = operation.then(() => undefined, () => undefined);
     return operation;
   }
-  return (entry: QueuedTrack, ended: (key: number) => void, reportError: () => void, startTime = 0, selection?: MusicSelection) => {
+  return (entry: QueuedTrack, ended: (key: number) => void, reportError: () => void, startTime = 0, selection?: MusicSelection, prefetch = false) => {
     let stream: LibraryStream | undefined;
     let closed = false, started = false, position = startTime, paused = true, lastReport = 0;
     let reportsInFlight = 0;
@@ -71,7 +76,7 @@ export function createMusicSessions(api: Pick<MusicLibraryApi, 'prepareTrack' | 
     const ready = run(async () => {
       if (closed) return;
       const duration = entry.track.duration;
-      stream = await api.prepareTrack(entry.track.id, profiles, entry.slotId, { ...selection, positionMs: position * 1000,
+      stream = await api.prepareTrack(entry.track.id, profiles, entry.slotId, { ...selection, ...(prefetch ? { prefetch: true } : {}), positionMs: position * 1000,
         trackDurationMs: duration > 0 && Number.isFinite(duration) ? duration * 1000 : undefined });
       return closed ? undefined : stream;
     });
@@ -105,7 +110,109 @@ export function createMusicSessions(api: Pick<MusicLibraryApi, 'prepareTrack' | 
         ended(entry.key);
       }
     }
-    return { ready, observe, stop };
+    function complete() {
+      if (entry.track.duration > 0) position = entry.track.duration;
+      return stop(true);
+    }
+    return { ready, observe, stop, complete };
+  };
+}
+
+type TrackSession = ReturnType<ReturnType<typeof createMusicSessions>>;
+type QueueControls = ReturnType<typeof useMusicLibrary>['controls'];
+type PreparedTrack = { entry: QueuedTrack; session: TrackSession; stream: LibraryStream };
+
+function queueable(stream: LibraryStream) {
+  return !stream.isLive && !stream.protectedContent && stream.expiresAtMs === undefined && !stream.separateVideo
+    && !stream.isHls && stream.hasAudio && /^https?:\/\//i.test(stream.url);
+}
+
+/** Own exactly one future occurrence. A decoder change unrelated to the
+ * reservation must never consume the next song or its reporting session. */
+export function musicSuccessor(entry: QueuedTrack, queue: Pick<QueueControls, 'snapshot' | 'subscribe'>,
+  reserve: (entry: QueuedTrack) => TrackSession, release: (session: TrackSession) => void,
+  promote: (track: PreparedTrack, clock: MusicDecoderClock) => void, fail: () => void) {
+  let revision = 0, closed = false, write: QueueMusic | undefined;
+  let requested: QueuedTrack | undefined, waiting: TrackSession | undefined;
+  let prepared: PreparedTrack | undefined;
+  let chain = Promise.resolve();
+  function send(id: number, url: string) {
+    const enqueue = write!;
+    const operation = chain.then(() => enqueue(id, url));
+    chain = operation.catch(() => undefined);
+    return operation;
+  }
+  function following() {
+    const state = queue.snapshot();
+    if (!state.attached || state.current !== entry.key) return;
+    const index = state.entries.findIndex(item => item.key === entry.key);
+    return index < 0 ? undefined : state.entries[index + 1];
+  }
+  function cancel(withdraw: boolean) {
+    const session = waiting;
+    requested = undefined;
+    waiting = undefined;
+    prepared = undefined;
+    if (!session) return;
+    if (withdraw && revision && write) {
+      void send(revision, '').catch(() => { if (!closed) fail(); });
+    }
+    release(session);
+  }
+  function reconcile() {
+    if (closed || !revision || !write) return;
+    const next = following();
+    if (requested === next) return;
+    cancel(true);
+    if (!next) return;
+    requested = next;
+    const session = waiting = reserve(next);
+    const id = revision;
+    void session.ready.then(async stream => {
+      if (closed || waiting !== session || !stream) return;
+      if (!queueable(stream) || stream.timelineStartMs) throw Error('unsupported');
+      prepared = { entry: next, session, stream };
+      await send(id, stream.url);
+    }).catch(() => {
+      // An unsupported source or a rejected prefetch retains ordinary end-of-track negotiation.
+      if (waiting === session) {
+        waiting = undefined;
+        prepared = undefined;
+        release(session);
+      }
+    });
+  }
+  const unsubscribe = queue.subscribe(reconcile);
+  return {
+    advance(clock: MusicDecoderClock, enqueue: QueueMusic) {
+      if (closed) return true;
+      if (!clock.trackRevision) return !!waiting && !clock.ended;
+      if (revision && revision !== clock.trackRevision && clock.musicFrom === revision) {
+        if (!prepared || prepared.entry !== following()) { fail(); return true; }
+        const next = prepared;
+        closed = true;
+        unsubscribe();
+        prepared = undefined;
+        waiting = undefined;
+        promote(next, clock);
+        return true;
+      }
+      if (revision !== clock.trackRevision) {
+        cancel(false);
+        revision = clock.trackRevision;
+        write = enqueue;
+        // Enter music mode even for a one-song queue, including ReplayGain peak protection.
+        void send(revision, '').catch(() => undefined);
+        reconcile();
+      }
+      return false;
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      unsubscribe();
+      cancel(true);
+    },
   };
 }
 
@@ -115,28 +222,44 @@ export function useMusicPlayback(api: Pick<MusicLibraryApi, 'prepareTrack' | 're
   const open = useMemo(() => createMusicSessions(api, profiles), [api, profiles]);
   const [revision, setRevision] = useState(0);
   const [attempt, setAttempt] = useState<Attempt>();
+  const carried = useRef<(PreparedTrack & { previous: MusicOutput; clock: MusicDecoderClock }) | undefined>(undefined);
   const requested = useRef<{ entry: QueuedTrack; time: number; paused: boolean; selection: MusicSelection } | undefined>(undefined);
   useLayoutEffect(() => {
+    const transition = carried.current;
+    carried.current = undefined;
+    if (transition && transition.entry !== entry) {
+      const done = transition.session.stop().catch(() => undefined);
+      api.retainPlaybackStop?.(done);
+    }
+    const adopted = transition && transition.entry === entry ? transition : undefined;
     if (!entry) { requested.current = undefined; setAttempt(undefined); return; }
     if (requested.current?.entry !== entry) requested.current = undefined;
     const resume = requested.current;
     let active = true;
     const startTime = resume?.time ?? controls?.resumePosition() ?? 0;
-    let currentTime = startTime, paused = resume?.paused ?? false;
+    let currentTime = adopted?.clock.time ?? startTime, paused = adopted?.clock.paused ?? resume?.paused ?? false;
+    let successor: ReturnType<typeof musicSuccessor> | undefined;
+    function release(unused: TrackSession) {
+      const stopped = unused.stop().catch(() => undefined);
+      api.retainPlaybackStop?.(stopped);
+    }
     let cancelLease: (() => void) | undefined;
-    const session = open(entry, ended, () => {
+    const session = adopted?.session ?? open(entry, ended, () => {
       if (active) setAttempt(previous => previous && { ...previous, reportError: true });
     }, startTime, resume?.selection);
     const failed = (reason?: unknown) => {
       if (!active) return;
       active = false;
       cancelLease?.();
+      successor?.close();
       void session.stop().catch(() => undefined);
       setAttempt({ entry, revision, failed: reason instanceof Error && reason.message === 'playback-limit' ? 'playback-limit' : 'playback-failed' });
     };
     let generation = 0;
     function play(stream: LibraryStream | undefined) {
       if (!active || !stream || !entry) return;
+      successor?.close();
+      successor = undefined;
       const token = ++generation;
       controls?.bindEdition(entry.key, stream.mediaSourceId);
       cancelLease = watchStreamLease(stream, api.refreshStream, play, failed);
@@ -150,7 +273,24 @@ export function useMusicPlayback(api: Pick<MusicLibraryApi, 'prepareTrack' | 're
         setRevision(value => value + 1);
       }
       const offset = (stream.timelineStartMs ?? 0) / 1000;
-      setAttempt({ entry, revision, output: { stream, startTime: Math.max(0, currentTime - offset), paused,
+      const output: MusicOutput = { stream, decoderId: adopted?.previous.decoderId ?? stream.id + ':' + token, startTime: Math.max(0, currentTime - offset), paused,
+        advance(clock, enqueue) {
+          if (!active || generation !== token) return true;
+          if (!controls || !queueable(stream)) return false;
+          successor ??= musicSuccessor(currentEntry, controls,
+            next => open(next, ended, () => {
+              setAttempt(previous => previous?.entry === next ? { ...previous, reportError: true } : previous);
+            }, 0, undefined, true), release,
+            (next, clock) => {
+              active = false;
+              cancelLease?.();
+              const stopped = session.complete().catch(() => undefined);
+              api.retainPlaybackStop?.(stopped);
+              carried.current = { ...next, previous: output, clock };
+              ended(currentEntry.key);
+            }, failed);
+          return successor.advance(clock, enqueue);
+        },
         selectQuality(id) { if (id !== stream.selectedQualityId) reopen(id, currentTime); },
         reposition: (offset > 0 || stream.playMethod === 'Transcode') && stream.qualities.some(option => option.id === stream.selectedQualityId)
           ? time => reopen(stream.selectedQualityId, time) : undefined,
@@ -167,18 +307,31 @@ export function useMusicPlayback(api: Pick<MusicLibraryApi, 'prepareTrack' | 're
             controls?.observe(entry.key, state.time, state.paused, seeked);
           } else cancelLease?.();
           session.observe(state, seeked);
-        } } });
+        } };
+      setAttempt({ entry, revision, output });
+      if (adopted) output.observe(musicTrackClock(adopted.clock, stream, entry.track.duration));
     }
-    void session.ready.then(play, failed);
+    if (adopted) play(adopted.stream);
+    else void session.ready.then(play, failed);
     return () => {
       active = false;
       cancelLease?.();
+      successor?.close();
       const done = session.stop().catch(() => undefined);
       api.retainPlaybackStop?.(done);
     };
   }, [api, open, entry, revision, ended, controls]);
+  useLayoutEffect(() => () => {
+    if (carried.current) {
+      const done = carried.current.session.stop().catch(() => undefined);
+      api.retainPlaybackStop?.(done);
+      carried.current = undefined;
+    }
+  }, [api]);
   const current = attempt?.entry === entry && attempt?.revision === revision ? attempt : undefined;
-  return { output: current?.output, failed: current?.failed, reportError: current?.reportError,
+  // Keep the existing surface mounted through the layout effect that adopts the next session.
+  const transitioning = carried.current && carried.current.entry === entry ? carried.current.previous : undefined;
+  return { output: current?.output ?? transitioning, failed: current?.failed, reportError: current?.reportError,
     retry() { setRevision(value => value + 1); } };
 }
 

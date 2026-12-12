@@ -19,7 +19,7 @@ const userId = 'a'.repeat(32), movieId = 'b'.repeat(32), token = 'c'.repeat(32),
 const title = 'Network Matroska';
 const info = { Id: movieId, Type: 'Movie', Name: title, ProductionYear: 2020, RunTimeTicks: 600_000_000 };
 const playing = [], requests = [];
-const music = createMusicFixture(userId, token);
+const music = createMusicFixture(userId, token, 3);
 music.transcode = (wave, rate, ticks) => {
   const hz = wave.readUInt32LE(24);
   const bytes = wave.readUInt16LE(32);

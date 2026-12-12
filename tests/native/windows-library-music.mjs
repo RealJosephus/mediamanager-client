@@ -10,8 +10,15 @@ export async function playNativeMusic(page, fixture) {
   await button(page, 'Music').click();
   await button(page, 'The Quartet').click();
   await page.getByRole('button', { name: /Two Sides/ }).click();
-  await page.locator('.music-item').filter({ hasText: 'Finale' }).click();
+  await button(page, 'Play album').click();
   await button(page, 'Pause').waitFor();
+  const first = (await status(page)).trackRevision;
+  assert.ok(first > 0);
+  await page.waitForFunction(() => document.querySelector('.music-player strong')?.textContent === 'Finale');
+  const transition = await status(page);
+  assert.equal(transition.musicFrom, first, JSON.stringify(transition));
+  assert.equal(fixture.plans[1].lastReport?.path === '/Sessions/Playing/Stopped', false);
+  assert.ok(fixture.reads.includes(fixture.intro));
   const revision = (await status(page)).trackRevision;
   assert.ok(revision > 0);
   await button(page, 'Minimize player').click();
@@ -23,7 +30,7 @@ export async function playNativeMusic(page, fixture) {
   const clock = await status(page);
   assert.equal(clock.trackRevision, revision);
   assert.ok(clock.paused && Math.abs(clock.time - 8.25) < 0.1, JSON.stringify(clock));
-  assert.deepEqual(fixture.opened, [fixture.main]);
+  assert.deepEqual(fixture.opened, [fixture.intro, fixture.main]);
   assert.ok(fixture.reads.includes(fixture.main), 'libmpv must read the authorized WAV stream');
   const [[stop]] = await Promise.all([once(fixture.events, 'Sessions/Playing/Stopped', { signal: AbortSignal.timeout(15000) }),
     button(page, 'Local playback').click()]);
@@ -36,7 +43,7 @@ export async function restoreNativeMusic(page, fixture) {
   assert.deepEqual(await page.locator('.music-item strong').allTextContents(), ['Prelude', 'Finale']);
   assert.equal(await page.locator('.music-item[aria-current] strong').innerText(), 'Finale');
   assert.ok(Math.abs(Number(await page.getByRole('slider').inputValue()) - 8.25) < 0.1);
-  assert.deepEqual(fixture.opened, [fixture.main]);
+  assert.deepEqual(fixture.opened, [fixture.intro, fixture.main]);
   await button(page, 'Play').click();
   await button(page, 'Pause').waitFor();
   await page.waitForFunction(async () => (await window.__TAURI_INTERNALS__.invoke('playback_status')).time >= 8.15);
@@ -68,8 +75,8 @@ export async function restoreNativeMusic(page, fixture) {
     button(page, 'Stop playback').click()]);
   assert.equal(stop.PlaySessionId, tail.PlaySessionId);
   assert.ok(stop.PositionTicks > start.PositionTicks);
-  assert.deepEqual(fixture.opened, [fixture.main, fixture.main, fixture.main]);
-  assert.equal(new Set(fixture.reports.map(event => event.PlaySessionId)).size, 3);
+  assert.deepEqual(fixture.opened, [fixture.intro, fixture.main, fixture.main, fixture.main]);
+  assert.equal(new Set(fixture.reports.map(event => event.PlaySessionId)).size, 4);
   await button(page, 'Back').click();
   await button(page, 'Close').click();
 }

@@ -24,7 +24,7 @@ export function MusicLibrary({ hub, slots, currentSlot, insets, expanded, expand
   const { output } = player;
   const network = useMemo<NetworkPlayback | undefined>(() => output && ({
     stream: output.stream, position: output.startTime, paused: output.paused, audioOnly: true, failed: output.failed,
-    trackDuration: current?.track.duration, reposition: output.reposition,
+    advance: output.advance, trackDuration: current?.track.duration, reposition: output.reposition,
     async switchStream(change) { if (change.qualityId !== undefined) output.selectQuality(change.qualityId); },
     observe: state => output.observe(state),
   }), [output, current?.track.duration]);
@@ -69,7 +69,7 @@ export function MusicLibrary({ hub, slots, currentSlot, insets, expanded, expand
           className="px-2 py-1 rounded-lg border-2 border-transparent focus:border-white">
           <Text className="text-ink text-lg" numberOfLines={1}>{current.track.title}</Text>
         </Pressable>}
-      {network && <VideoPlayer key={network.stream.id} item={{ uri: network.stream.url, name: current.track.title }}
+      {network && <VideoPlayer key={output?.decoderId} item={{ uri: network.stream.url, name: current.track.title }}
         network={network} insets={insets} close={library.stop} compactAudio={!expanded}
         audioContent={readingLyrics ? (time, seek) => <MusicLyrics lyrics={listening.lyrics} time={time} seek={seek} /> : undefined} />}
       {readingLyrics && !network && <MusicLyrics lyrics={listening.lyrics} time={library.position}

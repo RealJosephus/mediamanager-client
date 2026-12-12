@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createLibraryHub, type LibraryStream } from '../../packages/app-state/src/library.ts';
 import { albumOrder, stepMusicQueue, type QueuedTrack } from '../../packages/app-state/src/music.ts';
-import { alignMusicDecoder, createMusicSessions, musicProfiles, musicTrackClock } from '../../packages/app-state/src/music-playback.ts';
+import { musicSuccessor, alignMusicDecoder, createMusicSessions, musicProfiles, musicTrackClock } from '../../packages/app-state/src/music-playback.ts';
 import type { SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
 
 test('a progressive audio seek waits for cached packets and never resumes a replaced decoder', async () => {
@@ -21,6 +21,36 @@ const prepared: LibraryStream = { id: 'server-session', url: 'https://audio.exam
   audioIndices: [0], audioTracks: [{ index: 0 }], subtitleIndices: [], externalSubtitles: [],
   playMethod: 'DirectPlay', isHls: false, selectedQualityId: 'original', qualities: [{ id: 'original', label: '', original: true }] };
 const track = { id: 'song', title: 'The song', position: 0, duration: 4 };
+
+test('native prefetch follows queue occurrences, retracts removed streams and hands over only on a matching revision', async () => {
+  const song = (key: number) => ({ key, track, slotId: 'account-' + key });
+  const a = song(1), b = song(2), c = song(3);
+  const state = { entries: [a, b, c], current: a.key, ready: true, position: 0, storageError: false, attached: true };
+  const writes: unknown[] = [], events: unknown[] = [];
+  const open = createMusicSessions({
+    async prepareTrack(_, __, slot, options) {
+      assert.equal(options?.prefetch, true);
+      events.push(['reserve', slot]);
+      return { ...prepared, id: slot, url: 'https://example.test/' + slot };
+    },
+    async update(id, event) { events.push([event, id]); },
+  }, musicProfiles);
+  let notify = () => {};
+  const queue = musicSuccessor(a, { snapshot: () => state, subscribe(listener) { notify = listener; return () => {}; } },
+    next => open(next, assert.fail, assert.fail, 0, undefined, true), unused => { void unused.stop(); },
+    next => { events.push(['promote', next.entry.key]); }, assert.fail);
+  const clock = { trackRevision: 11, paused: false, ended: false, time: 1, duration: 4 };
+  const write = async (id: number, url: string) => { writes.push([id, url]); };
+  assert.equal(queue.advance(clock, write), false);
+  await new Promise(resolve => setImmediate(resolve));
+  state.entries = [a, c];
+  notify();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(writes, [[11, ''], [11, 'https://example.test/account-2'], [11, ''], [11, 'https://example.test/account-3']]);
+  assert.equal(queue.advance({ ...clock, trackRevision: 12, musicFrom: 11 }, write), true);
+  queue.close();
+  assert.deepEqual(events, [['reserve', b.slotId], ['stop', b.slotId], ['reserve', c.slotId], ['promote', c.key]]);
+});
 
 test('disc order is numeric and queue transitions address the particular occurrence of a song', () => {
   const album = [

@@ -11,9 +11,9 @@ function wave(seconds) {
 }
 
 /** Music-only routes shared by Chromium and the Windows libmpv acceptance case. */
-export function createMusicFixture(user, token) {
+export function createMusicFixture(user, token, introDuration = 0.7) {
   const [artist, album, intro, main] = [2, 3, 4, 5].map(i => String(i).repeat(32));
-  const files = new Map([[intro, wave(0.7)], [main, wave(20)]]);
+  const files = new Map([[intro, wave(introDuration)], [main, wave(20)]]);
   const reports = [], reads = [], opened = [], discReads = [], lyricReads = [];
   const events = new EventEmitter();
   let serial = 0;
@@ -59,7 +59,7 @@ export function createMusicFixture(user, token) {
       discReads.push(params.get('StartIndex'));
       return json({ Items: [
         { Id: main, Type: 'Audio', Name: 'Finale', IndexNumber: 1, ParentIndexNumber: 2, RunTimeTicks: 200_000_000 },
-        { Id: intro, Type: 'Audio', Name: 'Prelude', IndexNumber: 1, ParentIndexNumber: 1, RunTimeTicks: 7_000_000 },
+        { Id: intro, Type: 'Audio', Name: 'Prelude', IndexNumber: 1, ParentIndexNumber: 1, RunTimeTicks: Math.round(introDuration * 1e7) },
       ], TotalRecordCount: 2 });
     }
     if (files.has(lyrics)) {

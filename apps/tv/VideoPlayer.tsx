@@ -1,6 +1,6 @@
 import type { LibraryStream } from '@mediamanager/app-state/library';
 import { matchingTier } from '@mediamanager/app-state/quality-preferences';
-import { alignMusicDecoder, musicTrackClock } from '@mediamanager/app-state/music-playback';
+import { alignMusicDecoder, musicTrackClock, type MusicOutput } from '@mediamanager/app-state/music-playback';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
 import { activeMediaSegment, skipSegmentLabel, timelineFrame } from '@mediamanager/app-state/timeline';
 import { nativeRenditions, qualityMenu, retainVideoQuality, separateVideoRenditions, type Renditions } from '@mediamanager/app-state/renditions';
@@ -48,6 +48,7 @@ interface PlaybackHandle extends TrackControls {
   playbackState(includeStatistics: boolean): Promise<string>;
   setPaused(value: boolean | null): Promise<void>;
   seek(seconds: number): Promise<void>;
+  queueMusic(revision: number, url: string): Promise<void>;
   setVideoOutputMode(mode: OutputMode): Promise<void>;
 }
 export interface PlaybackState {
@@ -58,6 +59,7 @@ export interface PlaybackState {
   buffering?: boolean;
   error?: string;
   trackRevision?: number;
+  musicFrom?: number | null;
   time: number;
   duration: number;
   seekable?: boolean;
@@ -81,6 +83,7 @@ export interface NetworkPlayback {
   restoreSubtitle?: number;
   switchStream?(change: { qualityId: string; audioIndex?: never } | { audioIndex: number; qualityId?: never }, delay: number): Promise<void>;
   audioOnly?: boolean;
+  advance?: MusicOutput['advance'];
   trackDuration?: number;
   reposition?(position: number): void;
   segments?: readonly SourceMediaSegment[];
@@ -299,6 +302,11 @@ function PlayerSurface({ item, close, insets, network, compactAudio, audioConten
           if (network && alignAudio && !trackRevision.current && clock.trackRevision) {
             clock = await alignMusicDecoder(network.position, clock, () => active && handle === surface.current,
               seconds => handle.seek(seconds), async () => JSON.parse(await handle.playbackState(statistics)));
+          }
+          if (!active) return;
+          if (network?.advance?.(clock, (revision, url) => handle.queueMusic(revision, url))) {
+            if (active) timer = setTimeout(read, 100);
+            return;
           }
           const value = network?.audioOnly ? musicTrackClock(clock, network.stream, network.trackDuration ?? 0) : clock;
           if (active) {
