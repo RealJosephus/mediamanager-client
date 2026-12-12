@@ -98,7 +98,17 @@ test(apple ? 'WebKit plays a managed source with an independently playable HLS a
       probe.buffer = buffer;
       buffer.addEventListener('bufferedchange', () => probe.events.push('bufferedchange'));
       const append = buffer.appendBuffer.bind(buffer);
-      buffer.appendBuffer = data => { probe.appends++; return append(data); };
+      buffer.appendBuffer = data => {
+        probe.appends++;
+        const result = append(data);
+        if (!native && probe.injectLateEnd) queueMicrotask(() => {
+          if (!buffer.updating) return;
+          // A completion queued by abort() can arrive after a new append begins.
+          probe.lateEnds++;
+          buffer.dispatchEvent(new Event('updateend'));
+        });
+        return result;
+      };
       return buffer;
     };
   }, apple);
@@ -153,12 +163,21 @@ test(apple ? 'WebKit plays a managed source with an independently playable HLS a
         if (probe.appends !== stopped) throw new Error('Continued appending after endstreaming');
         probe.source.setDemand(true);
         await wait('resumed appends', () => probe.appends > stopped);
+        probe.injectLateEnd = true;
+        probe.lateEnds = 0;
+        for (const target of [7, 2, 8, 1]) {
+          await player.seek(BigInt(target * 1000));
+          await wait('reversed seek ' + target, () => !video.seeking && video.readyState >= 2 &&
+            video.currentTime >= target - 0.1 && video.currentTime < target + 1);
+        }
+        if (!probe.lateEnds) throw Error('No overlapping SourceBuffer completions were exercised');
+        probe.injectLateEnd = false;
       }
       else await wait('managed range changes', () => probe.events.includes('bufferedchange'));
       result = { types: [...video.querySelectorAll('source')].map(node => node.type),
         sameBlob: video.querySelector('source')?.src === probe.url, remote: video.disableRemotePlayback,
         fallback: video.querySelectorAll('source')[1]?.getAttribute('src'), managed: player.isMSE(),
-        appends: probe.appends, events: [...new Set(probe.events)], seeks: probe.seeks, time: video.currentTime, frame, width: video.videoWidth };
+        appends: probe.appends, lateEnds: probe.lateEnds, events: [...new Set(probe.events)], seeks: probe.seeks, time: video.currentTime, frame, width: video.videoWidth };
     } finally {
       if (!native) probe.source.setDemand(false);
       await player.destroy();

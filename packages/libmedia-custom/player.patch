@@ -516,3 +516,16 @@ new file mode 100644
 +
 +  public getAnalyzeStreamsCount() { return 1 }
 +}
+--- a/packages/avrender/src/track/Track.ts
++++ b/packages/avrender/src/track/Track.ts
+@@ -98,7 +98,9 @@
+     this.sourceBuffer = sourceBuffer
+     this.sourceBuffer.addEventListener('bufferedchange', this.bufferedChange)
+     this.sourceBuffer.onupdateend = () => {
+-
++      // abort() queues updateend. A seek may already have started a remove or
++      // append by the time that old event arrives. Only drain an idle buffer.
++      if (this.sourceBuffer !== sourceBuffer || sourceBuffer.updating) return
+       if (this.paddingCallback) {
+         this.paddingCallback()
+         this.paddingCallback = null

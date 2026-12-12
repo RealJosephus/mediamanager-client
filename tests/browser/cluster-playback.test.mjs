@@ -176,20 +176,21 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   });
   async function reportSeek(error) {
     t.diagnostic(JSON.stringify({ events: await page.evaluate(() => window.clusterEvents),
-      slider: await seek.inputValue(), reads: reads.slice(-6) }));
+      slider: await seek.inputValue(), reads: reads.slice(-6),
+      buffered: await page.locator('.surface video').evaluateAll(videos => videos.map(v => ({
+        time: v.currentTime, ready: v.readyState, ranges: Array.from({ length: v.buffered.length },
+          (_, i) => [v.buffered.start(i), v.buffered.end(i)]) }))),
+      alerts: await page.getByRole('alert').allTextContents() }));
     throw error;
   }
   const bounds = await seek.boundingBox();
-  await seek.click({ position: { x: bounds.width / 2, y: bounds.height / 2 } });
-  await page.waitForFunction(() => {
-    const video = document.querySelector('.surface video');
-    return video && !video.seeking && Math.abs(video.currentTime - 12) < 1.5;
-  }).catch(reportSeek);
-  await seek.click({ position: { x: bounds.width / 4, y: bounds.height / 2 } });
-  await page.waitForFunction(() => {
-    const video = document.querySelector('.surface video');
-    return video && !video.seeking && !video.paused && Math.abs(video.currentTime - 6) < 1.5;
-  }).catch(reportSeek);
+  for (const target of [12, 6, 18, 6]) {
+    await seek.click({ position: { x: bounds.width * target / 24, y: bounds.height / 2 } });
+    await page.waitForFunction(target => {
+      const video = document.querySelector('.surface video');
+      return video && !video.seeking && !video.paused && Math.abs(video.currentTime - target) < 1.5;
+    }, target).catch(reportSeek);
+  }
   await chooseTrack(page.getByRole('group', { name: 'Audio tracks' }), 'Commentary soundtrack');
   await page.getByRole('button', { name: 'Pause', exact: true }).waitFor({ timeout: 15000 }).catch(async error => {
     t.diagnostic(JSON.stringify({ playbackDecisions, hits: [...new Set(reads.map(read => read.keep))],
