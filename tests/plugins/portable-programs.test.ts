@@ -52,7 +52,7 @@ test('browser and Hermes provider inputs are standalone modules exposing only SD
     assert.equal(first.serverId, 'library');
     assert.equal(restored.userId, first.userId);
     assert.equal(restored.accountKind, 'user');
-    const select = (session: typeof restored, option: string) => session.selectQuality(option, 12345, {
+    const select = (session: typeof restored, option: string) => session.selectQuality(option, 34021.333, {
       itemId, supported: [], useDecoder: true, options: { mediaSourceId: itemId },
     });
     const direct = await select(restored, 'original');
@@ -67,7 +67,7 @@ test('browser and Hermes provider inputs are standalone modules exposing only SD
     assert.deepEqual((await select(restricted, 'original')).qualities.map((q: QualityOption) => q.id), ['original']);
     await assert.rejects(select(restricted, 'bitrate:4000000'), /forbidden/);
     assert.deepEqual(plans, [true, false, false, true].map((direct, index) => ({
-      direct, rate: index === 1 ? 4000000 : 2147483647, ticks: 123450000,
+      direct, rate: index === 1 ? 4000000 : 2147483647, ticks: 340213330,
     })), id);
   }
 });
