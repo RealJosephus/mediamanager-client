@@ -49,6 +49,8 @@ for (const profile of profiles) {
       if (path === 'Items/' + channelId + '/PlaybackInfo') {
         return Response.json({ PlaySessionId: live ? '6'.repeat(32) : playId, MediaSources: [{
           Id: channelId, SupportsDirectPlay: false, SupportsTranscoding: true, TranscodingContainer: 'mp4',
+          Container: 'mkv', DefaultAudioStreamIndex: 1,
+          MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' }, { Type: 'Audio', Index: 1, Codec: 'aac', IsDefault: true }],
           TranscodingSubProtocol: live ? 'DASH' : undefined,
           TranscodingUrl: live ? '/Videos/channel/manifest' : '/Videos/movie/master.mpd?ApiKey=test-token',
         }] });
