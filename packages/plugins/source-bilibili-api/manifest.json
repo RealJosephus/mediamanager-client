@@ -1,0 +1,40 @@
+{
+  "id": "source-bilibili-api",
+  "name": "Bilibili · Native playback",
+  "version": "1.0.0",
+  "slot": "source",
+  "entry": "catalog.mjs",
+  "defaultEnabled": false,
+  "sourceCapabilities": ["catalog", "metadata", "search", "playback", "qualitySelection", "deviceSignIn"],
+  "requiredHostCapabilities": ["rawHttpHeaders"],
+  "requestHeaders": ["user-agent"],
+  "networkOrigins": ["https://api.bilibili.com", "https://passport.bilibili.com", "https://www.bilibili.com"],
+  "sessionCookies": {
+    "origin": "https://api.bilibili.com",
+    "names": ["DedeUserID", "DedeUserID__ckMd5", "SESSDATA", "bili_jct", "buvid3", "buvid4"]
+  },
+  "mediaReferrer": "https://www.bilibili.com",
+  "uiSchema": {
+    "version": 1,
+    "sections": [
+      {
+        "id": "preferences",
+        "title": "Use sign-in for guest access or pair with the mobile app",
+        "fields": [
+          {
+            "id": "codec",
+            "kind": "select",
+            "label": "Preferred video codec",
+            "defaultValue": "auto",
+            "options": [
+              { "value": "auto", "label": "Automatic" },
+              { "value": "h264", "label": "H.264" },
+              { "value": "hevc", "label": "HEVC" },
+              { "value": "av1", "label": "AV1" }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

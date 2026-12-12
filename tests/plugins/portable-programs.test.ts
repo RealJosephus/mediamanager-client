@@ -10,7 +10,7 @@ import { portablePlugin, standaloneDescriptor, webPrograms } from '../../tools/p
 test('browser and Hermes provider inputs are standalone modules exposing only SDK operations', async () => {
   const programs = await webPrograms();
   const ids = new Set(programs.keys());
-  for (const id of ['source-mediamanager', 'source-jellyfin', 'source-emby', 'source-tmdb', 'danmaku-dandanplay',
+  for (const id of ['source-mediamanager', 'source-jellyfin', 'source-emby', 'source-tmdb', 'source-bilibili-api', 'danmaku-dandanplay',
     'mask-mediapipe-selfie', 'shader-pack', 'standard-playback-filters']) assert.ok(ids.has(id), id);
   for (const [id, program] of programs) {
     assert.equal(program.file, 'assets/provider-' + createHash('sha256').update(program.code).digest('hex') + '.js');
@@ -22,7 +22,10 @@ test('browser and Hermes provider inputs are standalone modules exposing only SD
     assert.equal(provider.playbackTypes, undefined);
     assert.deepEqual(program.exports, program.manifest.sourceCapabilities?.includes('deviceSignIn')
       ? ['connectSource', 'restoreSource', 'beginDeviceSignIn'] : ['connectSource', 'restoreSource']);
-    if (!program.manifest.sourceCapabilities?.includes('playback')) continue;
+    // The following fixture speaks the server PlaybackInfo protocol. DASH provider
+    // negotiation is covered separately against its own packaged program.
+    if (!['source-mediamanager', 'source-emby', 'source-jellyfin'].includes(id)) continue;
+    assert.ok(program.manifest.sourceCapabilities?.includes('playback'));
     const itemId = '2'.repeat(32);
     let allowed = true;
     const plans: { rate: number; ticks: number; direct: boolean }[] = [];
