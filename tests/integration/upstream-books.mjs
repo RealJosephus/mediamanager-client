@@ -97,7 +97,7 @@ export async function verifyUpstreamBooks(t, { kind, version, root, serverId, pl
     const denied = await fetch(new URL(url.pathname, root), { headers, redirect: 'error' });
     await denied.body?.cancel();
     assert.ok([401, 403].includes(denied.status));
-    const bytes = await readFile(join(directory, file));
+    const bytes = await readFile(join(books, file));
     const partial = await fetch(url, { headers, redirect: 'error' });
     assert.equal(partial.status, 206);
     assert.equal(partial.headers.get('Content-Range'), 'bytes 8-47/' + bytes.length);
