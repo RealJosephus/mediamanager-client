@@ -6,12 +6,19 @@ extension XCTestCase {
     func movieCell(in app: XCUIApplication, folderName: String) -> XCUIElement {
         let files = app.cells.matching(NSPredicate(format: "label BEGINSWITH[c] 'MediaManager Colors' OR identifier BEGINSWITH[c] 'MediaManager Colors'"))
         let title = app.staticTexts["MediaManager Colors.mkv"].firstMatch
-        XCTAssertTrue(app.navigationBars.buttons["Cancel"].waitForExistence(timeout: 10), app.debugDescription)
-        // Files can restore the application's directory asynchronously after presenting its browser.
+        // Files starts an out-of-process controller before restoring its last directory.
+        // Share the lookup deadline so a cold service launch cannot consume a separate short timeout.
+        let started = Date()
+        let deadline = started.addingTimeInterval(60)
+        let cancel = app.navigationBars.buttons["Cancel"]
+        guard cancel.waitForExistence(timeout: deadline.timeIntervalSinceNow) else {
+            XCTFail("The system document picker did not open. " + app.debugDescription)
+            return files.firstMatch
+        }
+        print("Files picker appeared after \(Date().timeIntervalSince(started)) seconds")
         let folderLabel = NSPredicate(format: "label ==[c] %@ OR label BEGINSWITH[c] %@", folderName, folderName + ",")
         let folderCell = app.cells.matching(folderLabel).firstMatch
         let folderContents = app.cells.containing(folderLabel).firstMatch
-        let deadline = Date().addingTimeInterval(60)
         var enteredFolder = false
         while Date() < deadline {
             // Files may keep the previous directory's cells during a restore animation.
