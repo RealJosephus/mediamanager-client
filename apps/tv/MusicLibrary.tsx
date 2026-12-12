@@ -75,7 +75,7 @@ export function MusicLibrary({ hub, slots, currentSlot, insets, expanded, expand
         {expanded && <Text className="text-osd text-lg">{formatPlaybackTime(library.position)} / {formatPlaybackTime(current.track.duration || NaN)}</Text>}
       </View>}
       {player.failed && <View className="flex-row items-center gap-3">
-        <Text accessibilityRole="alert" className="text-osd">{t('player:playbackFailed')}</Text>
+        <Text accessibilityRole="alert" className="text-osd">{t(player.failed === 'playback-limit' ? 'library:playbackLimit' : 'player:playbackFailed')}</Text>
         <Action label={t('common:retry')} press={player.retry} />
       </View>}
       {player.reportError && <Text accessibilityRole="alert" className="text-osd">{t('library:reportError')}</Text>}

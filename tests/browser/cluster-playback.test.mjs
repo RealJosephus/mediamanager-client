@@ -29,6 +29,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   const movie = { Id: id, Type: 'Movie', Name: 'Filtered Original', RunTimeTicks: 240_000_000 };
   const reads = [], reports = [];
   let playbackDecisions = 0;
+  let denyPlayback = provider === 'Emby';
   const server = await createPlayerServer(process.env.MM_WEB_DIST);
   let proxy, proxyBase, proxyEnv;
   let issuerRequests = 0, streamRequests = 0;
@@ -74,6 +75,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     if (path === '/media/Users/' + user + '/Items') return json(200, { Items: [movie], TotalRecordCount: 1 });
     if (path === '/media/Users/' + user + '/Items/' + id) return json(200, movie);
     if (path === '/media/Items/' + id + '/PlaybackInfo') {
+      if (denyPlayback) return json(200, { ErrorCode: 'PlanLimitExceeded', MediaSources: [] });
       return json(200, { PlaySessionId: (++playbackDecisions).toString().padStart(32, 'f'),
         MediaSources: [{ Id: id, Container: 'mkv', DefaultAudioStreamIndex: 1, SupportsDirectPlay: true, MediaStreams: [
           { Type: 'Video', Index: 0, Codec: 'h264' },
@@ -151,6 +153,12 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   await page.getByLabel('Username').fill('Viewer');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('button', { name: 'Filtered Original', exact: true }).click();
+  if (denyPlayback) {
+    await page.getByRole('button', { name: 'Start playback', exact: true }).click();
+    await page.getByRole('alert').filter({ hasText: 'The server reported a playback limit.' }).waitFor();
+    assert.deepEqual([issuerRequests, streamRequests, reports.length], [0, 0, 0]);
+    denyPlayback = false;
+  }
   await page.getByRole('button', { name: 'Start playback', exact: true }).click();
   await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
   await outputTone(page, 480);

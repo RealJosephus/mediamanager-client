@@ -83,7 +83,7 @@ export function createMusicSessions(api: Pick<MusicLibraryApi, 'prepareTrack' | 
   };
 }
 
-type Attempt = { entry: QueuedTrack; revision: number; output?: MusicOutput; failed?: boolean; reportError?: boolean };
+type Attempt = { entry: QueuedTrack; revision: number; output?: MusicOutput; failed?: 'playback-limit' | 'playback-failed'; reportError?: boolean };
 export function useMusicPlayback(api: Pick<MusicLibraryApi, 'prepareTrack' | 'update' | 'retainPlaybackStop'>, profiles: readonly SourceDirectAudioProfile[],
   entry: QueuedTrack | undefined, ended: (key: number) => void, controls?: ReturnType<typeof useMusicLibrary>['controls']) {
   const open = useMemo(() => createMusicSessions(api, profiles), [api, profiles]);
@@ -96,11 +96,11 @@ export function useMusicPlayback(api: Pick<MusicLibraryApi, 'prepareTrack' | 'up
     const session = open(entry, ended, () => {
       if (active) setAttempt(previous => previous && { ...previous, reportError: true });
     }, startTime);
-    const failed = () => {
+    const failed = (reason?: unknown) => {
       if (!active) return;
       active = false;
       void session.stop().catch(() => undefined);
-      setAttempt({ entry, revision, failed: true });
+      setAttempt({ entry, revision, failed: reason instanceof Error && reason.message === 'playback-limit' ? 'playback-limit' : 'playback-failed' });
     };
     void session.ready.then(stream => {
       if (!active || !stream) return;

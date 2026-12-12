@@ -156,7 +156,7 @@
   "resumePosition": "Resume position",
   "resume": "Resume playback",
   "unsupported": "This movie has no version that this browser can play directly.",
-  "playbackLimit": "The server’s plan limit prevents playback on this account or device.",
+  "playbackLimit": "The server reported a playback limit. Try again or contact the server administrator.",
   "playError": "The movie could not be played.",
   "trackError": "The selected track could not be updated.",
   "outputError": "The browser could not open the selected video output.",

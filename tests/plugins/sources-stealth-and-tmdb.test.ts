@@ -237,8 +237,13 @@ test('Emby playback rejection stops before any media read, proxy ticket or sessi
   });
   try {
     await assert.rejects(emby.prepare('77', 0, embyTypes, true, { supportsMatroskaWindows: true }), /^Error: playback-limit$/);
+    await assert.rejects(emby.prepareTrack('77', [{ contentType: 'audio/mpeg', containers: ['mp3'], audioCodecs: ['mp3'] }]),
+      /^Error: playback-limit$/);
+    assert.ok(emby.liveTv);
+    await assert.rejects(emby.liveTv.prepareLiveChannel('77', embyTypes, true), /^Error: playback-limit$/);
   } finally { await emby.signOut(); }
-  assert.deepEqual(calls, ['POST /emby/Users/AuthenticateByName', 'POST /emby/Items/77/PlaybackInfo', 'POST /emby/Sessions/Logout']);
+  assert.deepEqual(calls, ['POST /emby/Users/AuthenticateByName', ...Array(3).fill('POST /emby/Items/77/PlaybackInfo'),
+    'POST /emby/Sessions/Logout']);
 });
 
 test('Emby Connect exchanges the confirmed PIN only at an address registered for the server', async t => {

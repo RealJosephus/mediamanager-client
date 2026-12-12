@@ -166,7 +166,8 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
     {playback ? <div ref={surface} /> : <audio ref={audio} preload="metadata" />}
     {compact ? <button className="music-playing-title" ref={restoreButton} onClick={restore} title={t('library:nowPlaying')}>{title}</button>
       : <div className="music-playing-title">{title}</div>}
-    {failed ? <p role="alert">{t('player:playbackFailed')} <button className="secondary" onClick={retry}>{t('common:retry')}</button></p>
+    {failed ? <p role="alert">{t(failed === 'playback-limit' ? 'library:playbackLimit' : 'player:playbackFailed')}{' '}
+      <button className="secondary" onClick={retry}>{t('common:retry')}</button></p>
       : library.attached && !output && <p role="status">{t('library:loading')}</p>}
     {filterTarget && <div hidden={compact}><PlaybackFilterControls target={filterTarget} /></div>}
     {listening.readingLyrics && <MusicLyrics lyrics={listening.lyrics} time={time} seek={canSeek ? seek : undefined} />}
