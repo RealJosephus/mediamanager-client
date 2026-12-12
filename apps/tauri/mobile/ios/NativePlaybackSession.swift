@@ -56,12 +56,12 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         protectedSource = false
     }
 
-    func openNetwork(_ address: String, title: String, seconds: Double, paused: Bool, protectedContent: Bool = false) throws {
-        try openSource(address, title: title, seconds: seconds, paused: paused, protectedContent: protectedContent)
+    func openNetwork(_ address: String, title: String, seconds: Double, paused: Bool, protectedContent: Bool = false, referrer: String = "") throws {
+        try openSource(address, title: title, seconds: seconds, paused: paused, protectedContent: protectedContent, referrer: referrer)
         protectedSource = protectedContent
     }
 
-    private func openSource(_ input: String, title: String, seconds: Double, paused: Bool, protectedContent: Bool = false) throws {
+    private func openSource(_ input: String, title: String, seconds: Double, paused: Bool, protectedContent: Bool = false, referrer: String = "") throws {
         stop()
         surface.resumeMetal()
         surface.isHidden = false
@@ -79,7 +79,7 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         if let assets = Bundle.main.url(forResource: "VideoMasks", withExtension: nil) {
             mm_ios_player_set_mask_directory(handle, assets.path)
         }
-        guard mm_ios_player_open_media(handle, input, seconds, paused, protectedContent) else {
+        guard mm_ios_player_open_media(handle, input, seconds, paused, protectedContent, referrer) else {
             mm_ios_player_destroy(handle)
             throw NativePlaybackError("Cannot open the selected media")
         }

@@ -91,6 +91,7 @@ async fn open_network(webview: Webview, media: NetworkMedia) -> Result<Value, St
     call(webview, "openNetwork", json!({
         "url": url.as_str(), "title": media.title, "seconds": media.seconds, "paused": media.paused, "protectedContent": media.protected_content,
         "headsetMovie": media.headset_movie,
+        "mediaReferrer": media.media_referrer.unwrap_or_default(),
     })).await
 }
 

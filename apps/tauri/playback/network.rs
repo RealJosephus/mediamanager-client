@@ -29,6 +29,8 @@ pub struct NetworkMedia {
     pub protected_content: bool,
     #[serde(rename = "headsetMovie")]
     pub headset_movie: Option<HeadsetMovie>,
+    #[serde(rename = "mediaReferrer")]
+    pub media_referrer: Option<String>,
     pub url: String,
     pub title: String,
     pub seconds: f64,

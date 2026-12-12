@@ -75,7 +75,8 @@ export type LibrarySeries = SourceSeriesDetail & { slotId?: string };
 export type LibraryEpisode = SourceEpisodeEntry;
 export type LibraryNextUpPage = SourceNextUpPage;
 export type LibraryMovie = SourceVideoDetail & { slotId?: string; canReadDanmakuSidecar?: boolean };
-export type LibraryStream = SourcePreparedStream & { slotId?: string; renewable?: boolean; preferredTier?: SourcePrepareOptions['preferredTier'] };
+export type LibraryStream = SourcePreparedStream & { slotId?: string; renewable?: boolean; mediaReferrer?: string;
+  preferredTier?: SourcePrepareOptions['preferredTier'] };
 export type LibraryBook = SourceBookManifest & { slotId: string };
 type WatchItem = Pick<SourceVideoDetail, 'type' | 'providerIds' | 'duration' | 'played'>;
 type WatchOptions = SourcePrepareOptions & { slotId?: string; watchItem?: WatchItem; quality?: QualityOption };
@@ -549,6 +550,17 @@ export function createLibraryHub(
     return variants.has(stream.selectedQualityId);
   }
 
+  function publishedStream(stream: SourcePreparedStream, id: string, slotId: string, renewable: boolean): LibraryStream {
+    const output: LibraryStream = { ...stream, id, slotId, renewable };
+    // A provider cannot turn arbitrary output fields into decoder options.
+    delete output.mediaReferrer;
+    const pluginId = runtimes.get(slotId)?.slot.pluginId;
+    const manifest = pluginId && pluginMap.get(pluginId)?.manifest;
+    if (manifest && manifest.mediaReferrer && manifest.networkOrigins?.includes(manifest.mediaReferrer)
+      && manifest.requiredHostCapabilities?.includes('rawHttpHeaders')) output.mediaReferrer = manifest.mediaReferrer;
+    return output;
+  }
+
   function currentStream(stream: SourcePreparedStream) {
     if (stream.timelineStartMs !== undefined && (!Number.isFinite(stream.timelineStartMs)
       || stream.timelineStartMs < 0 || stream.timelineStartMs > Number.MAX_SAFE_INTEGER / 10000)) return false;
@@ -589,7 +601,7 @@ export function createLibraryHub(
       const lease = stream.expiresAtMs !== undefined && session.refreshStream ? { stream } : undefined;
       playbackSessions.set(id, { slotId, sourceSessionId: stream.id, position, paused: true, watch: options.watchFor?.(stream), lease,
         windowEndpoint: stream.matroskaWindows?.expiresAtMs ? stream.matroskaWindows.endpoint : undefined });
-      return { ...stream, id, slotId, renewable: !!lease };
+      return publishedStream(stream, id, slotId, !!lease);
     })();
     negotiating.set(pending, slotId);
     return pending.finally(() => negotiating.delete(pending));
@@ -1230,7 +1242,7 @@ export function createLibraryHub(
           throw new Error('request');
         lease.stream = { ...next, isLive: previous.isLive };
         binding.windowEndpoint = next.matroskaWindows?.expiresAtMs ? next.matroskaWindows.endpoint : undefined;
-        return { ...lease.stream, id, slotId, renewable: true };
+        return publishedStream(lease.stream, id, slotId, true);
       });
       negotiating.set(pending, slotId);
       lease.pending = pending.finally(() => { negotiating.delete(pending); lease.pending = undefined; });

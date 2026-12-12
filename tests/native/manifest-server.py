@@ -23,6 +23,13 @@ class Fixture(BaseHTTPRequestHandler):
         if not file:
             self.send_error(404)
             return
+        referrer = self.headers.get("Referer")
+        if file.name.startswith("split-") and referrer != "https://media.example/":
+            self.send_error(403, "Missing source referrer")
+            return
+        if file.suffix == ".flac" and referrer is not None:
+            self.send_error(403, "Previous source referrer leaked")
+            return
         data = file.read_bytes()
         start, end = 0, len(data) - 1
         partial = self.headers.get("Range")

@@ -161,7 +161,7 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
       if (movie.expiresAtMs !== undefined && (!Number.isSafeInteger(movie.expiresAtMs) || Date.now() >= movie.expiresAtMs))
         throw new Error('Playback authorization ended');
       await invoke('open_network', { media: { url, title: movie.title, seconds: movie.startTime, paused: true,
-        protectedContent: movie.protectedContent, headsetMovie: grant } });
+        protectedContent: movie.protectedContent, headsetMovie: grant, mediaReferrer: movie.mediaReferrer } });
       const deadline = performance.now() + 20000;
       do {
         signal.throwIfAborted();

@@ -2,7 +2,7 @@
 
 mod common;
 
-use mediamanager_native_playback::{NativePlayer, PlaybackTracks, TrackKind};
+use mediamanager_native_playback::{NativePlayer, PlaybackOptions, PlaybackTracks, TrackKind};
 use raw_window_handle::{RawWindowHandle, WindowHandle, XcbWindowHandle};
 use std::error::Error;
 use std::num::NonZeroU32;
@@ -157,7 +157,28 @@ fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
         player.stop()?;
         until("the manifest did not stop", || player.status().idle);
     }
-    player.open_at(&format!("{url}/split-audio.mp4"), 6.0, true)?;
+    let open_split = |origin: &str| {
+        player.open_at_with_options(
+            &format!("{url}/split-audio.mp4"),
+            6.0,
+            true,
+            None,
+            None,
+            PlaybackOptions {
+                media_referrer: Some(origin.to_owned()),
+                ..Default::default()
+            },
+        )
+    };
+    for rejected in [
+        "http://media.example",
+        "https://media.example/file",
+        "https://user@media.example",
+        "https://media.example/,pause=no",
+    ] {
+        assert!(open_split(rejected).is_err());
+    }
+    open_split("https://media.example")?;
     until("the standalone audio did not open", || {
         player.status().track_revision != 0
             && player

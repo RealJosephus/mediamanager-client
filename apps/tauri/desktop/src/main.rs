@@ -91,19 +91,18 @@ fn open_network(window: WebviewWindow, media: NetworkMedia) -> Result<(), String
     }
     let url = media.validate()?;
     with_player(|state| {
-        if media.protected_content {
-            state.player.open_protected_at(
-                url.as_str(),
-                media.seconds,
-                media.paused,
-                None,
-                None,
-            )?;
-        } else {
-            state
-                .player
-                .open_at(url.as_str(), media.seconds, media.paused)?;
-        }
+        state.player.open_at_with_options(
+            url.as_str(),
+            media.seconds,
+            media.paused,
+            None,
+            None,
+            mediamanager_native_playback::PlaybackOptions {
+                protected: media.protected_content,
+                media_referrer: media.media_referrer,
+                ..Default::default()
+            },
+        )?;
         state.protected_content = media.protected_content;
         state.title = Some(media.title);
         state.local_file = None;

@@ -20,6 +20,7 @@ final class TVPlaybackView: ExpoView {
     private var source: String?
     private var networkSource = false
     private var protectedSource = false
+    private var mediaReferrer = ""
     private var attempted = false
     private var failure: String?
     private var backgrounded = false
@@ -121,12 +122,13 @@ final class TVPlaybackView: ExpoView {
         source = value
         networkSource = false
         protectedSource = false
+        mediaReferrer = ""
         resumePosition = 0.0
         resumePaused = false
         setNeedsLayout()
     }
 
-    func openNetwork(_ address: String, position: Double, paused: Bool, protectedContent: Bool) throws {
+    func openNetwork(_ address: String, position: Double, paused: Bool, protectedContent: Bool, referrer: String) throws {
         guard let url = URL(string: address), let scheme = url.scheme?.lowercased(),
               ["http", "https"].contains(scheme), url.host != nil, url.user == nil, url.password == nil, url.fragment == nil,
               position.isFinite, position >= 0 else { throw playbackError("Invalid network video address or position") }
@@ -134,6 +136,7 @@ final class TVPlaybackView: ExpoView {
         source = url.absoluteString
         networkSource = true
         protectedSource = protectedContent
+        mediaReferrer = referrer
         resumePosition = position
         resumePaused = paused
         setNeedsLayout()
@@ -182,7 +185,7 @@ final class TVPlaybackView: ExpoView {
         if let assets = Bundle.main.url(forResource: "VideoMasks", withExtension: nil) {
             mm_ios_player_set_mask_directory(handle, assets.path)
         }
-        guard mm_ios_player_open_media(handle, input, resumePosition, resumePaused, protectedSource) else {
+        guard mm_ios_player_open_media(handle, input, resumePosition, resumePaused, protectedSource, mediaReferrer) else {
             mm_ios_player_destroy(handle)
             failure = "Cannot open the video"
             return
@@ -363,8 +366,8 @@ public final class TVPlaybackModule: Module {
         View(TVPlaybackView.self) {
             Events("onSurfaceAttached")
             Prop("source") { (view: TVPlaybackView, value: String?) in view.setSource(value) }
-            AsyncFunction("openNetwork") { (view: TVPlaybackView, url: String, _: String, position: Double, paused: Bool, protectedContent: Bool) in
-                try view.openNetwork(url, position: position, paused: paused, protectedContent: protectedContent)
+            AsyncFunction("openNetwork") { (view: TVPlaybackView, url: String, _: String, position: Double, paused: Bool, protectedContent: Bool, referrer: String) in
+                try view.openNetwork(url, position: position, paused: paused, protectedContent: protectedContent, referrer: referrer)
             }
             AsyncFunction("updateForegroundMask") { (view: TVPlaybackView, revision: Int, update: String) in
                 try view.updateForegroundMask(revision: revision, update: update)

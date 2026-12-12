@@ -254,6 +254,7 @@ function withOrderedSeeks(playback: FilePlayback, signal: AbortSignal, chapters 
 }
 
 export interface NetworkMovie {
+  mediaReferrer?: string;
   musicGainDb?: number;
   separateVideo?: import('@mediamanager/plugin-sdk').SourcePreparedStream['separateVideo'];
   qualities?: readonly import('@mediamanager/plugin-sdk').QualityOption[];

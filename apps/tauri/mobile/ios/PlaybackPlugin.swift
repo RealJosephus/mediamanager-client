@@ -9,7 +9,7 @@ private struct TrackArgs: Decodable { let revision: UInt64; let subtitle: Bool; 
 private struct RenditionArgs: Decodable { let revision: UInt64; let id: UInt32 }
 private struct SeekArgs: Decodable { let seconds: Double }
 private struct FullscreenArgs: Decodable { let enabled: Bool }
-private struct NetworkMediaArgs: Decodable { let url: String; let title: String; let seconds: Double; let paused: Bool; let protectedContent: Bool? }
+private struct NetworkMediaArgs: Decodable { let url: String; let title: String; let seconds: Double; let paused: Bool; let protectedContent: Bool?; let mediaReferrer: String? }
 private struct MaskArgs: Decodable { let revision: UInt64; let update: String }
 private struct FilterArgs: Decodable { let revision: UInt64; let request: String }
 private struct ShaderArgs: Decodable { let revision: UInt64; let selection: String }
@@ -165,7 +165,8 @@ final class PlaybackPlugin: Plugin {
     @objc func openNetwork(_ invoke: Invoke) {
         withPlayback(invoke) { player in
             let args = try invoke.parseArgs(NetworkMediaArgs.self)
-            try player.openNetwork(args.url, title: args.title, seconds: args.seconds, paused: args.paused, protectedContent: args.protectedContent ?? false)
+            try player.openNetwork(args.url, title: args.title, seconds: args.seconds, paused: args.paused,
+                                   protectedContent: args.protectedContent ?? false, referrer: args.mediaReferrer ?? "")
             return nil
         }
     }

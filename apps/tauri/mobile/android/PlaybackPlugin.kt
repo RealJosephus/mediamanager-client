@@ -762,7 +762,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         clearNetwork()
         documentRevision++
         resetProbe()
-        surface.openNetwork(url, title, args.getDouble("seconds"), args.getBoolean("paused"), protectedContent)
+        surface.openNetwork(url, title, args.getDouble("seconds"), args.getBoolean("paused"), protectedContent,
+            args.optString("mediaReferrer", ""))
         network = movie
         if (movie != null) {
             readLayout(movie.layoutKey)

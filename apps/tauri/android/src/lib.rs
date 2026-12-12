@@ -176,10 +176,15 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_loadSource
     audio_delay_ms: jdouble,
     subtitle_delay_ms: jdouble,
     protected: jboolean,
+    media_referrer: JString,
 ) {
     if !(0..=1_000_000).contains(&delay_us) {
         return checked(&mut env, Err("Invalid headset presentation delay".into()));
     }
+    let referrer = match env.get_string(&media_referrer).map(String::from) {
+        Ok(value) => value,
+        Err(_) => return checked(&mut env, Err("Invalid media referrer".into())),
+    };
     let result = env
         .get_string(&path)
         .map(String::from)
@@ -197,6 +202,7 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_loadSource
                         audio_delay_ms,
                         subtitle_delay_ms,
                         protected: protected == JNI_TRUE,
+                        media_referrer: Some(referrer),
                     },
                 )
             })

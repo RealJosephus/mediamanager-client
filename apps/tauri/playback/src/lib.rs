@@ -67,6 +67,7 @@ pub enum TrackKind {
 /// Options that have to take effect on the first frame of a new playlist entry.
 #[derive(Default)]
 pub struct PlaybackOptions {
+    pub media_referrer: Option<String>,
     pub presentation_delay: std::time::Duration,
     pub audio_delay_ms: f64,
     pub subtitle_delay_ms: f64,
@@ -418,6 +419,20 @@ impl<S> NativePlayer<S> {
         );
         if entry.protected {
             options.push_str(",foreground-mask-protected=yes");
+        }
+        if let Some(origin) = entry.media_referrer.as_deref().filter(|s| !s.is_empty()) {
+            let url = url::Url::parse(origin).map_err(|_| "Invalid media referrer")?;
+            if url.scheme() != "https"
+                || url.origin().ascii_serialization() != origin
+                || !origin
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"-.:/[]".contains(&c))
+            {
+                return Err("Invalid media referrer".into());
+            }
+            // File-local options apply to both the main audio resource and
+            // video-add, then expire before another playlist entry opens.
+            options.push_str(&format!(",referrer={origin}/"));
         }
         if let Some(id) = audio {
             if id == 0 {

@@ -1,6 +1,6 @@
 #![cfg(any(target_os = "ios", target_os = "tvos"))]
 
-use mediamanager_native_playback::{NativePlayer, TrackKind};
+use mediamanager_native_playback::{NativePlayer, PlaybackOptions, TrackKind};
 use serde_json::json;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::ptr::{self, NonNull};
@@ -88,11 +88,11 @@ pub unsafe extern "C" fn mm_ios_player_open(
     seconds: f64,
     paused: bool,
 ) -> bool {
-    unsafe { mm_ios_player_open_media(player, path, seconds, paused, false) }
+    unsafe { mm_ios_player_open_media(player, path, seconds, paused, false, c"".as_ptr()) }
 }
 
 /// # Safety
-/// The handle and UTF-8 path remain valid throughout the call.
+/// The handle, UTF-8 path and referrer remain valid throughout the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mm_ios_player_open_media(
     player: *mut IosPlayer,
@@ -100,25 +100,32 @@ pub unsafe extern "C" fn mm_ios_player_open_media(
     seconds: f64,
     paused: bool,
     protected: bool,
+    referrer: *const c_char,
 ) -> bool {
     let Some(player) = (unsafe { player.as_ref() }) else {
         return false;
     };
-    if path.is_null() {
+    if path.is_null() || referrer.is_null() {
         return false;
     }
     let Ok(path) = (unsafe { CStr::from_ptr(path) }).to_str() else {
         return false;
     };
-    if protected {
-        report(
-            player
-                .0
-                .open_protected_at(path, seconds, paused, None, None),
-        )
-    } else {
-        report(player.0.open_at(path, seconds, paused))
-    }
+    let Ok(origin) = (unsafe { CStr::from_ptr(referrer) }).to_str() else {
+        return false;
+    };
+    report(player.0.open_at_with_options(
+        path,
+        seconds,
+        paused,
+        None,
+        None,
+        PlaybackOptions {
+            protected,
+            media_referrer: Some(origin.to_owned()),
+            ..Default::default()
+        },
+    ))
 }
 
 /// # Safety
