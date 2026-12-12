@@ -48,6 +48,41 @@ test('spoken resumes rewind once and exact chapter selections survive suspension
   assert.equal(restored.resumePosition(), 360);
 });
 
+test('closing a decoder before playback does not consume an audiobook rewind or pending chapter', async () => {
+  const book = { ...track, isAudiobook: true, duration: 720, position: 370 };
+  let saved: SavedMusicQueue = { position: 0, entries: [] };
+  const storage = { async loadMusicQueue() { return readMusicQueue(saved, () => true); },
+    async saveMusicQueue(value: SavedMusicQueue) { saved = readMusicQueue(value, () => true); } };
+  const queue = createMusicQueue(storage);
+  await queue.restore();
+  queue.enqueue('reader', [book, book], 0);
+  queue.bindEdition(1, 'edition');
+  assert.equal(queue.resumePosition(), 360);
+  assert.equal(saved.position, 370);
+  queue.observe(1, 360, true, true);
+  queue.suspend();
+  queue.select(1);
+  assert.equal(queue.resumePosition(), 360);
+  queue.step(1, 1);
+  queue.step(2, -1);
+  assert.equal(queue.resumePosition(), 360);
+  queue.suspend();
+  queue.seekWhileSuspended(230);
+  queue.select(1);
+  queue.observe(1, 230, true, true);
+  queue.step(1, 1);
+  const reopened = createMusicQueue(storage);
+  await reopened.restore();
+  reopened.select(2);
+  assert.equal(reopened.resumePosition(), 360);
+  reopened.step(2, -1);
+  assert.equal(reopened.resumePosition(), 230);
+  reopened.observe(1, 241, false, false);
+  reopened.suspend();
+  reopened.select(1);
+  assert.equal(reopened.resumePosition(), 231);
+});
+
 test('the sleep timer follows track changes, cancels cleanly and stops at the last observed position', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
   const queue = createMusicQueue({ async loadMusicQueue() { return { entries: [], position: 0 }; }, async saveMusicQueue() {} });
