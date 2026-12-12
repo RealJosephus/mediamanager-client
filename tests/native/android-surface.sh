@@ -58,6 +58,8 @@ cp .test-input/hdr/headset-*.mp4 "$out/assets/"
 samples=https://raw.githubusercontent.com/chromium/chromium/bb103a307b5c91b9745d3e74ad5401e50c1132b9/media/test/data
 for profile in 5 8-1; do
   curl -fsSL --retry 3 "$samples/glass-blowing2-dolby-vision-profile-$profile-frag.mp4" -o "$out/assets/dolby-$profile.mp4"
+  ffprobe -v error -select_streams v:0 -show_entries packet=pts_time -of csv=p=0 "$out/assets/dolby-$profile.mp4" |
+    awk -F, '$1 == 0.5 { first++ } $1 == 1.5 { second++ } END { exit !(NR == 120 && first == 1 && second == 1) }'
 done
 echo "d21fc3938a813b6ce25efe890074b23d966a5828c9a3d33de7e8591a25dd2036  $out/assets/dolby-5.mp4" | sha256sum -c -
 echo "2cbedc36cf1ec2fdaaa54d26942ff93faeda4d4b2baf9fd25ee74bfebc15287e  $out/assets/dolby-8-1.mp4" | sha256sum -c -

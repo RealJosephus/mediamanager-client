@@ -372,8 +372,9 @@ public final class ProjectionActivity extends Activity {
                 QuestActivity.configureVideo(player, 320, 180, false, false, true, true);
                 PlaybackSurface.load(player, movie.getAbsolutePath(), 0.5, true);
                 int[] first = dolbyFrame(output, player, profile, 0.5);
-                PlaybackSurface.seekTo(player, 2.5);
-                int[] second = dolbyFrame(output, player, profile, 2.5);
+                // Both Glass Blowing fragments contain 120 pictures at 60 fps.
+                PlaybackSurface.seekTo(player, 1.5);
+                int[] second = dolbyFrame(output, player, profile, 1.5);
                 PlaybackSurface.seekTo(player, 0.5);
                 int[] repeat = dolbyFrame(output, player, profile, 0.5);
                 double motion = meanDifference(first, second), error = meanDifference(first, repeat);
@@ -419,7 +420,8 @@ public final class ProjectionActivity extends Activity {
             }
             Thread.sleep(12);
         }
-        throw new AssertionError("Missing Dolby Vision picture at " + position + " " + PlaybackSurface.info(player));
+        throw new AssertionError("Missing Dolby Vision picture at " + position + " " + PlaybackSurface.snapshot(player)
+                + " " + PlaybackSurface.info(player));
     }
 
     private int[] verifyHdr(String curve, boolean circular) throws Exception {
