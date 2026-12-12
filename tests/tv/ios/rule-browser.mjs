@@ -100,13 +100,18 @@ try {
           }
         } else if (action === 'download') {
           assert.equal(await page.locator('input[type=file]').count(), 0);
+          const opaque = await page.request.post(address + '/download', { headers: { Origin: 'null' }, form: { code } });
+          assert.equal(opaque.status(), 403, 'An opaque origin must not claim a paired export');
           const denied = await page.request.post(address + '/download', { form: { code: wrong } });
           assert.equal(denied.status(), 403);
           assert.ok(!(await denied.text()).includes(settings.rules[0].pattern));
           await pairing.fill(code);
-          const ready = page.waitForEvent('download');
-          await page.getByRole('button', { name: 'Download file' }).click();
-          const download = await ready;
+          const [download, submission] = await Promise.all([
+            page.waitForEvent('download'),
+            page.waitForRequest(request => request.url() === address + '/download' && request.method() === 'POST'),
+            page.getByRole('button', { name: 'Download file' }).click(),
+          ]);
+          assert.equal(await submission.headerValue('origin'), new URL(address).origin);
           assert.equal(download.suggestedFilename(), 'rules.json');
           await download.saveAs(downloaded);
           assert.equal(await readFile(downloaded, 'utf8'), JSON.stringify(settings, null, 2));

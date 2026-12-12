@@ -91,9 +91,12 @@ final class RuleFileRequest {
 
     func reply(_ status: String, body: Data, type: String = "text/plain; charset=utf-8",
                filename: String? = nil, sent: ((Bool) -> Void)? = nil) {
+        // A form navigation under no-referrer serializes Origin as null.
+        // Keep the pairing page's origin on its own POST and nowhere else.
+        let referrerPolicy = type.hasPrefix("text/html") ? "same-origin" : "no-referrer"
         var headers = [
             "HTTP/1.1 \(status)", "Content-Length: \(body.count)", "Content-Type: \(type)",
-            "Connection: close", "Cache-Control: no-store", "Referrer-Policy: no-referrer",
+            "Connection: close", "Cache-Control: no-store", "Referrer-Policy: \(referrerPolicy)",
             "X-Content-Type-Options: nosniff",
             "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
         ]
