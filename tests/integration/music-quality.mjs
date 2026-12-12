@@ -32,7 +32,8 @@ export async function verifyMusicQuality(t, { catalog, file, origin, eventually,
       // Upstream errors can echo the complete signed URL. Keep only the exception type and known diagnostics.
       const error = await response.text();
       const names = error.match(/\b[A-Za-z.]+Exception\b/g) ?? [];
-      t.diagnostic(JSON.stringify({ operation: 'Audio', start: stream.timelineStartMs, quality: stream.selectedQualityId,
+      const message = error.split(/[\r\n]/, 1)[0].replace(/\S*[:/\\?=&]\S*|\S{16,}|[^a-zA-Z0-9 .-]/g, ' ').replace(/\s+/g, ' ').slice(0, 144);
+      t.diagnostic(JSON.stringify({ operation: 'Audio', message, start: stream.timelineStartMs, quality: stream.selectedQualityId,
         exceptions: [...new Set(names)].slice(0, 5), reasons: error.match(/(?:exited|exit) (?:with )?code:? -?\d+|after \d+ ms|\d+ bytes|premiere|limit|simultaneous|ffmpeg|transcod\w*|not found|denied|already exists/ig)?.slice(0, 8) }));
     }
     assert.equal(response.status, 200);
@@ -56,7 +57,8 @@ export async function verifyMusicQuality(t, { catalog, file, origin, eventually,
   // Probe short, low-bitrate streams independently. A completed encoder
   // process does not guarantee that the server returned any media bytes.
   const cues = [[6125, 128000, 8], [14500, 96000, 14.5]];
-  if (kind === 'emby') cues.push([14500, 128000, 14.5], [10000, 96000, 10], [7000, 64000, 7], [14500, 64000, 14.5]);
+  if (kind === 'emby') cues.push([14500, 128000, 14.5], [10000, 96000, 10], [7000, 64000, 7], [14500, 64000, 14.5],
+    [14500, 256000, 14.5], [6125, 128000, 8], [6125, 96000, 8], [7250, 128000, 8]);
   const failures = [];
   for (const [positionMs, rate, stop] of cues) {
     await verifyEncoding(positionMs, rate, stop).catch(error => failures.push(error));

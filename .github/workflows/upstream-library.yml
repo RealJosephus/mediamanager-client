@@ -148,6 +148,10 @@ jobs:
               if not re.search(r"Exception|Error |exited with code|ErrorCode|Premiere", line, re.I):
                   continue
               evidence = re.findall(r"\b[A-Za-z.]+Exception\b|\b[A-Za-z]+(?:\.[A-Za-z]+){2,}(?=\()|[Ee]xited with code \d+|[Ff]fmpeg|[Tt]ranscod\w+|[Pp]remiere|[Ll]imit|[Ss]imultaneous|[Aa]lready exists|[Nn]ot found|[Pp]ermission denied", line)
+              if "FfRunException:" in line:
+                  message = line.split("FfRunException:", 1)[1]
+                  # Exclude path, query and header fragments and opaque values.
+                  print(" ".join(re.findall(r"(?<!\S)[a-zA-Z0-9.-]{1,14}(?=\s|$)", message))[:144])
               if evidence:
                   print(*evidence[:8])
           ' | tail -80
