@@ -7,9 +7,9 @@ final class TauriPlayerTests: XCTestCase {
         let app = XCUIApplication(bundleIdentifier: "dev.mediamanager.client")
         if app.state != .runningForeground { app.activate() }
         let open = app.buttons["Open file"]
-        XCTAssertTrue(open.waitForExistence(timeout: 20), app.debugDescription)
+        waitForInitialControl(open, in: app)
         open.tap()
-        movieCell(in: app, folderName: "MediaManager").tap()
+        selectMovie(in: app, folderName: "MediaManager")
         let pause = app.buttons["Pause"]
         XCTAssertTrue(pause.waitForExistence(timeout: 15), app.debugDescription)
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()

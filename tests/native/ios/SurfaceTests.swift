@@ -3,9 +3,17 @@ import XCTest
 
 extension XCTestCase {
     @MainActor
+    func waitForInitialControl(_ button: XCUIElement, in app: XCUIApplication) {
+        // The native window can be ready before WebKit has started its content process.
+        let started = Date()
+        XCTAssertTrue(button.waitForExistence(timeout: 60), app.debugDescription)
+        print("First WebKit control appeared after \(Date().timeIntervalSince(started)) seconds")
+    }
+
+    @MainActor
     func movieCell(in app: XCUIApplication, folderName: String) -> XCUIElement {
         let files = app.cells.matching(NSPredicate(format: "label BEGINSWITH[c] 'MediaManager Colors' OR identifier BEGINSWITH[c] 'MediaManager Colors'"))
-        let title = app.staticTexts["MediaManager Colors.mkv"].firstMatch
+        let titledCell = app.cells.containing(.staticText, identifier: "MediaManager Colors.mkv").firstMatch
         // Files starts an out-of-process controller before restoring its last directory.
         // Share the lookup deadline so a cold service launch cannot consume a separate short timeout.
         let started = Date()
@@ -20,18 +28,33 @@ extension XCTestCase {
         let folderCell = app.cells.matching(folderLabel).firstMatch
         let folderContents = app.cells.containing(folderLabel).firstMatch
         var enteredFolder = false
+        var previousFrame: CGRect?
         while Date() < deadline {
-            // Files may keep the previous directory's cells during a restore animation.
-            if let file = files.allElementsBoundByIndex.first(where: { $0.isHittable }) { return file }
-            if title.exists && title.isHittable { return title }
-            if !enteredFolder {
-                let folder = folderCell.exists ? folderCell : folderContents
-                if folder.exists && folder.isHittable { folder.tap(); enteredFolder = true }
+            // A title can be hittable while Files is still arranging the actual cells.
+            // Tap only a cell that stayed in place across two accessibility snapshots.
+            let file = files.firstMatch.exists ? files.firstMatch : titledCell
+            if file.exists && file.isHittable {
+                let frame = file.frame
+                if !frame.isEmpty && frame == previousFrame { return file }
+                previousFrame = frame
+            } else {
+                previousFrame = nil
+                if !enteredFolder {
+                    let folder = folderCell.exists ? folderCell : folderContents
+                    if folder.exists && folder.isHittable { folder.tap(); enteredFolder = true }
+                }
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.15))
         }
         XCTFail("The movie did not appear in Files. " + app.debugDescription)
         return files.firstMatch
+    }
+
+    @MainActor
+    func selectMovie(in app: XCUIApplication, folderName: String) {
+        movieCell(in: app, folderName: folderName).tap()
+        XCTAssertTrue(app.navigationBars.buttons["Cancel"].waitForNonExistence(timeout: 15),
+                      "Files did not return the selected document. " + app.debugDescription)
     }
 
     @MainActor
@@ -65,7 +88,7 @@ final class SurfaceTests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         XCUIDevice.shared.orientation = .portrait
-        XCTAssertTrue(app.buttons["Open portrait"].waitForExistence(timeout: 20))
+        waitForInitialControl(app.buttons["Open portrait"], in: app)
         app.buttons["Open portrait"].tap()
         XCTAssertTrue(app.staticTexts["Opened portrait"].waitForExistence(timeout: 8))
         func inspectUntil(_ expected: XCUIElement) {
@@ -111,7 +134,7 @@ final class SurfaceTests: XCTestCase {
         defer { app.terminate() }
         XCUIDevice.shared.orientation = .portrait
         let open = app.buttons["Open AVC"]
-        XCTAssertTrue(open.waitForExistence(timeout: 20), app.debugDescription)
+        waitForInitialControl(open, in: app)
         open.tap()
         let green: ([UInt8]) -> Bool = { $0[1] > 170 && max($0[0], $0[2]) < 65 }
         let blue: ([UInt8]) -> Bool = { $0[2] > 170 && max($0[0], $0[1]) < 65 }
@@ -156,7 +179,7 @@ final class SurfaceTests: XCTestCase {
         app.launchArguments = []
         app.launch()
         let metal = app.buttons["Metal"], sample = app.buttons["Sample"]
-        XCTAssertTrue(metal.waitForExistence(timeout: 20), app.debugDescription)
+        waitForInitialControl(metal, in: app)
         let green: ([UInt8]) -> Bool = { $0[1] > 170 && max($0[0], $0[2]) < 65 }
         let magenta: ([UInt8]) -> Bool = { min($0[0], $0[2]) > 160 && $0[1] < 65 }
         metal.tap()
@@ -201,7 +224,7 @@ final class SurfaceTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["movie.mkv, paused true, width 128"].waitForExistence(timeout: 6), app.debugDescription)
         try waitForPixel("Cancelled picker retained the paused position", matching: blue)
         open.tap()
-        movieCell(in: app, folderName: "SurfaceHost").tap()
+        selectMovie(in: app, folderName: "SurfaceHost")
         let picked = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'MediaManager Colors.mkv, paused'")).firstMatch
         XCTAssertTrue(picked.waitForExistence(timeout: 10), app.debugDescription)
         app.buttons["Pause video"].tap()
