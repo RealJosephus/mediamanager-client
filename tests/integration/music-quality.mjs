@@ -33,7 +33,7 @@ export async function verifyMusicQuality(t, { catalog, file, origin, eventually,
       const error = await response.text();
       const names = error.match(/\b[A-Za-z.]+Exception\b/g) ?? [];
       t.diagnostic(JSON.stringify({ operation: 'Audio', start: stream.timelineStartMs, quality: stream.selectedQualityId,
-        exceptions: [...new Set(names)].slice(0, 5), reasons: error.match(/premiere|limit|simultaneous|ffmpeg|transcod\w*|not found|denied|already exists/ig)?.slice(0, 8) }));
+        exceptions: [...new Set(names)].slice(0, 5), reasons: error.match(/(?:exited|exit) (?:with )?code:? -?\d+|after \d+ ms|\d+ bytes|premiere|limit|simultaneous|ffmpeg|transcod\w*|not found|denied|already exists/ig)?.slice(0, 8) }));
     }
     assert.equal(response.status, 200);
     return Buffer.from(await response.arrayBuffer());
@@ -53,7 +53,15 @@ export async function verifyMusicQuality(t, { catalog, file, origin, eventually,
   });
   const select = (qualityId, positionMs) => catalog.prepareTrack(song.id, musicProfiles,
     { positionMs, trackDurationMs: song.duration * 1000, qualityId, mediaSourceId: original.mediaSourceId });
-  for (const [positionMs, rate, stop] of [[6125, 128000, 8], [14500, 96000, 14.5]]) {
+  // Probe short, low-bitrate streams independently. A completed encoder
+  // process does not guarantee that the server returned any media bytes.
+  const cues = [[6125, 128000, 8], [14500, 96000, 14.5]];
+  if (kind === 'emby') cues.push([14500, 128000, 14.5], [10000, 96000, 10], [7000, 64000, 7], [14500, 64000, 14.5]);
+  const failures = [];
+  for (const [positionMs, rate, stop] of cues) {
+    await verifyEncoding(positionMs, rate, stop).catch(error => failures.push(error));
+  }
+  async function verifyEncoding(positionMs, rate, stop) {
     const encoded = await select('mp3:' + rate, positionMs);
     await play(encoded, positionMs / 1000, stop, data => {
       assert.notEqual(encoded.id, original.id);
@@ -68,7 +76,7 @@ export async function verifyMusicQuality(t, { catalog, file, origin, eventually,
       let cycles = 0;
       for (let i = offset + 24000; i < offset + 120000 && i + 3 < pcm.length; i += 2)
         if (pcm.readInt16LE(i) <= 0 && pcm.readInt16LE(i + 2) > 0) cycles++;
-      t.diagnostic(JSON.stringify({ positionMs, start, rate, negotiated: Number(bitrate?.[1]), duration, cycles }));
+      t.diagnostic(JSON.stringify({ positionMs, start, rate, negotiated: Number(bitrate?.[1]), bytes: data.length, duration, cycles }));
       assert.equal(Number(bitrate?.[1]), rate);
       assert.equal(start, Math.min(11000, positionMs));
       assert.ok(start >= 0 && start <= positionMs);
@@ -82,4 +90,5 @@ export async function verifyMusicQuality(t, { catalog, file, origin, eventually,
     assert.equal(resumed.playMethod, 'DirectPlay');
     assert.equal(digest(data), hash);
   });
+  if (failures.length) throw new AggregateError(failures, 'One or more MP3 cues failed');
 }
