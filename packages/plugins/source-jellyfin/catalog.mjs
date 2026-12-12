@@ -55,7 +55,7 @@ function videoMetadata(source, item) {
       // Network shares can also carry filename tags. Discard authority, signed queries and opaque route components.
       try {
         const name = decodeURIComponent(new URL(path).pathname.split('/').pop() ?? '');
-        if (/\.[a-z0-9]{2,5}$/i.test(name) && !/[\\/?#]/.test(name)) fileName = name.slice(-255);
+        if (/\.(?:[a-z0-9]{2,5}|mpeg2?ts)$/i.test(name) && !/[\\/?#]/.test(name)) fileName = name.slice(-255);
       } catch { /* No usable filename. */ }
     } else fileName = path.split(/[?#]/, 1)[0]?.split(/[\\/]/).pop()?.slice(-255);
   }
