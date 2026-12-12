@@ -32,6 +32,7 @@ export type StorageCommand =
 
 interface HttpRequest {
   pluginId: string;
+  sessionCookies?: Readonly<Record<string, string>>;
   base: string;
   url: string;
   method: string;
@@ -187,7 +188,7 @@ export function libraryServicesFromPort(port: MessagePort) {
       const binary = payload instanceof ArrayBuffer ? encodeBinary(payload) : undefined;
       const reply = await call<HttpReply>({ operation: 'fetch', request: {
         pluginId, base, url: request.url, method: request.method, headers: Array.from(request.headers.entries()),
-        body, binary, follow: request.redirect === 'follow',
+        body, binary, follow: request.redirect === 'follow', sessionCookies: init?.sessionCookies,
         timeoutMs: init?.timeoutMs,
       } }, request.signal);
       const empty = request.method === 'HEAD' || [204, 205, 304].includes(reply.status);

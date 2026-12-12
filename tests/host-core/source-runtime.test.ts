@@ -28,6 +28,28 @@ test('restored accounts keep their mount and grant no slot credentials to extra 
   assert.equal(providerAccess(manifest, {}).authorize(new URL('https://a.example')), false);
 });
 
+test('source-issued cookies are limited to named fields at one declared native origin', () => {
+  const origin = 'https://catalog.example';
+  const pkg: PluginManifest = { ...manifest, requiredHostCapabilities: ['rawHttpHeaders'], mediaReferrer: origin,
+    sessionCookies: { origin, names: ['session'] } };
+  assert.equal(validatePluginManifest(pkg).valid, true);
+  for (const change of [{ requiredHostCapabilities: [] }, { networkOrigins: [] }, { mediaReferrer: origin + '/item' },
+    { sessionCookies: { origin, names: ['session', 'session'] } }, { sessionCookies: { origin, names: ['invalid='] } }]) {
+    assert.equal(validatePluginManifest({ ...pkg, ...change }).valid, false);
+  }
+  const { authorize } = providerAccess(pkg, { address: 'https://library.example' });
+  const api = new URL(origin + '/movie');
+  const values = { session: 'opaque%2Fvalue==' };
+  assert.ok(authorize(api, undefined, false, values));
+  assert.ok(!authorize(api, undefined, true, values));
+  assert.ok(!authorize(new URL('https://library.example'), undefined, false, values));
+  assert.ok(!authorize(api, new Headers({ Cookie: 'session=first' })));
+  for (const value of ['a,b', 'try;other=1', 'x\r\nHost: y', 'x\\y', 'x'.repeat(4097)]) {
+    assert.ok(!authorize(api, undefined, false, { session: value }));
+  }
+  assert.ok(!authorize(api, undefined, false, { other: values.session }));
+});
+
 test('protocol extension headers and static origins are validated per plugin and account', () => {
   const pkg = { ...manifest, requestHeaders: ['x-signature'], responseHeaders: ['x-mode'] };
   assert.equal(validatePluginManifest(pkg).valid, true);

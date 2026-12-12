@@ -54,12 +54,23 @@ fn main() {
         let request = fields(&manifest, "requestHeaders");
         let response = fields(&manifest, "responseHeaders");
         let raw = fields(&manifest, "requiredHostCapabilities").contains(&"rawHttpHeaders");
+        let session = if raw && manifest["slot"] == "source" {
+            manifest.get("sessionCookies").map(|rule| {
+                let origin = rule["origin"].as_str().expect("cookie origin");
+                let names = fields(rule, "names");
+                assert!(origins.contains(&origin) && origin.starts_with("https://"));
+                format!("Some(({origin:?}, &{names:?}))")
+            })
+        } else {
+            None
+        }
+        .unwrap_or_else(|| "None".to_owned());
         let sidecar = manifest["slot"] == "source"
             && fields(&manifest, "requiredHostCapabilities").contains(&"sidecarProcess")
             && fields(&manifest, "sourceCapabilities")
                 .iter()
                 .any(|name| matches!(*name, "streamExtractor" | "urlResolver"));
-        writeln!(code, "Policy {{ id: {id:?}, sidecar: {sidecar}, origins: &{origins:?}, delivery: &[{delivery}], request: &{request:?}, response: &{response:?}, raw: {raw} }},").unwrap();
+        writeln!(code, "Policy {{ id: {id:?}, sidecar: {sidecar}, origins: &{origins:?}, delivery: &[{delivery}], request: &{request:?}, response: &{response:?}, raw: {raw}, session: {session} }},").unwrap();
     }
     code.push(']');
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());

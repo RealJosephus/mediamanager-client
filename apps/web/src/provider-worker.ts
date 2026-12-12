@@ -21,7 +21,7 @@ function installServices(call: ReturnType<typeof providerChannel>['call']) {
     signal.addEventListener('abort', cancel, { once: true });
     try {
       const options: ProviderHttpRequest = { url: request.url, method: request.method, headers: Array.from(request.headers),
-        body, redirect: request.redirect, keepalive: request.keepalive, timeoutMs: init?.timeoutMs };
+        body, redirect: request.redirect, keepalive: request.keepalive, timeoutMs: init?.timeoutMs, sessionCookies: init?.sessionCookies };
       const meta = await call<DownloadDescription>('fetch', id, options);
       if (signal.aborted) throw Error('aborted');
       if (meta.empty) finish();

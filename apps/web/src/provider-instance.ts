@@ -29,12 +29,12 @@ function requests(access: SourceAccess, context?: SourcePluginConnectContext) {
       throw Error('forbidden');
     }
     const headers = new Headers(options.headers);
-    if (!access.authorize(url, headers)) throw Error('forbidden');
+    if (!access.authorize(url, headers, false, options.sessionCookies) || (options.sessionCookies && !context?.fetch)) throw Error('forbidden');
     // A media route may direct a credential-free HEAD probe to the delivery origin.
     // Browsers handle cross-origin redirects internally. Only opt in to forwarding
     // transient headers that the package explicitly grants to its delivery service.
     const delivery = options.method === 'GET' && options.body == null && access.authorize(url, headers, true);
-    const follow = options.redirect === 'follow' && (delivery || (options.method === 'HEAD' && !headers.keys().next().value));
+    const follow = !options.sessionCookies && options.redirect === 'follow' && (delivery || (options.method === 'HEAD' && !headers.keys().next().value));
     const transport: SourceFetch = context?.fetch ?? fetch;
     const timeout = Math.min(900000, Math.max(1, Number(options.timeoutMs) || 20000));
     const item: Transfer = { controller: new AbortController(), timeout };
@@ -43,7 +43,7 @@ function requests(access: SourceAccess, context?: SourcePluginConnectContext) {
     try {
       const response = await transport(url.href, { method: options.method, body: options.body, headers,
         keepalive: options.keepalive, credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store',
-        redirect: follow ? 'follow' : 'error', signal: item.controller.signal, timeoutMs: timeout });
+        redirect: follow ? 'follow' : 'error', signal: item.controller.signal, timeoutMs: timeout, sessionCookies: options.sessionCookies });
       if (item.controller.signal.aborted) { await response.body?.cancel(); throw Error('aborted'); }
       if (response.redirected && (!follow || (url.protocol === 'https:' && !response.url.startsWith('https://')))) {
         await response.body?.cancel();

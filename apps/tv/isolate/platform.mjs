@@ -86,7 +86,7 @@ async function fetch(input, init = {}) {
     }
     const meta = await service('fetch', id, request?.url ?? String(input), { method: init.method ?? request?.method,
       headers: Array.from(headers.entries()), redirect: init.redirect ?? request?.redirect,
-      timeoutMs: init.timeoutMs, body, binary });
+      timeoutMs: init.timeoutMs, body, binary, sessionCookies: init.sessionCookies });
     if (meta.empty) finish();
     const stream = meta.hasBody ? new ReadableStream({
       async pull(controller) {

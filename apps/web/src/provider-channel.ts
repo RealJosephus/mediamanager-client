@@ -60,6 +60,7 @@ export function providerChannel(port: MessagePort, handle: (method: string, args
 
 export interface ProviderHttpRequest {
   url: string;
+  sessionCookies?: Readonly<Record<string, string>>;
   method: string;
   headers: [string, string][];
   body?: string | ArrayBuffer;

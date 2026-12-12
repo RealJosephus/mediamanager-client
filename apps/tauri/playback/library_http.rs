@@ -18,6 +18,7 @@ pub struct LibraryHttpRequest {
     url: String,
     method: String,
     headers: Vec<(String, String)>,
+    session_cookies: Option<std::collections::BTreeMap<String, String>>,
     body: Option<String>,
     binary: Option<String>,
     follow: bool,
@@ -120,6 +121,17 @@ impl LibraryHttp {
                 header,
                 HeaderValue::from_str(&value).map_err(|_| "Invalid request header value")?,
             );
+        }
+        if let Some(pairs) = request.session_cookies {
+            if request.follow {
+                return Err("Session redirects are not allowed".into());
+            }
+            let value = policy
+                .session_header(&url, &pairs)
+                .ok_or("Invalid source session")?;
+            let mut field = HeaderValue::from_str(&value).map_err(|_| "Invalid source session")?;
+            field.set_sensitive(true);
+            headers.insert(reqwest::header::COOKIE, field);
         }
         if request.follow
             && !(method == Method::HEAD && headers.is_empty()

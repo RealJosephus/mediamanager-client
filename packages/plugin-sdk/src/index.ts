@@ -51,6 +51,8 @@ export { defaultValuesForSchema, restoreSchemaValues, isInputField, isUiFieldVis
 
 export interface SourceRequestInit extends RequestInit {
   timeoutMs?: number;
+  /** Source-issued values only. Never read or write an ambient cookie jar. */
+  sessionCookies?: Readonly<Record<string, string>>;
 }
 
 export type SourceFetch = (input: Parameters<typeof fetch>[0], options?: SourceRequestInit) => ReturnType<typeof fetch>;
@@ -1170,6 +1172,10 @@ export interface PluginManifest {
   deliveryRedirects?: readonly { prefix: string; headers: readonly string[] }[];
   /** Lowercase extension headers, in addition to the SDK's standard HTTP request fields. */
   requestHeaders?: readonly string[];
+  /** Native HTTP only. Cookie names are scoped to one declared HTTPS origin. */
+  sessionCookies?: { origin: string; names: readonly string[] };
+  /** Public origin sent as the media referrer for the current playlist entry. */
+  mediaReferrer?: string;
   /** Additional response fields to expose over the native HTTP bridge. */
   responseHeaders?: readonly string[];
   assets?: readonly string[];
@@ -1357,6 +1363,20 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
     try { return typeof value !== 'string' || new URL(value).protocol !== 'https:' || new URL(value).origin !== value || value.includes('*'); }
     catch { return true; }
   }))) errors.push('networkOrigins must contain exact HTTPS origins.');
+  if (raw.sessionCookies !== undefined || raw.mediaReferrer !== undefined) {
+    const declared = (origin: unknown) => typeof origin === 'string' && Array.isArray(raw.networkOrigins)
+      && raw.networkOrigins.includes(origin);
+    if (raw.slot !== 'source' || !Array.isArray(raw.requiredHostCapabilities) || !raw.requiredHostCapabilities.includes('rawHttpHeaders')) {
+      errors.push('Session cookies and media referrers require a native HTTP source.');
+    }
+    if (raw.mediaReferrer !== undefined && !declared(raw.mediaReferrer)) errors.push('Invalid media referrer.');
+    const rule = raw.sessionCookies;
+    if (rule !== undefined && (!isPlainRecord(rule) || !declared(rule.origin) || !Array.isArray(rule.names)
+      || !rule.names.length || rule.names.length > 16 || new Set(rule.names).size !== rule.names.length
+      || rule.names.some(value => typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(value)))) {
+      errors.push('Invalid session cookie policy.');
+    }
+  }
   if (raw.deliveryRedirects !== undefined && (!Array.isArray(raw.deliveryRedirects) || raw.deliveryRedirects.length > 16
     || raw.deliveryRedirects.some(rule => {
       if (typeof rule?.prefix !== 'string' || !Array.isArray(rule.headers)) return true;

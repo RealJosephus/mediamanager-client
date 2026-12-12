@@ -17,7 +17,7 @@ export interface SourceInstance {
 export interface SourceAccess {
   primary?: string;
   inSlot(url: URL): boolean;
-  authorize(url: URL, headers?: Headers, delivery?: boolean): boolean;
+  authorize(url: URL, headers?: Headers, delivery?: boolean, cookies?: Readonly<Record<string, string>>): boolean;
 }
 
 export function connectionAddress(manifest: PluginManifest, values: SourcePluginFieldValues, context: Pick<SourcePluginConnectContext, 'address'> = {}) {
@@ -41,10 +41,19 @@ export function providerAccess(manifest: PluginManifest, values: SourcePluginFie
   for (const name of manifest.requestHeaders ?? []) {
     if (isPluginHeader(name) && (name !== 'user-agent' || manifest.requiredHostCapabilities?.includes('rawHttpHeaders'))) allowed.add(name);
   }
-  const authorize = (url: URL, headers?: Headers, delivery = false) => {
+  const authorize: SourceAccess['authorize'] = (url, headers, delivery = false, cookies) => {
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.hash
       || !(base?.origin === url.origin ? inSlot(url) : origins.has(url.origin))) return false;
     if (headers) for (const [name] of headers.entries()) if (!allowed.has(name.toLowerCase())) return false;
+    if (cookies !== undefined) {
+      const rule = manifest.sessionCookies;
+      if (!rule || delivery || manifest.slot !== 'source' || !manifest.requiredHostCapabilities?.includes('rawHttpHeaders')
+        || url.protocol !== 'https:' || url.origin !== rule.origin || !origins.has(url.origin)
+        || !cookies || typeof cookies !== 'object' || Array.isArray(cookies)) return false;
+      const pairs = Object.entries(cookies);
+      if (!pairs.length || pairs.length > 16 || !pairs.every(([name, value]) => /^[A-Za-z0-9_-]{1,64}$/.test(name)
+        && rule.names.includes(name) && typeof value === 'string' && /^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]{1,4096}$/.test(value))) return false;
+    }
     if (delivery) {
       const resource = url.origin + url.pathname;
       return url.protocol === 'https:' && origins.has(url.origin) && !!manifest.deliveryRedirects?.some(rule =>

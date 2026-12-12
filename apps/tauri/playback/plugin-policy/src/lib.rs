@@ -12,6 +12,7 @@ pub struct Policy {
     request: &'static [&'static str],
     response: &'static [&'static str],
     raw: bool,
+    session: Option<(&'static str, &'static [&'static str])>,
 }
 
 const POLICIES: &[Policy] = include!(concat!(env!("OUT_DIR"), "/network.rs"));
@@ -94,6 +95,40 @@ pub fn authorize(id: &str, base: &Url, url: &Url) -> Option<&'static Policy> {
 }
 
 impl Policy {
+    pub fn session_header(
+        &self,
+        url: &Url,
+        pairs: &std::collections::BTreeMap<String, String>,
+    ) -> Option<String> {
+        let (origin, names) = self.session?;
+        if !self.raw
+            || !valid(url)
+            || url.scheme() != "https"
+            || url.origin().ascii_serialization() != origin
+            || !self.origins.contains(&origin)
+            || !(1..=16).contains(&pairs.len())
+        {
+            return None;
+        }
+        let mut output = Vec::new();
+        for (name, value) in pairs {
+            if !names.contains(&name.as_str())
+                || !(1..=64).contains(&name.len())
+                || !name
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+                || !(1..=4096).contains(&value.len())
+                || !value
+                    .bytes()
+                    .all(|c| c.is_ascii_graphic() && !matches!(c, b'"' | b',' | b';' | b'\\'))
+            {
+                return None;
+            }
+            output.push(format!("{name}={value}"));
+        }
+        Some(output.join("; "))
+    }
+
     pub fn allows_request(&self, name: &str) -> bool {
         matches!(
             name,
@@ -146,6 +181,42 @@ impl Policy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_values_are_bound_to_the_manifest_origin() {
+        let source = Policy {
+            id: "native-source",
+            sidecar: false,
+            origins: &["https://api.example.org"],
+            delivery: &[],
+            request: &[],
+            response: &[],
+            raw: true,
+            session: Some(("https://api.example.org", &["SESSION"])),
+        };
+        let header = |url: &str, name: &str, value: &str| {
+            source.session_header(
+                &Url::parse(url).unwrap(),
+                &[(name.to_owned(), value.to_owned())].into(),
+            )
+        };
+        let api = "https://api.example.org/user";
+        assert_eq!(
+            header(api, "SESSION", "one%2Ftwo==").as_deref(),
+            Some("SESSION=one%2Ftwo==")
+        );
+        for url in [
+            "https://api.example.org:9000/",
+            "http://api.example.org/",
+            "https://other.example.org/",
+        ] {
+            assert!(header(url, "SESSION", "abc").is_none());
+        }
+        assert!(header(api, "OTHER", "abc").is_none());
+        for value in ["", "abc;OTHER=xyz", "x\r\nHost: y", "x,y", "a\\b"] {
+            assert!(header(api, "SESSION", value).is_none());
+        }
+    }
 
     #[test]
     fn protected_headers_stay_private_even_for_a_malformed_package() {

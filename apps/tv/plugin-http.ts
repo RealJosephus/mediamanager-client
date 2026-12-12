@@ -8,16 +8,21 @@ const redirects = new Set([301, 302, 303, 307, 308]);
 const forbiddenHeader = /^(?:host|cookie2?|set-cookie|connection|content-length|transfer-encoding|upgrade|te|trailer|proxy-.*|sec-.*)$/i;
 
 interface FetchOptions {
+  sessionCookies?: Readonly<Record<string, string>>;
   method?: string; headers: [string, string][]; body?: string; binary?: string;
   redirect?: RequestRedirect; timeoutMs?: number;
 }
 
 /** Recheck redirects in the host, before sending credentials or request bytes to a destination. */
 async function fetchAuthorized(transport: SourceFetch, url: URL, init: RequestInit,
-  redirect: RequestRedirect, authorize: SourceAccess['authorize']) {
+  redirect: RequestRedirect, authorize: SourceAccess['authorize'], cookies?: FetchOptions['sessionCookies']) {
   const headers = new Headers(init.headers);
   for (const [name] of headers.entries()) if (forbiddenHeader.test(name)) throw new Error('forbidden');
-  if (!authorize(url, headers)) throw new Error('forbidden');
+  if (!authorize(url, headers, false, cookies)) throw new Error('forbidden');
+  if (cookies) {
+    headers.set('cookie', Object.entries(cookies).map(([name, value]) => name + '=' + value).join('; '));
+    redirect = 'error';
+  }
   const delivery = redirect === 'follow' && init.method === 'GET' && init.body == null && authorize(url, headers, true);
   for (let count = 0; ; count++) {
     const response = await transport(url.href, { ...init, headers, redirect: 'manual' });
@@ -114,7 +119,7 @@ export function pluginHttp(transport: SourceFetch, authorize?: SourceAccess['aut
         body: opts.binary !== undefined ? fromBase64(opts.binary) : opts.body, credentials: 'omit',
         cache: 'no-store', referrerPolicy: 'no-referrer', signal: item.controller.signal };
       const { response, redirected } = authorize
-        ? await fetchAuthorized(transport, url, init, opts.redirect ?? 'follow', authorize)
+        ? await fetchAuthorized(transport, url, init, opts.redirect ?? 'follow', authorize, opts.sessionCookies)
         : { response: await transport(url.href, { ...init, redirect: opts.redirect ?? 'error' }), redirected: false };
       if (item.controller.signal.aborted) { await response.body?.cancel(); throw new Error('aborted'); }
       if (Number(response.headers.get('content-length')) > limit && init.method !== 'HEAD') throw new Error('size');
