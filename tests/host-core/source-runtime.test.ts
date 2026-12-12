@@ -5,7 +5,7 @@ import { sourceEndpoint } from '../../packages/host-core/src/source-endpoint.mjs
 import { validatePluginManifest, type PluginManifest } from '../../packages/plugin-sdk/src/index.ts';
 
 const manifest: PluginManifest = {
-  id: 'sample-service', name: 'Service', version: '1.0.0', slot: 'source',
+  id: 'sample-service', name: 'Service', version: '1.0.0', slot: 'source', entry: 'index.mjs',
   networkOrigins: ['https://catalog.example'],
 };
 
@@ -29,7 +29,7 @@ test('restored accounts keep their mount and grant no slot credentials to extra 
 });
 
 test('protocol extension headers and static origins are validated per plugin and account', () => {
-  const pkg = { ...manifest, entry: 'index.mjs', requestHeaders: ['x-signature'], responseHeaders: ['x-mode'] };
+  const pkg = { ...manifest, requestHeaders: ['x-signature'], responseHeaders: ['x-mode'] };
   assert.equal(validatePluginManifest(pkg).valid, true);
   const api = new URL('https://catalog.example/v1/movies');
   const access = providerAccess(pkg, { address: 'https://catalog.example/v1' });
@@ -48,7 +48,8 @@ test('only explicitly declared signed GET resources may delegate delivery', () =
   const prefix = 'https://catalog.example/v1/comment/';
   const headers = ['x-signature'];
   const pkg = { ...manifest, requestHeaders: [...headers, 'x-token'], deliveryRedirects: [{ prefix, headers }] };
-  assert.ok(validatePluginManifest(pkg).valid);
+  const checked = validatePluginManifest(pkg);
+  assert.ok(checked.valid, !checked.valid ? checked.errors.join(', ') : undefined);
   const api = new URL(prefix + '31?withRelated=true');
   const { authorize } = providerAccess(pkg, { address: 'https://other.example' });
   assert.ok(authorize(api, new Headers({ accept: 'application/json', 'x-signature': 'signed' }), true));
