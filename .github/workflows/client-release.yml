@@ -2,6 +2,12 @@ name: Client release artifacts
 
 on:
   workflow_dispatch:
+    inputs:
+      targets:
+        description: 'all, or comma-separated web and native targets with optional ABI (e.g. android:x86_64,android-tv:arm64-v8a)'
+        type: string
+        default: all
+        required: true
 
 permissions:
   contents: read
@@ -17,7 +23,48 @@ env:
   HOMEBREW_NO_AUTO_UPDATE: '1'
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      native: ${{ steps.select.outputs.native }}
+      web: ${{ steps.select.outputs.web }}
+    steps:
+      - id: select
+        env:
+          TARGETS: ${{ inputs.targets }}
+        shell: python
+        run: |
+          import json, os
+          builds = [
+              ("linux", "x86_64", "ubuntu-26.04"),
+              ("windows", "x86_64", "windows-2025"),
+              ("macos", "arm64", "macos-15"),
+              ("ios", "iphoneos", "macos-15"),
+              ("android-quest", "arm64-v8a", "ubuntu-24.04"),
+              ("android", "armeabi-v7a", "ubuntu-24.04"),
+              ("android", "x86_64", "ubuntu-24.04"),
+              ("android-tv", "arm64-v8a", "ubuntu-24.04"),
+              ("android-tv", "armeabi-v7a", "ubuntu-24.04"),
+              ("android-tv", "x86_64", "ubuntu-24.04"),
+              ("apple-tv", "appletvos", "macos-26"),
+          ]
+          requested = {name.strip() for name in os.environ["TARGETS"].split(",")}
+          valid = {"all", "web"}
+          native = []
+          for target, variant, runner in builds:
+              names = {target, f"{target}:{variant}"}
+              valid.update(names)
+              if "all" in requested or requested & names:
+                  native.append(dict(target=target, variant=variant, os=runner))
+          if requested - valid:
+              raise SystemExit("Unknown target. Available targets are " + ", ".join(sorted(valid)))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("web=" + json.dumps(bool(requested & {"all", "web"})), file=out)
+              print("native=" + json.dumps(native), file=out)
+
   wasm-toolchain:
+    needs: plan
+    if: needs.plan.outputs.web == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -108,21 +155,12 @@ jobs:
           include-hidden-files: true
 
   native:
+    needs: plan
+    if: needs.plan.outputs.native != '[]'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { target: linux,       variant: x86_64,      os: ubuntu-26.04 }
-          - { target: windows,     variant: x86_64,      os: windows-2025 }
-          - { target: macos,       variant: arm64,       os: macos-15 }
-          - { target: ios,         variant: iphoneos,    os: macos-15 }
-          - { target: android-quest, variant: arm64-v8a, os: ubuntu-24.04 }
-          - { target: android,     variant: armeabi-v7a, os: ubuntu-24.04 }
-          - { target: android,     variant: x86_64,      os: ubuntu-24.04 }
-          - { target: android-tv,  variant: arm64-v8a,   os: ubuntu-24.04 }
-          - { target: android-tv,  variant: armeabi-v7a, os: ubuntu-24.04 }
-          - { target: android-tv,  variant: x86_64,      os: ubuntu-24.04 }
-          - { target: apple-tv,    variant: appletvos,   os: macos-26 }
+        include: ${{ fromJSON(needs.plan.outputs.native) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 360
     env:

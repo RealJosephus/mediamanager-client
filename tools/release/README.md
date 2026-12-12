@@ -5,6 +5,11 @@ Run **Client release artifacts** for the selected client revision in GitHub Acti
 one artifact per directory. The workflow builds from a clean checkout and uploads each
 bundle only after inspecting its final product and verifying the sidecars.
 
+Leave `targets` at `all` for a complete release. To diagnose a build on a new revision,
+enter a comma-separated selection such as `android:x86_64,android-tv:arm64-v8a`.
+A target without a variant builds all of its ABIs. The `web` target includes the
+toolchain and all four WASM variants. Each selected build runs the full packaging checks.
+
 | Target | Product |
 | --- | --- |
 | Web/PWA | Static Vite distribution, service worker, patched AVPlayer and four variants of every shipped decoder and playback utility |
