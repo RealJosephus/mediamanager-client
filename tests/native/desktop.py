@@ -80,7 +80,19 @@ def click(x_fraction=None, right=None):
 
 
 class Page(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if (self.path != "/echo" or body != b"browser" or self.headers.get("X-Requested-With") != "XMLHttpRequest"
+                or "login=local" not in self.headers.get("Cookie", "")):
+            self.send_error(400)
+            return
+        self.server.agents.append(self.headers.get("User-Agent", ""))
+        self.send_response(204)
+        self.end_headers()
+
     def do_GET(self):
+        if self.path in ["/start", "/child", "/mm-control.js", "/mm-advert.js"]:
+            self.server.agents.append(self.headers.get("User-Agent", ""))
         if self.path == "/events":
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -151,7 +163,8 @@ class Page(BaseHTTPRequestHandler):
                 localStorage.marker = 'shared';
                 document.cookie = 'login=local; SameSite=Strict; Path=/';
                 history.pushState({}, '', '/spa');
-                document.body.style.background = '#00ff00';
+                fetch('/echo', {method:'POST', headers:{'X-Requested-With':'XMLHttpRequest'}, body:'browser'})
+                    .then(r => { if (r.ok) document.body.style.background = '#00ff00'; });
             }
         }
         </script>""".replace("CHILD", json.dumps(child)).replace("FILTERED", json.dumps(self.server.filtered)).encode()
@@ -172,6 +185,7 @@ def workspace_ready():
 def exercise_workspace():
     with ThreadingHTTPServer(("127.0.0.1", 0), Page) as server:
         server.scripts = []
+        server.agents = []
         server.filtered = False
         server.first = Event()
         Thread(target=server.serve_forever, daemon=True).start()
@@ -195,6 +209,9 @@ def exercise_workspace():
             command("xdotool", "mousemove", str(x + 40), str(y + 26), "click", "1")
             wait_for("The workspace did not release its web surface", lambda: not workspace_ready() and not magenta_pixel())
             assert "advert" in server.scripts and "control" in server.scripts
+            assert len(server.agents) >= 5 and len(set(server.agents)) == 1, server.agents
+            agent = server.agents[0]
+            assert "AppleWebKit/" in agent and not re.search(r"webview|mediamanager|tauri|\bwry/", agent, re.I), agent
             # Use a deterministic cache in the fixture's isolated application
             # directory so this test never contacts a public subscription host.
             database, = data_home.rglob("library.sqlite3")

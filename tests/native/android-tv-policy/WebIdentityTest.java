@@ -1,0 +1,27 @@
+package dev.mediamanager.playback;
+
+public final class WebIdentityTest {
+    private static void equal(Object expected, Object result) {
+        if (!expected.equals(result)) throw new AssertionError("Expected " + expected + ", got " + result);
+    }
+
+    public static void main(String[] args) {
+        String platform = "Mozilla/5.0 (Linux; Android 15; Pixel Build/ABC";
+        String engine = " AppleWebKit/537.36 (KHTML, like Gecko)";
+        String version = " Chrome/144.0.7534.3";
+        String suffix = " Safari/537.36";
+        String phone = platform + "; wv)" + engine + " Version/4.0" + version + " Mobile" + suffix;
+        String mobile = platform + ")" + engine + version + " Mobile" + suffix;
+        equal(mobile, WebIdentity.agent(phone, false));
+        equal(mobile, WebIdentity.agent(mobile, false));
+        equal("Mozilla/5.0 (X11; Linux x86_64)" + engine + version + suffix, WebIdentity.agent(phone, true));
+        equal(mobile, WebIdentity.agent(mobile + " dev.mediamanager.client/1.0", false));
+        String tablet = "Mozilla/5.0 (Linux; Android 13)" + engine + version + suffix;
+        equal(tablet, WebIdentity.agent(tablet + " AndroidWebView/144.0.7534.3", false));
+        equal("Mozilla/5.0 Other/1.0 Version/4.0 Chrome/50.0", WebIdentity.agent(
+            "Mozilla/5.0 Other/1.0 Version/4.0 Chrome/50.0", false));
+        equal(true, WebIdentity.hostBrand("Android WebView"));
+        equal(false, WebIdentity.hostBrand("Chromium"));
+        equal(false, WebIdentity.hostBrand("Not A(Brand"));
+    }
+}

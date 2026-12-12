@@ -69,6 +69,8 @@ private func siteOrigin(_ url: URL?) -> String? {
     func configuration() -> WKWebViewConfiguration {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = store
+        // Keep WebKit's platform UA without an application name or build suffix.
+        config.applicationNameForUserAgent = ""
         config.allowsInlineMediaPlayback = true
         config.allowsPictureInPictureMediaPlayback = false
         config.preferences.javaScriptCanOpenWindowsAutomatically = false

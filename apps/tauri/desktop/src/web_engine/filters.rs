@@ -215,6 +215,9 @@ fn intercept(view: &WebView, page: Rc<Page>) -> Result<(), String> {
         web.add_WebResourceRequested(
             &WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };
+                let request = args.Request()?;
+                // This policy is independent of subscriptions and per-site pauses.
+                super::headers::minimize(&request)?;
                 let rules = page.bank.0.current.borrow();
                 let Some(engine) = rules.as_ref() else {
                     return Ok(());
@@ -237,7 +240,6 @@ fn intercept(view: &WebView, page: Rc<Page>) -> Result<(), String> {
                     | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST => "xmlhttprequest",
                     _ => "other",
                 };
-                let request = args.Request()?;
                 let mut out = PWSTR::null();
                 request.Uri(&mut out)?;
                 let url = take_pwstr(out);

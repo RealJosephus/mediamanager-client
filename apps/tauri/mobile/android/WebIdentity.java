@@ -1,0 +1,35 @@
+package dev.mediamanager.playback;
+
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** Browser UI only. Never used for playback API clients, native fetch, or the player UI. */
+final class WebIdentity {
+    private static final Pattern ANDROID = Pattern.compile("\\([^()]*?\\bAndroid(?: [0-9.]+)?[^()]*\\)");
+    private static final Pattern EMBEDDED = Pattern.compile("(?i);\\s*wv(?=\\s*[;)])");
+    private static final Pattern HOST = Pattern.compile(
+        "(?i)(?<=\\s)(?:AndroidWebView|WebView|Tauri|Wry|MediaManager|dev\\.mediamanager\\.client)(?:/[^\\s]+)?(?=\\s|$)");
+
+    private WebIdentity() {}
+
+    static boolean hostBrand(String value) {
+        String brand = value.toLowerCase(Locale.ROOT);
+        return brand.contains("webview") || brand.equals("dev.mediamanager.client")
+            || brand.equals("tauri") || brand.equals("wry") || brand.equals("mediamanager");
+    }
+
+    static String agent(String supplied, boolean desktop) {
+        // Preserve the actual Chromium and WebKit versions supplied by this device.
+        Matcher embedded = EMBEDDED.matcher(supplied);
+        String agent = embedded.find()
+            ? embedded.replaceAll("").replace(" Version/4.0 Chrome/", " Chrome/")
+            : supplied;
+        if (desktop) {
+            // Keep the existing desktop layout preference for site workspaces.
+            agent = ANDROID.matcher(agent).replaceFirst("(X11; Linux x86_64)")
+                .replace(" Mobile Safari/", " Safari/");
+        }
+        return HOST.matcher(agent).replaceAll("").replaceAll(" {2,}", " ").trim();
+    }
+}

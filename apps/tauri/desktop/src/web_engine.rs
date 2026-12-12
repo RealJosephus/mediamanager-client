@@ -3,6 +3,7 @@
 mod data;
 mod downloads;
 mod filters;
+mod headers;
 mod menu;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -502,29 +503,35 @@ impl SystemWebViewBackend {
         };
         #[cfg(target_os = "macos")]
         let builder = {
+            use objc2_foundation::{NSString, NSUUID};
+            use objc2_web_kit::{WKWebViewConfiguration, WKWebsiteDataStore};
             use wry::{WebViewBuilderExtDarwin, WebViewBuilderExtMacos};
             let terminated = events.clone();
-            let builder = builder
+            let thread = objc2::MainThreadMarker::new().ok_or("Expected the AppKit thread")?;
+            // Wry leaves store selection to the caller for custom configurations.
+            // Keep the original UUID and never reuse a content controller across tabs.
+            let config = unsafe {
+                let config = WKWebViewConfiguration::new(thread);
+                config.setApplicationNameForUserAgent(Some(&NSString::from_str("")));
+                if profile.ephemeral {
+                    let store = slot
+                        .private_store
+                        .get_or_insert_with(|| WKWebsiteDataStore::nonPersistentDataStore(thread));
+                    config.setWebsiteDataStore(store);
+                } else if named_stores() {
+                    let id = NSUUID::from_bytes(md5::compute(key.as_bytes()).0);
+                    config.setWebsiteDataStore(&WKWebsiteDataStore::dataStoreForIdentifier(
+                        &id, thread,
+                    ));
+                }
+                config
+            };
+            builder
                 .with_incognito(profile.ephemeral)
-                .with_data_store_identifier(md5::compute(key.as_bytes()).0)
+                .with_webview_configuration(config)
                 .with_on_web_content_process_terminate_handler(move || {
                     terminated.borrow_mut().crashed = true
-                });
-            if profile.ephemeral {
-                let thread = objc2::MainThreadMarker::new().ok_or("Expected the AppKit thread")?;
-                // A fresh user content controller per tab, one volatile data store per profile.
-                let config = unsafe {
-                    let store = slot.private_store.get_or_insert_with(|| {
-                        objc2_web_kit::WKWebsiteDataStore::nonPersistentDataStore(thread)
-                    });
-                    let config = objc2_web_kit::WKWebViewConfiguration::new(thread);
-                    config.setWebsiteDataStore(store);
-                    config
-                };
-                builder.with_webview_configuration(config)
-            } else {
-                builder
-            }
+                })
         };
         #[cfg(target_os = "linux")]
         let view = {
@@ -579,6 +586,10 @@ impl SystemWebViewBackend {
                 .map_err(error)?;
             }
         }
+        #[cfg(windows)]
+        headers::configure(&view).map_err(error)?;
+        #[cfg(target_os = "linux")]
+        headers::configure(&view);
         menu::attach(&view, &events)?;
         let view = Rc::new(view);
         filtering.bind(&view)?;

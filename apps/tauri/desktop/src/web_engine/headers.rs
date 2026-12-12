@@ -1,0 +1,140 @@
+//! Minimize optional application identifiers on isolated browsing surfaces.
+//! Keep the installed engine's own version and platform, including after updates.
+//! No changes to the player, provider HTTP, TLS, or website credentials.
+
+#[cfg(any(windows, target_os = "linux", test))]
+fn product(name: &str) -> bool {
+    let name = name.split('/').next().unwrap_or_default();
+    [
+        "webview",
+        "webview2",
+        "edgwebview",
+        "wkwebview",
+        "tauri",
+        "wry",
+        "mediamanager",
+        "dev.mediamanager.client",
+    ]
+    .iter()
+    .any(|token| name.eq_ignore_ascii_case(token))
+}
+
+#[cfg(any(windows, target_os = "linux", test))]
+fn user_agent(native: &str) -> Option<String> {
+    let mut removed = false;
+    let clean = native
+        .split_ascii_whitespace()
+        .filter(|part| {
+            if product(part) {
+                removed = true;
+                return false;
+            }
+            true
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    (removed && !clean.is_empty()).then_some(clean)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn configure(view: &super::WebView) {
+    use webkit2gtk::{SettingsExt, WebViewExt};
+    use wry::WebViewExtUnix;
+    if let Some(settings) = view.webview().settings()
+        && let Some(native) = settings.user_agent()
+        && let Some(clean) = user_agent(native.as_str())
+    {
+        settings.set_user_agent(Some(&clean));
+    }
+}
+
+#[cfg(windows)]
+pub(super) fn configure(view: &super::WebView) -> windows::core::Result<()> {
+    use webview2_com::{Microsoft::Web::WebView2::Win32::ICoreWebView2Settings2, take_pwstr};
+    use windows::core::{HSTRING, Interface, PWSTR};
+    use wry::WebViewExtWindows;
+    unsafe {
+        let settings = view
+            .controller()
+            .CoreWebView2()?
+            .Settings()?
+            .cast::<ICoreWebView2Settings2>()?;
+        let mut current = PWSTR::null();
+        settings.UserAgent(&mut current)?;
+        if let Some(clean) = user_agent(&take_pwstr(current)) {
+            settings.SetUserAgent(&HSTRING::from(clean))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(windows, test))]
+fn includes_host_brand(value: &str) -> bool {
+    value
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .any(|brand| brand.split_ascii_whitespace().any(product))
+}
+
+#[cfg(windows)]
+pub(super) fn minimize(
+    request: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2WebResourceRequest,
+) -> windows::core::Result<()> {
+    use webview2_com::take_pwstr;
+    use windows::core::{BOOL, PWSTR, w};
+    unsafe {
+        let headers = request.Headers()?;
+        // Never discard an application-authored XHR marker. Only our package
+        // name is private. Optional brand hints are omitted, never forged.
+        for (name, package) in [
+            (w!("X-Requested-With"), true),
+            (w!("Sec-CH-UA"), false),
+            (w!("Sec-CH-UA-Full-Version-List"), false),
+        ] {
+            let mut present = BOOL::default();
+            headers.Contains(name, &mut present)?;
+            if !present.as_bool() {
+                continue;
+            }
+            let mut raw = PWSTR::null();
+            headers.GetHeader(name, &mut raw)?;
+            let value = take_pwstr(raw);
+            let omit = if package {
+                value.trim() == "dev.mediamanager.client"
+            } else {
+                includes_host_brand(&value)
+            };
+            if omit {
+                headers.RemoveHeader(name)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn keeps_native_products_and_removes_only_embedder_labels() {
+        let engine = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/617.1 (KHTML, like Gecko) Version/18.0 Safari/617.1";
+        assert_eq!(user_agent(engine), None);
+        assert_eq!(
+            user_agent(&format!("{engine} Wry/1.2 MediaManager/0.1.0")).as_deref(),
+            Some(engine)
+        );
+        let win = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/141.0.0.0 Safari/537.36 Edg/141.0.0.0";
+        assert_eq!(
+            user_agent(&format!("{win} WebView2/141")).as_deref(),
+            Some(win)
+        );
+        assert_eq!(user_agent("WebView2/141"), None);
+        assert!(!includes_host_brand(
+            r#""Chromium";v="141", "Microsoft Edge";v="141""#
+        ));
+        assert!(includes_host_brand(
+            r#""Chromium";v="141", "Microsoft Edge WebView2";v="141""#
+        ));
+    }
+}

@@ -106,6 +106,52 @@ async function openPort(server) {
   return server.address().port;
 }
 const serverPort = await openPort(api);
+async function checkBrowsingHeaders(page) {
+  const seen = [];
+  const server = createServer(async (req, res) => {
+    if (req.url === '/favicon.ico') { res.writeHead(204).end(); return; }
+    const body = [];
+    for await (const part of req) body.push(part);
+    seen.push({ path: req.url, headers: req.headers, body: Buffer.concat(body).toString() });
+    if (req.url === '/start') {
+      res.writeHead(302, { Location: '/page', 'Set-Cookie': 'fixture=yes; Path=/; SameSite=Strict' }).end();
+    } else if (req.url === '/page') {
+      res.writeHead(200, { 'Content-Type': 'text/html' }).end('<!doctype html><script src="/probe.js"></script>');
+    } else if (req.url === '/probe.js') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript' }).end(
+        "fetch('/echo', { method:'POST', headers:{'X-Requested-With':'XMLHttpRequest'}, body:'browser' })");
+    } else res.writeHead(204).end();
+  });
+  const port = await openPort(server);
+  const web = request => page.evaluate(request => window.__TAURI_INTERNALS__.invoke('web_engine', { request }), request);
+  try {
+    await web({ operation: 'begin', scope: 'test-headers::default' });
+    const tabId = 'c'.repeat(32);
+    await web({ operation: 'open', tabId, profile: { id: 'e'.repeat(32), ephemeral: true },
+      url: 'http://127.0.0.1:' + port + '/start' });
+    await web({ operation: 'present', tabId, bounds: { x: 0, y: 0, width: 320, height: 240 } });
+    const deadline = Date.now() + 15000;
+    while (!seen.some(item => item.path === '/echo') && Date.now() < deadline) await sleep(100);
+    for (const path of ['/start', '/page', '/probe.js', '/echo']) {
+      const request = seen.find(entry => entry.path === path);
+      assert.ok(request, 'No browser request for ' + path);
+      assert.ok(request.headers['user-agent']?.includes('Chrome/'));
+      for (const name of ['user-agent', 'sec-ch-ua', 'sec-ch-ua-full-version-list', 'x-requested-with']) {
+        assert.doesNotMatch(request.headers[name] ?? '', /webview|mediamanager|tauri|\bwry\//i, name);
+      }
+    }
+    const post = seen.find(item => item.path === '/echo');
+    assert.equal(post.headers['x-requested-with'], 'XMLHttpRequest');
+    assert.match(post.headers.cookie, /fixture=yes/);
+    assert.equal(post.body, 'browser');
+  } finally {
+    try { await web({ operation: 'shutdown' }); }
+    finally {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
+  }
+}
 let app, browser;
 async function stop() {
   try { await browser?.close(); }
@@ -275,6 +321,7 @@ try {
   await reopened.getByRole('alertdialog').getByRole('button', { name: 'Apply changes' }).click();
   await reopened.getByText('Changes saved.', { exact: true }).waitFor();
   assert.equal(pluginTitle, 'Revised native settings');
+  await checkBrowsingHeaders(reopened);
   console.log('The Tauri library restored its SQLite account, played a ranged Matroska stream and reported its selected server subtitle.');
 } finally {
   await stop();

@@ -15,6 +15,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.ProfileStore
+import androidx.webkit.UserAgentMetadata
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebStorageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -143,13 +145,35 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         WebTransfers(host, partition(profile), profile) { allows(profile, it) }
     }
 
-    private fun isolated(profile: String): WebView {
+    private fun isolated(profile: String, desktop: Boolean = false): WebView {
         check(profile !in closed)
         val name = partition(profile)
         val view = WebView(host)
         // setProfile implicitly creates the partition and must precede all other view methods.
-        if (!multipleProfiles) return view
-        try { WebViewCompat.setProfile(view, name) }
+        try {
+            if (multipleProfiles) WebViewCompat.setProfile(view, name)
+            val settings = view.settings
+            val native = settings.userAgentString
+            val agent = WebIdentity.agent(native, desktop)
+            if (agent.isNotBlank() && agent != native) settings.userAgentString = agent
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+                try {
+                    val metadata = WebSettingsCompat.getUserAgentMetadata(settings)
+                    val brands = metadata.brandVersionList.filterNot { WebIdentity.hostBrand(it.brand) }
+                    // An empty override selects system defaults. Do not invent a
+                    // replacement product when a provider lacks engine branding.
+                    if (brands.isNotEmpty() && (desktop || brands.size != metadata.brandVersionList.size)) {
+                        val reduced = UserAgentMetadata.Builder(metadata)
+                            .setBrandVersionList(brands).setMobile(!desktop && metadata.isMobile).build()
+                        WebSettingsCompat.setUserAgentMetadata(settings, reduced)
+                    }
+                } catch (_: UnsupportedOperationException) {
+                    // Some vendor providers expose only the UA string.
+                } catch (_: IllegalArgumentException) {
+                    // Incomplete provider metadata must not prevent navigation.
+                }
+            }
+        }
         catch (error: Exception) { view.destroy(); throw error }
         return view
     }
@@ -185,7 +209,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
     }
 
     private inner class Tab(val profile: String, var requested: String, val sites: List<String>?) {
-        val view = isolated(profile)
+        val view = isolated(profile, sites != null)
         val pending = ArrayList<String>()
         var contextMenu: JSONObject? = null
         var loading = true
@@ -220,10 +244,6 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 allowFileAccess = false
                 allowContentAccess = false
                 javaScriptEnabled = true
-                if (sites != null) {
-                    userAgentString = userAgentString.replaceFirst(Regex("\\([^)]*Android[^)]*\\)"), "(X11; Linux x86_64)")
-                        .replace(" Mobile Safari/", " Safari/")
-                }
                 domStorageEnabled = true
                 setSupportMultipleWindows(true)
                 javaScriptCanOpenWindowsAutomatically = false
@@ -281,7 +301,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 override fun onCreateWindow(source: WebView, dialog: Boolean, gesture: Boolean, result: Message): Boolean {
                     if (!gesture || pending.size >= 8 || popups.size >= 8 || !allows(profile, source.url ?: requested, true)) return false
                     val transport = result.obj as? WebView.WebViewTransport ?: return false
-                    val child = isolated(profile)
+                    val child = isolated(profile, sites != null)
                     popups.add(child)
                     fun release() {
                         if (popups.remove(child)) destroy(child)
