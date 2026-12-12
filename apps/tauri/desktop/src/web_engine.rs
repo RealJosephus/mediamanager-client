@@ -157,6 +157,14 @@ struct Tab {
 
 impl Tab {
     fn snapshot(&self) -> Reply {
+        if self.events.borrow().crashed {
+            let state = self.events.borrow();
+            return Ok(json!({
+                "url": state.requested_url, "title": state.title,
+                "loading": false, "canGoBack": false, "canGoForward": false,
+                "crashed": true, "popups": [],
+            }));
+        }
         let url = self.view.url().ok().and_then(|u| permitted_url(&u));
         let back = self.view.can_go_back().unwrap_or(false);
         let forward = self.view.can_go_forward().unwrap_or(false);
@@ -173,6 +181,11 @@ impl Tab {
     }
 
     fn hide(&self) -> Result<(), String> {
+        if self.events.borrow().crashed {
+            // The controller may already have disconnected from its process.
+            let _ = self.view.set_visible(false);
+            return Ok(());
+        }
         let _ = self
             .view
             .evaluate_script("document.querySelectorAll('video,audio').forEach(m=>m.pause())");
@@ -322,7 +335,6 @@ impl SystemWebViewBackend {
                 state.loading = matches!(kind, wry::PageLoadEvent::Started);
                 if state.loading {
                     state.title.clear();
-                    state.crashed = false;
                 }
             });
         let builder = self
@@ -354,22 +366,56 @@ impl SystemWebViewBackend {
         };
         #[cfg(target_os = "linux")]
         let view = {
-            use wry::WebViewBuilderExtUnix;
-            builder
+            use webkit2gtk::WebViewExt;
+            use wry::{WebViewBuilderExtUnix, WebViewExtUnix};
+            let view = builder
                 .build_gtk(self.layer.as_ref().ok_or("No web layer")?)
-                .map_err(error)?
+                .map_err(error)?;
+            let terminated = events.clone();
+            view.webview().connect_web_process_terminated(move |_, _| {
+                terminated.borrow_mut().crashed = true;
+            });
+            view
         };
         #[cfg(not(target_os = "linux"))]
         let view = builder.build_as_child(window).map_err(error)?;
         #[cfg(windows)]
         {
-            use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment10;
+            use webview2_com::{
+                Microsoft::Web::WebView2::Win32::{
+                    COREWEBVIEW2_PROCESS_FAILED_KIND,
+                    COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+                    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+                    ICoreWebView2Environment10,
+                },
+                ProcessFailedEventHandler,
+            };
             use windows::core::Interface;
             use wry::WebViewExtWindows;
             // Do not load any content if the runtime silently fell back to a shared controller.
             view.environment()
                 .cast::<ICoreWebView2Environment10>()
                 .map_err(error)?;
+            let terminated = events.clone();
+            unsafe {
+                let web = view.controller().CoreWebView2().map_err(error)?;
+                web.add_ProcessFailed(
+                    &ProcessFailedEventHandler::create(Box::new(move |_, args| {
+                        if let Some(args) = args {
+                            let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                            args.ProcessFailedKind(&mut kind)?;
+                            if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+                                || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+                            {
+                                terminated.borrow_mut().crashed = true;
+                            }
+                        }
+                        Ok(())
+                    })),
+                    &mut 0,
+                )
+                .map_err(error)?;
+            }
         }
         Ok(Tab {
             view,

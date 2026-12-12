@@ -130,9 +130,13 @@ export async function createWebEngine(transport: WebEngineTransport) {
       const old = tab(tabId);
       const { popups, ...state } = await transport.request<{ popups: string[] } &
         Pick<WebEngineTabViewport, 'url' | 'title' | 'loading' | 'canGoBack' | 'canGoForward' | 'crashed'>>({ operation: 'read', tabId });
-      const view = { ...old, ...state, url: target(state.url), tabId, profileId: old.profileId };
+      // Disconnected controllers may return their initial URL, a blank document
+      // or stale popups. Restore only the last trusted top-level navigation.
+      const view = state.crashed
+        ? { ...old, crashed: true, loading: false, canGoBack: false, canGoForward: false }
+        : { ...old, ...state, url: target(state.url), tabId, profileId: old.profileId };
       tabs.set(tabId, view);
-      return { view: { ...view }, popups: popups.map(target) };
+      return { view: { ...view }, popups: state.crashed ? [] : popups.map(target) };
     },
     async controlTab(tabId, command, text = '', backwards = false) {
       tab(tabId);

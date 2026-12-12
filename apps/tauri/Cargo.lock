@@ -1998,6 +1998,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "uuid",
+ "webkit2gtk",
  "webpki-roots",
  "webview2-com",
  "windows",

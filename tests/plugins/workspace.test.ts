@@ -69,10 +69,16 @@ test('standalone workspace follows SPA changes, owns its tab tree and restores h
   assert.equal(popup.tabs.length, 2);
   assert.equal(popup.tabs[1]?.parentTabId, parent);
   const child = popup.activeTabId!;
+  pages.get(child)!.url = 'https://example.org/child#playing';
+  await session.getSnapshot();
   pages.get(child)!.crashed = true;
+  pages.get(child)!.url = 'about:blank';
+  pages.get(child)!.popups.push('https://unrelated.example/');
   assert.equal((await session.getSnapshot()).controls?.panel?.title, 'Open tabs');
   const recovered = await session.executeAction('select', { tabId: child });
   assert.notEqual(recovered.activeTabId, child);
+  assert.equal(pages.size, 2);
+  assert.equal(pages.get(recovered.activeTabId!)?.url, 'https://example.org/child#playing');
   assert.ok(pages.has(parent));
   assert.equal(recovered.tabs[1]?.parentTabId, parent);
   await session.executeAction('close', { tabId: recovered.activeTabId });
