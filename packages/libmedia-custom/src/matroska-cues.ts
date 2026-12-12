@@ -189,6 +189,48 @@ export interface CueByteRange {
   relativePosition?: number;
 }
 
+/** Validate a sparse Cluster payload against the original Cues before serving any bytes to the demuxer. */
+export function sparseClusterGaps(payload: Uint8Array, size: number, cues: ReadonlyMap<number, number>, keep: ReadonlySet<number>) {
+  const remaining = new Map(cues);
+  const gaps: { start: number; end: number; length: number }[] = [];
+  let encoded = 0, position = 0, count = 0;
+  for (const element of ebmlElements(payload)) {
+    if (!element.complete || element.id === CLUSTER_ID || ++count > 131072) throw Error('Invalid sparse Cluster child');
+    encoded = element.end;
+    if (element.id === 0xec) {
+      // Only direct children are gap records. A nested Void belongs to the retained block.
+      const length = readUint(payload, element);
+      if (element.size !== 4 || element.start !== element.offset + 2 || !length || length < 2
+        || length > size - position || gaps.length >= 16384) throw Error('Invalid sparse Cluster gap');
+      gaps.push({ start: element.offset, end: element.end, length });
+      position += length;
+      continue;
+    }
+    if (element.id === 0xa0 || element.id === 0xa3) {
+      let block: EbmlElement | undefined;
+      if (element.id === 0xa3) block = element;
+      else {
+        let end = element.start;
+        for (const child of ebmlElements(payload, element)) {
+          if (!child.complete || ++count > 131072 || (block && child.id === 0xa1)) throw Error('Invalid BlockGroup');
+          if (child.id === 0xa1) block = child;
+          end = child.end;
+        }
+        if (end !== element.end) throw Error('Incomplete BlockGroup');
+      }
+      const track = block && readVint(payload, block.start, block.end, 'number');
+      if (!block || !track || track.next + 3 > block.end || !keep.has(track.value)) throw Error('Unexpected sparse track');
+      if (remaining.get(position) === track.value) remaining.delete(position);
+      const inner = position + block.offset - element.offset;
+      if (remaining.get(inner) === track.value) remaining.delete(inner);
+    }
+    position += element.end - element.offset;
+    if (position > size) throw Error('Sparse Cluster exceeded its source size');
+  }
+  if (remaining.size || encoded !== payload.length || position !== size) throw Error('Sparse Cluster does not match the source index');
+  return gaps;
+}
+
 function independentBlock(bytes: Uint8Array, group: EbmlElement) {
   let block: EbmlElement | undefined, end = group.start;
   for (const field of ebmlElements(bytes, group)) {

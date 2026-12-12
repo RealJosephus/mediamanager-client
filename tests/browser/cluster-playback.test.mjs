@@ -22,8 +22,10 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   const media = join(work, 'multi-audio.mkv');
   execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=8',
     '-f', 'lavfi', '-i', 'sine=frequency=480:sample_rate=48000', '-f', 'lavfi', '-i', 'sine=frequency=960:sample_rate=48000',
-    '-t', '24', '-map', '0:v:0', '-map', '1:a:0', '-map', '2:a:0', '-c:v', 'libx264', '-g', '8', '-profile:v', 'baseline',
-    '-c:a', 'pcm_s16le', '-metadata:s:a:0', 'title=Main soundtrack', '-metadata:s:a:1', 'title=Commentary soundtrack', media]);
+    '-f', 'srt', '-i', 'pipe:0', '-t', '24', '-map', '0:v:0', '-map', '1:a:0', '-map', '2:a:0', '-map', '3:s:0',
+    '-c:v', 'libx264', '-g', '8', '-profile:v', 'baseline', '-c:a', 'pcm_s16le', '-c:s', 'srt', '-metadata:s:s:0', 'title=Dialogue',
+    '-metadata:s:a:0', 'title=Main soundtrack', '-metadata:s:a:1', 'title=Commentary soundtrack', media],
+    { input: '1\n00:00:00,000 --> 00:00:10,000\nOpening line\n\n2\n00:00:10,000 --> 00:00:16,000\nMiddle line\n\n3\n00:00:16,000 --> 00:00:24,000\nClosing line\n' });
   const bytes = await readFile(media);
   const user = 'a'.repeat(32), id = 'b'.repeat(32), token = 'c'.repeat(32);
   const movie = { Id: id, Type: 'Movie', Name: 'Filtered Original', RunTimeTicks: 240_000_000 };
@@ -60,8 +62,10 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
       const type = 'video/x-matroska';
       if (filtered) {
         const keep = url.searchParams.get('mkvTracks');
-        const output = stripMatroskaClusterBuffer(bytes.subarray(start, end + 1), keep.split(',').map(Number)).output;
-        reads.push({ keep, start, end, size: output.length });
+        const sparse = url.searchParams.get('mkvLayout') === 'sparse';
+        const output = stripMatroskaClusterBuffer(bytes.subarray(start, end + 1), keep.split(',').map(Number), { preserveOffsets: sparse }).output;
+        reads.push({ keep, start, end, sparse, size: output.length });
+        if (sparse) response.setHeader('X-Stream-Window-Layout', 'sparse');
         return response.writeHead(200, { 'Content-Type': type, 'X-Stream-Strip-Mode': 'server', 'X-Stream-Window-Range': extent,
           'X-Stream-Source-ETag': '"mkv-fixture"', 'X-Stream-Raw-Bytes': String(end - start + 1),
           'X-Stream-Keep-Tracks': keep, 'Content-Length': output.length }).end(output);
@@ -81,6 +85,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
           { Type: 'Video', Index: 0, Codec: 'h264' },
           { Type: 'Audio', Index: 1, Codec: 'pcm_s16le', Title: 'Main soundtrack', IsDefault: true },
           { Type: 'Audio', Index: 2, Codec: 'pcm_s16le', Title: 'Commentary soundtrack' },
+          { Type: 'Subtitle', Index: 3, Codec: 'subrip', Title: 'Dialogue' },
         ] }] });
     }
     if (path.startsWith('/media/Sessions/Playing')) {
@@ -132,7 +137,8 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
       let size = 0;
       const write = res.write;
       res.write = function(chunk, ...rest) { size += chunk.length; return write.call(this, chunk, ...rest); };
-      res.on('finish', () => reads.push({ keep: url.searchParams.get('keepTracks'), start, end, size }));
+      res.on('finish', () => reads.push({ keep: url.searchParams.get('keepTracks'), start, end, size,
+        sparse: url.searchParams.get('layout') === 'sparse' && res.getHeader('X-Stream-Window-Layout') === 'sparse' }));
     });
     proxy.listen(0, '127.0.0.1');
     await once(proxy, 'listening');
@@ -162,7 +168,10 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   await page.getByRole('button', { name: 'Start playback', exact: true }).click();
   await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
   await outputTone(page, 480);
-  assert.ok(reads.some(entry => entry.keep === '1,2' && entry.size < (entry.end + 1 - entry.start) * 0.6));
+  assert.ok(reads.some(entry => entry.sparse && entry.keep === '1,2,4' && entry.size < (entry.end + 1 - entry.start) * 0.6));
+  await chooseTrack(page.getByRole('group', { name: 'Subtitles' }), 'Dialogue');
+  const caption = text => page.locator('.ASS-dialogue').filter({ hasText: text }).first().waitFor({ timeout: 5000 });
+  await caption('Opening line');
   const seek = page.getByRole('slider', { name: 'Seek', exact: true });
   await page.evaluate(() => {
     const video = document.querySelector('.surface video');
@@ -203,6 +212,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     await seek.click({ position: { x: bounds.width * target / 24, y: bounds.height / 2 } }).catch(reportSeek);
     await page.waitForFunction(() => Number.isFinite(window.clusterSeek.resumed),
       undefined, { polling: 50, timeout: 12000 }).catch(reportSeek);
+    await caption(target === 6 ? 'Opening line' : target === 12 ? 'Middle line' : 'Closing line').catch(reportSeek);
   }
   await chooseTrack(page.getByRole('group', { name: 'Audio tracks' }), 'Commentary soundtrack');
   await page.getByRole('button', { name: 'Pause', exact: true }).waitFor({ timeout: 15000 }).catch(async error => {
@@ -219,7 +229,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     return video && !video.seeking && video.currentTime >= position - 0.3 && video.currentTime < position + 2;
   }, stoppedAt);
   await outputTone(page, 960);
-  assert.ok(reads.some(entry => entry.keep === '1,3'));
+  assert.ok(reads.some(entry => entry.sparse && entry.keep === '1,3,4'));
   assert.equal(playbackDecisions - profileChecks.length, 2, JSON.stringify({ issuerRequests, profileChecks: profileChecks.length,
     reports: reports.map(({ path, body }) => [path, body.PlaySessionId, body.AudioStreamIndex]) }));
   await page.locator('.playback-stats summary').click();

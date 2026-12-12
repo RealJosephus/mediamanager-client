@@ -11,7 +11,7 @@ export async function readMediaRange(response: Response, start: number, end: num
   const etag = response.headers.get('ETag');
   const length = response.headers.get('Content-Length');
   if (response.status !== 206 || (response.headers.get('Content-Encoding') ?? 'identity').toLowerCase() !== 'identity'
-    || response.headers.has('X-Stream-Window-Range') || response.headers.has('X-Stream-Keep-Tracks')
+    || response.headers.has('X-Stream-Window-Range') || response.headers.has('X-Stream-Keep-Tracks') || response.headers.has('X-Stream-Window-Layout')
     || !range || range.start !== start || range.end !== Math.min(end, range.size - 1)
     || (length !== null && (!/^\d+$/.test(length) || Number(length) !== range.end - range.start + 1))
     || (expected && (range.size !== expected.size || (expected.etag !== undefined && expected.etag !== etag)))) {

@@ -67,7 +67,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   await writeFile(join(mkvDir, 'movie.nfo'), '<movie><title>Container playback</title><year>2026</year></movie>');
   const delegatedTitle = 'Delegated playback', delegatedLibrary = join(root, 'delegated-library');
   const delegatedFile = join(root, 'delegated.mkv');
-  execFileSync('ffmpeg', ['-loglevel', 'error', '-i', mkvFile, '-map', '0:v', '-map', '0:a', '-c', 'copy', '-cluster_time_limit', '1000', delegatedFile]);
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-i', mkvFile, '-map', '0:v', '-map', '0:a', '-map', '0:s', '-c', 'copy',
+    '-cluster_time_limit', '1000', delegatedFile]);
   const remoteBytes = await readFile(delegatedFile);
   const upstreamReads = [];
   let prefixFault;
@@ -302,19 +303,31 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     const raw = await fetch(negotiated.url, { headers: { Range: 'bytes=8-47' } });
     assert.equal(new URL(raw.url).origin, proxy);
     assert.deepEqual(Buffer.from(await raw.arrayBuffer()), remoteBytes.subarray(8, 48));
+    const sparseReads = [];
     const windows = await openMatroskaWindows({ descriptor: negotiated.matroskaWindows, audioIndices: negotiated.audioIndices,
-      selectedAudioIndex: negotiated.audioIndex, signal: t.signal });
+      selectedAudioIndex: negotiated.audioIndex, signal: t.signal,
+      async fetcher(input, init) {
+        const response = await fetch(input, init);
+        if (new URL(input).searchParams.get('mkvLayout') === 'sparse') {
+          assert.equal(new URL(response.url).origin, proxy);
+          assert.equal(response.headers.get('X-Stream-Window-Layout'), 'sparse');
+          sparseReads.push(response.headers.get('X-Stream-Window-Range'));
+        }
+        return response;
+      } });
     assert.ok(windows, 'The client must read the real Matroska Cues through the external proxy');
     const io = windows.createLoader(class {});
     try {
       assert.equal(await io.open(), 0);
       assert.equal(await io.size(), BigInt(remoteBytes.length));
       const buffer = Buffer.alloc(32768);
+      const reconstructed = Buffer.alloc(remoteBytes.length);
       const readsBeforeWindows = upstreamReads.length;
       let total = 0;
       while (total < remoteBytes.length) {
         const n = await io.read(buffer);
         assert.ok(n > 0);
+        buffer.copy(reconstructed, total, 0, n);
         total += n;
       }
       assert.equal(total, remoteBytes.length);
@@ -322,6 +335,20 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.equal(windows.stats().deliveryMode, 'redirect-proxy');
       assert.equal(windows.stats().strippedTracks, 1);
       assert.ok(windows.stats().strippedBytes > 0);
+      assert.equal(windows.stats().fallbackReason, undefined);
+      assert.ok(sparseReads.length > 0);
+      const subtitlePosition = remoteBytes.indexOf('Library dialogue');
+      assert.ok(subtitlePosition > 0);
+      assert.equal(reconstructed.indexOf('Library dialogue'), subtitlePosition);
+      assert.ok(sparseReads.some(range => {
+        const [, start, end] = /^bytes (\d+)-(\d+)\//.exec(range);
+        return Number(start) <= subtitlePosition && Number(end) >= subtitlePosition;
+      }));
+      const recoveredFile = join(root, 'filtered.mkv');
+      await writeFile(recoveredFile, reconstructed);
+      const captions = file => execFileSync('ffmpeg', ['-loglevel', 'error', '-i', file, '-map', '0:s:0', '-f', 'srt', '-'], { encoding: 'utf8' });
+      assert.match(captions(recoveredFile), /Library dialogue/);
+      assert.equal(captions(recoveredFile), captions(delegatedFile));
     } finally { await io.stop(); }
     const stale = await fetch(raw.url, { headers: { Range: 'bytes=8-47', 'If-Range': '"other-edition"' } });
     assert.equal(stale.status, 502);

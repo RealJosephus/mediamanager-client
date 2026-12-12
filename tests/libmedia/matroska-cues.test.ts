@@ -46,6 +46,84 @@ function indexedMovie() {
     concat(tracks, cues(tracks.length + cues(0).length), cluster)));
 }
 
+test('relative subtitle and video Cues survive sparse audio removal, arbitrary reads and malformed gap fallback', async t => {
+  const tracks = ebmlElement([0x16, 0x54, 0xae, 0x6b], concat(...[1, 2, 2, 17].map((type, i) =>
+    ebmlElement([0xae], concat(ebmlElement([0xd7], ebmlUint(i + 1)), ebmlElement([0x83], ebmlUint(type)))))));
+  const timestamp = ebmlElement([0xe7], ebmlUint(0));
+  const removed = ebmlElement([0xa3], concat(Uint8Array.of(0x82, 0, 0, 0x80), new Uint8Array(76000).fill(0xab)));
+  const video = ebmlElement([0xa3], Uint8Array.of(0x81, 0, 0, 0x80, 66));
+  const subtitle = ebmlElement([0xa0], concat(ebmlElement([0xec], Uint8Array.of(1, 2)),
+    ebmlElement([0xa1], Uint8Array.of(0x84, 0, 0, 0, 72, 105)), ebmlElement([0x9b], ebmlUint(1000))));
+  const position = (track: number, offset: number, relative: number) => ebmlElement([0xb7], concat(
+    ebmlElement([0xf7], ebmlUint(track)), ebmlElement([0xf1], Uint8Array.of(offset)), ebmlElement([0xf0], ebmlUint(relative))));
+  const before = timestamp.length + removed.length, after = before + video.length + removed.length;
+  const cues = (offset: number) => ebmlElement([0x1c, 0x53, 0xbb, 0x6b], ebmlElement([0xbb], concat(
+    ebmlElement([0xb3], ebmlUint(0)), position(1, offset, before), position(4, offset, after))));
+  const body = concat(timestamp, removed, video, removed, subtitle);
+  const cluster = ebmlElement([0x1f, 0x43, 0xb6, 0x75], body);
+  const file = concat(ebmlElement([0x1a, 0x45, 0xdf, 0xa3], new Uint8Array()),
+    ebmlElement([0x18, 0x53, 0x80, 0x67], concat(tracks, cues(tracks.length + cues(0).length), cluster)));
+  const start = file.length - cluster.length, headerSize = cluster.length - body.length;
+  const gap = (length: number) => Uint8Array.of(0xec, 0x84, length >>> 24, length >>> 16, length >>> 8, length);
+  const padding = ebmlElement([0xec], new Uint8Array(removed.length - 4));
+  assert.equal(removed.length, padding.length);
+  const expected = concat(cluster.subarray(0, headerSize), timestamp, padding, video, padding, subtitle);
+  for (const fault of ['', 'missing-layout', 'short', 'misplaced', 'oversize', 'truncated', 'track', 'invalid-header']) {
+    let filtered = 0, raw = 0;
+    const stream = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/media',
+      windowParameter: 'extent', tracksParameter: 'retain', layoutParameter: 'layout' },
+      audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
+      async fetcher(input, init) {
+        const url = new URL(String(input)), request = new Headers(init?.headers);
+        const window = url.searchParams.get('extent');
+        if (!window) {
+          raw++;
+          const [lo, hi] = request.get('Range')!.slice(6).split('-').map(Number) as [number, number];
+          return new Response(file.slice(lo, hi + 1), { status: 206, headers: {
+            'Content-Range': 'bytes ' + lo + '-' + hi + '/' + file.length, ETag: '"mkv"' } });
+        }
+        assert.equal(window, start + '-' + (file.length - 1));
+        assert.equal(url.searchParams.get('layout'), 'sparse');
+        assert.equal(url.searchParams.get('retain'), '1,3,4');
+        assert.equal(request.get('If-Range'), '"mkv"');
+        filtered++;
+        const headers = new Headers({ 'X-Stream-Window-Range': 'bytes ' + window + '/' + file.length, 'X-Stream-Source-ETag': '"mkv"',
+          'X-Stream-Raw-Bytes': String(cluster.length), 'X-Stream-Keep-Tracks': '1,3,4', 'X-Stream-Window-Layout': 'sparse' });
+        if (fault === 'missing-layout') headers.delete('X-Stream-Window-Layout');
+        const sample = video.slice();
+        if (fault === 'track') sample[2] = 0x82;
+        const delta = fault === 'misplaced' ? 1 : 0;
+        const first = gap(fault === 'oversize' ? 0xffffffff : removed.length - delta);
+        if (fault === 'invalid-header') first[1] = 0xff;
+        const result = concat(Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff), timestamp, first, sample,
+          gap(removed.length + delta - (fault === 'short' ? 1 : 0)), subtitle);
+        return new Response(result.slice(0, fault === 'truncated' ? -1 : result.length), { headers });
+      } });
+    assert.ok(stream);
+    const io = stream.createLoader(class {});
+    await io.open();
+    const reference = fault ? cluster : expected;
+    for (const [offset, length] of [[headerSize + after, subtitle.length], [0, cluster.length],
+      [headerSize + before - 2, video.length + 5], [70000, 137], [headerSize + timestamp.length + 1, 2]] as const) {
+      await io.seek(BigInt(start + offset));
+      const data = new Uint8Array(length);
+      for (let at = 0; at < data.length;) {
+        const n = await io.read(data.subarray(at));
+        assert.ok(n > 0);
+        at += n;
+      }
+      assert.deepEqual(data, reference.slice(offset, offset + length), fault);
+    }
+    assert.equal(filtered, 1, fault);
+    if (!fault) {
+      assert.deepEqual(stream.bufferedRange(start, file.length - 1), expected);
+      assert.equal(raw, 2, 'The prefix and Cluster header are the only raw reads');
+      assert.ok(stream.stats().strippedBytes > 150000);
+    } else assert.equal(stream.stats().strippedBytes, 0);
+    await io.stop();
+  }
+});
+
 test('a failed origin read or mismatched compact edition switches to the validated server route', async () => {
   const bytes = indexedMovie();
   const descriptor = { endpoint: 'https://library.example/media?route=auto', fallbackEndpoint: 'https://library.example/media?route=server',
@@ -232,7 +310,7 @@ test('rejects ignored, mismatched and oversized Range responses without consumin
     assert.equal(cancelled, true);
   }
   for (const [key, value] of [['Content-Encoding', 'gzip'], ['Content-Length', '3.0'],
-    ['X-Stream-Keep-Tracks', '1,2'], ['X-Stream-Window-Range', 'bytes 2-4/10']] as const) {
+    ['X-Stream-Keep-Tracks', '1,2'], ['X-Stream-Window-Layout', 'sparse'], ['X-Stream-Window-Range', 'bytes 2-4/10']] as const) {
     const headers = { 'Content-Range': 'bytes 2-4/10', [key]: value };
     await assert.rejects(readMatroskaRange(new Response(new Uint8Array(3), { status: 206, headers }), 2, 4));
   }

@@ -1,6 +1,6 @@
 import { boundedBody, parseContentRange, readMediaRange as readMatroskaRange } from './media-range.ts';
 export { readMatroskaRange };
-import { CLUSTER_ID, matroskaElementHeader, parseMatroskaCues, parseMatroskaHeaderIndex } from './matroska-cues.ts';
+import { CLUSTER_ID, matroskaElementHeader, parseMatroskaCues, parseMatroskaHeaderIndex, sparseClusterGaps } from './matroska-cues.ts';
 
 const readAheadBytes = 256 * 1024;
 const zeros = new Uint8Array(64 * 1024);
@@ -17,6 +17,7 @@ export interface MatroskaWindowEndpoint {
   fallbackEndpoint?: string;
   windowParameter: string;
   tracksParameter: string;
+  layoutParameter?: string;
 }
 
 export interface SeekableMatroskaInput {
@@ -33,8 +34,19 @@ export interface SeekableMatroskaInput {
 interface ByteWindow {
   start: number;
   end: number;
-  bytes: Uint8Array;
-  voidHeader?: Uint8Array;
+  offsets: number[];
+  pieces: Uint8Array[];
+}
+
+function byteWindow(start: number, bytes: Uint8Array): ByteWindow {
+  return { start, end: start + bytes.length, offsets: [0], pieces: [bytes] };
+}
+
+function append(window: ByteWindow, bytes: Uint8Array, length = bytes.length) {
+  if (!length) return;
+  window.offsets.push(window.end - window.start);
+  window.pieces.push(bytes);
+  window.end += length;
 }
 
 function mediaUrl(value: string) {
@@ -171,16 +183,24 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
   }
   const entries = parseMatroskaCues(cues, header.segmentDataOffset, header.timestampScaleNs);
   if (!entries.length) return;
-  const subtitleTracks = new Set(tracks.filter(track => track.type === 17).map(track => track.number));
-  // An indexed subtitle must remain at its original relative byte offset after seeking.
-  const unmodified = new Set(entries.filter(cue => subtitleTracks.has(cue.trackNumber) && cue.relativePosition !== undefined).map(cue => cue.clusterOffset));
+  const keptTracks = new Set(keep);
+  const indexed = new Map<number, Map<number, number>>();
+  for (const { clusterOffset, relativePosition, trackNumber } of entries) {
+    if (relativePosition === undefined || !keptTracks.has(trackNumber)) continue;
+    let positions = indexed.get(clusterOffset);
+    if (!positions) indexed.set(clusterOffset, positions = new Map());
+    if (positions.has(relativePosition) && positions.get(relativePosition) !== trackNumber) return;
+    positions.set(relativePosition, trackNumber);
+  }
   const clusters = [...new Set(entries.map(cue => cue.clusterOffset).concat(header.firstCluster ?? []))]
     .filter(offset => offset >= header.segmentDataOffset && offset < prefix.size).sort((a, b) => a - b);
-  if (!clusters.length || clusters.every(cluster => unmodified.has(cluster))) return;
+  if (!clusters.length || (!descriptor.layoutParameter && clusters.every(cluster => indexed.has(cluster)))) return;
   const cache = new Map<number, Promise<ByteWindow | null>>();
+  const buffered = new Map<number, ByteWindow>();
 
   async function compactCluster(start: number, limit: number): Promise<ByteWindow | null> {
-    if (delegated && fallbackReason || unmodified.has(start) || limit - start <= clusterHeaderProbe) return null;
+    const positions = indexed.get(start);
+    if (delegated && fallbackReason || (positions && !descriptor.layoutParameter) || limit - start <= clusterHeaderProbe) return null;
     const probe = await raw(start, start + clusterHeaderProbe - 1, prefix);
     const header = matroskaElementHeader(probe.bytes);
     if (!header || header.id !== CLUSTER_ID || !Number.isFinite(header.payloadLength)) return null;
@@ -192,10 +212,12 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
         const url = new URL(candidate === initialUrl ? await endpoint() : candidate);
         url.searchParams.set(descriptor.windowParameter, start + '-' + (end - 1));
         url.searchParams.set(descriptor.tracksParameter, keep.join(','));
+        if (positions && descriptor.layoutParameter) url.searchParams.set(descriptor.layoutParameter, 'sparse');
         const headers = prefix.etag && !prefix.etag.startsWith('W/') ? { 'If-Range': prefix.etag } : undefined;
         const response = await fetchMedia(url, { headers });
         const original = parseContentRange(response.headers.get('X-Stream-Window-Range'));
         if (response.status !== 200 || response.headers.has('Content-Range') || response.headers.has('ETag')
+          || response.headers.get('X-Stream-Window-Layout') !== (positions ? 'sparse' : null)
           || response.headers.has('Accept-Ranges') || (response.headers.get('Content-Encoding') ?? 'identity').toLowerCase() !== 'identity'
           || original?.start !== start || original.end !== end - 1 || original.size !== prefix.size
           || response.headers.get('X-Stream-Raw-Bytes') !== String(length)
@@ -209,18 +231,30 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
         retainedBytes += encoded.length;
         const stripped = matroskaElementHeader(encoded);
         if (stripped?.id !== CLUSTER_ID || stripped.payloadLength !== Infinity) throw Error('Invalid compact Cluster');
-        // Keep the original file coordinates with an EBML Void after the transmitted blocks.
-        // The large zero-filled payload is synthesized in the IO reader and never stored or downloaded.
-        const keptLength = header.headerLength + encoded.length - stripped.headerLength;
-        const gap = length - keptLength;
-        const voidHeader = gap > 0 ? ebmlVoid(gap) : undefined;
-        if (gap < 0 || (gap && !voidHeader) || encoded.length >= length) return null;
-        const bytes = new Uint8Array(keptLength);
-        bytes.set(probe.bytes.subarray(0, header.headerLength));
-        bytes.set(encoded.subarray(stripped.headerLength), header.headerLength);
+        const payload = encoded.subarray(stripped.headerLength);
+        const result = byteWindow(start, probe.bytes.subarray(0, header.headerLength));
+        if (positions) {
+          let from = 0;
+          for (const gap of sparseClusterGaps(payload, header.payloadLength, positions, keptTracks)) {
+            append(result, payload.subarray(from, gap.start));
+            const padding = ebmlVoid(gap.length);
+            if (!padding) throw Error('Invalid virtual Void size');
+            append(result, padding, gap.length);
+            from = gap.end;
+          }
+          append(result, payload.subarray(from));
+        } else {
+          append(result, payload);
+          if (result.end !== end) {
+            const length = end - result.end, padding = ebmlVoid(length);
+            if (!padding) return null;
+            append(result, padding, length);
+          }
+        }
+        if (result.end !== end) throw Error('Invalid reconstructed Cluster length');
         strippedBytes += Math.max(0, length - encoded.length - probe.bytes.length);
         if (!fallbackReason) deliveryMode = response.headers.get('X-Stream-Strip-Mode') ?? deliveryMode;
-        return { start, end, bytes, voidHeader };
+        return result;
       } catch {
         signal.throwIfAborted();
         if (original) useOriginal();
@@ -236,25 +270,38 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     if (start !== undefined && position - start < maxClusterBytes) {
       let candidate = cache.get(start);
       if (!candidate) {
-        if (cache.size >= 3) cache.delete(cache.keys().next().value!);
+        if (cache.size >= 3) {
+          const oldest = cache.keys().next().value!;
+          cache.delete(oldest);
+          buffered.delete(oldest);
+        }
         candidate = compactCluster(start, limit);
         cache.set(start, candidate);
       }
       const compact = await candidate;
-      if (compact && position < compact.end) return compact;
+      if (compact && position < compact.end) {
+        if (cache.get(start) === candidate && indexed.has(start)) buffered.set(start, compact);
+        return compact;
+      }
     }
     if (position < prefix.bytes.length) {
       const end = Math.min(prefix.bytes.length, limit);
-      return { start: start ?? 0, end, bytes: prefix.bytes.subarray(start ?? 0, end) };
+      return byteWindow(start ?? 0, prefix.bytes.subarray(start ?? 0, end));
     }
-    const { bytes, end } = await raw(position, Math.min(limit - 1, position + readAheadBytes - 1), prefix);
-    return { start: position, end: end + 1, bytes };
+    const { bytes } = await raw(position, Math.min(limit - 1, position + readAheadBytes - 1), prefix);
+    return byteWindow(position, bytes);
   }
 
   return {
     bufferedRange(start: number, end: number) {
-      if (!signal.aborted && Number.isSafeInteger(start) && Number.isSafeInteger(end) &&
-        start >= 0 && end >= start && end < prefix.bytes.length) return prefix.bytes.slice(start, end + 1);
+      if (signal.aborted || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+        start < 0 || end < start || end >= prefix.size || end - start >= 512 * 1024) return;
+      if (end < prefix.bytes.length) return prefix.bytes.slice(start, end + 1);
+      const cached = buffered.get(start);
+      if (!cached) return;
+      const result = new Uint8Array(Math.min(end + 1, cached.end) - start);
+      writeWindow(result, cached, 0, result.length);
+      return result;
     },
     async previewRange(start: number, end: number, hover: AbortSignal) {
       signal.throwIfAborted();
@@ -313,19 +360,23 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
 }
 
 function writeWindow(output: { set(bytes: Uint8Array, offset?: number): void }, window: ByteWindow, position: number, count: number) {
-  if (position < window.bytes.length) {
-    const bytes = window.bytes.subarray(position, position + count);
-    output.set(bytes);
-    return bytes.length;
+  // Only the Void header occupies memory. Synthesize the rest directly in the
+  // demuxer's buffer, including reads beginning in the middle of a removed block.
+  let written = 0;
+  for (let index = floorIndex(window.offsets, position); written < count; index++) {
+    const bytes = window.pieces[index]!;
+    const offset = position + written - window.offsets[index]!;
+    const end = Math.min(position + count, window.offsets[index + 1] ?? window.end - window.start);
+    if (offset < bytes.length) {
+      const slice = bytes.subarray(offset, offset + end - position - written);
+      output.set(slice, written);
+      written += slice.length;
+    }
+    while (position + written < end) {
+      const padding = zeros.subarray(0, end - position - written);
+      output.set(padding, written);
+      written += padding.length;
+    }
   }
-  const header = window.voidHeader!;
-  const headerPosition = position - window.bytes.length;
-  if (headerPosition < header.length) {
-    const bytes = header.subarray(headerPosition, headerPosition + count);
-    output.set(bytes);
-    return bytes.length;
-  }
-  const padding = zeros.subarray(0, count);
-  output.set(padding);
-  return padding.length;
+  return written;
 }

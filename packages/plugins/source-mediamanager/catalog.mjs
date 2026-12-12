@@ -1103,7 +1103,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
           const delivery = externalAudio.length ? { url: url.href } : await resolveDelivery(url);
           const matroskaWindows = !externalAudio.length && delivery.streamStripStats && containers.some(value => value === 'mkv' || value === 'matroska')
             ? { endpoint: delivery.url, fallbackEndpoint: delivery.fallbackUrl,
-              windowParameter: 'mkvWindow', tracksParameter: 'mkvTracks' } : undefined;
+              windowParameter: 'mkvWindow', tracksParameter: 'mkvTracks', layoutParameter: 'mkvLayout' } : undefined;
           // The capability probe uses a baseline AVC sample. The actual AVC configuration is in the MP4.
           return {
             ...metadata, id: playback.id, mediaSourceId: playback.sourceId, ...delivery, matroskaWindows,

@@ -243,6 +243,8 @@ export interface SourceMatroskaWindows {
   /** Query keys for the inclusive byte window and the comma-separated EBML track numbers. */
   windowParameter: string;
   tracksParameter: string;
+  /** Query key accepting "sparse" for windows with indexed relative block offsets. */
+  layoutParameter?: string;
 }
 
 /** A video-only representation synchronized with the audio resource of a prepared stream. */

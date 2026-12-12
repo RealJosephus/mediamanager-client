@@ -51,7 +51,7 @@ export function profileMatroskaProxy({ source, userId, deviceId, storage, token,
       || !Number.isSafeInteger(expiresAtMs) || expiresAtMs <= Date.now() || expiresAtMs > Date.now() + 6 * 60_000
       || await consent() !== current.stream || active !== current) return;
     url.searchParams.set('ticket', ticket);
-    return current.lease = { endpoint: url.href, expiresAtMs, windowParameter: 'window', tracksParameter: 'keepTracks' };
+    return current.lease = { endpoint: url.href, expiresAtMs, windowParameter: 'window', tracksParameter: 'keepTracks', layoutParameter: 'layout' };
   }
 
   /** Check slot consent and the original selection, even if a server reuses a session ID.
