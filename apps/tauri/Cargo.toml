@@ -1,11 +1,12 @@
 [workspace]
-members = ["playback", "playback/plugin-policy", "desktop", "android", "ios", "mobile", "storage"]
+members = ["playback", "playback/plugin-policy", "desktop", "android", "ios", "mobile", "storage", "web-policy"]
 default-members = ["playback"]
 resolver = "2"
 
 [workspace.dependencies]
 base64 = "0.23.1"
 mediamanager-plugin-policy = { path = "playback/plugin-policy" }
+mediamanager-web-policy = { path = "web-policy" }
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"

@@ -15,6 +15,7 @@ on:
       - 'vendor/wry/**'
       - 'apps/tauri/native-sources.json'
       - 'apps/tauri/desktop/**'
+      - 'apps/tauri/web-policy/**'
       - 'apps/tauri/playback/**'
       - '!apps/tauri/playback/tests/**'
       - 'apps/web/**'

@@ -33,6 +33,7 @@ on:
       - 'apps/tauri/mobile/Cargo.toml'
       - 'apps/tauri/mobile/build.rs'
       - 'apps/tauri/mobile/src/**'
+      - 'apps/tauri/web-policy/**'
       - 'apps/tauri/mobile/android/**'
       - 'apps/tauri/mobile/tauri*.json'
       - 'apps/web/src/native-*.tsx'

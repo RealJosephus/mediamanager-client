@@ -25,6 +25,7 @@ on:
       - 'apps/tauri/Cargo.lock'
       - 'apps/tauri/mobile/ios/**'
       - 'apps/tauri/mobile/src/**'
+      - 'apps/tauri/web-policy/**'
       - 'apps/tauri/mobile/Cargo.toml'
       - 'apps/tauri/mobile/build.rs'
       - 'apps/tauri/mobile/tauri.conf.json'
