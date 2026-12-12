@@ -265,8 +265,14 @@ def package(args, output):
     (output / "evidence").mkdir(exist_ok=True)
     shutil.copytree(args.evidence, output / "evidence/build")
     all_modules = {}
+    programs = {}
     for receipt in sorted((args.evidence / "vite").glob("*.json")):
         row = json.loads(receipt.read_bytes())
+        if "workerProgram" in row:
+            plugin = row["provider"]
+            if plugin in programs:
+                raise ValueError(f"Conflicting worker programs for {plugin}")
+            programs[plugin] = (row["chunk"], row["workerProgram"])
         for item in row["inputs"]:
             if item["file"].startswith("packages/plugins/") and digest(ROOT / item["file"]) != item["sha256"]:
                 raise ValueError(f"Plugin input changed during build: {item['file']}")
@@ -275,7 +281,8 @@ def package(args, output):
     if args.web and not all_modules:
         raise ValueError("Missing Vite chunk provenance")
     payload = Payload(args.product, target, args.variant, sources)
-    plugins = payload.plugins({k: sorted(v) for k, v in all_modules.items()}, args.web if not target.endswith("-tv") else None)
+    plugins = payload.plugins({k: sorted(v) for k, v in all_modules.items()},
+                              args.web if not target.endswith("-tv") else None, programs)
     if not plugins:
         raise ValueError("Empty packaged plugin inventory")
     for p in (args.evidence / "desktop/licenses").rglob("*"):

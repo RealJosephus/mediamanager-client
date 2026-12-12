@@ -16,6 +16,7 @@ sys.path.insert(0, str(TOOLS))
 from cargo_layout import asset_directories, release_fingerprints
 from desktop import msys_git_licenses, upstream_licenses, verify_msys_source
 from native import apple_linked_objects
+from payload import worker_programs
 from registries import maven_licenses, maven_source_notices
 from sources import Sources, git
 
@@ -25,6 +26,30 @@ class ReleaseInputs(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+
+    def test_worker_programs_match_the_built_bytes_and_manifest_set(self):
+        data = b"export function connectSource() {}"
+        sha = hashlib.sha256(data).hexdigest()
+        name = f"assets/provider-{sha}.js"
+        script = self.root / name
+        script.parent.mkdir()
+        script.write_bytes(data)
+        (script.parent / "provider-worker-abc.js").write_bytes(b"worker")
+        programs = {"independent": (name, sha)}
+        expected = set(programs)
+        self.assertEqual(worker_programs(self.root, programs, expected)["independent"],
+                         {"file": name, "bytes": len(data), "sha256": sha})
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            worker_programs(self.root, programs, expected | {"missing"})
+        with self.assertRaisesRegex(ValueError, "Invalid"):
+            worker_programs(self.root, {"independent": ("../" + name, sha)}, expected)
+        script.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            worker_programs(self.root, programs, expected)
+        script.write_bytes(data)
+        (script.parent / ("provider-" + hashlib.sha256(b"old").hexdigest() + ".js")).write_bytes(b"old")
+        with self.assertRaisesRegex(ValueError, "Unregistered"):
+            worker_programs(self.root, programs, expected)
 
     def test_msys_upstream_license_excludes_vendored_texts_and_nonlicenses(self):
         compressed = io.BytesIO()

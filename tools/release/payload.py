@@ -22,6 +22,24 @@ def measured(data):
     return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
 
+def worker_programs(web, programs, expected):
+    if set(programs) != set(expected):
+        raise ValueError("Worker program inventory differs from the plugin manifests")
+    output = {}
+    for plugin, (name, sha) in programs.items():
+        if not re.fullmatch(r"[a-f0-9]{64}", sha) or name != f"assets/provider-{sha}.js":
+            raise ValueError(f"Invalid worker program file for {plugin}")
+        entry = web / name
+        if entry.is_symlink() or not entry.is_file() or digest(entry) != sha:
+            raise ValueError(f"Missing or changed worker program for {plugin}")
+        output[plugin] = record(entry, web)
+    shipped = {p.relative_to(web).as_posix() for p in (web / "assets").glob("provider-*.js")
+               if re.fullmatch(r"provider-[a-f0-9]{64}\.js", p.name)}
+    if shipped != {entry["file"] for entry in output.values()}:
+        raise ValueError("Unregistered provider scripts in the player")
+    return output
+
+
 class Payload:
     def __init__(self, path, target, abi, sources):
         self.target = target
@@ -211,10 +229,13 @@ class Payload:
             raise ValueError(f"Missing packaged native libraries: {sorted(missing)}")
         self.native.update(abi=abi, libraries=libraries)
 
-    def plugins(self, modules, web):
+    def plugins(self, modules, web, programs):
         plugins = {}
+        workers = {}
         index = json.loads((web / "plugins/assets.json").read_bytes()) if web else []
         if web:
+            expected = {name for name, (_, manifest) in self.packages.items() if manifest["slot"] != "spatial-depth"}
+            workers = worker_programs(web, programs, expected)
             actual = {f.relative_to(web).as_posix() for f in (web / "plugins").rglob("*") if f.is_file()}
             if set(index) != actual - {"plugins/assets.json"}:
                 raise ValueError("Web plugin inventory differs from the built files")
@@ -245,6 +266,8 @@ class Payload:
                     item["assets"].append({"source": key, "sha256": digest(file), "chunks": modules[build_input]})
             if plugin in self.embedded:
                 item["providerBytecode"] = self.embedded[plugin]
+            if plugin in workers:
+                item["workerEntry"] = workers[plugin]
             if web and manifest in worker_catalog:
                 name = "spatial-depth/" + plugin + "/" + manifest["entry"]
                 item["workerEntry"] = record(web / name, web)

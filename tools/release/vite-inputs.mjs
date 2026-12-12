@@ -5,6 +5,20 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
+function save(dir, record) {
+  mkdirSync(dir, { recursive: true });
+  const data = JSON.stringify(record);
+  writeFileSync(resolve(dir, createHash('sha256').update(data).digest('hex') + '.json'), data);
+}
+
+// Standalone provider builds share a virtual chunk name. Preserve the final web
+// filename and byte hash separately so an ID can be traced to the executable.
+export function recordWebProgram({ manifest, file, code }) {
+  const dir = process.env.MM_RELEASE_MODULES;
+  if (dir) save(dir, { provider: manifest.id, chunk: file, inputs: [],
+    workerProgram: createHash('sha256').update(code).digest('hex') });
+}
+
 // Workers have their own Vite graph. Record chunk membership before the parent
 // build renames or inlines them. Keep these records outside the shipped UI.
 export function releaseInputs(provider = undefined) {
@@ -13,7 +27,6 @@ export function releaseInputs(provider = undefined) {
   return [{
     name: 'release-build-inputs',
     generateBundle(_, bundle) {
-      mkdirSync(dir, { recursive: true });
       for (const chunk of Object.values(bundle)) {
         if (chunk.type !== 'chunk') continue;
         const inputs = [];
@@ -25,8 +38,7 @@ export function releaseInputs(provider = undefined) {
           if (rel.startsWith('../')) continue;
           inputs.push({ file: rel, sha256: createHash('sha256').update(readFileSync(path)).digest('hex') });
         }
-        const data = JSON.stringify({ chunk: chunk.fileName, provider, inputs });
-        writeFileSync(resolve(dir, createHash('sha256').update(data).digest('hex') + '.json'), data);
+        save(dir, { chunk: chunk.fileName, provider, inputs });
       }
     },
   }];

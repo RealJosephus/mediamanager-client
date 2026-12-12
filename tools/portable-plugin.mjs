@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { build } from 'vite';
 import { validatePluginManifest } from '../packages/plugin-sdk/src/index.ts';
-import { releaseInputs } from './release/vite-inputs.mjs';
+import { recordWebProgram, releaseInputs } from './release/vite-inputs.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const packages = resolve(root, 'packages/plugins');
@@ -136,6 +136,7 @@ export async function webPrograms() {
     if (JSON.parse(await readFile(file, 'utf8')).slot === 'spatial-depth') continue;
     const program = await portablePlugin(file);
     if (program.manifest.id !== dir || programs.has(dir)) throw Error('Invalid plugin directory: ' + dir);
+    recordWebProgram(program);
     programs.set(dir, program);
   }
   return programs;
