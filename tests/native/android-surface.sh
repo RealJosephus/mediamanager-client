@@ -95,18 +95,25 @@ sha256sum "$out/assets/colors.mkv" "$out"/assets/tv-* "$prefix/lib/libmpv.so" "$
 cp -L "$prefix"/lib/*.so "$out/lib/x86_64/"
 bash tools/build-quest-runtime.sh .test-input/quest x86_64
 openxr=".test-input/quest/openxr-$(jq -er .version apps/tauri/quest/sources.json)/prefab/modules/headers/include"
-"$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android33-clang" \
-  -std=c17 -Wall -Wextra -Werror -Iapps/tauri/quest -I"$openxr" tests/native/quest-layers.c \
+cc=("$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android33-clang"
+    -std=c17 -Wall -Wextra -Werror -Iapps/tauri/quest -I"$openxr")
+"${cc[@]}" tests/native/quest-layers.c \
   -L.test-input/quest/x86_64 -lmediamanager_quest -lm -Wl,--no-undefined,-z,max-page-size=16384 -o "$out/quest-layers"
+# These two programs exercise extension negotiation and cleanup with controlled
+# OpenXR return values. The unmodified loader is tested separately in the APK.
+for extension in color-space passthrough; do
+  "${cc[@]}" "apps/tauri/quest/$extension.c" "tests/native/quest-$extension.c" \
+    -Wl,--no-undefined,-z,max-page-size=16384 -o "$out/quest-$extension"
+done
 cp .test-input/quest/x86_64/*.so "$out/lib/x86_64/"
 cp .test-input/quest/x86_64/LICENSE "$out/assets/OpenXR-LICENSE"
 "$ANDROID_NDK_ROOT/shader-tools/linux-x86_64/glslc" --target-env=vulkan1.1 -mfmt=num packages/plugins/zipdepth/rgb.comp -o "$out/fixture-rgb.inc"
-"$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android33-clang" \
-  -std=c17 -Wall -Wextra -Werror -fPIC -shared -O2 -Iapps/tauri/quest -I"$out" tests/native/android-buffer-input.c \
+"${cc[@]}" -fPIC -shared -O2 -I"$out" tests/native/android-buffer-input.c \
   -L"$out/lib/x86_64" -lmediamanager_quest -lvulkan -landroid -llog -Wl,--no-undefined,-z,max-page-size=16384 \
   -o "$out/lib/x86_64/libzipdepth_fixture.so"
 javac --release 8 -classpath "$api" -d "$out/classes" \
-  apps/tauri/android/java/dev/mediamanager/playback/*.java apps/tauri/quest/*.java tests/native/android-app/*.java
+  apps/tauri/android/java/dev/mediamanager/playback/*.java apps/tauri/quest/*.java \
+  tests/native/quest-projection.java tests/native/android-app/*.java
 jar cf "$out/classes.jar" -C "$out/classes" .
 "$sdk/d8" --min-api 23 --lib "$api" --output "$out" "$out/classes.jar"
 "$sdk/aapt2" compile --dir tests/native/android-app/res -o "$out/resources.zip"
@@ -121,10 +128,13 @@ keytool -genkeypair -noprompt -keystore test.p12 -storepass android -alias test 
 if [[ ${3:-} == --build-only ]]; then exit 0; fi
 controls=/data/local/tmp/quest-layers
 adb shell mkdir -p "$controls"
-adb push quest-layers lib/x86_64/libmediamanager_quest.so lib/x86_64/libopenxr_loader.so "$controls/"
-adb shell chmod 755 "$controls/quest-layers"
-adb shell env "LD_LIBRARY_PATH=$controls" "$controls/quest-layers"
+adb push quest-layers quest-color-space quest-passthrough lib/x86_64/libmediamanager_quest.so lib/x86_64/libopenxr_loader.so "$controls/"
+for check in quest-layers quest-color-space quest-passthrough; do
+  adb shell chmod 755 "$controls/$check"
+  adb shell env "LD_LIBRARY_PATH=$controls" "$controls/$check"
+done
 echo 'Verified OpenXR eye rectangles, screen adjustment and subtitle planes with the Android playback library'
+echo 'Verified Rec.709 selection and passthrough resource lifetime under simulated OpenXR extension responses on Android'
 python3 "$root/tests/native/android_install.py" surface.apk dev.mediamanager.surfacetest
 original_rotation=$(adb shell settings get system user_rotation | tr -d '\r')
 original_auto=$(adb shell settings get system accelerometer_rotation | tr -d '\r')

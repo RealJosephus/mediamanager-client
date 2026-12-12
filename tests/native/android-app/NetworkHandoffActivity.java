@@ -15,7 +15,7 @@ import android.util.Log;
 /** Keep the media grant in the library process while the immersive process owns playback. */
 public final class NetworkHandoffActivity extends Activity implements QuestStreamLease.Listener {
     private static final String TAG = "MMQuestStream";
-    private static final int NO_RUNTIME = 1, PLAY = 2, DENIED = 3;
+    private static final int NO_RUNTIME = 1, PLAY = 2, DENIED = 3, SPATIAL = 4;
     private QuestStreamLease current;
     private volatile int outcome, samples;
     private volatile boolean playing, revoked;
@@ -32,7 +32,7 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         Bundle stream = new Bundle();
         stream.putString("url", base + "/movie.ssif?grant=" + test);
         stream.putString("subtitleUrl", base + "/subtitle.srt?grant=" + test);
-        stream.putDouble("subtitleDelay", 125);
+        stream.putDouble("subtitleDelay", test == SPATIAL ? 375 : 125);
         outcome = -1;
         samples = 0;
         playing = revoked = false;
@@ -44,6 +44,7 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
             .putExtra("position", 0.5).putExtra("duration", 4.0).putExtra("paused", true)
             .putExtra("width", 256).putExtra("height", 72).putExtra("packing", 1)
             .putExtra("mvcStereo", true).putExtra("owner", Process.myPid()).putExtras(grant);
+        if (test == SPATIAL) request.putExtra("subtitleTrack", 1).putExtra("subtitleDistanceMetres", 2f);
         startActivityForResult(request, test);
     }
 
@@ -75,50 +76,78 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
             if (outcome != QuestStreamLease.VIEW_FAILED || clock.time != 0.5 || !clock.paused || samples != 0)
                 throw new AssertionError("Unavailable OpenXR runtime consumed a stream grant");
             launch(PLAY);
-        } else if (test == PLAY) {
+        } else if (test == PLAY || test == SPATIAL) {
             if (outcome != QuestStreamLease.RETURNED || !playing || !revoked || !clock.paused || clock.ended ||
                     clock.time < 1.9 || clock.time >= 4 || samples < 3)
                 throw new AssertionError("Did not return the paused remote decoder after revocation");
-            launch(DENIED);
+            launch(test == PLAY ? SPATIAL : DENIED);
         } else {
             if (outcome != QuestStreamLease.STREAM_FAILED) throw new AssertionError("A denied request could be reopened");
-            Log.i(TAG, "Returned and retired all three remote grants");
+            Log.i(TAG, "Returned and retired all four remote grants");
             finish();
         }
     }
 
     /** The emulator has no OpenXR compositor. Read the actual player output in its place. */
     public static final class Receiver extends QuestActivity {
+        private static final int SUB_WIDTH = 512, SUB_HEIGHT = 288;
+
+        private static int captionPixels(Image image) {
+            if (image.getWidth() != SUB_WIDTH || image.getHeight() != SUB_HEIGHT)
+                throw new AssertionError("The subtitle canvas inherited the packed dimensions");
+            Image.Plane plane = image.getPlanes()[0];
+            java.nio.ByteBuffer pixels = plane.getBuffer();
+            int count = 0;
+            for (int y = 0; y < SUB_HEIGHT; ++y) {
+                for (int x = 0; x < SUB_WIDTH; ++x) {
+                    if ((pixels.get(y * plane.getRowStride() + x * plane.getPixelStride() + 3) & 255) != 0) count++;
+                }
+            }
+            return count;
+        }
+
         @Override String runMovie(int width, int height, int projection, int packing, boolean swapEyes,
                                  float widthMetres, float distanceMetres, float arcDegrees, float convergenceDegrees,
                                  float subtitleDistanceMetres, float yaw, float pitch, float roll, float lensDegrees,
                                  boolean surroundings, boolean toneMap, boolean depth, boolean traceDepth) {
             if (getIntent().getIntExtra("owner", -1) == Process.myPid() || width != 256 || height != 72 || packing != 1)
                 throw new AssertionError("Expected a separate immersive process with two eye rectangles");
-            try (ImageReader output = ImageReader.newInstance(width, height, PixelFormat.RGBX_8888, 3,
+            boolean spatial = subtitleDistanceMetres > 0;
+            try (ImageReader captions = spatial ? ImageReader.newInstance(SUB_WIDTH, SUB_HEIGHT, PixelFormat.RGBA_8888, 3) : null;
+                 ImageReader output = ImageReader.newInstance(width, height, PixelFormat.RGBX_8888, 3,
                      HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN)) {
-                if (!startVideo(output.getSurface(), null, 0, 0)) return "Decoder setup failed";
+                if (!startVideo(output.getSurface(), spatial ? captions.getSurface() : null,
+                        spatial ? SUB_WIDTH : 0, spatial ? SUB_HEIGHT : 0)) return "Decoder setup failed";
                 try {
-                    int phase = 0;
+                    int phase = 0, ink = -1;
+                    boolean eyesReady = false;
                     long deadline = SystemClock.uptimeMillis() + 25000;
                     while (SystemClock.uptimeMillis() < deadline) {
                         if (shouldExit(false)) return null;
-                        try (Image image = output.acquireLatestImage()) {
-                            if (image != null && phase < 2) {
+                        try (Image caption = spatial ? captions.acquireLatestImage() : null;
+                             Image image = output.acquireLatestImage()) {
+                            if (caption != null) ink = captionPixels(caption);
+                            if (image != null && phase < 2 && !eyesReady) {
                                 Image.Plane plane = image.getPlanes()[0];
                                 int left = ProjectionActivity.pixel(plane, 64, 36);
                                 int right = ProjectionActivity.pixel(plane, 192, 36);
                                 if (ProjectionActivity.near(left, phase == 0 ? Color.RED : Color.MAGENTA) &&
                                         ProjectionActivity.near(right, phase == 0 ? Color.BLUE : Color.CYAN)) {
                                     Log.i(TAG, "Read remote eyes " + Integer.toHexString(left) + " " + Integer.toHexString(right));
-                                    phase++;
-                                    if (shouldExit(true)) return null; // Resume on red/blue, pause on magenta/cyan.
+                                    eyesReady = true;
                                 }
                             }
                         }
+                        if (eyesReady && (!spatial || (phase == 0 ? ink > 100 && ink < SUB_WIDTH * SUB_HEIGHT / 4 : ink == 0))) {
+                            if (spatial) Log.i(TAG, "Remote subtitle pixels at phase " + phase + " = " + ink);
+                            eyesReady = false;
+                            phase++;
+                            if (shouldExit(true)) return null; // Resume on red/blue, pause on magenta/cyan.
+                        }
                         SystemClock.sleep(10);
                     }
-                    throw new AssertionError("Timed out reading the remote movie at phase " + phase);
+                    throw new AssertionError("Timed out reading the remote movie at phase " + phase
+                            + ", eyes ready " + eyesReady + ", subtitle pixels " + ink);
                 } finally { stopVideo(); }
             }
         }

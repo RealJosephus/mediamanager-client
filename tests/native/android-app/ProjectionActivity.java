@@ -50,6 +50,8 @@ public final class ProjectionActivity extends Activity {
             return;
         }
         if (getIntent().getBooleanExtra("compute", false)) {
+            QuestProjectionTest.main(new String[0]);
+            Log.i("MMProjection", "Verified lens calibration and projection meshes on Android");
             verifyDecoderBuffers();
             Log.i("MMProjection", "Released sampled decoder buffers");
             return;
