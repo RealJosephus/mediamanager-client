@@ -37,7 +37,7 @@ test('native prefetch follows queue occurrences, retracts removed streams and ha
   }, musicProfiles);
   let notify = () => {};
   const queue = musicSuccessor(a, { snapshot: () => state, subscribe(listener) { notify = listener; return () => {}; } },
-    next => open(next, assert.fail, assert.fail, 0, undefined, true), unused => { void unused.stop(); },
+    next => open(next, () => assert.fail('Unexpected end of queued track'), assert.fail, 0, undefined, true), unused => { void unused.stop(); },
     next => { events.push(['promote', next.entry.key]); }, assert.fail);
   const clock = { trackRevision: 11, paused: false, ended: false, time: 1, duration: 4 };
   const write = async (id: number, url: string) => { writes.push([id, url]); };
