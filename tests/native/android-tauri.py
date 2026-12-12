@@ -59,8 +59,12 @@ def find(name, seconds=25, reveal_controls=False, foreground_player=False):
     while True:
         nodes = screen()
         # WebView can expose the range's spoken value and accessible name together.
-        target = next((n for n in nodes if name in (n.get("text"), n.get("content-desc"))
-                       or (n.get("class") == "android.widget.SeekBar" and label(n).endswith(", " + name))), None)
+        # A WebView can publish accessibility labels before the first layout
+        # assigns tap targets. Keep the actual inset check on the laid-out node.
+        candidates = (n for n in nodes if name in (n.get("text"), n.get("content-desc"))
+                      or (n.get("class") == "android.widget.SeekBar" and label(n).endswith(", " + name)))
+        target = next((n for n in candidates for left, top, right, bottom in [rectangle(n)]
+                       if right > left and bottom > top), None)
         if target is not None and not reveal_controls:
             return target
         if foreground_player and any(n.get("resource-id") == "android:id/alertTitle"
@@ -305,7 +309,7 @@ def choose(reclaim_process=False):
     button = find("Open file", foreground_player=True)
     original_pid = adb("shell", "pidof", "-s", package).decode().strip()
     assert original_pid.isdecimal()
-    bounds = list(map(int, re.findall(r"\d+", button.get("bounds"))))
+    bounds = rectangle(button)
     # A portrait edge-to-edge window must leave the status bar above the entire control.
     status = adb("shell", "dumpsys", "window", "displays").decode(errors="replace")
     bar = re.search(r"type=statusBars\s+frame=\[0,0\]\[\d+,(\d+)\]\s+visible=true", status)
