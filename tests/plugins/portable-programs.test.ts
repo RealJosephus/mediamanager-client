@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
-import { portablePlugin, webPrograms } from '../../tools/portable-plugin.mjs';
+import { portablePlugin, standaloneDescriptor, webPrograms } from '../../tools/portable-plugin.mjs';
 
 test('browser and Hermes provider inputs are standalone modules exposing only SDK operations', async () => {
   const programs = await webPrograms();
@@ -42,20 +42,24 @@ test('browser and Hermes provider inputs are standalone modules exposing only SD
 test('the portable builder follows helper imports and rejects sibling code, host dependencies and runtime imports', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'portable-entry-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const plugin = join(dir, 'independent');
+  const plugin = join(await realpath(dir), 'independent');
   await mkdir(join(plugin, 'src'), { recursive: true });
   const manifest = join(plugin, 'manifest.json');
   await writeFile(manifest, JSON.stringify({ id: 'independent', version: '1.0.0', name: 'Independent', slot: 'source', entry: 'src/main.mjs' }));
   await writeFile(join(plugin, 'src/main.mjs'), "export { connectSource } from '../helper.mjs';");
   const helper = join(plugin, 'helper.mjs');
   await writeFile(helper, 'export function connectSource() { return {}; }');
-  assert.deepEqual((await portablePlugin(manifest)).exports, ['connectSource']);
+  assert.deepEqual((await portablePlugin(join(dir, 'independent/manifest.json'))).exports, ['connectSource']);
+  await assert.rejects(standaloneDescriptor(manifest, join(plugin, 'src/main.mjs')), /standalone/);
+  assert.equal(await standaloneDescriptor(manifest, helper), await readFile(helper, 'utf8'));
   await writeFile(join(dir, 'sibling.mjs'), 'export function connectSource() {}');
   for (const code of [
     "export { connectSource } from '../sibling.mjs';",
     "export { connectSource } from '@mediamanager/host-core';",
     'export function connectSource(value) { return import(value.module); }',
     "export function connectSource() { return require('node:fs'); }",
+    "export function connectSource() { return eval('globalThis'); }",
+    "export function connectSource() { return new Function('return 0'); }",
   ]) {
     await writeFile(helper, code);
     await assert.rejects(portablePlugin(manifest), /outside its package|must reference local files|cannot load code/);

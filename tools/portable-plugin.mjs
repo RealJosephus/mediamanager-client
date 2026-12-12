@@ -52,8 +52,9 @@ async function dependencies(directory, entry) {
           }
           imports.push(resolve(dirname(path), name.text));
         }
-      } else if (node.kind === ts.SyntaxKind.ImportKeyword || ts.isImportEqualsDeclaration(node)
-        || (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'require')) {
+      } else if (node.kind === ts.SyntaxKind.ImportKeyword || ts.isImportEqualsDeclaration(node) || ts.isMetaProperty(node)
+        || ((ts.isCallExpression(node) || ts.isNewExpression(node)) && ts.isIdentifier(node.expression)
+          && ['require', 'importScripts', 'eval', 'Function'].includes(node.expression.text))) {
         throw Error('Plugin entry cannot load code at runtime: ' + path);
       }
       ts.forEachChild(node, check);
@@ -63,6 +64,13 @@ async function dependencies(directory, entry) {
   }
   await visit(entry);
   return inputs;
+}
+
+// Spatial descriptors are also packaged byte-for-byte in the Android asset inventory.
+export async function standaloneDescriptor(manifestPath, entry) {
+  const inputs = await dependencies(dirname(manifestPath), entry);
+  if (inputs.size !== 1) throw Error('A spatial descriptor must be a standalone module');
+  return readFile(entry, 'utf8');
 }
 
 /** Compile the same freestanding ES module for the browser worker and the Hermes compiler. */

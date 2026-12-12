@@ -1,16 +1,33 @@
 import type { SourcePluginFieldValues, SpatialDepthDescriptor, UiSchemaDocument } from '@mediamanager/plugin-sdk';
 
+import type { LibraryHost } from './library-host-port';
+import { providerChannel } from './provider-channel';
+
+interface DepthScope { host?: LibraryHost; slotId?: string }
 export interface DepthRequest { displayAspect?: number; pluginId?: string; values?: SourcePluginFieldValues }
 export interface DepthChoice { id: string; name: string; uiSchema?: UiSchemaDocument }
 
-export function queryDepth(request: DepthRequest & { pluginId: string }, signal: AbortSignal): Promise<SpatialDepthDescriptor>;
+export function queryDepth(request: DepthRequest & { pluginId: string }, signal: AbortSignal, scope?: DepthScope): Promise<SpatialDepthDescriptor>;
 export function queryDepth(request: DepthRequest & { pluginId?: undefined }, signal: AbortSignal): Promise<DepthChoice[]>;
-export function queryDepth(request: DepthRequest, signal: AbortSignal) {
+export function queryDepth(request: DepthRequest, signal: AbortSignal, { host, slotId = 'local' }: DepthScope = {}) {
   return new Promise<SpatialDepthDescriptor | DepthChoice[]>((resolve, reject) => {
     signal.throwIfAborted();
     const worker = new Worker(new URL('./spatial-depth-worker.ts', import.meta.url), { type: 'module' });
     const { port1, port2 } = new MessageChannel();
+    const services = new MessageChannel();
+    const storage = providerChannel(services.port1, async (operation, [key, value]) => {
+      const pluginId = request.pluginId;
+      if (!host || !pluginId) throw Error('forbidden');
+      if (operation === 'listKeys') return host.storage({ operation, pluginId, slotId });
+      if (typeof key !== 'string') throw Error('forbidden');
+      if (operation === 'get' || operation === 'delete') return host.storage({ operation, pluginId, slotId, key });
+      if (operation === 'set' && typeof value === 'string') {
+        return host.storage({ operation, pluginId, slotId, key, value, updatedAt: Date.now() });
+      }
+      throw Error('forbidden');
+    }, failed);
     function close() {
+      storage.close();
       clearTimeout(timer);
       signal.removeEventListener('abort', failed);
       port1.close();
@@ -26,6 +43,6 @@ export function queryDepth(request: DepthRequest, signal: AbortSignal) {
       close();
       resolve(data.value);
     };
-    worker.postMessage({ ...request, base: new URL('spatial-depth/', document.baseURI).href, port: port2 }, [port2]);
+    worker.postMessage({ ...request, base: new URL('spatial-depth/', document.baseURI).href, port: port2, storagePort: services.port2 }, [port2, services.port2]);
   });
 }

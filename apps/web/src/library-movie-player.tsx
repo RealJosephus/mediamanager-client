@@ -380,7 +380,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       durationSeconds: state.duration || movie.duration }} clock={nativeActive ? state : () => player.state().time}
     readSidecar={movie.canReadDanmakuSidecar && movie.slotId ? () => source.call('readDanmakuSidecar', movie.slotId!, movie.id) : undefined} />;
   const trackOptions = phase === 'playing' && player && <>
-      {headset && player.nativeDisplay?.immersiveAvailable && <HeadsetOptions key={player.nativeDisplay.documentRevision}
+      {headset && player.nativeDisplay?.immersiveAvailable && <HeadsetOptions host={source.host} scope={movie.slotId} key={player.nativeDisplay.documentRevision}
         title={headset.title} sourcePacking={headset.packing}
         stereoMode={player.nativeDisplay.stereoMode} projectionMode={player.nativeDisplay.projectionMode}
         displayAspect={player.nativeDisplay.displayAspect} hasSubtitles={player.nativeDisplay.hasSubtitles}

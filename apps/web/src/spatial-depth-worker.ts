@@ -1,14 +1,22 @@
 import { createPluginRuntimeRegistry } from '@mediamanager/host-core';
 import { validatePluginManifest } from '@mediamanager/plugin-sdk';
+import { providerChannel } from './provider-channel';
+import { providerStorage, restrictProvider } from './provider-environment';
 import type { DepthRequest } from './spatial-depth';
 
 // Each request gets a dedicated worker with no playback bridge, library ports or movie buffers.
-self.onmessage = async ({ data }: MessageEvent<DepthRequest & { base: string; port: MessagePort }>) => {
+self.onmessage = async ({ data }: MessageEvent<DepthRequest & { base: string; port: MessagePort; storagePort: MessagePort }>) => {
   const { base, port, displayAspect, pluginId } = data;
   try {
     const response = await fetch(new URL('catalog.json', base));
     if (!response.ok) throw Error('Missing depth plugin catalog');
     const catalog: unknown[] = await response.json();
+    self.onmessage = null;
+    const services = providerChannel(data.storagePort, async () => { throw Error('unsupported'); },
+      () => port.postMessage({ error: true }));
+    const storage = providerStorage(services.call);
+    // Model downloads and GPU imports are host operations. The descriptor needs no network access.
+    restrictProvider();
     const entries = catalog.flatMap(raw => {
       const checked = validatePluginManifest(raw);
       if (!checked.valid) return [];
@@ -19,7 +27,10 @@ self.onmessage = async ({ data }: MessageEvent<DepthRequest & { base: string; po
       const url = new URL(manifest.id + '/' + manifest.entry.split('/').map(encodeURIComponent).join('/'), base);
       return [{ manifest, loadModule: () => import(/* @vite-ignore */ url.href) }];
     });
-    const registry = createPluginRuntimeRegistry(entries, { availableHostCapabilities: new Set(['vulkanFp16']) });
+    const registry = createPluginRuntimeRegistry(entries, {
+      availableHostCapabilities: new Set(['vulkanFp16']),
+      scopedStorage(id) { if (id !== pluginId) throw Error('forbidden'); return storage; },
+    });
     if (pluginId === undefined) {
       port.postMessage({ value: registry.listPlugins('spatial-depth').filter(p => p.eligible)
         .map(({ id, name, manifest }) => ({ id, name, ...(manifest.uiSchema && { uiSchema: manifest.uiSchema }) })) });

@@ -27,6 +27,7 @@ test('a second packaged model can be selected from the headset panel and runs on
   await page.addInitScript(() => {
     window.movie = { title: 'Depth test.mkv', displayAspect: 16 / 9, documentRevision: 1 };
     window.__TAURI_INTERNALS__ = { invoke: async (method, args) => {
+      if (method === 'library_storage') window.depthStorage = args.request;
       if (method === 'playback_status') return { ...window.movie, time: 0, duration: 60, paused: true,
         ended: false, immersiveAvailable: true, spatialDepthAvailable: true };
       if (method === 'enter_immersive') window.headsetRequest = args;
@@ -50,6 +51,9 @@ test('a second packaged model can be selected from the headset panel and runs on
   await page.getByRole('button', { name: 'Enter headset view' }).click();
   await page.waitForFunction(() => window.headsetRequest?.depth);
   assert.deepEqual(await page.evaluate(() => window.headsetRequest.depth), { ...fixtureDescriptor, targetDelayFrames: 2, pluginId: fixtureId, strength: 0.5 });
+  const { updatedAt, ...write } = await page.evaluate(() => window.depthStorage);
+  assert.ok(Number.isSafeInteger(updatedAt));
+  assert.deepEqual(write, { operation: 'set', pluginId: fixtureId, slotId: 'local', key: 'delay', value: '2' });
   assert.deepEqual(scripts, ['spatial-depth/' + fixtureId + '/code/describe.js']);
   await page.evaluate(() => { window.movie = { title: 'Academy.mkv', documentRevision: 2, displayAspect: 4 / 3 }; });
   await page.getByRole('heading', { name: 'Academy.mkv' }).waitFor();

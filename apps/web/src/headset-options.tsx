@@ -3,11 +3,13 @@ import { i18n } from '@mediamanager/i18n';
 import { pluginInputValues, type SourceSpatialVideo } from '@mediamanager/plugin-sdk';
 import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './plugin-fields';
 import { useEffect, useRef, useState } from 'react';
+import type { LibraryHost } from './library-host-port';
 import { queryDepth, type DepthChoice } from './spatial-depth';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import { circularLensDegrees, detectHeadsetLayout, packings as packingOptions, screens as screenOptions, type Packing, type SavedHeadsetLayout, type Screen } from './headset-layout';
 
-export function HeadsetOptions({ title, sourcePacking, stereoMode, projectionMode, displayAspect, hasSubtitles, spatialDepthAvailable, saved, loading, save, enter }: {
+export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, projectionMode, displayAspect, hasSubtitles, spatialDepthAvailable, saved, loading, save, enter }: {
+  host?: LibraryHost; scope?: string;
   title: string; sourcePacking?: SourceSpatialVideo['packing']; stereoMode?: string; projectionMode?: string; displayAspect?: number; hasSubtitles?: boolean; spatialDepthAvailable?: boolean;
   saved?: SavedHeadsetLayout; loading?: boolean;
   save(layout: SavedHeadsetLayout | null): Promise<boolean>; enter(options: Record<string, unknown>): Promise<boolean>;
@@ -124,7 +126,8 @@ export function HeadsetOptions({ title, sourcePacking, stereoMode, projectionMod
         let depthOptions;
         if (depth) {
           const signal = session.current!.signal;
-          const descriptor = await queryDepth({ displayAspect, pluginId: depth.id, values: pluginInputValues(depth.uiSchema, depthFields) }, signal);
+          const descriptor = await queryDepth({ displayAspect, pluginId: depth.id, values: pluginInputValues(depth.uiSchema, depthFields) },
+            signal, { host, slotId: scope });
           signal.throwIfAborted();
           depthOptions = { ...descriptor, pluginId: depth.id, strength: strength / 100 };
         }

@@ -128,7 +128,7 @@ export function NativePlayerApp() {
         readLocalSidecar={state.canReadLocalCompanion ? () => invoke('playback_comment_sidecar', { revision: state.trackRevision }) : undefined} /> : null}
       {state.pictureInPictureAvailable && <button className="secondary" onClick={() => void command('picture_in_picture')}>
         {t('player:pictureInPicture')}</button>}
-      {state.immersiveAvailable && <HeadsetOptions key={state.documentRevision ?? state.title}
+      {state.immersiveAvailable && <HeadsetOptions host={nativeHost} key={state.documentRevision ?? state.title}
         title={state.title} stereoMode={state.stereoMode} projectionMode={state.projectionMode} displayAspect={state.displayAspect} hasSubtitles={state.hasSubtitles}
         saved={state.savedLayout} loading={state.layoutPending} spatialDepthAvailable={state.spatialDepthAvailable}
         save={layout => command('save_headset_layout', { documentRevision: state.documentRevision, layout })}

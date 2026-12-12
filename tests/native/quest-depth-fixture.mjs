@@ -56,7 +56,8 @@ export async function makeDepthFixture(work) {
       { id: 'delay', label: 'Model frame delay', kind: 'number', min: 1, max: 3, step: 1, defaultValue: d.targetDelayFrames },
     ] }] } };
   await put(entry, 'if (!(self instanceof DedicatedWorkerGlobalScope) || typeof document !== "undefined" || self.__TAURI_INTERNALS__) throw Error("Expected an isolated worker");\n'
-    + 'export function describeSpatialDepth(values) { const descriptor = ' + JSON.stringify(d) + ';\n'
+    + 'if ([self.indexedDB, self.caches, self.fetch, self.Worker, self.WebSocket, navigator.storage, self.postMessage].some(v => v !== undefined)) throw Error("Unexpected ambient access");\n'
+    + 'export async function describeSpatialDepth(values, context) { await context.storage.set("delay", String(values.delay)); const descriptor = ' + JSON.stringify(d) + ';\n'
     + '  return { ...descriptor, targetDelayFrames: values.delay ?? descriptor.targetDelayFrames }; }\n');
   await put('manifest.json', JSON.stringify(manifest));
   await stageDepthPackages(root, assets);

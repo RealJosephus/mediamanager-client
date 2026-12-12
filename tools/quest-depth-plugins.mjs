@@ -62,10 +62,12 @@ export async function stageDepthPackages(root, assets) {
 
 /** The WebView worker needs only the catalog and portable entry scripts. */
 export async function depthWorkerAssets() {
+  const { standaloneDescriptor } = await import('./portable-plugin.mjs');
   const packages = await depthPackages();
   const assets = new Map([['spatial-depth/catalog.json', JSON.stringify(packages.map(p => p.manifest))]]);
   for (const { manifest, files } of packages) {
-    assets.set('spatial-depth/' + manifest.id + '/' + manifest.entry, await readFile(files.get(manifest.entry), 'utf8'));
+    assets.set('spatial-depth/' + manifest.id + '/' + manifest.entry,
+      await standaloneDescriptor(files.get('manifest.json'), files.get(manifest.entry)));
   }
   return assets;
 }
