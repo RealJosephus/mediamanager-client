@@ -1,0 +1,70 @@
+name: Upstream source replay
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/upstream-sources.yml'
+      - 'tools/vendor/**'
+      - 'tools/patches/**'
+      - 'tools/patch-mpv-moltenvk.sh'
+      - 'tools/build-*.sh'
+      - 'apps/tauri/*sources.json'
+      - 'apps/tauri/**/codec-dependencies.json'
+      - 'apps/tauri/depth/ncnn.json'
+      - 'packages/libmedia-custom/engine.json'
+      - 'packages/libmedia-custom/player.patch'
+      - 'packages/plugins/shader-pack/**'
+      - 'packages/plugins/mask-mediapipe-selfie/**'
+      - 'vendor/wry*/**'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Run the locked replay or preview one candidate
+        type: choice
+        options: [locked, wry, native, shader]
+        default: locked
+      component:
+        description: Source key for native or shader candidates
+        type: string
+      revision:
+        description: Full Git commit or Wry version
+        type: string
+      sha256:
+        description: Published Wry crate digest
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rebuild Wry from its crate and compare every file
+        if: github.event_name == 'push' || inputs.target == 'locked'
+        run: python3 -B tools/vendor/wry.py check
+      - name: Rebuild shader imports and compare model and license bytes
+        if: always() && !cancelled() && (github.event_name == 'push' || inputs.target == 'locked')
+        run: python3 -B tools/vendor/plugins.py check
+      - name: Replay native and libmedia patches in platform order
+        if: always() && !cancelled() && (github.event_name == 'push' || inputs.target == 'locked')
+        run: python3 -B tools/vendor/native.py check
+      - name: Report compatibility with the selected upstream revision
+        if: github.event_name == 'workflow_dispatch' && inputs.target != 'locked'
+        env:
+          TARGET: ${{ inputs.target }}
+          COMPONENT: ${{ inputs.component }}
+          REVISION: ${{ inputs.revision }}
+          SHA256: ${{ inputs.sha256 }}
+        run: |
+          case "$TARGET" in
+            native) python3 -B tools/vendor/native.py preview --component "$COMPONENT" --revision "$REVISION" ;;
+            shader) python3 -B tools/vendor/plugins.py preview --component "$COMPONENT" --revision "$REVISION" ;;
+            wry) python3 -B tools/vendor/wry.py preview --version "$REVISION" --sha256 "$SHA256" ;;
+            *) exit 2 ;;
+          esac

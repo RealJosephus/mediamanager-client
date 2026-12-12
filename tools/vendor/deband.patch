@@ -1,0 +1,66 @@
+--- a/glsl/Deband.glsl
++++ b/glsl/Deband.glsl
+@@ -1,7 +1,7 @@
+-// GLSL debanding shader, use as: source-shader=path/to/deband.glsl
+-// (Loosely based on flash3kyuu_deband, but expanded to multiple iterations)
+-
++//!HOOK MAIN
++//!BIND HOOKED
++//!DESC Deband (Niklas Haas)
+ //------------ Configuration section ------------
+ // The threshold of difference below which a pixel is considered to be part of
+ // a gradient. Higher = more debanding, but setting it too high diminishes image
+ // details.
+@@ -33,41 +33,42 @@
+ float permute(float x) { return mod289((34.0*x + 1.0) * x); }
+ float rand(float x)    { return fract(x / 41.0); }
+ 
+ // Helper: Calculate a stochastic approximation of the avg color around a pixel
+-vec4 average(sampler2D tex, vec2 pos, float range, inout float h)
++vec4 average(vec2 pos, float range, inout float h)
+ {
+     // Compute a random rangle and distance
+     float dist = rand(h) * range;     h = permute(h);
+     float dir  = rand(h) * 6.2831853; h = permute(h);
+ 
+-    vec2 pt = dist / image_size;
++    vec2 pt = dist * HOOKED_pt;
+     vec2 o = vec2(cos(dir), sin(dir));
+ 
+     // Sample at quarter-turn intervals around the source pixel
+     vec4 ref[4];
+-    ref[0] = texture(tex, pos + pt * vec2( o.x,  o.y));
+-    ref[1] = texture(tex, pos + pt * vec2(-o.y,  o.x));
+-    ref[2] = texture(tex, pos + pt * vec2(-o.x, -o.y));
+-    ref[3] = texture(tex, pos + pt * vec2( o.y, -o.x));
++    ref[0] = HOOKED_tex(pos + pt * vec2( o.x,  o.y));
++    ref[1] = HOOKED_tex(pos + pt * vec2(-o.y,  o.x));
++    ref[2] = HOOKED_tex(pos + pt * vec2(-o.x, -o.y));
++    ref[3] = HOOKED_tex(pos + pt * vec2( o.y, -o.x));
+ 
+     // Return the (normalized) average
+-    return cmul*(ref[0] + ref[1] + ref[2] + ref[3])/4.0;
++    return (ref[0] + ref[1] + ref[2] + ref[3])/4.0;
+ }
+ 
+-vec4 sample(sampler2D tex, vec2 pos, vec2 tex_size)
++vec4 hook()
+ {
++    vec2 pos = HOOKED_pos;
+     float h;
+     // Initialize the PRNG by hashing the position + a random uniform
+     vec3 m = vec3(pos, random) + vec3(1.0);
+     h = permute(permute(permute(m.x)+m.y)+m.z);
+ 
+     // Sample the source pixel
+-    vec4 col = cmul*texture(tex, pos);
++    vec4 col = HOOKED_tex(pos);
+ 
+     for (int i = 1; i <= ITERATIONS; i++) {
+         // Use the average instead if the difference is below the threshold
+-        vec4 avg = average(tex, pos, i*RANGE, h);
++        vec4 avg = average(pos, i*RANGE, h);
+         vec4 diff = abs(col - avg);
+         col = mix(avg, col, greaterThan(diff, vec4(THRESHOLD/(i*16384.0))));
+     }
+ 
