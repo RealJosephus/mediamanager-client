@@ -32,6 +32,8 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         String base = "http://127.0.0.1:" + port;
         Bundle stream = new Bundle();
         stream.putString("url", base + "/movie.ssif?grant=" + test);
+        // Even a grant containing a sidecar must not open it if the viewer
+        // turned headset subtitles off while preserving the panel selection.
         stream.putString("subtitleUrl", base + "/subtitle.srt?grant=" + test);
         reopening = test == REOPEN;
         stream.putDouble("subtitleDelay", test == SPATIAL || reopening ? 375 : 125);
@@ -43,6 +45,7 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         opened = SystemClock.elapsedRealtime();
         Intent request = new Intent(this, test == NO_RUNTIME ? QuestActivity.class : Receiver.class)
             .putExtra("position", 0.5).putExtra("duration", 4.0).putExtra("paused", true)
+            .putExtra("flatSubtitleTrack", 3)
             .putExtra("width", 256).putExtra("height", 72).putExtra("packing", 1)
             .putExtra("mvcStereo", true).putExtra("owner", Process.myPid());
         current.attachTo(request);
@@ -71,6 +74,7 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
     @Override protected void onActivityResult(int test, int result, Intent data) {
         super.onActivityResult(test, result, data);
         if (result != RESULT_OK || data == null || data.getData() != null || data.getStringExtra("error") != null ||
+                data.getIntExtra("flatSubtitleTrack", -1) != 3 ||
                 data.hasExtra(QuestStreamLease.EXTRA) || data.hasExtra("url") || data.hasExtra("subtitleUrl") || current.claimed())
             throw new AssertionError("Invalid decoder handoff");
         QuestStreamLease.Clock clock = current.clock();

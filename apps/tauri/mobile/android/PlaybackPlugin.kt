@@ -624,7 +624,9 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         movie.viewFailed = false
         val source = Bundle().apply {
             putString("url", movie.url)
-            movie.subtitleUrl?.let { putString("subtitleUrl", it) }
+            if (request.getIntExtra("subtitleTrack", 0) > 0) {
+                movie.subtitleUrl?.let { putString("subtitleUrl", it) }
+            }
             putDouble("audioDelay", movie.audioDelay)
             putDouble("subtitleDelay", movie.subtitleDelay)
         }

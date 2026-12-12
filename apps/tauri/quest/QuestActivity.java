@@ -34,7 +34,7 @@ public class QuestActivity extends Activity {
     private double position, duration;
     private QuestStreamLease.Client remote;
     private Bundle stream;
-    private boolean restoredTracks, streamFailed;
+    private boolean restoredTracks, streamFailed, externalSubtitles;
     private boolean paused, ended;
     private String failure;
     private PanoramaRenderer panorama;
@@ -182,18 +182,21 @@ public class QuestActivity extends Activity {
                 request.getBooleanExtra("hevcStereo", false), request.getBooleanExtra("mvcStereo", false),
                 request.getBooleanExtra("toneMap", false), request.getBooleanExtra("dolbyVision", false),
                 depthModel != 0 || request.getBooleanExtra("directVideo", false));
-            int subtitle = subtitles == null ? request.getIntExtra("flatSubtitleTrack", -1) : request.getIntExtra("subtitleTrack", 0);
+            // The flat track is kept for the return trip. When Show subtitles is
+            // off, neither auto-selection nor a sidecar may paint the packed video.
+            int subtitle = subtitles == null ? 0 : request.getIntExtra("subtitleTrack", 0);
+            externalSubtitles = subtitle > 0 && stream != null && stream.containsKey("subtitleUrl");
             String source = "fd://" + fileDescriptor;
             if (stream != null) {
                 if (!remote.sample(position, duration, paused, false)) throw new IllegalStateException("Playback authorization ended");
                 streamFailed = true; // A rejected stream or trust setup must never be reopened on the flat surface.
                 PlaybackSurface.setCertificateAuthorities(player, PlaybackTrust.systemRoots(this));
                 source = stream.getString("url");
-                if (stream.containsKey("subtitleUrl")) subtitle = 0; // sub-add selects its new decoder ID after FILE_LOADED.
+                if (externalSubtitles) subtitle = 0; // sub-add selects its new decoder ID after FILE_LOADED.
             }
             // Apply the user's offsets and the extra video latency together, including on the paused first picture.
             PlaybackSurface.loadSource(player, source, position, paused, request.getIntExtra("audioTrack", -1),
-                depthModel != 0 && subtitles == null ? 0 : subtitle, depthModel != 0 ? request.getIntExtra("depthPeriodUs", 0) : 0,
+                subtitle, depthModel != 0 ? request.getIntExtra("depthPeriodUs", 0) : 0,
                 userDelayMs("audioDelay"), userDelayMs("subtitleDelay"), false);
             streamFailed = false;
             restoredTracks = false;
@@ -324,8 +327,7 @@ public class QuestActivity extends Activity {
     }
 
     private void restoreStreamSubtitle(long revision, boolean seekable) {
-        boolean spatialSubtitles = getIntent().getIntExtra("subtitleTrack", 0) > 0;
-        if (stream.containsKey("subtitleUrl") && (depthModel == 0 || spatialSubtitles)) {
+        if (externalSubtitles) {
             PlaybackSurface.addRemoteSubtitle(player, revision, stream.getString("subtitleUrl"), "", "");
             // External tracks attach after the first frame. Re-render that frame with
             // the selected cue even if the viewer stays paused in headset view.
