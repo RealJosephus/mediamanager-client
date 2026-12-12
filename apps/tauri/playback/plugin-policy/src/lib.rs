@@ -1,7 +1,12 @@
 use url::Url;
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub mod extractor;
+
 pub struct Policy {
     id: &'static str,
+    #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+    sidecar: bool,
     origins: &'static [&'static str],
     delivery: &'static [(&'static str, &'static [&'static str])],
     request: &'static [&'static str],

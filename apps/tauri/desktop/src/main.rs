@@ -442,6 +442,57 @@ async fn library_http(
     library_http::LibraryHttp::execute(webview, request).await
 }
 
+#[derive(serde::Deserialize)]
+#[serde(
+    tag = "operation",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum ExtractionRequest {
+    List,
+    Cancel {
+        id: String,
+    },
+    Extract {
+        id: String,
+        plugin_id: String,
+        base: String,
+        url: String,
+    },
+}
+
+#[tauri::command]
+async fn library_extractor(
+    webview: tauri::Webview,
+    request: ExtractionRequest,
+) -> Result<serde_json::Value, String> {
+    use mediamanager_plugin_policy::extractor::Extractors;
+    if webview.label() != "player" {
+        return Err("forbidden".into());
+    }
+    let registry = webview.state::<Extractors>();
+    match request {
+        ExtractionRequest::List => Ok(serde_json::json!(registry.available())),
+        ExtractionRequest::Cancel { id } => {
+            registry.cancel(&id);
+            Ok(serde_json::Value::Null)
+        }
+        ExtractionRequest::Extract {
+            id,
+            plugin_id,
+            base,
+            url,
+        } => {
+            let job = registry.begin(id, &plugin_id, &base, &url)?;
+            tauri::async_runtime::spawn_blocking(move || job.run())
+                .await
+                .map_err(|_| "request")?
+                .map_err(str::to_owned)
+        }
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         .register_uri_scheme_protocol("settings-frame", |_context, request| {
@@ -449,9 +500,11 @@ fn main() {
         })
         .manage(mediamanager_storage::LibraryDatabase::default())
         .manage(library_http::LibraryHttp::default())
+        .manage(mediamanager_plugin_policy::extractor::Extractors::from_environment())
         .invoke_handler(tauri::generate_handler![
             library_storage,
             library_http,
+            library_extractor,
             playback_status,
             playback_statistics,
             playback_tracks,

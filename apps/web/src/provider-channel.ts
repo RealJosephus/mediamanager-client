@@ -2,11 +2,13 @@ export interface ProviderRequest {
   providerPort: MessagePort;
   lifetimePort: MessagePort;
   program: string;
+  canExtract?: boolean;
 }
 
 export interface ProviderStart {
   port: MessagePort;
   program: string;
+  canExtract?: boolean;
 }
 
 type Message = { id: number; method: string; args: unknown[] } | { reply: number; value?: unknown; error?: string };

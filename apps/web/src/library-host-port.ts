@@ -46,18 +46,38 @@ interface HttpReply {
   binary?: string;
   redirected: boolean;
 }
-type HostCommand = StorageCommand | { operation: 'fetch'; request: HttpRequest };
+interface ExtractRequest { pluginId: string; base: string; url: string }
+type HostCommand = StorageCommand | { operation: 'fetch'; request: HttpRequest }
+  | { operation: 'extractors' } | { operation: 'extract'; request: ExtractRequest } | { operation: 'cancelExtract'; id: number };
 type HostRequest = { id: number; command: HostCommand };
 type HostReply = { id: number } & ({ value: unknown } | { error: string });
 export interface LibraryHost {
   storage(command: StorageCommand): Promise<unknown>;
   fetch(request: HttpRequest): Promise<HttpReply>;
+  extractors?(): Promise<string[]>;
+  extract?(request: ExtractRequest, signal: AbortSignal): Promise<Record<string, unknown>>;
 }
 
 export function attachLibraryHost(port: MessagePort, host: LibraryHost) {
   let closed = false;
+  const extracting = new Map<number, AbortController>();
+  async function handle({ id, command }: HostRequest) {
+    switch (command.operation) {
+      case 'fetch': return host.fetch(command.request);
+      case 'extractors': return host.extractors?.() ?? [];
+      case 'cancelExtract': extracting.get(command.id)?.abort(); return;
+      case 'extract': {
+        if (!host.extract || extracting.has(id)) throw Error('forbidden');
+        const controller = new AbortController();
+        extracting.set(id, controller);
+        try { return await host.extract(command.request, controller.signal); }
+        finally { extracting.delete(id); }
+      }
+      default: return host.storage(command);
+    }
+  }
   port.onmessage = ({ data }: MessageEvent<HostRequest>) => {
-    const operation = data.command.operation === 'fetch' ? host.fetch(data.command.request) : host.storage(data.command);
+    const operation = handle(data);
     void operation.then(
       value => { if (!closed) port.postMessage({ id: data.id, value } satisfies HostReply); },
       error => {
@@ -65,7 +85,12 @@ export function attachLibraryHost(port: MessagePort, host: LibraryHost) {
       },
     );
   };
-  return () => { closed = true; port.close(); };
+  return () => {
+    closed = true;
+    for (const controller of extracting.values()) controller.abort();
+    extracting.clear();
+    port.close();
+  };
 }
 
 function encodeBinary(buffer: ArrayBuffer) {
@@ -94,7 +119,11 @@ export function libraryServicesFromPort(port: MessagePort) {
     return new Promise((resolve, reject) => {
       signal?.throwIfAborted();
       const id = ++serial;
-      function abort() { pending.delete(id); reject(signal?.reason); }
+      function abort() {
+        pending.delete(id);
+        if (command.operation === 'extract') void call({ operation: 'cancelExtract', id }).catch(() => {});
+        reject(signal?.reason);
+      }
       signal?.addEventListener('abort', abort, { once: true });
       pending.set(id, {
         resolve: value => { signal?.removeEventListener('abort', abort); resolve(value as T); },
@@ -161,5 +190,9 @@ export function libraryServicesFromPort(port: MessagePort) {
       return response;
     };
   }
-  return { store, fetchSource };
+  return { store, fetchSource,
+    extractors: () => call<string[]>({ operation: 'extractors' }),
+    extract: (request: ExtractRequest, signal: AbortSignal) =>
+      call<Record<string, unknown>>({ operation: 'extract', request }, signal),
+  };
 }

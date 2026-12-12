@@ -27,6 +27,16 @@ interface Status extends NativePlaybackStatus {
 const nativeHost: LibraryHost = {
   storage: request => invoke('library_storage', { request }),
   fetch: request => invoke('library_http', { request }),
+  extractors: () => invoke<string[]>('library_extractor', { request: { operation: 'list' } }).catch(() => []),
+  async extract(request, signal) {
+    signal.throwIfAborted();
+    const id = crypto.randomUUID();
+    const abort = () => { void invoke('library_extractor', { request: { operation: 'cancel', id } }).catch(() => {}); };
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      return await invoke<Record<string, unknown>>('library_extractor', { request: { ...request, operation: 'extract', id } });
+    } finally { signal.removeEventListener('abort', abort); }
+  },
 };
 function openNativeLibrary() { return openLibrarySource(nativeHost); }
 

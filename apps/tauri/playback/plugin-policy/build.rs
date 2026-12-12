@@ -54,7 +54,12 @@ fn main() {
         let request = fields(&manifest, "requestHeaders");
         let response = fields(&manifest, "responseHeaders");
         let raw = fields(&manifest, "requiredHostCapabilities").contains(&"rawHttpHeaders");
-        writeln!(code, "Policy {{ id: {id:?}, origins: &{origins:?}, delivery: &[{delivery}], request: &{request:?}, response: &{response:?}, raw: {raw} }},").unwrap();
+        let sidecar = manifest["slot"] == "source"
+            && fields(&manifest, "requiredHostCapabilities").contains(&"sidecarProcess")
+            && fields(&manifest, "sourceCapabilities")
+                .iter()
+                .any(|name| matches!(*name, "streamExtractor" | "urlResolver"));
+        writeln!(code, "Policy {{ id: {id:?}, sidecar: {sidecar}, origins: &{origins:?}, delivery: &[{delivery}], request: &{request:?}, response: &{response:?}, raw: {raw} }},").unwrap();
     }
     code.push(']');
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());

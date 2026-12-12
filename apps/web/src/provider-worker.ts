@@ -54,14 +54,15 @@ function installServices(call: ReturnType<typeof providerChannel>['call']) {
   return { storage: providerStorage(call), takeOriginalBody };
 }
 
-self.onmessage = ({ data: { port, program } }: MessageEvent<ProviderStart>) => {
+self.onmessage = ({ data: { port, program, canExtract } }: MessageEvent<ProviderStart>) => {
   self.onmessage = null;
   const stop = self.close.bind(self);
   const channel = providerChannel(port, async (method, args) => (await ready)(method, args), stop);
   const { storage, takeOriginalBody } = installServices(channel.call);
   const ready: Promise<(method: string, args: unknown[]) => Promise<unknown>> =
     import(/* @vite-ignore */ program).then(provider => {
-      const source = sourceEndpoint(provider, storage, takeOriginalBody, (bytes: Uint8Array) => bytes, workerDigest);
+      const source = sourceEndpoint(provider, storage, takeOriginalBody, (bytes: Uint8Array) => bytes, workerDigest,
+        canExtract ? (url: string) => channel.call<Record<string, unknown>>('extract', url) : undefined);
       return async (method: string, args: unknown[]) => {
         if (method !== 'effect') return source(method, args);
         const [name, params, info] = args as [string, unknown[], object | undefined];

@@ -1,5 +1,5 @@
 import { version } from '../package.json';
-import { detectWebHostCapabilities, discoverPluginEntries, discoverSourcePlugins } from './plugin-loader';
+import { detectWebHostCapabilities, discoverPluginEntries, discoverSourcePlugins, hasExtractorPackages } from './plugin-loader';
 import { createPlaybackFilterCatalog } from '@mediamanager/host-core/playback-filters';
 import { createVideoShaderCatalog, type ShaderBackend } from '@mediamanager/host-core/video-shaders';
 import { createLibraryHub } from '@mediamanager/app-state/library';
@@ -24,7 +24,7 @@ async function openServices(withDownloads = true) {
   if (hostPort) return libraryServicesFromPort(hostPort);
   const { store } = await openWebMediaStore(withDownloads);
   downloads = store.downloads;
-  return { store, fetchSource: undefined };
+  return { store, fetchSource: undefined, extractors: undefined, extract: undefined };
 }
 
 async function initializeDanmaku() {
@@ -34,8 +34,10 @@ async function initializeDanmaku() {
 }
 
 async function initialize() {
-  const { store, fetchSource } = await (servicesReady ??= openServices());
-  const hub = createLibraryHub(discoverSourcePlugins(detectWebHostCapabilities(!!fetchSource)), version, { locale: initialLocale, mediaStore: store, fetchSource });
+  const { store, fetchSource, extractors, extract } = await (servicesReady ??= openServices());
+  const available = hasExtractorPackages && extractors && extract ? { allowed: new Set(await extractors()), extract } : undefined;
+  const hub = createLibraryHub(discoverSourcePlugins(detectWebHostCapabilities(!!fetchSource), available),
+    version, { locale: initialLocale, mediaStore: store, fetchSource });
   await hub.restorePersistedState();
   return hub;
 }

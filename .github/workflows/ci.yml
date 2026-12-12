@@ -36,3 +36,10 @@ jobs:
       - if: runner.os == 'Linux'
         run: bash tests/native/gradle-download.sh
       - run: cargo test --locked --manifest-path apps/tauri/Cargo.toml -p mediamanager-storage -p mediamanager-plugin-policy
+      - name: Extract a loopback media description with the desktop provider policy
+        if: runner.os == 'Linux'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/extractor"
+          echo 'yt-dlp==2026.12.6 --hash=sha256:68889fa4cd4a5fc89487cd0c53bb7e33ec1ec8213df249604a6a6bb7adde1992' \
+            | "$RUNNER_TEMP/extractor/bin/pip" install --require-hashes --no-deps --only-binary=:all: -r /dev/stdin
+          python3 -B tests/native/media-extractor.py "$RUNNER_TEMP/extractor/bin/yt-dlp"

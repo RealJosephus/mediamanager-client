@@ -5,7 +5,7 @@ import type { ProviderRequest, ProviderStart } from './provider-channel';
 export function providerWorkers() {
   const workers = new Set<() => void>();
   return {
-    start({ providerPort, lifetimePort, program }: ProviderRequest) {
+    start({ providerPort, lifetimePort, program, canExtract }: ProviderRequest) {
       let worker: Worker | undefined;
       function close() {
         workers.delete(close);
@@ -19,7 +19,7 @@ export function providerWorkers() {
         workers.add(close);
         lifetimePort.onmessage = close;
         worker.onerror = worker.onmessageerror = close;
-        worker.postMessage({ port: providerPort, program: new URL(program, document.baseURI).href } satisfies ProviderStart, [providerPort]);
+        worker.postMessage({ port: providerPort, canExtract, program: new URL(program, document.baseURI).href } satisfies ProviderStart, [providerPort]);
       } catch { providerPort.close(); close(); }
     },
     close() { for (const stop of workers) stop(); },

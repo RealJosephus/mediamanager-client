@@ -1,8 +1,11 @@
 import { sourceMembers } from './source-members.ts';
 
 // One endpoint per provider heap. No transport-specific globals are installed here.
-/** @param {import('@mediamanager/plugin-sdk').SourcePluginConnectContext['sha256']} [sha256] */
-export function sourceEndpoint(provider, storage, takeOriginalBody, encode, sha256) {
+/**
+ * @param {import('@mediamanager/plugin-sdk').SourcePluginConnectContext['sha256']} [sha256]
+ * @param {import('@mediamanager/plugin-sdk').SourcePluginConnectContext['extractMedia']} [extractMedia]
+ */
+export function sourceEndpoint(provider, storage, takeOriginalBody, encode, sha256, extractMedia) {
   let session, challenge;
   const activation = new AbortController();
   const controllers = new Map(), downloads = new Map();
@@ -36,7 +39,7 @@ export function sourceEndpoint(provider, storage, takeOriginalBody, encode, sha2
     switch (method) {
       case 'connect': case 'restore': case 'pair': {
         const [values, info] = args;
-        const context = { ...info, storage, sha256, fetch: globalThis.fetch, signal: activation.signal };
+        const context = { ...info, storage, sha256, extractMedia, fetch: globalThis.fetch, signal: activation.signal };
         if (method === 'connect') return describe(await provider.connectSource(values, context));
         if (method === 'restore' && provider.restoreSource) return describe(await provider.restoreSource(context));
         if (method !== 'pair' || !provider.beginDeviceSignIn) throw new Error('unsupported');

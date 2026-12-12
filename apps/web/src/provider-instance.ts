@@ -82,7 +82,9 @@ function requests(access: SourceAccess, context?: SourcePluginConnectContext) {
   return { start, read, abort, close() { for (const id of transfers.keys()) abort(id); } };
 }
 
-export function openProvider(program: string, access: SourceAccess, context?: SourcePluginConnectContext): SourceInstance {
+export function openProvider(program: string, access: SourceAccess, context?: SourcePluginConnectContext,
+  extract?: (url: string, signal: AbortSignal) => Promise<Record<string, unknown>>): SourceInstance {
+  let extracting = false;
   const lifetime = new AbortController();
   const control = new MessageChannel(), wire = new MessageChannel();
   const http = requests(access, context);
@@ -97,6 +99,14 @@ export function openProvider(program: string, access: SourceAccess, context?: So
     const storage = context.storage;
     if (method === 'listKeys') return storage.listKeys();
     if (typeof key !== 'string') throw Error('forbidden');
+    if (method === 'extract') {
+      if (!extract || extracting || lifetime.signal.aborted || key.length > 8192) throw Error('forbidden');
+      const target = new URL(key);
+      if (!access.authorize(target)) throw Error('forbidden');
+      extracting = true;
+      try { return await extract(target.href, lifetime.signal); }
+      finally { extracting = false; }
+    }
     if (method === 'get') return storage.get(key);
     const write = method === 'delete' ? storage.delete(key)
       : method === 'set' && typeof value === 'string' ? storage.set(key, value) : undefined;
@@ -116,7 +126,7 @@ export function openProvider(program: string, access: SourceAccess, context?: So
     return closing;
   }
   control.port1.onmessage = close;
-  self.postMessage({ providerPort: wire.port2, lifetimePort: control.port2, program } satisfies ProviderRequest,
+  self.postMessage({ providerPort: wire.port2, lifetimePort: control.port2, program, canExtract: !!extract } satisfies ProviderRequest,
     { transfer: [wire.port2, control.port2] });
 
   function download(operation: number, meta: DownloadDescription, signal: AbortSignal) {

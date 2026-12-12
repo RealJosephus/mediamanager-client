@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { sourceEndpoint } from '../../packages/host-core/src/source-endpoint.mjs';
+import { validatePluginManifest } from '../../packages/plugin-sdk/src/index.ts';
 import { requestBody } from '../../apps/web/src/request-body.ts';
 import { attachLibraryHost, libraryServicesFromPort } from '../../apps/web/src/library-host-port.ts';
 
@@ -49,5 +51,60 @@ test('native service calls preserve the plugin identity, text and exact binary b
     assert.deepEqual(new Uint8Array(await binary.arrayBuffer()), bytes);
     await assert.rejects(transport(url, { ...opts, body: new Uint8Array(1024 * 1024 + 1) }), /size/);
     assert.equal(calls, 2);
+  } finally { close(); port2.close(); }
+});
+
+test('desktop media extraction is scoped to an approved resolver and cancelled with its host port', async () => {
+  const pkg = { id: 'media-resolver', name: 'Resolver', version: '1.0.0', slot: 'source', entry: 'index.mjs',
+    requiredHostCapabilities: ['sidecarProcess'], sourceCapabilities: ['streamExtractor', 'playback'] };
+  assert.equal(validatePluginManifest(pkg).valid, true);
+  assert.equal(validatePluginManifest({ ...pkg, sourceCapabilities: ['catalog'] }).valid, false);
+  assert.equal(validatePluginManifest({ ...pkg, slot: 'video-mask' }).valid, false);
+  const { port1, port2 } = new MessageChannel();
+  const base = 'https://service.example/video';
+  const address = base + '/media?item=2';
+  const aborts = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const started = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  let pending = 0;
+  const close = attachLibraryHost(port1, {
+    async storage() { throw Error('unexpected'); }, async fetch() { throw Error('unexpected'); },
+    async extractors() { return [pkg.id]; },
+    async extract(request, signal) {
+      assert.equal(request.pluginId, pkg.id);
+      assert.equal(request.base, base);
+      if (request.url === address) return { title: 'Extracted', formats: [{ url: address }] };
+      const index = pending++;
+      started[index]!.resolve();
+      return new Promise<never>((_, reject) => signal.addEventListener('abort', () => {
+        aborts[index]!.resolve();
+        reject(Error('aborted'));
+      }));
+    },
+  });
+  const host = libraryServicesFromPort(port2);
+  const owner = new AbortController();
+  const run = (url: string) => host.extract({ pluginId: pkg.id, base, url }, owner.signal);
+  try {
+    assert.deepEqual(await host.extractors(), [pkg.id]);
+    const endpoint = sourceEndpoint({
+      async connectSource(_: unknown, context: { extractMedia: typeof run }) {
+        const media = await context.extractMedia(address);
+        return { serverId: 'service', serverName: media.title, playable: true, async signOut() {} };
+      },
+    }, {}, () => undefined, () => undefined, undefined, run);
+    const connected = await endpoint('connect', [{}, {}]);
+    assert.equal(connected.values.serverName, 'Extracted');
+    const interrupted = assert.rejects(run(base + '/first'), { name: 'AbortError' });
+    await started[0]!.promise;
+    owner.abort();
+    await interrupted;
+    await aborts[0]!.promise;
+    const second = new AbortController();
+    const stopped = assert.rejects(host.extract({ pluginId: pkg.id, base, url: base + '/second' }, second.signal));
+    await started[1]!.promise;
+    close();
+    await aborts[1]!.promise;
+    second.abort();
+    await stopped;
   } finally { close(); port2.close(); }
 });

@@ -67,6 +67,9 @@ export interface SourcePluginConnectContext {
   sha256?(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array>;
   /** HTTP transport scoped to this connection and the package’s declared HTTPS origins. */
   fetch?: SourceFetch;
+  /** Desktop-only metadata extraction. A host-approved external program receives
+   * one HTTP(S) URL. The provider owns interpretation of the resulting JSON. */
+  extractMedia?(url: string): Promise<Record<string, unknown>>;
   webEngine?: WebEngineController;
 }
 
@@ -1268,6 +1271,11 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
     else if (!Array.isArray(raw.sourceCapabilities) || raw.sourceCapabilities.some(c => typeof c !== 'string' || !VALID_SOURCE_CAPS.has(c))) {
       errors.push('Manifest contains unknown sourceCapabilities.');
     }
+  }
+  if (Array.isArray(raw.requiredHostCapabilities) && raw.requiredHostCapabilities.includes('sidecarProcess')
+    && (raw.slot !== 'source' || !Array.isArray(raw.sourceCapabilities)
+      || !raw.sourceCapabilities.some(cap => cap === 'urlResolver' || cap === 'streamExtractor'))) {
+    errors.push('sidecarProcess requires a source with urlResolver or streamExtractor capability.');
   }
   if (raw.sourceAspectRatio !== undefined && (raw.slot !== 'spatial-depth' || !Array.isArray(raw.sourceAspectRatio)
     || raw.sourceAspectRatio.length !== 2 || !raw.sourceAspectRatio.every(n => Number.isInteger(n) && n > 0 && n <= 0x7fffffff))) {

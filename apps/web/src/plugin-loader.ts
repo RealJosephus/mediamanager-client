@@ -19,8 +19,16 @@ export function detectWebHostCapabilities(nativeTransport = false): ReadonlySet<
   return caps;
 }
 
+export const hasExtractorPackages = Object.values(manifestModules).some(manifest =>
+  Array.isArray(manifest.requiredHostCapabilities) && manifest.requiredHostCapabilities.includes('sidecarProcess'));
+
+interface Extractors {
+  allowed: ReadonlySet<string>;
+  extract(request: { pluginId: string; base: string; url: string }, signal: AbortSignal): Promise<Record<string, unknown>>;
+}
+
 /** Keep executable entries lazy. The registry validates manifests and gates each slot. */
-export function discoverPluginEntries(): RawDiscoveredPlugin[] {
+export function discoverPluginEntries(extractors?: Extractors): RawDiscoveredPlugin[] {
   const raw: RawDiscoveredPlugin[] = [];
   for (const manifest of Object.values(manifestModules)) {
     const program = typeof manifest?.id === 'string' ? __MM_PROGRAMS__[manifest.id] : undefined;
@@ -28,7 +36,13 @@ export function discoverPluginEntries(): RawDiscoveredPlugin[] {
     const checked = validatePluginManifest(manifest);
     if (!checked.valid) continue;
     if (checked.manifest.slot === 'source') {
-      const module = isolatedSourceModule(checked.manifest, (access, context) => openProvider(program.file, access, context));
+      const { id, requiredHostCapabilities } = checked.manifest;
+      const needsExtractor = requiredHostCapabilities?.includes('sidecarProcess');
+      if (needsExtractor && !extractors?.allowed.has(id)) continue;
+      const module = isolatedSourceModule(checked.manifest, (access, context) => openProvider(program.file, access, context,
+        needsExtractor && extractors ? (url, signal) => extractors.extract({
+          pluginId: id, base: access.primary ?? '', url,
+        }, signal) : undefined));
       raw.push({ manifest, loadModule: async () => module });
       continue;
     }
@@ -46,8 +60,11 @@ export function discoverPluginEntries(): RawDiscoveredPlugin[] {
   return raw;
 }
 
-export function discoverSourcePlugins(availableHostCapabilities: ReadonlySet<HostCapability> = detectWebHostCapabilities()): SourcePlugin[] {
-  return buildDiscoveredSourcePlugins(discoverPluginEntries(), { availableHostCapabilities });
+export function discoverSourcePlugins(capabilities: ReadonlySet<HostCapability> = detectWebHostCapabilities(),
+  extractors?: Extractors): SourcePlugin[] {
+  const availableHostCapabilities = new Set(capabilities);
+  if (extractors?.allowed.size) availableHostCapabilities.add('sidecarProcess');
+  return buildDiscoveredSourcePlugins(discoverPluginEntries(extractors), { availableHostCapabilities });
 }
 
 function effectModule(manifest: PluginManifest, program: { file: string; exports: readonly string[] },
