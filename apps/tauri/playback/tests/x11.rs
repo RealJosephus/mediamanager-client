@@ -222,13 +222,16 @@ fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
     let first = player.status().track_revision;
     assert!(
         player
-            .queue_music(revision, &format!("{url}/second.flac"))
+            .queue_music(revision, &format!("{url}/second.flac"), 0.0)
             .is_err()
     );
-    assert!(player.queue_music(first, "file:///local").is_err());
-    player.queue_music(first, &format!("{url}/first.flac"))?;
-    player.queue_music(first, "")?;
-    player.queue_music(first, &format!("{url}/second.flac"))?;
+    assert!(player.queue_music(first, "file:///local", 0.0).is_err());
+    assert!(player.queue_music(first, "", f64::NAN).is_err());
+    assert!(player.queue_music(first, "", 25.0).is_err());
+    player.queue_music(first, "", -6.0)?;
+    player.queue_music(first, &format!("{url}/first.flac"), 0.0)?;
+    player.queue_music(first, "", 0.0)?;
+    player.queue_music(first, &format!("{url}/second.flac"), 24.0)?;
     assert_eq!(player.status().track_revision, first);
     let monitor = std::process::Command::new("timeout")
         .args(["10", "sh", "-c",
@@ -263,6 +266,20 @@ fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
         .find(|(_, n)| n.abs_diff(88) <= 1)
         .expect("missing second track")
         .0;
+    let peak = |n: usize| {
+        pcm[n * 4800..(n + 1) * 4800]
+            .iter()
+            .map(|s| s.unsigned_abs())
+            .max()
+            .unwrap()
+    };
+    let (quiet, limited) = (peak(left - 2), peak(right + 2));
+    println!("Music peaks after attenuation and limiting: {quiet}, {limited}");
+    assert!((1400..2700).contains(&quiet), "file-local attenuation");
+    assert!(
+        (28000..=32500).contains(&limited),
+        "peak-safe gain on the next entry"
+    );
     let mut silence = 0;
     let mut longest = 0;
     for sample in &pcm[left * 4800..(right + 1) * 4800] {
@@ -281,8 +298,8 @@ fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
     assert_eq!(next.music_from, Some(first));
     assert_ne!(next.track_revision, first);
     assert!(!next.paused && next.position.is_some_and(|p| p > 0.25));
-    assert!(player.queue_music(first, "").is_err());
-    player.queue_music(next.track_revision, "")?;
+    assert!(player.queue_music(first, "", 0.0).is_err());
+    player.queue_music(next.track_revision, "", 0.0)?;
     player.stop()?;
     until("music output did not close", || player.status().idle);
     Ok(())

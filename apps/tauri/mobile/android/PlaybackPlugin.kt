@@ -718,7 +718,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
 
     @Command fun queueMusic(invoke: Invoke) = withVideo(invoke) { surface ->
         val args = invoke.getArgs()
-        surface.queueMusic(args.getLong("revision"), args.getString("url"))
+        surface.queueMusic(args.getLong("revision"), args.getString("url"), args.getDouble("gainDb"))
         JSObject()
     }
 

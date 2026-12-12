@@ -504,10 +504,11 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_musicQueue
     id: jlong,
     revision: jlong,
     url: JString,
+    gain_db: f64,
 ) {
     let result = (|| {
         let url: String = env.get_string(&url).map_err(|e| e.to_string())?.into();
-        with_player(id, |p| p.queue_music(revision as u64, &url))
+        with_player(id, |p| p.queue_music(revision as u64, &url, gain_db))
     })();
     checked(&mut env, result);
 }

@@ -345,7 +345,12 @@ fn select_library_video(window: WebviewWindow, revision: u64, url: String) -> Re
 }
 
 #[tauri::command]
-fn queue_music(window: WebviewWindow, revision: u64, url: String) -> Result<(), String> {
+fn queue_music(
+    window: WebviewWindow,
+    revision: u64,
+    url: String,
+    gain_db: f64,
+) -> Result<(), String> {
     if window.label() != "player" {
         return Err("Player window required".into());
     }
@@ -353,7 +358,7 @@ fn queue_music(window: WebviewWindow, revision: u64, url: String) -> Result<(), 
         if state.protected_content {
             return Err("Protected media".into());
         }
-        state.player.queue_music(revision, &url)
+        state.player.queue_music(revision, &url, gain_db)
     })
 }
 

@@ -1,5 +1,5 @@
 import { musicShelfLabel, useMusicLibrary, type MusicLibraryApi } from '@mediamanager/app-state/music';
-import { musicProfiles, useMusicListening } from '@mediamanager/app-state/music-playback';
+import { musicGainDb, musicProfiles, useMusicListening } from '@mediamanager/app-state/music-playback';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -24,7 +24,7 @@ export function MusicLibrary({ hub, slots, currentSlot, insets, expanded, expand
   const { output } = player;
   const network = useMemo<NetworkPlayback | undefined>(() => output && ({
     stream: output.stream, position: output.startTime, paused: output.paused, audioOnly: true, failed: output.failed,
-    advance: output.advance, chapters: current?.track.chapters, trackDuration: current?.track.duration, reposition: output.reposition,
+    gainDb: current ? musicGainDb(current.track) : 0, advance: output.advance, chapters: current?.track.chapters, trackDuration: current?.track.duration, reposition: output.reposition,
     async switchStream(change) { if (change.qualityId !== undefined) output.selectQuality(change.qualityId); },
     observe: state => output.observe(state),
   }), [output, current?.track]);

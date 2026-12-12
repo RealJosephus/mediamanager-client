@@ -191,14 +191,19 @@ async fn select_library_video(
 }
 
 #[tauri::command]
-async fn queue_music(webview: Webview, revision: u64, url: String) -> Result<Value, String> {
+async fn queue_music(
+    webview: Webview,
+    revision: u64,
+    url: String,
+    gain_db: f64,
+) -> Result<Value, String> {
     if webview.label() != "player" {
         return Err("Player window required".into());
     }
     call(
         webview,
         "queueMusic",
-        json!({ "revision": revision, "url": url }),
+        json!({ "revision": revision, "url": url, "gainDb": gain_db }),
     )
     .await
 }

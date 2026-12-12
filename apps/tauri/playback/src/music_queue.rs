@@ -12,6 +12,25 @@ fn audio_url(text: &str) -> Option<Url> {
     })
 }
 
+/// Only a finite numeric gain crosses the host boundary. A positive gain
+/// always passes through a linked-channel lookahead limiter, even if the
+/// server reported a peak. Disable automatic makeup and compensate its delay.
+fn normalization(gain_db: f64) -> Result<Option<String>, String> {
+    if !(-24.0..=24.0).contains(&gain_db) {
+        return Err("Invalid music gain".into());
+    }
+    if gain_db == 0.0 {
+        return Ok(None);
+    }
+    let factor = 10.0_f64.powf(gain_db / 20.0);
+    let graph = if gain_db > 0.0 {
+        format!("alimiter=level_in={factor:.9}:limit=0.98:attack=5:release=50:level=0:latency=1")
+    } else {
+        format!("volume={factor:.9}")
+    };
+    Ok(Some(format!("@mm-normalization:lavfi=[{graph}]")))
+}
+
 impl<S> NativePlayer<S> {
     pub(super) fn leave_music_mode(&self) -> Result<(), String> {
         self.queued_music.set(None);
@@ -27,7 +46,8 @@ impl<S> NativePlayer<S> {
 
     /// Keep a single authorized successor. An empty address withdraws it.
     /// Use mpv's entry identity, not the URL: two occurrences can share a URL.
-    pub fn queue_music(&self, revision: u64, address: &str) -> Result<(), String> {
+    pub fn queue_music(&self, revision: u64, address: &str, gain_db: f64) -> Result<(), String> {
+        let filter = normalization(gain_db)?;
         self.drain_events();
         if revision == 0
             || self.track_revision.get() != revision
@@ -59,7 +79,13 @@ impl<S> NativePlayer<S> {
                 self.command(&["set", "gapless-audio", "yes"])?;
                 self.command(&["set", "prefetch-playlist", "yes"])?;
                 self.command(&["set", "replaygain-clip", "no"])?;
-                self.command(&["set", "replaygain", "track"])
+                self.command(&["set", "replaygain", "track"])?;
+                if let Some(graph) = filter.as_ref().filter(|_| next.is_none()) {
+                    self.localize_audio_filters()?;
+                    self.command(&["set", "file-local-options/replaygain", "no"])?;
+                    self.command(&["af", "add", graph])?;
+                }
+                Ok::<_, String>(())
             })();
             if let Err(error) = configured {
                 let _ = self.leave_music_mode();
@@ -77,13 +103,13 @@ impl<S> NativePlayer<S> {
         {
             return Err("Music entry changed".into());
         }
-        self.command(&[
-            "loadfile",
-            next.as_str(),
-            "append",
-            "-1",
-            "vid=no,aid=auto,sid=no,start=0,audio-delay=0,sub-delay=0",
-        ])?;
+        // Per-entry options take effect before mpv submits even the first
+        // samples to its gapless output, and are reset when this entry ends.
+        let mut options = String::from("vid=no,aid=auto,sid=no,start=0,audio-delay=0,sub-delay=0");
+        if let Some(graph) = filter {
+            options.push_str(&format!(",replaygain=no,af-add={graph}"));
+        }
+        self.command(&["loadfile", next.as_str(), "append", "-1", &options])?;
         if let Some(id) = self
             .property(c"playlist/1/id")
             .and_then(|id| id.parse::<i64>().ok())

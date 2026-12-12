@@ -512,12 +512,12 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         libraryVideo(player, revision, url);
     }
 
-    private static native void musicQueue(long player, long revision, String url);
+    private static native void musicQueue(long player, long revision, String url, double gainDb);
 
-    public void queueMusic(long revision, String url) {
+    public void queueMusic(long revision, String url, double gainDb) {
         requireOpen();
         if (protectedSource) throw new IllegalStateException("Protected media");
-        musicQueue(player, revision, url);
+        musicQueue(player, revision, url, gainDb);
     }
 
     private static native String libraryAudio(long player, long revision, String url);

@@ -14,6 +14,7 @@ private struct MaskArgs: Decodable { let revision: UInt64; let update: String }
 private struct FilterArgs: Decodable { let revision: UInt64; let request: String }
 private struct ShaderArgs: Decodable { let revision: UInt64; let selection: String }
 private struct TrackDelayArgs: Decodable { let revision: UInt64; let subtitle: Bool; let milliseconds: Double }
+private struct MusicArgs: Decodable { let revision: UInt64; let url: String; let gainDb: Double }
 private struct LibraryAudioArgs: Decodable { let revision: UInt64; let url: String }
 private struct RemoteSubtitleArgs: Decodable { let revision: UInt64; let url: String; let title: String; let language: String }
 
@@ -193,8 +194,8 @@ final class PlaybackPlugin: Plugin {
 
     @objc func queueMusic(_ invoke: Invoke) {
         withPlayback(invoke) { player in
-            let args = try invoke.parseArgs(LibraryAudioArgs.self)
-            try player.queueMusic(revision: args.revision, url: args.url)
+            let args = try invoke.parseArgs(MusicArgs.self)
+            try player.queueMusic(revision: args.revision, url: args.url, gainDb: args.gainDb)
             return nil
         }
     }

@@ -305,9 +305,9 @@ final class TVPlaybackView: ExpoView {
               mm_ios_player_library_video(player, revision, url) else { throw playbackError("Video rendition unavailable") }
     }
 
-    func queueMusic(revision: Int, url: String) throws {
+    func queueMusic(revision: Int, url: String, gainDb: Double) throws {
         guard !protectedSource, let player, let revision = UInt64(exactly: revision),
-              mm_ios_player_music_queue(player, revision, url) else { throw playbackError("Music queue unavailable") }
+              mm_ios_player_music_queue(player, revision, url, gainDb) else { throw playbackError("Music queue unavailable") }
     }
 
     func loadLibraryAudio(revision: Int, url: String) throws -> String {
@@ -391,8 +391,8 @@ public final class TVPlaybackModule: Module {
                 try view.selectLibraryVideo(revision: revision, url: url)
             }
 
-            AsyncFunction("queueMusic") { (view: TVPlaybackView, revision: Int, url: String) in
-                try view.queueMusic(revision: revision, url: url)
+            AsyncFunction("queueMusic") { (view: TVPlaybackView, revision: Int, url: String, gainDb: Double) in
+                try view.queueMusic(revision: revision, url: url, gainDb: gainDb)
             }
             AsyncFunction("loadLibraryAudio") { (view: TVPlaybackView, revision: Int, url: String) in
                 try view.loadLibraryAudio(revision: revision, url: url)

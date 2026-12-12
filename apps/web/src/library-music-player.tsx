@@ -1,5 +1,5 @@
 import { sleepLabel, sleepPresets, type SleepPreset, type QueuedTrack, type useMusicLibrary } from '@mediamanager/app-state/music';
-import { musicTrackClock, type MusicClock, type useMusicListening } from '@mediamanager/app-state/music-playback';
+import { musicGainDb, musicTrackClock, type MusicClock, type useMusicListening } from '@mediamanager/app-state/music-playback';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { inspectBookChapters } from '@mediamanager/libmedia-custom/local-media';
@@ -78,7 +78,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
       const container = surface.current, stage = frame.current;
       const opening = nativeCleanup.current.then(async () => {
         if (signal.aborted) return;
-        return playback.open(container, stage, { ...stream, title: entry.track.title, startTime, startPaused }, signal,
+        return playback.open(container, stage, { ...stream, title: entry.track.title, startTime, startPaused, musicGainDb: musicGainDb(entry.track) }, signal,
           () => { if (!signal.aborted) audible.current.output?.failed(); });
       });
       let timer: number | undefined;
@@ -88,7 +88,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
         let pausedSeek: number | undefined;
         const refresh = (seeked = false) => {
           if (signal.aborted) return;
-          setFilterTarget(stream.protectedContent ? undefined : player.filterTarget);
+          setFilterTarget(audible.current.output?.stream.protectedContent ? undefined : player.filterTarget);
           const state = player.nativeDisplay ?? player.state();
           if (player.queueMusic && audible.current.output?.advance(state, player.queueMusic)) return;
           if (!state.paused || state.ended) pausedSeek = undefined;

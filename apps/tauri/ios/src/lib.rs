@@ -222,6 +222,7 @@ pub unsafe extern "C" fn mm_ios_player_music_queue(
     player: *mut IosPlayer,
     revision: u64,
     url: *const c_char,
+    gain_db: f64,
 ) -> bool {
     let Some(player) = (unsafe { player.as_ref() }) else {
         return false;
@@ -232,7 +233,7 @@ pub unsafe extern "C" fn mm_ios_player_music_queue(
     let Ok(url) = (unsafe { CStr::from_ptr(url) }).to_str() else {
         return false;
     };
-    report(player.0.queue_music(revision, url))
+    report(player.0.queue_music(revision, url, gain_db))
 }
 
 /// # Safety

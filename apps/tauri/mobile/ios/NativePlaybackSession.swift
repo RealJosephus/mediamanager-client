@@ -199,9 +199,9 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
               mm_ios_player_library_video(player, revision, url) else { throw NativePlaybackError("Video rendition unavailable") }
     }
 
-    func queueMusic(revision: UInt64, url: String) throws {
+    func queueMusic(revision: UInt64, url: String, gainDb: Double) throws {
         guard !protectedSource, !usingMovieSamples, let player,
-              mm_ios_player_music_queue(player, revision, url) else { throw NativePlaybackError("Music queue unavailable") }
+              mm_ios_player_music_queue(player, revision, url, gainDb) else { throw NativePlaybackError("Music queue unavailable") }
     }
 
     func loadLibraryAudio(revision: UInt64, url: String) throws -> String {

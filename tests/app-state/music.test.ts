@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createLibraryHub, type LibraryStream } from '../../packages/app-state/src/library.ts';
 import { albumOrder, stepMusicQueue, type QueuedTrack } from '../../packages/app-state/src/music.ts';
-import { musicSuccessor, alignMusicDecoder, createMusicSessions, musicProfiles, musicTrackClock } from '../../packages/app-state/src/music-playback.ts';
+import { musicGainDb, musicSuccessor, alignMusicDecoder, createMusicSessions, musicProfiles, musicTrackClock } from '../../packages/app-state/src/music-playback.ts';
 import type { SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
 
 test('a progressive audio seek waits for cached packets and never resumes a replaced decoder', async () => {
@@ -21,6 +21,16 @@ const prepared: LibraryStream = { id: 'server-session', url: 'https://audio.exam
   audioIndices: [0], audioTracks: [{ index: 0 }], subtitleIndices: [], externalSubtitles: [],
   playMethod: 'DirectPlay', isHls: false, selectedQualityId: 'original', qualities: [{ id: 'original', label: '', original: true }] };
 const track = { id: 'song', title: 'The song', position: 0, duration: 4 };
+
+test('normalization bounds source gains and respects linear sample peaks', () => {
+  assert.equal(musicGainDb({}), 0);
+  assert.equal(musicGainDb({ replayGainDb: NaN }), 0);
+  assert.equal(musicGainDb({ replayGainDb: -55 }), -24);
+  assert.equal(musicGainDb({ replayGainDb: 37 }), 24);
+  assert.equal(musicGainDb({ replayGainDb: -4, peak: 0.1 }), -4);
+  const amplitude = 10 ** (musicGainDb({ replayGainDb: 12, peak: 0.9 }) / 20) * 0.9;
+  assert.ok(Math.abs(amplitude - 0.98) < 1e-6);
+});
 
 test('native prefetch follows queue occurrences, retracts removed streams and hands over only on a matching revision', async () => {
   const song = (key: number) => ({ key, track, slotId: 'account-' + key });

@@ -48,7 +48,7 @@ interface PlaybackHandle extends TrackControls {
   playbackState(includeStatistics: boolean): Promise<string>;
   setPaused(value: boolean | null): Promise<void>;
   seek(seconds: number): Promise<void>;
-  queueMusic(revision: number, url: string): Promise<void>;
+  queueMusic(revision: number, url: string, gainDb: number): Promise<void>;
   setVideoOutputMode(mode: OutputMode): Promise<void>;
 }
 export interface PlaybackState {
@@ -85,6 +85,7 @@ export interface NetworkPlayback {
   audioOnly?: boolean;
   advance?: MusicOutput['advance'];
   trackDuration?: number;
+  gainDb?: number;
   chapters?: readonly SourceChapter[];
   reposition?(position: number): void;
   segments?: readonly SourceMediaSegment[];
@@ -289,7 +290,8 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     const alignAudio = network?.audioOnly && network.stream.playMethod === 'Transcode' && network.position > 0;
-    const restoring = alignAudio || !!split || !!nativeAudio || network?.restoreAudio !== undefined || network?.restoreSubtitle !== undefined;
+    const normalize = network?.audioOnly && !network.stream.protectedContent && network.gainDb;
+    const restoring = !!normalize || alignAudio || !!split || !!nativeAudio || network?.restoreAudio !== undefined || network?.restoreSubtitle !== undefined;
     const openPaused = !!group || restoring || !!network?.paused;
     async function read() {
       try {
@@ -306,7 +308,11 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
               seconds => handle.seek(seconds), async () => JSON.parse(await handle.playbackState(statistics)));
           }
           if (!active) return;
-          if (network?.advance?.(clock, (revision, url) => handle.queueMusic(revision, url))) {
+          if (normalize && !trackRevision.current && clock.trackRevision) {
+            await handle.queueMusic(clock.trackRevision, '', normalize);
+            if (!active) return;
+          }
+          if (network?.advance?.(clock, (revision, url, gainDb) => handle.queueMusic(revision, url, gainDb))) {
             if (active) timer = setTimeout(read, 100);
             return;
           }

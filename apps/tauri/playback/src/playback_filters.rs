@@ -244,6 +244,29 @@ impl<S> NativePlayer<S> {
         Ok(())
     }
 
+    pub(super) fn localize_audio_filters(&self) -> Result<(), String> {
+        // Mark the current structured chain file-local without stringifying its options or paths.
+        let mut node: mpv::mpv_node = unsafe { std::mem::zeroed() };
+        unsafe {
+            let ptr = (&mut node as *mut mpv::mpv_node).cast();
+            check(mpv::mpv_get_property(
+                self.core.as_ptr(),
+                c"af".as_ptr(),
+                mpv::mpv_format_MPV_FORMAT_NODE,
+                ptr,
+            ))?;
+            let code = mpv::mpv_set_property(
+                self.core.as_ptr(),
+                c"file-local-options/af".as_ptr(),
+                mpv::mpv_format_MPV_FORMAT_NODE,
+                ptr,
+            );
+            mpv::mpv_free_node_contents(&mut node);
+            check(code)?;
+        }
+        Ok(())
+    }
+
     fn update_graph(&self, next: AudioGraph, state: &mut Filters) -> Result<(), String> {
         let had_graph = state.audio.compressor.is_some() || state.audio.equalizer.is_some();
         let filters: Vec<_> = [&next.equalizer, &next.compressor]
@@ -264,25 +287,7 @@ impl<S> NativePlayer<S> {
                     label.push('_');
                 }
                 state.audio_label = label;
-                // Mark the current structured chain file-local without stringifying its options or paths.
-                let mut node: mpv::mpv_node = unsafe { std::mem::zeroed() };
-                unsafe {
-                    let ptr = (&mut node as *mut mpv::mpv_node).cast();
-                    check(mpv::mpv_get_property(
-                        self.core.as_ptr(),
-                        c"af".as_ptr(),
-                        mpv::mpv_format_MPV_FORMAT_NODE,
-                        ptr,
-                    ))?;
-                    let code = mpv::mpv_set_property(
-                        self.core.as_ptr(),
-                        c"file-local-options/af".as_ptr(),
-                        mpv::mpv_format_MPV_FORMAT_NODE,
-                        ptr,
-                    );
-                    mpv::mpv_free_node_contents(&mut node);
-                    check(code)?;
-                }
+                self.localize_audio_filters()?;
             }
             // mpv replaces our label in place and rolls back an unsuccessful filter-chain reinit.
             self.command(&[

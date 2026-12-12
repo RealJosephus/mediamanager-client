@@ -233,6 +233,9 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
         if (track && !track.selected) await setTrack('audio', track.id);
       }
       signal.throwIfAborted();
+      if (movie.musicGainDb && !movie.protectedContent) {
+        await invoke('queue_music', { revision: status.trackRevision, url: '', gainDb: movie.musicGainDb });
+      }
       if (!movie.groupTransport && !movie.startPaused) await invoke('set_paused', { paused: false });
       await readStatus();
     }, async () => {
@@ -255,7 +258,7 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
     return {
       onClock(sample) { clockChanged = sample; },
       sampleMusicClock: () => session.command(readStatus),
-      queueMusic: (revision, url) => command(() => invoke('queue_music', { revision, url })),
+      queueMusic: (revision, url, gainDb) => command(() => invoke('queue_music', { revision, url, gainDb })),
       get headset() {
         const revision = status.documentRevision;
         if (!grant || !status.immersiveAvailable || !revision) return;

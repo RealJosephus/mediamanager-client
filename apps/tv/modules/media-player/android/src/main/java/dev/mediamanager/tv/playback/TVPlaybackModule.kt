@@ -174,8 +174,8 @@ class TVPlaybackModule : Module() {
                 view.playback.selectLibraryVideo(revision, url)
             }
 
-            AsyncFunction("queueMusic") { view: TVPlaybackView, revision: Long, url: String ->
-                view.playback.queueMusic(revision, url)
+            AsyncFunction("queueMusic") { view: TVPlaybackView, revision: Long, url: String, gainDb: Double ->
+                view.playback.queueMusic(revision, url, gainDb)
             }
             AsyncFunction("loadLibraryAudio") { view: TVPlaybackView, revision: Long, url: String ->
                 view.playback.loadLibraryAudio(revision, url)

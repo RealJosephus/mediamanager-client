@@ -28,7 +28,7 @@ type LibraryPlayer = Omit<FilePlayback, 'statistics' | 'state'> & {
   state(): TransportState;
   nativeDisplay?: NativePlaybackStatus;
   sampleMusicClock?(): Promise<void>;
-  queueMusic?(revision: number, url: string): Promise<void>;
+  queueMusic?(revision: number, url: string, gainDb: number): Promise<void>;
   headset?: { title: string; packing?: SourceSpatialVideo['packing']; enter(options: Record<string, unknown>): Promise<boolean>; save(layout: SavedHeadsetLayout | null): Promise<boolean> };
   onClock?(sample: () => void): void;
 };

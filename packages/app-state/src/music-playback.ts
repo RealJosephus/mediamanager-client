@@ -46,7 +46,16 @@ export async function alignMusicDecoder<T extends { trackRevision?: number; buff
 type MusicSelection = { qualityId: string; mediaSourceId?: string };
 
 export type MusicDecoderClock = MusicClock & { trackRevision?: number; musicFrom?: number | null };
-export type QueueMusic = (revision: number, url: string) => Promise<void>;
+export type QueueMusic = (revision: number, url: string, gainDb: number) => Promise<void>;
+
+/** Constrain catalog metadata before using it as a level control. A measured
+ * peak limits the static gain. The sink still guards against unexpected peaks. */
+export function musicGainDb({ replayGainDb, peak }: Pick<QueuedTrack['track'], 'replayGainDb' | 'peak'>) {
+  if (typeof replayGainDb !== 'number' || !Number.isFinite(replayGainDb)) return 0;
+  let db = replayGainDb;
+  if (db > 0 && typeof peak === 'number' && Number.isFinite(peak) && peak > 0) db = Math.min(db, 20 * Math.log10(0.98 / peak));
+  return Math.max(-24, Math.min(24, db));
+}
 export interface MusicOutput {
   /** Stable only while the same native audio device is advancing the queue. */
   decoderId: string;
@@ -136,9 +145,9 @@ export function musicSuccessor(entry: QueuedTrack, queue: Pick<QueueControls, 's
   let requested: QueuedTrack | undefined, waiting: TrackSession | undefined;
   let prepared: PreparedTrack | undefined;
   let chain = Promise.resolve();
-  function send(id: number, url: string) {
+  function send(id: number, url: string, gainDb = 0) {
     const enqueue = write!;
-    const operation = chain.then(() => enqueue(id, url));
+    const operation = chain.then(() => enqueue(id, url, gainDb));
     chain = operation.catch(() => undefined);
     return operation;
   }
@@ -174,7 +183,7 @@ export function musicSuccessor(entry: QueuedTrack, queue: Pick<QueueControls, 's
       if (closed || waiting !== session || !stream) return;
       if (!queueable(stream) || stream.timelineStartMs) throw Error('unsupported');
       prepared = { entry: next, session, stream };
-      await send(id, stream.url);
+      await send(id, stream.url, musicGainDb(next.track));
     }).catch(() => {
       // An unsupported source or a rejected prefetch retains ordinary end-of-track negotiation.
       if (waiting === session) {
@@ -204,7 +213,7 @@ export function musicSuccessor(entry: QueuedTrack, queue: Pick<QueueControls, 's
         revision = clock.trackRevision;
         write = enqueue;
         // Enter music mode even for a one-song queue, including ReplayGain peak protection.
-        void send(revision, '').catch(() => undefined);
+        void send(revision, '', musicGainDb(entry.track)).catch(() => undefined);
         reconcile();
       }
       return false;
