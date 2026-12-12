@@ -112,6 +112,29 @@ for (const quality of [false, true]) test(quality
     assert.equal(originalPlan.StartTimeTicks, originalPlan.lastReport.PositionTicks);
     assert.equal(originalPlan.MediaSourceId, main);
     assert.ok(fixture.release[0].includes(locked.PlaySessionId));
+    await button('Coda').click();
+    await page.waitForFunction(() => document.querySelector('audio')?.currentTime === 18.5);
+    await choose('MP3 · 96 kbps');
+    const seek = page.getByRole('slider', { name: 'Seek', exact: true });
+    await page.waitForFunction(() => {
+      const audio = document.querySelector('audio');
+      return !audio?.currentSrc.includes('Static=true') && audio?.readyState >= 2 && audio.paused && !audio.seeking;
+    });
+    const tail = fixture.plans.at(-1);
+    assert.equal(tail.StartTimeTicks, 150_000_000);
+    assert.equal(tail.lastReport.PositionTicks, 185_000_000);
+    assert.equal(tail.MaxStreamingBitrate, 96000);
+    const decoder = await page.locator('audio').evaluate(audio => ({
+      position: audio.currentTime, seekable: audio.seekable.length, duration: audio.duration,
+    }));
+    assert.ok(Math.abs(decoder.position - 3.5) < 0.05, JSON.stringify(decoder));
+    assert.equal(await seek.inputValue(), '18.5');
+    await button('Play').click();
+    await page.waitForFunction(() => document.querySelector('audio')?.currentTime > 3.75);
+    await button('Pause').click();
+    assert.ok(Number(await seek.inputValue()) >= 18.75);
+    assert.ok(reports.some(row => row.PlaySessionId === tail.PlaySessionId && row.path === '/Sessions/Playing'
+      && row.PositionTicks >= 185_000_000 && row.PositionTicks < 190_000_000));
     await button('Stop playback').click();
     await page.locator('.music-player').waitFor({ state: 'detached' });
     assert.deepEqual(errors, []);

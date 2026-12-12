@@ -24,7 +24,10 @@ export function createMusicFixture(user, token) {
     if (fixture.transcode && path === 'Audio/' + main + '/stream.mp3') {
       if (params.get('ApiKey') !== token) return json({}, 401);
       const encoded = fixture.transcode(files.get(main), Number(params.get('AudioBitrate')), Number(params.get('StartTimeTicks')));
-      return res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': encoded.length }).end(encoded);
+      res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Accept-Ranges': 'none' });
+      res.write(encoded.subarray(0, 4096));
+      setTimeout(() => res.end(encoded.subarray(4096)), 150);
+      return true;
     }
     if (fixture.transcode && path === 'Videos/ActiveEncodings' && req.method === 'DELETE') {
       release.push([...params.values()]);
@@ -65,7 +68,7 @@ export function createMusicFixture(user, token) {
       if (fixture.lyrics === 'plain') return json({ Metadata: {}, Lyrics: [{ Text: 'Unmetered verse', Start: null }, { Text: 'Second stanza' }] });
       return json({ Metadata: {}, Lyrics: [{ Text: 'First light', Start: 0 },
         { Text: 'Last verse', Start: 82_500_000, Cues: [{ Position: 0, EndPosition: 4, Start: 82_500_000, End: 90_000_000 }] },
-        { Text: 'Echo', Start: 92_500_000 }] });
+        { Text: 'Echo', Start: 92_500_000 }, { Text: 'Coda', Start: 185_000_000 }] });
     }
     if (files.has(prepare)) {
       opened.push(prepare);
