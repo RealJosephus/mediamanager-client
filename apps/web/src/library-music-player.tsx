@@ -2,6 +2,7 @@ import { sleepLabel, sleepPresets, type SleepPreset, type QueuedTrack, type useM
 import { musicTrackClock, type MusicClock, type useMusicListening } from '@mediamanager/app-state/music-playback';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
+import { inspectBookChapters } from '@mediamanager/libmedia-custom/local-media';
 import { createPlaybackPresentation } from '@mediamanager/libmedia-custom/playback-presentation';
 import { useEffect, useRef, useState } from 'react';
 import type { LibraryPlaybackBackend } from './library-movie-player';
@@ -45,6 +46,17 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
   }
   const actions = useRef({ previous, next, stop: stopAtClock });
   actions.current = { previous, next, stop: stopAtClock };
+  const [book, setBook] = useState<{ stream: string; chapters: NonNullable<QueuedTrack['track']['chapters']> }>();
+  useEffect(() => {
+    if (playback || !entry.track.isAudiobook || entry.track.chapters?.length || !output
+      || output.stream.playMethod !== 'DirectPlay' || output.stream.protectedContent) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 15000);
+    void inspectBookChapters(output.stream.url, controller.signal).then(chapters => {
+      if (!controller.signal.aborted && chapters?.length) setBook({ stream: output.stream.id, chapters });
+    }).catch(() => undefined).finally(() => window.clearTimeout(timer));
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [entry, output, playback]);
   const [filterTarget, setFilterTarget] = useState<FilterTarget>();
   const [clock, setClock] = useState(idle), [ready, setReady] = useState(false);
   useEffect(() => {
@@ -72,6 +84,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
       let timer: number | undefined;
       void opening.then(player => {
         if (!player || signal.aborted) return;
+        if (entry.track.isAudiobook && player.chapters?.length) setBook({ stream: stream.id, chapters: player.chapters });
         let pausedSeek: number | undefined;
         const refresh = (seeked = false) => {
           if (signal.aborted) return;
@@ -227,7 +240,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
     else if (output?.reposition) output.reposition(target);
     else command(player => player.seek(target));
   }
-  const chapters = entry.track.chapters ?? [];
+  const chapters = entry.track.chapters?.length ? entry.track.chapters : book && book.stream === output?.stream.id ? book.chapters : [];
   const chapter = chapters.reduce((chosen, item, index) => item.start <= time ? index : chosen, -1);
   const title = <><strong dir="auto">{entry.track.title}</strong>{entry.track.artist && <span dir="auto"> · {entry.track.artist}</span>}</>;
   return <section className={'music-player' + (compact ? ' compact' : '')} aria-label={t('player:mediaPlayer')} ref={frame}

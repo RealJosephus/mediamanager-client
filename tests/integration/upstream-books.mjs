@@ -2,7 +2,7 @@ import { makeSpokenFixture, verifySpoken } from './music-quality.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,13 +28,20 @@ export async function verifyUpstreamBooks(t, { kind, version, root, serverId, pl
   execFileSync(process.platform === 'win32' ? 'python' : 'python3', [
     fileURLToPath(new URL('../browser/book-fixtures.py', import.meta.url)), generated,
   ]);
-  const spoken = await makeSpokenFixture(directory);
+  const books = join(directory, 'Documents');
+  await mkdir(books, { recursive: true });
+  const spoken = await makeSpokenFixture(jellyfin ? books : join(directory, 'Spoken', 'Author'));
   for (const [source, name] of fixtures) {
     const file = source === 'password-protected.pdf' ? new URL('../browser/fixtures/' + source, import.meta.url) : join(generated, source);
-    await copyFile(file, join(directory, name));
+    await copyFile(file, join(books, name));
   }
+  const serverPath = name => serverDirectory.includes('\\') ? win32.join(serverDirectory, name) : serverDirectory + '/' + name;
+  if (!jellyfin) await admin('Library/VirtualFolders?name=Spoken&collectionType=audiobooks&refreshLibrary=false', 'POST', {
+    LibraryOptions: { PathInfos: [{ Path: serverPath('Spoken') }], EnableRealtimeMonitor: false, EnableInternetProviders: false,
+      TypeOptions: ['MusicArtist', 'MusicAlbum', 'Audio'].map(Type => ({ Type, MetadataFetchers: [], ImageFetchers: [] })) },
+  });
   await admin('Library/VirtualFolders?name=Books&collectionType=books&refreshLibrary=false', 'POST', {
-    LibraryOptions: { PathInfos: [{ Path: serverDirectory }], EnableRealtimeMonitor: false, EnableInternetProviders: false,
+    LibraryOptions: { PathInfos: [{ Path: serverPath('Documents') }], EnableRealtimeMonitor: false, EnableInternetProviders: false,
       TypeOptions: [{ Type: 'Book', MetadataFetchers: [], ImageFetchers: [] }] },
   });
   await admin('Library/Refresh', 'POST');
@@ -120,6 +127,10 @@ export async function verifyUpstreamBooks(t, { kind, version, root, serverId, pl
     assert.deepEqual(await readState(observer.userId, id), otherBefore);
     const other = await observer.bookManifest(id);
     assert.deepEqual([other.position, other.finished], [0, false]);
+  }
+  if (!jellyfin) {
+    const views = await (await admin('Users/' + reader.userId + '/Views')).json();
+    t.diagnostic('Library types ' + JSON.stringify(views.Items.map(item => [item.Type, item.CollectionType])));
   }
   const bookItems = (await (await admin('Items?UserId=' + reader.userId + '&Recursive=true&Fields=Path,Chapters')).json()).Items;
   t.diagnostic('M4B scan ' + JSON.stringify(bookItems.filter(item => /\.m4b$/i.test(item.Path ?? '')).map(item => [item.Type, item.MediaType, item.Chapters?.length, item.RunTimeTicks])));

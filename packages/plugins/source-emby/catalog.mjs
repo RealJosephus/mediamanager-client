@@ -494,6 +494,34 @@ export async function connectEmby({ address, username, password, deviceId, clien
     if (artistId) query.set('ArtistIds', artistId);
     if (albumId) query.set('ParentId', albumId);
     if (search.trim()) query.set('SearchTerm', search.trim());
+    if (type === 'AudioBook') {
+      // Emby represents a spoken book as Audio under an audiobooks view.
+      // Scope every page, including searches, to the signed-in user's views.
+      const views = await (await request('Users/' + encodeURIComponent(userId) + '/Views')).json();
+      if (!Array.isArray(views?.Items)) throw new Error('response');
+      const libraries = /** @type {Array<{ Id: string; CollectionType?: string }>} */ (views.Items)
+        .filter(view => view?.CollectionType === 'audiobooks' && isSafePathSegment(view.Id));
+      query.set('IncludeItemTypes', 'Audio');
+      let skip = offset;
+      const rows = /** @type {MusicItem[]} */ ([]);
+      for (let index = 0; index < libraries.length; index++) {
+        query.set('ParentId', libraries[index]?.Id ?? '');
+        query.set('StartIndex', String(skip));
+        query.set('Limit', String(pageSize - rows.length));
+        const result = await (await request(itemsPath + '?' + query)).json();
+        if (!Array.isArray(result?.Items) || !Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0)
+          throw new Error('response');
+        if (skip >= result.TotalRecordCount) { skip -= result.TotalRecordCount; continue; }
+        const items = /** @type {MusicItem[]} */ (result.Items);
+        if (!items.length || items.length > pageSize - rows.length || items.some(item => item?.Type !== 'Audio'
+          || typeof item.Name !== 'string' || typeof item.Id !== 'string' || !isSafePathSegment(item.Id))) throw new Error('response');
+        rows.push(...items);
+        if (skip + items.length < result.TotalRecordCount || rows.length === pageSize && index + 1 < libraries.length)
+          return { rows, next: offset + rows.length };
+        skip = 0;
+      }
+      return { rows, next: null };
+    }
     const result = await (await request((artists ? 'Artists' : itemsPath) + '?' + query)).json();
     if (!Array.isArray(result?.Items) || !Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0) throw new Error('response');
     const itemsOnPage = /** @type {MusicItem[]} */ (result.Items);

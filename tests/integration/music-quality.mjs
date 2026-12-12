@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { inspectBookChapters } from '../../packages/libmedia-custom/src/local-media.ts';
 import { musicProfiles } from '../../packages/app-state/src/music-profiles.ts';
 
 const title = 'Clock change';
@@ -28,6 +29,7 @@ export async function verifySpoken(t, { catalog, file, observer, origin, kind })
   assert.ok(Math.abs(book.duration - 720) < 1);
   assert.equal(book.position, 0);
   const stream = await catalog.prepareTrack(book.id, musicProfiles);
+  let chapters = book.chapters;
   try {
     assert.equal(new URL(stream.url).origin, origin);
     assert.equal(stream.playMethod, 'DirectPlay');
@@ -35,13 +37,17 @@ export async function verifySpoken(t, { catalog, file, observer, origin, kind })
     assert.equal(response.status, 200);
     const digest = data => createHash('sha256').update(data).digest('hex');
     assert.equal(digest(new Uint8Array(await response.arrayBuffer())), digest(await readFile(file)));
+    if (!chapters.length && kind !== 'mediamanager') {
+      chapters = await inspectBookChapters(stream.url, AbortSignal.timeout(15000));
+      t.diagnostic('Embedded chapters ' + JSON.stringify(chapters));
+    }
     await catalog.update(stream.id, 'start', 0, false);
     await catalog.update(stream.id, 'progress', 367, false);
   } finally { await catalog.update(stream.id, 'stop', 370, true); }
   const [saved] = await list(catalog);
   assert.equal(saved.position, 370);
   assert.equal((await list(observer))[0].position, 0);
-  assert.ok(book.chapters.some(chapter => chapter.start === 360 && chapter.title === 'Return'));
+  assert.ok(chapters?.some(chapter => chapter.start === 360 && chapter.title === 'Return'));
 }
 
 export async function makeMusicFixture(directory) {

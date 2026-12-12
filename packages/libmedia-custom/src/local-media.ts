@@ -1,3 +1,4 @@
+import { readMediaRange } from './media-range.ts';
 import { av1ContentCodec, hevcContentCodec, vp9ContentCodec } from './mp4-video-codec.ts';
 import { quickTimeChapters, type Mp4Box as Box } from './quicktime-chapters.ts';
 import { inspectStandaloneAudio } from './standalone-audio.ts';
@@ -29,7 +30,7 @@ function mp4Chapters(data: Uint8Array): PlaybackChapter[] | undefined {
 }
 
 /** Probe codecs without loading their samples, including when moov follows a multi-gigabyte mdat. */
-async function mp4Tracks(file: Blob): Promise<Tracks | undefined> {
+async function mp4Tracks(file: Pick<Blob, 'size'> & { slice(start: number, end: number): Pick<Blob, 'arrayBuffer'> }, chaptersOnly = false): Promise<Tracks | undefined> {
   let remaining = 512;
   const bytes = async (start: number, end: number) => new Uint8Array(await file.slice(start, end).arrayBuffer());
   async function* boxes(start: number, end: number): AsyncGenerator<Box> {
@@ -68,6 +69,7 @@ async function mp4Tracks(file: Blob): Promise<Tracks | undefined> {
     if (kind === 'text' || kind === 'sbtl' || kind === 'subt') text.push({ track, media: mdia });
     if (kind !== 'soun' && kind !== 'vide') continue;
     playable.push(track);
+    if (chaptersOnly) continue;
     const video = kind === 'vide';
     const minf = await find(mdia, 'minf'), stbl = minf && await find(minf, 'stbl'), stsd = stbl && await find(stbl, 'stsd');
     if (!stsd || stsd.data + 8 > stsd.end) return;
@@ -137,7 +139,7 @@ async function mp4Tracks(file: Blob): Promise<Tracks | undefined> {
     if (!entries || entries !== new DataView((await bytes(stsd.data + 4, stsd.data + 8)).buffer).getUint32(0)) return;
     if (video) tracks.video = true; else tracks.audioTrackCount++;
   }
-  if (remaining <= 0 || !tracks.codecs.length) return;
+  if (remaining <= 0 || (chaptersOnly ? !playable.length : !tracks.codecs.length)) return;
   const chpl = userData && await find(userData, 'chpl');
   // Both the chapter count and each UTF-8 title length fit in a single byte.
   if (chpl && chpl.end - chpl.data <= 9 + 255 * (9 + 255)) {
@@ -148,6 +150,48 @@ async function mp4Tracks(file: Blob): Promise<Tracks | undefined> {
     if (remaining > 0) tracks.chapters = chapters;
   }
   return tracks;
+}
+
+/** Older catalogs may omit M4B chapters. Skip the audio payload by
+ * following MP4 box extents and cache only the pages that contain metadata. */
+export async function inspectBookChapters(address: string, signal: AbortSignal) {
+  const url = new URL(address);
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return;
+  const block = 64 * 1024;
+  const pages = new Map<number, Uint8Array>();
+  let version: { size: number; etag: string | null } | undefined;
+  async function page(index: number) {
+    signal.throwIfAborted();
+    const cached = pages.get(index);
+    if (cached) return cached;
+    if (pages.size >= 64) throw new RangeError('Chapter metadata exceeds the read budget');
+    const start = index * block, end = Math.min(start + block, version?.size ?? Infinity) - 1;
+    const headers = new Headers({ Range: 'bytes=' + start + '-' + end });
+    if (version?.etag && !version.etag.startsWith('W/')) headers.set('If-Range', version.etag);
+    const response = await fetch(url, { signal, headers, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' });
+    const data = await readMediaRange(response, start, end, version);
+    version ??= { size: data.size, etag: data.etag };
+    pages.set(index, data.bytes);
+    return data.bytes;
+  }
+  const header = await page(0);
+  if (!version || header.length < 8 || !['ftyp', 'wide', 'free', 'moov', 'mdat', 'skip'].includes(ascii.decode(header.subarray(4, 8)))) return;
+  const { size } = version;
+  const tracks = await mp4Tracks({ size, slice(start, end) {
+    if (start < 0 || end < start || end > size || end - start > block * 16) throw new RangeError('Invalid chapter range');
+    return { async arrayBuffer() {
+      const result = new Uint8Array(end - start);
+      for (let cursor = start; cursor < end;) {
+        const chunk = await page(Math.floor(cursor / block));
+        const offset = cursor % block, count = Math.min(chunk.length - offset, end - cursor);
+        if (count < 1) throw new RangeError('Incomplete chapter data');
+        result.set(chunk.subarray(offset, offset + count), cursor - start);
+        cursor += count;
+      }
+      return result.buffer;
+    } };
+  } }, true);
+  return tracks?.chapters;
 }
 
 function aacObjectType(data: Uint8Array) {
