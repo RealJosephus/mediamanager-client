@@ -6,7 +6,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { LibraryHost } from './library-host-port';
 import { queryDepth, type DepthChoice } from './spatial-depth';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
-import { circularLensDegrees, detectHeadsetLayout, packings as packingOptions, screens as screenOptions, type Packing, type SavedHeadsetLayout, type Screen } from './headset-layout';
+import { circularLensDegrees, circularLensModel, detectHeadsetLayout, lensFields, packings as packingOptions, screens as screenOptions,
+  type LensModel, type Packing, type SavedHeadsetLayout, type Screen } from './headset-layout';
 
 export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, projectionMode, displayAspect, hasSubtitles, spatialDepthAvailable, saved, loading, save, enter }: {
   host?: LibraryHost; scope?: string;
@@ -47,13 +48,16 @@ export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, 
   const depth = canConvert && plugins.find(p => p.id === selectedId);
   const [widthMetres, setWidthMetres] = useState(2.4), [distanceMetres, setDistanceMetres] = useState(2);
   const [arcDegrees, setArcDegrees] = useState(70);
+  const [selectedLens, selectLens] = useState<LensModel>();
   const [lensChoice, setLensDegrees] = useState<number>();
-  const lensDegrees = lensChoice ?? circularLensDegrees(title) ?? saved?.lensDegrees ?? 180;
+  const lensModel = selectedLens ?? saved?.lensModel ?? circularLensModel(title) ?? 'equidistant';
+  const lensDegrees = Math.min(lensFields[lensModel], lensChoice ?? saved?.lensDegrees ?? circularLensDegrees(title) ?? 180);
   const [convergenceChoice, setConvergenceDegrees] = useState<number>();
   const convergenceDegrees = convergenceChoice ?? saved?.convergenceDegrees ?? 0;
   const [saving, setSaving] = useState(false);
   const layout: SavedHeadsetLayout | null = projection && packing ? {
     projection, packing, swapEyes, lensDegrees: projection === 'fisheye' ? lensDegrees : undefined,
+    lensModel: projection === 'fisheye' ? lensModel : undefined,
     convergenceDegrees: packing === 'mono' ? 0 : convergenceDegrees,
   } : null;
   async function persist(value: SavedHeadsetLayout | null) {
@@ -61,7 +65,7 @@ export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, 
     try {
       if (await save(value) && !value) {
         setScreenChoice('auto'); setPackingChoice('auto'); setEyeChoice(undefined);
-        setLensDegrees(undefined); setConvergenceDegrees(undefined);
+        selectLens(undefined); setLensDegrees(undefined); setConvergenceDegrees(undefined);
       }
     } finally { setSaving(false); }
   }
@@ -106,9 +110,18 @@ export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, 
     {projection === 'cylinder' && <label>{t('vr:screenArc')} <input type="range" min="20" max="160" step="1" value={arcDegrees}
       aria-valuetext={t('vr:degrees', { value: arcDegrees })} onChange={e => setArcDegrees(e.target.valueAsNumber)} />
       <output>{t('vr:shortDegrees', { value: arcDegrees })}</output></label>}
-    {projection === 'fisheye' && <label>{t('vr:lensField')} <input type="range" min="180" max="220" step="1" value={lensDegrees}
-      aria-valuetext={t('vr:degrees', { value: lensDegrees })} onChange={e => setLensDegrees(e.target.valueAsNumber)} />
-      <output>{t('vr:shortDegrees', { value: lensDegrees })}</output></label>}
+    {projection === 'fisheye' && <>
+      <ChoiceMenu<LensModel> label={t('vr:lensModel')} value={lensModel} onChange={value => {
+        selectLens(value); setLensDegrees(value === 'equidistant' ? lensDegrees : lensFields[value]);
+      }} choices={[
+        { value: 'equidistant', label: t('vr:equidistant') }, { value: 'mkx200', label: 'iZugar MKX200' },
+        { value: 'mkx22', label: 'iZugar MKX22 / MKX220' }, { value: 'vrca220', label: 'DZO VRCA220' },
+        { value: 'rf52', label: 'Canon RF 5.2 mm' },
+      ]} />
+      <label>{t('vr:lensField')} <input type="range" min="180" max={lensFields[lensModel]} step="1" value={lensDegrees}
+        aria-valuetext={t('vr:degrees', { value: lensDegrees })} onChange={e => setLensDegrees(e.target.valueAsNumber)} />
+        <output>{t('vr:shortDegrees', { value: lensDegrees })}</output></label>
+    </>}
     {hasSubtitles && <>
       <SettingSwitch label={t('vr:showSubtitles')} checked={subtitles} onChange={setSubtitles} />
       {subtitles && <label>{t('vr:subtitleDistance')} <input type="range" min="0.5" max="6" step="0.1" value={subtitleDistance}

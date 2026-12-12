@@ -9,8 +9,10 @@ export const packings = [{ value: 'mono', label: 'vr:mono' }, { value: 'full-sbs
   { value: 'half-tab', label: 'vr:halfTopBottom' }] as const;
 export type Screen = typeof screens[number]['value'];
 export type Packing = typeof packings[number]['value'];
+export const lensFields = { equidistant: 220, mkx200: 200, mkx22: 220, vrca220: 220, rf52: 190 } as const;
+export type LensModel = keyof typeof lensFields;
 export interface SavedHeadsetLayout {
-  projection: Screen; packing: Packing; swapEyes: boolean; lensDegrees?: number; convergenceDegrees: number;
+  projection: Screen; packing: Packing; swapEyes: boolean; lensDegrees?: number; lensModel?: LensModel; convergenceDegrees: number;
 }
 
 type Axis = 'sbs' | 'tab';
@@ -23,7 +25,18 @@ const stereoModes = new Map<string, Axis>([['sbs2l', 'sbs'], ['sbs2r', 'sbs'], [
 const projections = new Map<string, Screen>([['rectilinear', 'flat'], ['equirectangular', '360'], ['half-equirectangular', '180'],
   ['fisheye', 'fisheye'], ['cubemap', 'cubemap']]);
 
-// Filename conventions describe the capture field and stereo axis, not calibration coefficients.
+// Only an unambiguous lens name selects a calibrated curve. A field alone
+// cannot distinguish iZugar and DZO cameras that both capture 220 degrees.
+export function circularLensModel(title: string): LensModel | undefined {
+  const known = new Set<LensModel>();
+  for (const token of title.toLowerCase().split(/[^a-z0-9]+/)) {
+    if (token === 'mkx220' || token === 'mkx22') known.add('mkx22');
+    else if (token === 'mkx200' || token === 'rf52' || token === 'vrca220') known.add(token);
+  }
+  const model = known.size === 1 ? known.values().next().value : undefined;
+  return model && dualLens(title) === lensFields[model] ? model : undefined;
+}
+
 const dualLensFields = new Map([
   ['f180', 180], ['180f', 180], ['fisheye190', 190], ['rf52', 190],
   ['mkx200', 200], ['mkx22', 220], ['mkx220', 220], ['vrca220', 220],

@@ -37,6 +37,11 @@ final class PanoramaRenderer implements AutoCloseable {
     private boolean presented, closed;
 
     PanoramaRenderer(AssetManager assets, Surface target, int width, int height, int packing, int projection, float degrees, int padding) {
+        this(assets, target, width, height, packing, projection, degrees, padding, null);
+    }
+
+    PanoramaRenderer(AssetManager assets, Surface target, int width, int height, int packing, int projection, float degrees, int padding,
+                     String lensModel) {
         columns = packing == 1 || packing == 2 ? 2 : 1;
         rows = packing == 3 || packing == 4 ? 2 : 1;
         int[] output = ProjectionMesh.outputSize(width, height, packing, projection);
@@ -63,7 +68,7 @@ final class PanoramaRenderer implements AutoCloseable {
             if (!eglQuerySurface(display, window, EGL_WIDTH, id, 0) || id[0] != this.width ||
                 !eglQuerySurface(display, window, EGL_HEIGHT, id, 0) || id[0] != this.height)
                 throw new IllegalStateException("The compositor surface dimensions differ from the packed panorama");
-            ProjectionMesh mesh = new ProjectionMesh(projection, degrees);
+            ProjectionMesh mesh = new ProjectionMesh(projection, degrees, lensModel);
             program = glCreateProgram();
             attach(GL_VERTEX_SHADER, shaderText(assets, "panorama.vert"));
             attach(GL_FRAGMENT_SHADER, shaderText(assets, projection == ProjectionMesh.FISHEYE ? "fisheye.frag" : "cubemap.frag"));

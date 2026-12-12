@@ -7,6 +7,11 @@ CREATE TABLE IF NOT EXISTS headset_layout (
     convergence_degrees REAL NOT NULL CHECK (convergence_degrees BETWEEN -2 AND 2)
 ) WITHOUT ROWID;
 
+CREATE TABLE IF NOT EXISTS headset_lens (
+    document TEXT PRIMARY KEY NOT NULL REFERENCES headset_layout(document) ON DELETE CASCADE,
+    model TEXT NOT NULL CHECK (model IN ('equidistant', 'mkx200', 'mkx22', 'vrca220', 'rf52'))
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS connection_slot (
     slot_id TEXT PRIMARY KEY NOT NULL CHECK (length(slot_id) > 0),
     plugin_id TEXT NOT NULL CHECK (length(plugin_id) > 0),

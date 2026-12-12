@@ -20,12 +20,13 @@ public final class LayoutActivity extends Activity {
         String left = "content://first/document/Movies%2FCliffs.mp4", right = "content://second/document/Movies%2FCliffs.mp4";
         int writer = getIntent().getIntExtra("writer", 0);
         JSONObject lens = new JSONObject().put("projection", "fisheye").put("packing", "half-sbs")
-            .put("swapEyes", true).put("lensDegrees", 205).put("convergenceDegrees", -1.5);
+            .put("swapEyes", true).put("lensDegrees", 205).put("lensModel", "vrca220").put("convergenceDegrees", -1.5);
         if (writer == 0) {
             QuestStreamLeaseCheck.run();
             HeadsetLayouts.write(database, left, lens.toString());
             lens.put("projection", "eac");
             lens.remove("lensDegrees");
+            lens.remove("lensModel");
             HeadsetLayouts.write(database, right, lens.toString());
             Log.i("MMLayouts", "Wrote movie layouts in process " + Process.myPid());
             return;
@@ -33,6 +34,7 @@ public final class LayoutActivity extends Activity {
         if (writer == Process.myPid()) throw new AssertionError("The writer process still owns the database");
         JSONObject restored = new JSONObject(HeadsetLayouts.read(database, left));
         if (!"fisheye".equals(restored.getString("projection")) || restored.getInt("lensDegrees") != 205
+                || !"vrca220".equals(restored.getString("lensModel"))
             || !restored.getBoolean("swapEyes") || restored.getDouble("convergenceDegrees") != -1.5)
             throw new AssertionError(restored);
         try {

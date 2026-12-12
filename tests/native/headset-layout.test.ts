@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { allowsDepthFromSource, circularLensDegrees, detectHeadsetLayout } from '../../apps/web/src/headset-layout.ts';
+import { allowsDepthFromSource, circularLensDegrees, circularLensModel, detectHeadsetLayout } from '../../apps/web/src/headset-layout.ts';
 import type { SavedHeadsetLayout } from '../../apps/web/src/headset-layout.ts';
+
+test('only an unambiguous lens name applies an optical calibration', () => {
+  for (const [title, lens] of [['film.MKX200.mp4', 'mkx200'], ['trip_MKX22', 'mkx22'], ['Ocean MKX220.mov', 'mkx22'],
+    ['reef.VRCA220.avi', 'vrca220'], ['camera-rf52', 'rf52']] as const)
+    assert.equal(circularLensModel(title), lens);
+  for (const title of ['FISHEYE220', 'MKX22_VRCA220', 'VRCA220_RF52', 'clip.MKX200B.mp4'])
+    assert.equal(circularLensModel(title), undefined);
+});
 
 test('network packing fills missing container metadata and excludes stereo or panoramic sources from conversion', () => {
   const saved: SavedHeadsetLayout = { projection: 'flat', packing: 'full-sbs', swapEyes: true, convergenceDegrees: 0 };

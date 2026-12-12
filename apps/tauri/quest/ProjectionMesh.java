@@ -19,6 +19,24 @@ final class ProjectionMesh {
     }
 
     ProjectionMesh(int projection, float degrees) {
+        this(projection, degrees, null);
+    }
+
+    // Radial fits in radians from Paul Bourke's fisheye measurements
+    // https://paulbourke.net/dome/fisheyecorrect/ (also tabulated in hemispheR).
+    // The RF 5.2 mm fit is linear. Its constant factor cancels on normalization.
+    private static double distance(String model, double angle) {
+        switch (model) {
+            case "mkx200": return angle * (0.5898 + angle * (-0.0133 + angle * (0.0193 - angle * 0.0099)));
+            case "mkx22": return angle * (0.6622 + angle * (-0.0163 + angle * (0.0029 - angle * 0.0169)));
+            case "vrca220": return angle * (0.6984 + angle * (0.0173 + angle * (-0.0421 - angle * 0.0080)));
+            case "equidistant":
+            case "rf52": return angle;
+            default: throw new IllegalArgumentException("Unknown fisheye lens model");
+        }
+    }
+
+    ProjectionMesh(int projection, float degrees, String lensModel) {
         boolean circular = projection == FISHEYE;
         if (!circular && projection != CUBEMAP && projection != EAC && projection != CUBEMAP_1X6)
             throw new IllegalArgumentException("Unknown projection mesh");
@@ -26,6 +44,10 @@ final class ProjectionMesh {
         boolean hemisphere = circular && degrees == 180;
         double span = hemisphere ? Math.PI : 2 * Math.PI;
         double halfLens = Math.toRadians(degrees / 2);
+        String model = lensModel != null ? lensModel : "equidistant";
+        if (circular && ((model.equals("rf52") && degrees > 190) || (model.equals("mkx200") && degrees > 200)))
+            throw new IllegalArgumentException("The selected angle exceeds the lens field");
+        double rim = circular ? distance(model, halfLens) : 1;
         int columns = hemisphere ? 90 : 180, rows = 90, stride = columns + 1;
         vertices = new float[stride * (rows + 1) * 5];
         int vertex = 0;
@@ -39,10 +61,13 @@ final class ProjectionMesh {
                 vertices[vertex++] = (float)y;
                 if (circular) {
                     double length = Math.hypot(dx, dy);
-                    double radius = Math.atan2(length, dz) / halfLens;
+                    double angle = Math.atan2(length, dz);
+                    // Normalize cropped lenses at the visible rim. Never extrapolate
+                    // the measured polynomial into the masked rear hemisphere.
+                    double radius = angle <= halfLens ? distance(model, angle) / rim : angle / halfLens;
                     vertices[vertex++] = length < 1e-8 ? 0 : (float)(dx * radius / length);
                     vertices[vertex++] = length < 1e-8 ? 0 : (float)(dy * radius / length);
-                    vertices[vertex++] = (float)radius;
+                    vertices[vertex++] = (float)(angle / halfLens);
                 } else {
                     vertices[vertex++] = (float)dx;
                     vertices[vertex++] = (float)dy;

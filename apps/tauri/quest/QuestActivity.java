@@ -155,7 +155,8 @@ public final class QuestActivity extends Activity {
                 depthSessionNs = SystemClock.elapsedRealtimeNanos();
             } else if (projection >= ProjectionMesh.FISHEYE) {
                 panorama = new PanoramaRenderer(getAssets(), surface, request.getIntExtra("width", 0), request.getIntExtra("height", 0),
-                    request.getIntExtra("packing", 0), projection, request.getFloatExtra("lensDegrees", 180), request.getIntExtra("cubePadding", 0));
+                    request.getIntExtra("packing", 0), projection, request.getFloatExtra("lensDegrees", 180), request.getIntExtra("cubePadding", 0),
+                    request.getStringExtra("lensModel"));
                 input = panorama.input();
             }
             player = PlaybackSurface.attach(input, subtitles, false);

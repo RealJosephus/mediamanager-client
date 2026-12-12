@@ -282,6 +282,7 @@ async fn enter_immersive(
     distance_metres: f64,
     arc_degrees: f64,
     lens_degrees: Option<f64>,
+    lens_model: Option<String>,
     convergence_degrees: Option<f64>,
     subtitle_distance_metres: Option<f64>,
     surroundings: Option<bool>,
@@ -299,6 +300,7 @@ async fn enter_immersive(
             "widthMetres": width_metres, "distanceMetres": distance_metres, "arcDegrees": arc_degrees,
             "convergenceDegrees": convergence_degrees.unwrap_or(0.0), "subtitleDistanceMetres": subtitle_distance_metres,
             "lensDegrees": lens_degrees.unwrap_or(180.0), "surroundings": surroundings.unwrap_or(false),
+            "lensModel": lens_model.as_deref().unwrap_or("equidistant"),
             "depth": depth
         }),
     )

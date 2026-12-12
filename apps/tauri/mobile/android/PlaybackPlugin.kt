@@ -501,7 +501,16 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         val distanceMetres = args.getDouble("distanceMetres")
         val arcDegrees = args.getDouble("arcDegrees")
         val lensDegrees = args.optDouble("lensDegrees", 180.0)
-        require(projection != 4 || lensDegrees in 180.0..220.0) { "Choose a circular lens field of view from 180 to 220 degrees" }
+        val lensModel = args.optString("lensModel", "equidistant")
+        if (projection == 4) {
+            val maximum = when (lensModel) {
+                "rf52" -> 190.0
+                "mkx200" -> 200.0
+                "equidistant", "mkx22", "vrca220" -> 220.0
+                else -> throw IllegalArgumentException("Unknown fisheye lens model")
+            }
+            require(lensDegrees in 180.0..maximum) { "The chosen field of view exceeds the lens coverage" }
+        }
         val padding = if (projection == 5 && info.optString("projection") == "cubemap") info.optLong("cubePadding", 0) else 0
         val eyeWidth = width / (if (packing == 1 || packing == 2) 2 else 1)
         val eyeHeight = info.getInt("height") / (if (packing == 3 || packing == 4) 2 else 1)
@@ -535,6 +544,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             .putExtra("widthMetres", widthMetres.toFloat()).putExtra("distanceMetres", distanceMetres.toFloat())
             .putExtra("arcDegrees", arcDegrees.toFloat())
             .putExtra("lensDegrees", lensDegrees.toFloat())
+            .putExtra("lensModel", lensModel)
             .putExtra("cubePadding", padding.toInt())
             .putExtra("convergenceDegrees", convergenceDegrees.toFloat())
             .putExtra("subtitleTrack", selectedSubtitle).putExtra("subtitleDistanceMetres", subtitleDistance.toFloat())

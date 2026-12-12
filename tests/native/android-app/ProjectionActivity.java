@@ -82,6 +82,11 @@ public final class ProjectionActivity extends Activity {
             verify("lens-hsbs.mp4", 256, 256, 2, ProjectionMesh.FISHEYE, 200, 0);
             verify("lens-tab.mp4", 256, 512, 3, ProjectionMesh.FISHEYE, 220, 0);
             verify("lens-htab.mp4", 256, 256, 4, ProjectionMesh.FISHEYE, 220, 0);
+            // Inverse angles at r = hypot(49, 70) / 128, in radians.
+            verify("lens-sbs.mp4", 512, 256, 1, ProjectionMesh.FISHEYE, 200, 0, "mkx200", 1.14058452);
+            verify("lens-sbs.mp4", 512, 256, 1, ProjectionMesh.FISHEYE, 220, 0, "mkx22", 1.06586833);
+            verify("lens-tab.mp4", 256, 512, 3, ProjectionMesh.FISHEYE, 220, 0, "vrca220", 1.00106012);
+            verify("lens-hsbs.mp4", 256, 256, 2, ProjectionMesh.FISHEYE, 190, 0, "rf52", 1.10683320);
             verify("cube-sphere.mp4", 384, 256, 0, ProjectionMesh.CUBEMAP, 0, 4);
             verify("strip-sphere.mp4", 128, 768, 0, ProjectionMesh.CUBEMAP_1X6, 0, 0);
             verify("strip-sbs-sphere.mp4", 256, 766, 1, ProjectionMesh.CUBEMAP_1X6, 0, 0);
@@ -186,33 +191,39 @@ public final class ProjectionActivity extends Activity {
     }
 
     private void verify(String name, int width, int height, int packing, int projection, int field, int padding) throws Exception {
+        verify(name, width, height, packing, projection, field, padding, null, Math.toRadians(field / 2.0) * Math.hypot(49, 70) / 128);
+    }
+
+    private void verify(String name, int width, int height, int packing, int projection, int field, int padding,
+                        String lens, double angle) throws Exception {
         File movie = movieFile(name);
+        if (lens != null) name += " " + lens;
         int[] size = ProjectionMesh.outputSize(width, height, packing, projection);
         try (ImageReader output = ImageReader.newInstance(size[0], size[1], PixelFormat.RGBA_8888, 3,
                  HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN);
-             PanoramaRenderer renderer = new PanoramaRenderer(getAssets(), output.getSurface(), width, height, packing, projection, field, padding)) {
+             PanoramaRenderer renderer = new PanoramaRenderer(getAssets(), output.getSurface(), width, height, packing, projection, field, padding, lens)) {
             long player = PlaybackSurface.attach(renderer.input(), null, true);
             try {
                 PlaybackSurface.videoOutput(player, true);
                 PlaybackSurface.load(player, movie.getAbsolutePath(), 0.5, true);
                 boolean cubemap = projection != ProjectionMesh.FISHEYE;
-                sample(name, player, renderer, output, packing, field, cubemap, false);
+                sample(name, player, renderer, output, packing, field, cubemap, false, angle);
                 PlaybackSurface.seekTo(player, 2.5);
-                sample(name, player, renderer, output, packing, field, cubemap, true);
+                sample(name, player, renderer, output, packing, field, cubemap, true, angle);
                 if (projection == ProjectionMesh.CUBEMAP_1X6) {
                     PlaybackSurface.seekTo(player, 0.5);
-                    sample(name, player, renderer, output, packing, field, cubemap, false);
+                    sample(name, player, renderer, output, packing, field, cubemap, false, angle);
                 }
             } finally { PlaybackSurface.release(player); }
         }
     }
 
     private static void sample(String name, long player, PanoramaRenderer renderer, ImageReader output,
-                               int packing, int field, boolean cubemap, boolean sought) throws Exception {
+                               int packing, int field, boolean cubemap, boolean sought, double angle) throws Exception {
         int otherX = packing == 1 || packing == 2 ? 256 : 0, otherY = packing == 3 || packing == 4 ? 256 : 0;
         // Project the known marker at (177, 58) forward from the original circular image.
         // The production mesh goes in the opposite direction, from longitude/latitude to the lens.
-        double radius = Math.hypot(49, 70), angle = Math.toRadians(field / 2.0) * radius / 128;
+        double radius = Math.hypot(49, 70);
         double longitude = Math.atan2(49 / radius * Math.sin(angle), Math.cos(angle));
         double latitude = Math.asin(70 / radius * Math.sin(angle));
         int upperX = (int)(128 + longitude * (field == 180 ? 256 : 128) / Math.PI);

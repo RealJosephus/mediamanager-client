@@ -17,6 +17,8 @@ pub struct HeadsetLayout {
     pub swap_eyes: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lens_degrees: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lens_model: Option<String>,
     pub convergence_degrees: f64,
 }
 
@@ -168,8 +170,8 @@ impl MediaStore {
     pub fn headset_layout(&self, document: &str) -> Result<Option<HeadsetLayout>> {
         self.0
             .query_row(
-                "SELECT projection, packing, swap_eyes, lens_degrees, convergence_degrees
-             FROM headset_layout WHERE document = ?1",
+                "SELECT projection, packing, swap_eyes, lens_degrees, convergence_degrees, model
+             FROM headset_layout LEFT JOIN headset_lens USING (document) WHERE document = ?1",
                 [document],
                 |row| {
                     Ok(HeadsetLayout {
@@ -178,6 +180,7 @@ impl MediaStore {
                         swap_eyes: row.get(2)?,
                         lens_degrees: row.get(3)?,
                         convergence_degrees: row.get(4)?,
+                        lens_model: row.get(5)?,
                     })
                 },
             )
@@ -191,13 +194,36 @@ impl MediaStore {
                     "convergence_degrees must be finite".into(),
                 ));
             }
-            self.0.execute(
+            let transaction = self.0.unchecked_transaction()?;
+            transaction.execute(
                 "INSERT INTO headset_layout (document, projection, packing, swap_eyes, lens_degrees, convergence_degrees)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(document) DO UPDATE SET
                  projection = excluded.projection, packing = excluded.packing, swap_eyes = excluded.swap_eyes,
                  lens_degrees = excluded.lens_degrees, convergence_degrees = excluded.convergence_degrees",
                 params![document, layout.projection, layout.packing, layout.swap_eyes, layout.lens_degrees, layout.convergence_degrees],
             )?;
+            if let Some(model) = &layout.lens_model {
+                let max_angle = match model.as_str() {
+                    "rf52" => 190,
+                    "mkx200" => 200,
+                    _ => 220,
+                };
+                if layout.projection != "fisheye"
+                    || layout.lens_degrees.is_none_or(|angle| angle > max_angle)
+                {
+                    return Err(rusqlite::Error::InvalidParameterName(
+                        "Invalid angle for lens_model".into(),
+                    ));
+                }
+                transaction.execute(
+                    "INSERT INTO headset_lens (document, model) VALUES (?1, ?2)
+                     ON CONFLICT(document) DO UPDATE SET model = excluded.model",
+                    params![document, model],
+                )?;
+            } else {
+                transaction.execute("DELETE FROM headset_lens WHERE document = ?1", [document])?;
+            }
+            transaction.commit()?;
         } else {
             self.0
                 .execute("DELETE FROM headset_layout WHERE document = ?1", [document])?;
@@ -220,6 +246,7 @@ mod tests {
             packing: "full-tab".into(),
             swap_eyes: true,
             lens_degrees: None,
+            lens_model: None,
             convergence_degrees: 0.5,
         };
         db.set_headset_layout("movie", Some(&layout)).unwrap();
@@ -249,11 +276,13 @@ mod tests {
             packing: "half-sbs".into(),
             swap_eyes: true,
             lens_degrees: Some(205),
+            lens_model: Some("mkx22".into()),
             convergence_degrees: -1.5,
         };
         let mut cube = lens.clone();
         cube.projection = "cubemap".into();
         cube.lens_degrees = None;
+        cube.lens_model = None;
         {
             let db = MediaStore::open(&file).unwrap();
             assert_eq!(db.headset_layout(first).unwrap(), None);
@@ -264,6 +293,15 @@ mod tests {
         let other = MediaStore::open(&file).unwrap();
         assert_eq!(db.headset_layout(first).unwrap().as_ref(), Some(&lens));
         for invalid in [
+            HeadsetLayout {
+                lens_model: Some("rf52".into()),
+                ..lens.clone()
+            },
+            HeadsetLayout {
+                lens_model: Some("unknown".into()),
+                swap_eyes: false,
+                ..lens.clone()
+            },
             HeadsetLayout {
                 projection: "unrecognized".into(),
                 ..lens.clone()

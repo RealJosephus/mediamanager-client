@@ -26,6 +26,8 @@
   "screenArc": "Screen arc",
   "stereoConvergence": "Stereo convergence",
   "lensField": "Lens field of view",
+  "lensModel": "Lens model",
+  "equidistant": "Equidistant fisheye",
   "showSubtitles": "Show subtitles",
   "subtitleDistance": "Subtitle distance",
   "showSurroundings": "Show surroundings",
