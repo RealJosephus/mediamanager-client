@@ -143,3 +143,10 @@ assert np.array_equal(large[0], large[2]), "The repeated movie frame changed aft
 print("Both 1024x576 eyes preserve single source scanlines with 512x288 depth and an independent caption layer")
 PY
 echo 'Verified a cold HTTPS model install and offline restart, libmpv, MediaCodec, continuous 25 fps input, backward seeks, surface recreation, timed audio, spatial captions, 1024x576 eyes and a separate immersive playback process. No XR compositor is present.' >> "$GITHUB_STEP_SUMMARY"
+if [[ "${MM_EMULATOR_SOAK:-false}" == true ]]; then
+  # Mux one continuous timeline. Player loops or seeks would hide lifetime and clock bugs.
+  mkdir -p "$out/soak"
+  ffmpeg -v error -stream_loop -1 -i "$out/continuous.mkv" -f lavfi -i "sine=f=660:r=48000:d=1824" \
+    -map 0:v -map 1:a -c:v copy -c:a flac -ac 2 -t 1824 "$out/session.mkv"
+  python3 "$src/soak.py" "$out/session.mkv" "$out/soak"
+fi

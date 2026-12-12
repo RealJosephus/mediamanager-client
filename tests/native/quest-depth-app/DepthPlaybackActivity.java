@@ -32,6 +32,8 @@ public final class DepthPlaybackActivity extends Activity {
     private static final String TAG = "MMDepthPlayback";
     private static final int WIDTH = 512, HEIGHT = 288, PERIOD = 500000;
     private Uri document;
+    private QuestStreamLease lease;
+    private volatile int clockSamples, outcome = -1;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -70,6 +72,10 @@ public final class DepthPlaybackActivity extends Activity {
             files = DepthModelFiles.install(getFilesDir(), assets, plugin, () -> false);
         } finally { StrictMode.setThreadPolicy(saved); }
         Log.i(TAG, "Reopened the verified model without network access");
+        if (getIntent().hasExtra("soakPort")) {
+            runNetworkSession(files, getIntent().getIntExtra("soakPort", 0));
+            return;
+        }
         long model = QuestDepth.openModel(files.graph.getPath(), files.weights.getPath(), files.input, files.output,
             plugin.width, plugin.height, getAssets(), plugin.preprocess, 1, 2);
         try (FileOutputStream pairs = openFileOutput("eyes.rgba", MODE_PRIVATE);
@@ -83,18 +89,47 @@ public final class DepthPlaybackActivity extends Activity {
         }
         document = FixtureDocuments.publish(getContentResolver(), new File(getFilesDir(), "continuous.mkv"),
             "Depth session.mkv", "video/x-matroska");
-        Intent request = new Intent(this, DepthSessionActivity.class).setData(document)
+        Intent request = sessionRequest(files).setData(document)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .putExtra("audioDelay", 12.5).putExtra("subtitleDelay", -125.0);
+        runOnUiThread(() -> startActivityForResult(request, 1));
+    }
+
+    private Intent sessionRequest(DepthModelFiles files) {
+        Intent request = new Intent(this, DepthSessionActivity.class)
             .putExtra("width", WIDTH).putExtra("height", HEIGHT).putExtra("paused", true)
-            .putExtra("audioDelay", 12.5).putExtra("subtitleDelay", -125.0)
             .putExtra("audioTrack", 1).putExtra("ownerPid", android.os.Process.myPid());
         QuestActivity.configureDepth(request, files, MediaFormat.COLOR_STANDARD_BT709, MediaFormat.COLOR_RANGE_LIMITED,
             40000, 1.0f);
-        runOnUiThread(() -> startActivityForResult(request, 1));
+        return request;
+    }
+
+    private void runNetworkSession(DepthModelFiles files, int port) {
+        require(port > 0 && port <= 65535, "Invalid local range server");
+        Bundle source = new Bundle();
+        source.putString("url", "http://127.0.0.1:" + port + "/session.mkv");
+        lease = new QuestStreamLease(source, System.currentTimeMillis() + 3600000,
+            new QuestStreamLease.Clock(0, 1824, true, false), new QuestStreamLease.Listener() {
+                public void sampled(QuestStreamLease active) { clockSamples++; }
+                public void finished(QuestStreamLease active, int result) { outcome = result; }
+            });
+        Intent request = sessionRequest(files).putExtra("soak", true).putExtra("duration", 1824.0);
+        lease.attachTo(request);
+        runOnUiThread(() -> startActivityForResult(request, 2));
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent result) {
         super.onActivityResult(requestCode, resultCode, result);
+        if (requestCode == 2) {
+            require(resultCode == RESULT_OK && result != null && result.getData() == null &&
+                !result.hasExtra(QuestStreamLease.EXTRA) && !result.hasExtra("url"), "Unexpected network result");
+            QuestStreamLease.Clock clock = lease.clock();
+            require(!lease.claimed() && outcome == QuestStreamLease.RETURNED && clock.ended && clockSamples >= 1800 &&
+                clock.time >= 1823 && clock.time <= 1824.1 && result.getDoubleExtra("position", -1) == clock.time &&
+                result.getBooleanExtra("paused", false), "Incomplete network session at " + clock.time + " outcome=" + outcome);
+            Log.i(TAG, "Returned long network session at " + clock.time + " samples=" + clockSamples);
+            return;
+        }
         try {
             require(requestCode == 1 && resultCode == RESULT_OK && result != null && document.equals(result.getData()),
                 "Missing immersive activity result");

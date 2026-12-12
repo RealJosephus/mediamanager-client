@@ -25,7 +25,8 @@ public final class DepthSessionActivity extends QuestActivity {
                  HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN)) {
             if (!startVideo(output.getSurface(), null, 0, 0)) return "Could not attach the immersive surfaces";
             try {
-                long deadline = SystemClock.uptimeMillis() + 90000;
+                boolean soak = getIntent().getBooleanExtra("soak", false);
+                long deadline = SystemClock.uptimeMillis() + (soak ? 2400000 : 90000);
                 long lastSample = 0;
                 boolean running = false;
                 while (SystemClock.uptimeMillis() < deadline) {
@@ -37,7 +38,7 @@ public final class DepthSessionActivity extends QuestActivity {
                             recordDepth(0, 0); // Keep the actual count of XR frames at zero.
                             if (shouldExit(true)) return "Could not resume the paused movie";
                             running = true;
-                        } else if (image != null && running && SystemClock.uptimeMillis() - lastSample >= 250) {
+                        } else if (image != null && running && SystemClock.uptimeMillis() - lastSample >= (soak ? 1000 : 250)) {
                             recordDepth(0, 0);
                             lastSample = SystemClock.uptimeMillis();
                         }

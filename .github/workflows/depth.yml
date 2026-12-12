@@ -33,6 +33,11 @@ on:
       - 'tests/mobile/enable-emulator-kvm.sh'
       - 'tests/native/zipdepth-*'
   workflow_dispatch:
+    inputs:
+      emulator_soak:
+        description: Run an additional 30-minute Android network depth session without an XR compositor
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -212,6 +217,8 @@ jobs:
           abi: x86_64
       - name: Verify decoded GPU tensors, scene cuts and libmpv stereo output on Android 16
         if: matrix.abi == 'x86_64'
+        env:
+          MM_EMULATOR_SOAK: ${{ inputs.emulator_soak }}
         run: |
           toolchain="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64"
           node tools/fetch-depth-model.mjs ncnn
@@ -256,3 +263,10 @@ jobs:
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+      - name: Preserve the Android network session measurements
+        if: ${{ !cancelled() && matrix.abi == 'x86_64' && inputs.emulator_soak }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-emulator-depth-session
+          path: ${{ runner.temp }}/depth-app/soak/
+          if-no-files-found: error
