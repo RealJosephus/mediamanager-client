@@ -33,7 +33,7 @@ async function eventually(description, read) {
   assert.fail('Timed out waiting for ' + description);
 }
 
-test('upstream source respects playback authorization and persists supported sessions', { timeout: 330_000 }, async t => {
+test('upstream source plays real media and persists per-account sessions', { timeout: 330_000 }, async t => {
   assert.ok(Object.hasOwn(plugins, kind) && version && media, 'Expected a server kind, version and media directory');
   const root = new URL(address);
   assert.equal(root.hostname, '127.0.0.1', 'Provision only a disposable loopback server');
@@ -89,14 +89,6 @@ test('upstream source respects playback authorization and persists supported ses
   assert.ok(token);
   const guest = 'Library reader';
   await admin('Users/New', 'POST', { Name: guest });
-  if (kind === 'emby') await t.test('declarative administration on the official server', child =>
-    verifyEmbyAdmin(child, { root, version, admin, eventually, username, password, guest }));
-  if (process.env.SOURCE_BOOKS) {
-    await t.test('book ranges and reading state stay with the originating account', child => verifyUpstreamBooks(child, {
-      kind, version, root, serverId: info.Id, plugin, admin, eventually, guest, directory: process.env.SOURCE_BOOKS,
-      serverDirectory: process.env.SOURCE_SERVER_BOOKS,
-    }));
-  }
   await admin('Library/VirtualFolders?name=Movies&collectionType=movies&refreshLibrary=false', 'POST', {
     LibraryOptions: { PathInfos: [{ Path: process.env.SOURCE_SERVER_MEDIA ?? '/media' }], EnableRealtimeMonitor: false, EnableInternetProviders: false,
       TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: [] }] },
@@ -108,12 +100,8 @@ test('upstream source respects playback authorization and persists supported ses
     return page.Items.some(item => item.Name === title && item.MediaSources?.some(source => source.RunTimeTicks > 0));
   });
 
-  await t.test('sidecar choices follow the edition playback grant', child => verifyUpstreamAudio(child, {
-    root, plugin, guest, eventually, kind, version, storage: createScopedStorage(createMemoryBackend(), 'source-' + kind, 'sidecars'),
-  }));
-
+  // Exercise the first viewer session before other devices, playback or configuration changes.
   const writes = [];
-  let planDenied = false;
   const context = {
     appVersion: '1.0', locale: 'en-US', deviceId: randomUUID(),
     storage: createScopedStorage(createMemoryBackend(), 'source-' + kind, 'reader'),
@@ -126,8 +114,10 @@ test('upstream source respects playback authorization and persists supported ses
       const response = await fetch(url, options);
       if (!response.ok) t.diagnostic(method + ' ' + path + ' returned HTTP ' + response.status);
       if (path.endsWith('/PlaybackInfo') && response.ok) {
-        const info = await response.clone().json();
-        planDenied = info.ErrorCode === 'PlanLimitExceeded' && !info.MediaSources?.length;
+        const { ErrorCode, MediaSources, PlaySessionId } = await response.clone().json();
+        t.diagnostic(JSON.stringify({ operation: 'PlaybackInfo', status: response.status,
+          isPlayback: url.searchParams.get('IsPlayback'), directPlay: url.searchParams.get('EnableDirectPlay'),
+          error: ErrorCode ?? null, sources: MediaSources?.length ?? 0, session: Boolean(PlaySessionId) }));
       }
       return response;
     },
@@ -137,6 +127,31 @@ test('upstream source respects playback authorization and persists supported ses
   t.after(() => reader.signOut());
   assert.equal(initial.userId, reader.userId);
   assert.notEqual(reader.userId, login.User.Id);
+  if (kind === 'emby') {
+    const { Policy } = await (await admin('Users/' + reader.userId)).json();
+    t.diagnostic(JSON.stringify({ administrator: Policy.IsAdministrator, mediaPlayback: Policy.EnableMediaPlayback,
+      simultaneousStreams: Policy.SimultaneousStreamLimit, remoteAccess: Policy.EnableRemoteAccess }));
+    assert.equal(Policy.IsAdministrator, false);
+    assert.equal(Policy.EnableMediaPlayback, true);
+  }
+  await t.test('direct range bytes, progress and per-account resume', child =>
+    verifyDirectPlayback(child, { root, plugin, reader, file, writes, admin, ownerId: login.User.Id }));
+  await t.test('Matroska playback and per-track proxy delivery', child =>
+    checkProfileWindows(child, root, plugin, reader, guest, mkv));
+  await t.test('sidecar choices follow the edition playback grant', child => verifyUpstreamAudio(child, {
+    root, plugin, guest, eventually, kind, version, storage: createScopedStorage(createMemoryBackend(), 'source-' + kind, 'sidecars'),
+  }));
+  if (kind === 'emby') await t.test('declarative administration on the official server', child =>
+    verifyEmbyAdmin(child, { root, version, admin, eventually, username, password, guest }));
+  if (process.env.SOURCE_BOOKS) {
+    await t.test('book ranges and reading state stay with the originating account', child => verifyUpstreamBooks(child, {
+      kind, version, root, serverId: info.Id, plugin, admin, eventually, guest, directory: process.env.SOURCE_BOOKS,
+      serverDirectory: process.env.SOURCE_SERVER_BOOKS,
+    }));
+  }
+});
+
+async function verifyDirectPlayback(t, { root, plugin, reader, file, writes, admin, ownerId }) {
   const { entries, next } = await reader.browseMovies(title, 0);
   assert.equal(next, null);
   assert.deepEqual(entries.map(row => row.title), [title]);
@@ -144,19 +159,7 @@ test('upstream source respects playback authorization and persists supported ses
   const movie = await reader.details(id);
   assert.equal(movie.position, 0);
   assert.ok(Math.abs(movie.duration - 600) < 1);
-  let stream;
-  try {
-    stream = await reader.prepare(id, 0, plugin.playbackTypes);
-  } catch (error) {
-    if (kind !== 'emby' || version !== '4.11.0.24' || !planDenied) throw error;
-    await t.test('server plan denial reaches the client without a media read or playback report', async () => {
-      assert.equal(error.message, 'playback-limit');
-      assert.deepEqual(writes, ['Users/AuthenticateByName', 'Items/' + id + '/PlaybackInfo']);
-      assert.equal((await reader.details(id)).position, 0);
-    });
-    t.diagnostic('This Emby beta declined the disposable account. Authorized streaming requires an eligible server plan.');
-    return;
-  }
+  const stream = await reader.prepare(id, 0, plugin.playbackTypes);
   assert.equal(stream.playMethod, 'DirectPlay');
   const url = new URL(stream.url);
   assert.equal(url.origin, root.origin);
@@ -176,12 +179,11 @@ test('upstream source respects playback authorization and persists supported ses
   }
   const continuing = await reader.browseMovies('', 0, true);
   assert.deepEqual(continuing.entries.map(row => [row.id, row.position]), [[id, 135]]);
-  const untouched = await (await admin('Users/' + login.User.Id + '/Items/' + id)).json();
+  const untouched = await (await admin('Users/' + ownerId + '/Items/' + id)).json();
   assert.equal(untouched.UserData.PlaybackPositionTicks, 0);
   assert.deepEqual(writes, ['Users/AuthenticateByName', 'Items/' + id + '/PlaybackInfo',
     'Sessions/Playing', 'Sessions/Playing/Progress', 'Sessions/Playing/Stopped']);
-  await checkProfileWindows(t, root, plugin, reader, guest, mkv);
-});
+}
 
 async function checkProfileWindows(t, root, plugin, reader, username, mkv) {
   const { createNodeProxyServer } = await import(pathToFileURL(resolve(process.env.MEDIAMANAGER_PROXY_ROOT ?? '.test-input/proxy', 'src/node-server.mjs')).href);

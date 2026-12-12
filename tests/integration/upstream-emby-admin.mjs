@@ -53,7 +53,7 @@ export async function verifyEmbyAdmin(t, { root, version, admin, eventually, use
     assert.deepEqual(Object.keys(state.baselineSnapshot), ['revision']);
     return state;
   };
-  if (version === '4.11.0.24') {
+  if (version.startsWith('4.11.')) {
     const page = pluginPages.find(p => p.Name === 'SubtitleProcessing');
     assert.ok(page, 'Expected the built-in subtitle editor on this release');
     const state = await form(pluginKey(page));

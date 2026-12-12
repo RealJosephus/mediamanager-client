@@ -219,6 +219,28 @@ test('source-emby normalizes /emby/ base paths and identifies MediaManager', asy
   assert.equal(seen[1]?.tokenHeader, token);
 });
 
+test('Emby playback rejection stops before any media read, proxy ticket or session report', async () => {
+  const calls: string[] = [];
+  const emby = await connectEmby({
+    address: 'https://library.example', username: 'viewer', password: '', deviceId: 'player',
+    async transport(input, init) {
+      const { pathname } = new URL(String(input));
+      calls.push((init?.method ?? 'GET') + ' ' + pathname);
+      if (pathname === '/emby/Users/AuthenticateByName') {
+        return Response.json({ AccessToken: 'session', User: { Id: '42', Policy: { EnableMediaPlayback: true } } });
+      }
+      if (pathname === '/emby/Items/77/PlaybackInfo') {
+        return Response.json({ ErrorCode: 'PlanLimitExceeded', MediaSources: [] });
+      }
+      return new Response(null, { status: 204 });
+    },
+  });
+  try {
+    await assert.rejects(emby.prepare('77', 0, embyTypes, true, { supportsMatroskaWindows: true }), /^Error: playback-limit$/);
+  } finally { await emby.signOut(); }
+  assert.deepEqual(calls, ['POST /emby/Users/AuthenticateByName', 'POST /emby/Items/77/PlaybackInfo', 'POST /emby/Sessions/Logout']);
+});
+
 test('Emby Connect exchanges the confirmed PIN only at an address registered for the server', async t => {
   const address = 'https://connected.example.test/base';
   const storage = createScopedStorage(createMemoryBackend(), 'source-emby', 'connect');

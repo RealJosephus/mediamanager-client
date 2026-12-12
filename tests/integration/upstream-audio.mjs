@@ -18,7 +18,7 @@ async function deliveredTone(url) {
 
 // Inspect only the signed-in user's edition and the delivery plan granted to that user.
 export async function verifyUpstreamAudio(t, { root, plugin, guest, storage, eventually, kind, version }) {
-  let metadata, denied;
+  let metadata;
   const context = { storage, deviceId: 'sidecar-compatibility', appVersion: '1.0', locale: 'en-US',
     async fetch(input, init) {
       const url = new URL(input);
@@ -28,7 +28,7 @@ export async function verifyUpstreamAudio(t, { root, plugin, guest, storage, eve
       if (url.pathname.endsWith('/PlaybackInfo') && response.ok) {
         const info = await response.clone().json();
         metadata = info.MediaSources?.[0];
-        denied = info.ErrorCode;
+        if (info.ErrorCode) t.diagnostic(kind + ' ' + version + ' sidecar PlaybackInfo returned ' + info.ErrorCode);
       }
       return response;
     },
@@ -39,12 +39,7 @@ export async function verifyUpstreamAudio(t, { root, plugin, guest, storage, eve
     const edition = await reader.details(item.id);
     const options = { mediaSourceId: edition.versionId, supportsExternalAudio: true };
     const prepare = index => reader.prepare(item.id, 0, plugin.playbackTypes, true, { ...options, audioStreamIndex: index });
-    let plan;
-    try { plan = await prepare(); } catch (error) {
-      if (denied !== 'PlanLimitExceeded' || error.message !== 'playback-limit') throw error;
-      t.diagnostic(kind + ' ' + version + ' declined playback for this ordinary account');
-      return;
-    }
+    const plan = await prepare();
     const rows = metadata.MediaStreams.filter(s => s.Type === 'Audio' && s.IsExternal).sort((a, b) => a.Index - b.Index);
     t.diagnostic(kind + ' ' + version + ' indexed external audio rows ' + JSON.stringify(rows.map(s =>
       ({ index: s.Index, codec: s.Codec, pathAvailable: !!s.Path, delivery: !!s.DeliveryUrl }))));
