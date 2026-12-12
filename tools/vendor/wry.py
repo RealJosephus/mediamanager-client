@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TREE = ROOT / "vendor/wry"
 SERIES = ROOT / "vendor/wry-patches"
 PIN = SERIES / "series.json"
+DESKTOP = ROOT / "apps/tauri/desktop/Cargo.toml"
 REQUIRED = {"Cargo.toml", "build.rs", "README.md", "LICENSE-APACHE", "LICENSE-MIT", "LICENSE.spdx"}
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 
@@ -161,9 +162,9 @@ def cargo_check(version):
     if len(packages) != 1 or packages[0]["version"] != version or "source" in packages[0] or any(p["name"] == "wry" for p in unused):
         raise ValueError("Cargo.lock must select the patched Wry exactly once")
     manifest = tomllib.loads((workspace / "Cargo.toml").read_text(encoding="utf-8"))
-    desktop = tomllib.loads((workspace / "desktop/Cargo.toml").read_text(encoding="utf-8"))
-    if (workspace / manifest["patch"]["crates-io"]["wry"]["path"]).resolve() != TREE or (
-            workspace / "desktop" / desktop["dependencies"]["wry"]["path"]).resolve() != TREE:
+    desktop = tomllib.loads(DESKTOP.read_text(encoding="utf-8"))["dependencies"]["wry"]
+    if ((workspace / manifest["patch"]["crates-io"]["wry"]["path"]).resolve() != TREE
+            or desktop.get("version") != "=" + version or {"path", "git", "registry"}.intersection(desktop)):
         raise ValueError("Desktop and Tauri must use the same Wry source")
 
 
@@ -222,6 +223,11 @@ def main():
     if args.action == "preview":
         return
     # Ensure no local hot fix or unrecorded file can disappear during a refresh.
+    cargo_check(pin["version"])
+    desktop = DESKTOP.read_bytes()
+    old_pin = f'wry = {{ version = "={pin["version"]}"'.encode()
+    if desktop.count(old_pin) != 1:
+        raise ValueError("Expected one desktop Wry dependency to update")
     old = upstream(pin["version"], fetch(pin["version"], pin["sha256"], None))
     if rebuild(old, series) != current:
         raise ValueError("Record local modifications before upgrading")
@@ -237,6 +243,7 @@ def main():
     for patch in pin["patches"].keys() - series.keys():
         (SERIES / safe(patch)).unlink()
     pin["patches"] = series
+    DESKTOP.write_bytes(desktop.replace(old_pin, f'wry = {{ version = "={version}"'.encode()))
     pin.update(version=version, sha256=args.sha256)
     PIN.write_bytes((json.dumps(pin, indent=2) + "\n").encode())
     print(f"Refresh Cargo.lock with cargo update --manifest-path apps/tauri/Cargo.toml -p wry --precise {version}")

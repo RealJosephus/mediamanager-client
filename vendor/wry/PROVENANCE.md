@@ -10,6 +10,8 @@ We retain the upstream library, build script, normalized Cargo manifest, README 
 
 ## Updating
 
+The desktop crate requests the pinned version through crates.io. The workspace patch resolves it to the same source as Tauri and keeps upstream code outside workspace formatting. The upgrade command updates the desktop requirement alongside the patch series.
+
 Run the following from the client root with Python 3.11 or newer and Git. The tool uses Cargo's local crates.io cache when possible. Pass `--crate FILE` for a local archive with the same digest.
 
 ```sh
