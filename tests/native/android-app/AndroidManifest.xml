@@ -22,12 +22,15 @@
         <activity android:name="dev.mediamanager.playback.SpatialSubtitleActivity" android:exported="true" />
         <activity android:name="dev.mediamanager.playback.ProjectionActivity" android:exported="true" />
         <activity android:name="dev.mediamanager.playback.LayoutActivity" android:exported="true" />
-        <activity android:name="dev.mediamanager.playback.NetworkHandoffActivity" android:exported="true" />
+        <activity android:name="dev.mediamanager.playback.NetworkHandoffActivity" android:exported="true"
+                  android:configChanges="orientation|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|screenLayout|density|uiMode" />
         <service android:name="dev.mediamanager.playback.QuestStreamService" android:exported="false" />
         <activity android:name="dev.mediamanager.playback.NetworkHandoffActivity$Receiver" android:exported="false"
-                  android:process=":immersive" />
+                  android:process=":immersive" android:screenOrientation="landscape"
+                  android:configChanges="orientation|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|screenLayout|density|uiMode" />
         <activity android:name="dev.mediamanager.playback.QuestActivity" android:exported="false"
-                  android:process=":immersive" android:screenOrientation="landscape" />
+                  android:process=":immersive" android:screenOrientation="landscape"
+                  android:configChanges="orientation|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|screenLayout|density|uiMode" />
         <service android:name=".RestoredControls" android:exported="true"
                  android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>

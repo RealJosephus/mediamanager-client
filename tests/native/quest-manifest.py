@@ -56,6 +56,14 @@ with tempfile.TemporaryDirectory() as work:
     assert names(panel, "intent-filter/category") == ["android.intent.category.LAUNCHER", "com.oculus.intent.category.2D"]
     assert immersive.attrib[android + "name"] == "dev.mediamanager.playback.QuestActivity"
     assert immersive.attrib[android + "process"] == ":immersive" and immersive.attrib[android + "exported"] == "false"
+    # A configuration restart between offer and result would discard the single-use
+    # lease. Exercise the same activity lifecycle as the headset build.
+    fixture = ET.parse(Path(__file__).with_name("android-app") / "AndroidManifest.xml")
+    activities = {a.attrib[android + "name"]: a for a in fixture.findall("application/activity")}
+    for name in ("QuestActivity", "NetworkHandoffActivity$Receiver"):
+        receiver = activities["dev.mediamanager.playback." + name]
+        for attribute in ("process", "configChanges", "screenOrientation", "exported"):
+            assert receiver.attrib[android + attribute] == immersive.attrib[android + attribute], attribute
     assert names(immersive, "intent-filter/action") == ["android.intent.action.MAIN"]
     assert names(immersive, "intent-filter/category") == [
         "android.intent.category.DEFAULT", "com.oculus.intent.category.VR", "org.khronos.openxr.intent.category.IMMERSIVE_HMD"]

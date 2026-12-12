@@ -69,7 +69,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Stream) as server:
                   "--ei", "port", str(port)))
         deadline = time.monotonic() + 85
         while True:
-            log = adb("logcat", "-d", "-s", "MMQuestStream:I", "AndroidRuntime:E")
+            log = adb("logcat", "-d", "-s", "MMQuestStream:I", "MMOpenXR:W", "AndroidRuntime:E")
             done = "Returned and retired all five remote grants" in log
             if done or "FATAL EXCEPTION" in log or time.monotonic() >= deadline:
                 print(log, flush=True)
