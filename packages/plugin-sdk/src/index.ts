@@ -244,7 +244,17 @@ export interface SourceMatroskaWindows {
   tracksParameter: string;
 }
 
+/** A video-only representation synchronized with the audio resource of a prepared stream. */
+export interface SourceVideoRepresentation {
+  qualityId: string;
+  url: string;
+  extension: string;
+}
+
 export interface SourcePreparedStream {
+  /** For split delivery, url is the continuous audio resource. Each video maps
+   * to a preencoded quality. The player can swap these without a new session. */
+  separateVideo?: readonly SourceVideoRepresentation[];
   spatialVideo?: SourceSpatialVideo;
   /** Absolute deadline of this source-issued playback authorization, when limited. */
   expiresAtMs?: number;

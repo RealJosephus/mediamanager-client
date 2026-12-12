@@ -299,6 +299,11 @@ final class TVPlaybackView: ExpoView {
         }
     }
 
+    func selectLibraryVideo(revision: Int, url: String) throws {
+        guard !protectedSource, let player, let revision = UInt64(exactly: revision),
+              mm_ios_player_library_video(player, revision, url) else { throw playbackError("Video rendition unavailable") }
+    }
+
     func loadLibraryAudio(revision: Int, url: String) throws -> String {
         guard !protectedSource, let player, let revision = UInt64(exactly: revision),
               let ids = mm_ios_player_library_audio(player, revision, url) else { throw playbackError("Library audio unavailable") }
@@ -358,6 +363,9 @@ public final class TVPlaybackModule: Module {
             }
             AsyncFunction("selectPlaybackTrack") { (view: TVPlaybackView, revision: Int, subtitle: Bool, id: Int) in
                 try view.selectTrack(revision: revision, subtitle: subtitle, id: id)
+            }
+            AsyncFunction("selectLibraryVideo") { (view: TVPlaybackView, revision: Int, url: String) in
+                try view.selectLibraryVideo(revision: revision, url: url)
             }
             AsyncFunction("loadLibraryAudio") { (view: TVPlaybackView, revision: Int, url: String) in
                 try view.loadLibraryAudio(revision: revision, url: url)

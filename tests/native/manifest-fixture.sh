@@ -10,4 +10,7 @@ video=(-c:v libx264 -threads 1 -pix_fmt yuv420p -bf 0 -g 24 -sc_threshold 0 -b:v
   -hls_segment_filename 'variant%v-%02d.ts' 'variant%v.m3u8'
 "$1" "${inputs[@]}" -map 0:v -map 1:v -map 2:a "${video[@]}" -f dash -seg_duration 2 \
   -adaptation_sets 'id=0,streams=v id=1,streams=a' master.mpd
-sha256sum master.m3u8 master.mpd variant*.m3u8
+split=(-c:v libx264 -threads 1 -pix_fmt yuv420p -bf 0 -g 24 -movflags +faststart)
+"$1" "${inputs[@]}" -map 0:v "${split[@]}" split-high.mp4 \
+  -map 1:v "${split[@]}" split-low.mp4 -map 2:a -c:a aac -movflags +faststart split-audio.mp4
+sha256sum master.m3u8 master.mpd variant*.m3u8 split-*.mp4

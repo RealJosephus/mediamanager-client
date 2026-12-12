@@ -167,6 +167,9 @@ class TVPlaybackModule : Module() {
             AsyncFunction("selectPlaybackTrack") { view: TVPlaybackView, revision: Long, subtitle: Boolean, id: Int ->
                 view.playback.selectTrack(revision, subtitle, id)
             }
+            AsyncFunction("selectLibraryVideo") { view: TVPlaybackView, revision: Long, url: String ->
+                view.playback.selectLibraryVideo(revision, url)
+            }
             AsyncFunction("loadLibraryAudio") { view: TVPlaybackView, revision: Long, url: String ->
                 view.playback.loadLibraryAudio(revision, url)
             }

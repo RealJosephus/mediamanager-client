@@ -522,8 +522,29 @@ export function createLibraryHub(
     } catch { return false; }
   }
 
+  function validVideoRepresentations(stream: SourcePreparedStream) {
+    if (stream.separateVideo === undefined) return true;
+    if (stream.protectedContent || stream.isLive || stream.isHls || stream.playMethod !== 'DirectPlay'
+      || stream.externalAudio?.length || stream.matroskaWindows || !stream.hasAudio || !stream.audioTracks.length
+      || !stream.separateVideo.length || stream.separateVideo.length > 256) return false;
+    const variants = new Set<string>();
+    try {
+      const audio = new URL(stream.url);
+      if (!['https:', 'http:'].includes(audio.protocol) || audio.username || audio.password || audio.hash) return false;
+      for (const { qualityId, url, extension } of stream.separateVideo) {
+        const video = new URL(url);
+        if (!qualityId || variants.has(qualityId) || !/^[a-z0-9]{1,10}$/i.test(extension)
+          || !['https:', 'http:'].includes(video.protocol) || video.username || video.password || video.hash
+          || video.href === audio.href || (video.origin !== audio.origin && video.protocol !== 'https:')
+          || stream.qualities.filter(q => q.id === qualityId && q.deliveryKind === 'preencoded').length !== 1) return false;
+        variants.add(qualityId);
+      }
+    } catch { return false; }
+    return variants.has(stream.selectedQualityId);
+  }
+
   function currentStream(stream: SourcePreparedStream) {
-    if (!sidecarsBelongToStream(stream)) return false;
+    if (!sidecarsBelongToStream(stream) || !validVideoRepresentations(stream)) return false;
     if (stream.expiresAtMs === undefined) return true;
     if (!stream.id || !Number.isSafeInteger(stream.expiresAtMs) || stream.expiresAtMs <= Date.now()) return false;
     try {
@@ -1132,6 +1153,8 @@ export function createLibraryHub(
           || next.expiresAtMs === undefined || next.expiresAtMs <= deadline
           || next.mediaSourceId !== previous.mediaSourceId || next.selectedQualityId !== previous.selectedQualityId
           || next.audioIndex !== previous.audioIndex || next.playMethod !== previous.playMethod
+          || !!next.separateVideo !== !!previous.separateVideo
+          || previous.separateVideo?.some(old => !next.separateVideo?.some(video => video.qualityId === old.qualityId))
           || !!next.protectedContent !== !!previous.protectedContent || !!(next.isLive ?? previous.isLive) !== !!previous.isLive)
           throw new Error('request');
         lease.stream = { ...next, isLive: previous.isLive };

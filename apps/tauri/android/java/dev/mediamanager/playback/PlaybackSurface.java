@@ -488,6 +488,14 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         delayTrack(player, revision, subtitle, milliseconds);
     }
 
+    private static native void libraryVideo(long player, long revision, String url);
+
+    public void selectLibraryVideo(long revision, String url) {
+        requireOpen();
+        if (protectedSource) throw new IllegalStateException("Protected media");
+        libraryVideo(player, revision, url);
+    }
+
     private static native String libraryAudio(long player, long revision, String url);
 
     public String loadLibraryAudio(long revision, String url) {

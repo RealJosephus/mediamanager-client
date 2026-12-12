@@ -329,6 +329,19 @@ fn playback_track_delay(revision: u64, kind: TrackKind, milliseconds: f64) -> Re
 }
 
 #[tauri::command]
+fn select_library_video(window: WebviewWindow, revision: u64, url: String) -> Result<(), String> {
+    if window.label() != "player" {
+        return Err("Player window required".into());
+    }
+    with_player(|state| {
+        if state.protected_content {
+            return Err("Protected media".into());
+        }
+        state.player.select_library_video(revision, &url)
+    })
+}
+
+#[tauri::command]
 fn load_library_audio(window: WebviewWindow, revision: u64, url: String) -> Result<String, String> {
     if window.label() != "player" {
         return Err("Player window required".into());
@@ -517,6 +530,7 @@ fn main() {
             select_rendition,
             playback_track_delay,
             load_remote_subtitle,
+            select_library_video,
             load_library_audio,
             open_network,
             choose_file,

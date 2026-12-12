@@ -1,12 +1,42 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createRenditions, nativeRenditions, qualityMenu } from '../../packages/app-state/src/renditions.ts';
+import { createRenditions, nativeRenditions, qualityMenu, separateVideoRenditions, retainVideoQuality } from '../../packages/app-state/src/renditions.ts';
 
 const list = [
   { width: 1280, height: 720, bandwidth: 4e6, codec: 'avc1.42e01e,mp4a.40.2', frameRate: 59.94 },
   { width: 1920, height: 1080, bandwidth: 9e6 },
   { width: 640, height: 360, bandwidth: 900000 },
 ];
+test('split video changes serialize, retain the confirmed quality and leave source options distinct', async () => {
+  const life = new AbortController(), gate = Promise.withResolvers<void>();
+  const separateVideo = ['high', 'low'].map(qualityId => ({ qualityId, url: 'https://cdn.example/' + qualityId, extension: 'mp4' }));
+  const qualities = ['high', 'low', 'other'].map(id => ({ id, label: id, original: false, deliveryKind: 'preencoded' as const }));
+  const stream = { separateVideo, qualities, selectedQualityId: 'high' };
+  const calls: string[] = [];
+  const controls = separateVideoRenditions(stream, async video => {
+    calls.push(video.url);
+    if (video.qualityId === 'high') throw Error('Decoder rejected video');
+    await gate.promise;
+  }, life.signal)!;
+  const first = controls.select('low'), back = controls.select('high');
+  await Promise.resolve();
+  assert.equal(controls.selected(), 'high');
+  assert.deepEqual(calls, ['https://cdn.example/low']);
+  gate.resolve();
+  await first;
+  await assert.rejects(back, /rejected video/);
+  assert.deepEqual(calls, ['https://cdn.example/low', 'https://cdn.example/high']);
+  assert.equal(controls.current().id, 'low');
+  const menu = qualityMenu(qualities, 'high', controls);
+  assert.equal(menu.selected, 'local:low');
+  assert.deepEqual(menu.options.map(item => item.id), ['source:other', 'local:high', 'local:low']);
+  assert.equal(retainVideoQuality(stream, controls.selected()).selectedQualityId, 'low');
+  assert.equal(stream.selectedQualityId, 'high');
+  await assert.rejects(controls.select('other'), /Unknown/);
+  life.abort();
+  await assert.rejects(controls.select('high'), /stopped/);
+});
+
 const slow = { bufferedSeconds: 1, bitsPerSecond: 1400000, stalled: false };
 const fast = { bufferedSeconds: 8, bitsPerSecond: 24000000, stalled: false };
 

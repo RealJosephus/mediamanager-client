@@ -157,6 +157,65 @@ fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
         player.stop()?;
         until("the manifest did not stop", || player.status().idle);
     }
+    player.open_at(&format!("{url}/split-audio.mp4"), 6.0, true)?;
+    until("the standalone audio did not open", || {
+        player.status().track_revision != 0
+            && player
+                .status()
+                .position
+                .is_some_and(|p| (p - 6.0).abs() < 0.3)
+    });
+    let revision = player.status().track_revision;
+    let audio_id = || {
+        player
+            .tracks()
+            .tracks
+            .into_iter()
+            .find(|t| t.kind == TrackKind::Audio && t.selected)
+            .map(|t| t.id)
+    };
+    let initial_audio = audio_id().expect("selected standalone audio track");
+    assert!(
+        player
+            .select_library_video(previous, &format!("{url}/split-low.mp4"))
+            .is_err()
+    );
+    assert!(
+        player
+            .select_library_video(revision, "file:///local")
+            .is_err()
+    );
+    for (quality, color) in [("low", [255, 255, 0]), ("high", [0, 255, 255])] {
+        player.select_library_video(revision, &format!("{url}/split-{quality}.mp4"))?;
+        until(
+            "the separate video did not follow the paused audio clock",
+            || {
+                let state = player.status();
+                assert!(player.take_error().is_none());
+                assert_eq!(state.track_revision, revision);
+                assert!(state.paused);
+                state.position.is_some_and(|p| (p - 6.0).abs() < 0.35)
+                    && surface.matches(160, 90, color)
+            },
+        );
+        assert_eq!(audio_id(), Some(initial_audio));
+    }
+    player.set_paused(false)?;
+    until("the audio timeline did not advance", || {
+        player.status().position.is_some_and(|p| p > 6.5)
+    });
+    let time = player.status().position.unwrap();
+    player.select_library_video(revision, &format!("{url}/split-low.mp4"))?;
+    until("the running video did not change rendition", || {
+        let state = player.status();
+        assert_eq!(state.track_revision, revision);
+        assert!(state.position.is_some_and(|p| p >= time - 0.1));
+        !state.paused && surface.matches(160, 90, [255, 255, 0])
+    });
+    assert_eq!(audio_id(), Some(initial_audio));
+    check_tone(880)?;
+    player.stop()?;
+    until("the split resources did not close", || player.status().idle);
     Ok(())
 }
 

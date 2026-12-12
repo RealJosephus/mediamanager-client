@@ -198,6 +198,26 @@ pub unsafe extern "C" fn mm_ios_player_select_track(
 /// # Safety
 /// The caller serializes access to the live player and supplies a nul-terminated URL.
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn mm_ios_player_library_video(
+    player: *mut IosPlayer,
+    revision: u64,
+    url: *const c_char,
+) -> bool {
+    let Some(player) = (unsafe { player.as_ref() }) else {
+        return false;
+    };
+    if url.is_null() {
+        return false;
+    }
+    let Ok(url) = (unsafe { CStr::from_ptr(url) }).to_str() else {
+        return false;
+    };
+    report(player.0.select_library_video(revision, url))
+}
+
+/// # Safety
+/// The caller serializes access to the live player and supplies a nul-terminated URL.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mm_ios_player_library_audio(
     player: *mut IosPlayer,
     revision: u64,

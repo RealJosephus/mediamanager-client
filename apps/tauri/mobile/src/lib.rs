@@ -166,6 +166,23 @@ async fn playback_track_delay(
 }
 
 #[tauri::command]
+async fn select_library_video(
+    webview: Webview,
+    revision: u64,
+    url: String,
+) -> Result<Value, String> {
+    if webview.label() != "player" {
+        return Err("Player window required".into());
+    }
+    call(
+        webview,
+        "selectLibraryVideo",
+        json!({ "revision": revision, "url": url }),
+    )
+    .await
+}
+
+#[tauri::command]
 async fn load_library_audio(
     webview: Webview,
     revision: u64,
@@ -332,6 +349,7 @@ pub fn run() {
             select_rendition,
             playback_track_delay,
             load_remote_subtitle,
+            select_library_video,
             load_library_audio,
             save_headset_layout,
             enter_immersive,

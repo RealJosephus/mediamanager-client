@@ -147,6 +147,103 @@ impl<S> NativePlayer<S> {
         })
     }
 
+    /// Keep the main audio demuxer and its output device running. Load the
+    /// replacement before changing vid and retire the old external track last.
+    pub fn select_library_video(&self, revision: u64, address: &str) -> Result<(), String> {
+        self.drain_events();
+        if revision == 0
+            || self.track_revision.get() != revision
+            || self.property(c"foreground-mask-protected").as_deref() == Some("yes")
+        {
+            return Err("Video rendition unavailable".into());
+        }
+        let parse = |text: &str| {
+            url::Url::parse(text).ok().filter(|url| {
+                matches!(url.scheme(), "https" | "http")
+                    && url.has_host()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.fragment().is_none()
+            })
+        };
+        let audio = self
+            .property(c"path")
+            .and_then(|path| parse(&path))
+            .ok_or("Missing network audio")?;
+        let url = parse(address)
+            .filter(|url| {
+                url != &audio && (url.scheme() == "https" || url.origin() == audio.origin())
+            })
+            .ok_or("Invalid video rendition")?;
+        let tracks = || -> Result<Vec<Value>, String> {
+            serde_json::from_str(&self.property(c"track-list").ok_or("Missing tracks")?)
+                .map_err(|_| "Invalid tracks".to_owned())
+        };
+        let before = tracks()?;
+        if !before
+            .iter()
+            .any(|t| t["type"] == "audio" && t["selected"] == true && t["external"] != true)
+            || before
+                .iter()
+                .any(|t| t["type"] == "video" && t["external"] != true && t["albumart"] != true)
+        {
+            return Err("An audio-only main resource is required".into());
+        }
+        let selected = before
+            .iter()
+            .find(|t| t["type"] == "video" && t["selected"] == true);
+        if selected.is_some_and(|t| t["external-filename"] == url.as_str()) {
+            return Ok(());
+        }
+        let previous = selected.and_then(id);
+        self.command(&["video-add", url.as_str(), "auto", "Video"])?;
+        let after = tracks()?;
+        let added: Vec<_> = after
+            .iter()
+            .filter(|t| {
+                t["type"] == "video"
+                    && t["external"] == true
+                    && !before
+                        .iter()
+                        .any(|old| old["type"] == "video" && id(old) == id(t))
+            })
+            .filter_map(id)
+            .collect();
+        let change = || -> Result<(), String> {
+            let [target] = added.as_slice() else {
+                return Err("Expected one video representation".into());
+            };
+            if self.track_revision.get() != revision {
+                return Err("Media changed".into());
+            }
+            self.command(&["set", "vid", &target.to_string()])?;
+            if !tracks()?
+                .iter()
+                .any(|t| t["type"] == "video" && t["selected"] == true && id(t) == Some(*target))
+            {
+                return Err("Video selection failed".into());
+            }
+            // With a paused demuxer the replacement needs one exact frame.
+            if self.property(c"pause").as_deref() == Some("yes") && self.seekable() == Some(true) {
+                self.command(&["seek", "0", "relative+exact"])?;
+            }
+            Ok(())
+        };
+        if let Err(error) = change() {
+            if let Some(old) = previous {
+                let _ = self.command(&["set", "vid", &old.to_string()]);
+            }
+            for track in added {
+                let _ = self.command(&["video-remove", &track.to_string()]);
+            }
+            return Err(error);
+        }
+        if let Some(old) = previous.filter(|_| selected.is_some_and(|t| t["external"] == true)) {
+            let _ = self.command(&["video-remove", &old.to_string()]);
+        }
+        Ok(())
+    }
+
     pub fn select_rendition(&self, revision: u64, target: u32) -> Result<(), String> {
         self.drain_events();
         if revision == 0 || self.track_revision.get() != revision {

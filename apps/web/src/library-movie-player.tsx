@@ -3,7 +3,7 @@ import { activeMediaSegment, skipSegmentLabel } from '@mediamanager/app-state/ti
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import type { QualityOption } from '@mediamanager/plugin-sdk';
-import { qualityMenu } from '@mediamanager/app-state/renditions';
+import { qualityMenu, retainVideoQuality } from '@mediamanager/app-state/renditions';
 import { attachGroupPlayer, groupTransport } from './library-sync-player';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
@@ -239,7 +239,8 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
           if (!previous || previous.state().ended) return expire();
           const clock = previous.state();
           // Keep the source session and its watch binding alive across decoder lifetimes.
-          const replacement: Attempt = { controller: new AbortController(), stream: next, videoLimits: active.videoLimits,
+          const replacement: Attempt = { controller: new AbortController(),
+            stream: retainVideoQuality(next, previous.renditions?.selected()), videoLimits: active.videoLimits,
             resume: { clock, tracks: trackSelection(previous, stream) } };
           attempt.current = replacement;
           active.controller.abort();
@@ -264,7 +265,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       };
       const edition = !live && stream.mediaSourceId === movie.versionId ? movie : undefined;
       const protectedContent = stream.protectedContent || (!live && movie.protectedContent);
-      const headsetMovie = active.videoLimits && !live && !group && !stream.isLive && stream.slotId && !protectedContent ? {
+      const headsetMovie = active.videoLimits && !live && !group && !stream.isLive && !stream.separateVideo && stream.slotId && !protectedContent ? {
         sessionId: stream.id, layoutKey: JSON.stringify([stream.slotId, movie.id, stream.mediaSourceId ?? movie.versionId]),
         spatialVideo: { fileName: stream.spatialVideo?.fileName ?? edition?.spatialVideo?.fileName,
           packing: stream.spatialVideo?.packing ?? edition?.spatialVideo?.packing },
@@ -423,7 +424,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
   const rendition = player?.renditions;
   const qualityLabel = (entry: QualityOption) => entry.original ? t('library:originalQuality')
     : entry.auto && entry.deliveryKind !== 'rendition' ? t('common:automatic') : entry.label;
-  const negotiated = stream?.qualities.find(entry => entry.id === stream.selectedQualityId);
+  const negotiated = rendition?.videoQualityIds ? rendition.current() : stream?.qualities.find(entry => entry.id === stream.selectedQualityId);
   const menu = qualityMenu(stream?.qualities ?? [], stream?.selectedQualityId ?? '', rendition);
   const qualityChoices = menu.options.map(entry => ({ value: entry.id, label: qualityLabel(entry) }));
   const qualityId = menu.selected;

@@ -18,6 +18,7 @@ bool mm_ios_player_update_foreground_mask(MMIosPlayer * _Nonnull player, uint64_
 char * _Nullable mm_ios_playback_filter(MMIosPlayer * _Nonnull player, uint64_t revision, const char * _Nonnull request);
 bool mm_ios_player_set_video_shaders(MMIosPlayer * _Nonnull player, uint64_t revision, const char * _Nonnull selection, const char * _Nonnull cache);
 bool mm_ios_player_track_delay(MMIosPlayer * _Nonnull player, uint64_t revision, bool subtitle, double milliseconds);
+bool mm_ios_player_library_video(MMIosPlayer * _Nonnull player, uint64_t revision, const char * _Nonnull url);
 char * _Nullable mm_ios_player_library_audio(MMIosPlayer * _Nonnull player, uint64_t revision, const char * _Nonnull url);
 uint32_t mm_ios_player_add_remote_subtitle(MMIosPlayer * _Nonnull player, uint64_t revision,
     const char * _Nonnull url, const char * _Nonnull title, const char * _Nonnull language);

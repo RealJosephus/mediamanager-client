@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { nativeRenditions } from '@mediamanager/app-state/renditions';
+import { nativeRenditions, separateVideoRenditions } from '@mediamanager/app-state/renditions';
 import { nativeMovieStage, runNative } from './native-stage';
 import { nativeFilterTarget, type FilterTarget } from '@mediamanager/host-core/playback-filters';
 import type { PlaybackFilterKind } from '@mediamanager/plugin-sdk';
@@ -100,7 +100,7 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
       ? nativeLibraryAudio(movie.externalAudio, movie.audioIndices, movie.audioTracks ?? [], request => invoke('load_library_audio', { ...request }))
       : undefined;
     let audioSelection = movie.audioIndex;
-    const grant = movie.headsetMovie && !libraryAudio && !movie.protectedContent && !movie.isLive && !movie.groupTransport ? {
+    const grant = movie.headsetMovie && !movie.separateVideo && !libraryAudio && !movie.protectedContent && !movie.isLive && !movie.groupTransport ? {
       sessionId: movie.headsetMovie.sessionId, layoutKey: movie.headsetMovie.layoutKey, expiresAtMs: movie.expiresAtMs,
       allowsDepth: allowsDepthFromSource(headsetTitle, movie.headsetMovie.spatialVideo?.packing),
     } : undefined;
@@ -204,6 +204,10 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
         });
       }, 200);
     }
+    const split = separateVideoRenditions({ ...movie, qualities: movie.qualities ?? [], selectedQualityId: movie.selectedQualityId ?? '' },
+      variant => command(async () => {
+        await invoke('select_library_video', { revision: tracks.revision, url: variant.url });
+      }), signal);
     const session = nativeMovieStage(async () => {
       try { await open(movie.url); }
       catch (error) {
@@ -211,6 +215,10 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
         await invoke('stop');
         await open(movie.fallbackUrl);
         streamStripStats = { deliveryMode: 'server' };
+      }
+      if (split) {
+        const video = movie.separateVideo!.find(entry => entry.qualityId === split.selected())!;
+        await invoke('select_library_video', { revision: tracks.revision, url: video.url });
       }
       if (!libraryAudio && movie.playMethod === 'DirectPlay' && movie.audioIndex !== undefined) {
         const audio = tracks.tracks.filter(track => track.kind === 'audio');
@@ -259,7 +267,7 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
         };
       },
       get chapters() { return tracks.chapters; },
-      get renditions() { return rendition?.controls; },
+      get renditions() { return split ?? rendition?.controls; },
       get pictureInPicture() { return status.pictureInPictureAvailable ? async () => { await command(() => invoke('picture_in_picture')); return true; } : undefined; },
       get nativeDisplay() { return status; },
       get filterTarget() { return filterTarget; },

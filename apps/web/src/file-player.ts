@@ -252,6 +252,9 @@ function withOrderedSeeks(playback: FilePlayback, signal: AbortSignal, chapters 
 }
 
 export interface NetworkMovie {
+  separateVideo?: import('@mediamanager/plugin-sdk').SourcePreparedStream['separateVideo'];
+  qualities?: readonly import('@mediamanager/plugin-sdk').QualityOption[];
+  selectedQualityId?: string;
   headsetMovie?: { sessionId: string; layoutKey: string; spatialVideo?: SourceSpatialVideo };
   expiresAtMs?: number;
   startPaused?: boolean;

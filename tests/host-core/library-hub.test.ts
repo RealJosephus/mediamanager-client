@@ -82,6 +82,36 @@ test('pre-encoded options with equal bitrates preserve source identity, edition 
   await hub.close();
 });
 
+test('only clear split streams with distinct authorized HTTP video resources can enter playback', async () => {
+  const video = { qualityId: 'low', url: 'https://cdn.example/video', extension: 'mp4' };
+  const stream: SourcePreparedStream = { id: 'opaque', selectedQualityId: 'low', url: 'http://server.example/audio',
+    audioIndices: [3], subtitleIndices: [], hasAudio: true, audioTracks: [{ index: 3 }], externalSubtitles: [],
+    isHls: false, playMethod: 'DirectPlay', qualities: [{ id: 'low', label: '360p', original: false, deliveryKind: 'preencoded' }],
+    separateVideo: [video] };
+  let override: Partial<SourcePreparedStream> = {}, stopped = 0;
+  const plugin: SourcePlugin = {
+    manifest: { id: 'split-source', name: 'Split', version: '1.0.0', slot: 'source', sourceCapabilities: ['playback'] },
+    async connect() {
+      return { serverId: 's', serverName: 'Media', userId: 'a', playable: true, async signOut() {},
+        async prepare() { return { ...stream, ...override }; },
+        async update(_, event) { if (event === 'stop') stopped++; } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1');
+  const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'test', values: { address: 'http://server.example' } });
+  const play = () => hub.prepare('film', 0, [], true, { slotId });
+  for (override of [{ protectedContent: true }, { separateVideo: [video, video] }, { selectedQualityId: 'other' },
+    ...[stream.url, 'file:///local', 'http://other.example/x', 'https://user:pw@server.example/x'].map(url => ({
+      separateVideo: [{ ...video, url }],
+    }))]) await assert.rejects(play(), /request/);
+  assert.equal(stopped, 7);
+  override = {};
+  const session = await play();
+  assert.deepEqual(session.separateVideo, [video]);
+  await hub.update(session.id, 'stop', 0, true);
+  await hub.close();
+});
+
 test('stream refresh is single-flight, account-bound and cannot retarget or revive a stopped player', async () => {
   const end = Date.now() + 60_000;
   const stream: SourcePreparedStream = { id: 'opaque', selectedQualityId: 'auto', mediaSourceId: 'edition',

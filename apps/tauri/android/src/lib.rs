@@ -483,6 +483,21 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_addRemoteS
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_libraryVideo(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    revision: jlong,
+    url: JString,
+) {
+    let result = (|| {
+        let url: String = env.get_string(&url).map_err(|e| e.to_string())?.into();
+        with_player(id, |p| p.select_library_video(revision as u64, &url))
+    })();
+    checked(&mut env, result);
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_libraryAudio(
     mut env: JNIEnv,
     _: JClass,

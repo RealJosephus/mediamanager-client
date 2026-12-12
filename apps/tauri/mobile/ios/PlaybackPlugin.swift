@@ -162,6 +162,13 @@ final class PlaybackPlugin: Plugin {
             return nil
         }
     }
+    @objc func selectLibraryVideo(_ invoke: Invoke) {
+        withPlayback(invoke) { player in
+            let args = try invoke.parseArgs(LibraryAudioArgs.self)
+            try player.selectLibraryVideo(revision: args.revision, url: args.url)
+            return nil
+        }
+    }
     @objc func loadLibraryAudio(_ invoke: Invoke) {
         withPlayback(invoke) { player in
             let args = try invoke.parseArgs(LibraryAudioArgs.self)

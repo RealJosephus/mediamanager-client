@@ -1,4 +1,4 @@
-import type { QualityOption } from '@mediamanager/plugin-sdk';
+import type { QualityOption, SourcePreparedStream, SourceVideoRepresentation } from '@mediamanager/plugin-sdk';
 
 export interface VideoVariant {
   width?: number;
@@ -10,6 +10,8 @@ export interface VideoVariant {
 }
 
 export interface Renditions {
+  /** Quality IDs handled locally by a split video decoder. */
+  videoQualityIds?: ReadonlySet<string>;
   options: readonly QualityOption[];
   selected(): string;
   current(): QualityOption;
@@ -53,10 +55,49 @@ export function nativeRenditions(manifest: NativeManifest, revision: number, sig
   }, signal);
 }
 
+type SplitSource = Pick<SourcePreparedStream, 'separateVideo' | 'selectedQualityId' | 'qualities'>;
+
+export function separateVideoRenditions(source: SplitSource,
+  apply: (video: SourceVideoRepresentation) => Promise<void>, signal: AbortSignal): Renditions | undefined {
+  if (!source.separateVideo?.length) return;
+  const videos = new Map(source.separateVideo.map(entry => [entry.qualityId, entry]));
+  const options = source.qualities.filter(option => videos.has(option.id));
+  const byId = new Map(options.map(option => [option.id, option]));
+  let selected = source.selectedQualityId;
+  if (!videos.has(selected) || byId.size !== videos.size || options.length !== videos.size ||
+    videos.size !== source.separateVideo.length || options.some(option => option.deliveryKind !== 'preencoded'))
+    throw Error('Invalid video representation');
+  let serial = Promise.resolve();
+  return {
+    options, videoQualityIds: new Set(videos.keys()),
+    current: () => byId.get(selected)!,
+    selected: () => selected,
+    select(id) {
+      const result = serial.then(async () => {
+        if (signal.aborted) throw Error('Playback stopped');
+        const video = videos.get(id);
+        if (!video) throw Error('Unknown video quality');
+        if (id === selected) return;
+        await apply(video);
+        if (signal.aborted) throw Error('Playback stopped');
+        selected = id;
+      });
+      serial = result.catch(() => {});
+      return result;
+    },
+  };
+}
+
+/** Keep a locally selected video quality when an authorization refresh rotates all URLs. */
+export function retainVideoQuality<T extends SplitSource>(stream: T, id?: string): T {
+  return id && stream.separateVideo?.some(item => item.qualityId === id)
+    ? { ...stream, selectedQualityId: id } : stream;
+}
+
 export function qualityMenu(options: readonly QualityOption[], selected: string, renditions?: Renditions) {
   return {
     options: [
-      ...options.filter(item => !renditions || item.id !== selected).map(item => ({ ...item, id: 'source:' + item.id })),
+      ...options.filter(item => !renditions || (item.id !== selected && !renditions.videoQualityIds?.has(item.id))).map(item => ({ ...item, id: 'source:' + item.id })),
       ...(renditions?.options ?? []).map(item => ({ ...item, id: 'local:' + item.id })),
     ],
     selected: renditions ? 'local:' + renditions.selected() : 'source:' + selected,
