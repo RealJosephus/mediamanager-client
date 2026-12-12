@@ -59,7 +59,7 @@ test('pre-encoded options with equal bitrates preserve source identity, edition 
         async prepare() { throw Error('Must use the source selection callback'); },
         async selectQuality(id, positionMs, { itemId, supported, useDecoder, options }) {
           assert.equal(itemId, 'film');
-          assert.equal(positionMs, 12789);
+          assert.equal(Math.round(positionMs * 10_000), 127_893_000, 'preserve the final reported sub-millisecond position');
           assert.deepEqual(supported, ['video/mp4']);
           assert.ok(useDecoder);
           assert.deepEqual(options, { mediaSourceId: 'edition', audioStreamIndex: 2, qualityId: 'sdr-avc' });

@@ -1109,7 +1109,7 @@ export function createLibraryHub(
       }
       return preparePlayback(runtime.slot.slotId, session, position,
         () => quality && session.selectQuality
-          ? session.selectQuality(quality.id, Math.round(position * 1000), { itemId, supported, useDecoder, options: streamOptions })
+          ? session.selectQuality(quality.id, position * 1000, { itemId, supported, useDecoder, options: streamOptions })
           : session.prepare!(itemId, position, supported, useDecoder, streamOptions),
         stream => watchItem && { ...watchItem, itemId, versionId: stream.mediaSourceId ?? streamOptions.mediaSourceId ?? itemId });
     },
