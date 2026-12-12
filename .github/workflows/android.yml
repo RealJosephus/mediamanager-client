@@ -56,8 +56,7 @@ jobs:
         env:
           LIBMEDIA_DIST: .test-input/libmedia/dist
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y ffmpeg
+          bash tools/ci/install-ubuntu.sh ffmpeg
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           export ANDROID_USER_HOME="$HOME/.android" ANDROID_AVD_HOME="$RUNNER_TEMP/android-avds"
           mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" .test-output

@@ -16,11 +16,7 @@ jobs:
           persist-credentials: false
       - name: Encode and round-trip the PQ and HLG reference colors
         run: |
-          sources=/etc/apt/sources.list.d/ubuntu.sources
-          if [[ ! -s "$sources" ]]; then sources=/etc/apt/sources.list; fi
-          apt=(sudo apt-get -o Dir::Etc::sourcelist="$sources" -o Dir::Etc::sourceparts=-)
-          "${apt[@]}" update -qq
-          "${apt[@]}" install -y --no-install-recommends ffmpeg
+          bash tools/ci/install-ubuntu.sh --no-install-recommends ffmpeg
           ffmpeg -version
           mkdir -p .test-input/hdr
           python3 tests/native/hdr-fixtures.py .test-input/hdr
@@ -38,11 +34,7 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          sources=/etc/apt/sources.list.d/ubuntu.sources
-          if [[ ! -s "$sources" ]]; then sources=/etc/apt/sources.list; fi
-          apt=(sudo apt-get -o Dir::Etc::sourcelist="$sources" -o Dir::Etc::sourceparts=-)
-          "${apt[@]}" update -qq
-          "${apt[@]}" install -y --no-install-recommends ffmpeg ninja-build
+          bash tools/ci/install-ubuntu.sh --no-install-recommends ffmpeg ninja-build
           /usr/bin/ffmpeg -version
       - name: Encode and independently decode both views of a spatial HEVC movie
         run: bash tests/native/build-multiview-fixture.sh .test-input/multiview /usr/bin

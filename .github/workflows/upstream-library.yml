@@ -72,8 +72,7 @@ jobs:
           node-version: 24.16.0
           package-manager-cache: false
       - run: |
-          sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends ffmpeg libarchive-tools p7zip-full
+          bash tools/ci/install-ubuntu.sh --no-install-recommends ffmpeg libarchive-tools p7zip-full
       - name: Start official release with a disposable library
         env:
           IMAGE: ${{ matrix.image }}

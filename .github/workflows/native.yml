@@ -87,8 +87,7 @@ jobs:
           persist-credentials: false
       - name: Install native build and X11 test dependencies
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y meson ninja-build pkg-config nasm cargo-c python3-jinja2 libass-dev libdav1d-dev libgnutls28-dev \
+          bash tools/ci/install-ubuntu.sh meson ninja-build pkg-config nasm cargo-c python3-jinja2 libass-dev libdav1d-dev libgnutls28-dev \
             librubberband-dev libx264-dev libxml2-dev liblcms2-dev libvulkan-dev libshaderc-dev glslang-dev spirv-tools \
             libegl-dev libgl-dev libgles-dev libx11-dev libxext-dev libxrandr-dev libxpresent-dev libxss-dev \
             libxinerama-dev libxi-dev libxkbcommon-x11-dev libdrm-dev xvfb xauth mesa-vulkan-drivers libgl1-mesa-dri \

@@ -142,8 +142,7 @@ jobs:
           path: ${{ runner.temp }}/wasm
       - name: Build and verify the installable Web application
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y ffmpeg
+          bash tools/ci/install-ubuntu.sh ffmpeg
           pnpm exec playwright install --with-deps chromium
           bash tools/release/build-web.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -174,8 +173,7 @@ jobs:
       - name: Install Linux desktop build dependencies
         if: matrix.target == 'linux'
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y meson ninja-build pkg-config nasm cargo-c python3-jinja2 libclang-dev \
+          bash tools/ci/install-ubuntu.sh meson ninja-build pkg-config nasm cargo-c python3-jinja2 libclang-dev \
             libass-dev libdav1d-dev libgnutls28-dev librubberband-dev libx264-dev libxml2-dev liblcms2-dev libvulkan-dev \
             libshaderc-dev glslang-dev spirv-tools libegl-dev libgl-dev libgles-dev libx11-dev libxext-dev libxrandr-dev \
             libxpresent-dev libxss-dev libxinerama-dev libxi-dev libxkbcommon-x11-dev libdrm-dev libgtk-3-dev \
