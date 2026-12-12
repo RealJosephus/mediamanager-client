@@ -67,6 +67,10 @@ export type CatalogHit = CatalogIdentity & { slotId: string };
 
 const SCOPE_PLUGIN_ID_RE = /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/;
 
+function isPlainObj(value: unknown): boolean {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 function parseJsonColumn<T>(raw: SqlValue | undefined, column: string, check: (value: unknown) => boolean): T {
   let parsed: unknown;
   try {
@@ -404,7 +408,6 @@ export class ClientMediaStore {
            ORDER BY COALESCE(latest_episode_aired_at, premiere_date) DESC, title ASC`,
           [domain, now],
         );
-    const isPlainObj = (v: unknown) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
     return rows.map(row => {
       const cachedAt = Number(row.cached_at);
       const ttlMs = Number(row.ttl_ms);
