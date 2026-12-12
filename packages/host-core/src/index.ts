@@ -20,16 +20,9 @@ export interface ConnectionSlot {
   deviceId: string;
   capabilities: readonly SourceDomainCapability[];
   playable: boolean;
-  /** True when authenticated via an administrator API key with all-zero UserId. */
+  /** The provider authenticated a management-only credential. */
   isApiKeyAdmin: boolean;
   enabled: boolean;
-}
-
-const ZERO_GUID = '00000000000000000000000000000000';
-
-export function isAdminApiKeyUserId(userId?: string | null): boolean {
-  if (!userId) return false;
-  return userId.replaceAll('-', '') === ZERO_GUID;
 }
 
 export function createConnectionSlot(input: Omit<ConnectionSlot, 'capabilities' | 'playable' | 'isApiKeyAdmin' | 'enabled'> & {
@@ -41,12 +34,11 @@ export function createConnectionSlot(input: Omit<ConnectionSlot, 'capabilities' 
 }): ConnectionSlot {
   const { accountKind, ...rest } = input;
   const capabilities = [...new Set(rest.capabilities ?? [])];
-  const isApiKeyAdmin = rest.isApiKeyAdmin
-    ?? (accountKind !== undefined ? accountKind === 'admin-api-key' : isAdminApiKeyUserId(rest.userId));
+  const isApiKeyAdmin = accountKind === 'admin-api-key' || rest.isApiKeyAdmin === true;
   const declaredPlayable = rest.playable ?? capabilities.includes('playback');
   return {
     ...rest,
-    capabilities,
+    capabilities: isApiKeyAdmin ? capabilities.filter(value => value === 'declarativeAdmin') : capabilities,
     playable: isApiKeyAdmin ? false : declaredPlayable,
     isApiKeyAdmin,
     enabled: rest.enabled ?? true,

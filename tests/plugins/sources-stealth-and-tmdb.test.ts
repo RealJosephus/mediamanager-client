@@ -46,10 +46,14 @@ test('only the consenting slot mints a direct MKV ticket and renewal ends with t
     await connect({ ...values, externalProxy: true, externalProxyUrl: base }, context(enabled));
     const other = await connect({ ...values, externalProxyUrl: base }, context(off));
     const opted = await restore(context(enabled));
+    assert.equal(other.accountKind, 'user');
+    assert.equal(opted.accountKind, 'user');
     const options = { supportsMatroskaWindows: true };
     assert.ok(!('matroskaWindows' in await other.prepare(id, 0, [], true, options)));
     await off.set('externalProxy', 'true'); // An older boolean alone grants nothing.
-    assert.ok(!('matroskaWindows' in await (await restore(context(off))).prepare(id, 0, [], true, options)));
+    const unapproved = await restore(context(off));
+    assert.equal(unapproved.accountKind, 'user');
+    assert.ok(!('matroskaWindows' in await unapproved.prepare(id, 0, [], true, options)));
     assert.ok(!('matroskaWindows' in await opted.prepare(id, 0, [], true))); // Native/TV raw ranges.
     direct = false;
     await assert.rejects(opted.prepare(id, 0, [], true, options), /unsupported/);

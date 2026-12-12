@@ -60,6 +60,7 @@ for (const kind of ['jellyfin', 'emby'] as const) {
     const manifest = JSON.parse(await readFile(new URL('../../packages/plugins/source-' + kind + '/manifest.json', import.meta.url), 'utf8'));
     assert.ok(manifest.sourceCapabilities.includes('reader'));
     const reader = await connect('Alice').session;
+    assert.equal(reader.accountKind, 'user');
     assert.equal(reader.serverId, 'original');
     await assert.rejects(reader.reportBookProgress(id, { page: 1 }), /response/);
     await assert.rejects(reader.browseBooks('private search', -1), /response/);
@@ -108,6 +109,7 @@ for (const kind of ['jellyfin', 'emby'] as const) {
     const { plugin, id, item, states, requests, connect } = fixture(kind);
     const { context, session } = connect('Alice');
     const reader = await session;
+    assert.equal(reader.accountKind, 'user');
     const baseline = { ...states.Alice };
     for (const runtime of [undefined, null, 0, 'bad', -1]) {
       item.RunTimeTicks = runtime;
@@ -116,20 +118,25 @@ for (const kind of ['jellyfin', 'emby'] as const) {
     }
     await assert.rejects(reader.reportBookProgress(id, { page: 0.5 }), /response/);
     const secondWindow = await plugin.restoreSource(context);
+    assert.equal(secondWindow.accountKind, 'user');
     await secondWindow.bookManifest(id);
     await reader.reportBookProgress(id, { page: 2, finished: true });
     await secondWindow.reportBookProgress(id, { page: 1 });
     const restored = await plugin.restoreSource(context);
+    assert.equal(restored.accountKind, 'user');
     assert.equal(restored.serverId, 'original');
     const mine = await restored.bookManifest(id);
     assert.deepEqual([mine.position, mine.finished], [1, true]);
     assert.deepEqual(states.Alice, baseline);
     assert.deepEqual(requests.filter(call => call.method === 'POST').map(call => call.path), ['Users/AuthenticateByName']);
     const bob = await connect('Bob', 'alice').session;
+    assert.equal(bob.accountKind, 'user');
     const theirs = await bob.bookManifest(id);
     assert.deepEqual([theirs.position, theirs.finished], [0, false]);
     item.ServerId = 'replacement';
-    const other = await (await connect('Alice', 'alice', 'replacement').session).bookManifest(id);
+    const replacement = await connect('Alice', 'alice', 'replacement').session;
+    assert.equal(replacement.accountKind, 'user');
+    const other = await replacement.bookManifest(id);
     assert.deepEqual([other.position, other.finished], [0, false]);
   });
 }
@@ -137,6 +144,7 @@ for (const kind of ['jellyfin', 'emby'] as const) {
 test('Jellyfin saves page and EPUB units with a positive runtime and preserves other user fields', async () => {
   const { item, id, states, requests, connect } = fixture('jellyfin');
   const reader = await connect('Alice').session;
+  assert.equal(reader.accountKind, 'user');
   item.RunTimeTicks = 10_000_000; // The default for every book in 10.9, 10.10 and 10.11.
   states.Alice.Played = true;
   await reader.bookManifest(id);

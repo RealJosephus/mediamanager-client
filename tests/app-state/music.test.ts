@@ -31,7 +31,8 @@ test('music remains bound to its personal slot when item and server playback IDs
     manifest: { id: 'record-collection', slot: 'source', version: '1', name: 'Records', sourceCapabilities: ['music', 'playback'] },
     async connect(values) {
       const name = String(values.username);
-      return { serverId: name, serverName: name, userId: name === 'admin' ? '0'.repeat(32) : name, playable: true,
+      return { serverId: name, serverName: name, userId: name === 'A' ? '0'.repeat(32) : name, playable: true,
+        accountKind: name === 'admin' ? 'admin-api-key' : 'user',
         async browseArtists() { return { entries: [], next: null }; }, async browseTracks() { return { entries: [], next: null }; },
         async albumTracks() { return []; },
         async browseAlbums() { events.push([name, 'albums']); return { entries: [], next: null }; },

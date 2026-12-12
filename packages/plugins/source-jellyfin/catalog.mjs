@@ -1,7 +1,7 @@
 // @ts-check
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
-import { authorizationHeader } from '../media-browser-auth.mjs';
+import { isManagementIdentity, authorizationHeader } from '../media-browser-auth.mjs';
 
 const pageSize = 40;
 const guid = /^(?:[\da-f]{32}|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})$/i;
@@ -1184,8 +1184,10 @@ async function openSource(values, context, loginSnapshot, restored = false) {
   const client = await connectJellyfin({ address, username, password, deviceId: context.deviceId, clientVersion: context.appVersion, loginSnapshot, transport: context.fetch, proxyStorage: context.storage });
   if (!restored) {
     try {
-      await client.matroskaProxyBase?.(values.externalProxy === true ? String(values.externalProxyUrl ?? '') : null);
-      await context.storage.set('danmuProbe', String(danmuProbe));
+      if (!isManagementIdentity(client.userId)) {
+        await client.matroskaProxyBase?.(values.externalProxy === true ? String(values.externalProxyUrl ?? '') : null);
+        await context.storage.set('danmuProbe', String(danmuProbe));
+      }
       await client.persistSession(context.storage);
     } catch (error) {
       await client.signOut().catch(() => undefined);
@@ -1193,12 +1195,20 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     }
   }
   const host = (() => { try { return new URL(address).host; } catch { return ''; } })();
-  return {
+  const identity = {
     serverId: client.serverId || address,
     serverName: host ? `Jellyfin (${host})` : 'Jellyfin',
     address,
     userId: client.userId,
     username: client.name,
+  };
+  if (isManagementIdentity(client.userId)) {
+    return { ...identity, accountKind: /** @type {const} */ ('admin-api-key'), playable: false,
+      signOut: () => client.signOut() };
+  }
+  return {
+    ...identity,
+    accountKind: /** @type {const} */ ('user'),
     playable: true,
     ...client.bookReader(context.storage),
     realtime: client.realtime,

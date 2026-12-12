@@ -1,4 +1,5 @@
 // @ts-check
+import { isManagementIdentity } from '../media-browser-auth.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 
 const pageSize = 40;
@@ -1737,12 +1738,20 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     catch (error) { await client.signOut().catch(() => undefined); throw error; }
   }
   const host = (() => { try { return new URL(address).host; } catch { return ''; } })();
-  return {
+  const identity = {
     serverId: client.serverId || address,
     serverName: host ? `MediaManager (${host})` : 'MediaManager',
     address,
     userId: client.userId,
     username: client.name,
+  };
+  if (isManagementIdentity(client.userId)) {
+    return { ...identity, accountKind: /** @type {const} */ ('admin-api-key'), playable: false,
+      ...client.admin, signOut: () => client.signOut() };
+  }
+  return {
+    ...identity,
+    accountKind: /** @type {const} */ ('user'),
     playable: true,
     realtime: client.realtime,
     ...client.syncPlay,

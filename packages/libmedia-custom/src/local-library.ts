@@ -1,5 +1,5 @@
 import { companionAudioFiles, type AssociatedAudioFile } from './companion-audio.ts';
-import { companionOwner, companionStem } from './companion-names.ts';
+import { companionOwner, companionStem } from '../../plugin-sdk/src/companion-names.ts';
 export { readVobSubTracks, maxVobSubBytes } from './vobsub-index.ts';
 
 const video = /\.(?:mp4|m4v|mov|mkv|webm|avi|flv|m2?ts|ts|mpg|mpeg|vob|ogv)$/i;

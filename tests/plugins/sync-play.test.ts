@@ -103,7 +103,7 @@ test('undeclared capabilities, anonymous users, API keys and removed slots canno
   const methods = { async listSyncGroups() { return []; }, async getSyncGroup() { throw Error(); }, async joinSyncGroup() {},
     async leaveSyncGroup() {}, async syncClock() { return { receivedMs: 0, sentMs: 0 }; }, async sendSyncAction() {}, decodeSyncEvent() { return undefined; } };
   for (const [declared, accountKind, id, eligible] of [[false, 'user', userId, false], [true, 'anonymous', userId, false],
-    [true, 'admin-api-key', userId, false], [true, 'user', '0'.repeat(32), false], [true, 'user', userId, true]] as const) {
+    [true, 'admin-api-key', userId, false], [true, 'user', '0'.repeat(32), true], [true, 'user', userId, true]] as const) {
     const plugin: SourcePlugin = { manifest: { id: 'group-fixture', name: 'Fixture', version: '1', slot: 'source',
       sourceCapabilities: declared ? ['playback', 'syncPlay'] : ['playback'] }, async connect() {
         return { address: 'https://server.test', serverName: 'Test', serverId: 'test', userId: id, playable: true, accountKind, ...methods, async signOut() {},

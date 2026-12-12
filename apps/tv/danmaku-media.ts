@@ -4,7 +4,7 @@ import { fromBase64 } from '@exodus/bytes/base64.js';
 import { File, FileMode } from 'expo-file-system';
 import { readAsStringAsync } from 'expo-file-system/legacy';
 import { fetch as streamFetch } from 'expo/fetch';
-import { companionOwner, companionStem } from '../../packages/libmedia-custom/src/companion-names';
+import { companionOwner, companionStem } from '../../packages/plugin-sdk/src/companion-names';
 import { mediaName } from './media-files';
 import type { openLibrary } from './library';
 

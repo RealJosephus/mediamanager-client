@@ -572,6 +572,7 @@ export interface SourceSession {
   readonly userId?: string;
   readonly username?: string;
   readonly playable: boolean;
+  /** Providers interpret their own identity format. User IDs are opaque to the host. */
   readonly accountKind?: SourceAccountKind;
   readonly isApiKeyAdmin?: boolean;
   readonly deliveryModes?: readonly StreamDeliveryMode[];

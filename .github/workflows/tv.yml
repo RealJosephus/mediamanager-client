@@ -7,7 +7,6 @@ on:
       - 'packages/i18n/**'
       - 'packages/app-state/**'
       - 'packages/host-core/**'
-      - 'packages/libmedia-custom/src/companion-names.ts'
       - 'packages/plugin-sdk/**'
       - 'packages/plugins/**'
       - '.github/workflows/tv.yml'

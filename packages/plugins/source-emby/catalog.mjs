@@ -1,7 +1,7 @@
 // @ts-check
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
-import { authorizationHeader, clientName } from '../media-browser-auth.mjs';
+import { isManagementIdentity, authorizationHeader, clientName } from '../media-browser-auth.mjs';
 import { currentAdmin, embyAdmin } from './admin.mjs';
 
 const pageSize = 40;
@@ -1200,7 +1200,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     proxyStorage: context.storage, locale: context.locale, restored });
   if (!restored) {
     try {
-      await client.matroskaProxyBase?.(values.externalProxy === true ? String(values.externalProxyUrl ?? '') : null);
+      if (!isManagementIdentity(client.userId)) await client.matroskaProxyBase?.(values.externalProxy === true ? String(values.externalProxyUrl ?? '') : null);
       await client.persistSession(context.storage);
     } catch (error) {
       await client.signOut().catch(() => undefined);
@@ -1208,12 +1208,20 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     }
   }
   const host = (() => { try { return new URL(address).host; } catch { return ''; } })();
-  return {
+  const identity = {
     serverId: client.serverId || address,
     serverName: host ? `Emby (${host})` : 'Emby',
     address,
     userId: client.userId,
     username: client.name,
+  };
+  if (isManagementIdentity(client.userId)) {
+    return { ...identity, accountKind: /** @type {const} */ ('admin-api-key'), playable: false,
+      ...client.admin, signOut: () => client.signOut() };
+  }
+  return {
+    ...identity,
+    accountKind: /** @type {const} */ ('user'),
     playable: true,
     ...client.bookReader(context.storage),
     ...client.admin,

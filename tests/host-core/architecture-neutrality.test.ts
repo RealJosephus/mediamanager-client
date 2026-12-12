@@ -13,7 +13,7 @@ async function collectFiles(dir: string): Promise<string[]> {
   for (const entry of entries) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === 'target' || entry.name === 'android' || entry.name === 'ios') continue;
+      if (entry.name === '.expo' || entry.name === 'node_modules' || entry.name === 'dist' || entry.name === 'target' || entry.name === 'android' || entry.name === 'ios') continue;
       files.push(...await collectFiles(full));
     } else {
       files.push(full);
@@ -31,9 +31,10 @@ test('host packages and apps remain strictly protocol-neutral with zero hardcode
     join(repoRoot, 'packages', 'app-state', 'src'),
     join(repoRoot, 'packages', 'i18n', 'src'),
     join(repoRoot, 'apps', 'web', 'src'),
+    join(repoRoot, 'apps', 'tv'),
   ];
 
-  const forbiddenTokens = /\b(source-mediamanager|source-jellyfin|source-emby|source-tmdb|source-bilibili|danmaku-official|mask-mediapipe-selfie|shader-pack-official|web-browser|jellyfin|emby|dandanplay|misaka_danmu|serverKind|server_kind|sourceMediaManager|sourceJellyfin|sourceEmby|sourceTmdb)\b/i;
+  const forbiddenTokens = /\b(source-mediamanager|source-jellyfin|source-emby|source-tmdb|source-bilibili|danmaku-dandanplay|mask-mediapipe-selfie|shader-pack|standard-playback-filters|zipdepth|web-browser|jellyfin|emby|dandanplay|misaka_danmu|serverKind|server_kind|sourceMediaManager|sourceJellyfin|sourceEmby|sourceTmdb)\b/i;
   const forbiddenPluginImport = /packages\/plugins\/[a-z0-9-]+/i;
   const forbiddenNativeControls = /<select\b|type=['"]checkbox['"]/i;
   const forbiddenPreReleaseMigration = /user_version|001-vertical|002-multi/i;
@@ -64,6 +65,9 @@ test('all plugins under packages/plugins respect strict portability, isolation, 
   const pluginsRoot = join(repoRoot, 'packages', 'plugins');
   const dirs = await readdir(pluginsRoot, { withFileTypes: true });
   for (const dir of dirs) {
+    if (dir.isFile() && /\.m?js$/.test(dir.name)) {
+      assert.ok(checkPluginCodeIsolation(await readFile(join(pluginsRoot, dir.name), 'utf8')), 'Shared plugin dependency: ' + dir.name);
+    }
     if (!dir.isDirectory()) continue;
     const pluginDir = join(pluginsRoot, dir.name);
     const files = await collectFiles(pluginDir);
@@ -83,6 +87,7 @@ test('all plugins under packages/plugins respect strict portability, isolation, 
     const checked = validatePluginManifest(raw);
     assert.equal(checked.valid, true, `Plugin ${dir.name} manifest invalid: ${checked.valid ? '' : checked.errors.join('; ')}`);
     const manifest = checked.manifest;
+    assert.doesNotMatch(manifest.id, /-official$/i);
     assert.equal(manifest.id, dir.name, `Plugin directory ${dir.name} must match manifest id ${manifest.id}`);
 
     if (manifest.slot === 'source') {

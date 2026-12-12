@@ -105,6 +105,65 @@ async function libraryDatabase(t: import('node:test').TestContext) {
   return sqlite;
 }
 
+test('source adapters restrict protocol management identities during login and SQLite restoration', async t => {
+  const sources = (await discoverPluginsFromDisk()).filter(source =>
+    ['source-mediamanager', 'source-jellyfin', 'source-emby'].includes(source.manifest.id));
+  assert.equal(sources.length, 3);
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  let id = '';
+  const requests: string[] = [];
+  const hubFor = () => createLibraryHub(sources, '1', { mediaStore, fetchSource: () => async input => {
+    const path = new URL(String(input)).pathname;
+    requests.push(path);
+    assert.ok(path.endsWith('/Users/AuthenticateByName'));
+    return Response.json({ AccessToken: 'credential', ServerId: 'server', User: { Id: id,
+      Policy: { IsAdministrator: path.startsWith('/managed/'), SyncPlayAccess: 'CreateAndJoinGroups' } } });
+  } });
+  const first = hubFor();
+  for (const source of sources) for (id of ['0'.repeat(32), '00000000-0000-0000-0000-000000000000']) {
+    const root = source.manifest.id === 'source-mediamanager' ? 'managed' : 'third-party';
+    const slot = await first.connectSlot({ pluginId: source.manifest.id, deviceId: 'device',
+      values: { address: 'https://media.test/' + root, username: 'admin', password: '' } });
+    assert.equal(slot.isApiKeyAdmin, true);
+    assert.equal(slot.playable, false);
+    assert.deepEqual(slot.capabilities, root === 'managed' ? ['declarativeAdmin'] : []);
+  }
+  assert.deepEqual(first.realtimeSlots(), []);
+  await first.release();
+  const restored = hubFor();
+  await restored.restorePersistedState();
+  const { slots } = await restored.listSlots();
+  assert.equal(slots.length, 6);
+  assert.deepEqual(restored.realtimeSlots(), []);
+  for (const slot of slots) {
+    assert.equal(slot.isApiKeyAdmin, true);
+    await assert.rejects(restored.browse('', 0, true, slot.slotId), /unauthorized/);
+    await assert.rejects(restored.listSyncGroups(slot.slotId), /forbidden/);
+  }
+  assert.equal(requests.length, 6);
+  await restored.release();
+});
+
+test('a provider cannot change the credential kind of a persisted identity during restoration', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  let disposed = 0;
+  const identity = { serverId: 'server', serverName: 'Server', userId: 'opaque', async signOut() {} };
+  const plugin: SourcePlugin = {
+    manifest: { id: 'opaque-accounts', name: 'Opaque accounts', slot: 'source', version: '1', sourceCapabilities: ['playback'] },
+    async connect() { return { ...identity, playable: true, accountKind: 'user' }; },
+    async restore() { return { ...identity, playable: true, accountKind: 'admin-api-key', dispose() { disposed++; } }; },
+  };
+  const first = createLibraryHub([plugin], '1', { mediaStore });
+  const slot = await first.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'device', values: {} });
+  await first.release();
+  const restored = createLibraryHub([plugin], '1', { mediaStore });
+  await restored.restorePersistedState();
+  assert.deepEqual((await restored.listSlots()).slots, []);
+  assert.equal(disposed, 1);
+  await assert.rejects(restored.browse('', 0, false, slot.slotId), /unauthorized/);
+  await restored.release();
+});
+
 test('playback and favorites reach only the originating service and the selected durable watch hub', async t => {
   const sqlite = await libraryDatabase(t);
   const plugins = await discoverPluginsFromDisk();

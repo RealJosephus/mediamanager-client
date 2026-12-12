@@ -1,5 +1,5 @@
 // @ts-check
-import { companionOwner, companionStem } from '../libmedia-custom/src/companion-names.ts';
+import { companionOwner, companionStem } from '../plugin-sdk/src/companion-names.ts';
 
 /** @typedef {{ Type?: string, Index?: number, IsExternal?: boolean, IsEncrypted?: boolean, Path?: string, Title?: string, Language?: string }} Stream */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAudioTrack} AudioTrack */

@@ -28,7 +28,7 @@ test('enforces capability-driven cross-source sync, single-stream reporting, and
   });
   const adminKey = createConnectionSlot({
     slotId: 'hub-admin', pluginId: 'source-plugin-hub',
-    serverId: 'srv-hub', serverName: 'Hub Admin', userId: '0'.repeat(32), deviceId: 'd4',
+    serverId: 'srv-hub', serverName: 'Hub Admin', accountKind: 'admin-api-key', userId: 'opaque', deviceId: 'd4',
     capabilities: ['catalog', 'playback', 'declarativeAdmin', 'crossSourceSyncHub'],
   });
 
@@ -37,7 +37,10 @@ test('enforces capability-driven cross-source sync, single-stream reporting, and
   assert.equal(thirdPartyA.playable, true);
   assert.equal(metadataOnly.playable, false);
 
-  // Admin API-key slots (all-zero UserId) never enter personal views or playback reporting.
+  // Administrative credentials stay restricted even when the source also supports personal accounts.
+  assert.deepEqual(adminKey.capabilities, ['declarativeAdmin']);
+  assert.equal(createConnectionSlot({ ...thirdPartyA, userId: '0'.repeat(32), accountKind: 'user' }).playable, true);
+  assert.equal(createConnectionSlot({ ...thirdPartyA, accountKind: 'admin-api-key' }).playable, false);
   assert.equal(adminKey.isApiKeyAdmin, true);
   assert.equal(adminKey.playable, false);
   assert.equal(isPersonalMediaSlot(adminKey), false);

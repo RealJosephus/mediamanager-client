@@ -262,6 +262,7 @@ async function openSource(values, context, restoring) {
 
   return {
     serverId: 'tmdb',
+    accountKind: /** @type {const} */ ('anonymous'),
     serverName: 'TMDB',
     address: normalizeApiBase(baseUrl ?? DEFAULT_API_BASE),
     playable: false,

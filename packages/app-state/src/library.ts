@@ -1,7 +1,7 @@
 import { WatchSyncEngine, type WatchProgressMutation } from './index.ts';
 import { readMusicQueue, type SavedMusicQueue } from './music-queue.ts';
 import {
-  canReportPlaybackToSlot, canSyncCrossSourceStateToSlot, createConnectionSlot, isAdminApiKeyUserId, isPersonalMediaSlot, mergeCatalogEntries,
+  canReportPlaybackToSlot, canSyncCrossSourceStateToSlot, createConnectionSlot, isPersonalMediaSlot, mergeCatalogEntries,
   normalizeProviderIds, providerIdsCompatible, resolveCardPresentation,
   resolveDetailTarget, resolveStreamDeliveryRoute, sortByLatestRelease,
   type CatalogCandidate, type ConnectionSlot, type StreamRouteContext,
@@ -25,7 +25,7 @@ type GroupSession = SourceSession & Required<Pick<SourceSession, 'listSyncGroups
   | 'leaveSyncGroup' | 'sendSyncAction' | 'decodeSyncEvent' | 'syncClock'>>;
 
 function hasGroupPlayback(session: SourceSession): session is GroupSession {
-  return Boolean(session.playable && session.userId && !isAdminApiKeyUserId(session.userId)
+  return Boolean(session.playable && session.userId
     && !session.isApiKeyAdmin && session.accountKind !== 'admin-api-key' && session.accountKind !== 'anonymous'
     && session.realtime?.syncMessageTypes?.length && session.listSyncGroups && session.getSyncGroup
     && session.joinSyncGroup && session.leaveSyncGroup && session.sendSyncAction && session.decodeSyncEvent && session.syncClock);
@@ -221,7 +221,7 @@ export function createLibraryHub(
     return declared.filter(capability => {
       if (capability === 'syncPlay') return hasGroupPlayback(session);
       if (capability === 'externalMatroskaProxy') return session.playable && !!session.userId && !!session.matroskaProxyBase;
-      if (capability === 'music') return session.playable && !!session.userId && session.accountKind !== 'anonymous' && !isAdminApiKeyUserId(session.userId)
+      if (capability === 'music') return session.playable && !!session.userId && session.accountKind !== 'anonymous'
         && session.browseArtists && session.browseAlbums && session.browseTracks && session.albumTracks && session.prepareTrack && session.update;
       if (capability === 'offlineDownload') return session.playable && !!session.userId && typeof session.openDownload === 'function';
       if (capability === 'liveTvDvr') return session.listChannels && session.epgGrid;
@@ -256,6 +256,8 @@ export function createLibraryHub(
         const context = contextFor(slot.pluginId, slot.slotId, slot.deviceId, slot.address, true);
         session = await plugin.restore(context);
         if (context.signal.aborted || session.serverId !== slot.serverId || session.userId !== slot.userId) continue;
+        const admin = session.accountKind === 'admin-api-key' || session.isApiKeyAdmin === true;
+        if (admin !== slot.isApiKeyAdmin || (!admin && session.playable !== slot.playable)) continue;
         const capabilities = sessionCapabilities(plugin, session);
         const restored = capabilities.length === slot.capabilities.length && capabilities.every(capability => slot.capabilities.includes(capability))
           ? slot : { ...slot, capabilities };
@@ -819,7 +821,7 @@ export function createLibraryHub(
     realtimeSlots(): RealtimeSlot[] {
       const slots: RealtimeSlot[] = [];
       for (const { slot, session } of runtimes.values()) {
-        if (!session.realtime || !slot.address) continue;
+        if (slot.isApiKeyAdmin || !session.realtime || !slot.address) continue;
         try {
           const address = new URL(slot.address), socket = new URL(session.realtime.url);
           const protocol = address.protocol === 'https:' ? 'wss:' : address.protocol === 'http:' ? 'ws:' : undefined;
