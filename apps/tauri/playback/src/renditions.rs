@@ -86,16 +86,6 @@ fn paired_audio<'a>(tracks: &'a [Value], video: &Value) -> Option<(&'a Value, &'
 }
 
 impl<S> NativePlayer<S> {
-    pub(super) fn manifest_input(&self, source: &str) -> bool {
-        let path = source
-            .split(['?', '#'])
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        (path.ends_with(".m3u8") || path.ends_with(".mpd"))
-            && self.property(c"options/flatten-editions").is_some()
-    }
-
     fn manifest_tracks(&self) -> Option<Vec<Value>> {
         let format = self.property(c"file-format")?;
         if self.track_revision.get() == 0

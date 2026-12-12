@@ -385,9 +385,6 @@ impl<S> NativePlayer<S> {
             return Err("Invalid playback position".into());
         }
         let mut options = format!("start={seconds:.6},{timing},vid=auto");
-        if self.manifest_input(source) {
-            options.push_str(",flatten-editions=yes");
-        }
         if let Some(id) = audio {
             if id == 0 {
                 return Err("Invalid audio track".into());

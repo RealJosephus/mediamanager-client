@@ -1,3 +1,19 @@
+diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
+--- a/demux/demux_lavf.c
++++ b/demux/demux_lavf.c
+@@ -1080,7 +1080,11 @@ static void build_editions(demuxer_t *demuxer)
+     struct MPOpts *mp_opts = mp_get_config_group(NULL, demuxer->global, &mp_opt_root);
+     int hls_bitrate = mp_opts->hls_bitrate;
+     int edition_id = mp_opts->edition_id;
+-    bool flatten_editions = mp_opts->flatten_editions;
++    // A tuner or a redirect can return a manifest without a filename suffix.
++    // Expose its renditions as tracks, leaving ordinary program editions intact.
++    bool flatten_editions = mp_opts->flatten_editions ||
++        matches_avinputformat_name(priv, "hls") ||
++        matches_avinputformat_name(priv, "dash");
+     TA_FREEP(&mp_opts);
+     if (flatten_editions) {
+         MP_VERBOSE(demuxer, "Flattening track-based editions.\n");
 diff --git a/player/loadfile.c b/player/loadfile.c
 --- a/player/loadfile.c
 +++ b/player/loadfile.c

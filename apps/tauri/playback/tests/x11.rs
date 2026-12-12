@@ -94,7 +94,7 @@ fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
     let root = std::env::var("NATIVE_MANIFEST_FIXTURES")?;
     let mut player = NativePlayer::attach(surface.handle(), true)?;
     let mut previous = 0;
-    for file in ["master.m3u8", "master.mpd"] {
+    for file in ["master.m3u8", "master.mpd", "channel", "manifest"] {
         let path = std::path::Path::new(&root).join(file);
         player.open_at(path.to_str().unwrap(), 6.0, true)?;
         until("the multivariant stream did not open", || {
