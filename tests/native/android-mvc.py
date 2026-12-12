@@ -48,7 +48,9 @@ def picture(view, frame, color):
     bits += ue(0) + ue(2) + ue(view) + "0000" + ue(frame & 1) + "000000" + ue(0)
     y, cb, cr = color
     pcm = bytes([y]) * 256 + bytes([cb]) * 64 + bytes([cr]) * 64
-    return nal(20 if view else 5, bits + ue(25), pcm + (align(ue(25)) + pcm) * 39)
+    # Identify every view and instant, even within a run of identical center colors.
+    marker = bytes([32 + 96 * view + 5 * frame]) * 256 + pcm[256:]
+    return nal(20 if view else 5, bits + ue(25), marker + (align(ue(25)) + pcm) * 39)
 
 
 def units(i):
@@ -98,7 +100,7 @@ def section(table, data):
     return b"\x00" + body + struct.pack(">I", crc)
 
 
-def transport():
+def transport(reorder=False):
     output = bytearray()
     counters = {}
 
@@ -127,7 +129,8 @@ def transport():
         write(0, section(0, bytes.fromhex("0001e100")))
         write(0x100, section(2, bytes.fromhex("f011f006050448444d56 1bf011f000 20f012f000")))
         for view in ((0, 1) if group % 2 else (1, 0)):
-            for i in range(group * 4, group * 4 + 4):
+            for offset in ((0, 2, 1, 3) if view and reorder else (0, 1, 2, 3)):
+                i = group * 4 + offset
                 video = units(i)
                 nals = video[2:4] + video[6:] if view else [b"\x09\x10"] + video[:2] + video[4:6]
                 data = b"".join(b"\0\0\0\1" + unit for unit in nals)
@@ -140,3 +143,5 @@ def transport():
 
 Path(sys.argv[1]).write_bytes(movie())
 Path(sys.argv[2]).write_bytes(transport())
+if len(sys.argv) > 3:
+    Path(sys.argv[3]).write_bytes(transport(reorder=True))

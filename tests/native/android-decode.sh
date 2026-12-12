@@ -71,26 +71,37 @@ PY
 cc -std=c17 -Wall -Wextra -Werror -I"$script_dir/../../apps/tauri/android/native" \
   "$script_dir/android-mvc-probe.c" -o mvc-probe
 ./mvc-probe
-python3 "$script_dir/android-mvc.py" stereo.mkv stereo.ssif
+python3 "$script_dir/android-mvc.py" stereo.mkv stereo.ssif reordered.ssif
 adb push stereo.mkv "$remote/stereo.mkv"
 adb push stereo.ssif "$remote/stereo.ssif"
+adb push reordered.ssif "$remote/reordered.ssif"
 decode -c:v h264_mvc -i "$remote/stereo.mkv" -map 0:v:0 -fps_mode passthrough -pix_fmt yuv420p -f rawvideo "$remote/stereo.yuv"
 adb pull "$remote/stereo.yuv" stereo.yuv
 decode -c:v h264_mvc -i "$remote/stereo.ssif" -map 0:v:0 -fps_mode passthrough -pix_fmt yuv420p -f rawvideo "$remote/transport.yuv"
 adb pull "$remote/transport.yuv" transport.yuv
 cmp stereo.yuv transport.yuv
+# Split each independently ordered PES into several packets during demuxing,
+# exactly as happens for full-size pictures exceeding the normal packet cap.
+decode -max_packet_size 4096 -c:v h264_mvc -i "$remote/reordered.ssif" -map 0:v:0 -fps_mode passthrough -pix_fmt yuv420p -f rawvideo "$remote/reordered.yuv"
+adb pull "$remote/reordered.yuv" reordered.yuv
+cmp stereo.yuv reordered.yuv
 python3 - <<'PY'
 from pathlib import Path
 
-def expected(left, right):
-    return b"".join((bytes([l]) * w + bytes([r]) * w) * h
-                    for l, r, w, h in zip(left, right, (128, 64, 64), (72, 36, 36)))
+def expected(i):
+    left, right = ((81, 90, 240), (41, 240, 110)) if i < 8 else ((106, 202, 222), (170, 166, 16))
+    data = bytearray(b"".join((bytes([l]) * w + bytes([r]) * w) * h
+                              for l, r, w, h in zip(left, right, (128, 64, 64), (72, 36, 36))))
+    for y in range(16):
+        data[256*y:256*y+16] = bytes([32 + i*5]) * 16
+        data[256*y+128:256*y+144] = bytes([128 + i*5]) * 16
+    return data
 
-frames = expected((81, 90, 240), (41, 240, 110)) * 8 + expected((106, 202, 222), (170, 166, 16)) * 8
+frames = b"".join(expected(i) for i in range(16))
 decoded = Path("stereo.yuv").read_bytes()
 assert len(decoded) == len(frames), (len(decoded), len(frames))
 assert decoded == frames, next((i, a, b) for i, (a, b) in enumerate(zip(decoded, frames)) if a != b)
-print("Android MVC returned all 16 stereo pairs with both cropped views byte-exact")
+print("Android MVC returned all 16 tagged stereo pairs byte-exact across MKV, SSIF and reordered split PES")
 PY
 
 ndk_bin="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
