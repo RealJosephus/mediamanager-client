@@ -62,6 +62,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
         const output = stripMatroskaClusterBuffer(bytes.subarray(start, end + 1), keep.split(',').map(Number)).output;
         reads.push({ keep, start, end, size: output.length });
         return response.writeHead(200, { 'Content-Type': type, 'X-Stream-Strip-Mode': 'server', 'X-Stream-Window-Range': extent,
+          'X-Stream-Source-ETag': '"mkv-fixture"', 'X-Stream-Raw-Bytes': String(end - start + 1),
           'X-Stream-Keep-Tracks': keep, 'Content-Length': output.length }).end(output);
       }
       if (range) response.setHeader('Content-Range', extent);

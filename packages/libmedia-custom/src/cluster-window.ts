@@ -104,13 +104,14 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
   const delegated = descriptor.expiresAtMs !== undefined;
   if (delegated && !renew) return;
   const initialUrl = mediaUrl(descriptor.endpoint);
-  const fallbackUrl = !delegated && descriptor.fallbackEndpoint && mediaUrl(descriptor.fallbackEndpoint);
+  const fallbackUrl = !delegated && descriptor.fallbackEndpoint ? mediaUrl(descriptor.fallbackEndpoint) : undefined;
+  let activeUrl = initialUrl;
   const original = delegated && originalUrl ? mediaUrl(originalUrl) : undefined;
   let renewal: Promise<MatroskaWindowEndpoint | undefined> | undefined;
   let strippedBytes = 0, retainedBytes = 0, deliveryMode: string | undefined, fallbackReason: string | undefined;
   async function endpoint() {
     signal.throwIfAborted();
-    if (!delegated) return initialUrl;
+    if (!delegated) return activeUrl;
     if (fallbackReason) throw Error('Window ticket unavailable');
     renewal ??= Promise.resolve(renew?.()).finally(() => { renewal = undefined; });
     const next = await renewal;
@@ -123,6 +124,12 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
   function useOriginal() {
     signal.throwIfAborted();
     fallbackReason = 'External proxy unavailable during a range read';
+    deliveryMode = 'server';
+  }
+  function useServer(url: URL) {
+    signal.throwIfAborted();
+    activeUrl = url;
+    fallbackReason = 'Preferred stream route unavailable during a range read';
     deliveryMode = 'server';
   }
   const sizeProbe = 64 * 1024;
@@ -141,11 +148,17 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
       return result;
     }
     if (fallbackReason && original) return read(original);
+    let address: URL | undefined;
     try {
-      const result = await read(await endpoint());
+      address = await endpoint();
+      const result = await read(address);
       if (delegated && !fallbackReason) deliveryMode = 'client-proxy';
       return result;
     } catch (error) {
+      if (fallbackUrl && address !== fallbackUrl) {
+        useServer(fallbackUrl);
+        return read(fallbackUrl);
+      }
       if (!original || !expected) throw error;
       useOriginal();
       return read(original);
@@ -188,14 +201,14 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
   const cache = new Map<number, Promise<ByteWindow | null>>();
 
   async function compactCluster(start: number, limit: number): Promise<ByteWindow | null> {
-    if (fallbackReason || unmodified.has(start) || limit - start <= clusterHeaderProbe) return null;
+    if (delegated && fallbackReason || unmodified.has(start) || limit - start <= clusterHeaderProbe) return null;
     const probe = await raw(start, start + clusterHeaderProbe - 1, prefix);
     const header = matroskaElementHeader(probe.bytes);
     if (!header || header.id !== CLUSTER_ID || !Number.isFinite(header.payloadLength)) return null;
     const length = header.headerLength + header.payloadLength, end = start + length;
     if (end > limit || length > maxClusterBytes) return null;
-    for (const candidate of [initialUrl, fallbackUrl]) {
-      if (!candidate || fallbackReason) continue;
+    for (const candidate of new Set([activeUrl, fallbackUrl])) {
+      if (!candidate || delegated && fallbackReason) continue;
       try {
         const url = new URL(candidate === initialUrl ? await endpoint() : candidate);
         url.searchParams.set(descriptor.windowParameter, start + '-' + (end - 1));
@@ -203,7 +216,10 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
         const headers = prefix.etag && !prefix.etag.startsWith('W/') ? { 'If-Range': prefix.etag } : undefined;
         const response = await fetchMedia(url, { headers });
         const original = parseContentRange(response.headers.get('X-Stream-Window-Range'));
-        if (response.status !== 200 || original?.start !== start || original.end !== end - 1 || original.size !== prefix.size
+        if (response.status !== 200 || response.headers.has('Content-Range')
+          || original?.start !== start || original.end !== end - 1 || original.size !== prefix.size
+          || response.headers.get('X-Stream-Raw-Bytes') !== String(length)
+          || prefix.etag !== null && response.headers.get('X-Stream-Source-ETag') !== prefix.etag
           || response.headers.get('X-Stream-Keep-Tracks') !== keep.join(',')
           || delegated && response.headers.get('X-Stream-Strip-Mode') !== 'client-proxy') {
           await response.body?.cancel();
@@ -228,6 +244,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
       } catch {
         signal.throwIfAborted();
         if (original) useOriginal();
+        if (fallbackUrl && candidate !== fallbackUrl) useServer(fallbackUrl);
       }
     }
     return null;

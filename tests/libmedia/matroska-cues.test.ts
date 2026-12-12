@@ -36,14 +36,59 @@ function concat(...arrays: readonly Uint8Array[]): Uint8Array {
   return out;
 }
 
-test('renews a window lease, retires a refused endpoint and validates raw source coordinates on fallback', async () => {
+function indexedMovie() {
   const tracks = ebmlElement([0x16, 0x54, 0xae, 0x6b], concat(...[1, 2, 2].map((type, i) =>
     ebmlElement([0xae], concat(ebmlElement([0xd7], ebmlUint(i + 1)), ebmlElement([0x83], ebmlUint(type)))))));
   const cues = (offset: number) => ebmlElement([0x1c, 0x53, 0xbb, 0x6b], ebmlElement([0xbb], concat(
     ebmlElement([0xb3], ebmlUint(0)), ebmlElement([0xb7], concat(ebmlElement([0xf7], ebmlUint(1)), ebmlElement([0xf1], Uint8Array.of(offset)))))));
   const cluster = ebmlElement([0x1f, 0x43, 0xb6, 0x75], ebmlElement([0xec], new Uint8Array(120000).fill(42)));
-  const bytes = concat(ebmlElement([0x1a, 0x45, 0xdf, 0xa3], new Uint8Array()), ebmlElement([0x18, 0x53, 0x80, 0x67],
+  return concat(ebmlElement([0x1a, 0x45, 0xdf, 0xa3], new Uint8Array()), ebmlElement([0x18, 0x53, 0x80, 0x67],
     concat(tracks, cues(tracks.length + cues(0).length), cluster)));
+}
+
+test('a failed origin read or mismatched compact edition switches to the validated server route', async () => {
+  const bytes = indexedMovie();
+  const descriptor = { endpoint: 'https://library.example/media?route=auto', fallbackEndpoint: 'https://library.example/media?route=server',
+    windowParameter: 'window', tracksParameter: 'tracks' };
+  for (const fault of ['blocked-prefix', 'blocked-probe', 'different-edition', 'missing-tag', 'wrong-size', 'both-replaced']) {
+    const calls: string[] = [];
+    const stream = await openMatroskaWindows({ descriptor, audioIndices: [3, 7], selectedAudioIndex: 7,
+      signal: new AbortController().signal,
+      async fetcher(input, init) {
+        const url = new URL(String(input)), request = new Headers(init?.headers);
+        const preferred = url.searchParams.get('route') === 'auto';
+        const window = url.searchParams.get('window');
+        const [start, end] = (window ?? request.get('Range')!.slice(6)).split('-').map(Number) as [number, number];
+        const op = window ? 'window' : start ? 'probe' : 'prefix';
+        if (start) assert.equal(request.get('If-Range'), '"v1"');
+        calls.push(url.searchParams.get('route') + '-' + op);
+        if (preferred && fault === 'blocked-' + op) throw new TypeError('Cross-origin request refused');
+        const extent = 'bytes ' + start + '-' + end + '/' + bytes.length;
+        if (!window) return new Response(bytes.slice(start, end + 1), { status: 206, headers: { ETag: '"v1"', 'Content-Range': extent } });
+        const headers = new Headers({ 'X-Stream-Window-Range': extent, 'X-Stream-Keep-Tracks': '1,3',
+          'X-Stream-Strip-Mode': preferred ? 'redirect-proxy' : 'server',
+          'X-Stream-Raw-Bytes': String(end - start + (preferred && fault === 'wrong-size' ? 0 : 1)),
+          'X-Stream-Source-ETag': fault === 'both-replaced' || preferred && fault === 'different-edition' ? '"v2"' : '"v1"' });
+        if (preferred && fault === 'missing-tag') headers.delete('X-Stream-Source-ETag');
+        return new Response(Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff, 0xe7, 0x81, 0x00), { headers });
+      } });
+    assert.ok(stream);
+    const io = stream.createLoader(class {}), output = new Uint8Array(64);
+    await io.seek(70000n);
+    assert.equal(await io.read(output), output.length);
+    const raw = fault === 'both-replaced';
+    assert.deepEqual(output, raw ? bytes.slice(70000, 70064) : new Uint8Array(64), fault);
+    assert.equal(stream.stats().deliveryMode, 'server');
+    assert.equal(stream.stats().strippedTracks, raw ? 0 : 1);
+    assert.ok(stream.stats().fallbackReason);
+    assert.ok(calls.includes('server-window'));
+    assert.ok(calls.slice(calls.findIndex(call => call.startsWith('server-'))).every(call => call.startsWith('server-')));
+    await io.stop();
+  }
+});
+
+test('renews a window lease, retires a refused endpoint and validates raw source coordinates on fallback', async () => {
+  const bytes = indexedMovie();
   const descriptor = { endpoint: 'https://proxy.example/stream?ticket=old', expiresAtMs: Date.now() + 100,
     tracksParameter: 'keepTracks', windowParameter: 'window' };
   const originalUrl = 'https://library.example/media?key=source';
