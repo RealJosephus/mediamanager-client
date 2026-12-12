@@ -49,6 +49,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     private SurfaceView picture;
     private final SurfaceView subtitleLayer;
     private long player;
+    private AndroidAudioRoute audioRoute;
     private String source;
     private String certificateAuthorities;
     private Uri document;
@@ -217,6 +218,8 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         if (!surfaceReady || player != 0) return;
         SurfaceHolder output = picture.getHolder();
         player = attach(output.getSurface(), subtitleLayer == null ? null : subtitleLayer.getHolder().getSurface(), allowSoftwareGpu);
+        audioRoute = new AndroidAudioRoute(getContext());
+        audioRoute.apply(player);
         installMaskAssets(player, getContext().getAssets());
         if (directVideo) videoOutput(player, true);
         int width = output.getSurfaceFrame().width(), height = output.getSurfaceFrame().height();
@@ -243,6 +246,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
 
     private void releaseDecoder() {
         main.removeCallbacks(sampleTvOutput);
+        if (audioRoute != null) { audioRoute.close(); audioRoute = null; }
         // mpv borrows this fd. Join its demuxer before the OS can reuse the number.
         if (player != 0) { release(player); player = 0; }
         if (descriptor != null) { closeDescriptor(descriptor); descriptor = null; }
@@ -437,7 +441,10 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         if (documentError != null) throw new IllegalStateException(documentError);
         JSONObject state = null;
         if (player != 0) {
-            try { state = new JSONObject(snapshot(player)); }
+            try {
+                audioRoute.apply(player);
+                state = new JSONObject(snapshot(player));
+            }
             catch (IllegalStateException error) {
                 if (tvOutput == null || !tvOutput.automaticDirect()) throw error;
                 restoreGpu();
@@ -619,6 +626,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     static native int addRemoteSubtitle(long player, long revision, String url, String title, String language);
     static native void resize(long player, int width, int height);
     static native void videoOutput(long player, boolean direct);
+    static native void audioOutput(long player, boolean useAAudio, String codecs);
     static native void hevcStereo(long player);
     static native void headsetToneMap(long player);
     static native String info(long player);

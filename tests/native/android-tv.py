@@ -172,9 +172,17 @@ try:
                   and 0.1 < s["time"] < 29, (0, 255, 0), "yellow")
     assert gpu["statistics"]["subtitleTrack"] == 1, gpu
     assert gpu["videoMaskProviders"], gpu
+    adb("shell", "input", "keyevent", "KEYCODE_A")
+    def ac3_pcm(state):
+        stats = state["statistics"]
+        return (stats.get("audioCodec") == "ac3" and stats.get("audioOutput") in ("aaudio", "audiotrack")
+                and stats.get("audioFormat") in ("float", "s16", "s32"))
+    pcm = observe("ac3-pcm", lambda s: ac3_pcm(s) and s["time"] > gpu["time"], (0, 255, 0), "yellow")
+    print("AC-3 on the emulator speaker route", pcm["statistics"], flush=True)
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_CENTER")
     direct = observe("direct", lambda s: s.get("outputMode") == "direct" and s["statistics"].get("output") == "mediacodec_embed"
-                     and s["statistics"].get("hardwareDecoder") == "mediacodec" and s["time"] > gpu["time"], (0, 255, 0), "yellow")
+                     and s["statistics"].get("hardwareDecoder") == "mediacodec" and ac3_pcm(s)
+                     and s["time"] > pcm["time"], (0, 255, 0), "yellow")
     assert direct["title"] == gpu["title"] and abs(direct["duration"] - 60) < 0.2
     assert not direct["videoMaskProviders"], direct
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_RIGHT")

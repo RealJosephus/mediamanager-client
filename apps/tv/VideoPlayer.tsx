@@ -68,6 +68,7 @@ export interface PlaybackState {
   outputMode?: OutputMode;
   outputNotice?: string;
   statistics?: { output?: string; hardwareDecoder?: string; videoCodec?: string; context?: string; mediaType?: string;
+    audioCodec?: string; audioOutput?: string; audioFormat?: string;
     width?: number; height?: number; sourceFps?: number; dropped?: number; transfer?: string };
 }
 export interface NetworkPlayback {
@@ -576,7 +577,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
         </View> : null}
         {statistics && state?.statistics ? <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">
           {[state.statistics.output, state.statistics.context, state.statistics.hardwareDecoder, state.statistics.mediaType,
-            state.statistics.videoCodec, state.statistics.transfer,
+            state.statistics.videoCodec, state.statistics.transfer, state.statistics.audioCodec, state.statistics.audioOutput, state.statistics.audioFormat,
             state.statistics.width && state.statistics.height ? state.statistics.width + ' × ' + state.statistics.height : undefined,
             state.statistics.sourceFps ? Number(state.statistics.sourceFps.toFixed(3)) + ' fps' : undefined,
             state.statistics.dropped != null ? t('player:droppedFrames') + ' ' + state.statistics.dropped : undefined].filter(Boolean).join(" · ")}

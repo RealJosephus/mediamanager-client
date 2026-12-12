@@ -301,6 +301,26 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_hevcStereo
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_audioOutput(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    use_aaudio: jboolean,
+    codecs: JString,
+) {
+    let result = env
+        .get_string(&codecs)
+        .map(String::from)
+        .map_err(|e| e.to_string())
+        .and_then(|codecs| {
+            with_player(id, |p| {
+                p.set_android_audio_output(use_aaudio == JNI_TRUE, &codecs)
+            })
+        });
+    checked(&mut env, result)
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_videoOutput(
     mut env: JNIEnv,
     _: JClass,

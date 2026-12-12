@@ -22,6 +22,8 @@ pub struct NativePlayer<S> {
     paused_audio_seek: Cell<Option<f64>>,
     playlist_entry: Cell<i64>,
     music_mode: Cell<bool>,
+    #[cfg(target_os = "android")]
+    android_passthrough: RefCell<Option<String>>,
     queued_music: Cell<Option<(i64, u64)>>,
     music_from: Cell<Option<u64>>,
     mask_assets: Option<foreground_mask::MaskAssets>,
@@ -95,6 +97,9 @@ pub struct PlaybackChapter {
 #[serde(rename_all = "camelCase")]
 pub struct PlaybackStatistics {
     pub output: Option<String>,
+    pub audio_output: Option<String>,
+    pub audio_codec: Option<String>,
+    pub audio_format: Option<String>,
     pub context: Option<String>,
     pub hardware_decoder: Option<String>,
     pub media_type: Option<String>,
@@ -224,6 +229,8 @@ impl<S> NativePlayer<S> {
             paused_audio_seek: Cell::new(None),
             playlist_entry: Cell::new(-1),
             music_mode: Cell::new(false),
+            #[cfg(target_os = "android")]
+            android_passthrough: RefCell::default(),
             queued_music: Cell::new(None),
             music_from: Cell::new(None),
             mask_assets: None,
@@ -456,6 +463,43 @@ impl<S> NativePlayer<S> {
         }
         self.command(&["set", "android-subtitle-size", &format!("{width}x{height}")])?;
         self.command(&["set", "sid", &track.to_string()])
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn set_android_audio_output(&self, aaudio: bool, codecs: &str) -> Result<(), String> {
+        if !codecs.is_empty()
+            && !codecs
+                .split(',')
+                .all(|codec| matches!(codec, "ac3" | "eac3" | "dts" | "dts-hd" | "truehd"))
+        {
+            return Err("Invalid Android passthrough codec".into());
+        }
+        if self.android_passthrough.borrow().is_none() {
+            let drivers = if aaudio {
+                "aaudio,audiotrack"
+            } else {
+                "audiotrack"
+            };
+            self.command(&["set", "ao", drivers])?;
+        }
+        self.android_passthrough.replace(Some(codecs.to_owned()));
+        // A newly connected receiver must not silently disable the listener's active PCM filters.
+        let filtered = self.property(c"af").is_some_and(|af| !af.is_empty())
+            || self.property(c"video-sync").as_deref() == Some("display-resample");
+        self.apply_android_carrier(!self.music_mode.get() && !filtered)
+    }
+
+    #[cfg(target_os = "android")]
+    fn apply_android_carrier(&self, allowed: bool) -> Result<(), String> {
+        let route = self.android_passthrough.borrow();
+        let Some(codecs) = route.as_deref() else {
+            return Ok(());
+        };
+        let selected = if allowed { codecs } else { "" };
+        if self.property(c"audio-spdif").as_deref().unwrap_or_default() != selected {
+            self.command(&["set", "audio-spdif", selected])?;
+        }
+        Ok(())
     }
 
     #[cfg(target_os = "android")]
@@ -717,6 +761,9 @@ impl<S> NativePlayer<S> {
         });
         PlaybackStatistics {
             output: self.property(c"current-vo"),
+            audio_output: self.property(c"current-ao"),
+            audio_codec: self.property(c"current-tracks/audio/codec"),
+            audio_format: self.property(c"audio-out-params/format"),
             context: self.property(c"current-gpu-context"),
             hardware_decoder: self.hardware_decoder(),
             media_type: self.property(c"file-format"),

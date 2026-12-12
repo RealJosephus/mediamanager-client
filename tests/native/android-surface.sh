@@ -16,8 +16,8 @@ ffmpeg -v error -f lavfi -i 'color=lime:s=128x72:r=8:d=30' -f lavfi -i 'color=ma
   -filter_complex 'concat=n=2:v=1:a=0' -threads 1 -c:v ffv1 -fflags +bitexact -y "$out/assets/colors.mkv"
 ffmpeg -v error -f lavfi -i 'color=lime:s=256x144:r=30:d=30' -f lavfi -i 'color=magenta:s=256x144:r=30:d=30' \
   -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=60' -i tests/native/android-app/tv-captions.ass \
-  -filter_complex 'concat=n=2:v=1:a=0[v]' -map '[v]' -map 2:a -map 3:s -threads 1 -c:v libx264 -preset ultrafast \
-  -profile:v baseline -bf 0 -g 30 -c:a aac -c:s ass -disposition:s:0 default -fflags +bitexact -map_metadata -1 \
+  -filter_complex 'concat=n=2:v=1:a=0[v]' -map '[v]' -map 2:a -map 3:s -map 2:a -threads 1 -c:v libx264 -preset ultrafast \
+  -profile:v baseline -bf 0 -g 30 -c:a:0 aac -c:a:1 ac3 -ac:a:1 2 -c:s ass -disposition:s:0 default -fflags +bitexact -map_metadata -1 \
   -attach /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf -metadata:s:t:0 mimetype=application/x-truetype-font \
   -y "$out/assets/tv-colors.mkv"
 cp /usr/share/doc/fonts-dejavu-core/copyright "$out/assets/DejaVuSans-LICENSE"

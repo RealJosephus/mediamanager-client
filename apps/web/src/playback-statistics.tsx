@@ -15,6 +15,9 @@ export interface PlaybackStatistics {
   frames?: number;
   dropped?: number;
   audioTrack?: string;
+  audioOutput?: string;
+  audioCodec?: string;
+  audioFormat?: string;
   syncErrorMs?: number;
   streamStripStats?: SourceStreamStripStats;
 }
@@ -51,6 +54,7 @@ export function StatisticsPanel({ read, source, stream }: { read: () => Playback
     [t('player:source'), source ?? t('player:localFile')], [t('player:pipeline'), stats.pipeline], [t('player:fallbackReason'), stats.fallback], [t('player:mediaType'), stats.mediaType],
     [t('player:videoCodec'), stats.videoCodec], [t('player:gpuContext'), stats.context], [t('player:hardwareDecoder'), stats.hardwareDecoder],
     [t('player:headsetCompute'), stats.headsetCompute],
+    ['Audio codec', stats.audioCodec], ['Audio output', stats.audioOutput], ['Audio format', stats.audioFormat],
     [t('player:dimensions'), stats.width && stats.height ? `${stats.width} × ${stats.height}` : undefined],
     [t('player:renderedFrames'), stats.frames], [t('player:droppedFrames'), stats.dropped], [t('player:audioTrack'), stats.audioTrack],
     [t('player:syncError'), stats.syncErrorMs === undefined ? undefined : t('player:milliseconds', { value: (stats.syncErrorMs > 0 ? '+' : '') + stats.syncErrorMs.toFixed(2) })],

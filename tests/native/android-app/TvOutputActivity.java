@@ -132,6 +132,10 @@ public final class TvOutputActivity extends Activity {
     @Override public boolean onKeyUp(int key, KeyEvent event) {
         if (surface == null) return super.onKeyUp(key, event);
         switch (key) {
+            case KeyEvent.KEYCODE_A:
+                try { surface.selectTrack(surface.status().getLong("trackRevision"), false, 2); }
+                catch (JSONException error) { throw new IllegalStateException(error); }
+                return true;
             case KeyEvent.KEYCODE_M:
                 if (maskFixture == null) return super.onKeyUp(key, event);
                 try {

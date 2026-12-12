@@ -87,6 +87,7 @@ cmake --build "$build/libxml2" --parallel "${BUILD_JOBS:-4}"
 cmake --install "$build/libxml2"
 bash "$tools_dir/build-android-ffmpeg.sh" "$work" "$abi" --with-player-libraries
 apply_patch "$work/mpv" "$tools_dir/patches/mpv-android-resize.patch"
+apply_patch "$work/mpv" "$tools_dir/patches/mpv-android-iec61937.patch"
 apply_patch "$work/mpv" "$tools_dir/patches/mpv-android-subtitle-overlay.patch"
 apply_patch "$work/mpv" "$tools_dir/patches/mpv-android-spatial-gpu.patch"
 apply_patch "$work/mpv" "$tools_dir/patches/mpv-spherical-projection.patch"

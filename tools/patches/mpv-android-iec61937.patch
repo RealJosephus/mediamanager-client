@@ -1,0 +1,25 @@
+--- a/audio/out/ao_audiotrack.c
++++ b/audio/out/ao_audiotrack.c
+@@ -673,7 +673,8 @@
+         p->format = AudioFormat.ENCODING_PCM_16BIT;
+     }
+ 
+-    if (AudioTrack.getNativeOutputSampleRate) {
++    // The mixer rate cannot replace an encoded carrier rate (e.g. 192 kHz for E-AC-3).
++    if (!af_fmt_is_spdif(ao->format) && AudioTrack.getNativeOutputSampleRate) {
+         jint samplerate = MP_JNI_CALL_STATIC_INT(
+             AudioTrack.clazz,
+             AudioTrack.getNativeOutputSampleRate,
+@@ -711,7 +712,11 @@
+     };
+     static_assert(MP_ARRAY_SIZE(layout_map) == MP_ARRAY_SIZE(layouts), "");
+     if (p->format == AudioFormat.ENCODING_IEC61937) {
+-        p->channel_config = AudioFormat.CHANNEL_OUT_STEREO;
++        // TrueHD and DTS-HD MA use eight carrier channels on capable Android 12+ receivers.
++        if (ao->channels.num != 2 && ao->channels.num != 8)
++            goto error;
++        if (!(p->channel_config = layout_map[ao->channels.num]))
++            goto error;
+     } else {
+         struct mp_chmap_sel sel = {0};
+         for (int i = 0; i < MP_ARRAY_SIZE(layouts); i++)

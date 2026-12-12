@@ -41,6 +41,8 @@ impl<S> NativePlayer<S> {
             self.command(&["set", "replaygain", "no"])?;
             self.music_mode.set(false);
         }
+        #[cfg(target_os = "android")]
+        self.apply_android_carrier(true)?;
         Ok(())
     }
 
@@ -76,6 +78,8 @@ impl<S> NativePlayer<S> {
         if !self.music_mode.get() {
             self.music_mode.set(true);
             let configured = (|| {
+                #[cfg(target_os = "android")]
+                self.apply_android_carrier(false)?;
                 self.command(&["set", "gapless-audio", "yes"])?;
                 self.command(&["set", "prefetch-playlist", "yes"])?;
                 self.command(&["set", "replaygain-clip", "no"])?;

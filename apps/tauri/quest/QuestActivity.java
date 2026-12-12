@@ -41,6 +41,7 @@ public final class QuestActivity extends Activity {
     private PanoramaRenderer panorama;
     private long depthModel, depthRenderer;
     private Surface depthSurface;
+    private AndroidAudioRoute audioRoute;
     private long depthEndTime;
     private long depthSessionNs;
 
@@ -158,6 +159,8 @@ public final class QuestActivity extends Activity {
                 input = panorama.input();
             }
             player = PlaybackSurface.attach(input, subtitles, false);
+            audioRoute = new AndroidAudioRoute(this);
+            audioRoute.apply(player);
             if (subtitles != null) PlaybackSurface.spatialSubtitles(player, getIntent().getIntExtra("subtitleTrack", 0), subtitleWidth, subtitleHeight);
             configureVideo(player, request.getIntExtra("width", 0), request.getIntExtra("height", 0),
                 request.getBooleanExtra("hevcStereo", false), request.getBooleanExtra("toneMap", false));
@@ -228,6 +231,7 @@ public final class QuestActivity extends Activity {
         } catch (RuntimeException error) {
             if (failure == null) failure = error.toString();
         } finally {
+            if (audioRoute != null) { audioRoute.close(); audioRoute = null; }
             try { if (player != 0) { PlaybackSurface.release(player); player = 0; } }
             finally {
                 if (depthSurface != null) { depthSurface.release(); depthSurface = null; }
@@ -247,6 +251,7 @@ public final class QuestActivity extends Activity {
             }
             long now = SystemClock.uptimeMillis();
             if (player != 0 && now - lastPoll >= 250) {
+                audioRoute.apply(player);
                 JSONObject state = new JSONObject(PlaybackSurface.snapshot(player));
                 if (stream != null && state.optLong("trackRevision") > 0) {
                     position = state.optDouble("time", position);

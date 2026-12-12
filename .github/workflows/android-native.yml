@@ -109,13 +109,14 @@ jobs:
         with:
           name: headset-hdr-movies
           path: .test-input/hdr
-      - name: Check that the TV renderer responds only to sustained frame drops
+      - name: Check TV frame drop thresholds and Android bitstream routing
         if: matrix.abi == 'x86_64'
         run: |
           mkdir -p "$RUNNER_TEMP/tv-policy"
-          javac --release 8 -d "$RUNNER_TEMP/tv-policy" apps/tauri/android/java/dev/mediamanager/playback/TvVideoOutputPolicy.java \
-            tests/native/android-tv-policy/TvVideoOutputPolicyTest.java
+          javac --release 8 -d "$RUNNER_TEMP/tv-policy" apps/tauri/android/java/dev/mediamanager/playback/{TvVideoOutputPolicy,AndroidAudioPolicy}.java \
+            tests/native/android-tv-policy/*Test.java
           java -cp "$RUNNER_TEMP/tv-policy" dev.mediamanager.playback.TvVideoOutputPolicyTest
+          java -cp "$RUNNER_TEMP/tv-policy" dev.mediamanager.playback.AndroidAudioPolicyTest
       - name: Check every Android ELF segment and record the libraries
         run: python3 tests/native/android-elf.py .test-input/android "$ABI" "$ANDROID_NDK_ROOT" ".test-output/android-$ABI.json"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
