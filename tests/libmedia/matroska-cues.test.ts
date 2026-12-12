@@ -50,7 +50,7 @@ test('a failed origin read or mismatched compact edition switches to the validat
   const bytes = indexedMovie();
   const descriptor = { endpoint: 'https://library.example/media?route=auto', fallbackEndpoint: 'https://library.example/media?route=server',
     windowParameter: 'window', tracksParameter: 'tracks' };
-  for (const fault of ['blocked-prefix', 'blocked-probe', 'different-edition', 'missing-tag', 'wrong-size', 'both-replaced']) {
+  for (const fault of ['blocked-prefix', 'blocked-probe', 'different-edition', 'missing-tag', 'wrong-size', 'raw-validator', 'encoded', 'both-replaced']) {
     const calls: string[] = [];
     const stream = await openMatroskaWindows({ descriptor, audioIndices: [3, 7], selectedAudioIndex: 7,
       signal: new AbortController().signal,
@@ -69,6 +69,8 @@ test('a failed origin read or mismatched compact edition switches to the validat
           'X-Stream-Strip-Mode': preferred ? 'redirect-proxy' : 'server',
           'X-Stream-Raw-Bytes': String(end - start + (preferred && fault === 'wrong-size' ? 0 : 1)),
           'X-Stream-Source-ETag': fault === 'both-replaced' || preferred && fault === 'different-edition' ? '"v2"' : '"v1"' });
+        if (preferred && fault === 'raw-validator') headers.set('ETag', '"v1"');
+        if (preferred && fault === 'encoded') headers.set('Content-Encoding', 'gzip');
         if (preferred && fault === 'missing-tag') headers.delete('X-Stream-Source-ETag');
         return new Response(Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff, 0xe7, 0x81, 0x00), { headers });
       } });
@@ -214,6 +216,11 @@ test('rejects ignored, mismatched and oversized Range responses without consumin
     }, { highWaterMark: 0 });
     await assert.rejects(readMatroskaRange(new Response(body, { status, headers: { 'Content-Range': extent } }), 2, 4, { size: 10 }));
     assert.equal(cancelled, true);
+  }
+  for (const [key, value] of [['Content-Encoding', 'gzip'], ['Content-Length', '3.0'],
+    ['X-Stream-Keep-Tracks', '1,2'], ['X-Stream-Window-Range', 'bytes 2-4/10']] as const) {
+    const headers = { 'Content-Range': 'bytes 2-4/10', [key]: value };
+    await assert.rejects(readMatroskaRange(new Response(new Uint8Array(3), { status: 206, headers }), 2, 4));
   }
   const response = (bytes: number) => new Response(new Uint8Array(bytes), { status: 206, headers: { 'Content-Range': 'bytes 2-4/10' } });
   await assert.rejects(readMatroskaRange(response(4), 2, 4), /exceeded/);

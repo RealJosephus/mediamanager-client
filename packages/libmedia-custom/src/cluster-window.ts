@@ -53,8 +53,10 @@ export async function readMatroskaRange(response: Response, start: number, end: 
   const range = parseContentRange(response.headers.get('Content-Range'));
   const etag = response.headers.get('ETag');
   const length = response.headers.get('Content-Length');
-  if (response.status !== 206 || !range || range.start !== start || range.end !== Math.min(end, range.size - 1)
-    || (length !== null && !response.headers.get('Content-Encoding') && Number(length) !== range.end - range.start + 1)
+  if (response.status !== 206 || (response.headers.get('Content-Encoding') ?? 'identity').toLowerCase() !== 'identity'
+    || response.headers.has('X-Stream-Window-Range') || response.headers.has('X-Stream-Keep-Tracks')
+    || !range || range.start !== start || range.end !== Math.min(end, range.size - 1)
+    || (length !== null && (!/^\d+$/.test(length) || Number(length) !== range.end - range.start + 1))
     || (expected && (range.size !== expected.size || (expected.etag !== undefined && expected.etag !== etag)))) {
     await response.body?.cancel();
     throw new Error('The Matroska origin did not return the expected byte range');
@@ -216,7 +218,8 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
         const headers = prefix.etag && !prefix.etag.startsWith('W/') ? { 'If-Range': prefix.etag } : undefined;
         const response = await fetchMedia(url, { headers });
         const original = parseContentRange(response.headers.get('X-Stream-Window-Range'));
-        if (response.status !== 200 || response.headers.has('Content-Range')
+        if (response.status !== 200 || response.headers.has('Content-Range') || response.headers.has('ETag')
+          || response.headers.has('Accept-Ranges') || (response.headers.get('Content-Encoding') ?? 'identity').toLowerCase() !== 'identity'
           || original?.start !== start || original.end !== end - 1 || original.size !== prefix.size
           || response.headers.get('X-Stream-Raw-Bytes') !== String(length)
           || prefix.etag !== null && response.headers.get('X-Stream-Source-ETag') !== prefix.etag
