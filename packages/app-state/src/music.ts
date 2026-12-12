@@ -7,11 +7,11 @@ export { stepMusicQueue, type QueuedTrack } from './music-queue.ts';
 export { useTrackLyrics, lyricText, type TrackLyrics } from './music-lyrics.ts';
 
 export type MusicLibraryApi = Pick<ReturnType<typeof createLibraryHub>,
-  'browseArtists' | 'browseAlbums' | 'browseTracks' | 'albumTracks' | 'lyrics' | 'prepareTrack' | 'refreshStream' | 'update' | 'loadMusicQueue' | 'saveMusicQueue'> & {
+  'browseArtists' | 'browseAlbums' | 'browseTracks' | 'browseAudiobooks' | 'albumTracks' | 'lyrics' | 'prepareTrack' | 'refreshStream' | 'update' | 'loadMusicQueue' | 'saveMusicQueue'> & {
     retainPlaybackStop?(done: Promise<void>): void;
   };
-export type MusicShelf = 'artists' | 'albums' | 'tracks' | 'queue';
-export const musicShelves = ['artists', 'albums', 'tracks', 'queue'] as const;
+export type MusicShelf = 'artists' | 'albums' | 'tracks' | 'queue' | 'audiobooks';
+export const musicShelves = ['artists', 'albums', 'tracks', 'queue', 'audiobooks'] as const;
 export const musicShelfLabel = {
   artists: 'library:musicArtists', albums: 'library:musicAlbums', tracks: 'library:musicTracks', queue: 'library:musicQueue',
 } as const;
@@ -39,7 +39,8 @@ async function loadMusic(api: MusicLibraryApi, slotId: string, route: MusicRoute
     const page = await api.browseAlbums(route.search, offset, slotId, route.artist?.id);
     return { next: page.next, entries: page.entries.map(entry => ({ ...entry, kind: 'album' })) };
   }
-  const page = await api.browseTracks(route.search, offset, slotId, route.artist?.id);
+  const page = route.shelf === 'audiobooks' ? await api.browseAudiobooks(route.search, offset, slotId)
+    : await api.browseTracks(route.search, offset, slotId, route.artist?.id);
   return { next: page.next, entries: page.entries.map(entry => ({ ...entry, kind: 'track' })) };
 }
 
@@ -112,6 +113,7 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
     controls.enqueue(slot.slotId, tracks, start);
   }
   return {
+    shelves: musicShelves.filter(shelf => shelf !== 'audiobooks' || slot.capabilities.includes('audiobooks')),
     slot, route, entries, draft, setDraft, failed, loading, nested: trail.length > 1, queueView, discHeading,
     count: queue.entries.length, current: queue.entries[currentIndex], visibleTracks, discs, discNumber,
     controls, queueReady: queue.ready, attached: queue.attached, position: queue.position, mediaSourceId: queue.mediaSourceId, storageError: queue.storageError,

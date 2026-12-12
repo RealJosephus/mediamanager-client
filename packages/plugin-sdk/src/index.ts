@@ -35,6 +35,7 @@ export type SourceDomainCapability =
   | 'offlineDownload'
   | 'photos'
   | 'music'
+  | 'audiobooks'
   | 'syncPlay'
   | 'userState'
   | 'crossSourceSyncHub'
@@ -649,6 +650,7 @@ export interface SourceSession {
   listDirectory?(virtualPath: string): Promise<readonly SourceVfsEntry[]>;
   browseArtists?(search: string, offset: number): Promise<SourceMusicPage<SourceArtistEntry>>;
   browseAlbums?(search: string, offset: number, artistId?: string): Promise<SourceMusicPage<SourceAlbumEntry>>;
+  browseAudiobooks?(search: string, offset: number): Promise<SourceMusicPage<SourceTrackEntry>>;
   browseTracks?(search: string, offset: number, artistId?: string): Promise<SourceMusicPage<SourceTrackEntry>>;
   albumTracks?(albumId: string): Promise<readonly SourceTrackEntry[]>;
   /** Authorize one queued track without retiring the active stream. Its ID must be unique.
@@ -1107,7 +1109,7 @@ const VALID_SOURCE_CAPS = new Set<string>([
   'offlineDownload',
   'manageRecordings',
   'catalog', 'metadata', 'search', 'playback', 'vfs', 'urlResolver', 'streamExtractor',
-  'qualitySelection', 'externalMatroskaProxy', 'deviceSignIn', 'approveDeviceSignIn', 'liveTvDvr', 'reader', 'photos', 'music',
+  'qualitySelection', 'externalMatroskaProxy', 'deviceSignIn', 'approveDeviceSignIn', 'liveTvDvr', 'reader', 'photos', 'music', 'audiobooks',
   'syncPlay', 'userState', 'crossSourceSyncHub', 'declarativeAdmin',
 ]);
 const VALID_UI_KINDS = new Set<string>([

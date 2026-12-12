@@ -463,16 +463,18 @@ export async function connectJellyfin({ address, username, password, deviceId, c
 
   /** @typedef {{ Id: string, Name: string, Type: string, MediaType?: string, ImageTags?: { Primary?: string },
    * AlbumArtist?: string, AlbumId?: string, Album?: string, Artists?: string[], ProductionYear?: number,
-   * ParentIndexNumber?: number, IndexNumber?: number, RunTimeTicks?: number, UserData?: { PlaybackPositionTicks?: number } }} MusicItem */
+   * ParentIndexNumber?: number, IndexNumber?: number, RunTimeTicks?: number, Chapters?: unknown, NormalizationGain?: number,
+   * AlbumNormalizationGain?: number, UserData?: { PlaybackPositionTicks?: number } }} MusicItem */
   /** @typedef {{ artistId?: string, albumId?: string }} MusicFilter */
-  /** @param {'MusicArtist' | 'MusicAlbum' | 'Audio'} type @param {string} search @param {number} offset @param {MusicFilter} [filter] */
+  /** @param {'MusicArtist' | 'MusicAlbum' | 'Audio' | 'AudioBook'} type @param {string} search @param {number} offset @param {MusicFilter} [filter] */
   async function musicPage(type, search, offset, { artistId, albumId } = {}) {
     if (!token) throw new Error('unauthorized');
     if (!Number.isSafeInteger(offset) || offset < 0 || [artistId, albumId].some(id => id !== undefined && !guid.test(id))) throw new Error('response');
-    const artists = type === 'MusicArtist';
+    const artists = type === 'MusicArtist', audio = type === 'Audio' || type === 'AudioBook';
     const query = new URLSearchParams({ UserId: userId, StartIndex: String(offset), Limit: String(pageSize),
       SortBy: albumId ? 'ParentIndexNumber,IndexNumber,SortName' : 'SortName', SortOrder: 'Ascending',
-      EnableTotalRecordCount: 'true', EnableUserData: String(type === 'Audio'), EnableImages: String(type !== 'Audio') });
+      EnableTotalRecordCount: 'true', EnableUserData: String(audio), EnableImages: String(!audio) });
+    if (type === 'AudioBook') query.set('Fields', 'Chapters');
     if (!artists) { query.set('Recursive', 'true'); query.set('IncludeItemTypes', type); }
     if (artistId) query.set('ArtistIds', artistId);
     if (albumId) query.set('ParentId', albumId);
@@ -481,7 +483,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
     if (!Array.isArray(result?.Items) || !Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0) throw new Error('response');
     const itemsOnPage = /** @type {MusicItem[]} */ (result.Items);
     const rows = itemsOnPage.filter(item => item?.Type === type && typeof item.Name === 'string'
-      && typeof item.Id === 'string' && guid.test(item.Id) && (type !== 'Audio' || !item.MediaType || item.MediaType === 'Audio'));
+      && typeof item.Id === 'string' && guid.test(item.Id) && (!audio || !item.MediaType || item.MediaType === 'Audio'));
     const next = offset + itemsOnPage.length;
     return { rows, next: itemsOnPage.length && next < result.TotalRecordCount ? next : null };
   }
@@ -498,10 +500,13 @@ export async function connectJellyfin({ address, username, password, deviceId, c
   }
 
   /** @param {string} search @param {number} offset @param {MusicFilter} filter */
-  async function trackPage(search, offset, filter) {
-    const { rows, next } = await musicPage('Audio', search, offset, filter);
+  async function trackPage(search, offset, filter, audiobook = false) {
+    const { rows, next } = await musicPage(audiobook ? 'AudioBook' : 'Audio', search, offset, filter);
     return { next, entries: rows.map(item => ({
       id: item.Id, title: item.Name, albumId: item.AlbumId ?? filter.albumId, albumTitle: item.Album,
+      ...(audiobook ? { isAudiobook: true, chapters: extractChapters(item.Chapters, seconds(item.RunTimeTicks)) } : {}),
+      ...(Number.isFinite(item.NormalizationGain) ? { replayGainDb: item.NormalizationGain }
+        : Number.isFinite(item.AlbumNormalizationGain) ? { replayGainDb: item.AlbumNormalizationGain } : {}),
       artist: Array.isArray(item.Artists) && item.Artists.length ? item.Artists.join(', ') : item.AlbumArtist,
       discNumber: Number.isSafeInteger(item.ParentIndexNumber) ? item.ParentIndexNumber : undefined,
       trackNumber: Number.isSafeInteger(item.IndexNumber) ? item.IndexNumber : undefined,
@@ -635,6 +640,8 @@ export async function connectJellyfin({ address, username, password, deviceId, c
     },
     /** @param {string} search @param {number} offset @param {string} [artistId] */
     browseTracks: (search, offset, artistId) => trackPage(search, offset, { artistId }),
+    /** @param {string} search @param {number} offset */
+    browseAudiobooks: (search, offset) => trackPage(search, offset, {}, true),
     /** @param {string} albumId */
     async albumTracks(albumId) {
       if (!guid.test(albumId)) throw new Error('response');
@@ -1244,6 +1251,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     browseArtists: client.browseArtists,
     browseAlbums: client.browseAlbums,
     browseTracks: client.browseTracks,
+    browseAudiobooks: client.browseAudiobooks,
     albumTracks: client.albumTracks,
     lyrics: client.lyrics,
     prepareTrack: client.prepareTrack, prepareNextTrack: client.prepareNextTrack,

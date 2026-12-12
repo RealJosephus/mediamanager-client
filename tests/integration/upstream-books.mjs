@@ -1,7 +1,8 @@
+import { makeSpokenFixture, verifySpoken } from './music-quality.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { copyFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,7 +28,7 @@ export async function verifyUpstreamBooks(t, { kind, version, root, serverId, pl
   execFileSync(process.platform === 'win32' ? 'python' : 'python3', [
     fileURLToPath(new URL('../browser/book-fixtures.py', import.meta.url)), generated,
   ]);
-  await mkdir(directory, { recursive: true });
+  const spoken = await makeSpokenFixture(directory);
   for (const [source, name] of fixtures) {
     const file = source === 'password-protected.pdf' ? new URL('../browser/fixtures/' + source, import.meta.url) : join(generated, source);
     await copyFile(file, join(directory, name));
@@ -120,5 +121,8 @@ export async function verifyUpstreamBooks(t, { kind, version, root, serverId, pl
     const other = await observer.bookManifest(id);
     assert.deepEqual([other.position, other.finished], [0, false]);
   }
+  const bookItems = (await (await admin('Items?UserId=' + reader.userId + '&Recursive=true&Fields=Path,Chapters')).json()).Items;
+  t.diagnostic('M4B scan ' + JSON.stringify(bookItems.filter(item => /\.m4b$/i.test(item.Path ?? '')).map(item => [item.Type, item.MediaType, item.Chapters?.length, item.RunTimeTicks])));
+  await verifySpoken(t, { catalog: reader, observer, file: spoken, kind, origin: root.origin });
   t.diagnostic('Verified ' + fixtures.length + ' book files and two accounts on ' + kind + ' ' + version);
 }

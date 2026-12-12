@@ -21,6 +21,7 @@
     "liveTvDvr",
     "manageRecordings",
     "music",
+    "audiobooks",
     "userState"
   ],
   "uiSchema": {

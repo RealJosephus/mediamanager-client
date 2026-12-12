@@ -146,7 +146,9 @@ export function musicSuccessor(entry: QueuedTrack, queue: Pick<QueueControls, 's
     const state = queue.snapshot();
     if (!state.attached || state.current !== entry.key) return;
     const index = state.entries.findIndex(item => item.key === entry.key);
-    return index < 0 ? undefined : state.entries[index + 1];
+    const next = index < 0 ? undefined : state.entries[index + 1];
+    // Spoken-word resumes need a nonzero opening cue.
+    return next?.track.isAudiobook && next.track.position > 0 ? undefined : next;
   }
   function cancel(withdraw: boolean) {
     const session = waiting;

@@ -7,6 +7,43 @@ import { musicProfiles } from '../../packages/app-state/src/music-profiles.ts';
 
 const title = 'Clock change';
 
+export async function makeSpokenFixture(directory) {
+  const title = 'Tidal Reading', folder = join(directory, title);
+  await mkdir(folder, { recursive: true });
+  const file = join(folder, title + '.m4b');
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=660:sample_rate=22050:duration=720',
+    '-f', 'ffmetadata', '-i', 'pipe:0', '-map', '0:a', '-map_chapters', '1', '-metadata', 'title=' + title,
+    '-metadata', 'album=' + title, '-c:a', 'aac', '-b:a', '32k', '-f', 'ipod', file], {
+    input: ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=360000\ntitle=Arrival\n'
+      + '[CHAPTER]\nTIMEBASE=1/1000\nSTART=360000\nEND=720000\ntitle=Return\n',
+  });
+  return file;
+}
+
+export async function verifySpoken(t, { catalog, file, observer, origin, kind }) {
+  const list = async session => (await session.browseAudiobooks('', 0)).entries;
+  const [book] = await list(catalog);
+  assert.ok(book?.isAudiobook, '12-minute M4B indexed as an audiobook');
+  t.diagnostic(JSON.stringify({ kind, title: book.title, duration: book.duration, chapters: book.chapters, position: book.position }));
+  assert.ok(Math.abs(book.duration - 720) < 1);
+  assert.equal(book.position, 0);
+  const stream = await catalog.prepareTrack(book.id, musicProfiles);
+  try {
+    assert.equal(new URL(stream.url).origin, origin);
+    assert.equal(stream.playMethod, 'DirectPlay');
+    const response = await fetch(stream.url, { redirect: 'error', signal: AbortSignal.timeout(20000) });
+    assert.equal(response.status, 200);
+    const digest = data => createHash('sha256').update(data).digest('hex');
+    assert.equal(digest(new Uint8Array(await response.arrayBuffer())), digest(await readFile(file)));
+    await catalog.update(stream.id, 'start', 0, false);
+    await catalog.update(stream.id, 'progress', 367, false);
+  } finally { await catalog.update(stream.id, 'stop', 370, true); }
+  const [saved] = await list(catalog);
+  assert.equal(saved.position, 370);
+  assert.equal((await list(observer))[0].position, 0);
+  assert.ok(book.chapters.some(chapter => chapter.start === 360 && chapter.title === 'Return'));
+}
+
 export async function makeMusicFixture(directory) {
   const album = join(directory, 'Test Orchestra', 'Live');
   await mkdir(album, { recursive: true });

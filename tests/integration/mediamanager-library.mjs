@@ -12,7 +12,7 @@ import { beginDeviceSignIn, connectCatalog, connectSource, playbackTypes, restor
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
-import { makeMusicFixture, verifyMusicQuality } from './music-quality.mjs';
+import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
 import { timelineFrame } from '../../packages/app-state/src/timeline.ts';
 
 async function listen(t, server) {
@@ -46,6 +46,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   const media = join(root, 'media'), title = 'Library playback', dir = join(media, title + ' (2026)');
   await mkdir(dir, { recursive: true });
   const sidecars = await makeLibraryAudioFixture(media);
+  const spoken = join(root, 'spoken'), spokenFile = await makeSpokenFixture(spoken);
   const music = join(root, 'music'), songFile = await makeMusicFixture(music);
   const filename = join(dir, title + ' (2026).mp4');
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=4',
@@ -105,9 +106,11 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   } }));
   const storageConfiguration = await writeLocalFixtureStorage(join(root, 'storage.json'), media);
   const storage = JSON.parse(await readFile(storageConfiguration, 'utf8'));
-  storage.instances.push({ id: 'music-fixture', type: 'local', config: { root: music, writable: true } });
-  storage.mounts.push({ path: '/music-fixture', instanceId: 'music-fixture', root: '/', capabilities: {} });
-  storage.prefixes.push({ ...storage.prefixes[0], identityRoot: music, accessRoot: '/music-fixture' });
+  for (const [id, folder] of [['music-fixture', music], ['spoken-fixture', spoken]]) {
+    storage.instances.push({ id, type: 'local', config: { root: folder, writable: true } });
+    storage.mounts.push({ path: '/' + id, instanceId: id, root: '/', capabilities: {} });
+    storage.prefixes.push({ ...storage.prefixes[0], identityRoot: folder, accessRoot: '/' + id });
+  }
   storage.instances.push({ id: 'media-alist', type: 'alist', config: { baseUrl: origin } });
   storage.mounts.push({ path: '/media-alist', instanceId: 'media-alist', root: '/', capabilities: {},
     streamDelivery: [{ pathPrefix: '/', mode: 'redirect-proxy' }] });
@@ -142,6 +145,9 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   await provision('/Library/VirtualFolders?name=Music&collectionType=music&refreshLibrary=false', {
     LibraryOptions: { PathInfos: [{ Path: music }], EnableRealtimeMonitor: false, EnableInternetProviders: false },
   });
+  await provision('/Library/VirtualFolders?name=Reading&collectionType=books&refreshLibrary=false', {
+    LibraryOptions: { PathInfos: [{ Path: spoken }], EnableRealtimeMonitor: false, EnableInternetProviders: false },
+  });
   const scan = waitForLibraryScan(runtime.tasks, { signal: AbortSignal.timeout(90000) });
   await provision('/Library/Refresh');
   const [{ Result }] = await scan;
@@ -155,6 +161,11 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   }
   const catalog = await createViewer('Movie viewer', 'fra');
   try {
+    await t.test('audiobook chapters and user progress survive a real M4B playback session', async child => {
+      const observer = await createViewer('Book observer', 'eng');
+      try { await verifySpoken(child, { catalog, observer, file: spokenFile, origin: new URL(address).origin, kind: 'mediamanager' }); }
+      finally { await observer.signOut(); }
+    });
     await t.test('an indexed FLAC can switch to a real timed MP3 stream and return to the same edition', child =>
       verifyMusicQuality(child, { catalog, file: songFile, origin: new URL(address).origin, kind: 'mediamanager' }));
     await t.test('ordinary user opens three indexed physical soundtracks and reports the second MKA stream', async () => {

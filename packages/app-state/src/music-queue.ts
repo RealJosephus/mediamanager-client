@@ -23,6 +23,14 @@ export function stepMusicQueue(queue: MusicQueue, key: number, direction: -1 | 1
   return { ...queue, current: queue.entries[index + direction]?.key };
 }
 
+/** Rewind spoken material on resume. A deliberate seek while suspended has
+ * already selected the exact cue, so it must not receive the rewind twice. */
+export function musicResume(track: SourceTrackEntry, position = track.position) {
+  const end = track.duration > 0 ? track.duration : Infinity;
+  const time = Math.min(nonnegative(position), end);
+  return track.isAudiobook ? Math.max(0, time - 10) : time;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
@@ -44,6 +52,13 @@ export function readMusicQueue(value: unknown, allowed: (slotId: string) => bool
     keys.add(item.key);
     entries.push({ key: item.key, slotId: item.slotId, track: {
       id: track.id, title: track.title, duration: nonnegative(track.duration), position: nonnegative(track.position),
+      ...(track.isAudiobook === true ? { isAudiobook: true,
+        chapters: Array.isArray(track.chapters) ? track.chapters.flatMap(chapter =>
+          isRecord(chapter) && typeof chapter.title === 'string' && typeof chapter.start === 'number' && Number.isFinite(chapter.start)
+            && chapter.start >= 0 && (!(nonnegative(track.duration) > 0) || chapter.start < nonnegative(track.duration))
+            ? [{ title: chapter.title, start: chapter.start }] : []).sort((a, b) => a.start - b.start) : [] } : {}),
+      ...(typeof track.replayGainDb === 'number' && Number.isFinite(track.replayGainDb) ? { replayGainDb: track.replayGainDb } : {}),
+      ...(typeof track.peak === 'number' && Number.isFinite(track.peak) && track.peak > 0 ? { peak: track.peak } : {}),
       artist: typeof track.artist === 'string' ? track.artist : undefined,
       albumTitle: typeof track.albumTitle === 'string' ? track.albumTitle : undefined,
       albumId: typeof track.albumId === 'string' ? track.albumId : undefined,
@@ -68,7 +83,7 @@ export function createMusicQueue(storage: QueueStorage) {
   let state: SavedMusicQueue & { ready: boolean; attached: boolean; storageError: boolean } =
     { entries: [], position: 0, ready: false, attached: false, storageError: false };
   let serial = 0, position = 0, lastSaved = 0, revision = 0;
-  let dirty = false, paused = true;
+  let dirty = false, paused = true, explicitCue = false;
   let loading: Promise<void> | undefined;
   const listeners = new Set<() => void>();
   const notify = () => { for (const listener of listeners) listener(); };
@@ -90,6 +105,7 @@ export function createMusicQueue(storage: QueueStorage) {
   }
   function change(queue: MusicQueue, attached: boolean, start: number) {
     position = start;
+    explicitCue = false;
     state = { ...state, entries: queue.entries, current: queue.current, mediaSourceId: queue.current === state.current ? state.mediaSourceId : undefined,
       attached: attached && queue.current !== undefined, position: start };
     dirty = true;
@@ -104,12 +120,18 @@ export function createMusicQueue(storage: QueueStorage) {
     notify();
   }
   function select(key: number) {
-    if (!state.entries.some(entry => entry.key === key) || (state.current === key && state.attached)) return;
-    change({ entries: state.entries, current: key }, true, key === state.current ? position : 0);
+    const entry = state.entries.find(item => item.key === key);
+    if (!entry || (state.current === key && state.attached)) return;
+    const at = key === state.current ? explicitCue ? position : musicResume(entry.track, position)
+      : entry.track.isAudiobook ? musicResume(entry.track) : 0;
+    change({ entries: state.entries, current: key }, true, at);
   }
   function step(key: number, direction: -1 | 1) {
     const next = stepMusicQueue(state, key, direction);
-    if (next !== state) change(next, true, 0);
+    if (next !== state) {
+      const track = next.entries.find(item => item.key === next.current)?.track;
+      change(next, true, track?.isAudiobook ? musicResume(track) : 0);
+    }
   }
   return {
     snapshot: () => state,
@@ -145,7 +167,10 @@ export function createMusicQueue(storage: QueueStorage) {
       if (!state.ready || !tracks.length) return;
       const added = tracks.map(track => ({ key: ++serial, slotId, track }));
       if (start === undefined) replaceEntries([...state.entries, ...added]);
-      else if (added[start]) change({ entries: added, current: added[start].key }, true, 0);
+      else if (added[start]) {
+        const { key, track } = added[start];
+        change({ entries: added, current: key }, true, track.isAudiobook ? musicResume(track) : 0);
+      }
     },
     select, step,
     ended(key: number) { if (state.attached) step(key, 1); },
@@ -162,6 +187,7 @@ export function createMusicQueue(storage: QueueStorage) {
       if (state.current === undefined || state.attached || !Number.isFinite(time) || time < 0) return;
       const duration = state.entries.find(entry => entry.key === state.current)?.track.duration;
       change(state, false, duration !== undefined && duration > 0 ? Math.min(duration, time) : time);
+      explicitCue = true;
     },
     observe(key: number, time: number, isPaused: boolean, seeked: boolean) {
       if (!state.attached || key !== state.current || !Number.isFinite(time) || time < 0) return;

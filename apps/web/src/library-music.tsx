@@ -1,4 +1,4 @@
-import { musicShelves, musicShelfLabel, useMusicLibrary, type MusicLibraryApi } from '@mediamanager/app-state/music';
+import { musicShelfLabel, useMusicLibrary, type MusicLibraryApi } from '@mediamanager/app-state/music';
 import { musicProfiles, useMusicListening } from '@mediamanager/app-state/music-playback';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -17,6 +17,7 @@ export default function LibraryMusic({ source, slots, currentSlot, playback, exp
   const api = useMemo<MusicLibraryApi>(() => ({
     browseArtists: (...args) => source.call('browseArtists', ...args),
     browseAlbums: (...args) => source.call('browseAlbums', ...args),
+    browseAudiobooks: (...args) => source.call('browseAudiobooks', ...args),
     browseTracks: (...args) => source.call('browseTracks', ...args),
     albumTracks: (...args) => source.call('albumTracks', ...args),
     lyrics: (...args) => source.call('lyrics', ...args),
@@ -70,9 +71,9 @@ function MusicCatalog({ library }: { library: ReturnType<typeof useMusicLibrary>
   const t = useMessages(), { route, current } = library;
   return <>
     <nav className="library-nav" aria-label={t('library:music')}>
-      {musicShelves.map(shelf => <button key={shelf} className={route.shelf === shelf ? 'primary' : 'secondary'}
+      {library.shelves.map(shelf => <button key={shelf} className={route.shelf === shelf ? 'primary' : 'secondary'}
         aria-pressed={route.shelf === shelf} onClick={() => library.chooseShelf(shelf)}>
-        {t(musicShelfLabel[shelf])}{shelf === 'queue' && library.count > 0 ? ' (' + library.count + ')' : ''}
+        {(shelf === 'audiobooks' ? 'Audiobooks' : t(musicShelfLabel[shelf]))}{shelf === 'queue' && library.count > 0 ? ' (' + library.count + ')' : ''}
       </button>)}
     </nav>
     {!route.album && !library.queueView && <form className="library-search" role="search" onSubmit={event => {

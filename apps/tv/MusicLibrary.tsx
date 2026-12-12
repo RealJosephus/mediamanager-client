@@ -1,4 +1,4 @@
-import { musicShelves, musicShelfLabel, useMusicLibrary, type MusicLibraryApi } from '@mediamanager/app-state/music';
+import { musicShelfLabel, useMusicLibrary, type MusicLibraryApi } from '@mediamanager/app-state/music';
 import { musicProfiles, useMusicListening } from '@mediamanager/app-state/music-playback';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { formatPlaybackTime } from '@mediamanager/i18n';
@@ -104,7 +104,7 @@ function MusicCatalog({ library, slots }: { library: ReturnType<typeof useMusicL
       label={[slot.serverName, slot.username].filter(Boolean).join(' · ')} checked={library.slot.slotId === slot.slotId}
       press={() => library.chooseSource(slot.slotId)} />)}</View>}
     <TVFocusGuideView autoFocus style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-      {musicShelves.map(shelf => <Action key={shelf} label={t(musicShelfLabel[shelf]) + (shelf === 'queue' && library.count ? ' (' + library.count + ')' : '')}
+      {library.shelves.map(shelf => <Action key={shelf} label={(shelf === 'audiobooks' ? 'Audiobooks' : t(musicShelfLabel[shelf])) + (shelf === 'queue' && library.count ? ' (' + library.count + ')' : '')}
         checked={route.shelf === shelf} press={() => library.chooseShelf(shelf)} />)}
     </TVFocusGuideView>
     {!route.album && !library.queueView && <View className="flex-row items-center gap-3">

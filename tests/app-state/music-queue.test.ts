@@ -6,6 +6,32 @@ import { createMusicQueue, readMusicQueue, type SavedMusicQueue } from '../../pa
 const track = { id: 'same-song', title: 'Reprise', position: 0, duration: 120 };
 const collection = [1, 2, 3].map(key => ({ key, slotId: key === 2 ? 'guest' : 'listener', track }));
 
+test('spoken resumes rewind once and exact chapter selections survive suspension', async () => {
+  const chapters = [{ title: 'Arrival', start: 0 }, { title: 'Return', start: 360 }];
+  const book = { ...track, isAudiobook: true, duration: 720, position: 370, chapters, replayGainDb: 5, peak: 0.9 };
+  let saved: SavedMusicQueue = { position: 0, entries: [] };
+  const storage = { async loadMusicQueue() { return readMusicQueue(saved, () => true); },
+    async saveMusicQueue(value: SavedMusicQueue) { saved = structuredClone(value); } };
+  const queue = createMusicQueue(storage);
+  await queue.restore();
+  queue.enqueue('reader', [book, track], 0);
+  assert.equal(queue.resumePosition(), 360);
+  queue.observe(1, 420, true, false);
+  queue.suspend();
+  const next = createMusicQueue(storage);
+  await next.restore();
+  assert.deepEqual(next.snapshot().entries[0]?.track.chapters, chapters);
+  assert.equal(next.snapshot().entries[0]?.track.peak, 0.9);
+  next.select(1);
+  assert.equal(next.resumePosition(), 410);
+  next.suspend();
+  next.seekWhileSuspended(360);
+  next.select(1);
+  assert.equal(next.resumePosition(), 360);
+  next.step(1, 1);
+  assert.equal(next.resumePosition(), 0);
+});
+
 test('restore validates occurrences and stores only display metadata for accessible accounts', () => {
   const saved = { current: 3, position: 140, mediaSourceId: 'https://example.com/?token=secret', entries: [null, ...collection.map(entry => ({ ...entry, token: 'secret',
     track: { ...entry.track, url: 'https://example.com/?token=secret', posterUrl: 'signed-url' } })), ...collection] };

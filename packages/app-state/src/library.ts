@@ -238,6 +238,8 @@ export function createLibraryHub(
     return declared.filter(capability => {
       if (capability === 'syncPlay') return hasGroupPlayback(session);
       if (capability === 'externalMatroskaProxy') return session.playable && !!session.userId && !!session.matroskaProxyBase;
+      if (capability === 'audiobooks') return declared.includes('music') && session.playable && !!session.userId
+        && !!session.browseAudiobooks && !!session.prepareTrack && !!session.update && session.accountKind !== 'anonymous';
       if (capability === 'music') return session.playable && !!session.userId && session.accountKind !== 'anonymous'
         && session.browseArtists && session.browseAlbums && session.browseTracks && session.albumTracks && session.prepareTrack && session.update;
       if (capability === 'offlineDownload') return session.playable && !!session.userId && typeof session.openDownload === 'function';
@@ -948,6 +950,11 @@ export function createLibraryHub(
       return session.browseAlbums(search, offset, artistId);
     },
 
+    async browseAudiobooks(search: string, offset: number, slotId: string) {
+      const session = musicSession(slotId);
+      if (!runtimes.get(slotId)?.slot.capabilities.includes('audiobooks') || !session.browseAudiobooks) throw Error('unsupported');
+      return session.browseAudiobooks(search, offset);
+    },
     async browseTracks(search: string, offset: number, slotId: string, artistId?: string) {
       const session = musicSession(slotId);
       if (!session.browseTracks) throw new Error('unsupported');
