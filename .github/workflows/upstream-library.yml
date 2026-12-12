@@ -8,6 +8,8 @@ on:
       - 'tests/integration/upstream-library.mjs'
       - 'tests/integration/upstream-audio.mjs'
       - 'tests/integration/library-audio-fixture.mjs'
+      - 'tests/integration/music-quality.mjs'
+      - 'packages/app-state/src/music-profiles.ts'
       - 'packages/plugins/library-audio.mjs'
       - 'packages/plugins/library-quality.mjs'
       - 'tests/integration/upstream-emby-admin.mjs'
@@ -128,10 +130,11 @@ jobs:
             plugin_mount+=(--mount "type=bind,source=$plugin,target=/config/plugins/Emby.TranscodingTestPlugin.dll,readonly")
             echo 'SOURCE_EMBY_TEST_PLUGIN=1' >> "$GITHUB_ENV"
           fi
-          mkdir "$RUNNER_TEMP/media" "$RUNNER_TEMP/books"
+          mkdir "$RUNNER_TEMP/media" "$RUNNER_TEMP/books" "$RUNNER_TEMP/music"
           # Keep the same loopback origin when testing a stored session after restart.
-          docker run -d --name upstream -p 127.0.0.1:18096:8096 "${plugin_mount[@]}" -v "$RUNNER_TEMP/media:/media:ro" -v "$RUNNER_TEMP/books:/books:ro" "$IMAGE"
+          docker run -d --name upstream -p 127.0.0.1:18096:8096 "${plugin_mount[@]}" -v "$RUNNER_TEMP/media:/media:ro" -v "$RUNNER_TEMP/books:/books:ro" -v "$RUNNER_TEMP/music:/music:ro" "$IMAGE"
           echo "SOURCE_ADDRESS=http://$(docker port upstream 8096/tcp)" >> "$GITHUB_ENV"
+          echo "SOURCE_MUSIC=$RUNNER_TEMP/music" >> "$GITHUB_ENV"
           echo "SOURCE_BOOKS=$RUNNER_TEMP/books" >> "$GITHUB_ENV"
           echo "SOURCE_MEDIA=$RUNNER_TEMP/media" >> "$GITHUB_ENV"
       - name: Verify direct playback and profile-authorized Cluster delivery

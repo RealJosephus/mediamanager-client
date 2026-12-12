@@ -12,7 +12,7 @@ import { beginDeviceSignIn, connectCatalog, connectSource, playbackTypes, restor
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
-import { musicProfiles } from '../../packages/app-state/src/music-playback.ts';
+import { makeMusicFixture, verifyMusicQuality } from './music-quality.mjs';
 import { timelineFrame } from '../../packages/app-state/src/timeline.ts';
 
 async function listen(t, server) {
@@ -46,14 +46,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   const media = join(root, 'media'), title = 'Library playback', dir = join(media, title + ' (2026)');
   await mkdir(dir, { recursive: true });
   const sidecars = await makeLibraryAudioFixture(media);
-  const music = join(root, 'music'), album = join(music, 'Test Orchestra', 'Live');
-  await mkdir(album, { recursive: true });
-  const trackTitle = 'Clock change';
-  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=5',
-    '-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=48000:duration=11',
-    '-filter_complex', '[0:a][1:a]concat=n=2:v=0:a=1[out]', '-map', '[out]', '-ac', '2', '-c:a', 'flac',
-    '-metadata', 'title=' + trackTitle, '-metadata', 'artist=Test Orchestra', '-metadata', 'album=Live',
-    join(album, trackTitle + '.flac')]);
+  const music = join(root, 'music'), songFile = await makeMusicFixture(music);
   const filename = join(dir, title + ' (2026).mp4');
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=4',
     '-f', 'ffmetadata', '-i', 'pipe:0', '-map', '0:v', '-map_chapters', '1', '-t', '60', '-an',
@@ -162,51 +155,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   }
   const catalog = await createViewer('Movie viewer', 'fra');
   try {
-    await t.test('an indexed FLAC can switch to a real timed MP3 stream and return to the same edition', async () => {
-      const song = (await catalog.browseTracks('', 0)).entries.find(track => track.title === trackTitle);
-      assert.ok(song, 'scanned audio track');
-      const original = await catalog.prepareTrack(song.id, musicProfiles);
-      assert.equal(original.playMethod, 'DirectPlay');
-      assert.ok(original.qualities.some(option => option.id === 'mp3:128000'));
-      assert.equal(original.qualities.some(option => option.id === 'mp3:320000'), false, 'stereo MP3 ceiling');
-      await catalog.update(original.id, 'start', 0, false);
-      await catalog.update(original.id, 'stop', 6.125, true);
-      const encoded = await catalog.prepareTrack(song.id, musicProfiles,
-        { positionMs: 6125, qualityId: 'mp3:128000', mediaSourceId: original.mediaSourceId });
-      assert.notEqual(encoded.id, original.id);
-      assert.equal(encoded.mediaSourceId, original.mediaSourceId);
-      assert.equal(encoded.selectedQualityId, 'mp3:128000');
-      assert.equal(encoded.playMethod, 'Transcode');
-      assert.equal(encoded.timelineStartMs, 6125);
-      const rate = [...new URL(encoded.url).searchParams].find(([key]) => key.toLowerCase() === 'audiobitrate');
-      assert.equal(Number(rate?.[1]), 128000);
-      const response = await fetch(encoded.url, { signal: AbortSignal.timeout(20000) });
-      assert.equal(response.status, 200);
-      const pcm = execFileSync('ffmpeg', ['-v', 'error', '-f', 'mp3', '-i', 'pipe:0', '-f', 's16le', '-ar', '48000', '-ac', '1', 'pipe:1'],
-        { input: Buffer.from(await response.arrayBuffer()), maxBuffer: 2 * 1024 * 1024 });
-      const duration = pcm.length / 96000;
-      assert.ok(Math.abs(duration - 9.875) < 0.15, 'MP3 duration ' + duration);
-      let cycles = 0;
-      for (let i = 24000; i < 120000; i += 2)
-        if (pcm.readInt16LE(i) <= 0 && pcm.readInt16LE(i + 2) > 0) cycles++;
-      assert.ok(Math.abs(cycles - 880) <= 3, 'expected the second passage, measured ' + cycles + ' Hz');
-      await catalog.update(encoded.id, 'start', 6.125, false);
-      await catalog.update(encoded.id, 'stop', 8, true);
-      const tail = await catalog.prepareTrack(song.id, musicProfiles,
-        { positionMs: 14500, qualityId: 'mp3:96000', mediaSourceId: original.mediaSourceId });
-      assert.equal(tail.timelineStartMs, 11000);
-      const tailResponse = await fetch(tail.url, { signal: AbortSignal.timeout(20000) });
-      assert.equal(tailResponse.status, 200);
-      const last = execFileSync('ffmpeg', ['-v', 'error', '-f', 'mp3', '-i', 'pipe:0', '-f', 's16le', '-ar', '48000', '-ac', '1', 'pipe:1'],
-        { input: Buffer.from(await tailResponse.arrayBuffer()) });
-      assert.ok(Math.abs(last.length / 96000 - 5) < 0.15, 'seek clamp must be reflected in the timeline origin');
-      await catalog.update(tail.id, 'stop', 14.5, true);
-      const resumed = await catalog.prepareTrack(song.id, musicProfiles,
-        { positionMs: 14500, qualityId: 'original', mediaSourceId: original.mediaSourceId });
-      assert.equal(resumed.mediaSourceId, original.mediaSourceId);
-      assert.equal(resumed.playMethod, 'DirectPlay');
-      await catalog.update(resumed.id, 'stop', 8, true);
-    });
+    await t.test('an indexed FLAC can switch to a real timed MP3 stream and return to the same edition', child =>
+      verifyMusicQuality(child, { catalog, file: songFile, origin: new URL(address).origin, kind: 'mediamanager' }));
     await t.test('ordinary user opens three indexed physical soundtracks and reports the second MKA stream', async () => {
       const [movie] = (await catalog.browse(sidecarTitle, 0)).entries;
       const options = { supportsExternalAudio: true };

@@ -7,6 +7,8 @@ on:
       - '.github/workflows/library-integration.yml'
       - 'tests/integration/mediamanager-library.mjs'
       - 'tests/integration/library-audio-fixture.mjs'
+      - 'tests/integration/music-quality.mjs'
+      - 'packages/app-state/src/music-profiles.ts'
       - 'packages/plugins/library-audio.mjs'
       - 'packages/plugins/library-quality.mjs'
       - 'tests/integration/mediamanager-sync-play.mjs'
