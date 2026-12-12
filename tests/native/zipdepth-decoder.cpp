@@ -101,10 +101,15 @@ void run_decoded_frames(const ncnn::VulkanDevice& gpu, const spatial_depth::Vulk
     std::ifstream shader(preprocess);
     check(shader.good(), "Cannot open the preprocessing fixture");
     frameInput.open({std::istreambuf_iterator<char>(shader), {}}, model.options());
-    decode_movie(movie, window, [&](int count, int64_t pts, AMediaFormat* output, AMediaFormat* track) {
-        if (count >= 2) history.reset(); // The fixture changes shot on its third and fourth frames.
-        observe(reader.get(), pts, output, track, gpu, model, frameInput, history, depths, tensors);
-    });
+    // Reopen the decoder without replacing the Vulkan model or its allocator.
+    // This isolates decoder imports and raw inference from the eye compositor.
+    for (int pass = 0; pass < 2; ++pass) {
+        history.reset();
+        decode_movie(movie, window, [&](int count, int64_t pts, AMediaFormat* output, AMediaFormat* track) {
+            if (count >= 2) history.reset(); // The fixture changes shot on its third and fourth frames.
+            observe(reader.get(), pts, output, track, gpu, model, frameInput, history, depths, tensors);
+        });
+    }
 }
 
 void decode_movie(const char* movie, ANativeWindow* window,

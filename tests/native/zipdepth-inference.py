@@ -165,8 +165,12 @@ def test_android_decoder():
                         f"{remote}/movie-depth.f32", f"{remote}/movie-rgb.f32", f"{remote}/rgb.comp"], check=True, timeout=360)
         for name in ("movie-depth.f32", "movie-rgb.f32"):
             subprocess.run(["adb", "pull", f"{remote}/{name}", str(Path(work) / name)], check=True)
-        sampled = np.fromfile(Path(work) / "movie-rgb.f32", dtype="<f4").reshape(4, 3, 288, 512)
-        depths = np.fromfile(Path(work) / "movie-depth.f32", dtype="<f4").reshape(4, 288, 512)
+        sampled, replay_rgb = np.fromfile(Path(work) / "movie-rgb.f32", dtype="<f4").reshape(2, 4, 3, 288, 512)
+        depths, replay_depths = np.fromfile(Path(work) / "movie-depth.f32", dtype="<f4").reshape(2, 4, 288, 512)
+        for stage, first, second in (("RGB", sampled, replay_rgb), ("depth", depths, replay_depths)):
+            delta = np.abs(second - first).reshape(4, -1)
+            print(json.dumps({"decoderReopen": stage, "changed": np.count_nonzero(delta, axis=1).tolist(),
+                              "maxError": delta.max(axis=1).tolist(), "meanError": delta.mean(axis=1).tolist()}), flush=True)
         assert np.isfinite(sampled).all() and sampled.min() >= 0 and sampled.max() <= 1
         assert np.array_equal(sampled[0], sampled[3]), "The decoded RGB changed after a scene cut"
         rgb_passed = True
@@ -217,7 +221,7 @@ def test_android_decoder():
             left, right = eyes[i, :, 0], eyes[i, :, 1]
             difference = float(np.mean(np.abs(left - right)))
             observed = np.array([reports[i]["inverseDepthLow"], reports[i]["inverseDepthHigh"]])
-            # GL_NEAREST samples the centers of the 16 x 9 cells of packed half pairs.
+            # texelFetch uses the integer centers of the 16 x 9 cells of packed half pairs.
             grid = depths[i, 16::32].reshape(9, 256, 2)[:, 8::16].ravel()
             bounds = np.sort(grid)[[len(grid) // 50, -1 - len(grid) // 50]]
             if i == 1:  # The second picture shares a shot with the first.
@@ -227,7 +231,7 @@ def test_android_decoder():
             print(json.dumps({"ptsUs": reports[i]["depthPtsUs"], "meanStereoDifference": difference,
                               "vulkanDepthBounds": bounds.tolist(), "glesDepthBounds": observed.tolist(),
                               "meanRgbError": [float(np.mean(np.abs(eye - reference[i]))) for eye in (left, right)]}), flush=True)
-            assert np.max(np.abs(observed - bounds)) < np.ptp(depths[i]) * 0.05, "GLES sampled the wrong Vulkan depth map"
+            assert np.array_equal(observed, bounds), "GLES sampled the wrong Vulkan depth map"
             assert difference > 0.001, "The two rendered eyes are identical"
             for eye in (left, right):
                 assert np.mean(np.abs(eye - reference[i])) < 0.09, "Wrong color frame or orientation in a depth view"
@@ -236,6 +240,8 @@ def test_android_decoder():
         assert replay["depthPtsUs"] == replay["picturePtsUs"] == reports[-1]["picturePtsUs"]
         assert replay["completed"] == replay["submitted"] and replay["lateResults"] > restored["lateResults"]
         assert np.array_equal(rgba[0], rewound), "An old inference leaked into the repeated picture after rewind"
+        assert np.array_equal(sampled, replay_rgb), "Reopening MediaCodec changed the input tensor"
+        assert np.array_equal(depths, replay_depths), "The Vulkan model changed depth across identical decoder inputs"
         print("Observed four PTS-matched full-resolution stereo pairs from the production renderer", flush=True)
 
 

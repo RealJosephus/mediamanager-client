@@ -58,8 +58,78 @@ public final class DepthPlaybackActivity extends Activity {
             play(model, plugin, pairs, "sequence.mp4", WIDTH, HEIGHT, false, 0, 2, 0);
             play(model, plugin, pairs, "sequence.mp4", WIDTH, HEIGHT, false, 0);
             play(model, plugin, large, "large.mkv", 2 * WIDTH, 2 * HEIGHT, true, 0, 2, 0);
+            playContinuously(model, plugin);
         } finally {
             QuestDepth.closeModel(model);
+        }
+    }
+
+    // Keep audio, MediaCodec and the renderer running together. The software GPU
+    // is much slower than 25 fps, so stale results must never reach either eye.
+    private void playContinuously(long model, DepthPluginAssets plugin) throws Exception {
+        final int period = 40000;
+        try (Display display = new Display();
+             AndroidAudioRoute audioRoute = new AndroidAudioRoute(this);
+             FileOutputStream pairs = openFileOutput("continuous.rgba", MODE_PRIVATE);
+             ImageReader output = ImageReader.newInstance(2 * WIDTH, HEIGHT, PixelFormat.RGBA_8888, 4,
+                 HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN)) {
+            long renderer = QuestDepth.openRenderer(model, getAssets(), plugin.scene, plugin.normalize, plugin.dibr,
+                output.getSurface(), WIDTH, HEIGHT, period, 1.0f);
+            Surface input = null;
+            long player = 0;
+            try {
+                input = QuestDepth.inputSurface(renderer);
+                player = PlaybackSurface.attach(input, null, false);
+                audioRoute.apply(player);
+                QuestActivity.configureVideo(player, WIDTH, HEIGHT, false, false, false);
+                PlaybackSurface.loadTracksAtDelay(player, new File(getFilesDir(), "continuous.mkv").getPath(),
+                    0, true, 1, 0, period);
+                observe(player, renderer, output, 0, pairs);
+                PlaybackSurface.pause(player, false);
+                long deadline = SystemClock.uptimeMillis() + 30000;
+                long picture = 0;
+                int advancing = 0;
+                double earliest = Double.POSITIVE_INFINITY, latest = Double.NEGATIVE_INFINITY;
+                while (SystemClock.uptimeMillis() < deadline && picture < 4500000) {
+                    QuestDepth.present(renderer, true);
+                    try (Image image = output.acquireLatestImage()) {
+                        if (image != null) {
+                            JSONObject report = new JSONObject(QuestDepth.diagnostics(renderer));
+                            long next = report.getLong("picturePtsUs");
+                            require(next >= picture, "Presentation clock regressed " + report);
+                            if (next > picture) ++advancing;
+                            picture = next;
+                            if (!report.isNull("depthPtsUs")) {
+                                long age = next - report.getLong("depthPtsUs");
+                                require(age >= 0 && age <= 2 * period, "Depth outside picture window " + report);
+                            }
+                            double audio = PlaybackSurface.audioPts(player);
+                            if (Double.isFinite(audio)) {
+                                earliest = Math.min(earliest, audio);
+                                latest = Math.max(latest, audio);
+                            }
+                        }
+                    }
+                    SystemClock.sleep(4);
+                }
+                PlaybackSurface.pause(player, true);
+                JSONObject playing = new JSONObject(QuestDepth.diagnostics(renderer));
+                Log.i(TAG, "Continuous playback, advancing pictures " + advancing + ", audio " + earliest + " to " + latest + " " + playing);
+                require(display.isCurrent() && picture >= 4500000 && advancing >= 25, "Video did not advance " + playing);
+                require(latest - earliest >= 3, "Audio did not advance with video " + PlaybackSurface.info(player));
+                require(playing.getInt("cuts") >= 2 && playing.getLong("maxDepthAgeUs") <= 2 * period,
+                    "Missed scene changes or displayed expired depth " + playing);
+                PlaybackSurface.seekTo(player, 0);
+                JSONObject restored = observe(player, renderer, output, 0, pairs);
+                require(restored.getInt("discontinuities") > playing.getInt("discontinuities")
+                    && restored.getInt("submitted") == restored.getInt("completed"), "Incomplete seek " + restored);
+                require(restored.getInt("lateResults") > 0 && restored.getInt("monoPairs") > 1,
+                    "The running decoder did not overtake inference " + restored);
+            } finally {
+                if (player != 0) PlaybackSurface.release(player);
+                if (input != null) input.release();
+                QuestDepth.closeRenderer(renderer);
+            }
         }
     }
 

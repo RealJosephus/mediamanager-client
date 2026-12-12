@@ -47,6 +47,11 @@ ffmpeg -v error -i "$out/large.mp4" -f lavfi -i "sine=f=440:r=48000:d=2" -i "$ou
   -map 0:v -map 1:a -map 2:s -c:v copy -c:a pcm_s16le -ac 2 -c:s srt "$out/large.mkv"
 adb push "$out/large.mkv" "$remote/large.mkv"
 adb shell "run-as $package sh -c 'cat > files/large.mkv' < $remote/large.mkv"
+ffmpeg -v error -stream_loop 3 -i "$out/sequence.mp4" -f lavfi -i "sine=f=660:r=48000:d=8" \
+  -map 0:v -map 1:a -vf fps=25 -threads 1 -c:v libx264 -profile:v baseline -qp 12 -g 25 -bf 0 \
+  -colorspace bt709 -color_range tv -c:a pcm_s16le -ac 2 -t 8 "$out/continuous.mkv"
+adb push "$out/continuous.mkv" "$remote/continuous.mkv"
+adb shell "run-as $package sh -c 'cat > files/continuous.mkv' < $remote/continuous.mkv"
 adb logcat -c
 adb shell am start -W -n "$package/dev.mediamanager.playback.DepthPlaybackActivity"
 for attempt in {1..300}; do
@@ -63,6 +68,7 @@ if ! grep -Fq 'Passed libmpv stereo playback, seek and surface recreation' "$out
 fi
 adb exec-out run-as "$package" cat files/eyes.rgba > "$out/mpv.rgba"
 adb exec-out run-as "$package" cat files/large.rgba > "$out/large.rgba"
+adb exec-out run-as "$package" cat files/continuous.rgba > "$out/continuous.rgba"
 adb pull "$remote/eyes.rgba" "$out/ndk.rgba"
 "$RUNNER_TEMP/depth-env/bin/python" - "$out" <<'PY'
 from pathlib import Path
@@ -77,6 +83,10 @@ for i, frame in enumerate([0, 2, 0, 0]):
     observed = actual[i * size:(i + 1) * size]
     assert reference == observed, f"libmpv and MediaCodec eyes differ on observation {i}, frame {frame}"
 print("All four libmpv eye pairs match the direct MediaCodec renderer byte for byte")
+continuous = np.fromfile(out / "continuous.rgba", dtype=np.uint8).reshape(2, 288, 2, 512, 4)
+assert np.array_equal(continuous[0], continuous[1]), "Rewinding continuous playback left a previous frame in the eyes"
+assert np.any(continuous[0, :, 0, :, :3] != continuous[0, :, 1, :, :3]), "The moving fixture never produced stereo"
+print("Rewinding 25 fps playback restored the opening eye pair byte for byte")
 large = np.fromfile(out / "large.rgba", dtype=np.uint8).reshape(3, 576, 2, 1024, 4)[..., :3].astype(np.float32)
 changes = np.abs(large[0] - large[2])
 print("Repeated 1024x576 RGB max, mean, changed samples:", changes.max(), changes.mean(), np.count_nonzero(changes))
@@ -88,4 +98,4 @@ for pair in large:
 assert np.array_equal(large[0], large[2]), "The repeated movie frame changed after the caption cleared"
 print("Both 1024x576 eyes preserve single source scanlines with 512x288 depth and an independent caption layer")
 PY
-echo 'Verified the depth plugin with libmpv, MediaCodec, backward seeks, surface recreation, timed audio, spatial captions and 1024x576 eyes.' >> "$GITHUB_STEP_SUMMARY"
+echo 'Verified the depth plugin with libmpv, MediaCodec, continuous 25 fps input, backward seeks, surface recreation, timed audio, spatial captions and 1024x576 eyes.' >> "$GITHUB_STEP_SUMMARY"
