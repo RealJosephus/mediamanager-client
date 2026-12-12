@@ -93,11 +93,23 @@ final class SafariTests: XCTestCase {
         }
         let name = safari.textFields.matching(NSPredicate(format: "value == 'MM Playback'")).firstMatch
         let webApp = safari.switches["Open as Web App"].firstMatch
-        XCTAssertTrue(name.waitForExistence(timeout: 10) || webApp.exists, safari.debugDescription)
-        dismissKeyboardTutorial(in: safari)
-        if webApp.exists && webApp.isHittable && webApp.value as? String == "0" { webApp.tap() }
         let add = safari.buttons["Add"].firstMatch
-        XCTAssertTrue(add.waitForExistence(timeout: 10) && add.isHittable && add.isEnabled, safari.debugDescription)
+        // The first-run keyboard tutorial can hide the entire form from accessibility
+        // and disable Add until Continue is pressed.
+        XCTAssertTrue(add.waitForExistence(timeout: 15), safari.debugDescription)
+        let readyBy = Date().addingTimeInterval(30)
+        repeat {
+            dismissKeyboardTutorial(in: safari, recognizeOverlay: !add.isEnabled)
+            if (name.exists || webApp.exists) && add.isEnabled { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        } while Date() < readyBy
+        XCTAssertTrue(name.exists || webApp.exists, safari.debugDescription)
+        if webApp.exists && webApp.value as? String == "0" {
+            XCTAssertTrue(webApp.isHittable, safari.debugDescription)
+            webApp.tap()
+            XCTAssertEqual(webApp.value as? String, "1")
+        }
+        XCTAssertTrue(add.isEnabled && add.isHittable, safari.debugDescription)
         add.tap()
         // SpringBoard can take several seconds to register the web app while Safari animates the sheet away.
         let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -124,18 +136,23 @@ final class SafariTests: XCTestCase {
         playTwenty(in: installed, playReceiver: true)
     }
 
-    // Safari can expose only the remote share panel even while its actions are visible.
     @MainActor
-    private func visibleShareActions(in panel: XCUIElement) -> (home: XCUICoordinate?, more: XCUICoordinate?) {
-        guard panel.exists, !panel.frame.isEmpty, let image = panel.screenshot().image.cgImage else { return (nil, nil) }
+    private func visibleLabels(in panel: XCUIElement) -> [(text: String, box: CGRect)] {
+        guard panel.exists, !panel.frame.isEmpty, let image = panel.screenshot().image.cgImage else { return [] }
         let request = VNRecognizeTextRequest()
         request.recognitionLanguages = ["en-US"]
         do { try VNImageRequestHandler(cgImage: image, options: [:]).perform([request]) }
-        catch { return (nil, nil) }
-        let labels = (request.results ?? []).compactMap { observation -> (text: String, box: CGRect)? in
+        catch { return [] }
+        return (request.results ?? []).compactMap { observation -> (text: String, box: CGRect)? in
             guard let text = observation.topCandidates(1).first?.string else { return nil }
             return (text, observation.boundingBox)
         }
+    }
+
+    // Safari can expose only the remote share panel even while its actions are visible.
+    @MainActor
+    private func visibleShareActions(in panel: XCUIElement) -> (home: XCUICoordinate?, more: XCUICoordinate?) {
+        let labels = visibleLabels(in: panel)
         func coordinate(_ matches: [(text: String, box: CGRect)]) -> XCUICoordinate? {
             guard matches.count == 1, let box = matches.first?.box else { return nil }
             return panel.coordinate(withNormalizedOffset: CGVector(dx: box.midX, dy: 1 - box.midY))
@@ -148,7 +165,7 @@ final class SafariTests: XCTestCase {
     }
 
     @MainActor
-    private func dismissKeyboardTutorial(in app: XCUIApplication) {
+    private func dismissKeyboardTutorial(in app: XCUIApplication, recognizeOverlay: Bool = false) {
         let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         for owner in [app, home] {
             for next in owner.buttons.matching(identifier: "Continue").allElementsBoundByIndex {
@@ -160,6 +177,12 @@ final class SafariTests: XCTestCase {
                 return
             }
         }
+        guard recognizeOverlay else { return }
+        let labels = visibleLabels(in: app)
+        let buttons = labels.filter { $0.text == "Continue" && $0.box.midY < 0.5 }
+        guard labels.contains(where: { $0.text.contains("Speed up your typing") }),
+              buttons.count == 1, let box = buttons.first?.box else { return }
+        app.coordinate(withNormalizedOffset: CGVector(dx: box.midX, dy: 1 - box.midY)).tap()
     }
 
     @MainActor
