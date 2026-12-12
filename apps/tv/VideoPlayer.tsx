@@ -371,7 +371,7 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
     <PlaybackFilters key={'filters-' + state.trackRevision} revision={state.trackRevision} kinds={state.playbackFilters}
       dispatch={dispatchFilter} interact={wakeOsd} onOpen={setMenuOpen} />;
 
-  if (network?.audioOnly) return <View className={audioContent ? 'flex-1 gap-2' : 'gap-2'}>
+  if (network?.audioOnly) return <View className={compactAudio ? 'flex-row items-center gap-2' : audioContent ? 'flex-1 gap-2' : 'gap-2'}>
     {Surface && <Surface ref={surface} onSurfaceAttached={onSurfaceAttached} style={styles.audioSurface} />}
     {filterControls}
     {audioContent?.(rawTime, canSeek ? seconds => seekTo(Math.max(0, Math.min(duration, seconds))) : undefined)}

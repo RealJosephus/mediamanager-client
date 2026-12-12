@@ -38,7 +38,11 @@ export function MusicLibrary({ hub, slots, currentSlot, insets, expanded, expand
   }, [library.controls]);
 
   if (occupied || (!expanded && !current)) return null;
-  return <View className={expanded ? 'flex-1 bg-canvas gap-3' : 'self-center'} style={expanded ? insets : {
+  // A short final shelf may have no poster directly above the centered controls.
+  // Keep the guide full-width and keep the same native player across both layouts.
+  return <TVFocusGuideView autoFocus={!expanded}
+    style={expanded ? { flex: 1 } : { alignSelf: 'stretch', alignItems: 'center' }}>
+    <View className={expanded ? 'flex-1 bg-canvas gap-3' : 'self-center'} style={expanded ? insets : {
     marginHorizontal: insets.paddingHorizontal, marginBottom: insets.paddingVertical,
   }}>
     {expanded && <>
@@ -85,7 +89,8 @@ export function MusicLibrary({ hub, slots, currentSlot, insets, expanded, expand
       </View>
     </View>}
     {expanded && library.queueReady && !readingLyrics && <MusicCatalog library={library} slots={slots} />}
-  </View>;
+    </View>
+  </TVFocusGuideView>;
 }
 
 function MusicCatalog({ library, slots }: { library: ReturnType<typeof useMusicLibrary>; slots: readonly ConnectionSlot[] }) {

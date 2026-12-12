@@ -16,6 +16,7 @@ pub use playback_filters::FilterKind;
 pub struct NativePlayer<S> {
     core: NonNull<mpv::mpv_handle>,
     track_revision: Cell<u64>,
+    paused_audio_seek: Cell<Option<f64>>,
     playlist_entry: Cell<i64>,
     mask_assets: Option<foreground_mask::MaskAssets>,
     pending_error: RefCell<Option<String>>,
@@ -211,6 +212,7 @@ impl<S> NativePlayer<S> {
         let player = Self {
             core,
             track_revision: Cell::new(0),
+            paused_audio_seek: Cell::new(None),
             playlist_entry: Cell::new(-1),
             mask_assets: None,
             pending_error: RefCell::new(None),
@@ -463,7 +465,11 @@ impl<S> NativePlayer<S> {
     }
 
     pub fn set_paused(&self, paused: bool) -> Result<(), String> {
-        self.command(&["set", "pause", if paused { "yes" } else { "no" }])
+        self.command(&["set", "pause", if paused { "yes" } else { "no" }])?;
+        if !paused {
+            self.paused_audio_seek.set(None);
+        }
+        Ok(())
     }
 
     /// Switch the existing video chain without interrupting the audio or reopening the document.
@@ -500,7 +506,13 @@ impl<S> NativePlayer<S> {
         if !seconds.is_finite() || seconds < 0.0 {
             return Err("Invalid playback position".into());
         }
-        self.command(&["seek", &seconds.to_string(), "absolute+exact"])
+        self.drain_events();
+        let paused_audio = self.track_revision.get() != 0
+            && self.property(c"pause").as_deref() == Some("yes")
+            && self.property(c"current-tracks/video/id").is_none();
+        self.command(&["seek", &seconds.to_string(), "absolute+exact"])?;
+        self.paused_audio_seek.set(paused_audio.then_some(seconds));
+        Ok(())
     }
 
     pub fn stop(&self) -> Result<(), String> {
@@ -725,6 +737,7 @@ impl<S> NativePlayer<S> {
     fn set_track_revision(&self, next: u64) {
         let previous = self.track_revision.replace(next);
         if previous != next {
+            self.paused_audio_seek.set(None);
             *self.filters.borrow_mut() = Default::default();
             self.shaders_active.set(false); // mpv restores file-local options between entries.
             self.shader_frame_ready.set(false);
@@ -782,6 +795,22 @@ impl<S> NativePlayer<S> {
         if !video_shader_available {
             let _ = self.clear_video_shaders();
         }
+        let paused = self.property(c"pause").as_deref() == Some("yes");
+        let ended = self.property(c"eof-reached").as_deref() == Some("yes");
+        if !paused || ended {
+            self.paused_audio_seek.set(None);
+        }
+        let position = self
+            .property(c"time-pos")
+            .and_then(|v| v.parse::<f64>().ok());
+        // A sample boundary just before the requested lyric must not select the
+        // previous line. Keep reporting the decoder clock until the seek lands.
+        let position = position.map(|actual| {
+            self.paused_audio_seek
+                .get()
+                .filter(|target| (actual - target).abs() <= 0.001)
+                .unwrap_or(actual)
+        });
         PlaybackStatus {
             playback_filters: self.refresh_playback_filters(),
             video_shader_available,
@@ -790,14 +819,14 @@ impl<S> NativePlayer<S> {
             buffering: self.property(c"paused-for-cache").as_deref() == Some("yes")
                 || self.property(c"seeking").as_deref() == Some("yes"),
             video_output: self.property(c"current-vo"),
-            position: self.property(c"time-pos").and_then(|v| v.parse().ok()),
+            position,
             duration: self.property(c"duration").and_then(|v| v.parse().ok()),
             seekable: self.seekable().unwrap_or(false),
             width: self.property(c"width").and_then(|v| v.parse().ok()),
             height: self.property(c"height").and_then(|v| v.parse().ok()),
-            paused: self.property(c"pause").as_deref() == Some("yes"),
+            paused,
             idle: self.property(c"idle-active").as_deref() == Some("yes"),
-            ended: self.property(c"eof-reached").as_deref() == Some("yes"),
+            ended,
         }
     }
 }

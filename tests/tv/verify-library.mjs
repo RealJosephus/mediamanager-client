@@ -29,6 +29,10 @@ const prelude = session('Prelude'), coda = session('Coda');
 assert.equal(prelude.at(-1).position, 30_000_000, 'The first track must reach its native end');
 assert.ok(requests.indexOf(prelude.at(-1)) < requests.indexOf(coda[0]), 'Close the completed track before starting the next one');
 assert.ok(coda.some(r => r.path === progress && r.paused && r.position > 0), 'Report the remote pause on the second track');
+assert.ok(coda.some(r => r.path === progress && r.paused && r.position === 250_000_000),
+  'Report the paused lyric seek at its exact timeline position');
+assert.equal(coda.at(-1).position, 250_000_000, 'Closing the library preserves the selected lyric');
+assert.equal(coda.at(-1).paused, true);
 
 const live = session('Studio TV');
 assert.equal(live.at(-1).paused, true, 'Release the paused live channel');
