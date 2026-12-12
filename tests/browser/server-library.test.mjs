@@ -700,6 +700,7 @@ test('switches server quality and locks a local HLS rendition without opening an
   const user = 'a'.repeat(32), token = 'b'.repeat(32), itemId = '7'.repeat(32);
   const requests = [];
   let negotiations = 0;
+  let emptyLow = false;
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, range');
@@ -731,6 +732,11 @@ test('switches server quality and locks a local HLS rendition without opening an
     }
     const name = /^\/media\/videos\/[^/]+\/(main|low)\.m3u8$/.exec(url.pathname)?.[1];
     if (name && url.searchParams.get('ApiKey') === token) {
+      if (name === 'low' && emptyLow) {
+        res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' })
+          .end('#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:3\n#EXT-X-ENDLIST\n');
+        return;
+      }
       const lines = ['#EXTM3U', '#EXT-X-PLAYLIST-TYPE:VOD', '#EXT-X-VERSION:7', '#EXT-X-TARGETDURATION:3', '#EXT-X-MEDIA-SEQUENCE:0',
         `#EXT-X-MAP:URI="hls1/${name}/-1.mp4?ApiKey=${token}"`];
       for (let i = 0; i < renditions.get(name).segments.length; i++) {
@@ -805,8 +811,17 @@ test('switches server quality and locks a local HLS rendition without opening an
   await pause.click();
   const play = page.getByRole('button', { name: 'Play', exact: true });
   await play.waitFor();
+  assert.equal(await page.evaluate(() => window.AVPlayer?.Instances.length), 1, 'Expected one active manifest loader');
   const clock = () => page.evaluate(() => Number(window.AVPlayer.Instances[0].currentTime));
   const before = await clock();
+  emptyLow = true;
+  await chooseTrack(quality, /^54p · 200 kbps/);
+  await page.getByRole('alert').filter({ hasText: 'The selected track could not be updated.' }).waitFor();
+  assert.equal(await page.evaluate(async () => (await window.AVPlayer.Instances[0].getVideoList()).selectedIndex), 0);
+  assert.ok(Math.abs((await clock()) - before) < 400);
+  assert.equal(await play.isVisible(), true);
+  assert.ok(!requests.some(({ url }) => url.pathname.includes('/hls1/low/')));
+  emptyLow = false;
   await chooseTrack(quality, /^54p · 200 kbps/);
   await quality.getByRole('button', { name: /54p · 200 kbps/ }).waitFor();
   assert.ok(Math.abs((await clock()) - before) < 400);

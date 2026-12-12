@@ -149,6 +149,21 @@ for (const engine of engines) {
     assert.deepEqual(initial, { route: 'native', width: 128, height: 72, language: 'en', label: 'Opening', inline: true,
       ownsAudio: true, calls: 0, allocations: 0, released: true });
     assert.ok(requests.includes('/captions.vtt'));
+    const manifestRoutes = await page.evaluate(async type => {
+      const { openWebPlayback } = await import('/native.js');
+      const options = { container: document.querySelector('main'), native: { url: '/movie', contentType: type,
+        hasAudio: true, groupTransport: {} }, preferManifestEngine: true };
+      const controlled = await openWebPlayback({ ...options, openEngine: async () => 'variants' });
+      let attempts = 0;
+      const system = await openWebPlayback({ ...options, openEngine: async () => {
+        attempts++;
+        throw new DOMException('Platform decoder required', 'NotSupportedError');
+      } });
+      const fallback = system.route;
+      system.destroy();
+      return { controlled, attempts, fallback, remaining: options.container.querySelectorAll('video').length };
+    }, type);
+    assert.deepEqual(manifestRoutes, { controlled: { route: 'engine', session: 'variants' }, attempts: 1, fallback: 'native', remaining: 0 });
     const fallback = await page.evaluate(async () => {
       const high10 = await window.open({ url: '/forbidden', contentType: 'video/mp4; codecs="avc1.6E001F"' });
       const broken = await window.open({ url: '/bad' });

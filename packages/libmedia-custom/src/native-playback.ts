@@ -18,6 +18,8 @@ interface PlaybackOptions<T> {
   presentationContainer?: HTMLElement;
   /** Omit this candidate for sources requiring remuxing, external audio or a software decoder. */
   native?: NativePlaybackSource;
+  /** Media Source can expose individual HLS/DASH variants even on browsers with built-in HLS. */
+  preferManifestEngine?: boolean;
   openEngine: (directFailure?: 'first-frame-timeout') => Promise<T>;
   signal?: AbortSignal;
 }
@@ -200,8 +202,8 @@ async function startVideo(video: HTMLVideoElement, contentType: string, signal?:
   }
 }
 
-/** Call from the playback gesture. The engine is loaded only when the direct candidate needs it. */
-export async function openWebPlayback<T>({ container, presentationContainer = container, native, openEngine, signal }: PlaybackOptions<T>) {
+/** Call from the playback gesture. Ordinary direct files never need the manifest loader. */
+export async function openWebPlayback<T>({ container, presentationContainer = container, native, preferManifestEngine, openEngine, signal }: PlaybackOptions<T>) {
   signal?.throwIfAborted();
   let directFailure: 'first-frame-timeout' | undefined;
   if (native) {
@@ -209,6 +211,15 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
     const video: SystemVideo = document.createElement('video');
     const preference = native.preferredAudio;
     if (supportsNativePlaybackType(video, native.contentType) && (!preference?.decoderAvailable || video.audioTracks)) {
+      if (preferManifestEngine) {
+        try {
+          return { route: 'engine' as const, session: await openEngine() };
+        } catch (error) {
+          signal?.throwIfAborted();
+          if (error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'AbortError')) throw error;
+          // A platform-only codec or key system may still play in the system HLS element.
+        }
+      }
       const systemVideo = !native.groupTransport && native.hasAudio && /^video\//i.test(native.contentType);
       let closed = false;
       let releaseText: (() => void) | undefined;
@@ -292,6 +303,7 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
         const code = video.error?.code;
         destroy();
         signal?.throwIfAborted();
+        if (preferManifestEngine) throw error;
         if (error instanceof FirstFrameTimeout) directFailure = 'first-frame-timeout';
         else if (code !== 3 && code !== 4 && !(error instanceof DOMException && error.name === 'NotSupportedError')) throw error;
       }

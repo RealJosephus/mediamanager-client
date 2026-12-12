@@ -457,8 +457,12 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
   }
   const type = native?.contentType.split(';', 1)[0];
   const url = typeof input === 'string' ? input : URL.createObjectURL(type && input.type !== type ? input.slice(0, input.size, type) : input);
+  const adaptive = !!media.isHls || media.extension === 'mpd' || media.extension === 'm3u8';
+  const preferManifestEngine = adaptive && !media.protectedContent &&
+    (typeof MediaSource !== 'undefined' || 'ManagedMediaSource' in window);
   try {
     const selected = await openWebPlayback({ container: surface, presentationContainer: stage, signal,
+      preferManifestEngine,
       native: native && { ...native, url, metadata: { title }, textTracks },
       openEngine: async function openEngine(failure?: string): Promise<FilePlayback> {
         if (typeof input === 'string' && !media.extension) throw new Error('unsupported');
@@ -489,23 +493,33 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
         }
         let paused = true, ended = false, closing: Promise<void> | undefined;
         let destroyPlayer = () => player.destroy();
-        const navigation = engineNavigation(filterLife.signal, timestamp => waitForMedia(player.seek(timestamp), filterLife.signal));
+        // Encrypted playback can still seek after pixel access and filters have been revoked.
+        const lifetime = new AbortController();
+        if (signal.aborted) lifetime.abort();
+        else signal.addEventListener('abort', () => lifetime.abort(), { once: true, signal: lifetime.signal });
+        const navigation = engineNavigation(lifetime.signal, timestamp => waitForMedia(player.seek(timestamp), lifetime.signal));
         const presentation = createPlaybackPresentation(stage, {
           play: () => player.play(), pause: () => player.pause(), seek: navigation.seek,
           ...media.groupTransport,
           position: () => Number(player.currentTime) / 1000, duration: () => Number(player.getDuration()) / 1000,
           playbackRate: () => player.getPlaybackRate(),
         }, { title });
-        const destroy = () => closing ??= (async () => {
-          stopFilters(); presentation.destroy();
+        const releaseEngine = () => closing ??= (async () => {
+          lifetime.abort(); presentation.destroy();
           try { await destroyPlayer(); } finally { host.remove(); }
         })();
+        const destroy = () => { stopFilters(); return releaseEngine(); };
         try {
           player.on(Engine.Events.PLAYED, () => { ended = false; paused = false; presentation.setPlaying(true); });
           player.on(Engine.Events.PAUSED, () => { paused = true; presentation.setPlaying(false); });
           player.on(Engine.Events.SEEKED, presentation.updatePosition);
           player.on(Engine.Events.ENDED, () => { ended = true; paused = true; presentation.setPlaying(false); });
-          player.on(Engine.Events.ERROR, () => { if (!signal.aborted) onError(t('player:decoderFailed')); });
+          let opening = true, failedToOpen = false;
+          player.on(Engine.Events.ERROR, () => {
+            if (lifetime.signal.aborted) return;
+            if (opening) failedToOpen = true;
+            else onError(t('player:decoderFailed'));
+          });
           presentation.activate();
           const volume = media.groupTransport ? player.getVolume() : undefined;
           if (volume !== undefined) player.setVolume(0);
@@ -517,8 +531,10 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           const audio = playerAudioTracks(player);
           destroyPlayer = audio.destroy;
           const video = player.isMSE() ? host.querySelector('video') ?? undefined : undefined;
-          const manifest = media.isHls || media.extension === 'mpd' || media.extension === 'm3u8'
+          const manifest = adaptive
             ? await waitForMedia(player.getVideoList(), signal) : undefined;
+          if (failedToOpen) throw Error(t('player:decoderFailed'));
+          opening = false;
           function bufferedSeconds() {
             if (video) {
               const ranges = video.buffered;
@@ -533,23 +549,23 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
             const remaining = Number(player.getDuration() - player.currentTime) / 1000;
             // If all segments were prefetched, reload the locked rendition at the current clock.
             const smooth = !!media.isLive || (!paused && remaining > bufferedSeconds() + 0.5);
-            await waitForMedia(player.selectVideo(index, smooth, false), filterLife.signal);
-            const after = await waitForMedia(player.getVideoList(), filterLife.signal);
+            await waitForMedia(player.selectVideo(index, smooth, false), lifetime.signal);
+            const after = await waitForMedia(player.getVideoList(), lifetime.signal);
             if (after.selectedIndex !== index) throw new Error('Video rendition switch failed');
-          }), filterLife.signal);
+          }), lifetime.signal);
           if (variants) {
             let last = player.currentTime;
             const timer = window.setInterval(() => {
               const position = player.currentTime;
               const stalled = position === last;
               last = position;
-              if (paused || ended || filterLife.signal.aborted) return;
+              if (paused || ended || lifetime.signal.aborted) return;
               const buffer = bufferedSeconds();
               if (!media.isLive && Number(player.getDuration() - position) / 1000 <= buffer + 0.5) return;
               void variants.sample({ bitsPerSecond: player.getStats().bandwidth * 8, bufferedSeconds: buffer,
                 stalled: stalled && buffer < 0.5 }).catch(() => { /* Keep the last confirmed variant on a transient fetch failure. */ });
             }, 1000);
-            filterLife.signal.addEventListener('abort', () => window.clearInterval(timer), { once: true });
+            lifetime.signal.addEventListener('abort', () => window.clearInterval(timer), { once: true });
           }
           return { video, renditions: variants?.controls, cuePreview: cuePreview(player),
             filterTarget: browserPlaybackFilters({ video, lifetime: filterLife.signal,
@@ -571,7 +587,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
             captions: engineCaptions(player), play: () => player.play(), pause: () => player.pause(), setImmersive: presentation.setImmersive,
             seek: navigation.seek,
             state: () => ({ time: Number(player.currentTime) / 1000, duration: Number(player.getDuration()) / 1000, paused, ended }) };
-        } catch (error) { await destroy(); throw error; }
+        } catch (error) { await releaseEngine(); throw error; }
       } });
     const session: FilePlayback = selected.route === 'engine' ? selected.session : {
       filterTarget: browserPlaybackFilters({ video: native?.contentType.startsWith('video/') ? selected.video : undefined,
