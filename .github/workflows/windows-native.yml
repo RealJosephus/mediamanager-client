@@ -126,6 +126,8 @@ jobs:
             -f lavfi -i 'color=magenta:s=128x72:r=8:d=30' -filter_complex 'concat=n=2:v=1:a=0' \
             -c:v ffv1 -threads 1 -flags:v +bitexact -fflags +bitexact '.test-input/native/Color change.mkv'
           sha256sum '.test-input/native/Color change.mkv'
+          pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-lame
+          lame --version
           echo "UCRT_RUNTIME=$(cygpath -w /ucrt64/bin)" >> "$GITHUB_ENV"
       - name: Run WebView2 controls over the D3D11 surface
         shell: pwsh

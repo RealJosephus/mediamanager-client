@@ -40,10 +40,36 @@ export async function restoreNativeMusic(page, fixture) {
   await button(page, 'Play').click();
   await button(page, 'Pause').waitFor();
   await page.waitForFunction(async () => (await window.__TAURI_INTERNALS__.invoke('playback_status')).time >= 8.15);
-  await Promise.all([once(fixture.events, 'Sessions/Playing/Stopped', { signal: AbortSignal.timeout(15000) }),
+  await button(page, 'Pause').click();
+  await button(page, 'Lyrics').click();
+  await button(page, 'Coda').click();
+  await page.waitForFunction(async () => Math.abs((await window.__TAURI_INTERNALS__.invoke('playback_status')).time - 18.5) < 0.1);
+  const field = page.getByRole('group', { name: 'Quality' });
+  await field.getByRole('button', { expanded: false }).click();
+  const [[original]] = await Promise.all([
+    once(fixture.events, 'Sessions/Playing/Stopped', { signal: AbortSignal.timeout(15000) }),
+    field.getByRole('option', { name: 'MP3 · 96 kbps', exact: true }).click(),
+  ]);
+  assert.ok(Math.abs(original.PositionTicks / 1e7 - 18.5) < 0.1);
+  await field.getByRole('button', { name: /96 kbps/, disabled: false }).waitFor();
+  const tail = fixture.plans.at(-1);
+  assert.equal(tail.StartTimeTicks, 150_000_000);
+  assert.equal(tail.MediaSourceId, fixture.main);
+  assert.equal(tail.MaxStreamingBitrate, 96000);
+  const paused = await status(page);
+  assert.ok(paused.trackRevision > 0 && paused.paused && Math.abs(paused.time - 3.5) < 0.15, JSON.stringify(paused));
+  assert.ok(Math.abs(Number(await page.getByRole('slider', { name: 'Seek', exact: true }).inputValue()) - 18.5) < 0.15);
+  const [[start]] = await Promise.all([once(fixture.events, 'Sessions/Playing', { signal: AbortSignal.timeout(15000) }),
+    button(page, 'Play').click()]);
+  assert.equal(start.PlaySessionId, tail.PlaySessionId);
+  assert.ok(Math.abs(start.PositionTicks / 1e7 - 18.5) < 0.5);
+  await page.waitForFunction(async () => (await window.__TAURI_INTERNALS__.invoke('playback_status')).time > 3.75);
+  const [[stop]] = await Promise.all([once(fixture.events, 'Sessions/Playing/Stopped', { signal: AbortSignal.timeout(15000) }),
     button(page, 'Stop playback').click()]);
-  assert.deepEqual(fixture.opened, [fixture.main, fixture.main]);
-  assert.equal(new Set(fixture.reports.map(event => event.PlaySessionId)).size, 2);
+  assert.equal(stop.PlaySessionId, tail.PlaySessionId);
+  assert.ok(stop.PositionTicks > start.PositionTicks);
+  assert.deepEqual(fixture.opened, [fixture.main, fixture.main, fixture.main]);
+  assert.equal(new Set(fixture.reports.map(event => event.PlaySessionId)).size, 3);
   await button(page, 'Back').click();
   await button(page, 'Close').click();
 }

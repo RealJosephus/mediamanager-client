@@ -112,6 +112,9 @@ for (const quality of [false, true]) test(quality
     assert.equal(originalPlan.StartTimeTicks, originalPlan.lastReport.PositionTicks);
     assert.equal(originalPlan.MediaSourceId, main);
     assert.ok(fixture.release[0].includes(locked.PlaySessionId));
+    await button('Play').click();
+    await page.waitForFunction(() => document.querySelector('audio')?.currentTime > 9.75);
+    await button('Pause').click();
     await button('Coda').click();
     await page.waitForFunction(() => document.querySelector('audio')?.currentTime === 18.5);
     await choose('MP3 · 96 kbps');
@@ -122,6 +125,7 @@ for (const quality of [false, true]) test(quality
     });
     const tail = fixture.plans.at(-1);
     assert.equal(tail.StartTimeTicks, 150_000_000);
+    assert.equal(tail.lastReport.PlaySessionId, originalPlan.PlaySessionId);
     assert.equal(tail.lastReport.PositionTicks, 185_000_000);
     assert.equal(tail.MaxStreamingBitrate, 96000);
     const decoder = await page.locator('audio').evaluate(audio => ({

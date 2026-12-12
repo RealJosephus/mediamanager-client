@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
@@ -20,6 +20,13 @@ const title = 'Network Matroska';
 const info = { Id: movieId, Type: 'Movie', Name: title, ProductionYear: 2020, RunTimeTicks: 600_000_000 };
 const playing = [], requests = [];
 const music = createMusicFixture(userId, token);
+music.transcode = (wave, rate, ticks) => {
+  const hz = wave.readUInt32LE(24);
+  const bytes = wave.readUInt16LE(32);
+  const pcm = wave.subarray(44 + Math.round(ticks / 1e7 * hz) * bytes);
+  return execFileSync('lame.exe', ['--silent', '-r', '-s', String(hz / 1000), '-m', 'm', '--resample', '44.1',
+    '-b', String(rate / 1000), '-', '-'], { input: pcm });
+};
 const pluginId = 'e'.repeat(32);
 let pluginTitle = 'Native settings';
 let savedPosition = 40_000_000;
