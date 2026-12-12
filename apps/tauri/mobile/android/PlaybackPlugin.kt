@@ -540,6 +540,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             .putExtra("position", surface.currentTime()).putExtra("paused", paused)
             .putExtra("audioTrack", surface.preferredAudioTrack()).putExtra("flatSubtitleTrack", surface.preferredSubtitleTrack())
             .putExtra("width", width).putExtra("height", info.getInt("height"))
+            .putExtra("pixelAspect", info.optDouble("pixelAspect", 1.0).toFloat())
             .putExtra("directVideo", QuestActivity.canUseDirectVideo(info))
             .putExtra("hevcStereo", hevc).putExtra("mvcStereo", mvc)
             .putExtra("toneMap", toneMap)

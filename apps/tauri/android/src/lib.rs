@@ -266,6 +266,20 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_resize(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_headsetSurface(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    width: jint,
+    height: jint,
+) {
+    checked(
+        &mut env,
+        with_player(id, |p| p.configure_headset_surface(width, height)),
+    );
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_spatialSubtitles(
     mut env: JNIEnv,
     _: JClass,

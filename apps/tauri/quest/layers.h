@@ -8,6 +8,7 @@ enum mm_packing { MM_MONO, MM_FULL_SBS, MM_HALF_SBS, MM_FULL_TAB, MM_HALF_TAB };
 
 struct mm_movie_layout {
     int width, height;
+    float pixel_aspect;
     enum mm_projection projection;
     enum mm_packing packing;
     bool swap_eyes;

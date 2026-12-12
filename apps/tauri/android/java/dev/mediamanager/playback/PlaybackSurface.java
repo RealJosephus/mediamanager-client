@@ -646,6 +646,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     static native void setCertificateAuthorities(long player, String path);
     static native int addRemoteSubtitle(long player, long revision, String url, String title, String language);
     static native void resize(long player, int width, int height);
+    static native void headsetSurface(long player, int width, int height);
     static native void videoOutput(long player, boolean direct);
     static native void audioOutput(long player, boolean useAAudio, String codecs);
     static native void hevcStereo(long player);

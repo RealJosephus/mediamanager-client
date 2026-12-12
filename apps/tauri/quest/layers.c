@@ -86,9 +86,10 @@ bool mm_movie_layers(struct mm_movie_layers *out, XrSpace space, XrSwapchain cha
         return false;
     int eye_width = sbs ? width / 2 : width;
     int eye_height = tab ? height / 2 : height;
-    float aspect = (float)eye_width / eye_height;
+    float aspect = (float)eye_width / eye_height * layout->pixel_aspect;
     if (packing == MM_HALF_SBS) aspect *= 2;
     if (packing == MM_HALF_TAB) aspect /= 2;
+    if (!isfinite(aspect) || aspect <= 0 || !isfinite(layout->width_metres / aspect)) return false;
     out->count = packing == MM_MONO ? 1 : 2;
     out->quality = (XrCompositionLayerSettingsFB){
         .type = XR_TYPE_COMPOSITION_LAYER_SETTINGS_FB,

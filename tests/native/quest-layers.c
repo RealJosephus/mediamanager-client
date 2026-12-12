@@ -6,14 +6,14 @@ static bool compose(struct mm_movie_layers *out, XrSpace space, XrSwapchain chai
                     int width, int height, enum mm_projection projection, enum mm_packing packing,
                     bool swap, bool sharpen)
 {
-    const struct mm_movie_layout layout = {.width = width, .height = height, .projection = projection, .packing = packing,
+    const struct mm_movie_layout layout = {.width = width, .height = height, .pixel_aspect = 1, .projection = projection, .packing = packing,
         .swap_eyes = swap, .width_metres = 2.4f, .distance_metres = 2.0f, .arc_degrees = 70.0f};
     return mm_movie_layers(out, space, chain, &layout, sharpen);
 }
 
 static void check_live_controls(void)
 {
-    struct mm_movie_layout layout = {.width = 3840, .height = 1080, .projection = MM_CYLINDER, .packing = MM_FULL_SBS,
+    struct mm_movie_layout layout = {.width = 3840, .height = 1080, .pixel_aspect = 1, .projection = MM_CYLINDER, .packing = MM_FULL_SBS,
         .width_metres = 2.4f, .distance_metres = 2, .arc_degrees = 70};
     const XrVector2f idle = {0.1f, -0.15f}, up = {1, 1}, down = {-1, -1};
     float distance = 2;
@@ -107,7 +107,25 @@ int main(void)
     assert(!compose(&view, space, chain, 101, 100, MM_FLAT, MM_FULL_SBS, false, false));
     assert(!compose(&view, space, chain, 100, 101, MM_FLAT, MM_FULL_TAB, false, false));
     assert(!compose(&view, space, chain, 0, 100, MM_FLAT, MM_MONO, false, false));
-    struct mm_movie_layout layout = {.width = 3840, .height = 1080, .projection = MM_FLAT, .packing = MM_FULL_SBS,
+    struct mm_movie_layout anamorphic = {.width = 256, .height = 144, .pixel_aspect = 2,
+        .projection = MM_FLAT, .packing = MM_FULL_SBS, .width_metres = 4, .distance_metres = 2, .arc_degrees = 90};
+    assert(mm_movie_layers(&view, space, chain, &anamorphic, false));
+    assert(view.eyes[0].quad.size.height == 2.25f && view.eyes[1].quad.size.height == 2.25f);
+    assert(view.eyes[1].quad.subImage.imageRect.offset.x == 128);
+    anamorphic.projection = MM_CYLINDER;
+    anamorphic.pixel_aspect = 64.0f / 45;
+    for (int i = MM_MONO; i <= MM_HALF_TAB; ++i) {
+        anamorphic.packing = (enum mm_packing)i;
+        anamorphic.width = i == MM_FULL_SBS ? 1440 : 720;
+        anamorphic.height = i == MM_FULL_TAB ? 1152 : 576;
+        assert(mm_movie_layers(&view, space, chain, &anamorphic, false));
+        assert(fabsf(view.eyes[0].cylinder.aspectRatio - 16.0f / 9) < 0.0001f);
+    }
+    anamorphic.pixel_aspect = NAN;
+    assert(!mm_movie_layers(&view, space, chain, &anamorphic, false));
+    anamorphic.pixel_aspect = 0;
+    assert(!mm_movie_layers(&view, space, chain, &anamorphic, false));
+    struct mm_movie_layout layout = {.width = 3840, .height = 1080, .pixel_aspect = 1, .projection = MM_FLAT, .packing = MM_FULL_SBS,
         .width_metres = 4, .distance_metres = 1.5f, .arc_degrees = 90};
     assert(mm_movie_layers(&view, space, chain, &layout, false));
     assert(view.eyes[0].quad.size.width == 4 && view.eyes[1].quad.size.height == 2.25f);

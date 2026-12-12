@@ -124,11 +124,12 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
             return count;
         }
 
-        @Override String runMovie(int width, int height, int projection, int packing, boolean swapEyes,
+        @Override String runMovie(int width, int height, float pixelAspect, int projection, int packing, boolean swapEyes,
                                  float widthMetres, float distanceMetres, float arcDegrees, float convergenceDegrees,
                                  float subtitleDistanceMetres, float yaw, float pitch, float roll, float lensDegrees,
                                  boolean surroundings, boolean toneMap, boolean depth, boolean traceDepth) {
-            if (getIntent().getIntExtra("owner", -1) == Process.myPid() || width != 256 || height != 72 || packing != 1)
+            if (getIntent().getIntExtra("owner", -1) == Process.myPid() || width != 256 || height != 72 ||
+                    pixelAspect != 1f || packing != 1)
                 throw new AssertionError("Expected a separate immersive process with two eye rectangles");
             boolean spatial = subtitleDistanceMetres > 0;
             boolean reopen = getIntent().getBooleanExtra("reopen", false);

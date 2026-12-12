@@ -150,6 +150,8 @@ pub struct PlaybackStatistics {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub display_aspect: Option<f64>,
+    #[cfg(target_os = "android")]
+    pub pixel_aspect: Option<f64>,
     pub source_fps: Option<f64>,
     pub dropped: Option<u64>,
     pub seekable: Option<bool>,
@@ -441,6 +443,14 @@ impl<S> NativePlayer<S> {
             return Err("Invalid surface size".into());
         }
         self.command(&["set", "android-surface-size", &format!("{width}x{height}")])
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn configure_headset_surface(&self, width: i32, height: i32) -> Result<(), String> {
+        // The XR layers apply the pixel aspect to each eye. Baking bars into
+        // the packed texture would apply it twice and shift the eye boundaries.
+        self.resize_android(width, height)?;
+        self.command(&["set", "keepaspect", "no"])
     }
 
     #[cfg(target_os = "android")]
@@ -851,6 +861,11 @@ impl<S> NativePlayer<S> {
                 .property(c"video-params/aspect")
                 .and_then(|value| value.parse::<f64>().ok())
                 .filter(|aspect| aspect.is_finite() && *aspect > 0.0),
+            #[cfg(target_os = "android")]
+            pixel_aspect: self
+                .property(c"video-params/par")
+                .and_then(|v| v.parse::<f64>().ok())
+                .filter(|ratio| ratio.is_finite() && *ratio > 0.0),
             source_fps: self
                 .property(c"container-fps")
                 .and_then(|v| v.parse::<f64>().ok())

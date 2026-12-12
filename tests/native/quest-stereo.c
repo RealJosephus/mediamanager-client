@@ -121,7 +121,7 @@ void check_stereo_screen(XrSession session, const XrGraphicsBindingVulkanKHR *gp
         .referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW, .poseInReferenceSpace.orientation.w = 1};
     XrSpace space;
     assert(xrCreateReferenceSpace(session, &reference, &space) == XR_SUCCESS);
-    struct mm_movie_layout layout = {.width = 64, .height = 32, .projection = MM_FLAT, .packing = MM_FULL_SBS,
+    struct mm_movie_layout layout = {.width = 64, .height = 32, .pixel_aspect = 1, .projection = MM_FLAT, .packing = MM_FULL_SBS,
         .width_metres = 2.4f, .distance_metres = 2.0f, .arc_degrees = 70.0f};
     for (int angle = -2; angle <= 2; angle++) {
         layout.convergence_degrees = (float)angle;

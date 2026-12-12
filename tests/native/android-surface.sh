@@ -65,6 +65,8 @@ echo "d21fc3938a813b6ce25efe890074b23d966a5828c9a3d33de7e8591a25dd2036  $out/ass
 echo "2cbedc36cf1ec2fdaaa54d26942ff93faeda4d4b2baf9fd25ee74bfebc15287e  $out/assets/dolby-8-1.mp4" | sha256sum -c -
 cp .test-input/multiview/movie/spatial.mov "$out/assets/spatial.mov"
 python3 tests/native/android-mvc.py "$out/assets/stereo.mkv" "$out/assets/stereo.ssif"
+ffmpeg -v error -f lavfi -i 'color=red:s=256x144:r=4:d=2,drawbox=x=128:y=0:w=128:h=144:color=blue:t=fill,setsar=2/1' \
+  -threads 1 -c:v libx264 -preset ultrafast -crf 12 "$out/assets/anamorphic.mp4"
 ffmpeg -v error -i "$out/assets/stereo.mkv" -frames:v 16 -pix_fmt yuv420p -f rawvideo "$out/mvc-base.yuv"
 test "$(stat -c %s "$out/mvc-base.yuv")" -eq $((16 * 128 * 72 * 3 / 2))
 ffmpeg -v error -i "$out/assets/stereo.ssif" -map 0:v:0 -frames:v 16 -pix_fmt yuv420p -f rawvideo "$out/transport-base.yuv"
@@ -178,6 +180,7 @@ adb logcat -c
 adb shell am start -W -n dev.mediamanager.surfacetest/dev.mediamanager.playback.ProjectionActivity
 timeout 100 bash -c 'until adb logcat -d -s MMProjection:I | grep -F "Stereo MVC movie released"; do sleep 1; done' || status=1
 adb logcat -d -s MMProjection:I | grep -F "Stereo HEVC movie released" || status=1
+adb logcat -d -s MMProjection:I | grep -F "Anamorphic stereo reaches both eye boundaries" || status=1
 adb logcat -d -s MMProjection:V AndroidRuntime:E
 adb shell am force-stop dev.mediamanager.surfacetest
 adb logcat -c

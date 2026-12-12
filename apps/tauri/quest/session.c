@@ -482,14 +482,14 @@ JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_probeComp
 }
 
 JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_runMovie(
-    JNIEnv *env, jobject activity, jint width, jint height, jint projection, jint packing, jboolean swap,
+    JNIEnv *env, jobject activity, jint width, jint height, jfloat pixel_aspect, jint projection, jint packing, jboolean swap,
     jfloat width_metres, jfloat distance_metres, jfloat arc_degrees, jfloat convergence_degrees, jfloat subtitle_distance,
     jfloat projection_yaw, jfloat projection_pitch, jfloat projection_roll, jfloat lens_degrees, jboolean surroundings, jboolean tone_map,
     jboolean depth, jboolean trace_depth)
 {
     struct movie m = {.env = env, .activity = activity, .room_requested = surroundings, .subtitle_distance = subtitle_distance,
         .tone_mapped = tone_map, .depth = depth, .depth_active = depth,
-        .layout = {.width = width, .height = height,
+        .layout = {.width = width, .height = height, .pixel_aspect = pixel_aspect,
         .projection = projection, .packing = packing, .swap_eyes = swap, .width_metres = width_metres,
         .distance_metres = distance_metres, .arc_degrees = arc_degrees, .convergence_degrees = convergence_degrees,
         .projection_yaw = projection_yaw, .projection_pitch = projection_pitch, .projection_roll = projection_roll, .lens_degrees = lens_degrees}};

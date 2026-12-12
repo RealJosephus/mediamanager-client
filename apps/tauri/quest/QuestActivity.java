@@ -114,7 +114,8 @@ public class QuestActivity extends Activity {
                                 getAssets(), request.getStringExtra("depthPreprocess"),
                                 request.getIntExtra("depthStandard", 0), request.getIntExtra("depthRange", 0));
                         }
-                        String result = closing ? null : runMovie(output[0], output[1], projection, packing,
+                        String result = closing ? null : runMovie(output[0], output[1], request.getFloatExtra("pixelAspect", 1f),
+                            projection, packing,
                             request.getBooleanExtra("swapEyes", false), request.getFloatExtra("widthMetres", 2.4f),
                             request.getFloatExtra("distanceMetres", 2.0f), request.getFloatExtra("arcDegrees", 70.0f),
                             request.getFloatExtra("convergenceDegrees", 0.0f), request.getFloatExtra("subtitleDistanceMetres", 0.0f),
@@ -221,7 +222,7 @@ public class QuestActivity extends Activity {
             PlaybackSurface.videoOutput(player, true);
             return;
         }
-        PlaybackSurface.resize(player, width, height);
+        PlaybackSurface.headsetSurface(player, width, height);
         if (hevc) PlaybackSurface.hevcStereo(player);
         if (mvc) PlaybackSurface.mvcStereo(player);
         if (toneMap || dolbyVision) PlaybackSurface.headsetToneMap(player, dolbyVision);
@@ -377,7 +378,7 @@ public class QuestActivity extends Activity {
         return probeDepth();
     }
     private static native boolean probeDepth();
-    native String runMovie(int width, int height, int projection, int packing, boolean swapEyes,
+    native String runMovie(int width, int height, float pixelAspect, int projection, int packing, boolean swapEyes,
                                    float widthMetres, float distanceMetres, float arcDegrees, float convergenceDegrees,
                                    float subtitleDistanceMetres, float projectionYaw, float projectionPitch, float projectionRoll, float lensDegrees,
                                    boolean surroundings, boolean toneMap, boolean depth, boolean traceDepth);

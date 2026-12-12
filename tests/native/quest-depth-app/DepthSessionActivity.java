@@ -13,11 +13,11 @@ import java.nio.ByteBuffer;
 
 /** Android supplies the decoder, audio clock, GPU and lifecycle. There is no XR compositor on this device. */
 public final class DepthSessionActivity extends QuestActivity {
-    @Override String runMovie(int width, int height, int projection, int packing, boolean swapEyes,
+    @Override String runMovie(int width, int height, float pixelAspect, int projection, int packing, boolean swapEyes,
                               float widthMetres, float distanceMetres, float arcDegrees, float convergenceDegrees,
                               float subtitleDistanceMetres, float yaw, float pitch, float roll, float lensDegrees,
                               boolean surroundings, boolean toneMap, boolean depth, boolean traceDepth) {
-        if (width != 1024 || height != 288 || !depth || !traceDepth || packing != 1 || projection != 0 ||
+        if (width != 1024 || height != 288 || pixelAspect != 1f || !depth || !traceDepth || packing != 1 || projection != 0 ||
                 getIntent().getIntExtra("ownerPid", Process.myPid()) == Process.myPid())
             throw new AssertionError("Expected the traced depth session in the immersive process");
         try (DepthPlaybackActivity.Display display = new DepthPlaybackActivity.Display();

@@ -116,6 +116,7 @@ public final class ProjectionActivity extends Activity {
             eglReleaseThread();
         }
         Log.i("MMProjection", "Projected movies released");
+        verifyAnamorphicStereo();
         verifyStereo("spatial.mov", false);
         Log.i("MMProjection", "Stereo HEVC movie released");
         verifyStereo("stereo.mkv", true);
@@ -290,6 +291,41 @@ public final class ProjectionActivity extends Activity {
             Thread.sleep(8);
         }
         throw new AssertionError(name + " sought=" + sought + " pixels=" + Arrays.toString(actual) + " " + PlaybackSurface.info(player));
+    }
+
+    private void verifyAnamorphicStereo() throws Exception {
+        File movie = movieFile("anamorphic.mp4");
+        try (ImageReader output = ImageReader.newInstance(256, 144, PixelFormat.RGBX_8888, 3,
+                 HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN)) {
+            long player = PlaybackSurface.attach(output.getSurface(), null, true);
+            try {
+                QuestActivity.configureVideo(player, 256, 144, false, false, false, false, false);
+                PlaybackSurface.load(player, movie.getAbsolutePath(), 0.5, true);
+                long deadline = SystemClock.uptimeMillis() + 12000;
+                while (SystemClock.uptimeMillis() < deadline) {
+                    try (Image image = output.acquireLatestImage()) {
+                        if (image != null) {
+                            Image.Plane plane = image.getPlanes()[0];
+                            if (near(pixel(plane, 64, 72), Color.RED) && near(pixel(plane, 192, 72), Color.BLUE)) {
+                                JSONObject stats = new JSONObject(PlaybackSurface.info(player));
+                                if (stats.getDouble("pixelAspect") != 2 || !"gpu-next".equals(stats.optString("output")))
+                                    throw new AssertionError(stats);
+                                for (int y : new int[]{4, 139}) {
+                                    for (int x : new int[]{4, 123, 132, 251}) {
+                                        if (!near(pixel(plane, x, y), x < 128 ? Color.RED : Color.BLUE))
+                                            throw new AssertionError("Unexpected stereo border at " + x + ", " + y);
+                                    }
+                                }
+                                Log.i("MMProjection", "Anamorphic stereo reaches both eye boundaries");
+                                return;
+                            }
+                        }
+                    }
+                    SystemClock.sleep(10);
+                }
+                throw new AssertionError("Missing anamorphic frame " + PlaybackSurface.info(player));
+            } finally { PlaybackSurface.release(player); }
+        }
     }
 
     private void verifyStereo(String name, boolean mvc) throws Exception {
