@@ -2,16 +2,29 @@
 import groovy.json.JsonOutput
 import java.security.MessageDigest
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.repositories.MavenArtifactRepository
 import org.gradle.jvm.JvmLibrary
 import org.gradle.language.base.artifact.SourcesArtifact
 import org.gradle.maven.MavenModule
 import org.gradle.maven.MavenPomArtifact
 
+// Cold release builds share GitHub's outbound IPs. A 429 disables resolution
+// before Gradle reaches the portal, even for markers hosted only on the portal.
+def centralMirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+def routeCentral = { repositories ->
+    repositories.withType(MavenArtifactRepository).all { repo ->
+        if (repo.url?.toString()?.replaceAll('/+$', '') == 'https://repo.maven.apache.org/maven2') {
+            repo.setUrl(centralMirror)
+        }
+    }
+}
 gradle.beforeSettings { settings ->
-    // Adding any custom plugin repository replaces Gradle's implicit portal,
-    // including in buildSrc and the included React Native and Expo builds.
-    settings.pluginManagement.repositories.mavenCentral()
-    settings.pluginManagement.repositories.gradlePluginPortal()
+    def plugins = settings.pluginManagement.repositories
+    plugins.maven { url = centralMirror }
+    plugins.gradlePluginPortal()
+    routeCentral(plugins)
+    routeCentral(settings.dependencyResolutionManagement.repositories)
+    routeCentral(settings.buildscript.repositories)
 }
 
 def evidence = new File(System.getenv('MM_RELEASE_EVIDENCE'), 'maven')
@@ -24,6 +37,8 @@ def hash = { File f ->
     sha.digest().encodeHex().toString()
 }
 gradle.beforeProject { project ->
+    routeCentral(project.buildscript.repositories)
+    routeCentral(project.repositories)
     if (project.path == ':app') {
         project.pluginManager.withPlugin('com.android.application') {
             project.androidComponents.finalizeDsl { dsl ->
