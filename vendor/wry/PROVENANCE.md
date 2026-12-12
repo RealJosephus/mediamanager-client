@@ -10,6 +10,8 @@ We retain the upstream library, build script, normalized Cargo manifest, README 
 
 ## Updating
 
+To check the newest stable release in one step, dispatch [Upstream source replay](../../.github/workflows/upstream-sources.yml) with target `wry-latest` or run `python tools/vendor/wry.py preview --latest`. The output includes the candidate version and digest even if the patches conflict. Upgrades always require both explicitly.
+
 The desktop crate requests the pinned version through crates.io. The workspace patch resolves it to the same source as Tauri and keeps upstream code outside workspace formatting. The upgrade command updates the desktop requirement alongside the patch series.
 
 Run the following from the client root with Python 3.11 or newer and Git. The tool uses Cargo's local crates.io cache when possible. Pass `--crate FILE` for a local archive with the same digest.
@@ -22,6 +24,8 @@ cargo update --manifest-path apps/tauri/Cargo.toml -p wry --precise VERSION
 python tools/vendor/wry.py check
 ```
 
-Review the upstream changes and the resulting diff. Preview never changes the checkout. It reports patches that apply in reverse as candidates for removal. A conflict stops the upgrade before any replacement. For a conflict, preview again with `--export NEW_DIRECTORY`. This produces the candidate with all clean patches applied. Review each remaining change against upstream, edit that candidate, then run the upgrade command with `--resolved NEW_DIRECTORY`. The tool drops fully integrated changes, regenerates the remaining patches, and rejects unassigned source edits. If upstream reorganizes files, adapt the patch assignments explicitly. If Tauri's version range excludes the new Wry release, update Tauri in the same change.
+Review the upstream changes and the resulting diff. Preview never changes the checkout. It reports patches that apply in reverse as candidates for removal. A conflict stops the upgrade before any replacement. For a conflict, preview again with `--export NEW_DIRECTORY`. This produces the candidate with all clean patches applied. Review each remaining change against upstream, edit that candidate, then run the upgrade command with `--resolved NEW_DIRECTORY`. The tool drops fully integrated changes, regenerates the remaining patches, and rejects unassigned source edits.
+
+If upstream reorganizes files, copy the `patches` object from `series.json` into a separate JSON file, update its paths and pass `--assignments FILE` with `--resolved`. Leave the old series intact for verification. The tool verifies both the old checkout and a fresh reconstruction of the new series before replacing files. If Tauri's version range excludes the new Wry release, update Tauri in the same change.
 
 For a local fix, edit the source, assign changed paths to a patch in the series and run `python tools/vendor/wry.py record`. Commit the patch and source together. Review the CI results for the frame restrictions, isolated child views, transfers and the supported native platforms. A clean patch application alone cannot establish that a security restriction still works.

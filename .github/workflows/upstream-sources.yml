@@ -17,12 +17,13 @@ on:
       - 'packages/plugins/shader-pack/**'
       - 'packages/plugins/mask-mediapipe-selfie/**'
       - 'vendor/wry*/**'
+      - 'tests/native/wry-update.py'
   workflow_dispatch:
     inputs:
       target:
         description: Run the locked replay or preview one candidate
         type: choice
-        options: [locked, wry, native, shader]
+        options: [locked, wry-latest, wry, native, shader]
         default: locked
       component:
         description: Source key for native or shader candidates
@@ -47,7 +48,9 @@ jobs:
           persist-credentials: false
       - name: Rebuild Wry from its crate and compare every file
         if: github.event_name == 'push' || inputs.target == 'locked'
-        run: python3 -B tools/vendor/wry.py check
+        run: |
+          python3 -B tools/vendor/wry.py check
+          python3 -B tests/native/wry-update.py
       - name: Rebuild shader imports and compare model and license bytes
         if: always() && !cancelled() && (github.event_name == 'push' || inputs.target == 'locked')
         run: python3 -B tools/vendor/plugins.py check
@@ -66,5 +69,6 @@ jobs:
             native) python3 -B tools/vendor/native.py preview --component "$COMPONENT" --revision "$REVISION" ;;
             shader) python3 -B tools/vendor/plugins.py preview --component "$COMPONENT" --revision "$REVISION" ;;
             wry) python3 -B tools/vendor/wry.py preview --version "$REVISION" --sha256 "$SHA256" ;;
+            wry-latest) python3 -B tools/vendor/wry.py preview --latest ;;
             *) exit 2 ;;
           esac

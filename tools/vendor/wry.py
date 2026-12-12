@@ -104,6 +104,11 @@ def write(directory, files):
 
 
 def record(original, current, series):
+    if not isinstance(series, dict) or any(
+        not re.fullmatch(r"[a-z0-9][a-z0-9-]*\.patch", name) or not isinstance(files, list) or not files
+        for name, files in series.items()
+    ):
+        raise ValueError("Expected a mapping of patch filenames to nonempty source path lists")
     changed = differences(original, current)
     claimed = [name for group in series.values() for name in group]
     if sorted(claimed) != changed:
@@ -128,14 +133,14 @@ def record(original, current, series):
     return patches
 
 
-def rebuild(original, series, export=None):
+def rebuild(original, series, export=None, patch_dir=SERIES):
     with tempfile.TemporaryDirectory(prefix="wry-source-") as temp:
         dest = Path(temp)
         write(dest, original)
         conflicts = []
         for patch, names in series.items():
             command = ["git", "-c", "core.autocrlf=false", "apply", "--whitespace=nowarn"]
-            path = str(SERIES / safe(patch))
+            path = str(patch_dir / safe(patch))
             before = snapshot(dest)
             result = subprocess.run([*command, path], cwd=dest, capture_output=True, text=True)
             if result.returncode:
@@ -183,6 +188,8 @@ def main():
     parser.add_argument("--crate", type=Path, help="Local copy of the exact published .crate archive")
     parser.add_argument("--export", type=Path, help="Preview in a new directory, including non-conflicting patches")
     parser.add_argument("--resolved", type=Path, help="Reviewed candidate tree from a previous preview")
+    parser.add_argument("--assignments", type=Path, help="Candidate patch file map for reorganized upstream sources")
+    parser.add_argument("--latest", action="store_true", help="Preview the latest stable crates.io release")
     args = parser.parse_args()
     pin = json.loads(PIN.read_bytes())
     if args.action == "latest":
@@ -192,6 +199,14 @@ def main():
     updating = args.action in ("preview", "upgrade")
     if (args.export and args.action != "preview") or (args.resolved and args.action != "upgrade"):
         parser.error("--export is for preview and --resolved is for upgrade")
+    if args.assignments and not args.resolved:
+        parser.error("--assignments requires --resolved")
+    if args.latest:
+        if args.action != "preview" or args.version or args.sha256 or args.crate:
+            parser.error("--latest is for online preview only")
+        release = latest()
+        args.version, args.sha256 = release["vers"], release["cksum"]
+        print(f"Installed {pin['version']}\nLatest stable {args.version}\nSHA-256 {args.sha256}", flush=True)
     if updating != bool(args.version and args.sha256) or bool(args.version) != bool(args.sha256):
         parser.error("Supply --version and --sha256 together for preview and upgrade only")
     version = args.version or pin["version"]
@@ -231,11 +246,19 @@ def main():
     old = upstream(pin["version"], fetch(pin["version"], pin["sha256"], None))
     if rebuild(old, series) != current:
         raise ValueError("Record local modifications before upgrading")
-    if args.resolved:
+    if args.assignments:
+        series = json.loads(args.assignments.read_bytes())
+    elif args.resolved:
         changed = set(differences(base, result))
         series = {patch: [p for p in paths if p in changed] for patch, paths in series.items()}
         series = {patch: paths for patch, paths in series.items() if paths}
     patches = record(base, result, series)
+    # Verify a regenerated series before any edit, including resolutions supplied
+    # by a maintainer. A dropped or renamed path must be reproducible next time.
+    with tempfile.TemporaryDirectory(prefix="wry-series-") as temp:
+        write(Path(temp), patches)
+        if rebuild(base, series, patch_dir=Path(temp)) != result:
+            raise ValueError("Candidate patches did not reproduce the reviewed source")
     write(TREE, {name: result[name] for name in delta if name in result})
     for name in current.keys() - result.keys():
         (TREE / safe(name)).unlink()
