@@ -174,6 +174,7 @@ function startChannel(tabId: string, key: string, installed: Installed[], servic
       if (documentId !== (frame?.nonce ?? '')) {
         reset();
         documentId = frame?.nonce ?? '';
+        active = !!documentId;
       }
       if (frame?.message && documentId) {
         dispatch(frame.message, frame.url);

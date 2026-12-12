@@ -55,6 +55,29 @@ async function until(check: () => boolean) {
   assert.ok(check(), 'Script did not reach the expected state');
 }
 
+test('a document-start request survives a native evaluation queued without a callback before commit', async t => {
+  let calls = 0;
+  const f = fixture(async function* () {
+    calls++;
+    yield { status: 200, statusText: 'OK', headers: [] };
+    yield { data: btoa('hello') };
+  });
+  t.after(() => f.lifetime.abort());
+  const evaluate = f.services.exchange;
+  let probe = true;
+  f.services.exchange = async (tab, text) => {
+    const result = await evaluate(tab, text);
+    if (probe) { probe = false; throw Error('Callback dropped'); }
+    return result;
+  };
+  const { scripts, open } = await f.load();
+  await scripts.register({ code: program(['run-at document-start', 'connect self', 'grant GM.xmlHttpRequest'],
+    'GM.xmlHttpRequest({url: "/events"}).then(event => window.response = event.responseText)') });
+  const doc = open('one');
+  await until(() => doc.realm.response === 'hello');
+  assert.equal(calls, 1);
+});
+
 test('match scopes honor host boundaries, path components, protocols, exclusions and activation timing', async t => {
   const f = fixture();
   t.after(() => f.lifetime.abort());

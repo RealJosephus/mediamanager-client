@@ -198,7 +198,9 @@ export function documentRuntime(definitions, programs, exceptions, matchesPage) 
       }
     }
     const frame = assign(create(null), { nonce, url: address });
-    if (head < tail) {
+    // A native engine may defer the first evaluation until commit and
+    // discard its callback. A probe must never consume the first request.
+    if (forDocument === nonce && head < tail) {
       frame.message = outgoing[head];
       size -= frame.message.length;
       delete outgoing[head++];

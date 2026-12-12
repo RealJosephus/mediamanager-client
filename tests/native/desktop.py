@@ -133,7 +133,8 @@ class Page(BaseHTTPRequestHandler):
                     if (!FILTERED) document.body.style.background = '#ff00ff';
                     else if (window.earlyScript) window.scriptDone.then(ok => {
                         if (ok) document.body.style.background = '#ff00ff';
-                    });
+                    }).catch(reason => fetch('/error?reason=' + encodeURIComponent(reason.message)));
+                    else fetch('/error?reason=missing-early-script');
                 }
                 const link = document.querySelector('a');
                 link.removeAttribute('target');
