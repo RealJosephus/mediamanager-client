@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,6 +13,8 @@ TOOLS = Path(__file__).resolve().parents[2] / "tools/release"
 sys.path.insert(0, str(TOOLS))
 from cargo_layout import asset_directories, release_fingerprints
 from desktop import verify_msys_source
+from registries import maven_licenses
+from sources import Sources
 
 
 class ReleaseInputs(unittest.TestCase):
@@ -19,6 +22,45 @@ class ReleaseInputs(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+
+    def test_android_inherited_license_uses_only_the_resolved_parent(self):
+        project = '<project xmlns="http://maven.apache.org/POM/4.0.0">'
+        ids = '<groupId>fixture</groupId><artifactId>base</artifactId><version>26.0-android</version>'
+        child = ET.fromstring(project + '<parent>' + ids + '</parent></project>')
+        directory = self.root / "caches/modules-2/files-2.1/fixture/base/26.0-android"
+        path = directory / "hash1/base-26.0-android.pom"
+        path.parent.mkdir(parents=True)
+        parent = (project + ids + '<licenses><license><name>The Apache Software License, Version 2.0</name>'
+                  '</license></licenses></project>').encode()
+        sources = Sources(self.root / "output", self.root / "cache")
+        texts = {"Apache-2.0": b"Apache test text", "MIT": b"MIT test text"}
+
+        def resolve(row, pom=child):
+            return maven_licenses(sources, self.root, "fixture:module:1.0", row, pom, texts)
+
+        self.assertEqual(resolve({}), [])
+        path.write_bytes(parent)
+        row = {}
+        self.assertEqual(len(resolve(row)), 1)
+        proof, = row["licenseParents"]
+        self.assertEqual(proof["component"], "fixture:base:26.0-android")
+        self.assertEqual((sources.output / proof["file"]).read_bytes(), parent)
+        self.assertEqual(proof["sha256"], hashlib.sha256(parent).hexdigest())
+        path.write_text(project + ids.replace('base', 'other') + '</project>')
+        with self.assertRaisesRegex(ValueError, "Mismatched"):
+            resolve({})
+        path.write_text(project + ids + '<parent>' + ids + '</parent></project>')
+        with self.assertRaisesRegex(ValueError, "Cyclic"):
+            resolve({})
+        second = directory / "hash2" / path.name
+        second.parent.mkdir()
+        second.write_bytes(parent)
+        with self.assertRaisesRegex(ValueError, "Ambiguous"):
+            resolve({})
+        ET.SubElement(ET.SubElement(ET.SubElement(child, 'licenses'), 'license'), 'name').text = 'MIT'
+        row = {}
+        self.assertEqual(len(resolve(row)), 1)
+        self.assertNotIn("licenseParents", row)
 
     def test_release_build_units(self):
         cargo = {"target_directory": self.root / "target", "build_directory": self.root / "build cache"}

@@ -184,6 +184,46 @@ def cargo(sources, manifests, texts):
     return reports
 
 
+def maven_licenses(sources, home, coord, row, pom, texts):
+    """Resolve the nearest explicit declaration from the POMs Gradle actually used."""
+    cache = home / "caches/modules-2/files-2.1"
+    seen = {coord}
+    while True:
+        declarations = pom.findall("{*}licenses/{*}license")
+        if declarations:
+            refs = []
+            for entry in declarations:
+                name, url = entry.findtext("{*}name") or "", entry.findtext("{*}url") or ""
+                expression = "Apache-2.0" if "apache" in (name + url).lower() and "2" in name + url else name
+                refs.extend(license_expression(sources, texts, coord, expression))
+            return refs
+        fields = ("groupId", "artifactId", "version")
+        parts = [(pom.findtext("{*}parent/{*}" + field) or "").strip() for field in fields]
+        if not all(re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.+-]*", part) for part in parts):
+            return []
+        parent = ":".join(parts)
+        if parent in seen:
+            raise ValueError(f"Cyclic Maven parent for {coord}: {parent}")
+        seen.add(parent)
+        group, artifact, version = parts
+        directory = cache / group / artifact / version
+        paths = sorted(directory.glob(f"*/{artifact}-{version}.pom"))
+        if not paths:
+            return []
+        variants = {digest(path) for path in paths}
+        if len(variants) != 1:
+            raise ValueError(f"Ambiguous Maven parent for {coord}: {parent}")
+        path = paths[0]
+        data = path.read_bytes()
+        pom = ET.fromstring(data)
+        actual = [(pom.findtext("{*}" + field) or pom.findtext("{*}parent/{*}" + field) or "").strip()
+                  for field in fields]
+        if actual != parts:
+            raise ValueError(f"Mismatched Maven parent for {coord}: {parent}")
+        proof = sources.evidence("maven-parents", path.relative_to(cache), data)
+        row.setdefault("licenseParents", []).append({"component": parent, **proof})
+
+
 def gradle(sources, home, evidence, project, texts, payload):
     abi = payload.native["abi"]
     libraries = payload.native["libraries"]
@@ -227,10 +267,7 @@ def gradle(sources, home, evidence, project, texts, payload):
                 elif path.suffix == ".pom":
                     pom = ET.fromstring(path.read_bytes())
                     row["scm"] = pom.findtext("{*}scm/{*}url")
-                    for license in pom.findall("{*}licenses/{*}license"):
-                        name, url = license.findtext("{*}name") or "", license.findtext("{*}url") or ""
-                        expression = "Apache-2.0" if "apache" in (name + url).lower() and "2" in name + url else name
-                        refs.extend(license_expression(sources, texts, coord, expression))
+                    refs.extend(maven_licenses(sources, home, coord, row, pom, texts))
             # React Native and Hermes AARs contain native code whose corresponding sources are Git inputs.
             if coord.startswith(("io.github.react-native-tvos:", "com.facebook.react:", "com.facebook.hermes:")):
                 component = "hermes" if ":hermes-" in coord else "react-native-tvos"
