@@ -16,7 +16,11 @@ test('network packing fills missing container metadata and excludes stereo or pa
   assert.equal(allowsDepthFromSource('Bay.mkv', 'unknown'), false);
 });
 
-test('uses the full decoded width and the declared eye order for multiview HEVC', () => {
+test('uses the full decoded width and the declared eye order for multiview HEVC and MVC', () => {
+  assert.deepEqual(detectHeadsetLayout('Bay.HSBS.mkv', 'mvc-right-left', null, undefined, 16 / 9, 'multiview'),
+    { projection: 'flat', packing: 'full-sbs', swapEyes: true });
+  assert.deepEqual(detectHeadsetLayout('Bay.mkv', 'mvc-left-right'),
+    { projection: 'flat', packing: 'full-sbs', swapEyes: false });
   assert.deepEqual(detectHeadsetLayout('Spatial.HSBS.mov', 'mv-hevc-left-right'),
     { projection: 'flat', packing: 'full-sbs', swapEyes: false });
   assert.deepEqual(detectHeadsetLayout('Spatial.FTAB.mov', 'mv-hevc-right-left', 'half-equirectangular'),

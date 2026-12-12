@@ -23,6 +23,10 @@ libraries = sorted((prefix / "lib").glob("*.so"))
 expected = {"libavcodec.so", "libavdevice.so", "libavfilter.so", "libavformat.so",
             "libavutil.so", "libswresample.so", "libswscale.so"}
 sources = json.loads((prefix / "share/android-sources.json").read_text())
+if abi in ("arm64-v8a", "x86_64"):
+    mvc = json.loads(Path("apps/tauri/android/codec-dependencies.json").read_text())["edge264mvc"]
+    if sources.get("edge264mvc") != mvc or not (prefix / "share/licenses/edge264mvc/LICENSE_BSD.txt").is_file():
+        raise ValueError("Missing or unpinned MVC decoder or license")
 expected.update({"libmpv.so", "libmediamanager_android.so", "libass.so", "libplacebo.so", "libdav1d.so", "librubberband.so",
                  "libharfbuzz.so", "libfreetype.so", "libfribidi.so", "libc++_shared.so"})
 missing = expected.difference(path.name for path in libraries)

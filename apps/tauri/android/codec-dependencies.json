@@ -1,3 +1,4 @@
 {
+  "edge264mvc": { "repository": "jens-duttke/edge264-mvc", "commit": "b37abb3a3012496ee89dfcf515cb400a16c067c6" },
   "mbedtls": { "repository": "Mbed-TLS/mbedtls", "commit": "82e69999f91126589a28b70dd75b69fbcabe2711", "version": "3.6.8" }
 }

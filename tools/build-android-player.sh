@@ -32,7 +32,8 @@ endian = 'little'
 EOF
 
 # Fetch exact source revisions. libplacebo's GL generator and headers are pinned submodules.
-jq -s 'add' "$root/apps/tauri/native-sources.json" "$root/apps/tauri/codec-dependencies.json" \
+jq -s --arg abi "$abi" 'add | if $abi == "armeabi-v7a" then del(.edge264mvc) else . end' \
+  "$root/apps/tauri/native-sources.json" "$root/apps/tauri/codec-dependencies.json" \
   "$root/apps/tauri/android/codec-dependencies.json" > "$prefix/share/android-sources.json"
 bash "$tools_dir/fetch-codec-sources.sh" "$work" "$prefix/share/android-sources.json" "$prefix/share/licenses"
 
@@ -92,6 +93,8 @@ apply_patch "$work/mpv" "$tools_dir/patches/mpv-android-subtitle-overlay.patch"
 apply_patch "$work/mpv" "$tools_dir/patches/mpv-android-spatial-gpu.patch"
 apply_patch "$work/mpv" "$tools_dir/patches/mpv-spherical-projection.patch"
 apply_patch "$work/mpv" "$tools_dir/patches/mpv-multiview.patch"
+apply_patch "$work/mpv" "$tools_dir/patches/mpv-android-mvc.patch"
+cp "$root/apps/tauri/android/native/mvc_probe.h" "$work/mpv/demux/"
 apply_patch "$work/mpv" "$tools_dir/patches/mpv-mkv-subtitle-seek.patch"
 apply_patch "$work/mpv" "$tools_dir/patches/mpv-file-track-selection.patch"
 apply_patch "$work/mpv" "$tools_dir/patches/mpv-playback-filter-probes.patch"

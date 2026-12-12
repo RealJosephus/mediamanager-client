@@ -111,6 +111,8 @@ pub struct PlaybackStatistics {
     pub stereo_mode: Option<String>,
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pub hevc_views: Option<String>,
+    #[cfg(target_os = "android")]
+    pub mvc_views: Option<String>,
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pub projection: Option<String>,
     #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -564,6 +566,13 @@ impl<S> NativePlayer<S> {
         self.command(&["set", "vd-lavc-stereo-views", "yes"])
     }
 
+    #[cfg(target_os = "android")]
+    pub fn enable_mvc_stereo(&self) -> Result<(), String> {
+        self.command(&["set", "hwdec", "no"])?;
+        // A base-only AVC decoder would produce the wrong geometry for the two eye surfaces.
+        self.command(&["set", "vd", "h264_mvc,-"])
+    }
+
     pub fn seek(&self, seconds: f64) -> Result<(), String> {
         if !seconds.is_finite() || seconds < 0.0 {
             return Err("Invalid playback position".into());
@@ -784,6 +793,8 @@ impl<S> NativePlayer<S> {
             stereo_mode: self.property(c"video-params/stereo-in"),
             #[cfg(any(target_os = "linux", target_os = "android"))]
             hevc_views: self.property(c"current-tracks/video/demux-hevc-views"),
+            #[cfg(target_os = "android")]
+            mvc_views: self.property(c"current-tracks/video/demux-mvc-views"),
             #[cfg(any(target_os = "linux", target_os = "android"))]
             projection,
             #[cfg(any(target_os = "linux", target_os = "android"))]

@@ -1,0 +1,47 @@
+--- a/demux/stheader.h
++++ b/demux/stheader.h
+@@ -48,6 +48,7 @@
+ struct sh_stream {
+     enum stream_type type;
++    atomic_bool mvc_views;
+     // Index into demuxer->streams.
+     int index;
+     // Demuxer/format specific ID. Corresponds to the stream IDs as encoded in
+     // some file formats (e.g. MPEG), or an index chosen by demux.c.
+--- a/demux/demux.c
++++ b/demux/demux.c
+@@ -46,6 +46,8 @@
+ #include "demux.h"
+ #include "packet_pool.h"
+ #include "timeline.h"
+ #include "stheader.h"
++#include "mvc_probe.h"
++#include <libavcodec/avcodec.h>
+ #include "cue.h"
+ 
+@@ -2901,6 +2903,13 @@
+     mp_assert(pkt);
+     pkt = read_packet_from_cache(in, pkt);
+     if (!pkt)
+         return 0;
++    struct mp_codec_params *codec = ds->sh->codec;
++    if (pkt->keyframe && ds->sh->type == STREAM_VIDEO && codec && codec->codec &&
++        !atomic_load(&ds->sh->mvc_views) && !strcmp(codec->codec, "h264") &&
++        mm_mvc_packet(codec->extradata, codec->extradata_size, pkt->buffer, pkt->len) &&
++        avcodec_find_decoder_by_name("h264_mvc")) {
++        atomic_store(&ds->sh->mvc_views, true);
++    }
+     ds->lazy_eof = false;
+ 
+--- a/player/command.c
++++ b/player/command.c
+@@ -2192,6 +2192,9 @@
+         {"demux-w",     SUB_PROP_INT(p.disp_w), .unavailable = !p.disp_w},
+         {"demux-hevc-views", SUB_PROP_STR(p.hevc_reverse_views ? "right-left" : "left-right"),
+          .unavailable = !p.hevc_stereo_views},
++        {"demux-mvc-views", SUB_PROP_STR(p.hevc_reverse_views || p.stereo_mode == MP_STEREO3D_AR ||
++                                          p.stereo_mode == MP_STEREO3D_SBS2R ? "right-left" : "left-right"),
++         .unavailable = !sh || !atomic_load(&sh->mvc_views)},
+         {"demux-projection", SUB_PROP_STR(p.projection), .unavailable = !p.projection},
+         {"demux-cubemap-padding", SUB_PROP_INT64(p.cube_padding),
+          .unavailable = !p.projection || strcmp(p.projection, "cubemap") != 0},

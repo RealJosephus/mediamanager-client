@@ -364,6 +364,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 if (!mediaStatsProbed && optDouble("duration", 0.0) > 0) {
                     val stats = org.json.JSONObject(it.statistics())
                     if (!stats.isNull("hevcViews")) stereoMode = "mv-hevc-" + stats.getString("hevcViews")
+                    else if (!stats.isNull("mvcViews")) stereoMode = "mvc-" + stats.getString("mvcViews")
                     else if (!stats.isNull("stereoMode")) stereoMode = stats.getString("stereoMode")
                     if (!stats.isNull("projection")) projectionMode = stats.getString("projection")
                     displayAspect = stats.optDouble("displayAspect").takeIf { ratio -> ratio.isFinite() && ratio > 0 }
@@ -426,7 +427,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         return width > 0 && height > 0 &&
             kotlin.math.abs(info.optDouble("displayAspect") - width.toDouble() / height) < 0.01 &&
             info.optInt("rotation") == 0 && fps.isFinite() && fps >= 1 && info.optBoolean("seekable") &&
-            info.optString("hardwareDecoder").startsWith("mediacodec") && info.isNull("hevcViews") &&
+            info.optString("hardwareDecoder").startsWith("mediacodec") && info.isNull("hevcViews") && info.isNull("mvcViews") &&
             (info.isNull("stereoMode") || info.optString("stereoMode") in setOf("mono", "no")) &&
             (info.isNull("projection") || info.optString("projection") == "rectilinear") &&
             info.optString("transfer") in setOf("bt.1886", "srgb", "bt.709", "gamma1.8", "gamma2.0", "gamma2.2", "gamma2.4", "gamma2.6", "gamma2.8")
@@ -491,8 +492,10 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         val projection = listOf("flat", "cylinder", "180", "360", "fisheye", "cubemap", "eac", "cubemap-1x6").indexOf(args.getString("projection"))
         val packing = listOf("mono", "full-sbs", "half-sbs", "full-tab", "half-tab").indexOf(args.getString("packing"))
         require(projection >= 0 && packing >= 0) { "Unknown immersive video layout" }
-        val multiview = !info.isNull("hevcViews") && packing != 0
-        require(!multiview || packing == 1) { "Select both decoded HEVC views or the primary eye" }
+        val hevc = !info.isNull("hevcViews") && packing != 0
+        val mvc = !info.isNull("mvcViews") && packing != 0
+        val multiview = hevc || mvc
+        require(!multiview || packing == 1) { "Select both decoded views or the primary eye" }
         val width = Math.multiplyExact(info.getInt("width"), if (multiview) 2 else 1)
         val widthMetres = args.getDouble("widthMetres")
         val distanceMetres = args.getDouble("distanceMetres")
@@ -522,7 +525,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             .putExtra("duration", state.optDouble("duration", 0.0))
             .putExtra("position", surface.currentTime()).putExtra("paused", paused)
             .putExtra("audioTrack", surface.preferredAudioTrack()).putExtra("flatSubtitleTrack", surface.preferredSubtitleTrack())
-            .putExtra("width", width).putExtra("height", info.getInt("height")).putExtra("hevcStereo", multiview)
+            .putExtra("width", width).putExtra("height", info.getInt("height"))
+            .putExtra("hevcStereo", hevc).putExtra("mvcStereo", mvc)
             .putExtra("toneMap", toneMap)
             .putExtra("projection", projection).putExtra("packing", packing).putExtra("swapEyes", args.getBoolean("swapEyes"))
             .putExtra("poseYaw", pose?.optDouble(0, 0.0)?.toFloat() ?: 0f)

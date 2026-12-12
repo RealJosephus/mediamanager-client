@@ -1,0 +1,18 @@
+--- a/libavcodec/allcodecs.c
++++ b/libavcodec/allcodecs.c
+@@ -153,6 +153,7 @@
+ extern const FFCodec ff_h263_v4l2m2m_decoder;
+ extern const FFCodec ff_h264_decoder;
+ extern const FFCodec ff_h264_v4l2m2m_decoder;
++extern const FFCodec ff_h264_mvc_decoder;
+ extern const FFCodec ff_h264_mediacodec_decoder;
+ extern const FFCodec ff_h264_mediacodec_encoder;
+ extern const FFCodec ff_h264_mmal_decoder;
+--- a/libavcodec/Makefile
++++ b/libavcodec/Makefile
+@@ -438,4 +438,5 @@
+ OBJS-$(CONFIG_H264_MEDIACODEC_DECODER) += mediacodecdec.o
++OBJS-$(CONFIG_H264_MVC_DECODER)        += h264_mvc.o
+ OBJS-$(CONFIG_H264_MEDIACODEC_ENCODER) += mediacodecenc.o
+ OBJS-$(CONFIG_H264_MF_ENCODER)         += mfenc.o mf_utils.o
+ OBJS-$(CONFIG_H264_MMAL_DECODER)       += mmaldec.o

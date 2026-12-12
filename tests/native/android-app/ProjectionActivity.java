@@ -94,8 +94,10 @@ public final class ProjectionActivity extends Activity {
             eglReleaseThread();
         }
         Log.i("MMProjection", "Projected movies released");
-        verifyStereo();
+        verifyStereo(false);
         Log.i("MMProjection", "Stereo HEVC movie released");
+        verifyStereo(true);
+        Log.i("MMProjection", "Stereo MVC movie released");
     }
 
     private void verifyDecoderBuffers() throws Exception {
@@ -261,24 +263,51 @@ public final class ProjectionActivity extends Activity {
         throw new AssertionError(name + " sought=" + sought + " pixels=" + Arrays.toString(actual) + " " + PlaybackSurface.info(player));
     }
 
-    private void verifyStereo() throws Exception {
-        File movie = movieFile("spatial.mov");
+    private void verifyStereo(boolean mvc) throws Exception {
+        File movie = movieFile(mvc ? "stereo.mkv" : "spatial.mov");
+        if (mvc) verifyPrimaryView(movie);
         // gpu-next presents an opaque EGL window. Its fourth byte is padding, not alpha.
         try (ImageReader output = ImageReader.newInstance(256, 72, PixelFormat.RGBX_8888, 3,
                  HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN)) {
             long player = PlaybackSurface.attach(output.getSurface(), null, true);
             try {
-                QuestActivity.configureVideo(player, 256, 72, true, false);
+                QuestActivity.configureVideo(player, 256, 72, !mvc, mvc, false);
                 PlaybackSurface.load(player, movie.getAbsolutePath(), 0.5, true);
                 for (double position : new double[]{0.5, 2.5, 0.75}) {
                     if (position != 0.5) PlaybackSurface.seekTo(player, position);
-                    awaitStereo(output, player, position);
+                    awaitStereo(output, player, position, mvc);
                 }
             } finally { PlaybackSurface.release(player); }
         }
     }
 
-    private static void awaitStereo(ImageReader output, long player, double time) throws Exception {
+    private static void verifyPrimaryView(File movie) throws Exception {
+        try (ImageReader output = ImageReader.newInstance(128, 72, PixelFormat.RGBX_8888, 3,
+                 HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN)) {
+            long player = PlaybackSurface.attach(output.getSurface(), null, true);
+            try {
+                PlaybackSurface.resize(player, 128, 72);
+                PlaybackSurface.load(player, movie.getAbsolutePath(), 0.5, true);
+                long deadline = SystemClock.uptimeMillis() + 12000;
+                while (SystemClock.uptimeMillis() < deadline) {
+                    try (Image image = output.acquireLatestImage()) {
+                        if (image != null && near(pixel(image.getPlanes()[0], 64, 36), Color.RED)) {
+                            JSONObject stats = new JSONObject(PlaybackSurface.info(player));
+                            if (stats.optInt("width") != 128 || !stats.isNull("hevcViews")
+                                    || !"left-right".equals(stats.optString("mvcViews"))) throw new AssertionError(stats);
+                            Log.i("MMProjection", "Detected MVC while playing the AVC base view " + stats);
+                            return;
+                        }
+                    }
+                    Thread.sleep(12);
+                }
+                throw new AssertionError("Missing AVC base picture " + PlaybackSurface.info(player));
+            } finally { PlaybackSurface.release(player); }
+        }
+    }
+
+    private static void awaitStereo(ImageReader output, long player, double time, boolean mvc) throws Exception {
+        String codec = mvc ? "MVC" : "HEVC";
         long deadline = SystemClock.uptimeMillis() + 12000;
         int left = 0, right = 0;
         while (SystemClock.uptimeMillis() < deadline) {
@@ -290,17 +319,18 @@ public final class ProjectionActivity extends Activity {
                     if (near(left, time < 2 ? Color.RED : Color.MAGENTA) && near(right, time < 2 ? Color.BLUE : Color.CYAN)) {
                         JSONObject stats = new JSONObject(PlaybackSurface.info(player));
                         if (!"gpu-next".equals(stats.optString("output")) || !"sbs2l".equals(stats.optString("stereoMode"))
-                                || !"left-right".equals(stats.optString("hevcViews")) || !"no".equals(stats.optString("hardwareDecoder"))
+                                || !"left-right".equals(stats.optString(mvc ? "mvcViews" : "hevcViews"))
+                                || !stats.isNull(mvc ? "hevcViews" : "mvcViews") || !"no".equals(stats.optString("hardwareDecoder"))
                                 || stats.optInt("width") != 256 || stats.optInt("height") != 72) throw new AssertionError(stats);
-                        Log.i("MMProjection", "Stereo HEVC at " + time + " s: " + Integer.toHexString(left) + ", " + Integer.toHexString(right) + " " + stats);
+                        Log.i("MMProjection", "Stereo " + codec + " at " + time + " s: " + Integer.toHexString(left) + ", " + Integer.toHexString(right) + " " + stats);
                         return;
                     }
                 }
             }
             Thread.sleep(12);
         }
-        throw new AssertionError("HEVC views at " + time + ": " + Integer.toHexString(left) + ", " +
-            Integer.toHexString(right) + ", " + PlaybackSurface.snapshot(player));
+        throw new AssertionError(codec + " views at " + time + ": " + Integer.toHexString(left) + ", " +
+            Integer.toHexString(right) + ", " + PlaybackSurface.snapshot(player) + " " + PlaybackSurface.info(player));
     }
 
     private int[] verifyHdr(String curve, boolean circular) throws Exception {
@@ -313,7 +343,7 @@ public final class ProjectionActivity extends Activity {
                  0, ProjectionMesh.FISHEYE, 180, 0) : null) {
             long player = PlaybackSurface.attach(circular ? renderer.input() : output.getSurface(), null, true);
             try {
-                QuestActivity.configureVideo(player, size, size, false, true);
+                QuestActivity.configureVideo(player, size, size, false, false, true);
                 PlaybackSurface.load(player, movie.getAbsolutePath(), 0.5, true);
                 int[] initial = awaitHdr(output, renderer, player, curve, false, false);
                 PlaybackSurface.seekTo(player, 2.5);

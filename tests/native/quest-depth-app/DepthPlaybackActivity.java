@@ -80,7 +80,7 @@ public final class DepthPlaybackActivity extends Activity {
                 player = PlaybackSurface.attach(input, timedTracks ? captions.getSurface() : null, false);
                 audioRoute.apply(player);
                 if (timedTracks) PlaybackSurface.spatialSubtitles(player, 1, width, height);
-                QuestActivity.configureVideo(player, width, height, false, false);
+                QuestActivity.configureVideo(player, width, height, false, false, false);
                 PlaybackSurface.loadTracksAtDelay(player, new File(getFilesDir(), movie).getPath(), 0, true,
                     timedTracks ? 1 : -1, timedTracks ? 1 : 0, PERIOD);
                 for (int i = 0; i < frames.length; ++i) {

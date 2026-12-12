@@ -21,7 +21,8 @@ export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, 
   const [packingChoice, setPackingChoice] = useState<Packing | 'auto'>('auto');
   const [eyeChoice, setEyeChoice] = useState<boolean>();
   const detected = detectHeadsetLayout(title, stereoMode, projectionMode, saved, displayAspect, sourcePacking);
-  const views = stereoMode === 'mv-hevc-left-right' || stereoMode === 'mv-hevc-right-left';
+  const views = stereoMode === 'mv-hevc-left-right' || stereoMode === 'mv-hevc-right-left' ? 'MV-HEVC'
+    : stereoMode === 'mvc-left-right' || stereoMode === 'mvc-right-left' ? 'H.264 MVC' : undefined;
   const packingChoices = views ? [{ value: 'mono', label: t('vr:primaryEye') }, { value: 'full-sbs', label: t('vr:bothEyes') }] as const : packings;
   const projection = screenChoice === 'auto' ? detected.projection : screenChoice;
   const packing = packingChoice === 'auto' ? detected.packing : packingChoice;
@@ -72,7 +73,7 @@ export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, 
     <ChoiceMenu<Screen | 'auto'> label={t('vr:screen')} value={screenChoice} onChange={setScreenChoice} choices={[
       { value: 'auto', label: t('vr:automaticLayout', { layout: screens.find(item => item.value === detected.projection)?.label ?? (t('vr:unsupportedProjection', { projection: projectionMode ?? '' })) }) }, ...screens]} />
     <ChoiceMenu<Packing | 'auto'> label={t('vr:stereoLayout')} value={packingChoice} onChange={setPackingChoice} choices={[
-      { value: 'auto', label: t('vr:automaticLayout', { layout: views ? 'MV-HEVC' : packings.find(item => item.value === detected.packing)?.label ?? t('vr:unsupportedLayout') }) },
+      { value: 'auto', label: t('vr:automaticLayout', { layout: views ?? packings.find(item => item.value === detected.packing)?.label ?? t('vr:unsupportedLayout') }) },
       ...packingChoices]} />
     {canConvert && <>
       {plugins.map(plugin => <SettingSwitch key={plugin.id} label={t('vr:spatialDepth', { name: plugin.name })}
