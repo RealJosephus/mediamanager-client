@@ -86,6 +86,9 @@ cmake -S "$work/libxml2" -B "$build/libxml2" -G Ninja \
   -DLIBXML2_WITH_TESTS=OFF -DLIBXML2_WITH_ZLIB=OFF -DCMAKE_C_VISIBILITY_PRESET=hidden
 cmake --build "$build/libxml2" --parallel "${BUILD_JOBS:-4}"
 cmake --install "$build/libxml2"
+if [[ "$abi" != armeabi-v7a ]]; then
+  apply_patch "$work/edge264mvc" "$tools_dir/patches/edge264mvc-android-allocation.patch"
+fi
 bash "$tools_dir/build-android-ffmpeg.sh" "$work" "$abi" --with-player-libraries
 apply_patch "$work/mpv" "$tools_dir/patches/mpv-android-resize.patch"
 apply_patch "$work/mpv" "$tools_dir/patches/mpv-android-iec61937.patch"

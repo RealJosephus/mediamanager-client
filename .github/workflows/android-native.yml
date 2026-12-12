@@ -54,6 +54,7 @@ on:
       - 'tools/retry-gradle-download.sh'
       - 'tools/build-android-ffmpeg.sh'
       - 'tools/patches/ffmpeg-android*.patch'
+      - 'tools/patches/edge264mvc-android*.patch'
       - 'tools/patches/mpv-android*.patch'
       - 'tools/patches/libplacebo-android*.patch'
       - 'tools/patches/libass-android*.patch'
