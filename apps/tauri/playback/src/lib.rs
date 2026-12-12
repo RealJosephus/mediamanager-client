@@ -108,6 +108,10 @@ pub struct PlaybackStatistics {
     pub hardware_decoder: Option<String>,
     pub media_type: Option<String>,
     pub video_codec: Option<String>,
+    #[cfg(target_os = "android")]
+    pub dolby_vision_profile: Option<u8>,
+    #[cfg(target_os = "android")]
+    pub dolby_vision_level: Option<u8>,
     pub stereo_mode: Option<String>,
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pub hevc_views: Option<String>,
@@ -458,6 +462,16 @@ impl<S> NativePlayer<S> {
     }
 
     #[cfg(target_os = "android")]
+    pub fn map_headset_hdr(&self, dolby_vision: bool) -> Result<(), String> {
+        if dolby_vision {
+            // MediaCodec's output surface does not carry the RPU alongside
+            // each decoded picture. Preserve it for gpu-next's Dolby reshape.
+            self.command(&["set", "hwdec", "no"])?;
+        }
+        self.tone_map_to_srgb()
+    }
+
+    #[cfg(target_os = "android")]
     pub fn configure_spatial_subtitles(
         &self,
         track: i32,
@@ -790,6 +804,14 @@ impl<S> NativePlayer<S> {
             hardware_decoder: self.hardware_decoder(),
             media_type: self.property(c"file-format"),
             video_codec: self.property(c"current-tracks/video/codec"),
+            #[cfg(target_os = "android")]
+            dolby_vision_profile: self
+                .property(c"current-tracks/video/dolby-vision-profile")
+                .and_then(|v| v.parse().ok()),
+            #[cfg(target_os = "android")]
+            dolby_vision_level: self
+                .property(c"current-tracks/video/dolby-vision-level")
+                .and_then(|v| v.parse().ok()),
             stereo_mode: self.property(c"video-params/stereo-in"),
             #[cfg(any(target_os = "linux", target_os = "android"))]
             hevc_views: self.property(c"current-tracks/video/demux-hevc-views"),

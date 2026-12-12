@@ -54,6 +54,13 @@ sha256sum "$out"/assets/lens-*.mp4
 python3 tests/native/android-cube-fixtures.py "$out/assets"
 (cd .test-input/hdr && sha256sum -c SHA256SUMS)
 cp .test-input/hdr/headset-*.mp4 "$out/assets/"
+# Use the same pinned Glass Blowing profile 5 and 8.1 fragments as the browser remux tests.
+samples=https://raw.githubusercontent.com/chromium/chromium/bb103a307b5c91b9745d3e74ad5401e50c1132b9/media/test/data
+for profile in 5 8-1; do
+  curl -fsSL --retry 3 "$samples/glass-blowing2-dolby-vision-profile-$profile-frag.mp4" -o "$out/assets/dolby-$profile.mp4"
+done
+echo "d21fc3938a813b6ce25efe890074b23d966a5828c9a3d33de7e8591a25dd2036  $out/assets/dolby-5.mp4" | sha256sum -c -
+echo "2cbedc36cf1ec2fdaaa54d26942ff93faeda4d4b2baf9fd25ee74bfebc15287e  $out/assets/dolby-8-1.mp4" | sha256sum -c -
 cp .test-input/multiview/movie/spatial.mov "$out/assets/spatial.mov"
 python3 tests/native/android-mvc.py "$out/assets/stereo.mkv" "$out/assets/stereo.ssif"
 ffmpeg -v error -i "$out/assets/stereo.mkv" -frames:v 16 -pix_fmt yuv420p -f rawvideo "$out/mvc-base.yuv"
@@ -164,6 +171,11 @@ adb shell am force-stop dev.mediamanager.surfacetest
 adb logcat -c
 adb shell am start -W -n dev.mediamanager.surfacetest/dev.mediamanager.playback.ProjectionActivity --ez hdr true
 timeout 90 bash -c 'until adb logcat -d -s MMProjection:I | grep -F "HDR movies released"; do sleep 1; done' || status=1
+adb logcat -d -s MMProjection:V AndroidRuntime:E
+adb shell am force-stop dev.mediamanager.surfacetest
+adb logcat -c
+adb shell am start -W -n dev.mediamanager.surfacetest/dev.mediamanager.playback.ProjectionActivity --ez dolby true
+timeout 120 bash -c 'until adb logcat -d -s MMProjection:I | grep -F "Dolby Vision movies released"; do sleep 1; done' || status=1
 adb logcat -d -s MMProjection:V AndroidRuntime:E
 adb shell am force-stop dev.mediamanager.surfacetest
 /usr/bin/python3 "$root/tests/native/android-surface.py" "$out" || status=1

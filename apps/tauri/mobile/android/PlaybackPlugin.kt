@@ -424,7 +424,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         val width = info.optInt("width")
         val height = info.optInt("height")
         val fps = info.optDouble("sourceFps")
-        return width > 0 && height > 0 &&
+        return width > 0 && height > 0 && !PlaybackSurface.hasDolbyVision(info) &&
             kotlin.math.abs(info.optDouble("displayAspect") - width.toDouble() / height) < 0.01 &&
             info.optInt("rotation") == 0 && fps.isFinite() && fps >= 1 && info.optBoolean("seekable") &&
             info.optString("hardwareDecoder").startsWith("mediacodec") && info.isNull("hevcViews") && info.isNull("mvcViews") &&
@@ -486,7 +486,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         require(info.optInt("width") > 0 && info.optInt("height") > 0 && info.optBoolean("seekable")) {
             "Choose a seekable video with known dimensions"
         }
-        val toneMap = info.optString("transfer") in setOf("pq", "hlg")
+        val dolbyVision = PlaybackSurface.hasDolbyVision(info)
+        val toneMap = dolbyVision || info.optString("transfer") in setOf("pq", "hlg")
         val args = invoke.getArgs()
         require(ownsMovie(args) && args.optLong("documentRevision", if (movie == null) documentRevision else -1) == documentRevision) { "The selected headset movie has changed" }
         val projection = listOf("flat", "cylinder", "180", "360", "fisheye", "cubemap", "eac", "cubemap-1x6").indexOf(args.getString("projection"))
@@ -537,6 +538,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             .putExtra("width", width).putExtra("height", info.getInt("height"))
             .putExtra("hevcStereo", hevc).putExtra("mvcStereo", mvc)
             .putExtra("toneMap", toneMap)
+            .putExtra("dolbyVision", dolbyVision)
             .putExtra("projection", projection).putExtra("packing", packing).putExtra("swapEyes", args.getBoolean("swapEyes"))
             .putExtra("poseYaw", pose?.optDouble(0, 0.0)?.toFloat() ?: 0f)
             .putExtra("posePitch", pose?.optDouble(1, 0.0)?.toFloat() ?: 0f)

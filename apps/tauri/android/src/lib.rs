@@ -287,8 +287,12 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_headsetTon
     mut env: JNIEnv,
     _: JClass,
     id: jlong,
+    dolby_vision: jboolean,
 ) {
-    checked(&mut env, with_player(id, |p| p.tone_map_to_srgb()));
+    checked(
+        &mut env,
+        with_player(id, |p| p.map_headset_hdr(dolby_vision == JNI_TRUE)),
+    );
 }
 
 #[unsafe(no_mangle)]

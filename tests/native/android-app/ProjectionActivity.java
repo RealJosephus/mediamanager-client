@@ -38,6 +38,17 @@ public final class ProjectionActivity extends Activity {
     }
 
     private void exercise() throws Exception {
+        if (getIntent().getBooleanExtra("dolby", false)) {
+            int[][] five = dolbyMovie("dolby-5.mp4", 5);
+            int[][] eight = dolbyMovie("dolby-8-1.mp4", 8);
+            for (int i = 0; i < five.length; ++i) {
+                double error = meanDifference(five[i], eight[i]);
+                Log.i("MMProjection", "Dolby Vision profile 5 vs 8.1 mean RGB error " + error);
+                if (error > 12) throw new AssertionError("Incompatible colors after Dolby Vision mapping");
+            }
+            Log.i("MMProjection", "Dolby Vision movies released");
+            return;
+        }
         if (getIntent().getBooleanExtra("compute", false)) {
             verifyDecoderBuffers();
             Log.i("MMProjection", "Released sampled decoder buffers");
@@ -344,6 +355,71 @@ public final class ProjectionActivity extends Activity {
         }
         throw new AssertionError(codec + " views at " + time + ": " + Integer.toHexString(left) + ", " +
             Integer.toHexString(right) + ", " + PlaybackSurface.snapshot(player) + " " + PlaybackSurface.info(player));
+    }
+
+    private static double meanDifference(int[] first, int[] second) {
+        long total = 0;
+        for (int i = 0; i < first.length; i++) total += Math.abs(first[i] - second[i]);
+        return (double)total / first.length;
+    }
+
+    private int[][] dolbyMovie(String name, int profile) throws Exception {
+        File movie = movieFile(name);
+        try (ImageReader output = ImageReader.newInstance(320, 180, PixelFormat.RGBX_8888, 4,
+                 HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN)) {
+            long player = PlaybackSurface.attach(output.getSurface(), null, true);
+            try {
+                QuestActivity.configureVideo(player, 320, 180, false, false, true, true);
+                PlaybackSurface.load(player, movie.getAbsolutePath(), 0.5, true);
+                int[] first = dolbyFrame(output, player, profile, 0.5);
+                PlaybackSurface.seekTo(player, 2.5);
+                int[] second = dolbyFrame(output, player, profile, 2.5);
+                PlaybackSurface.seekTo(player, 0.5);
+                int[] repeat = dolbyFrame(output, player, profile, 0.5);
+                double motion = meanDifference(first, second), error = meanDifference(first, repeat);
+                Log.i("MMProjection", "Profile " + profile + " picture change " + motion + ", rewind error " + error);
+                if (motion < 1 || error > 2) throw new AssertionError("Incorrect Dolby Vision picture after seek");
+                return new int[][]{first, second};
+            } finally { PlaybackSurface.release(player); }
+        }
+    }
+
+    private static int[] dolbyFrame(ImageReader output, long player, int profile, double position) throws Exception {
+        long deadline = SystemClock.uptimeMillis() + 15000, lastFrame = 0;
+        int[] rgb = null;
+        while (SystemClock.uptimeMillis() < deadline) {
+            try (Image frame = output.acquireLatestImage()) {
+                if (frame != null) {
+                    Image.Plane plane = frame.getPlanes()[0];
+                    int[] samples = new int[40 * 22 * 3];
+                    int index = 0;
+                    for (int y = 6; y < 180; y += 8) {
+                        for (int x = 4; x < 320; x += 8) {
+                            int color = pixel(plane, x, y);
+                            samples[index++] = Color.red(color);
+                            samples[index++] = Color.green(color);
+                            samples[index++] = Color.blue(color);
+                        }
+                    }
+                    rgb = samples;
+                    lastFrame = SystemClock.uptimeMillis();
+                }
+            }
+            if (rgb != null && SystemClock.uptimeMillis() - lastFrame >= 350) {
+                JSONObject clock = new JSONObject(PlaybackSurface.snapshot(player));
+                if (clock.optBoolean("paused") && Math.abs(clock.optDouble("time") - position) < 0.05) {
+                    JSONObject stats = new JSONObject(PlaybackSurface.info(player));
+                    Log.i("MMProjection", "Dolby Vision at " + position + " s " + stats);
+                    if (!PlaybackSurface.hasDolbyVision(stats) || stats.optInt("dolbyVisionProfile") != profile
+                            || stats.optInt("dolbyVisionLevel") != 5 || !"dolbyvision".equals(stats.optString("colorMatrix"))
+                            || !"gpu-next".equals(stats.optString("output")) || !"no".equals(stats.optString("hardwareDecoder")))
+                        throw new AssertionError("Missing Dolby Vision metadata " + stats);
+                    return rgb;
+                }
+            }
+            Thread.sleep(12);
+        }
+        throw new AssertionError("Missing Dolby Vision picture at " + position + " " + PlaybackSurface.info(player));
     }
 
     private int[] verifyHdr(String curve, boolean circular) throws Exception {

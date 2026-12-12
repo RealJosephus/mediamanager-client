@@ -165,7 +165,7 @@ public final class QuestActivity extends Activity {
             if (subtitles != null) PlaybackSurface.spatialSubtitles(player, getIntent().getIntExtra("subtitleTrack", 0), subtitleWidth, subtitleHeight);
             configureVideo(player, request.getIntExtra("width", 0), request.getIntExtra("height", 0),
                 request.getBooleanExtra("hevcStereo", false), request.getBooleanExtra("mvcStereo", false),
-                request.getBooleanExtra("toneMap", false));
+                request.getBooleanExtra("toneMap", false), request.getBooleanExtra("dolbyVision", false));
             int subtitle = subtitles == null ? request.getIntExtra("flatSubtitleTrack", -1) : request.getIntExtra("subtitleTrack", 0);
             String source = "fd://" + fileDescriptor;
             if (stream != null) {
@@ -188,14 +188,18 @@ public final class QuestActivity extends Activity {
     }
 
     static void configureVideo(long player, int width, int height, boolean hevc, boolean mvc, boolean toneMap) {
-        if (!hevc && !mvc && !toneMap) {
+        configureVideo(player, width, height, hevc, mvc, toneMap, false);
+    }
+
+    static void configureVideo(long player, int width, int height, boolean hevc, boolean mvc, boolean toneMap, boolean dolbyVision) {
+        if (!hevc && !mvc && !toneMap && !dolbyVision) {
             PlaybackSurface.videoOutput(player, true);
             return;
         }
         PlaybackSurface.resize(player, width, height);
         if (hevc) PlaybackSurface.hevcStereo(player);
         if (mvc) PlaybackSurface.mvcStereo(player);
-        if (toneMap) PlaybackSurface.headsetToneMap(player);
+        if (toneMap || dolbyVision) PlaybackSurface.headsetToneMap(player, dolbyVision);
     }
 
     private boolean presentVideo(boolean depthActive) {

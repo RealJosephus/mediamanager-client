@@ -323,7 +323,10 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
             if (change == TvVideoOutputPolicy.Change.DIRECT) {
                 android.util.Log.i("MMPlayback", "GPU dropped frames in two consecutive windows: " + state);
                 String transfer = state.optString("transfer");
-                if (!protectedSource && Build.VERSION.SDK_INT >= 24 && !"pq".equals(transfer) && !"hlg".equals(transfer))
+                if (hasDolbyVision(state)) {
+                    outputNotice = "Dolby Vision needs GPU color mapping for this movie.";
+                    tvOutput.restored();
+                } else if (!protectedSource && Build.VERSION.SDK_INT >= 24 && !"pq".equals(transfer) && !"hlg".equals(transfer))
                     compareTvOutputs();
                 else if (supportsDirectTransfer(display, transfer))
                     reopenOnOutput(true);
@@ -629,7 +632,10 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     static native void audioOutput(long player, boolean useAAudio, String codecs);
     static native void hevcStereo(long player);
     static native void mvcStereo(long player);
-    static native void headsetToneMap(long player);
+    public static boolean hasDolbyVision(JSONObject info) {
+        return info.optInt("dolbyVisionProfile", 0) > 0 || "dolbyvision".equals(info.optString("colorMatrix"));
+    }
+    static native void headsetToneMap(long player, boolean dolbyVision);
     static native String info(long player);
     static native String trackList(long player);
     static native void chooseRendition(long player, long revision, int id);
