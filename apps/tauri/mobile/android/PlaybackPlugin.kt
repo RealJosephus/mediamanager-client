@@ -348,7 +348,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                         val scope = request.getString("scope")
                         require(scope.isNotBlank() && scope.length <= 512)
                         webStage?.shutdown()
-                        webStage = WebStage(host, requireNotNull(panel), scope)
+                        webStage = WebStage(host, requireNotNull(panel), scope, request.getLong("filterOwner"))
                         invoke.resolve()
                     }
                     "shutdown" -> {

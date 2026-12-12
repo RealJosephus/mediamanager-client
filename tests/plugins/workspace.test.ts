@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createMemoryBackend, createScopedStorage, type WebEngineController, type WorkspacePlugin } from '../../packages/plugin-sdk/src/index.ts';
+import { createMemoryBackend, createScopedStorage, type SourceFetch, type WebEngineController, type WorkspacePlugin } from '../../packages/plugin-sdk/src/index.ts';
 import { createWebEngine, type WebEngineTransport } from '../../packages/host-core/src/web-engine.ts';
 import { createPluginRuntimeRegistry } from '../../packages/host-core/src/index.ts';
 import { portablePlugin } from '../../tools/portable-plugin.mjs';
@@ -35,7 +35,7 @@ function environment() {
   return { backend, pages, commands, transport, storage };
 }
 
-async function packaged(transport: WebEngineTransport) {
+async function packaged(transport: WebEngineTransport, fetch?: SourceFetch) {
   const program = await portablePlugin('packages/plugins/web-browser/manifest.json');
   assert.deepEqual(program.exports, ['openWorkspace']);
   const module: WorkspacePlugin = await import('data:text/javascript;base64,' + Buffer.from(program.code).toString('base64'));
@@ -45,7 +45,9 @@ async function packaged(transport: WebEngineTransport) {
   assert.equal(unavailable.listPlugins('workspace')[0]?.eligible, false);
   await assert.rejects(unavailable.openWorkspace(id), /unsupported/);
   const { controller } = await createWebEngine(transport);
-  const registry = createPluginRuntimeRegistry([entry], { scopedWebEngine: () => controller, availableHostCapabilities: new Set(['webEngine']) });
+  const registry = createPluginRuntimeRegistry([entry], { scopedWebEngine: () => controller,
+    scopedStorage: (_plugin, slot) => transport.storage(slot), fetchSource: fetch && (() => fetch),
+    availableHostCapabilities: new Set(['webEngine']) });
   assert.equal(registry.listPlugins('workspace')[0]?.enabled, true);
   return { registry, session: await registry.openWorkspace(id), id };
 }
@@ -155,6 +157,59 @@ test('standalone workspace follows SPA changes, owns its tab tree and restores h
   assert.equal(pages.size, 0);
   await assert.rejects(session.getSnapshot(), /closed/);
   await assert.rejects(registry.openWorkspace(id), /forbidden/);
+});
+
+test('subscriptions are opt-in, survive a bad refresh and restore before the first navigation', async () => {
+  const { transport, storage, commands } = environment();
+  const send = transport.request;
+  const calls: string[] = [];
+  let body = '! Title: EasyList\n||ads.example.org^$script';
+  const fetchText: SourceFetch = async input => {
+    calls.push(String(input));
+    return new Response(body);
+  };
+  transport.request = async <T>(command: Record<string, unknown>) => {
+    if (command.operation === 'setFilterRules') {
+      commands.push(command);
+      if (String(command.text).includes('reject.example')) throw Error('Compilation failed');
+      return { ruleCount: command.text ? 1 : 0 } as T;
+    }
+    return send<T>(command);
+  };
+  const { session } = await packaged(transport, fetchText);
+  await session.executeAction('go', { address: 'video.example.org' });
+  await session.executeAction('panel', { name: 'filters' });
+  assert.equal(calls.length, 0);
+  const subscribed = await session.executeAction('subscription', { id: 'easylist' });
+  assert.match(subscribed.controls!.panel!.title, /1 rule/);
+  assert.deepEqual(calls, ['https://easylist.to/easylist/easylist.txt']);
+  const key = 'filter-subscriptions-v1';
+  const cached = await storage('default').get(key);
+  assert.ok(cached);
+  body = '<html>offline</html>';
+  await assert.rejects(session.executeAction('subscription'), /Invalid response/);
+  body = '! Title: EasyList\n||reject.example^';
+  await assert.rejects(session.executeAction('subscription'), /Compilation failed/);
+  assert.equal(await storage('default').get(key), cached);
+  const page = await session.executeAction('panel', {});
+  const toggle = page.controls!.leading!.find(button => button.id === 'toggleFilter')!;
+  const paused = await session.executeAction(toggle.id, toggle.payload);
+  assert.equal(paused.tabs[0]!.adblockPaused, true);
+  assert.deepEqual(commands.at(-2)?.hosts, ['video.example.org']);
+  assert.equal(commands.at(-1)?.operation, 'reload');
+  await session.dispose();
+  commands.length = 0;
+  const restored = await packaged(transport, fetchText);
+  assert.deepEqual(commands.slice(0, 3).map(item => item.operation), ['setFilterRules', 'setFilterExceptions', 'open']);
+  assert.equal((await restored.session.getSnapshot()).tabs[0]?.adblockPaused, true);
+  await restored.session.executeAction('createProfile', { ephemeral: true });
+  const other = await restored.session.executeAction('go', { address: 'video.example.org' });
+  assert.equal(other.tabs[0]?.adblockPaused, false);
+  await restored.session.executeAction('panel', { name: 'filters' });
+  await restored.session.executeAction('subscription', { id: 'easylist', remove: true });
+  assert.equal(commands.at(-1)?.text, '');
+  assert.equal(await storage('default').get(key), null);
+  await restored.session.dispose();
 });
 
 test('site restrictions precede tab restore, apply to the exact origin and stay in the selected profile', async () => {

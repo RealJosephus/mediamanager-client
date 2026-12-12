@@ -1,4 +1,5 @@
 import { controls } from './controls.mjs';
+import { subscriptions } from './subscriptions.mjs';
 
 const id = () => crypto.randomUUID().replace(/-/g, '');
 const engines = {
@@ -24,6 +25,7 @@ function address(input, search) {
 export async function openWorkspace(_values, context) {
   const engine = context.webEngine;
   if (!engine) throw Error('A web engine is required');
+  const filters = await subscriptions(context);
   let profiles = await engine.listProfiles();
   let activeProfileId = 'default', activeTabId, panel, editId, query = '', folder = '', finding = false, findText = '';
   let tabs = [], bookmarks = [], history = [], downloads = [], search = 'DuckDuckGo';
@@ -234,6 +236,15 @@ export async function openWorkspace(_values, context) {
         permissions = next;
         break;
       }
+      case 'subscription':
+        if (!filters || panel !== 'filters') throw Error('Filter settings are closed');
+        await filters.update(data.id, data.remove === true);
+        break;
+      case 'toggleFilter':
+        if (!tab || data.tabId !== tab.tabId || data.site !== new URL(tab.url).hostname) throw Error('Site changed');
+        Object.assign(tab, await engine.setDomainShields(tab.tabId, { adblockPaused: !tab.adblockPaused }));
+        await engine.controlTab(tab.tabId, 'reload');
+        break;
       case 'go': {
         const url = address(data.address, search);
         if (!tab || panel === 'new') return open(url, tab?.tabId);
@@ -341,13 +352,14 @@ export async function openWorkspace(_values, context) {
         adblockPaused: t.adblockPaused, scriptsPaused: t.scriptsPaused, crashed: t.crashed })) };
     return { ...state, controls: controls(state, { panel, query, folder, editId, finding, findText, search,
       engines: Object.keys(engines), namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
-      removal: engine.dataRemoval, sites, cleared, contextMenu, bookmarkTarget, permissions, locale: context.locale }) };
+      removal: engine.dataRemoval, sites, cleared, contextMenu, bookmarkTarget, permissions, filters: filters?.snapshot(), locale: context.locale }) };
   }
 
   await switchProfile('default');
   return {
     async getSnapshot() {
       if (disposed) throw Error('Workspace closed');
+      filters?.tick();
       await refresh();
       if (tabs.length || downloads.length) await transfers();
       return snapshot();
@@ -360,6 +372,7 @@ export async function openWorkspace(_values, context) {
     async dispose() {
       if (disposed) return;
       disposed = true;
+      filters?.close();
       await Promise.all([...live].map(tabId => engine.closeTab(tabId)));
       live.clear();
     },

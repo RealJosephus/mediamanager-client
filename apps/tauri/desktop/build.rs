@@ -18,11 +18,13 @@ fn main() {
         println!("cargo:rerun-if-changed=src/network_cost.m");
         println!("cargo:rerun-if-changed=src/web_engine/data.m");
         println!("cargo:rerun-if-changed=src/web_engine/menu.m");
+        println!("cargo:rerun-if-changed=src/web_engine/filters.m");
         cc::Build::new()
             .file("src/metal_surface.m")
             .file("src/network_cost.m")
             .file("src/web_engine/data.m")
             .file("src/web_engine/menu.m")
+            .file("src/web_engine/filters.m")
             .flag("-fblocks")
             .flag("-fobjc-arc")
             .compile("mm_metal_surface");

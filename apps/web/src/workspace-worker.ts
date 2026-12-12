@@ -1,16 +1,17 @@
-import type { SourcePluginFieldValues, WebDataRemoval, WorkspaceSession } from '@mediamanager/plugin-sdk';
+import type { SourceFetch, SourcePluginFieldValues, WebDataRemoval, WorkspaceSession } from '@mediamanager/plugin-sdk';
 import { providerChannel } from './provider-channel';
 import { providerStorage, restrictProvider } from './provider-environment';
 
 export interface WorkspaceStart {
   port: MessagePort;
   program: string;
+  canFetch: boolean;
   metadata: { deviceId: string; locale: string; appVersion: string };
   engine?: { backend: string; namedProfiles: boolean; privateProfiles: boolean; dataRemoval?: WebDataRemoval; methods: string[] };
   values: SourcePluginFieldValues;
 }
 
-self.onmessage = ({ data: { port, program, metadata, engine, values } }: MessageEvent<WorkspaceStart>) => {
+self.onmessage = ({ data: { port, program, metadata, engine, values, canFetch } }: MessageEvent<WorkspaceStart>) => {
   self.onmessage = null;
   const stop = self.close.bind(self);
   const lifetime = new AbortController();
@@ -28,8 +29,16 @@ self.onmessage = ({ data: { port, program, metadata, engine, values } }: Message
     dataRemoval: engine.dataRemoval,
     ...Object.fromEntries(engine.methods.map(name => [name, (...args: unknown[]) => channel.call('engine', name, ...args)])),
   });
-  const context = Object.freeze({ ...metadata, storage: providerStorage(channel.call), webEngine, signal: lifetime.signal });
-  restrictProvider();
+  const fetchText: SourceFetch | undefined = canFetch ? async (input, init) => {
+    const request = new Request(input, init);
+    if (request.method !== 'GET' || request.body) throw Error('Text resources require GET');
+    request.signal.throwIfAborted();
+    const reply = await channel.call<{ status: number; text: string }>('getResource', request.url);
+    request.signal.throwIfAborted();
+    return new Response(reply.text, { status: reply.status });
+  } : undefined;
+  const context = Object.freeze({ ...metadata, storage: providerStorage(channel.call), webEngine, fetch: fetchText, signal: lifetime.signal });
+  restrictProvider(fetchText);
   const ready: Promise<WorkspaceSession> = import(/* @vite-ignore */ program).then(module => module.openWorkspace(values, context));
   // The host may have withdrawn the grant before issuing its first request.
   void ready.catch(() => {});

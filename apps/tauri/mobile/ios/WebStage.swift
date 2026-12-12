@@ -10,6 +10,9 @@ struct WebStageRequest: Decodable {
     let operation: String
     let scope, profileId, id, tabId, url, text: String?
     let kind, site: String?
+    let hosts: [String]?
+    let compiled: String?
+    let ruleCount: Int?
     let hours: Int?
     let backwards: Bool?
     let profile: Profile?
@@ -177,7 +180,14 @@ private func siteOrigin(_ url: URL?) -> String? {
             return
         }
         if action.targetFrame?.isMainFrame == false { decisionHandler(.allow); return }
+        if action.targetFrame != nil, let url = webURL(action.request.url) {
+            stage?.applyFilter(self, url: url)
+        }
         decisionHandler(webURL(action.request.url) == nil ? .cancel : .allow)
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if let url = webURL(webView.url) { stage?.applyFilter(self, url: url) }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
@@ -219,6 +229,20 @@ private func siteOrigin(_ url: URL?) -> String? {
     private var tabs: [String: WebTab] = [:]
     private var partitions: [String: Partition] = [:]
     private var permissions: [String: [String: WebStageRequest.Permission]] = [:]
+    private var filter: WKContentRuleList?
+    private var filterRevision = 0
+    private var filterExceptions: [String: Set<String>] = [:]
+
+    fileprivate func applyFilter(_ item: WebTab, url: URL) {
+        let content = item.view.configuration.userContentController
+        content.removeAllContentRuleLists()
+        guard let filter, let host = url.host?.lowercased(), filterExceptions[item.profile]?.contains(host) != true else { return }
+        content.add(filter)
+    }
+
+    private func refreshFilters() {
+        for item in tabs.values { applyFilter(item, url: item.view.url ?? item.requested) }
+    }
 
     fileprivate func allows(_ profile: String, _ url: URL?, popups: Bool = false) -> Bool {
         guard let origin = siteOrigin(url) else { return false }
@@ -265,6 +289,9 @@ private func siteOrigin(_ url: URL?) -> String? {
         tabs.removeAll()
         partitions.removeAll()
         permissions.removeAll()
+        filterRevision += 1
+        filter = nil
+        filterExceptions.removeAll()
         visible = nil
     }
 
@@ -302,6 +329,33 @@ private func siteOrigin(_ url: URL?) -> String? {
         guard profile == "default" || validKey(profile) else { throw NativePlaybackError("Invalid profile") }
         let id = request.id ?? ""
         switch request.operation {
+        case "setFilterExceptions":
+            guard let hosts = request.hosts else { throw NativePlaybackError("Missing filter domains") }
+            filterExceptions[profile] = Set(hosts)
+            refreshFilters()
+        case "setFilterRules":
+            guard let source = request.compiled, let count = request.ruleCount else { throw NativePlaybackError("Missing content rules") }
+            filterRevision += 1
+            let revision = filterRevision
+            if count == 0 {
+                filter = nil
+                refreshFilters()
+                completion(.success(["ruleCount": 0]))
+                return
+            }
+            WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "dev.mediamanager.subscriptions",
+                                                                    encodedContentRuleList: source) { [weak self] rules, error in
+                guard let self, self.filterRevision == revision else {
+                    completion(.failure(NativePlaybackError("Filter update superseded")))
+                    return
+                }
+                if let error { completion(.failure(error)); return }
+                guard let rules else { completion(.failure(NativePlaybackError("WebKit rejected this filter subscription"))); return }
+                self.filter = rules
+                self.refreshFilters()
+                completion(.success(["ruleCount": count]))
+            }
+            return
         case "setSitePermissions":
             guard let rules = request.permissions else { throw NativePlaybackError("Missing permissions") }
             var next: [String: WebStageRequest.Permission] = [:]
@@ -334,6 +388,7 @@ private func siteOrigin(_ url: URL?) -> String? {
             partitions[profile] = partition
             let item = WebTab(profile: profile, partition: partition, stage: self, url: url)
             tabs[key] = item
+            applyFilter(item, url: url)
             item.view.load(URLRequest(url: url))
         case "present":
             try present(key, bounds: request.bounds)
@@ -365,6 +420,7 @@ private func siteOrigin(_ url: URL?) -> String? {
                 if visible == id { visible = nil }
             }
             if deleting {
+                filterExceptions.removeValue(forKey: profile)
                 permissions.removeValue(forKey: profile)
                 for (id, item) in transfers where item.profile == profile {
                     if item.status == "downloading" { item.download.cancel { _ in } }

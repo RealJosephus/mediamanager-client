@@ -5,3 +5,6 @@
     void recordDepth(long, long);
     boolean shouldExit(boolean);
 }
+-keep class dev.mediamanager.playback.WebStage {
+    native <methods>;
+}

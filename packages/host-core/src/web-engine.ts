@@ -93,6 +93,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
   const profiles = new Map<string, WebEngineProfile>();
   const stores = new Map<string, ScopedStorage>();
   const tabs = new Map<string, WebEngineTabViewport>();
+  const exceptions = new Map<string, Set<string>>();
   const register = (profile: WebEngineProfile) => {
     profiles.set(profile.profileId, Object.freeze(profile));
     stores.set(profile.profileId, profile.ephemeral ? privateStorage() : transport.storage('web-' + profile.profileId));
@@ -129,6 +130,20 @@ export async function createWebEngine(transport: WebEngineTransport) {
     if (!profile) throw Error('Unknown profile');
     return { id, ephemeral: profile.ephemeral };
   }
+  async function applyExceptions(profileId: string, hosts: Set<string>) {
+    await transport.request({ operation: 'setFilterExceptions', profileId, hosts: [...hosts] });
+  }
+  async function restoreExceptions(profileId: string) {
+    if (exceptions.has(profileId)) return;
+    const saved: unknown = JSON.parse(await stores.get(profileId)!.get('filter-exceptions') ?? '[]');
+    if (!Array.isArray(saved) || !saved.every(host => typeof host === 'string' && new URL('https://' + host).hostname === host)) {
+      throw Error('Invalid filter domains');
+    }
+    const hosts = new Set<string>(saved);
+    if (hosts.size) await applyExceptions(profileId, hosts);
+    exceptions.set(profileId, hosts);
+  }
+  const paused = (profileId: string, url: string) => exceptions.get(profileId)?.has(new URL(url).hostname) ?? false;
   const controller: WebEngineController = {
     backend: 'system-webview',
     namedProfiles: transport.namedProfiles,
@@ -188,6 +203,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
         await registry.set('profiles', JSON.stringify(persistent(profileId)));
       }
       stores.delete(profileId);
+      exceptions.delete(profileId);
       profiles.delete(profileId);
     },
     async getProfileValue(profileId, name) { return store(profileId, name).get(name); },
@@ -205,18 +221,44 @@ export async function createWebEngine(transport: WebEngineTransport) {
       if (!profiles.has(profileId) || !validId(id)) throw Error('Unknown download');
       await transport.request({ operation: 'forgetDownload', profileId, id });
     },
+    async setFilterRules(text) {
+      if (typeof text !== 'string' || text.length > 24 * 1024 * 1024 || text.includes('\0')) throw Error('Invalid filter list');
+      const { ruleCount } = await transport.request<{ ruleCount: number }>({ operation: 'setFilterRules', text });
+      if (!Number.isSafeInteger(ruleCount) || ruleCount < 0 || (ruleCount === 0) !== (text === '')) throw Error('Filter update failed');
+      return { ruleCount };
+    },
+    async setDomainShields(tabId, shields) {
+      const view = tab(tabId);
+      if (typeof shields.adblockPaused !== 'boolean' || shields.scriptsPaused !== undefined) throw Error('Unsupported shield');
+      const { profileId } = view;
+      const hostname = new URL(view.url).hostname;
+      const previous = exceptions.get(profileId)!;
+      const hosts = new Set(previous);
+      if (shields.adblockPaused) hosts.add(hostname);
+      else hosts.delete(hostname);
+      await applyExceptions(profileId, hosts);
+      try { await stores.get(profileId)!.set('filter-exceptions', JSON.stringify([...hosts])); }
+      catch (reason) { await applyExceptions(profileId, previous); throw reason; }
+      exceptions.set(profileId, hosts);
+      for (const [id, open] of tabs) if (open.profileId === profileId) {
+        tabs.set(id, { ...open, adblockPaused: paused(profileId, open.url) });
+      }
+      return { ...tab(tabId) };
+    },
     async openTab({ profileId = 'default', url }) {
       const profile = profiles.get(profileId);
       if (!profile) throw Error('Unknown profile');
+      await restoreExceptions(profileId);
       const tabId = crypto.randomUUID().replaceAll('-', '');
       const view = { tabId, profileId, url: target(url), title: '', loading: true,
-        canGoBack: false, canGoForward: false, adblockPaused: false, scriptsPaused: false };
+        canGoBack: false, canGoForward: false, adblockPaused: paused(profileId, url), scriptsPaused: false };
       await transport.request({ operation: 'open', tabId, profile: { id: profileId, ephemeral: profile.ephemeral }, url: view.url });
       tabs.set(tabId, view);
       return { ...view };
     },
     async navigateTab(tabId, url) {
       const view = { ...tab(tabId), url: target(url), title: '', loading: true };
+      view.adblockPaused = paused(view.profileId, view.url);
       await transport.request({ operation: 'navigate', tabId, url: view.url });
       tabs.set(tabId, view);
       return { ...view };
@@ -232,6 +274,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
       const view = state.crashed
         ? { ...old, crashed: true, loading: false, canGoBack: false, canGoForward: false }
         : { ...old, ...state, url: target(state.url), tabId, profileId: old.profileId };
+      view.adblockPaused = paused(view.profileId, view.url);
       tabs.set(tabId, view);
       return { view: { ...view }, popups: state.crashed ? [] : popups.map(target),
         contextMenu: !state.crashed && contextMenu ? {

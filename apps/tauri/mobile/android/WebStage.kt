@@ -11,6 +11,7 @@ import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.ProfileStore
@@ -19,13 +20,51 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import app.tauri.plugin.JSObject
 import java.io.File
+import java.io.ByteArrayInputStream
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** Plain system views. No Tauri activity hooks, message listeners or JavascriptInterface. */
-internal class WebStage(private val host: Activity, private val panel: WebView, private val scope: String) {
+internal class WebStage(private val host: Activity, private val panel: WebView, private val scope: String,
+                        private val filterOwner: Long) {
+    private external fun blocks(owner: Long, resource: String, source: String, kind: String, method: String): Boolean
+    private external fun cosmetics(owner: Long, source: String): String?
+    @Volatile private var filtering = false
+    private val filterExceptions = ConcurrentHashMap<String, Set<String>>()
+
+    private fun filtersActive(profile: String, source: String): Boolean {
+        if (!filtering) return false
+        val host = Uri.parse(source).host?.lowercase() ?: return false
+        return filterExceptions[profile]?.contains(host) != true
+    }
+
+    private fun resourceKind(request: WebResourceRequest): String {
+        val headers = request.requestHeaders
+        val destination = headers.entries.firstOrNull { it.key.equals("sec-fetch-dest", true) }?.value
+        when (destination) {
+            "iframe", "frame" -> return "subdocument"
+            "script", "worker", "sharedworker" -> return "script"
+            "style" -> return "stylesheet"
+            "image", "font" -> return destination
+            "video", "audio", "track" -> return "media"
+            "empty" -> return "xmlhttprequest"
+        }
+        val accept = headers.entries.firstOrNull { it.key.equals("accept", true) }?.value.orEmpty()
+        if (accept.startsWith("image/")) return "image"
+        if (accept.startsWith("text/css")) return "stylesheet"
+        if (accept.startsWith("text/html")) return "subdocument"
+        return when (request.url.lastPathSegment?.substringAfterLast('.')?.lowercase()) {
+            "js", "mjs" -> "script"
+            "css" -> "stylesheet"
+            "woff", "woff2", "otf", "ttf" -> "font"
+            "png", "webp", "svg", "jpg", "jpeg", "gif", "avif" -> "image"
+            "mp4", "webm", "mp3", "m4a", "m4s", "ts" -> "media"
+            "json" -> "xmlhttprequest"
+            else -> "other"
+        }
+    }
     companion object {
         val multipleProfiles get() = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
         val dataDeletion get() = WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)
@@ -150,6 +189,16 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         var contextMenu: JSONObject? = null
         var loading = true
         var crashed = false
+        @Volatile private var document = requested
+        private var styled = false
+
+        fun refreshFilters() {
+            if (crashed) return
+            val active = filtersActive(profile, document)
+            if (active) cosmetics(filterOwner, document)?.takeIf { it.isNotBlank() }?.let { view.evaluateJavascript(it, null) }
+            else if (styled) view.evaluateJavascript("document.querySelectorAll('style[data-mm-cosmetics]').forEach(n=>n.remove())", null)
+            styled = active
+        }
 
         @SuppressLint("SetJavaScriptEnabled")
         fun start() {
@@ -184,8 +233,21 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                     request.isForMainFrame && !allowed(request.url.toString())
                 @Deprecated("Compatibility with older WebView versions")
                 override fun shouldOverrideUrlLoading(web: WebView, url: String): Boolean = !allowed(url)
-                override fun onPageStarted(web: WebView, url: String, icon: Bitmap?) { loading = true; contextMenu = null }
-                override fun onPageFinished(web: WebView, url: String) { loading = false }
+                override fun shouldInterceptRequest(web: WebView, request: WebResourceRequest): WebResourceResponse? {
+                    // This callback runs off the main thread. Never access a WebView property here.
+                    val page = document
+                    if (request.isForMainFrame || !filtersActive(profile, page)) return null
+                    if (!blocks(filterOwner, request.url.toString(), page, resourceKind(request), request.method)) return null
+                    return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", mapOf("Cache-Control" to "no-store"),
+                        ByteArrayInputStream(ByteArray(0)))
+                }
+                override fun onPageStarted(web: WebView, url: String, icon: Bitmap?) {
+                    loading = true; contextMenu = null; document = url
+                }
+                override fun onPageFinished(web: WebView, url: String) {
+                    loading = false
+                    if (!crashed && web.url == url) { document = url; refreshFilters() }
+                }
                 override fun onRenderProcessGone(web: WebView, detail: RenderProcessGoneDetail): Boolean {
                     crashed = true
                     loading = false
@@ -276,6 +338,8 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         transfers.values.forEach { it.shutdown() }
         transfers.clear()
         permissions.clear()
+        filtering = false
+        filterExceptions.clear()
     }
 
     private fun present(key: String?, bounds: JSONObject?) {
@@ -306,6 +370,17 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         val response = JSObject()
         fun tab() = tabs.getValue(key).also { check(!it.crashed) }
         when (data.getString("operation")) {
+            "refreshFilters" -> {
+                check(data.getLong("filterOwner") == filterOwner)
+                filtering = data.getBoolean("enabled")
+                tabs.values.forEach { it.refreshFilters() }
+            }
+            "setFilterExceptions" -> {
+                partition(profile)
+                val hosts = data.getJSONArray("hosts")
+                filterExceptions[profile] = (0 until hosts.length()).map { hosts.getString(it) }.toSet()
+                tabs.values.filter { it.profile == profile }.forEach { it.refreshFilters() }
+            }
             "setSitePermissions" -> permissions(data)
             "open" -> {
                 val info = data.getJSONObject("profile")
@@ -345,6 +420,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 transfers.remove(profile)?.shutdown()
                 ProfileStore.getInstance().deleteProfile(name)
                 permissions.remove(profile)
+                filterExceptions.remove(profile)
                 closed.add(profile)
             }
             "downloads" -> response.put("items", transfers[profile]?.items() ?: JSONArray())

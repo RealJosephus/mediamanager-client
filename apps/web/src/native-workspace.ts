@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { createPluginRuntimeRegistry } from '@mediamanager/host-core';
 import { createWebEngine } from '@mediamanager/host-core/web-engine';
-import type { ScopedStorage, WebDataRemoval, WorkspacePlugin, WorkspaceSession } from '@mediamanager/plugin-sdk';
+import type { ScopedStorage, SourceFetch, WebDataRemoval, WorkspacePlugin, WorkspaceSession } from '@mediamanager/plugin-sdk';
 import type { LibraryHost } from './library-host-port';
 import { nativeWebStage } from './native-stage';
 import { discoverWorkspaces } from './plugin-loader';
@@ -24,6 +24,10 @@ function load(file: string): WorkspacePlugin['openWorkspace'] {
     let closed = false;
     let pending = Promise.resolve<unknown>(undefined);
     const channel = providerChannel(port1, (name, args) => {
+      if (name === 'getResource' && context.fetch && typeof args[0] === 'string' && !closed) {
+        // A background subscription must not hold up the renderer's command queue.
+        return context.fetch(args[0]).then(async reply => ({ status: reply.status, text: await reply.text() }));
+      }
       async function service() {
         if (closed) throw Error('Workspace closed');
         context.signal?.throwIfAborted();
@@ -52,6 +56,7 @@ function load(file: string): WorkspacePlugin['openWorkspace'] {
     const { deviceId, locale, appVersion } = context;
     try {
       worker.postMessage({ port: port2, program: new URL(file, document.baseURI).href, metadata: { deviceId, locale, appVersion }, values,
+        canFetch: !!context.fetch,
         engine: engine && { backend: engine.backend, namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
           dataRemoval: engine.dataRemoval,
           methods: [...methods.keys()] },
@@ -86,6 +91,15 @@ export async function nativeWorkspaces(host: LibraryHost) {
   const capabilities = await invoke<{ namedProfiles: boolean; privateProfiles?: boolean; dataRemoval?: WebDataRemoval }>('web_engine', { request: { operation: 'capabilities' } })
     .catch(() => undefined);
   const options = { availableHostCapabilities: new Set<'webEngine'>(capabilities ? ['webEngine'] : []),
+    fetchSource: (base: string, pluginId: string): SourceFetch => async input => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      const origins = list().find(record => record.id === pluginId)?.manifest.networkOrigins;
+      if (!origins?.includes(base) || !origins.includes(url.origin) || url.protocol !== 'https:' ||
+        url.username || url.password || url.hash) throw Error('Undeclared workspace origin');
+      const reply = await host.fetch({ pluginId, base, url: url.href, method: 'GET', headers: [], follow: false, timeoutMs: 30000 });
+      if (reply.binary !== undefined || reply.redirected || !reply.body) throw Error('Expected a text resource');
+      return new Response(reply.body, { status: reply.status });
+    },
     scopedStorage: (id: string, slot: string) => scopedStorage(host, id, slot), locale: navigator.language };
   const registry = createPluginRuntimeRegistry(entries, options);
   const list = () => registry.listPlugins('workspace').filter(item => item.eligible);

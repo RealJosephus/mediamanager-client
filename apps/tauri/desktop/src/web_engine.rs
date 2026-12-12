@@ -2,6 +2,7 @@
 //! IPC handler, player scripts or access to the player's WebContext.
 mod data;
 mod downloads;
+mod filters;
 mod menu;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -123,6 +124,13 @@ pub(super) enum Request {
         profile: Profile,
         permissions: Vec<Permission>,
     },
+    SetFilterRules {
+        text: String,
+    },
+    SetFilterExceptions {
+        profile_id: String,
+        hosts: Vec<String>,
+    },
     ClearWebData {
         profile: Profile,
         #[serde(flatten)]
@@ -203,7 +211,7 @@ struct Events {
 }
 
 struct Tab {
-    view: WebView,
+    view: Rc<WebView>,
     profile: String,
     events: Rc<RefCell<Events>>,
 }
@@ -262,6 +270,7 @@ struct Partition {
 struct SystemWebViewBackend {
     tabs: HashMap<String, Tab>,
     rules: HashMap<String, SiteRules>,
+    filters: filters::Bank,
     maintenance: Option<Tab>,
     partitions: HashMap<String, Partition>,
     transfers: HashMap<String, downloads::Transfers>,
@@ -315,6 +324,7 @@ impl SystemWebViewBackend {
         self.detach_viewport();
         self.tabs.clear();
         self.rules.clear();
+        self.filters = filters::Bank::default();
         self.maintenance = None;
         self.partitions.clear();
         self.transfers.clear();
@@ -380,11 +390,20 @@ impl SystemWebViewBackend {
         let load = events.clone();
         let rules = self.rules.entry(profile.id.clone()).or_default().clone();
         let popup_rules = rules.clone();
+        let filtering = self.filters.page(profile.id.clone());
+        let navigating = filtering.clone();
+        let loaded = filtering.clone();
         let builder = WebViewBuilder::new_with_web_context(&mut slot.context)
             .with_visible(false)
             .with_focused(false)
             .with_devtools(false)
-            .with_navigation_handler(|url| downloads::allowed(&url))
+            .with_navigation_handler(move |url| {
+                if !downloads::allowed(&url) {
+                    return false;
+                }
+                navigating.navigate(&url, false);
+                true
+            })
             .with_permission_handler(|_| wry::PermissionResponse::Deny)
             .with_document_title_changed_handler(move |value| {
                 title.borrow_mut().title = value.chars().take(512).collect();
@@ -404,6 +423,7 @@ impl SystemWebViewBackend {
                 wry::NewWindowResponse::Deny
             })
             .with_on_page_load_handler(move |kind, url| {
+                loaded.navigate(&url, matches!(kind, wry::PageLoadEvent::Finished));
                 let mut state = load.borrow_mut();
                 state.loading = matches!(kind, wry::PageLoadEvent::Started);
                 if state.loading {
@@ -511,6 +531,8 @@ impl SystemWebViewBackend {
             }
         }
         menu::attach(&view, &events)?;
+        let view = Rc::new(view);
+        filtering.bind(&view)?;
         Ok(Tab {
             view,
             profile: profile.id.clone(),
@@ -579,6 +601,7 @@ impl SystemWebViewBackend {
 
     fn discard(&mut self, id: &str) {
         self.rules.remove(id);
+        self.filters.forget(id);
         if self
             .maintenance
             .as_ref()
@@ -598,7 +621,13 @@ impl SystemWebViewBackend {
         }
     }
 
-    fn perform(&mut self, window: &WebviewWindow, request: Request, tx: data::Sender) -> Reply {
+    fn perform(
+        &mut self,
+        window: &WebviewWindow,
+        request: Request,
+        tx: data::Sender,
+        prepared: Option<filters::Prepared>,
+    ) -> Reply {
         use Request::*;
         match request {
             Capabilities if !named_stores() => return Ok(json!({"namedProfiles": false})),
@@ -608,6 +637,15 @@ impl SystemWebViewBackend {
                 );
             }
             WebDataSites { profile } => self.manage_data(window, profile, None, tx)?,
+            SetFilterRules { .. } => {
+                self.scope.as_ref().ok_or("No active web stage")?;
+                self.filters
+                    .install(window, prepared.ok_or("Missing compiled filters")?, tx)?;
+            }
+            SetFilterExceptions { profile_id, hosts } => {
+                self.key(&profile_id)?;
+                self.filters.exceptions(profile_id, hosts)?;
+            }
             SetSitePermissions {
                 profile,
                 permissions,
@@ -780,6 +818,17 @@ pub(super) async fn web_engine(window: WebviewWindow, request: Request) -> Reply
     if window.label() != "player" {
         return Err("Web stage unavailable".into());
     }
+    let mut request = request;
+    let prepared = if let Request::SetFilterRules { text } = &mut request {
+        let source = std::mem::take(text);
+        Some(
+            tauri::async_runtime::spawn_blocking(move || filters::prepare(source))
+                .await
+                .map_err(error)??,
+        )
+    } else {
+        None
+    };
     let (tx, mut rx) = tauri::async_runtime::channel(1);
     let parent = window.clone();
     window
@@ -807,9 +856,11 @@ pub(super) async fn web_engine(window: WebviewWindow, request: Request) -> Reply
                 };
                 let deferred = matches!(
                     request,
-                    Request::WebDataSites { .. } | Request::ClearWebData { .. }
+                    Request::WebDataSites { .. }
+                        | Request::ClearWebData { .. }
+                        | Request::SetFilterRules { .. }
                 );
-                let reply = backend.perform(&parent, request, tx.clone());
+                let reply = backend.perform(&parent, request, tx.clone(), prepared);
                 if deferred && reply.is_ok() {
                     return;
                 }

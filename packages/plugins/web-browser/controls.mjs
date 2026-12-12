@@ -33,6 +33,8 @@ export function controls(state, ui) {
       button('back', 'Back', {}, { disabled: !tab?.canGoBack || !!panel }),
       button('forward', 'Forward', {}, { disabled: !tab?.canGoForward || !!panel }),
       button('reload', 'Reload', {}, { disabled: !tab || !!panel }),
+      ...(tab && !panel && ui.filters?.count ? [button('toggleFilter', tab.adblockPaused ? 'Resume blocking' : 'Pause blocking',
+        { tabId: tab.tabId, site }, { pressed: tab.adblockPaused })] : []),
     ],
     primary: form(blank ? 'new-' + activeProfileId : 'url-' + tab?.tabId,
       [field('address', 'Search or enter an address', blank ? '' : tab?.url, true, blank)], button('go', 'Go')),
@@ -43,6 +45,7 @@ export function controls(state, ui) {
       section('downloads', downloads.length ? 'Downloads (' + downloads.length + ')' : 'Downloads'),
       ...(tab && !panel ? [button('find', 'Find', {}, { pressed: ui.finding })] : []),
       ...(tab && !panel ? [section('context', 'Page')] : []),
+      ...(ui.filters ? [section('filters', 'Filters')] : []),
       section('profiles', (profile.ephemeral ? 'Private · ' : 'Profile · ') + profile.label),
     ],
   };
@@ -149,6 +152,21 @@ export function controls(state, ui) {
           actions: options });
       }
       break;
+    case 'filters': {
+      const { count, sources, failure, busy } = ui.filters;
+      title = busy ? 'Updating filters…' : 'Content filters · ' + count.toLocaleString(ui.locale) + ' rules';
+      actions.push(button('subscription', 'Update now', {}, { disabled: busy || !sources.some(source => source.updated) }));
+      if (failure) rows.push({ key: 'error', title: 'Could not update filters', detail: failure, actions: [] });
+      for (const item of sources) {
+        const { id, updated } = item;
+        const action = updated ? button('subscription', 'Unsubscribe', { id, remove: true }, { disabled: busy }) :
+          button('subscription', 'Subscribe', { id }, { disabled: busy, confirmation: 'Download ' + item.title + ' from ' +
+            new URL(item.url).host + ' and check for updates daily while this browser is open? This applies to every profile.' });
+        rows.push({ key: id, title: item.title, detail: updated ? 'Updated ' + new Date(updated).toLocaleString(ui.locale) : item.url,
+          actions: [action] });
+      }
+      break;
+    }
     case 'permissions': {
       title = 'Site permissions · ' + profile.label;
       actions.push(section('profiles', 'Profiles'));

@@ -7,6 +7,9 @@ mod network;
 #[path = "../../playback/settings_frame.rs"]
 mod settings_frame;
 
+#[cfg(target_os = "android")]
+mod web_filters;
+
 use network::{NetworkMedia, RemoteSubtitle};
 use serde_json::{Value, json};
 use tauri::{Manager, Webview, Wry, plugin::PluginHandle};
@@ -30,6 +33,30 @@ async fn call(webview: Webview, name: &str, args: Value) -> Result<Value, String
 async fn web_engine(webview: Webview, request: Value) -> Result<Value, String> {
     if webview.label() != "player" {
         return Err("Web stage unavailable".into());
+    }
+    let mut request = request;
+    #[cfg(target_os = "android")]
+    if matches!(request["operation"].as_str(), Some("begin" | "shutdown")) {
+        request["filterOwner"] = json!(web_filters::reset());
+    }
+    if request["operation"] == "setFilterRules" {
+        let Value::String(source) = request["text"].take() else {
+            return Err("Missing subscription".into());
+        };
+        #[cfg(target_os = "ios")]
+        {
+            let rules = tauri::async_runtime::spawn_blocking(move || {
+                mediamanager_web_policy::webkit(source)
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+            request =
+                json!({"operation":"setFilterRules","compiled":rules.json,"ruleCount":rules.count});
+        }
+        #[cfg(target_os = "android")]
+        {
+            return web_filters::install(webview, source).await;
+        }
     }
     let transfers = request["operation"] == "downloads";
     let mut reply = call(webview, "webEngine", request).await?;
