@@ -188,15 +188,20 @@ try:
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_RIGHT")
     observe("direct-seek", lambda s: s["paused"] and abs(s["time"] - 40) < 0.1
             and s["statistics"].get("output") == "mediacodec_embed", (255, 0, 255), "cyan")
-    for key, name, caption, track in [("DPAD_LEFT", "start", "yellow", 1),
-                                      ("S", "disabled", "clear", None),
-                                      ("S", "enabled", "yellow", 1),
-                                      ("S", "disabled-again", "clear", None),
-                                      ("S", "enabled-again", "yellow", 1)]:
-        adb("shell", "input", "keyevent", "KEYCODE_" + key)
-        observe("direct-" + name, lambda s: s["paused"] and abs(s["time"]) < 0.1
-                and s["statistics"].get("output") == "mediacodec_embed"
-                and s["statistics"].get("subtitleTrack") == track, (0, 255, 0), caption)
+    def toggle_subtitles(position, color, ink):
+        for cycle in range(3):
+            for caption, track in (("clear", None), (ink, 1)):
+                adb("shell", "input", "keyevent", "KEYCODE_S")
+                observe(f"direct-{position}-{cycle}-{caption}",
+                        lambda s: s["paused"] and not s["buffering"] and abs(s["time"] - position) < 0.1
+                        and s["statistics"].get("output") == "mediacodec_embed"
+                        and s["statistics"].get("subtitleTrack") == track, color, caption)
+    toggle_subtitles(40, (255, 0, 255), "cyan")
+    adb("shell", "input", "keyevent", "KEYCODE_DPAD_LEFT")
+    observe("direct-start", lambda s: s["paused"] and not s["buffering"] and abs(s["time"]) < 0.1
+            and s["statistics"].get("output") == "mediacodec_embed"
+            and s["statistics"].get("subtitleTrack") == 1, (0, 255, 0), "yellow")
+    toggle_subtitles(0, (0, 255, 0), "yellow")
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_RIGHT")
     observe("direct-seek-restored", lambda s: s["paused"] and abs(s["time"] - 40) < 0.1
             and s["statistics"].get("output") == "mediacodec_embed", (255, 0, 255), "cyan")

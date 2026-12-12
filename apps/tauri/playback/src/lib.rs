@@ -718,33 +718,39 @@ impl<S> NativePlayer<S> {
         if revision == 0 || self.track_revision.get() != revision {
             return Err("The selected media has changed".into());
         }
-        if kind == TrackKind::Subtitle && id == 0 {
-            return self.command(&["set", "sid", "no"]);
-        }
-        let track = self
-            .track_entries()
-            .into_iter()
-            .find(|track| track.kind == kind && track.id == id)
-            .ok_or("The requested track is unavailable")?;
+        let off = kind == TrackKind::Subtitle && id == 0;
+        let tracks = self.track_entries();
+        let selected = if off {
+            !tracks.iter().any(|t| t.kind == kind && t.selected)
+        } else {
+            tracks
+                .iter()
+                .find(|track| track.kind == kind && track.id == id)
+                .ok_or("The requested track is unavailable")?
+                .selected
+        };
         let property = match kind {
             TrackKind::Audio => "aid",
             TrackKind::Subtitle => "sid",
         };
-        // Changing sid can advance the demuxer to the first subtitle packet.
-        // Capture the displayed frame before the change, including PTS zero.
+        // Both deselecting and selecting sid can move the paused demuxer.
+        // Anchor each transition to the picture, including the first frame.
         let anchor = if kind == TrackKind::Subtitle
-            && !track.selected
+            && !selected
             && self.property(c"pause").as_deref() == Some("yes")
             && self.seekable() == Some(true)
             && self.property(c"eof-reached").as_deref() != Some("yes")
         {
-            self.property(c"time-pos")
-                .and_then(|value| value.parse::<f64>().ok())
-                .filter(|time| time.is_finite() && *time >= 0.0)
+            [c"video-pts", c"time-pos"].iter().find_map(|key| {
+                self.property(key)
+                    .and_then(|value| value.parse::<f64>().ok())
+                    .filter(|time| time.is_finite() && *time >= 0.0)
+            })
         } else {
             None
         };
-        self.command(&["set", property, &id.to_string()])?;
+        let value = if off { "no".to_owned() } else { id.to_string() };
+        self.command(&["set", property, &value])?;
         if let Some(time) = anchor {
             // Keep the selection even if the source stops accepting seeks.
             let _ = self.command(&["seek", &time.to_string(), "absolute+exact"]);
