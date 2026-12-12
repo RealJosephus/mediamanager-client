@@ -134,6 +134,6 @@ export async function verifyUpstreamBooks(t, { kind, version, root, serverId, pl
   }
   const bookItems = (await (await admin('Items?UserId=' + reader.userId + '&Recursive=true&Fields=Path,Chapters')).json()).Items;
   t.diagnostic('M4B scan ' + JSON.stringify(bookItems.filter(item => /\.m4b$/i.test(item.Path ?? '')).map(item => [item.Type, item.MediaType, item.Chapters?.length, item.RunTimeTicks])));
-  await verifySpoken(t, { catalog: reader, observer, file: spoken, kind, origin: root.origin });
+  await verifySpoken(t, { catalog: reader, observer, file: spoken, kind, origin: root.origin, readState });
   t.diagnostic('Verified ' + fixtures.length + ' book files and two accounts on ' + kind + ' ' + version);
 }

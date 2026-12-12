@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { inspectBookChapters } from '../../packages/libmedia-custom/src/local-media.ts';
@@ -21,7 +22,7 @@ export async function makeSpokenFixture(directory) {
   return file;
 }
 
-export async function verifySpoken(t, { catalog, file, observer, origin, kind }) {
+export async function verifySpoken(t, { catalog, file, observer, origin, kind, readState }) {
   const list = async session => (await session.browseAudiobooks('', 0)).entries;
   const [book] = await list(catalog);
   assert.ok(book?.isAudiobook, '12-minute M4B indexed as an audiobook');
@@ -44,8 +45,18 @@ export async function verifySpoken(t, { catalog, file, observer, origin, kind })
     await catalog.update(stream.id, 'start', 0, false);
     await catalog.update(stream.id, 'progress', 367, false);
   } finally { await catalog.update(stream.id, 'stop', 370, true); }
-  const [saved] = await list(catalog);
-  assert.equal(saved.position, 370);
+  // Upstream servers may acknowledge a stopped event before persisting the
+  // account's bookmark. Require the exact value from a fresh catalog read.
+  let [saved] = await list(catalog);
+  for (let i = 0; readState && saved?.position !== 370 && i < 24; i++) {
+    await delay(500);
+    [saved] = await list(catalog);
+  }
+  if (readState) {
+    const { PlaybackPositionTicks, Played, LastPlayedDate, PlayCount } = await readState(catalog.userId, book.id);
+    t.diagnostic('Spoken position ' + JSON.stringify({ catalog: saved?.position, PlaybackPositionTicks, Played, LastPlayedDate, PlayCount }));
+  }
+  assert.equal(saved?.position, 370);
   assert.equal((await list(observer))[0].position, 0);
   assert.ok(chapters?.some(chapter => chapter.start === 360 && chapter.title === 'Return'));
 }
