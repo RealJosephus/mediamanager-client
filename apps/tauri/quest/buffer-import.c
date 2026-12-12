@@ -3,17 +3,21 @@
 
 void mm_release_sampled_buffer(VkDevice device, struct mm_sampled_buffer *sampled)
 {
+    if (sampled->image) vkDestroyImage(device, sampled->image, NULL);
+    if (sampled->memory) vkFreeMemory(device, sampled->memory, NULL);
+    *sampled = (struct mm_sampled_buffer){0};
+}
+
+void mm_destroy_buffer_sampler(VkDevice device, struct mm_buffer_sampler *sampled)
+{
     if (sampled->layout) vkDestroyDescriptorSetLayout(device, sampled->layout, NULL);
     if (sampled->sampler) vkDestroySampler(device, sampled->sampler, NULL);
-    if (sampled->view) vkDestroyImageView(device, sampled->view, NULL);
     if (sampled->conversion) {
         PFN_vkDestroySamplerYcbcrConversion destroy = (PFN_vkDestroySamplerYcbcrConversion)
             vkGetDeviceProcAddr(device, "vkDestroySamplerYcbcrConversion");
         destroy(device, sampled->conversion, NULL);
     }
-    if (sampled->image) vkDestroyImage(device, sampled->image, NULL);
-    if (sampled->memory) vkFreeMemory(device, sampled->memory, NULL);
-    *sampled = (struct mm_sampled_buffer){0};
+    *sampled = (struct mm_buffer_sampler){0};
 }
 
 int32_t mm_decoder_dataspace(int32_t space, int32_t standard, int32_t range)
@@ -57,62 +61,93 @@ static void apply_decoder_dataspace(int32_t space, VkSamplerYcbcrConversionCreat
     }
 }
 
-static VkResult create_sampler(VkDevice device, bool ycbcr_enabled, int32_t dataspace, const VkAndroidHardwareBufferFormatPropertiesANDROID *format, VkFormatFeatureFlags features,
-                               struct mm_sampled_buffer *sampled, struct mm_buffer_import *report)
+static VkResult describe_sampler(VkDevice device, bool enabled, int32_t dataspace,
+                                 const VkAndroidHardwareBufferFormatPropertiesANDROID *format, VkFormatFeatureFlags features,
+                                 struct mm_sampling_format *sampling, struct mm_buffer_import *report)
 {
     const VkFormatFeatureFlags chroma_locations = VK_FORMAT_FEATURE_MIDPOINT_CHROMA_SAMPLES_BIT | VK_FORMAT_FEATURE_COSITED_CHROMA_SAMPLES_BIT;
-    report->ycbcr = format->format == VK_FORMAT_UNDEFINED || (features & chroma_locations) != 0;
+    report->ycbcr = sampling->ycbcr = format->format == VK_FORMAT_UNDEFINED || (features & chroma_locations) != 0;
     bool linear = (features & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
+    if (sampling->ycbcr) {
+        if (!enabled || !vkGetDeviceProcAddr(device, "vkCreateSamplerYcbcrConversion") ||
+            !vkGetDeviceProcAddr(device, "vkDestroySamplerYcbcrConversion")) return VK_ERROR_FEATURE_NOT_PRESENT;
+        linear = linear && (features & VK_FORMAT_FEATURE_SAMPLED_IMAGE_YCBCR_CONVERSION_LINEAR_FILTER_BIT);
+    }
+    sampling->external_format = format->format == VK_FORMAT_UNDEFINED ? format->externalFormat : 0;
+    sampling->info = (VkSamplerYcbcrConversionCreateInfo){
+        .sType = VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_CREATE_INFO, .format = format->format,
+        .ycbcrModel = format->suggestedYcbcrModel, .ycbcrRange = format->suggestedYcbcrRange,
+        .components = format->samplerYcbcrConversionComponents,
+        .xChromaOffset = format->suggestedXChromaOffset, .yChromaOffset = format->suggestedYChromaOffset,
+        .chromaFilter = linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST};
+    if (sampling->ycbcr) apply_decoder_dataspace(dataspace, &sampling->info);
+    return VK_SUCCESS;
+}
+
+// Compare the effective sampling parameters, independent of the frame's allocation,
+// visible crop, padding, and the lifetime of the driver's extension structures.
+bool mm_same_sampling_format(const struct mm_sampling_format *a, const struct mm_sampling_format *b)
+{
+    const VkSamplerYcbcrConversionCreateInfo *x = &a->info, *y = &b->info;
+    if (a->external_format != b->external_format || a->sampler_descriptors != b->sampler_descriptors ||
+        a->ycbcr != b->ycbcr || x->format != y->format || x->chromaFilter != y->chromaFilter)
+        return false;
+    return !a->ycbcr || (x->ycbcrModel == y->ycbcrModel && x->ycbcrRange == y->ycbcrRange &&
+        x->xChromaOffset == y->xChromaOffset && x->yChromaOffset == y->yChromaOffset &&
+        x->components.r == y->components.r && x->components.g == y->components.g &&
+        x->components.b == y->components.b && x->components.a == y->components.a);
+}
+
+VkResult mm_create_buffer_view(VkDevice device, const struct mm_sampled_buffer *sampled,
+                               const struct mm_buffer_sampler *sampler, VkImageView *target)
+{
+    VkSamplerYcbcrConversionInfo conversion = {.sType = VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_INFO,
+        .conversion = sampler->conversion};
+    VkImageViewCreateInfo view = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .pNext = sampler->conversion ? &conversion : NULL, .image = sampled->image,
+        .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = sampled->format.info.format,
+        .subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .levelCount = 1, .layerCount = 1}};
+    return vkCreateImageView(device, &view, NULL, target);
+}
+
+VkResult mm_create_buffer_sampler(VkDevice device, const struct mm_sampling_format *format, struct mm_buffer_sampler *state)
+{
+    *state = (struct mm_buffer_sampler){.format = *format};
     VkSamplerYcbcrConversionInfo conversion = {.sType = VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_INFO};
-    if (report->ycbcr) {
-        report->operation = "create sampler YCbCr conversion";
+    if (format->ycbcr) {
         PFN_vkCreateSamplerYcbcrConversion create = (PFN_vkCreateSamplerYcbcrConversion)
             vkGetDeviceProcAddr(device, "vkCreateSamplerYcbcrConversion");
-        if (!ycbcr_enabled || !create || !vkGetDeviceProcAddr(device, "vkDestroySamplerYcbcrConversion")) return VK_ERROR_FEATURE_NOT_PRESENT;
-        linear = linear && (features & VK_FORMAT_FEATURE_SAMPLED_IMAGE_YCBCR_CONVERSION_LINEAR_FILTER_BIT);
-        VkExternalFormatANDROID opaque = {.sType = VK_STRUCTURE_TYPE_EXTERNAL_FORMAT_ANDROID, .externalFormat = format->externalFormat};
-        VkSamplerYcbcrConversionCreateInfo info = {.sType = VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_CREATE_INFO,
-            .pNext = format->format == VK_FORMAT_UNDEFINED ? &opaque : NULL, .format = format->format,
-            .ycbcrModel = format->suggestedYcbcrModel, .ycbcrRange = format->suggestedYcbcrRange,
-            .components = format->samplerYcbcrConversionComponents,
-            .xChromaOffset = format->suggestedXChromaOffset, .yChromaOffset = format->suggestedYChromaOffset,
-            .chromaFilter = linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST};
-        apply_decoder_dataspace(dataspace, &info);
+        VkExternalFormatANDROID opaque = {.sType = VK_STRUCTURE_TYPE_EXTERNAL_FORMAT_ANDROID, .externalFormat = format->external_format};
+        VkSamplerYcbcrConversionCreateInfo info = format->info;
+        if (format->external_format) info.pNext = &opaque;
         VkSamplerYcbcrConversion handle;
-        VkResult result = create(device, &info, NULL, &handle);
-        if (result != VK_SUCCESS) return result;
-        conversion.conversion = sampled->conversion = handle;
+        VkResult created = create(device, &info, NULL, &handle);
+        if (created != VK_SUCCESS) return created;
+        conversion.conversion = state->conversion = handle;
     }
-
-    const VkSamplerYcbcrConversionInfo *linked = sampled->conversion ? &conversion : NULL;
-    VkImageViewCreateInfo view = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .pNext = linked,
-        .image = sampled->image, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = format->format,
-        .subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .levelCount = 1, .layerCount = 1}};
-    report->operation = "create sampled image view";
-    VkImageView view_handle;
-    VkResult result = vkCreateImageView(device, &view, NULL, &view_handle);
-    if (result != VK_SUCCESS) return result;
-    sampled->view = view_handle;
-    VkFilter filter = linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+    const VkSamplerYcbcrConversionInfo *linked = state->conversion ? &conversion : NULL;
+    VkFilter filter = format->info.chromaFilter;
     VkSamplerCreateInfo sampler = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .pNext = linked,
         .magFilter = filter, .minFilter = filter, .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
         .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
         .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE};
-    report->operation = "create image sampler";
     VkSampler sampler_handle;
-    result = vkCreateSampler(device, &sampler, NULL, &sampler_handle);
-    if (result != VK_SUCCESS) return result;
-    sampled->sampler = sampler_handle;
+    VkResult result = vkCreateSampler(device, &sampler, NULL, &sampler_handle);
+    if (result != VK_SUCCESS) goto fail;
+    state->sampler = sampler_handle;
     VkDescriptorSetLayoutBinding bindings[] = {
         {.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-         .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT, .pImmutableSamplers = &sampled->sampler},
+         .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT, .pImmutableSamplers = &state->sampler},
         {.binding = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT}};
     VkDescriptorSetLayoutCreateInfo layout = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
         .bindingCount = 2, .pBindings = bindings};
-    report->operation = "create compute sampler layout";
     VkDescriptorSetLayout layout_handle;
     result = vkCreateDescriptorSetLayout(device, &layout, NULL, &layout_handle);
-    if (result == VK_SUCCESS) sampled->layout = layout_handle;
+    if (result != VK_SUCCESS) goto fail;
+    state->layout = layout_handle;
+    return VK_SUCCESS;
+fail:
+    mm_destroy_buffer_sampler(device, state);
     return result;
 }
 
@@ -155,7 +190,7 @@ VkResult mm_import_sampled_buffer(VkInstance instance, VkPhysicalDevice gpu, VkD
         result = check_format(gpu, &input, &output);
         if (result != VK_SUCCESS) return result;
         if (!(support.externalMemoryProperties.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT)) return VK_ERROR_FORMAT_NOT_SUPPORTED;
-        sampled->sampler_descriptors = descriptors.combinedImageSamplerDescriptorCount ? descriptors.combinedImageSamplerDescriptorCount : 1;
+        sampled->format.sampler_descriptors = descriptors.combinedImageSamplerDescriptorCount ? descriptors.combinedImageSamplerDescriptorCount : 1;
     } else if (!android_format.externalFormat || !(android_format.formatFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) {
         return VK_ERROR_FORMAT_NOT_SUPPORTED;
     } else {
@@ -170,9 +205,12 @@ VkResult mm_import_sampled_buffer(VkInstance instance, VkPhysicalDevice gpu, VkD
         uint32_t fallback = info.properties.limits.maxPerStageDescriptorSamplers;
         if (fallback == 0) fallback = 1;
         if (fallback > 16) fallback = 16;
-        sampled->sampler_descriptors = maintenance.maxCombinedImageSamplerDescriptorCount ?
+        sampled->format.sampler_descriptors = maintenance.maxCombinedImageSamplerDescriptorCount ?
             maintenance.maxCombinedImageSamplerDescriptorCount : fallback;
     }
+    report->operation = "check sampled buffer conversion";
+    result = describe_sampler(device, ycbcr_enabled, dataspace, &android_format, sampling_features, &sampled->format, report);
+    if (result != VK_SUCCESS) return result;
     report->operation = "select external memory";
     // An AHardwareBuffer import must use the exact allocation size reported by the driver, including zero.
     if (!properties.memoryTypeBits) return VK_ERROR_INVALID_EXTERNAL_HANDLE;
@@ -201,7 +239,6 @@ VkResult mm_import_sampled_buffer(VkInstance instance, VkPhysicalDevice gpu, VkD
         report->operation = "bind sampled image";
         result = vkBindImageMemory(device, sampled->image, sampled->memory, 0);
     }
-    if (result == VK_SUCCESS) result = create_sampler(device, ycbcr_enabled, dataspace, &android_format, sampling_features, sampled, report);
     if (result != VK_SUCCESS) mm_release_sampled_buffer(device, sampled);
     return result;
 }
@@ -235,7 +272,19 @@ VkResult mm_check_buffer_import(VkInstance instance, VkPhysicalDevice gpu, int f
     if (result != VK_SUCCESS) return result;
     struct mm_sampled_buffer sampled;
     result = mm_import_sampled_buffer(instance, gpu, device, conversion, buffer, width, height, ADATASPACE_UNKNOWN, &sampled, report);
-    if (result == VK_SUCCESS) mm_release_sampled_buffer(device, &sampled);
+    if (result == VK_SUCCESS) {
+        struct mm_buffer_sampler sampler;
+        report->operation = "create compute sampler layout";
+        result = mm_create_buffer_sampler(device, &sampled.format, &sampler);
+        if (result == VK_SUCCESS) {
+            report->operation = "create sampled image view";
+            VkImageView view;
+            result = mm_create_buffer_view(device, &sampled, &sampler, &view);
+            if (result == VK_SUCCESS) vkDestroyImageView(device, view, NULL);
+            mm_destroy_buffer_sampler(device, &sampler);
+        }
+        mm_release_sampled_buffer(device, &sampled);
+    }
     vkDestroyDevice(device, NULL);
     return result;
 }

@@ -5,7 +5,9 @@
 #include <media/NdkImageReader.h>
 #include <media/NdkMediaCodec.h>
 #include <media/NdkMediaExtractor.h>
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <dlfcn.h>
 #include <fstream>
@@ -32,9 +34,74 @@ void write_floats(std::ostream& out, const ncnn::Mat& result, int channels) {
     check(out.good(), "Writing the observation failed");
 }
 
+// Rebind the same opaque buffer with a non-origin visible rectangle. The
+// geometry and destination change, but the immutable sampler must survive.
+void check_rebinding(AHardwareBuffer* buffer, int32_t dataspace, AMediaFormat* output, AMediaFormat* track,
+                     const ncnn::VulkanDevice& gpu, const ncnn::Option& options, spatial_depth::AndroidInput& frame,
+                     const ncnn::Mat& original, bool change_range) {
+    constexpr int pad = 16, w = width - 2 * pad, h = height - 2 * pad;
+    std::unique_ptr<AMediaFormat, decltype(&AMediaFormat_delete)> crop(AMediaFormat_new(), AMediaFormat_delete);
+    check(crop != nullptr, "Could not describe the visible region");
+    for (const char* key : {"color-standard", "color-range", "color-transfer"}) {
+        int32_t value = 0;
+        if (output && AMediaFormat_getInt32(output, key, &value)) AMediaFormat_setInt32(crop.get(), key, value);
+    }
+    AMediaFormat_setInt32(crop.get(), "crop-left", pad);
+    AMediaFormat_setInt32(crop.get(), "crop-top", pad);
+    AMediaFormat_setInt32(crop.get(), "crop-right", width - pad - 1);
+    AMediaFormat_setInt32(crop.get(), "crop-bottom", height - pad - 1);
+    auto sample = [&](int32_t space) {
+        ncnn::VkCompute commands(&gpu);
+        check(frame.record(buffer, space, crop.get(), track, *options.blob_vkallocator, commands, w, h) == VK_SUCCESS,
+              "Could not rebind the crop");
+        check(commands.submit_and_wait() == 0, "Cropped conversion failed");
+        ncnn::VkCompute download(&gpu);
+        ncnn::Mat result;
+        download.record_download(frame.tensor(), result, options);
+        check(download.submit_and_wait() == 0 && result.elembits() == 32 && result.elempack == 1 &&
+              result.w == w && result.h == h && result.c == 3, "Missing cropped output");
+        frame.resetFrame();
+        return result;
+    };
+    const ncnn::Mat visible = sample(dataspace);
+    float error = 0;
+    for (int c = 0; c < 3; ++c) {
+        const ncnn::Mat src = original.channel(c), dst = visible.channel(c);
+        for (int y = 0; y < h; ++y) {
+            const float* a = src.row(y + pad);
+            const float* b = dst.row(y);
+            for (int x = 0; x < w; ++x) {
+                check(std::isfinite(b[x]), "Non-finite cropped sample");
+                error = std::max(error, std::abs(a[x + pad] - b[x]));
+            }
+        }
+    }
+    std::cout << "Visible 480x256 RGB max error " << error << ", pipelines " << frame.pipelineBuilds() << std::endl;
+    check(error < 0.005f && frame.pipelineBuilds() == 1, "The crop changed the pixels or rebuilt the pipeline");
+    if (change_range) {
+        const bool converts = frame.usesYcbcrMatrix();
+        const auto full = sample(ADATASPACE_STANDARD_BT709 | ADATASPACE_RANGE_FULL);
+        check(frame.pipelineBuilds() == (converts ? 2u : 1u), "Wrong sampler for full-range input");
+        const auto limited = sample(ADATASPACE_BT709);
+        check(frame.pipelineBuilds() == (converts ? 3u : 1u), "Wrong sampler for limited-range input");
+        double delta = 0;
+        for (int c = 0; c < 3; ++c) {
+            const float* a = visible.channel(c);
+            const float* b = full.channel(c);
+            const float* restored = limited.channel(c);
+            for (int i = 0; i < w * h; i++) {
+                check(a[i] == restored[i], "The restored YCbCr conversion changed the picture");
+                delta += std::abs(a[i] - b[i]);
+            }
+        }
+        std::cout << "YCbCr " << converts << " range change mean RGB delta " << delta / (3 * w * h) << std::endl;
+        check(converts ? delta > w * h * 0.003 : delta == 0, "Incorrect color range conversion");
+    }
+}
+
 void observe(AImageReader* reader, int64_t pts, AMediaFormat* output, AMediaFormat* track,
              const ncnn::VulkanDevice& gpu, const spatial_depth::VulkanModel& model, spatial_depth::AndroidInput& frame,
-             spatial_depth::DepthHistory& history, std::ostream& depths, std::ostream& tensors) {
+             spatial_depth::DepthHistory& history, std::ostream& depths, std::ostream& tensors, bool change_range) {
     AImage* raw = nullptr;
     const auto deadline = Clock::now() + std::chrono::seconds(10);
     media_status_t status;
@@ -76,6 +143,7 @@ void observe(AImageReader* reader, int64_t pts, AMediaFormat* output, AMediaForm
     frame.resetFrame();
     write_floats(tensors, observed_rgb, 3);
     write_floats(depths, observed_depth, 1);
+    check_rebinding(buffer, dataspace, output, track, gpu, options, frame, observed_rgb, change_range);
     std::cout << "Decoded opaque image at " << pts << " us with dataspace " << dataspace << " into a Vulkan depth map" << std::endl;
 }
 }
@@ -107,7 +175,8 @@ void run_decoded_frames(const ncnn::VulkanDevice& gpu, const spatial_depth::Vulk
         history.reset();
         decode_movie(movie, window, [&](int count, int64_t pts, AMediaFormat* output, AMediaFormat* track) {
             if (count >= 2) history.reset(); // The fixture changes shot on its third and fourth frames.
-            observe(reader.get(), pts, output, track, gpu, model, frameInput, history, depths, tensors);
+            observe(reader.get(), pts, output, track, gpu, model, frameInput, history, depths, tensors,
+                    pass == 1 && count == 3);
         });
     }
 }

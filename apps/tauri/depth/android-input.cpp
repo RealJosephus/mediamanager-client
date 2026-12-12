@@ -17,15 +17,16 @@ AndroidInput::~AndroidInput() {
     VkDevice device = gpu.vkdevice();
     resetFrame();
     if (pool != VK_NULL_HANDLE) vkDestroyCommandPool(device, pool, nullptr);
+    mm_destroy_rgb_input(device, &conversion);
     mm_destroy_rgb_context(device, &rgbContext);
 }
 
 void AndroidInput::resetFrame() {
     VkDevice device = gpu.vkdevice();
-    rgb.release();
-    mm_destroy_rgb_input(device, &conversion);
-    mm_release_sampled_buffer(device, &source);
     if (pool != VK_NULL_HANDLE) vkResetCommandPool(device, pool, 0);
+    mm_release_rgb_image(device, &conversion);
+    mm_release_sampled_buffer(device, &source);
+    rgb.release();
 }
 
 static int32_t colorAspect(AMediaFormat* output, AMediaFormat* track, const char* key) {
@@ -96,8 +97,8 @@ VkResult AndroidInput::record(AHardwareBuffer* buffer, int32_t dataspace, AMedia
     const mm_rgb_crop crop = resolveVisibleCrop(decodedFormat, trackFormat, desc.width, desc.height);
     const mm_rgb_transfer transfer = resolveTransfer(dataspace, decodedFormat, trackFormat);
     VkDescriptorBufferInfo target{rgb.buffer(), rgb.buffer_offset(), 3u * static_cast<size_t>(width) * static_cast<size_t>(height) * sizeof(float)};
-    result = mm_create_rgb_input_ex(device, &rgbContext, &source, target, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
-                                    &crop, desc.width, desc.height, transfer, &conversion);
+    result = mm_bind_rgb_input(device, &rgbContext, &source, target, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+                               &crop, desc.width, desc.height, transfer, &conversion);
     if (result != VK_SUCCESS) return result;
 
     if (pool == VK_NULL_HANDLE) {

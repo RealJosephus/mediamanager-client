@@ -54,7 +54,7 @@ JNIEXPORT jfloatArray JNICALL Java_dev_mediamanager_playback_ProjectionActivity_
     CHECK(vkBindBufferMemory(device, tensor, memory, 0));
     VkDescriptorBufferInfo target = {.buffer = tensor, .range = buffer.size};
     CHECK(mm_create_rgb_context(device, shader, sizeof(shader), &context));
-    CHECK(mm_create_rgb_input_ex(device, &context, &sampled, target, width, height, NULL, 0, 0, MM_RGB_TRANSFER_SDR, &input));
+    CHECK(mm_bind_rgb_input(device, &context, &sampled, target, width, height, NULL, 0, 0, MM_RGB_TRANSFER_SDR, &input));
     VkCommandPoolCreateInfo pool_info = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex = (uint32_t)family};
     CHECK(vkCreateCommandPool(device, &pool_info, NULL, &pool));
     VkCommandBufferAllocateInfo commands = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = pool,
