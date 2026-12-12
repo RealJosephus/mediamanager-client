@@ -18,7 +18,7 @@ void SharedDepth::open() {
     desc.height = height;
     desc.layers = 1;
     desc.format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
-    desc.usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE;
+    desc.usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT;
     if (AHardwareBuffer_allocate(&desc, &hardware) != 0) throw std::runtime_error("Cannot allocate the shared depth texture");
     auto query = reinterpret_cast<PFN_vkGetAndroidHardwareBufferPropertiesANDROID>(
         vkGetDeviceProcAddr(device, "vkGetAndroidHardwareBufferPropertiesANDROID"));

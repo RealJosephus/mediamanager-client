@@ -132,7 +132,6 @@ void MovieRenderer::open(ANativeWindow* target, const char* sceneShader, const c
     glGenFramebuffers(1, &framebuffer);
     glGenTextures(1, &externalTexture);
     glGenTextures(1, &rawTexture);
-    importTexture(display, worker.resultBuffer(), GL_TEXTURE_2D, rawTexture, GL_NEAREST);
     storage(sampleTexture, 16, 9, GL_RGBA8);
     storage(summaryTexture, 17, 1, GL_RGBA8);
     for (auto& grid : colorGrids) storage(grid, 16, 9, GL_RGBA8);
@@ -248,6 +247,10 @@ void MovieRenderer::collect() {
         ++discarded;
         return;
     }
+    // Acquire the sibling only after Vulkan has released this image to the foreign queue.
+    // A driver can cache the texture contents at the time of the EGLImage binding.
+    glActiveTexture(GL_TEXTURE0);
+    importTexture(display, worker.resultBuffer(), GL_TEXTURE_2D, rawTexture, GL_NEAREST);
     sampleGrid(rawTexture, sampleTexture);
     DepthSamples samples;
     glReadPixels(0, 0, 16, 9, GL_RGBA, GL_UNSIGNED_BYTE, samples.data());
@@ -332,6 +335,7 @@ std::string MovieRenderer::diagnostics() const {
     json.precision(15);
     json << "{\"captured\":" << captured << ",\"submitted\":" << submitted << ",\"completed\":" << completed
          << ",\"cuts\":" << scene.cuts << ",\"discontinuities\":" << scene.discontinuities
+         << ",\"inverseDepthLow\":" << scene.low << ",\"inverseDepthHigh\":" << scene.high
          << ",\"depthActive\":" << (enabled && strength != 0.0f ? "true" : "false")
          << ",\"lateResults\":" << discarded << ",\"eyePairs\":" << draws
          << ",\"monoPairs\":" << mono << ",\"periodUs\":" << period << ",\"maxDepthAgeUs\":" << maxMapAge

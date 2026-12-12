@@ -207,8 +207,18 @@ def test_android_decoder():
         for i in range(len(sequence)):
             left, right = eyes[i, :, 0], eyes[i, :, 1]
             difference = float(np.mean(np.abs(left - right)))
+            observed = np.array([reports[i]["inverseDepthLow"], reports[i]["inverseDepthHigh"]])
+            # GL_NEAREST samples the centers of the 16 x 9 cells of packed half pairs.
+            grid = depths[i, 16::32].reshape(9, 256, 2)[:, 8::16].ravel()
+            bounds = np.sort(grid)[[len(grid) // 50, -1 - len(grid) // 50]]
+            if i == 1:  # The second picture shares a shot with the first.
+                bounds = first_bounds + 0.25 * (bounds - first_bounds)
+            if i == 0:
+                first_bounds = bounds
             print(json.dumps({"ptsUs": reports[i]["depthPtsUs"], "meanStereoDifference": difference,
+                              "vulkanDepthBounds": bounds.tolist(), "glesDepthBounds": observed.tolist(),
                               "meanRgbError": [float(np.mean(np.abs(eye - reference[i]))) for eye in (left, right)]}), flush=True)
+            assert np.max(np.abs(observed - bounds)) < np.ptp(depths[i]) * 0.05, "GLES sampled the wrong Vulkan depth map"
             assert difference > 0.001, "The two rendered eyes are identical"
             for eye in (left, right):
                 assert np.mean(np.abs(eye - reference[i])) < 0.09, "Wrong color frame or orientation in a depth view"
