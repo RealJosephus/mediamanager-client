@@ -13,8 +13,8 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
 
-final class FixtureDocuments {
-    static Uri publish(ContentResolver resolver, File source, String name, String mime) {
+public final class FixtureDocuments {
+    public static Uri publish(ContentResolver resolver, File source, String name, String mime) {
         ContentValues metadata = new ContentValues();
         metadata.put(MediaStore.Video.Media.DISPLAY_NAME, name);
         metadata.put(MediaStore.Video.Media.MIME_TYPE, mime);

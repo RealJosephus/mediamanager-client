@@ -2,10 +2,13 @@
 package dev.mediamanager.playback;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.graphics.PixelFormat;
 import android.hardware.HardwareBuffer;
 import android.media.Image;
 import android.media.ImageReader;
+import android.media.MediaFormat;
+import android.net.Uri;
 import android.opengl.EGL14;
 import android.opengl.EGLConfig;
 import android.opengl.EGLContext;
@@ -17,6 +20,7 @@ import android.os.StrictMode;
 import android.system.Os;
 import android.util.Log;
 import android.view.Surface;
+import dev.mediamanager.surfacetest.FixtureDocuments;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.ByteBuffer;
@@ -27,6 +31,7 @@ import org.json.JSONObject;
 public final class DepthPlaybackActivity extends Activity {
     private static final String TAG = "MMDepthPlayback";
     private static final int WIDTH = 512, HEIGHT = 288, PERIOD = 500000;
+    private Uri document;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -76,7 +81,30 @@ public final class DepthPlaybackActivity extends Activity {
         } finally {
             QuestDepth.closeModel(model);
         }
-        Log.i(TAG, "Passed libmpv stereo playback, seek and surface recreation");
+        document = FixtureDocuments.publish(getContentResolver(), new File(getFilesDir(), "continuous.mkv"),
+            "Depth session.mkv", "video/x-matroska");
+        Intent request = new Intent(this, DepthSessionActivity.class).setData(document)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .putExtra("width", WIDTH).putExtra("height", HEIGHT).putExtra("paused", true)
+            .putExtra("audioTrack", 1).putExtra("ownerPid", android.os.Process.myPid());
+        QuestActivity.configureDepth(request, files, MediaFormat.COLOR_STANDARD_BT709, MediaFormat.COLOR_RANGE_LIMITED,
+            40000, 1.0f);
+        runOnUiThread(() -> startActivityForResult(request, 1));
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent result) {
+        super.onActivityResult(requestCode, resultCode, result);
+        try {
+            require(requestCode == 1 && resultCode == RESULT_OK && result != null && document.equals(result.getData()),
+                "Missing immersive activity result");
+            require(result.getStringExtra("error") == null, result.getStringExtra("error"));
+            double position = result.getDoubleExtra("position", -1);
+            require(result.getBooleanExtra("paused", false) && position >= 7.5 && position <= 8.1
+                && result.getIntExtra("audioTrack", 0) == 1, "Wrong final movie state at " + position);
+            Log.i(TAG, "Passed libmpv stereo playback, seek and surface recreation, immersive return at " + position);
+        } finally {
+            getContentResolver().delete(document, null, null);
+        }
     }
 
     // Keep audio, MediaCodec and the renderer running together. The software GPU
@@ -253,7 +281,7 @@ public final class DepthPlaybackActivity extends Activity {
             + " " + PlaybackSurface.snapshot(player) + " " + PlaybackSurface.info(player));
     }
 
-    private static final class Display implements AutoCloseable {
+    static final class Display implements AutoCloseable {
         final EGLDisplay display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
         final EGLContext context;
         final EGLSurface surface;

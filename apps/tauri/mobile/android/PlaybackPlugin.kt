@@ -567,15 +567,9 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 "limited" -> MediaFormat.COLOR_RANGE_LIMITED
                 else -> 0
             }
-            request.putExtra("depthPlugin", plugin.id)
-                .putExtra("depthGraph", depth.graph.absolutePath).putExtra("depthWeights", depth.weights.absolutePath)
-                .putExtra("depthWidth", plugin.width).putExtra("depthHeight", plugin.height)
-                .putExtra("depthPreprocess", plugin.preprocess).putExtra("depthScene", plugin.scene)
-                .putExtra("depthNormalize", plugin.normalize).putExtra("depthDibr", plugin.dibr)
-                .putExtra("depthStandard", standard).putExtra("depthRange", range)
-                .putExtra("depthInput", depth.input).putExtra("depthOutput", depth.output)
-                .putExtra("depthPeriodUs", Math.round(1000000.0 / info.getDouble("sourceFps")).toInt().coerceAtLeast(1))
-                .putExtra("depthStrength", args.getJSONObject("depth").getDouble("strength").toFloat())
+            QuestActivity.configureDepth(request, depth, standard, range,
+                Math.round(1000000.0 / info.getDouble("sourceFps")).toInt().coerceAtLeast(1),
+                args.getJSONObject("depth").getDouble("strength").toFloat())
         }
         headsetNotice = null
         if (movie != null) {

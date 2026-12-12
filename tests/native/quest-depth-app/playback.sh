@@ -15,7 +15,8 @@ node --input-type=module -e '
   console.log(JSON.stringify({pluginId: "zipdepth", ...describeSpatialDepth()}));
 ' > "$out/assets/descriptor.json"
 javac --release 8 -classpath "$api" -d "$out/classes" \
-  apps/tauri/android/java/dev/mediamanager/playback/*.java apps/tauri/quest/*.java "$src/DepthPlaybackActivity.java"
+  apps/tauri/android/java/dev/mediamanager/playback/*.java apps/tauri/quest/*.java \
+  tests/native/android-app/FixtureDocuments.java "$src"/*.java
 jar cf "$out/classes.jar" -C "$out/classes" .
 "$sdk/d8" --min-api 29 --lib "$api" --output "$out" "$out/classes.jar"
 "$sdk/aapt2" link -I "$api" --manifest "$src/AndroidManifest.xml" -A "$out/assets" -o "$out/unsigned.apk"
@@ -67,6 +68,10 @@ ffmpeg -v error -stream_loop 3 -i "$out/sequence.mp4" -f lavfi -i "sine=f=660:r=
 adb push "$out/continuous.mkv" "$remote/continuous.mkv"
 adb shell "run-as $package sh -c 'cat > files/continuous.mkv' < $remote/continuous.mkv"
 adb logcat -c
+previous=$(adb shell getprop log.tag.MMDepthSoak | tr -d '\r')
+restore_log_level() { adb shell "setprop log.tag.MMDepthSoak '$previous'"; }
+trap restore_log_level EXIT
+adb shell setprop log.tag.MMDepthSoak DEBUG
 adb shell am start -W -n "$package/dev.mediamanager.playback.DepthPlaybackActivity"
 for attempt in {1..300}; do
   adb logcat -d -s MMDepthPlayback:I AndroidRuntime:E > "$out/playback.log"
@@ -75,6 +80,8 @@ for attempt in {1..300}; do
   sleep 2
 done
 cat "$out/playback.log"
+adb logcat -d -v raw -s MMDepthSoak:D > "$out/diagnostics.log"
+tail -2 "$out/diagnostics.log"
 if ! grep -Fq 'Passed libmpv stereo playback, seek and surface recreation' "$out/playback.log"; then
   adb logcat -d -b crash
   adb shell run-as "$package" tail -120 files/mpv.log
@@ -84,9 +91,11 @@ grep -Fq 'Reopened the verified model without network access' "$out/playback.log
 adb exec-out run-as "$package" cat files/eyes.rgba > "$out/mpv.rgba"
 adb exec-out run-as "$package" cat files/large.rgba > "$out/large.rgba"
 adb exec-out run-as "$package" cat files/continuous.rgba > "$out/continuous.rgba"
+adb exec-out run-as "$package" cat files/session.rgba > "$out/session.rgba"
 adb pull "$remote/eyes.rgba" "$out/ndk.rgba"
 "$RUNNER_TEMP/depth-env/bin/python" - "$out" <<'PY'
 from pathlib import Path
+import json
 import numpy as np
 import sys
 out = Path(sys.argv[1])
@@ -102,6 +111,25 @@ continuous = np.fromfile(out / "continuous.rgba", dtype=np.uint8).reshape(2, 288
 assert np.array_equal(continuous[0], continuous[1]), "Rewinding continuous playback left a previous frame in the eyes"
 assert np.any(continuous[0, :, 0, :, :3] != continuous[0, :, 1, :, :3]), "The moving fixture never produced stereo"
 print("Rewinding 25 fps playback restored the opening eye pair byte for byte")
+assert (out / "session.rgba").read_bytes() == continuous[0].tobytes(), "Document handoff changed the eye pair"
+rows = [json.loads(line) for line in (out / "diagnostics.log").read_text().splitlines() if line.startswith("{")]
+assert rows and rows[0]["paused"] and rows[0]["depthPtsUs"] == rows[0]["picturePtsUs"] == 0, rows[:1]
+assert rows[0]["inverseDepthHigh"] > rows[0]["inverseDepthLow"] > 0
+assert len({r["sessionNs"] for r in rows}) == 1
+for row in rows:
+    assert row["xrFrames"] == 0 and row["interruptions"] == 0
+    assert row["depthActive"] and row["plugin"] == "zipdepth" and row["hardwareDecoder"] == "mediacodec"
+    assert (row["sourceWidth"], row["sourceHeight"], row["modelWidth"], row["modelHeight"]) == (512, 288, 512, 288)
+    assert row["periodUs"] == row["audioDelayUs"] == row["subtitleDelayUs"] == 40000, row
+    assert row["userAudioDelayUs"] == row["userSubtitleDelayUs"] == 0
+    assert 0 <= row["thermalStatus"] <= 6 and 0 <= row["maxDepthAgeUs"] <= 80000
+    assert 0 <= row["lateResults"] <= row["completed"] <= row["submitted"] <= row["captured"]
+    if row["depthPtsUs"] is not None:
+        assert 0 <= row["picturePtsUs"] - row["depthPtsUs"] <= 80000
+moving = [r for r in rows if not r["paused"] and r["audioPtsUs"] is not None]
+assert len(moving) >= 8 and moving[-1]["audioPtsUs"] - moving[0]["audioPtsUs"] > 5000000
+assert moving[-1]["picturePtsUs"] > 6500000 and moving[-1]["cuts"] >= 4
+print("Verified MediaStore handoff and", len(rows), "Android playback observations with zero XR frames")
 large = np.fromfile(out / "large.rgba", dtype=np.uint8).reshape(3, 576, 2, 1024, 4)[..., :3].astype(np.float32)
 changes = np.abs(large[0] - large[2])
 print("Repeated 1024x576 RGB max, mean, changed samples:", changes.max(), changes.mean(), np.count_nonzero(changes))
@@ -113,4 +141,4 @@ for pair in large:
 assert np.array_equal(large[0], large[2]), "The repeated movie frame changed after the caption cleared"
 print("Both 1024x576 eyes preserve single source scanlines with 512x288 depth and an independent caption layer")
 PY
-echo 'Verified a cold HTTPS model install and offline restart, libmpv, MediaCodec, continuous 25 fps input, backward seeks, surface recreation, timed audio, spatial captions and 1024x576 eyes.' >> "$GITHUB_STEP_SUMMARY"
+echo 'Verified a cold HTTPS model install and offline restart, libmpv, MediaCodec, continuous 25 fps input, backward seeks, surface recreation, timed audio, spatial captions, 1024x576 eyes and a separate immersive playback process. No XR compositor is present.' >> "$GITHUB_STEP_SUMMARY"

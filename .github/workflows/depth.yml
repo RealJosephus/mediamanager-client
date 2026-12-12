@@ -24,6 +24,7 @@ on:
       - 'apps/tauri/quest/**'
       - 'tests/native/quest-depth-*'
       - 'tests/native/quest-depth-app/**'
+      - 'tests/native/android-app/FixtureDocuments.java'
       - 'tests/native/android_install.py'
       - '.github/actions/android-player/action.yml'
       - 'apps/tauri/android/**'

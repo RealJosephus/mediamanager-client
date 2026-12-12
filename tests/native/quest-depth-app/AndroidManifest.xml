@@ -5,5 +5,7 @@
                  android:debuggable="true" android:extractNativeLibs="false">
         <activity android:name="dev.mediamanager.playback.DepthPlaybackActivity" android:exported="true"
                   android:configChanges="keyboardHidden|orientation|screenSize"/>
+        <activity android:name="dev.mediamanager.playback.DepthSessionActivity" android:exported="false"
+                  android:process=":immersive" />
     </application>
 </manifest>

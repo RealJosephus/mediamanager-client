@@ -202,13 +202,25 @@ public class QuestActivity extends Activity {
         if (toneMap || dolbyVision) PlaybackSurface.headsetToneMap(player, dolbyVision);
     }
 
-    private boolean presentVideo(boolean depthActive) {
+    static void configureDepth(Intent request, DepthModelFiles files, int standard, int range, int periodUs, float strength) {
+        DepthPluginAssets plugin = files.plugin;
+        request.putExtra("depthPlugin", plugin.id)
+            .putExtra("depthGraph", files.graph.getAbsolutePath()).putExtra("depthWeights", files.weights.getAbsolutePath())
+            .putExtra("depthWidth", plugin.width).putExtra("depthHeight", plugin.height)
+            .putExtra("depthPreprocess", plugin.preprocess).putExtra("depthScene", plugin.scene)
+            .putExtra("depthNormalize", plugin.normalize).putExtra("depthDibr", plugin.dibr)
+            .putExtra("depthStandard", standard).putExtra("depthRange", range)
+            .putExtra("depthInput", files.input).putExtra("depthOutput", files.output)
+            .putExtra("depthPeriodUs", periodUs).putExtra("depthStrength", strength);
+    }
+
+    final boolean presentVideo(boolean depthActive) {
         try { return depthRenderer != 0 ? QuestDepth.present(depthRenderer, depthActive) : panorama != null && panorama.present(); }
         catch (RuntimeException error) { failure = error.toString(); return false; }
     }
 
     // Called after xrEndFrame while the opt-in device recorder is attached. No paths or media titles are logged.
-    private void recordDepth(long xrFrames, long interruptions) {
+    final void recordDepth(long xrFrames, long interruptions) {
         if (depthRenderer == 0 || player == 0) return;
         try {
             long start = System.nanoTime();
