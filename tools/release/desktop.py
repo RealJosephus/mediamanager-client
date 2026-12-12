@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -31,6 +32,40 @@ def verify_msys_source(msys, source):
             {"REVKEYSIG", "EXPKEYSIG", "EXPSIG", "BADSIG", "ERRSIG"}.intersection(tags)):
         raise ValueError(f"Untrusted MSYS2 source signature for {source.name}: {tags}")
     source.with_suffix(source.suffix + ".verification").write_text(result + "\n", encoding="utf-8")
+
+
+def upstream_licenses(sources, label, distribution):
+    """Read top-level license files, never unpack paths or follow links from a source tarball."""
+    refs = []
+    with tarfile.open(fileobj=distribution, mode="r|*") as archive:
+        for item in archive:
+            parts = Path(item.name).parts
+            if (not item.isfile() or not parts or ".." in parts or len(parts) > 2
+                    or not re.match(r"^(?:licen[cs]es?|copying|unlicense)(?:$|[._ -])", parts[-1], re.I)
+                    or item.size > 4 * 1024 * 1024):
+                continue
+            body = archive.extractfile(item).read()
+            if body.strip() and b"\0" not in body:
+                refs.append(sources.license(label + "/" + item.name, body))
+    return refs
+
+
+def msys_source_licenses(sources, directory, name, row):
+    # A legacy pacman license label (e.g. "LGPL") does not identify a specific SPDX text.
+    source = directory / row["sourcePackage"]
+    if source.parent != directory or digest(source) != row["sha256"]:
+        raise ValueError(f"MSYS2 source archive changed for {name}")
+    msys = Path(os.environ["UCRT_RUNTIME"]).parents[1]
+    verify_msys_source(msys, source)
+    refs = []
+    with source.open("rb") as signed, tempfile.TemporaryFile() as uncompressed:
+        subprocess.run([msys / "usr/bin/zstd.exe", "-dc"], stdin=signed, stdout=uncompressed, check=True)
+        uncompressed.seek(0)
+        with tarfile.open(fileobj=uncompressed, mode="r:") as outer:
+            for item in outer:
+                if item.isfile() and re.search(r"\.(?:tar(?:\.(?:gz|bz2|xz))?|tgz|tbz2|txz)$", item.name, re.I):
+                    refs.extend(upstream_licenses(sources, name + "/" + item.name, outer.extractfile(item)))
+    return refs
 
 
 def windows(executable, prefix, output, evidence):

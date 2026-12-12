@@ -1,8 +1,10 @@
 """Verify that release provenance is tied to a single linked host and its actual bytes."""
 import hashlib
+import io
 import json
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -12,7 +14,7 @@ from unittest.mock import patch
 TOOLS = Path(__file__).resolve().parents[2] / "tools/release"
 sys.path.insert(0, str(TOOLS))
 from cargo_layout import asset_directories, release_fingerprints
-from desktop import verify_msys_source
+from desktop import upstream_licenses, verify_msys_source
 from native import apple_linked_objects
 from registries import maven_licenses
 from sources import Sources
@@ -23,6 +25,23 @@ class ReleaseInputs(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+
+    def test_msys_upstream_license_excludes_vendored_texts_and_nonlicenses(self):
+        compressed = io.BytesIO()
+        with tarfile.open(fileobj=compressed, mode="w:gz") as archive:
+            for name in ("package/COPYING", "package/third-party/LICENSE", "package/NOTICE", "../COPYING", "package/AUTHORS"):
+                item = tarfile.TarInfo(name)
+                item.size = len(name)
+                archive.addfile(item, io.BytesIO(name.encode()))
+            link = tarfile.TarInfo("package/LICENSE")
+            link.type = tarfile.SYMTYPE
+            link.linkname = "third-party/LICENSE"
+            archive.addfile(link)
+        compressed.seek(0)
+        sources = Sources(self.root / "output", self.root / "cache")
+        ref, = upstream_licenses(sources, "msys/source.tar.gz", compressed)
+        self.assertEqual((sources.output / ref).read_bytes(), b"package/COPYING")
+        self.assertEqual(next(iter(sources.texts.values()))["attributions"], ["msys/source.tar.gz/package/COPYING"])
 
     def test_link_evidence_is_limited_to_the_apple_object_table(self):
         path = self.root / "host.linkmap"

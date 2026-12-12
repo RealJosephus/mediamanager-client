@@ -10,6 +10,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+from desktop import msys_source_licenses
 from native import ANDROID, native
 from payload import Payload, measured
 from registries import SPDX, cargo, gradle, license_expression, npm, npm_packages, pods, spdx_texts, verify_pnpm
@@ -284,7 +285,9 @@ def package(args, output):
     for lock in (args.evidence / "desktop").glob("*-packages.json"):
         for name, row in json.loads(lock.read_bytes()).items():
             bodies = license_expression(sources, texts, name, row.get("license"))
-            if not bodies and not any(p.is_file() for p in (args.evidence / "desktop/licenses" / name).rglob("*")):
+            if bodies or any(p.is_file() and p.stat().st_size for p in (args.evidence / "desktop/licenses" / name).rglob("*")):
+                continue
+            if lock.name != "msys2-packages.json" or not msys_source_licenses(sources, lock.parent, name, row):
                 raise ValueError(f"No license text for packaged desktop dependency {name}")
     installed = npm(sources, args.store, texts)
     binaries = web_inputs(sources, target, args.web, installed, payload, texts)
