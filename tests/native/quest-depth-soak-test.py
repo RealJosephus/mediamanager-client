@@ -15,6 +15,7 @@ def sample(second):
     queued = 90_000_000_000 + pts * 1000
     return dict(sessionNs=10, uptimeNs=queued, audioSampleNs=queued + 4_000_000, audioSampleSpanNs=80_000,
                 pictureQueuedNs=queued, audioPtsUs=pts + 5000, picturePtsUs=pts, depthPtsUs=pts - 16_666,
+                inverseDepthLow=0.1, inverseDepthHigh=0.6 + 0.1 * (second % 2),
                 plugin="zipdepth", modelWidth=512, modelHeight=288, hardwareDecoder="mediacodec",
                 sourceWidth=1920, sourceHeight=1080, depthActive=True, discontinuities=0, lateResults=second // 20,
                 totalInferenceMs=second * 25 * 15, maxInferenceMs=20, totalPresentationThreadMs=second * 90 * 2,
@@ -79,14 +80,25 @@ class ObservationTests(unittest.TestCase):
         self.assertEqual(result["meanCaptureToQueueMs"], 17)
         self.assertEqual(result["framesPerSecond"]["completed"], 25)
         self.assertEqual(result["stereoPairs"], 1800 * 60 - 360)
+        self.assertEqual(result["depthRangeChanges"], 1800)
+        self.assertEqual(result["nonflatDepthSamples"], 1801)
         self.assertEqual(result["maxAbsoluteAudioToQueueUs"], 1000)
         self.assertEqual(result["maxAbsoluteAudioToQueueWithReadUncertaintyUs"], 1040)
         self.assertIsNotNone(soak["LOG_LINE"].match('1796900000.123  3456  3457 D MMDepthSoak: {"sessionNs":10}'))
+
+    def test_rejects_flat_or_stale_depth_despite_advancing_clocks(self):
+        for high in (0.1, 0.9):
+            run = soak["Observation"]()
+            for second in range(0, 1801, 3):
+                run.add({**sample(second), "inverseDepthHigh": high})
+            with self.assertRaisesRegex(ValueError, "non-flat depth"):
+                soak["check_result"](run.result())
 
     def test_rejects_restarts_stalled_inference_and_unmeasured_clocks(self):
         for change in (dict(sessionNs=20), dict(uptimeNs=sample(9)["uptimeNs"]), dict(audioPtsUs=None),
                        dict(completed=1), dict(monoPairs=60), dict(depthPtsUs=0), dict(interruptions=1),
                        dict(discontinuities=1, cuts=1), dict(depthActive=False), dict(sourceWidth=3840),
+                       dict(inverseDepthLow=-1), dict(inverseDepthHigh=0), dict(inverseDepthHigh=float("nan")),
                        dict(submitted=999), dict(thermalStatus=-1), dict(totalInferenceMs=float("nan"))):
             with self.subTest(change=change):
                 run = soak["Observation"]()

@@ -18,6 +18,7 @@ public:
     bool present(bool depthActive);
     std::string diagnostics() const;
     std::optional<std::int64_t> displayedDepthPts() const { return shownDepth; }
+    std::optional<std::int64_t> capturedPicturePts() const { return pictures[nextPicture ^ 1].pts; }
 
 private:
     using Clock = std::chrono::steady_clock;

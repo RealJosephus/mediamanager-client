@@ -200,6 +200,10 @@ def test_android_decoder():
         restored, = [json.loads(line.removeprefix("Restored stereo ")) for line in result.stdout.splitlines() if line.startswith("Restored stereo ")]
         assert restored["eyePairs"] == reports[-1]["eyePairs"] + 2 and restored["monoPairs"] == reports[-1]["monoPairs"] + 1
         assert restored["submitted"] == len(sequence) and restored["depthPtsUs"] == reports[-1]["depthPtsUs"]
+        replay, = [json.loads(line.removeprefix("Rewound stereo ")) for line in result.stdout.splitlines() if line.startswith("Rewound stereo ")]
+        assert replay["captured"] == 2 * len(sequence) and replay["discontinuities"] == 1 and replay["cuts"] == 4
+        assert replay["depthPtsUs"] == replay["picturePtsUs"] == reports[-1]["picturePtsUs"]
+        assert replay["completed"] == replay["submitted"] and replay["lateResults"] > restored["lateResults"]
         eyes_file = Path(work) / "eyes.rgba"
         subprocess.run(["adb", "pull", f"{remote}/eyes.rgba", eyes_file], check=True)
         eyes = np.fromfile(eyes_file, dtype=np.uint8).reshape(4, 288, 2, 512, 4)[..., :3].astype(np.float32) / 255

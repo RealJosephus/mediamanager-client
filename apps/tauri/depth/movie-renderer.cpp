@@ -247,8 +247,7 @@ void MovieRenderer::collect() {
         ++discarded;
         return;
     }
-    // Acquire the sibling only after Vulkan has released this image to the foreign queue.
-    // A driver can cache the texture contents at the time of the EGLImage binding.
+    // The acquired Android swapchain image can be a different allocation on each frame.
     glActiveTexture(GL_TEXTURE0);
     importTexture(display, worker.resultBuffer(), GL_TEXTURE_2D, rawTexture, GL_NEAREST);
     sampleGrid(rawTexture, sampleTexture);

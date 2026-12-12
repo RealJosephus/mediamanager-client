@@ -94,8 +94,10 @@ int run_depth_presentation(const ncnn::VulkanDevice& gpu, char** args) {
         }
         throw std::runtime_error("No eye pair with the decoded picture's PTS: " + renderer.diagnostics());
     };
+    std::vector<char> opening;
     decode_movie(args[6], renderer.inputWindow(), [&](int index, int64_t pts, AMediaFormat*, AMediaFormat*) {
         const auto stereo = renderEyes(true, pts);
+        if (index == 0) opening = stereo;
         std::cout << "Stereo frame " << renderer.diagnostics() << std::endl;
         pairs.write(stereo.data(), stereo.size());
         check(pairs.good(), "Writing the rendered eyes failed");
@@ -108,6 +110,26 @@ int run_depth_presentation(const ncnn::VulkanDevice& gpu, char** args) {
             check(renderEyes(true, pts) == stereo, "Re-enabling depth must restore the paused stereo picture");
             std::cout << "Restored stereo " << renderer.diagnostics() << std::endl;
         }
+    });
+    // Rewind against the same live renderer and let the next two cuts overtake the worker.
+    // Wait only for acquisition, so old results really arrive during a different shot.
+    decode_movie(args[6], renderer.inputWindow(), [&](int index, int64_t pts, AMediaFormat*, AMediaFormat*) {
+        if (index == 3) {
+            check(renderEyes(true, pts) == opening, "An old inference leaked into the repeated picture after rewind");
+            std::cout << "Rewound stereo " << renderer.diagnostics() << std::endl;
+            return;
+        }
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        do {
+            renderer.present(true);
+            AImage* image = nullptr;
+            const auto status = AImageReader_acquireLatestImage(raw, &image);
+            std::unique_ptr<AImage, spatial_depth::DeleteImage> hold(image);
+            check(status == AMEDIA_OK || status == AMEDIA_IMGREADER_NO_BUFFER_AVAILABLE, "Cannot drain the eye surface during rewind");
+            if (renderer.capturedPicturePts() == pts) return;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        } while (std::chrono::steady_clock::now() < deadline);
+        throw std::runtime_error("No decoded picture during rewind: " + renderer.diagnostics());
     });
     return 0;
 }

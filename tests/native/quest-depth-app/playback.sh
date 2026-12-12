@@ -38,6 +38,12 @@ for name in $(jq -r '.ncnn.graph.file, .ncnn.weights.file' "$metadata"); do
   adb shell "run-as $package sh -c 'cat > $cache/$name' < $remote/$name"
 done
 adb shell "run-as $package sh -c 'cat > files/sequence.mp4' < $remote/sequence.mp4"
+adb pull "$remote/sequence.mp4" "$out/sequence.mp4"
+# A one-scanline grating cannot survive a round trip through the smaller inference tensor.
+ffmpeg -v error -i "$out/sequence.mp4" -vf "scale=1024:576:flags=lanczos,drawbox=y=32:h=32:color=gray:t=fill,geq=lum='if(between(Y,32,63),16+219*mod(Y,2),lum(X,Y))':cb='cb(X,Y)':cr='cr(X,Y)'" \
+  -threads 1 -c:v libx264 -profile:v baseline -qp 12 -g 1 -bf 0 -colorspace bt709 -color_range tv "$out/large.mp4"
+adb push "$out/large.mp4" "$remote/large.mp4"
+adb shell "run-as $package sh -c 'cat > files/large.mp4' < $remote/large.mp4"
 adb logcat -c
 adb shell am start -W -n "$package/dev.mediamanager.playback.DepthPlaybackActivity"
 for attempt in {1..300}; do
@@ -53,9 +59,11 @@ if ! grep -Fq 'Passed libmpv stereo playback, seek and surface recreation' "$out
   exit 1
 fi
 adb exec-out run-as "$package" cat files/eyes.rgba > "$out/mpv.rgba"
+adb exec-out run-as "$package" cat files/large.rgba > "$out/large.rgba"
 adb pull "$remote/eyes.rgba" "$out/ndk.rgba"
-python3 - "$out" <<'PY'
+"$RUNNER_TEMP/depth-env/bin/python" - "$out" <<'PY'
 from pathlib import Path
+import numpy as np
 import sys
 out = Path(sys.argv[1])
 expected, actual = ((out / filename).read_bytes() for filename in ("ndk.rgba", "mpv.rgba"))
@@ -66,5 +74,11 @@ for i, frame in enumerate([0, 2, 0, 0]):
     observed = actual[i * size:(i + 1) * size]
     assert reference == observed, f"libmpv and MediaCodec eyes differ on observation {i}, frame {frame}"
 print("All four libmpv eye pairs match the direct MediaCodec renderer byte for byte")
+large = np.fromfile(out / "large.rgba", dtype=np.uint8).reshape(576, 2, 1024, 4)[..., :3].astype(np.float32)
+for eye in range(2):
+    rows = large[34:62, eye, 64:-64].mean(axis=(1, 2))
+    assert rows[::2].max() < 24 and rows[1::2].min() > 230, (eye, rows)
+assert np.mean(np.abs(large[64:, 0] - large[64:, 1])) > 0.255
+print("Both 1024x576 eyes preserve single source scanlines with 512x288 depth")
 PY
 echo 'Verified the installed depth plugin with libmpv, MediaCodec, a backward seek and a recreated surface.' >> "$GITHUB_STEP_SUMMARY"

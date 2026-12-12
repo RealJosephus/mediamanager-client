@@ -246,7 +246,7 @@ jobs:
           {
             echo "Android 16 emulator, 16 KiB pages, commit $GITHUB_SHA"
             echo '~~~'
-            grep -E '^Stereo (device|frame)|^Restored stereo|meanStereoDifference' "$RUNNER_TEMP/depth-android.log"
+            grep -E '^Stereo (device|frame)|^(Restored|Rewound) stereo|meanStereoDifference' "$RUNNER_TEMP/depth-android.log"
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"

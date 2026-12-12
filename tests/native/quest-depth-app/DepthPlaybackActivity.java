@@ -53,27 +53,30 @@ public final class DepthPlaybackActivity extends Activity {
         DepthModelFiles files = DepthModelFiles.install(getFilesDir(), assets, plugin, () -> false);
         long model = QuestDepth.openModel(files.graph.getPath(), files.weights.getPath(), files.input, files.output,
             plugin.width, plugin.height, getAssets(), plugin.preprocess, 1, 2);
-        try (FileOutputStream pairs = openFileOutput("eyes.rgba", MODE_PRIVATE)) {
-            play(model, plugin, pairs, new int[]{0, 2, 0});
-            play(model, plugin, pairs, new int[]{0});
+        try (FileOutputStream pairs = openFileOutput("eyes.rgba", MODE_PRIVATE);
+             FileOutputStream large = openFileOutput("large.rgba", MODE_PRIVATE)) {
+            play(model, plugin, pairs, "sequence.mp4", WIDTH, HEIGHT, 0, 2, 0);
+            play(model, plugin, pairs, "sequence.mp4", WIDTH, HEIGHT, 0);
+            play(model, plugin, large, "large.mp4", 2 * WIDTH, 2 * HEIGHT, 0);
         } finally {
             QuestDepth.closeModel(model);
         }
     }
 
-    private void play(long model, DepthPluginAssets plugin, FileOutputStream pairs, int[] frames) throws Exception {
+    private void play(long model, DepthPluginAssets plugin, FileOutputStream pairs, String movie,
+                      int width, int height, int... frames) throws Exception {
         try (Display display = new Display();
-             ImageReader output = ImageReader.newInstance(2 * WIDTH, HEIGHT, PixelFormat.RGBA_8888, 4,
+             ImageReader output = ImageReader.newInstance(2 * width, height, PixelFormat.RGBA_8888, 4,
                  HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN)) {
             long renderer = QuestDepth.openRenderer(model, getAssets(), plugin.scene, plugin.normalize, plugin.dibr,
-                output.getSurface(), WIDTH, HEIGHT, PERIOD, 1.0f);
+                output.getSurface(), width, height, PERIOD, 1.0f);
             Surface input = null;
             long player = 0;
             try {
                 input = QuestDepth.inputSurface(renderer);
                 player = PlaybackSurface.attach(input, null, false);
-                QuestActivity.configureVideo(player, WIDTH, HEIGHT, false, false);
-                PlaybackSurface.loadTracksAtDelay(player, new File(getFilesDir(), "sequence.mp4").getPath(), 0, true, -1, 0, PERIOD);
+                QuestActivity.configureVideo(player, width, height, false, false);
+                PlaybackSurface.loadTracksAtDelay(player, new File(getFilesDir(), movie).getPath(), 0, true, -1, 0, PERIOD);
                 for (int i = 0; i < frames.length; ++i) {
                     int pts = frames[i] * PERIOD;
                     if (i > 0) PlaybackSurface.seekTo(player, pts / 1000000.0);
@@ -104,12 +107,12 @@ public final class DepthPlaybackActivity extends Activity {
                             && Math.abs(status.getDouble("time") - pts / 1000000.0) < 0.01, "Wrong playback clock " + status);
                         require("mediacodec_embed".equals(info.getString("output"))
                             && "mediacodec".equals(info.getString("hardwareDecoder")), "Wrong decoder path " + info);
-                        require(image.getWidth() == 2 * WIDTH && image.getHeight() == HEIGHT, "Unexpected eye-pair size");
+                        require(image.getWidth() == output.getWidth() && image.getHeight() == output.getHeight(), "Unexpected eye-pair size");
                         Image.Plane plane = image.getPlanes()[0];
                         require(plane.getPixelStride() == 4, "Unexpected pixel layout");
                         ByteBuffer data = plane.getBuffer();
-                        byte[] row = new byte[8 * WIDTH];
-                        for (int y = 0; y < HEIGHT; ++y) {
+                        byte[] row = new byte[4 * image.getWidth()];
+                        for (int y = 0; y < image.getHeight(); ++y) {
                             data.position(y * plane.getRowStride());
                             data.get(row);
                             pairs.write(row);

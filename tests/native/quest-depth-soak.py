@@ -44,6 +44,8 @@ class Observation:
         self.samples = 0
         self.max_offset_us = self.max_error_bound_us = 0
         self.thermal = set()
+        self.depth_range = None
+        self.depth_changes = self.nonflat_samples = 0
 
     def add(self, row):
         if self.first is None:
@@ -68,6 +70,16 @@ class Observation:
         require(row["periodUs"] > 0 and 0 <= row["maxDepthAgeUs"] <= 2 * row["periodUs"], "Stale depth reached presentation")
         if row["depthPtsUs"] is not None:
             require(0 <= row["picturePtsUs"] - row["depthPtsUs"] <= 2 * row["periodUs"], "Invalid presented depth timestamp")
+            bounds = row.get("inverseDepthLow"), row.get("inverseDepthHigh")
+            require(all(type(value) in (float, int) and math.isfinite(value) for value in bounds)
+                    and 0 <= bounds[0] <= bounds[1] <= 65504, "Invalid sampled inverse depth")
+            # A fade or black frame can legitimately have no disparity. Never count it
+            # as evidence that the texture changed between two different movie frames.
+            if bounds[1] - bounds[0] > 1e-5:
+                self.nonflat_samples += 1
+                if self.depth_range is not None and bounds != self.depth_range:
+                    self.depth_changes += 1
+                self.depth_range = bounds
         if self.last is not None:
             delta = row["uptimeNs"] - self.last["uptimeNs"]
             require(0 < delta <= 3_000_000_000, "Missing continuous device samples")
@@ -108,6 +120,7 @@ class Observation:
             "maxSessionCaptureToQueueMs": b["maxDeliveryMs"],
             "movieSeconds": (b["picturePtsUs"] - a["picturePtsUs"]) / 1e6,
             "samples": self.samples, "sceneCuts": b["cuts"] - a["cuts"],
+            "nonflatDepthSamples": self.nonflat_samples, "depthRangeChanges": self.depth_changes,
             "thermalStates": sorted(self.thermal), "maxDepthAgeUs": b["maxDepthAgeUs"],
             "maxAbsoluteAudioToQueueUs": self.max_offset_us,
             "maxAbsoluteAudioToQueueWithReadUncertaintyUs": self.max_error_bound_us,
@@ -117,6 +130,7 @@ class Observation:
 def check_result(result):
     require(result["elapsedSeconds"] >= REQUIRED_NS / 1e9, "Incomplete device coverage")
     require(result["sceneCuts"] > 0, "The sample did not exercise a scene-cut reset")
+    require(result["depthRangeChanges"] > 0, "GLES never sampled a changing non-flat depth map")
     require(result["maxAbsoluteAudioToQueueWithReadUncertaintyUs"] < 15_000,
             "Audio-to-stereo-queue alignment exceeded the 15 ms target")
 

@@ -8,6 +8,7 @@ bool MovieInference::supported(const ncnn::VulkanDevice& device) {
     // Both ncnn paths produce a pair of IEEE half values per 32-bit word.
     // SharedDepth verifies the actual buffer layout before the GPU transfer.
     return (device.info.support_fp16_storage() || device.info.support_fp16_packed()) && device.info.support_ycbcr_conversion() &&
+        device.info.support_VK_KHR_swapchain() &&
         device.info.support_VK_ANDROID_external_memory_android_hardware_buffer() && device.info.support_VK_EXT_queue_family_foreign();
 }
 
@@ -104,5 +105,6 @@ void MovieInference::infer(const MovieImage& image) {
     if (depth.elembits() == 32) gpu.convert_packing(depth, half, 1, 2, commands, model.options());
     output.record(commands, depth.elembits() == 32 ? half : depth);
     if (commands.submit_and_wait() != 0) throw std::runtime_error("Depth inference submission failed");
+    output.publish();
 }
 }
