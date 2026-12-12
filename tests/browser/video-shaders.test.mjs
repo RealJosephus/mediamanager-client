@@ -109,6 +109,96 @@ test('packaged player applies selected WebGPU passes to decoded frames and resto
   t.diagnostic('FSR / direct mean byte difference ' + difference.toFixed(3));
 });
 
+test('a separate site renders its original MSE video with no frame transport, stops on EME and forgets the next document', async t => {
+  const host = await shaderPage(t);
+  const site = await host.context().browser().newPage();
+  const renderer = await site.context().newCDPSession(site);
+  const errors = [], requests = [];
+  site.on('pageerror', e => errors.push(e.message));
+  const media = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=8',
+    '-t', '12', '-c:v', 'libvpx', '-threads', '1', '-an', '-f', 'webm', 'pipe:1']);
+  const origin = 'https://player.example.org';
+  await site.route('**/*', route => {
+    const url = route.request().url();
+    requests.push(url);
+    if (url === origin + '/segments') return route.fulfill({ contentType: 'video/webm', body: media });
+    return route.fulfill({ contentType: 'text/html', headers: {
+      'Content-Security-Policy': "script-src 'none'; require-trusted-types-for 'script'; connect-src 'self'; media-src blob:",
+    }, body: '<!doctype html><main style="position:relative;margin:20px"><video width="384" height="216" muted></video></main>' });
+  });
+  const lengths = [];
+  await host.exposeFunction('exchange', async (tab, expression) => {
+    assert.equal(tab, 'owned');
+    assert.ok(Buffer.byteLength(expression) <= 512 * 1024);
+    const evaluated = await renderer.send('Runtime.evaluate', { expression, returnByValue: true });
+    assert.ok(!evaluated.exceptionDetails, evaluated.exceptionDetails?.exception?.description);
+    const reply = evaluated.result.value;
+    lengths.push(reply?.length ?? 0);
+    return reply;
+  });
+  const source = await host.evaluate(async () => {
+    const { viewportFrames } = await import('/src/viewport-frames.ts');
+    window.activation = new AbortController();
+    window.videoService = viewportFrames(window.exchange, activation.signal);
+    return videoService.frames.initialization;
+  });
+  await site.addInitScript({ content: source });
+  await site.goto(origin + '/movie');
+  await site.evaluate(async () => {
+    const video = document.querySelector('video');
+    window.original = video;
+    const mse = new MediaSource();
+    video.src = URL.createObjectURL(mse);
+    await new Promise(resolve => mse.addEventListener('sourceopen', resolve, { once: true }));
+    const buffer = mse.addSourceBuffer('video/webm; codecs="vp8"');
+    const done = new Promise(resolve => buffer.addEventListener('updateend', resolve, { once: true }));
+    buffer.appendBuffer(await fetch('/segments').then(r => r.arrayBuffer()));
+    await done;
+    mse.endOfStream();
+    await video.play();
+    video.pause();
+  });
+  const video = site.locator('video'), output = site.locator('.video-shader-output');
+  const original = await video.screenshot();
+  const inspect = () => host.evaluate(() => videoService.frames.inspect('owned'));
+  const select = () => host.evaluate(() => videoService.frames.select('owned', 'webgpu-canvas'));
+  assert.equal((await inspect()).status, 'available');
+  assert.equal((await select()).active, true);
+  const plan = { ...listVideoShaderPasses().find(item => item.id === 'fsr1'), pluginId: 'shader-pack' };
+  await host.evaluate(async plan => {
+    const target = videoService.target('owned');
+    await target.tier();
+    window.render = () => target.apply(plan, true, new AbortController().signal, () => { window.failed = true; });
+    try { await target.apply(plan, false, new AbortController().signal, () => {}); }
+    catch { window.denied = true; }
+    await render();
+  }, plan);
+  assert.equal(await host.evaluate(() => window.denied), true);
+  await output.waitFor({ state: 'visible', timeout: 10000 });
+  assert.deepEqual(await output.evaluate(el => [el.width, el.height]), [256, 144]);
+  assert.deepEqual(await video.boundingBox(), await output.boundingBox());
+  const difference = delta(original, await video.screenshot());
+  assert.ok(difference > 0.4 && difference < 20, 'Viewport FSR / direct difference ' + difference);
+  assert.equal((await inspect()).target, 'webgpu-canvas');
+  await video.evaluate(el => new Promise(resolve => {
+    el.addEventListener('seeked', () => resolve(), { once: true });
+    el.currentTime = 6;
+  }));
+  await output.waitFor({ state: 'visible', timeout: 10000 });
+  assert.ok(delta(original, await video.screenshot()) > 1);
+  await video.evaluate(el => el.dispatchEvent(new Event('encrypted')));
+  await output.waitFor({ state: 'detached' });
+  assert.equal((await inspect()).status, 'protected');
+  assert.deepEqual(await select(), { active: false, protectedContentBypassed: true });
+  assert.ok(await video.evaluate(el => el === original && el.readyState >= 2 && el.currentSrc.startsWith('blob:')));
+  assert.deepEqual(requests.filter(url => !url.endsWith('favicon.ico')), [origin + '/movie', origin + '/segments']);
+  await site.goto(origin + '/next');
+  assert.equal(await inspect(), undefined);
+  assert.ok(lengths.length > 4 && Math.max(...lengths) < 1024);
+  assert.equal(await host.evaluate(() => !!videoService.target('owned') || !!window.failed), false);
+  assert.deepEqual(errors, []);
+});
+
 test('all packaged compute graphs render; C4F16 agrees with the upstream ONNX model', async t => {
   const page = await shaderPage(t);
   const frames = await page.evaluate(async passes => {
