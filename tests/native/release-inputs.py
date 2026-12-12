@@ -14,10 +14,10 @@ from unittest.mock import patch
 TOOLS = Path(__file__).resolve().parents[2] / "tools/release"
 sys.path.insert(0, str(TOOLS))
 from cargo_layout import asset_directories, release_fingerprints
-from desktop import upstream_licenses, verify_msys_source
+from desktop import msys_git_licenses, upstream_licenses, verify_msys_source
 from native import apple_linked_objects
 from registries import maven_licenses, maven_source_notices
-from sources import Sources
+from sources import Sources, git
 
 
 class ReleaseInputs(unittest.TestCase):
@@ -42,6 +42,35 @@ class ReleaseInputs(unittest.TestCase):
         ref, = upstream_licenses(sources, "msys/source.tar.gz", compressed)
         self.assertEqual((sources.output / ref).read_bytes(), b"package/COPYING")
         self.assertEqual(next(iter(sources.texts.values()))["attributions"], ["msys/source.tar.gz/package/COPYING"])
+
+    def test_msys_split_package_uses_only_the_pinned_git_tree(self):
+        project = self.root / "source"
+        project.mkdir()
+        git(project, "init", "--quiet")
+        (project / "vendor").mkdir()
+        (project / "vendor/LICENSE").write_bytes(b"Unrelated dependency")
+        for body in (b"Pinned text", b"Newer text"):
+            (project / "COPYING").write_bytes(body)
+            git(project, "add", ".")
+            git(project, "-c", "user.name=Fixture", "-c", "user.email=test@example.com",
+                "commit", "-qm", "test: change license")
+        commit = git(project, "rev-parse", "HEAD^").decode().strip()
+        git(project, "repack", "-ad")
+        archive = self.root / "package.tar"
+        info = (f"  source = codec::git+https://example.com/codec.git#commit={commit}\n"
+                "pkgname = mingw-w64-ucrt-x86_64-libcodec\npkgname = mingw-w64-ucrt-x86_64-codec\n").encode()
+        with tarfile.open(archive, "w") as tar:
+            item = tarfile.TarInfo("mingw-w64-codec/.SRCINFO")
+            item.size = len(info)
+            tar.addfile(item, io.BytesIO(info))
+            tar.add(project / ".git", arcname="mingw-w64-codec/codec")
+        sources = Sources(self.root / "output", self.root / "cache")
+        name = "mingw-w64-ucrt-x86_64-libcodec"
+        with tarfile.open(archive) as tar:
+            self.assertEqual(msys_git_licenses(sources, tar, "unrelated"), [])
+            ref, = msys_git_licenses(sources, tar, name)
+        self.assertEqual((sources.output / ref).read_bytes(), b"Pinned text")
+        self.assertEqual(next(iter(sources.texts.values()))["attributions"], [f"{name}/codec@{commit}/COPYING"])
 
     def test_link_evidence_is_limited_to_the_apple_object_table(self):
         path = self.root / "host.linkmap"

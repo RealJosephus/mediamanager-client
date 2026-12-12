@@ -10,7 +10,11 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from sources import ROOT, LICENSE, archive_tree, digest, write_json
+from sources import ROOT, LICENSE, archive_tree, digest, git, write_json
+
+
+UPSTREAM_LICENSE = re.compile(r"^(?:licen[cs]es?|copying|unlicense)(?:$|[._ -])", re.I)
+LICENSE_LIMIT = 4 * 1024 * 1024
 
 
 def run(*cmd):
@@ -41,12 +45,55 @@ def upstream_licenses(sources, label, distribution):
         for item in archive:
             parts = Path(item.name).parts
             if (not item.isfile() or not parts or ".." in parts or len(parts) > 2
-                    or not re.match(r"^(?:licen[cs]es?|copying|unlicense)(?:$|[._ -])", parts[-1], re.I)
-                    or item.size > 4 * 1024 * 1024):
+                    or not UPSTREAM_LICENSE.match(parts[-1]) or item.size > LICENSE_LIMIT):
                 continue
             body = archive.extractfile(item).read()
             if body.strip() and b"\0" not in body:
                 refs.append(sources.license(label + "/" + item.name, body))
+    return refs
+
+
+def msys_git_licenses(sources, archive, name):
+    """Some split packages ship a bare Git object store in the signed source archive."""
+    refs = []
+    for info in archive.getmembers():
+        if not info.isfile() or not re.fullmatch(r"[\w.+-]+/\.SRCINFO", info.name):
+            continue
+        fields = archive.extractfile(info).read().decode("utf-8").splitlines()
+        if not any(line.strip() == f"pkgname = {name}" for line in fields):
+            continue
+        for line in fields:
+            pin = re.fullmatch(r"source = ([\w.+-]+)::git\+https://[^#\s]+#commit=([a-f0-9]{40})", line.strip())
+            if not pin:
+                continue
+            project, commit = pin.groups()
+            prefix = info.name.split("/")[0] + "/" + project + "/objects/"
+            with tempfile.TemporaryDirectory() as temp:
+                repo = Path(temp)
+                git(repo, "init", "--bare", "--quiet")
+                # Never import config, hooks, refs, alternates or links from the archive.
+                for item in archive.getmembers():
+                    if not item.isfile() or not item.name.startswith(prefix):
+                        continue
+                    relative = item.name[len(prefix):]
+                    if not re.fullmatch(r"pack/pack-[a-f0-9]{40}\.(?:idx|pack)|[a-f0-9]{2}/[a-f0-9]{38}", relative):
+                        continue
+                    dest = repo / "objects" / relative
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    with dest.open("xb") as out:
+                        shutil.copyfileobj(archive.extractfile(item), out)
+                if git(repo, "rev-parse", commit + "^{commit}").decode().strip() != commit:
+                    raise ValueError(f"Unexpected Git object for {name} at {commit}")
+                for entry in git(repo, "ls-tree", "-z", "-l", commit).split(b"\0"):
+                    meta, _, path = entry.partition(b"\t")
+                    filename = path.decode("utf-8", errors="replace")
+                    if not UPSTREAM_LICENSE.match(filename) or not meta.startswith(b"100"):
+                        continue
+                    _, kind, oid, size = meta.split()
+                    if kind == b"blob" and int(size) <= LICENSE_LIMIT:
+                        body = git(repo, "cat-file", "blob", oid.decode())
+                        if body.strip() and b"\0" not in body:
+                            refs.append(sources.license(f"{name}/{project}@{commit}/{filename}", body))
     return refs
 
 
@@ -62,6 +109,7 @@ def msys_source_licenses(sources, directory, name, row):
         subprocess.run([msys / "usr/bin/zstd.exe", "-dc"], stdin=signed, stdout=uncompressed, check=True)
         uncompressed.seek(0)
         with tarfile.open(fileobj=uncompressed, mode="r:") as outer:
+            refs.extend(msys_git_licenses(sources, outer, name))
             for item in outer:
                 if item.isfile() and re.search(r"\.(?:tar(?:\.(?:gz|bz2|xz))?|tgz|tbz2|txz)$", item.name, re.I):
                     refs.extend(upstream_licenses(sources, name + "/" + item.name, outer.extractfile(item)))

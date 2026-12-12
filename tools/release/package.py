@@ -282,13 +282,16 @@ def package(args, output):
         if p.is_file():
             sources.license(p.relative_to(args.evidence).as_posix(), p.read_bytes())
     texts = spdx_texts(sources)
+    missing_desktop_licenses = []
     for lock in (args.evidence / "desktop").glob("*-packages.json"):
         for name, row in json.loads(lock.read_bytes()).items():
             bodies = license_expression(sources, texts, name, row.get("license"))
             if bodies or any(p.is_file() and p.stat().st_size for p in (args.evidence / "desktop/licenses" / name).rglob("*")):
                 continue
             if lock.name != "msys2-packages.json" or not msys_source_licenses(sources, lock.parent, name, row):
-                raise ValueError(f"No license text for packaged desktop dependency {name}")
+                missing_desktop_licenses.append(name)
+    if missing_desktop_licenses:
+        raise ValueError("No license text for packaged desktop dependencies: " + ", ".join(missing_desktop_licenses))
     installed = npm(sources, args.store, texts)
     binaries = web_inputs(sources, target, args.web, installed, payload, texts)
     shader_sources(sources, plugins)

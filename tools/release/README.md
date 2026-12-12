@@ -87,7 +87,11 @@ recorded Node and pnpm executables before going offline. A different pnpm major 
 try to download the project version even with a populated package store. Native builds need the matching Rust toolchain, targets,
 cargo-c, native compiler, Meson, Ninja, CMake and platform development dependencies.
 Windows uses the UCRT64 MSYS2 environment, Visual Studio and `UCRT_RUNTIME` set to the
-absolute UCRT64 bin directory. Android needs the recorded JDK, SDK, build-tools and
+absolute UCRT64 bin directory. If a DLL package omits the license text and has no
+matching SPDX text, the packager reads the signed MSYS2 source archive. For Git
+sources it reads the tree pinned by the package's `.SRCINFO` from the archived
+objects, independent of the current upstream branch.
+Android needs the recorded JDK, SDK, build-tools and
 `ANDROID_NDK_ROOT`. Apple builds need the matching Xcode SDK and Homebrew tools. The
 Web bundle includes the Docker image used by all four codec builds. Device signing,
 notarization and store submission use the distributor's credentials in a separate step.
