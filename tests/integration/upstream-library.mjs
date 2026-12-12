@@ -55,7 +55,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
     '-t', '6', '-map', '0:v', '-map', '1:a', '-map', '2:a', '-c:v', 'libx264', '-g', '8', '-c:a', 'pcm_s16le', mkv]);
   await writeFile(join(mkvFolder, 'movie.nfo'), '<movie><title>' + mkvTitle + '</title><year>2026</year><lockdata>true</lockdata></movie>');
 
-  const info = await eventually('startup', async () => {
+  const waitForServer = () => eventually('startup', async () => {
     try {
       const response = await fetch(new URL('System/Info/Public', root), { signal: AbortSignal.timeout(3000) });
       if (response.ok) {
@@ -67,6 +67,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
       if (!(error instanceof TypeError || error.name === 'TimeoutError')) throw error;
     }
   });
+  const info = await waitForServer();
   assert.ok(info.Version === version || info.Version?.startsWith(version + '.'), 'Unexpected server version ' + info.Version);
   t.diagnostic('Running the official ' + kind + ' server ' + info.Version);
 
@@ -117,6 +118,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
         const { ErrorCode, MediaSources, PlaySessionId } = await response.clone().json();
         t.diagnostic(JSON.stringify({ operation: 'PlaybackInfo', status: response.status,
           isPlayback: url.searchParams.get('IsPlayback'), directPlay: url.searchParams.get('EnableDirectPlay'),
+          transcoding: url.searchParams.get('EnableTranscoding'), edition: url.searchParams.has('MediaSourceId'),
           error: ErrorCode ?? null, sources: MediaSources?.length ?? 0, session: Boolean(PlaySessionId) }));
       }
       return response;
@@ -133,6 +135,14 @@ test('upstream source plays real media and persists per-account sessions', { tim
       simultaneousStreams: Policy.SimultaneousStreamLimit, remoteAccess: Policy.EnableRemoteAccess }));
     assert.equal(Policy.IsAdministrator, false);
     assert.equal(Policy.EnableMediaPlayback, true);
+    if (version.startsWith('4.11.')) {
+      const sessions = await (await admin('Sessions')).json();
+      const viewer = sessions.find(session => session.DeviceId === context.deviceId);
+      const playing = sessions.filter(session => session.NowPlayingItem);
+      t.diagnostic(JSON.stringify({ client: viewer?.Client, local: viewer?.IsLocal,
+        activeStreams: playing.length, viewerStreams: playing.filter(session => session.UserId === reader.userId).length }));
+      assert.equal(playing.length, 0);
+    }
   }
   await t.test('direct range bytes, progress and per-account resume', child =>
     verifyDirectPlayback(child, { root, plugin, reader, file, writes, admin, ownerId: login.User.Id }));
@@ -147,6 +157,29 @@ test('upstream source plays real media and persists per-account sessions', { tim
       await verifyEmbyWeb(child, root, guest, reader.userId, info.Id, indexed.Id);
     });
   }
+  if (kind === 'emby' && process.env.SOURCE_EMBY_RESTART === '1') {
+    await t.test('stored viewer session can direct play a specific edition after a server restart', async child => {
+      assert.equal(root.origin, 'http://127.0.0.1:18096');
+      execFileSync('docker', ['restart', 'upstream'], { timeout: 45_000 });
+      const restarted = await waitForServer();
+      assert.equal(restarted.Id, info.Id);
+      assert.equal(restarted.Version, info.Version);
+      const restored = await plugin.restoreSource(context);
+      assert.equal(restored.userId, reader.userId);
+      const { position } = await restored.details(indexed.Id);
+      const mediaSourceId = indexed.MediaSources[0].Id;
+      assert.ok(mediaSourceId);
+      const direct = plugin.playbackTypes.filter(type => type.startsWith('video/mp4') || type.startsWith('audio/mp4'));
+      const stream = await restored.prepare(indexed.Id, position, direct, false, { mediaSourceId });
+      try {
+        assert.equal(stream.mediaSourceId, mediaSourceId);
+        assert.equal(stream.playMethod, 'DirectPlay');
+        await verifyRange(root, stream, file);
+        await restored.update(stream.id, 'start', position, false);
+        child.diagnostic('Read the original MP4 with direct play only after restart.');
+      } finally { await restored.update(stream.id, 'stop', position, true); }
+    });
+  }
   if (kind === 'emby') await t.test('declarative administration on the official server', child =>
     verifyEmbyAdmin(child, { root, version, admin, eventually, username, password, guest }));
   if (process.env.SOURCE_BOOKS) {
@@ -156,6 +189,14 @@ test('upstream source plays real media and persists per-account sessions', { tim
     }));
   }
 });
+
+async function verifyRange(root, stream, file) {
+  const url = new URL(stream.url);
+  assert.equal(url.origin, root.origin);
+  const range = await fetch(url, { headers: { Range: 'bytes=8-47' }, redirect: 'error' });
+  assert.equal(range.status, 206);
+  assert.deepEqual(Buffer.from(await range.arrayBuffer()), (await readFile(file)).subarray(8, 48));
+}
 
 async function verifyDirectPlayback(t, { root, plugin, reader, file, writes, admin, ownerId }) {
   const { entries, next } = await reader.browseMovies(title, 0);
@@ -167,11 +208,7 @@ async function verifyDirectPlayback(t, { root, plugin, reader, file, writes, adm
   assert.ok(Math.abs(movie.duration - 600) < 1);
   const stream = await reader.prepare(id, 0, plugin.playbackTypes);
   assert.equal(stream.playMethod, 'DirectPlay');
-  const url = new URL(stream.url);
-  assert.equal(url.origin, root.origin);
-  const range = await fetch(url, { headers: { Range: 'bytes=8-47' }, redirect: 'error' });
-  assert.equal(range.status, 206);
-  assert.deepEqual(Buffer.from(await range.arrayBuffer()), (await readFile(file)).subarray(8, 48));
+  await verifyRange(root, stream, file);
   await reader.update(stream.id, 'start', 0, false);
   await reader.update(stream.id, 'progress', 99, false);
   await reader.update(stream.id, 'stop', 135, true);

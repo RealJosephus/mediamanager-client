@@ -99,7 +99,8 @@ jobs:
             echo 'SOURCE_EMBY_TEST_PLUGIN=1' >> "$GITHUB_ENV"
           fi
           mkdir "$RUNNER_TEMP/media" "$RUNNER_TEMP/books"
-          docker run -d --name upstream -p 127.0.0.1::8096 "${plugin_mount[@]}" -v "$RUNNER_TEMP/media:/media:ro" -v "$RUNNER_TEMP/books:/books:ro" "$IMAGE"
+          # Keep the same loopback origin when testing a stored session after restart.
+          docker run -d --name upstream -p 127.0.0.1:18096:8096 "${plugin_mount[@]}" -v "$RUNNER_TEMP/media:/media:ro" -v "$RUNNER_TEMP/books:/books:ro" "$IMAGE"
           echo "SOURCE_ADDRESS=http://$(docker port upstream 8096/tcp)" >> "$GITHUB_ENV"
           echo "SOURCE_BOOKS=$RUNNER_TEMP/books" >> "$GITHUB_ENV"
           echo "SOURCE_MEDIA=$RUNNER_TEMP/media" >> "$GITHUB_ENV"
@@ -108,5 +109,6 @@ jobs:
         env:
           SOURCE_KIND: ${{ matrix.kind }}
           SOURCE_VERSION: ${{ matrix.version }}
+          SOURCE_EMBY_RESTART: ${{ matrix.kind == 'emby' && startsWith(matrix.version, '4.11.') && '1' || '0' }}
       - if: always()
         run: docker rm -f upstream
