@@ -10,6 +10,7 @@
 // can still be followed by a continuation with no timestamp.
 #define MM_MVC_EXTENT 256
 #define MM_MVC_BYTES (64 * 1024 * 1024)
+#define MM_MVC_LOOKAHEAD 16
 #define MM_MVC_BASE 0x1011
 #define MM_MVC_DEPENDENT 0x1012
 
@@ -125,19 +126,27 @@ static int mm_mvc_pop(MMViewPairing *state, AVPacket *out, int eof)
         if (dep->units[index]->pts == base->units[0]->pts)
             break;
     }
-    // A seek into the middle of an extent can leave a partial first group.
-    // Once a later pair is complete, let the mono decoder see those leading
-    // base pictures without stalling on a missing dependent picture.
-    if (!eof && index >= dep->count - 1 && base->count < MM_MVC_EXTENT) {
-        int ready = 0;
-        for (int i = 1; i < base->count - 1 && !ready; i++)
-            for (int j = 0; j < dep->count - 1; j++)
-                if (base->units[i]->pts == dep->units[j]->pts) {
-                    ready = 1;
-                    break;
-                }
-        if (!ready)
+    if (!eof && index >= dep->count - 1) {
+        // A later pair can be complete while this view is either in flight
+        // or still waiting for its untimed PES tail. Never split that tail.
+        if (dep->count && dep->units[dep->count - 1]->pts == base->units[0]->pts)
             return AVERROR(EAGAIN);
+
+        // A seek can land after the missing extent. Allow reordered views
+        // to catch up before releasing an unmatched picture to the AVC path.
+        if (base->count < MM_MVC_EXTENT) {
+            int ready = 0;
+            if (base->count < MM_MVC_LOOKAHEAD + 2 || dep->count < MM_MVC_LOOKAHEAD + 1)
+                return AVERROR(EAGAIN);
+            for (int i = 1; i < base->count - 1 && ready < MM_MVC_LOOKAHEAD; i++)
+                for (int j = 0; j < dep->count - 1; j++)
+                    if (base->units[i]->pts == dep->units[j]->pts) {
+                        ready++;
+                        break;
+                    }
+            if (ready < MM_MVC_LOOKAHEAD)
+                return AVERROR(EAGAIN);
+        }
     }
     first = mm_mvc_remove(state, base, 0);
     if (index < dep->count - !eof) {

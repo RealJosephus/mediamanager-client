@@ -129,7 +129,10 @@ def transport(reorder=False):
         write(0, section(0, bytes.fromhex("0001e100")))
         write(0x100, section(2, bytes.fromhex("f011f006050448444d56 1bf011f000 20f012f000")))
         for view in ((0, 1) if group % 2 else (1, 0)):
-            for offset in ((0, 2, 1, 3) if view and reorder else (0, 1, 2, 3)):
+            # One later eye already complete, then several later eyes complete
+            # before the base queue's first timestamp even begins to arrive.
+            order = (0, 2, 1, 3) if group < 2 else (3, 2, 1, 0)
+            for offset in (order if view and reorder else (0, 1, 2, 3)):
                 i = group * 4 + offset
                 video = units(i)
                 nals = video[2:4] + video[6:] if view else [b"\x09\x10"] + video[:2] + video[4:6]
