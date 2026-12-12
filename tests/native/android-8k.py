@@ -38,9 +38,12 @@ def verify(path, codec):
     print(codec, "Android decoded SHA-256", actual, flush=True)
     # Keep the application-private copy identical to the one tested by libavcodec.
     target = "files/" + movie.name
-    data = movie.read_bytes()
-    adb("exec-in", "run-as", PACKAGE, "dd", "of=" + target, "bs=65536", input=data)
-    assert adb("shell", "run-as", PACKAGE, "sha256sum", target).split()[0] == hashlib.sha256(data).hexdigest()
+    # Redirect the already-pushed file on Android. Wait for the remote shell's
+    # exit status before hashing, even when the file spans several ADB writes.
+    adb("shell", f"run-as {PACKAGE} sh -c 'cat > {target}' < {REMOTE}/{movie.name}")
+    expected_hash = hashlib.sha256(movie.read_bytes()).hexdigest()
+    stored_hash = adb("shell", "run-as", PACKAGE, "sha256sum", target).split()[0]
+    assert stored_hash == expected_hash, (codec, stored_hash, expected_hash)
 
 
 with tempfile.TemporaryDirectory() as work:
@@ -48,6 +51,7 @@ with tempfile.TemporaryDirectory() as work:
     source(raw)
     for name in ENCODERS:
         verify(raw, name)
+
 
 def inspect(codec):
     adb("shell", "am", "force-stop", PACKAGE)
