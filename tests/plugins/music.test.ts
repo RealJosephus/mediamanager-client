@@ -55,7 +55,8 @@ for (const { name, connect } of sources) {
     const root = name === 'Emby' ? '/base/emby/' : '/base/';
     const [user, artist, album, song, alternate, last] = Array.from({ length: 6 }, (_, index) =>
       name === 'Emby' ? String(index + 1) : String(index + 1).repeat(32)) as [string, string, string, string, string, string];
-    const sessionId = 'c'.repeat(32), token = 'music-account';
+    const sessionId = 'c'.repeat(32), second = 'd'.repeat(32), token = 'music-account';
+    let playbackId = sessionId;
     const queries: URL[] = [], reports: { path: string; body: Record<string, unknown> }[] = [];
     let response: 'direct' | 'transcode' | 'foreign' = 'direct';
     let expectedEncoderStart = 33125678;
@@ -118,13 +119,13 @@ for (const { name, connect } of sources) {
           assert.equal(profile.TranscodingProfiles[0].Container, 'mp3');
           const source = { Id: alternate, Container: 'flac', MediaStreams: [{ Type: 'Audio', Codec: 'flac', Index: 1 },
             { Type: 'Video', Codec: 'mjpeg', Index: 0, IsAttachedPic: true }] };
-          return Response.json({ PlaySessionId: sessionId, MediaSources: [{ ...source, SupportsDirectPlay: response === 'direct',
+          return Response.json({ PlaySessionId: playbackId, MediaSources: [{ ...source, SupportsDirectPlay: response === 'direct',
             SupportsTranscoding: true, TranscodingContainer: 'mp3', TranscodingUrl: response === 'foreign'
-              ? 'https://foreign.example/audio/' + song + '/stream.mp3' : '/Audio/' + song + '/stream.mp3?PlaySessionId=' + sessionId + (rate ? '&StartTimeTicks=' + expectedEncoderStart : '') }] });
+              ? 'https://foreign.example/audio/' + song + '/stream.mp3' : '/Audio/' + song + '/stream.mp3?PlaySessionId=' + playbackId + (rate ? '&StartTimeTicks=' + expectedEncoderStart : '') }] });
         }
         if (path.startsWith('Sessions/Playing') || path === 'Videos/ActiveEncodings') {
           reports.push({ path, body });
-          if (path === 'Videos/ActiveEncodings') assert.ok([...params.values()].includes(sessionId));
+          if (path === 'Videos/ActiveEncodings') assert.ok([...params.values()].includes(playbackId));
           return new Response(null, { status: 204 });
         }
         throw new Error('Unexpected request ' + path);
@@ -156,6 +157,11 @@ for (const { name, connect } of sources) {
       ['true', alternate, sessionId]);
     assert.ok([...url.searchParams.values()].includes(token));
     await client.update!(stream.id, 'start', 0, false);
+    await assert.rejects(client.prepareNextTrack!(song, musicProfiles), /response/);
+    playbackId = second;
+    const queued = await client.prepareNextTrack!(song, musicProfiles);
+    assert.equal(queued.id, second);
+    await assert.rejects(client.prepareNextTrack!(song, musicProfiles), /request/);
     await client.update!(stream.id, 'progress', 2, true);
     await client.update!(stream.id, 'stop', 4.25, true);
     assert.deepEqual(reports.map(entry => entry.path), ['Sessions/Playing', 'Sessions/Playing/Progress', 'Sessions/Playing/Stopped']);
@@ -163,7 +169,17 @@ for (const { name, connect } of sources) {
     assert.equal(reports.at(-1)?.body.MediaSourceId, alternate);
     assert.equal(reports.at(-1)?.body.PositionTicks, 42_500_000);
 
+    await client.update!(queued.id, 'start', 0.1, false);
+    assert.equal(reports.at(-1)?.body.PlaySessionId, second);
+    // Cancelling a queued transcode must leave the current song playing.
+    playbackId = sessionId;
     response = 'transcode';
+    const abandoned = await client.prepareNextTrack!(song, musicProfiles);
+    await client.update!(abandoned.id, 'stop', 0, true);
+    assert.equal(reports.at(-1)?.path, 'Videos/ActiveEncodings');
+    await client.update!(queued.id, 'stop', 3, true);
+    assert.equal(reports.at(-1)?.body.PlaySessionId, second);
+    assert.equal(reports.at(-1)?.body.PositionTicks, 30_000_000);
     const transcode = await client.prepareTrack!(song, musicProfiles);
     assert.equal(transcode.playMethod, 'Transcode');
     assert.equal(new URL(transcode.url).pathname, root + 'Audio/' + song + '/stream.mp3');

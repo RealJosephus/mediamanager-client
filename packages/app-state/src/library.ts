@@ -978,14 +978,18 @@ export function createLibraryHub(
     },
 
     async prepareTrack(trackId: string, profiles: readonly SourceDirectAudioProfile[], slotId: string,
-      options: import('@mediamanager/plugin-sdk').SourceTrackOptions = { positionMs: 0 }): Promise<LibraryStream> {
+      options: import('@mediamanager/plugin-sdk').SourceTrackOptions & { prefetch?: boolean } = { positionMs: 0 }): Promise<LibraryStream> {
       const session = musicSession(slotId);
-      if (!session.prepareTrack || !session.update) throw new Error('unsupported');
+      if (!session.prepareTrack || !session.update || options.prefetch && !session.prepareNextTrack) throw new Error('unsupported');
       const { positionMs, mediaSourceId, qualityId, trackDurationMs } = options;
       if (!Number.isFinite(positionMs) || positionMs < 0 || positionMs > Number.MAX_SAFE_INTEGER / 10000 || qualityId === '' ||
         (trackDurationMs !== undefined && (!Number.isFinite(trackDurationMs) || trackDurationMs <= 0 || trackDurationMs > Number.MAX_SAFE_INTEGER / 10000)))
         throw new Error('request');
+      if (options.prefetch && (positionMs !== 0 || qualityId || mediaSourceId)) throw Error('request');
       return preparePlayback(slotId, session, positionMs / 1000, async () => {
+        if (options.prefetch) return session.prepareNextTrack!(trackId, profiles, {
+          positionMs: 0, trackDurationMs, preferredTier: await preferredTier('Music'),
+        });
         if (qualityId && session.selectQuality) return session.selectQuality(qualityId, positionMs, {
           itemId: trackId, trackDurationMs, audioProfiles: profiles, supported: profiles.map(profile => profile.contentType),
           useDecoder: false, options: { mediaSourceId, qualityId },

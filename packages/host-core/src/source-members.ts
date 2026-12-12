@@ -11,7 +11,7 @@ export const sourceMembers = {
   seasonEpisodes: 'method', nextUp: 'method', details: 'method', prepare: 'method', selectQuality: 'method', refreshStream: 'method', renewMatroskaWindows: 'method',
   matroskaProxyBase: 'method',
   listDirectory: 'method', browseArtists: 'method', browseAlbums: 'method', browseTracks: 'method', albumTracks: 'method',
-  prepareTrack: 'method', lyrics: 'method', browseBooks: 'method', bookManifest: 'method', openDownload: 'method',
+  prepareTrack: 'method', prepareNextTrack: 'method', lyrics: 'method', browseBooks: 'method', bookManifest: 'method', openDownload: 'method',
   reportBookProgress: 'method', browsePhotos: 'method', readDanmakuSidecar: 'method',
   listChannels: 'method', epgGrid: 'method', prepareLiveChannel: 'method', beginLiveStreamRead: 'method',
   scheduleRecording: 'method', listRecordingTimers: 'method', editRecordingTimer: 'method', cancelRecordingTimer: 'method',

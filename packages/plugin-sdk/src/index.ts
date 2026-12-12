@@ -651,6 +651,9 @@ export interface SourceSession {
   browseAlbums?(search: string, offset: number, artistId?: string): Promise<SourceMusicPage<SourceAlbumEntry>>;
   browseTracks?(search: string, offset: number, artistId?: string): Promise<SourceMusicPage<SourceTrackEntry>>;
   albumTracks?(albumId: string): Promise<readonly SourceTrackEntry[]>;
+  /** Authorize one queued track without retiring the active stream. Its ID must be unique.
+   * The first start promotes the reservation. Stop without start cancels it. */
+  prepareNextTrack?: SourceSession['prepareTrack'];
   prepareTrack?(trackId: string, profiles: readonly SourceDirectAudioProfile[], options?: SourceTrackOptions): Promise<SourcePreparedStream>;
   lyrics?(trackId: string, mediaSourceId?: string): Promise<readonly SourceLyricLine[]>;
   browseBooks?(search: string, offset: number): Promise<SourceCatalogPage>;

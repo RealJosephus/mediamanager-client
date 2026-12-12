@@ -296,6 +296,8 @@ export async function connectEmby({ address, username, password, deviceId, clien
 
   /** @type {{ id: string, itemId: string, sourceId: string, playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode', isLive?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, paused: boolean, tracks?: { audio?: number, subtitle?: number } } | undefined} */
   let playback;
+  /** @type {typeof playback} */
+  let queuedMusic;
   /** @type {Promise<void>} */
   let lifecycleLock = Promise.resolve();
   const policy = login.User.Policy;
@@ -336,10 +338,11 @@ export async function connectEmby({ address, username, password, deviceId, clien
     });
   }
 
-  async function finish() {
-    proxy?.stop();
-    const current = playback;
-    playback = undefined;
+  async function finish(queued = false) {
+    if (!queued) proxy?.stop();
+    const current = queued ? queuedMusic : playback;
+    if (queued) queuedMusic = undefined;
+    else playback = undefined;
     if (!current) return;
     /** @type {Promise<unknown>[]} */
     const tasks = [];
@@ -522,7 +525,14 @@ export async function connectEmby({ address, username, password, deviceId, clien
   }
 
   /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['prepareTrack']>} */
-  function prepareTrack(itemId, profiles, options = { positionMs: 0 }) {
+  const prepareTrack = (itemId, profiles, options) => prepareMusic(itemId, profiles, options, false);
+  /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['prepareTrack']>} */
+  const prepareNextTrack = (itemId, profiles, options) => prepareMusic(itemId, profiles, options, true);
+
+  /** @param {string} itemId @param {readonly import('../../plugin-sdk/src/index.ts').SourceDirectAudioProfile[]} profiles
+   * @param {import('../../plugin-sdk/src/index.ts').SourceTrackOptions} [options] @param {boolean} [queued]
+   * @returns {Promise<import('../../plugin-sdk/src/index.ts').SourcePreparedStream>} */
+  function prepareMusic(itemId, profiles, options = { positionMs: 0 }, queued = false) {
     return serialized(async () => {
       if (!token) throw new Error('unauthorized');
       if (!isSafePathSegment(itemId)) throw new Error('response');
@@ -540,7 +550,8 @@ export async function connectEmby({ address, username, password, deviceId, clien
       const plan = { StartTimeTicks: start, MediaSourceId: options.mediaSourceId,
         MaxStreamingBitrate: rate ?? 2147483647, EnableDirectPlay: !rate || !options.qualityId, EnableDirectStream: false,
         EnableTranscoding: canTranscodeAudio, AllowAudioStreamCopy: rate ? false : undefined };
-      await finish().catch(() => undefined);
+      if (queued && (queuedMusic || position !== 0)) throw new Error('request');
+      if (!queued) await finish().catch(() => undefined);
       const info = await playbackInfo(itemId, plan, {
         MusicStreamingTranscodingBitrate: rate, MaxStreamingBitrate: rate,
         DirectPlayProfiles: profiles.map(profile => ({ Type: 'Audio', Container: profile.containers.join(','), AudioCodec: profile.audioCodecs.join(',') })),
@@ -579,11 +590,15 @@ export async function connectEmby({ address, username, password, deviceId, clien
         const timelineStartMs = direct ? undefined : musicTimelineStart(url, plan.StartTimeTicks);
         const qualities = musicQualities(Boolean(direct || (rate && compatible)),
           canTranscodeAudio && source.SupportsTranscoding === true, audio.Codec, audio.BitRate);
-        playback = { id: info.PlaySessionId, itemId, sourceId: source.Id, playMethod: direct ? 'DirectPlay' : 'Transcode',
+        if (info.PlaySessionId === (queued ? playback : queuedMusic)?.id) throw new Error('response');
+        /** @type {NonNullable<typeof playback>} */
+        const music = { id: info.PlaySessionId, itemId, sourceId: source.Id, playMethod: direct ? 'DirectPlay' : 'Transcode',
           activeEncoding: !direct, started: false, position, paused: true };
+        if (queued) queuedMusic = music;
+        else playback = music;
         const quality = direct ? options.qualityId === 'auto' && source.SupportsTranscoding ? 'auto' : 'original'
           : rate ? 'mp3:' + rate : 'auto';
-        return { id: playback.id, mediaSourceId: playback.sourceId, url: url.href, playMethod: playback.playMethod,
+        return { id: music.id, mediaSourceId: music.sourceId, url: url.href, playMethod: music.playMethod,
           contentType: direct ? direct.contentType : 'audio/mpeg', isHls: false, hasAudio: true,
           audioIndex, audioIndices, audioTracks: audioIndices.map(index => ({ index })),
           externalSubtitles: [], subtitleIndices: [], selectedQualityId: quality, qualities, timelineStartMs };
@@ -686,7 +701,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
         throw error;
       }
     },
-    prepareTrack,
+    prepareTrack, prepareNextTrack,
     realtime,
     serverId,
     userId,
@@ -1054,6 +1069,13 @@ export async function connectEmby({ address, username, password, deviceId, clien
     /** @param {string} id @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {{ audio?: number, subtitle?: number }} [tracks] */
     async update(id, event, position, paused, tracks) {
       await serialized(async () => {
+        if (queuedMusic?.id === id) {
+          if (event === 'stop') return finish(true);
+          if (event !== 'start') throw new Error('request');
+          await finish();
+          playback = queuedMusic;
+          queuedMusic = undefined;
+        }
         if (!playback || playback.id !== id) return;
         playback.position = position; playback.paused = paused;
         if (tracks) playback.tracks = tracks;
@@ -1066,6 +1088,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
       await serialized(async () => {
         if (!token) return;
         try {
+          await finish(true).catch(() => undefined);
           await finish().catch(() => undefined);
           try { await request('Sessions/Logout', { method: 'POST' }); }
           catch (reason) { if (!(reason instanceof Error && reason.message === 'unauthorized')) throw reason; }
@@ -1233,7 +1256,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     browseTracks: client.browseTracks,
     albumTracks: client.albumTracks,
     lyrics: client.lyrics,
-    prepareTrack: client.prepareTrack,
+    prepareTrack: client.prepareTrack, prepareNextTrack: client.prepareNextTrack,
     browsePhotos: client.browsePhotos,
     /** @param {string} itemId @param {number} position @param {readonly string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
     prepare: (itemId, position, supported, useDecoder, options) => client.prepare(itemId, position, [...supported], useDecoder, options),
