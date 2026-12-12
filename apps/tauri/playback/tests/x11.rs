@@ -2,7 +2,7 @@
 
 mod common;
 
-use mediamanager_native_playback::{NativePlayer, TrackKind};
+use mediamanager_native_playback::{NativePlayer, PlaybackTracks, TrackKind};
 use raw_window_handle::{RawWindowHandle, WindowHandle, XcbWindowHandle};
 use std::error::Error;
 use std::num::NonZeroU32;
@@ -166,15 +166,13 @@ fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
                 .is_some_and(|p| (p - 6.0).abs() < 0.3)
     });
     let revision = player.status().track_revision;
-    let audio_id = || {
-        player
-            .tracks()
-            .tracks
+    let audio_id = |list: PlaybackTracks| {
+        list.tracks
             .into_iter()
             .find(|t| t.kind == TrackKind::Audio && t.selected)
             .map(|t| t.id)
     };
-    let initial_audio = audio_id().expect("selected standalone audio track");
+    let initial_audio = audio_id(player.tracks()).expect("selected standalone audio track");
     assert!(
         player
             .select_library_video(previous, &format!("{url}/split-low.mp4"))
@@ -198,7 +196,7 @@ fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
                     && surface.matches(160, 90, color)
             },
         );
-        assert_eq!(audio_id(), Some(initial_audio));
+        assert_eq!(audio_id(player.tracks()), Some(initial_audio));
     }
     player.set_paused(false)?;
     until("the audio timeline did not advance", || {
@@ -212,7 +210,7 @@ fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
         assert!(state.position.is_some_and(|p| p >= time - 0.1));
         !state.paused && surface.matches(160, 90, [255, 255, 0])
     });
-    assert_eq!(audio_id(), Some(initial_audio));
+    assert_eq!(audio_id(player.tracks()), Some(initial_audio));
     check_tone(880)?;
     player.stop()?;
     until("the split resources did not close", || player.status().idle);
