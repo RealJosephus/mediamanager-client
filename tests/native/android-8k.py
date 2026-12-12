@@ -49,20 +49,28 @@ with tempfile.TemporaryDirectory() as work:
     for name in ENCODERS:
         verify(raw, name)
 
-adb("shell", "am", "force-stop", PACKAGE)
-adb("logcat", "-c")
-print(adb("shell", "am", "start", "-W", "-n", PACKAGE + "/dev.mediamanager.playback.ProjectionActivity",
-          "--ez", "eightK", "true"))
-deadline = time.monotonic() + 180
-try:
+def inspect(codec):
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("logcat", "-c")
+    print(adb("shell", "am", "start", "-W", "-n", PACKAGE + "/dev.mediamanager.playback.ProjectionActivity",
+              "--es", "eightK", codec))
+    deadline = time.monotonic() + 140
     while True:
-        log = adb("logcat", "-d", "-s", "MM8K:I", "AndroidRuntime:E")
-        if "Finished Android codec inspection" in log or "FATAL EXCEPTION" in log or time.monotonic() >= deadline:
-            print(log)
-            assert "Finished Android codec inspection" in log and "FATAL EXCEPTION" not in log
-            assert all(f"{codec} MediaCodec " in log for codec in ENCODERS)
-            break
+        log = adb("logcat", "-d", "-s", "MM8K:I", "AndroidRuntime:E", "libc:F")
+        finished = "Finished Android codec inspection" in log
+        crashed = "FATAL EXCEPTION" in log or "Fatal signal" in log
+        if finished or crashed or time.monotonic() >= deadline:
+            print(log, flush=True)
+            return finished and not crashed and (
+                f"{codec} MediaCodec delivered all 3 pictures in presentation order" in log or
+                f"{codec} gpu-next displayed all three full-size pictures and restored the first" in log)
         time.sleep(1)
+
+
+# A decoder crash must not prevent the remaining formats from being exercised.
+try:
+    failed = [codec for codec in ENCODERS if not inspect(codec)]
+    assert not failed, failed
 finally:
     adb("shell", "am", "force-stop", PACKAGE)
 print("All four 8192 x 4096 10-bit streams match. Three frames per stream do not establish sustained 60 fps.")

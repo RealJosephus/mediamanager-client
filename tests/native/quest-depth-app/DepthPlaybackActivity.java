@@ -127,7 +127,7 @@ public final class DepthPlaybackActivity extends Activity {
                 input = QuestDepth.inputSurface(renderer);
                 player = PlaybackSurface.attach(input, null, false);
                 audioRoute.apply(player);
-                QuestActivity.configureVideo(player, WIDTH, HEIGHT, false, false, false);
+                QuestActivity.configureVideo(player, WIDTH, HEIGHT, false, false, false, false, true);
                 PlaybackSurface.loadTracksAtDelay(player, new File(getFilesDir(), "continuous.mkv").getPath(),
                     0, true, 1, 0, period);
                 observe(player, renderer, output, 0, pairs);
@@ -196,7 +196,7 @@ public final class DepthPlaybackActivity extends Activity {
                 player = PlaybackSurface.attach(input, timedTracks ? captions.getSurface() : null, false);
                 audioRoute.apply(player);
                 if (timedTracks) PlaybackSurface.spatialSubtitles(player, 1, width, height);
-                QuestActivity.configureVideo(player, width, height, false, false, false);
+                QuestActivity.configureVideo(player, width, height, false, false, false, false, true);
                 PlaybackSurface.loadTracksAtDelay(player, new File(getFilesDir(), movie).getPath(), 0, true,
                     timedTracks ? 1 : -1, timedTracks ? 1 : 0, PERIOD);
                 for (int i = 0; i < frames.length; ++i) {

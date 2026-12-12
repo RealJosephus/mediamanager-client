@@ -38,8 +38,8 @@ public final class ProjectionActivity extends Activity {
     }
 
     private void exercise() throws Exception {
-        if (getIntent().getBooleanExtra("eightK", false)) {
-            HeadsetCodecTest.run(this);
+        if (getIntent().hasExtra("eightK")) {
+            HeadsetCodecTest.run(this, getIntent().getStringExtra("eightK"));
             return;
         }
         if (getIntent().getBooleanExtra("dolby", false)) {
@@ -301,7 +301,7 @@ public final class ProjectionActivity extends Activity {
                  HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN)) {
             long player = PlaybackSurface.attach(output.getSurface(), null, true);
             try {
-                QuestActivity.configureVideo(player, 256, 72, !mvc, mvc, false);
+                QuestActivity.configureVideo(player, 256, 72, !mvc, mvc, false, false, true);
                 PlaybackSurface.load(player, movie.getAbsolutePath(), 0.5, true);
                 for (double position : new double[]{0.5, 2.5, 0.75}) {
                     if (position != 0.5) PlaybackSurface.seekTo(player, position);
@@ -375,7 +375,7 @@ public final class ProjectionActivity extends Activity {
                  HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN)) {
             long player = PlaybackSurface.attach(output.getSurface(), null, true);
             try {
-                QuestActivity.configureVideo(player, 320, 180, false, false, true, true);
+                QuestActivity.configureVideo(player, 320, 180, false, false, true, true, true);
                 PlaybackSurface.load(player, movie.getAbsolutePath(), 0.5, true);
                 int[] first = dolbyFrame(output, player, profile, 0.5);
                 // Both Glass Blowing fragments contain 120 pictures at 60 fps.
@@ -440,7 +440,7 @@ public final class ProjectionActivity extends Activity {
                  0, ProjectionMesh.FISHEYE, 180, 0) : null) {
             long player = PlaybackSurface.attach(circular ? renderer.input() : output.getSurface(), null, true);
             try {
-                QuestActivity.configureVideo(player, size, size, false, false, true);
+                QuestActivity.configureVideo(player, size, size, false, false, true, false, true);
                 PlaybackSurface.load(player, movie.getAbsolutePath(), 0.5, true);
                 int[] initial = awaitHdr(output, renderer, player, curve, false, false);
                 PlaybackSurface.seekTo(player, 2.5);

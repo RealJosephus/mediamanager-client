@@ -20,6 +20,10 @@ ENCODERS = {
 
 def source(path):
     assert sys.byteorder == "little"
+    # Limited-range BT.709 eye markers for the actual libmpv output surface.
+    markers = [((250, 409, 960), (127, 960, 471)),   # red, blue
+               ((313, 857, 919), (754, 615, 64)),    # magenta, cyan
+               ((877, 64, 553), (691, 167, 105))]    # yellow, green
     with path.open("wb") as stream:
         for frame in range(3):
             for plane in range(3):
@@ -29,6 +33,9 @@ def source(path):
                     left = array("H", (64 + (x // 5 + 37 * band + frame * 131 + plane * 227) % 876
                                        for x in range(w // 2)))
                     right = array("H", (940 - v + plane * 19 for v in reversed(left)))
+                    if band in (7, 8):
+                        for eye, row in enumerate((left, right)):
+                            row[3 * w // 16:5 * w // 16] = array("H", [markers[frame][eye][plane]]) * (w // 8)
                     stream.write((left + right).tobytes() * (h // 16))
     assert path.stat().st_size == 3 * WIDTH * HEIGHT * 3
 

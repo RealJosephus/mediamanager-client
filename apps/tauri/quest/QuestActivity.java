@@ -180,7 +180,8 @@ public class QuestActivity extends Activity {
             if (subtitles != null) PlaybackSurface.spatialSubtitles(player, getIntent().getIntExtra("subtitleTrack", 0), subtitleWidth, subtitleHeight);
             configureVideo(player, request.getIntExtra("width", 0), request.getIntExtra("height", 0),
                 request.getBooleanExtra("hevcStereo", false), request.getBooleanExtra("mvcStereo", false),
-                request.getBooleanExtra("toneMap", false), request.getBooleanExtra("dolbyVision", false));
+                request.getBooleanExtra("toneMap", false), request.getBooleanExtra("dolbyVision", false),
+                depthModel != 0 || request.getBooleanExtra("directVideo", false));
             int subtitle = subtitles == null ? request.getIntExtra("flatSubtitleTrack", -1) : request.getIntExtra("subtitleTrack", 0);
             String source = "fd://" + fileDescriptor;
             if (stream != null) {
@@ -204,12 +205,16 @@ public class QuestActivity extends Activity {
         }
     }
 
-    static void configureVideo(long player, int width, int height, boolean hevc, boolean mvc, boolean toneMap) {
-        configureVideo(player, width, height, hevc, mvc, toneMap, false);
+    static boolean canUseDirectVideo(JSONObject stats) {
+        // mediacodec_embed can only present opaque MediaCodec buffers. A decoder
+        // that already fell back to software in the panel needs gpu-next in XR too.
+        String decoder = stats.optString("hardwareDecoder");
+        return "mediacodec".equals(decoder) || "mediacodec-copy".equals(decoder);
     }
 
-    static void configureVideo(long player, int width, int height, boolean hevc, boolean mvc, boolean toneMap, boolean dolbyVision) {
-        if (!hevc && !mvc && !toneMap && !dolbyVision) {
+    static void configureVideo(long player, int width, int height, boolean hevc, boolean mvc, boolean toneMap,
+                               boolean dolbyVision, boolean direct) {
+        if (direct && !hevc && !mvc && !toneMap && !dolbyVision) {
             PlaybackSurface.videoOutput(player, true);
             return;
         }
