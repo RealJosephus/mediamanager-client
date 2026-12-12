@@ -42,7 +42,10 @@ function requests(access: SourceAccess, context?: SourcePluginConnectContext) {
         keepalive: options.keepalive, credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store',
         redirect: follow ? 'follow' : 'error', signal: item.controller.signal, timeoutMs: timeout });
       if (item.controller.signal.aborted) { await response.body?.cancel(); throw Error('aborted'); }
-      const empty = !response.body || response.headers.get('content-length') === '0';
+      // Some engines expose an empty ReadableStream for HEAD and null-body
+      // statuses. Response rejects any non-null body when reconstructed for a 204.
+      const empty = options.method === 'HEAD' || [204, 205, 304].includes(response.status)
+        || !response.body || response.headers.get('content-length') === '0';
       if (empty) {
         clearTimeout(item.timer);
         transfers.delete(id);

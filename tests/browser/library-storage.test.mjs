@@ -16,6 +16,11 @@ async function checkProvider() {
   if (!timerBlocked) throw Error('Script timer permitted');
   const denied = await fetch(new URL('/other-account/Users/Me', self.location)).then(() => false, () => true);
   if (!denied) throw Error('Cross-account request permitted');
+  const probe = new URL('/media/transport', self.location);
+  for (const [method, status] of [['HEAD', 200], ['POST', 204], ['PUT', 205]]) {
+    const response = await fetch(probe, { method, body: method === 'HEAD' ? undefined : 'probe 🎬' });
+    if (response.status !== status || response.body !== null || await response.text() !== '') throw Error('Invalid empty response');
+  }
 }
 
 for (const [engine, secure, backend] of [[chromium, true, 'OPFS'], [chromium, false, 'IndexedDB'], [webkit, true, 'IndexedDB']]) {
@@ -44,6 +49,13 @@ for (const [engine, secure, backend] of [[chromium, true, 'OPFS'], [chromium, fa
       }
       if (!path.startsWith('/media/')) return servePlayer(request, response);
       const json = (status, data) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+      if (path === '/media/transport') {
+        if (request.method === 'HEAD') return response.writeHead(200, { 'Content-Length': 12345 }).end();
+        const body = [];
+        for await (const chunk of request) body.push(chunk);
+        if (Buffer.concat(body).toString() !== 'probe 🎬') return json(400, {});
+        return response.writeHead(request.method === 'POST' ? 204 : 205).end();
+      }
       const auth = request.headers.authorization ?? '';
       if (path === '/media/Users/AuthenticateByName' && request.method === 'POST') {
         const parts = [];

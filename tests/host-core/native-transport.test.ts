@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { requestBody } from '../../apps/web/src/request-body.ts';
 import { attachLibraryHost, libraryServicesFromPort } from '../../apps/web/src/library-host-port.ts';
+
+test('fetch implementations without Request.body preserve strings, raw bytes and no payload', async () => {
+  for (const payload of ['hello 🎬', '', Uint8Array.of(0, 255), undefined]) {
+    const init = { method: 'POST', body: payload };
+    const request = new Request('https://host.example', init);
+    Object.defineProperty(request, 'body', { value: undefined });
+    assert.deepEqual(await requestBody(request, init), payload instanceof Uint8Array ? payload.buffer : payload);
+  }
+});
 
 test('native service calls preserve the plugin identity, text and exact binary boundaries', async () => {
   const { port1, port2 } = new MessageChannel();

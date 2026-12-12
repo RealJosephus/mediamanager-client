@@ -1,3 +1,4 @@
+import { requestBody } from './request-body.ts';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import type { ProviderIds, SourceFetch } from '@mediamanager/plugin-sdk';
 import type { CatalogDomain, CatalogIdentity, LibraryPersistence, WatchProgressRecord } from '@mediamanager/sqlite-engine';
@@ -137,16 +138,17 @@ export function libraryServicesFromPort(port: MessagePort) {
   function fetchSource(base: string, pluginId: string): SourceFetch {
     return async (input, init) => {
       const request = new Request(input, init);
-      const body = request.body && typeof init?.body === 'string' ? init.body : undefined;
-      const binary = request.body && body === undefined ? encodeBinary(await request.arrayBuffer()) : undefined;
+      const payload = await requestBody(request, init);
+      const body = typeof payload === 'string' ? payload : undefined;
+      const binary = payload instanceof ArrayBuffer ? encodeBinary(payload) : undefined;
       const reply = await call<HttpReply>({ operation: 'fetch', request: {
         pluginId, base, url: request.url, method: request.method, headers: Array.from(request.headers.entries()),
         body, binary, follow: request.redirect === 'follow',
         timeoutMs: init?.timeoutMs,
       } }, request.signal);
       const empty = request.method === 'HEAD' || [204, 205, 304].includes(reply.status);
-      const payload = reply.binary === undefined ? reply.body : Uint8Array.from(atob(reply.binary), c => c.charCodeAt(0));
-      const response = new Response(empty ? null : payload, { status: reply.status, headers: reply.headers });
+      const data = reply.binary === undefined ? reply.body : Uint8Array.from(atob(reply.binary), c => c.charCodeAt(0));
+      const response = new Response(empty ? null : data, { status: reply.status, headers: reply.headers });
       Object.defineProperties(response, { url: { value: request.url }, redirected: { value: reply.redirected } });
       return response;
     };

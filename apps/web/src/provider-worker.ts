@@ -1,3 +1,4 @@
+import { requestBody } from './request-body';
 import { sourceEndpoint } from '@mediamanager/host-core/source-endpoint';
 import type { DownloadDescription } from '@mediamanager/host-core/source-runtime';
 import { providerStorage, restrictProvider } from './provider-environment';
@@ -12,7 +13,7 @@ function installServices(call: ReturnType<typeof providerChannel>['call']) {
     const signal = init?.signal ?? request.signal;
     if (signal.aborted) throw Error('aborted');
     const id = ++serial;
-    const body = request.body ? typeof init?.body === 'string' ? init.body : await request.arrayBuffer() : undefined;
+    const body = await requestBody(request, init);
     if (signal.aborted) throw Error('aborted');
     const cancel = () => call('abort', id).catch(() => {});
     const finish = () => signal.removeEventListener('abort', cancel);
