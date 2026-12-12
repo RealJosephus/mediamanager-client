@@ -7,6 +7,15 @@ interface AudioOutputTimestamp {
   performanceTime: number;
 }
 
+// A rapid reversal can leave samples from both earlier positions in the DAC.
+// Bound both sides of the new clock until the first post-seek sample arrives.
+export function seekClock(target: number, started: number) {
+  return (stamp: AudioOutputTimestamp) => {
+    const elapsed = (stamp.performanceTime - started) / 1000;
+    return elapsed >= 0 && stamp.mediaTime >= target - 0.1 && stamp.mediaTime <= target + elapsed + 0.1;
+  };
+}
+
 export interface PresentationSample {
   videoTime: number;
   audioTime: number;
@@ -261,8 +270,8 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
   let presentation: ReturnType<typeof createPlaybackPresentation> | undefined, selectedId: number | undefined;
   let pending = Promise.resolve(), closing: Promise<void> | undefined;
   let delayMs = 0;
-  let seeking = false, lastAudioTime: number | undefined;
-  let seekBoundary: { midpoint: number; forward: boolean } | undefined;
+  let seeking = false;
+  let seekBoundary: ReturnType<typeof seekClock> | undefined;
   const mediaEvents = new AbortController();
   const destroy = () => closing ??= pending.then(async () => {
     mediaEvents.abort();
@@ -331,23 +340,18 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
       // The output timestamp can precede the first sample after starting or seeking to zero.
       if (!stamp || stamp.mediaTime < 0) return null;
       // Output devices can still be playing queued PCM from before the demuxer seek.
-      if (seekBoundary && (seekBoundary.forward ? stamp.mediaTime < seekBoundary.midpoint : stamp.mediaTime > seekBoundary.midpoint)) {
-        return null;
-      }
+      if (seekBoundary && !seekBoundary(stamp)) return null;
       seekBoundary = undefined;
-      lastAudioTime = stamp.mediaTime;
       return stamp;
     };
     async function seekTracks(seconds: number) {
       if (!Number.isFinite(seconds) || seconds < 0) throw new RangeError('Invalid playback position');
       const audioMs = Math.max(0, Math.round(seconds * 1000 - delayMs));
-      const target = audioMs / 1000;
+      const accept = seekClock(audioMs / 1000, performance.now());
       seeking = true;
       try {
         await both(native.seek(BigInt(Math.round(seconds * 1000))), current!.player.seek(BigInt(audioMs)));
-        if (lastAudioTime !== undefined && Math.abs(lastAudioTime - target) > 0.1) {
-          seekBoundary = { midpoint: (lastAudioTime + target) / 2, forward: target > lastAudioTime };
-        } else seekBoundary = undefined;
+        seekBoundary = accept;
       } finally { seeking = false; }
     }
     function attachVideo() {
@@ -424,7 +428,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
               else await entry.player.pause();
               await previous.player.pause();
               current = entry;
-              lastAudioTime = seekBoundary = undefined;
+              seekBoundary = undefined;
             } catch (error) { await entry.player.pause(); throw error; }
             finally { if (volume !== undefined) entry.player.setVolume?.(volume); }
           }

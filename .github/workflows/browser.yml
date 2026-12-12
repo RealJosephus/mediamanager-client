@@ -175,16 +175,13 @@ jobs:
           .test-input/font-tools/bin/python tests/browser/subtitle-font-fixture.py "$TTC_FIXTURE"
           pnpm --filter @mediamanager/web build
           cmp LICENSE apps/web/dist/LICENSE
-          node --test tests/browser/cluster-playback.test.mjs
-          node --test tests/browser/library-audio.test.mjs
-          node --test tests/browser/server-library.test.mjs
-          node --test tests/browser/live-tv.test.mjs
-          node --test tests/browser/sync-play.test.mjs
-          node --test tests/browser/offline-library.test.mjs
-          node --test tests/browser/web-app.test.mjs
-          node --test tests/browser/quest-depth-plugins.test.mjs
-          node --test tests/browser/danmaku.test.mjs
-          node --test tests/browser/video-mask.test.mjs
+          # Keep each browser suite isolated and include all failures in the same run.
+          node --test --test-concurrency=1 \
+            tests/browser/cluster-playback.test.mjs tests/browser/library-audio.test.mjs \
+            tests/browser/server-library.test.mjs tests/browser/live-tv.test.mjs \
+            tests/browser/sync-play.test.mjs tests/browser/offline-library.test.mjs \
+            tests/browser/web-app.test.mjs tests/browser/quest-depth-plugins.test.mjs \
+            tests/browser/danmaku.test.mjs tests/browser/video-mask.test.mjs
           for engine in firefox webkit; do
             MASK_TEST_BROWSER=$engine xvfb-run -a node --test tests/browser/video-mask.test.mjs
           done

@@ -12,6 +12,7 @@ import { openHybridPlayback } from '@mediamanager/libmedia-custom/hybrid-playbac
 import { openMatroskaWindows, type SeekableMatroskaInput } from '@mediamanager/libmedia-custom/cluster-window';
 import type { MatroskaPreviewSource } from '@mediamanager/libmedia-custom/matroska-preview';
 import type { PlaybackStatistics } from './playback-statistics';
+import { engineNavigation } from './engine-navigation';
 import { browserPlaybackFilters } from './playback-filter-target';
 import { browserMaskSource } from './video-mask-source';
 import { shaderLifetime, webShaderTarget, type ShaderTarget } from './video-shader-target';
@@ -488,8 +489,9 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
         }
         let paused = true, ended = false, closing: Promise<void> | undefined;
         let destroyPlayer = () => player.destroy();
+        const navigation = engineNavigation(filterLife.signal, timestamp => waitForMedia(player.seek(timestamp), filterLife.signal));
         const presentation = createPlaybackPresentation(stage, {
-          play: () => player.play(), pause: () => player.pause(), seek: t => player.seek(BigInt(Math.round(t * 1000))),
+          play: () => player.play(), pause: () => player.pause(), seek: navigation.seek,
           ...media.groupTransport,
           position: () => Number(player.currentTime) / 1000, duration: () => Number(player.getDuration()) / 1000,
           playbackRate: () => player.getPlaybackRate(),
@@ -507,7 +509,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           presentation.activate();
           const volume = media.groupTransport ? player.getVolume() : undefined;
           if (volume !== undefined) player.setVolume(0);
-          if (startAtMs !== undefined) await waitForMedia(player.seek(startAtMs), signal);
+          if (startAtMs !== undefined) await waitForMedia(navigation.seekMilliseconds(startAtMs), signal);
           await waitForMedia(player.play(initialAudioId === undefined ? undefined
             : { video: true, audio: true, subtitle: true, audioStreamId: initialAudioId }), signal);
           if (volume !== undefined) { await player.pause(); player.setVolume(volume); }
@@ -527,14 +529,14 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
             const stats = player.getStats();
             return stats.videoEncodeFramerate > 0 ? stats.videoPacketQueueLength / stats.videoEncodeFramerate : 0;
           }
-          const variants = manifest && createRenditions(manifest.list, manifest.selectedIndex, async index => {
+          const variants = manifest && createRenditions(manifest.list, manifest.selectedIndex, index => navigation.change(async () => {
             const remaining = Number(player.getDuration() - player.currentTime) / 1000;
             // If all segments were prefetched, reload the locked rendition at the current clock.
             const smooth = !!media.isLive || (!paused && remaining > bufferedSeconds() + 0.5);
             await waitForMedia(player.selectVideo(index, smooth, false), filterLife.signal);
             const after = await waitForMedia(player.getVideoList(), filterLife.signal);
             if (after.selectedIndex !== index) throw new Error('Video rendition switch failed');
-          }, filterLife.signal);
+          }), filterLife.signal);
           if (variants) {
             let last = player.currentTime;
             const timer = window.setInterval(() => {
@@ -567,7 +569,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
               videoCodec: stats.videocodec, frames: Number(stats.videoFrameRenderCount), dropped: stats.videoFrameDropCount };
           }, audio: audio.tracks.length > 1 && audio.selected() !== -1 ? audio : undefined,
             captions: engineCaptions(player), play: () => player.play(), pause: () => player.pause(), setImmersive: presentation.setImmersive,
-            seek: (t: number) => player.seek(BigInt(Math.round(t * 1000))),
+            seek: navigation.seek,
             state: () => ({ time: Number(player.currentTime) / 1000, duration: Number(player.getDuration()) / 1000, paused, ended }) };
         } catch (error) { await destroy(); throw error; }
       } });

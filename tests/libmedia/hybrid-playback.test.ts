@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { synchronizeHybridVideo, type PresentationSample } from '../../packages/libmedia-custom/src/hybrid-playback.ts';
+import { seekClock, synchronizeHybridVideo, type PresentationSample } from '../../packages/libmedia-custom/src/hybrid-playback.ts';
+
+test('a reversed seek rejects queued audio on both sides of the new clock', () => {
+  const forward = seekClock(12, 1000);
+  assert.equal(forward({ mediaTime: 0.4, performanceTime: 1100 }), false);
+  const back = seekClock(6, 1120);
+  assert.equal(back({ mediaTime: 6, performanceTime: 1110 }), false);
+  assert.equal(back({ mediaTime: 0.45, performanceTime: 1140 }), false);
+  assert.equal(back({ mediaTime: 12.1, performanceTime: 1170 }), false);
+  assert.equal(back({ mediaTime: 6.05, performanceTime: 1210 }), true);
+  assert.equal(back({ mediaTime: 7.25, performanceTime: 2400 }), true);
+});
 
 test('uses display and DAC timestamps, handles signed delays and releases the video callback', () => {
   let next: VideoFrameRequestCallback | undefined;

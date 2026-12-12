@@ -156,17 +156,32 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   await outputTone(page, 480);
   assert.ok(reads.some(entry => entry.keep === '1,2' && entry.size < (entry.end + 1 - entry.start) * 0.6));
   const seek = page.getByRole('slider', { name: 'Seek', exact: true });
+  await page.evaluate(() => {
+    const video = document.querySelector('.surface video');
+    window.clusterEvents = [];
+    for (const event of ['seeking', 'seeked', 'waiting', 'playing', 'pause', 'ended', 'error']) {
+      video.addEventListener(event, () => {
+        window.clusterEvents.push([event, video.currentTime, video.readyState, video.paused, video.error?.code]);
+        if (window.clusterEvents.length > 32) window.clusterEvents.shift();
+      });
+    }
+  });
+  async function reportSeek(error) {
+    t.diagnostic(JSON.stringify({ events: await page.evaluate(() => window.clusterEvents),
+      slider: await seek.inputValue(), reads: reads.slice(-6) }));
+    throw error;
+  }
   const bounds = await seek.boundingBox();
   await seek.click({ position: { x: bounds.width / 2, y: bounds.height / 2 } });
   await page.waitForFunction(() => {
     const video = document.querySelector('.surface video');
     return video && !video.seeking && Math.abs(video.currentTime - 12) < 1.5;
-  });
+  }).catch(reportSeek);
   await seek.click({ position: { x: bounds.width / 4, y: bounds.height / 2 } });
   await page.waitForFunction(() => {
     const video = document.querySelector('.surface video');
     return video && !video.seeking && !video.paused && Math.abs(video.currentTime - 6) < 1.5;
-  });
+  }).catch(reportSeek);
   await chooseTrack(page.getByRole('group', { name: 'Audio tracks' }), 'Commentary soundtrack');
   await page.getByRole('button', { name: 'Pause', exact: true }).waitFor({ timeout: 15000 }).catch(async error => {
     t.diagnostic(JSON.stringify({ playbackDecisions, hits: [...new Set(reads.map(read => read.keep))],
