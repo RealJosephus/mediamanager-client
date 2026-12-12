@@ -67,8 +67,14 @@ async function dependencies(directory, entry) {
 
 /** Compile the same freestanding ES module for the browser worker and the Hermes compiler. */
 export async function portablePlugin(manifestPath) {
-  const directory = dirname(resolve(manifestPath));
-  const checked = validatePluginManifest(JSON.parse(await readFile(manifestPath, 'utf8')));
+  // OS temp directories may be reached through aliases (Windows short names, /var on macOS).
+  // Canonicalize the parent only. The package and all of its inputs must remain real files.
+  const manifestFile = resolve(manifestPath);
+  const parent = dirname(dirname(manifestFile));
+  const canonical = resolve(await realpath(parent), relative(parent, manifestFile));
+  if (await realpath(canonical) !== canonical) throw Error('Plugin manifest cannot be a symbolic link');
+  const directory = dirname(canonical);
+  const checked = validatePluginManifest(JSON.parse(await readFile(canonical, 'utf8')));
   if (!checked.valid) throw Error('Invalid portable plugin: ' + checked.errors.join(', '));
   const manifest = checked.manifest;
   const entry = resolve(directory, manifest.entry);
