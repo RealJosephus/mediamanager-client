@@ -19,6 +19,10 @@ sdk=apps/tauri/quest/sources.json
 curl -fsSL --retry 3 "$(jq -er .archive "$sdk")" -o "$work/openxr.aar"
 echo "$(jq -er .sha256 "$sdk")  $work/openxr.aar" | sha256sum -c -
 unzip -q "$work/openxr.aar" 'prefab/modules/headers/include/*' -d "$work/headers"
+cc -std=c17 -Wall -Wextra -Werror -Iapps/tauri/quest -I"$work/headers/prefab/modules/headers/include" \
+  apps/tauri/quest/actions.c apps/tauri/quest/space.c apps/tauri/quest/layers.c tests/native/quest-tracking.c \
+  -lopenxr_loader -lm -o "$work/tracking"
+"$work/tracking"
 cc -std=c17 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -Iapps/tauri/quest -I"$work/headers/prefab/modules/headers/include" \
   -I"$work/source/src/xrt/include" -I"$work/source/src/xrt/drivers" -I"$work/source/src/xrt/auxiliary" \
   apps/tauri/quest/actions.c apps/tauri/quest/space.c apps/tauri/quest/layers.c tests/native/quest-actions.c \

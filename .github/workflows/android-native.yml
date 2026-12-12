@@ -69,6 +69,7 @@ on:
       - 'tests/native/android-*'
       - 'tests/native/headset_8k.py'
       - 'tests/native/quest-layers.c'
+      - 'tests/native/quest-tracking.c'
       - 'tests/native/quest-color-space.c'
       - 'tests/native/quest-passthrough.c'
       - 'tests/native/quest-projection.java'

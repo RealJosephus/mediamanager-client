@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Drive the production OpenXR input and space code with explicit device states.
+// This covers hand loss and invalid poses independently of the Monado session.
+#include "actions.h"
+#include "space.h"
+#include "layers.h"
+#include <assert.h>
+#include <math.h>
+
+static struct mm_movie_actions controls;
+static const XrSession session = (XrSession)(uintptr_t)1;
+static const XrSpace head = (XrSpace)(uintptr_t)2, local = (XrSpace)(uintptr_t)3;
+static XrActionStateVector2f left = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
+static XrActionStateVector2f right = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
+static XrResult sync_result = XR_SUCCESS;
+static float grip;
+static XrSpaceLocation tracked = {.type = XR_TYPE_SPACE_LOCATION};
+static int centers;
+
+XRAPI_ATTR XrResult XRAPI_CALL xrSyncActions(XrSession s, const XrActionsSyncInfo *sync)
+{
+    assert(s == session && sync->countActiveActionSets == 1 && sync->activeActionSets->actionSet == controls.set);
+    return sync_result;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateBoolean(XrSession s, const XrActionStateGetInfo *info,
+                                                      XrActionStateBoolean *out)
+{
+    assert(s == session && info->action && out->type == XR_TYPE_ACTION_STATE_BOOLEAN);
+    out->isActive = XR_TRUE;
+    out->changedSinceLastSync = out->currentState = XR_FALSE;
+    return XR_SUCCESS;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateVector2f(XrSession s, const XrActionStateGetInfo *info,
+                                                       XrActionStateVector2f *out)
+{
+    assert(s == session && out->type == XR_TYPE_ACTION_STATE_VECTOR2F);
+    assert(info->action == controls.optics || info->action == controls.screen);
+    *out = info->action == controls.optics ? left : right;
+    return XR_SUCCESS;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateFloat(XrSession s, const XrActionStateGetInfo *info,
+                                                    XrActionStateFloat *out)
+{
+    assert(s == session && info->action == controls.captions && out->type == XR_TYPE_ACTION_STATE_FLOAT);
+    out->currentState = grip;
+    out->isActive = left.isActive;
+    return XR_SUCCESS;
+}
+
+static void sample(bool focused)
+{
+    enum mm_movie_command command;
+    assert(mm_read_movie_actions(session, &controls, focused, &command) == sync_result);
+    assert(command == MM_MOVIE_NONE);
+}
+
+static void check_controllers(void)
+{
+    controls.set = (XrActionSet)(uintptr_t)10;
+    controls.optics = (XrAction)(uintptr_t)11;
+    controls.screen = (XrAction)(uintptr_t)12;
+    controls.captions = (XrAction)(uintptr_t)13;
+    controls.toggle = (XrAction)(uintptr_t)14;
+    left.isActive = XR_TRUE;
+    sample(true);
+    sample(true);
+    left.currentState.x = 1;
+    right.currentState.y = -1;
+    right.isActive = XR_TRUE;
+    sample(true);
+    assert(controls.left.x == 1 && controls.right.y == 0);
+    right.currentState.y = 0;
+    sample(true);
+    right.currentState.y = -1;
+    grip = 0.6f;
+    sample(true);
+    assert(controls.left.x == 1 && controls.right.y == -1 && controls.moving_captions);
+    struct mm_movie_layout layout = {.projection = MM_CYLINDER, .packing = MM_FULL_SBS,
+        .width_metres = 2.4f, .distance_metres = 2, .arc_degrees = 70};
+    float distance = 2;
+    assert(mm_adjust_movie(&layout, &distance, true, false, controls.left, controls.right,
+                           controls.moving_captions, 10000000));
+    assert(fabsf(distance - 1.99f) < 0.0001f && layout.distance_metres == 2 && layout.convergence_degrees > 0);
+    left.isActive = XR_FALSE;
+    sample(true);
+    assert(!controls.left.x && controls.right.y == -1 && !controls.moving_captions);
+    left.isActive = XR_TRUE;
+    grip = 0;
+    sample(true);
+    assert(!controls.left.x && controls.right.y == -1);
+    sample(false);
+    assert(!controls.left.x && !controls.right.y);
+    sample(true);
+    sample(true);
+    assert(!controls.left.x && !controls.right.y);
+    left.currentState.x = right.currentState.y = 0;
+    sample(true);
+    right.currentState.y = 1;
+    sample(true);
+    assert(controls.right.y == 1);
+    sync_result = XR_SESSION_NOT_FOCUSED;
+    sample(true);
+    assert(!controls.right.y);
+    sync_result = XR_SUCCESS;
+    sample(true);
+    sample(true);
+    assert(!controls.right.y);
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL xrLocateSpace(XrSpace space, XrSpace base, XrTime time, XrSpaceLocation *out)
+{
+    assert(space == head && base == local && time == 123 && out->type == XR_TYPE_SPACE_LOCATION);
+    *out = tracked;
+    return XR_SUCCESS;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL xrCreateReferenceSpace(XrSession s, const XrReferenceSpaceCreateInfo *info, XrSpace *out)
+{
+    assert(s == session && info->type == XR_TYPE_REFERENCE_SPACE_CREATE_INFO);
+    assert(info->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL);
+    XrPosef p = info->poseInReferenceSpace;
+    assert(p.position.x == 0.25f && p.position.y == -0.5f && p.position.z == 0.75f);
+    assert(p.orientation.z == 0.5f && fabsf(p.orientation.w - sqrtf(0.75f)) < 0.0001f);
+    ++centers;
+    *out = (XrSpace)(uintptr_t)4;
+    return XR_SUCCESS;
+}
+
+int main(void)
+{
+    check_controllers();
+    tracked.pose = (XrPosef){.orientation = {0, 0, 0.5f, sqrtf(0.75f)}, .position = {0.25f, -0.5f, 0.75f}};
+    const XrSpaceLocationFlags flags[] = {0, XR_SPACE_LOCATION_POSITION_VALID_BIT, XR_SPACE_LOCATION_ORIENTATION_VALID_BIT,
+        XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT};
+    for (unsigned i = 0; i < 4; ++i) {
+        XrSpace next = local;
+        tracked.locationFlags = flags[i];
+        assert(mm_center_movie_space(session, head, local, 123, &next) == XR_SUCCESS);
+        if (i < 3) assert(!next && !centers);
+        else assert(next && next != local && centers == 1);
+    }
+    return 0;
+}

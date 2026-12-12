@@ -101,6 +101,8 @@ cc=("$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-an
     -std=c17 -Wall -Wextra -Werror -Iapps/tauri/quest -I"$openxr")
 "${cc[@]}" tests/native/quest-layers.c \
   -L.test-input/quest/x86_64 -lmediamanager_quest -lm -Wl,--no-undefined,-z,max-page-size=16384 -o "$out/quest-layers"
+"${cc[@]}" apps/tauri/quest/actions.c apps/tauri/quest/space.c apps/tauri/quest/layers.c tests/native/quest-tracking.c \
+  -L.test-input/quest/x86_64 -lopenxr_loader -lm -Wl,--no-undefined,-z,max-page-size=16384 -o "$out/quest-tracking"
 # These two programs exercise extension negotiation and cleanup with controlled
 # OpenXR return values. The unmodified loader is tested separately in the APK.
 for extension in color-space passthrough; do
@@ -130,12 +132,13 @@ keytool -genkeypair -noprompt -keystore test.p12 -storepass android -alias test 
 if [[ ${3:-} == --build-only ]]; then exit 0; fi
 controls=/data/local/tmp/quest-layers
 adb shell mkdir -p "$controls"
-adb push quest-layers quest-color-space quest-passthrough lib/x86_64/libmediamanager_quest.so lib/x86_64/libopenxr_loader.so "$controls/"
-for check in quest-layers quest-color-space quest-passthrough; do
+adb push quest-layers quest-tracking quest-color-space quest-passthrough lib/x86_64/libmediamanager_quest.so lib/x86_64/libopenxr_loader.so "$controls/"
+for check in quest-layers quest-tracking quest-color-space quest-passthrough; do
   adb shell chmod 755 "$controls/$check"
   adb shell env "LD_LIBRARY_PATH=$controls" "$controls/$check"
 done
 echo 'Verified OpenXR eye rectangles, screen adjustment and subtitle planes with the Android playback library'
+echo 'Verified per-hand reconnection, focus recovery and tilted recentering with controlled OpenXR input on Android'
 echo 'Verified Rec.709 selection and passthrough resource lifetime under simulated OpenXR extension responses on Android'
 python3 "$root/tests/native/android_install.py" surface.apk dev.mediamanager.surfacetest
 original_rotation=$(adb shell settings get system user_rotation | tr -d '\r')

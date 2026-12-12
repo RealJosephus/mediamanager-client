@@ -8,7 +8,7 @@ enum mm_movie_command { MM_MOVIE_NONE, MM_MOVIE_TOGGLE, MM_MOVIE_CENTER, MM_MOVI
 struct mm_movie_actions {
     XrActionSet set;
     XrAction toggle, center, background, leave, depth, swap, optics, screen, captions;
-    bool synchronized, neutral, moving_captions;
+    bool synchronized, left_ready, right_ready, moving_captions;
     XrVector2f left, right;
 };
 

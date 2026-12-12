@@ -91,12 +91,16 @@ XrResult mm_attach_movie_actions(XrInstance instance, XrSession session, bool al
     return xrAttachSessionActionSets(session, &attach);
 }
 
-static XrResult read_stick(XrSession session, XrAction action, XrVector2f *axes)
+static XrResult read_stick(XrSession session, XrAction action, bool *ready, XrVector2f *axes)
 {
     XrActionStateGetInfo get = {.type = XR_TYPE_ACTION_STATE_GET_INFO, .action = action};
     XrActionStateVector2f state = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
     XrResult result = xrGetActionStateVector2f(session, &get, &state);
-    if (result == XR_SUCCESS && state.isActive) *axes = state.currentState;
+    // An inactive stick reports zeroes while its controller is asleep. Only
+    // arm that hand after an active reading at rest, including on reconnect.
+    if (result != XR_SUCCESS || !state.isActive) *ready = false;
+    else if (!*ready) *ready = fabsf(state.currentState.x) < 0.15f && fabsf(state.currentState.y) < 0.15f;
+    else *axes = state.currentState;
     return result;
 }
 
@@ -120,8 +124,11 @@ XrResult mm_read_movie_actions(XrSession session, struct mm_movie_actions *actio
     // Input held across a system overlay belongs to the previous focus period.
     if (!actions->synchronized) {
         actions->synchronized = true;
-        actions->neutral = false;
-        return XR_SUCCESS;
+        actions->left_ready = actions->right_ready = false;
+        XrVector2f ignored = {0};
+        result = read_stick(session, actions->optics, &actions->left_ready, &ignored);
+        if (result != XR_SUCCESS) return result;
+        return read_stick(session, actions->screen, &actions->right_ready, &ignored);
     }
     const XrAction ordered[] = {actions->leave, actions->center, actions->background, actions->toggle, actions->depth, actions->swap};
     const enum mm_movie_command commands[] = {MM_MOVIE_LEAVE, MM_MOVIE_CENTER, MM_MOVIE_BACKGROUND, MM_MOVIE_TOGGLE, MM_MOVIE_DEPTH, MM_MOVIE_SWAP};
@@ -137,19 +144,14 @@ XrResult mm_read_movie_actions(XrSession session, struct mm_movie_actions *actio
         }
     }
     XrVector2f left = {0}, right = {0};
-    result = read_stick(session, actions->optics, &left);
+    result = read_stick(session, actions->optics, &actions->left_ready, &left);
     if (result != XR_SUCCESS) return result;
-    result = read_stick(session, actions->screen, &right);
+    result = read_stick(session, actions->screen, &actions->right_ready, &right);
     if (result != XR_SUCCESS) return result;
     XrActionStateGetInfo grip = {.type = XR_TYPE_ACTION_STATE_GET_INFO, .action = actions->captions};
     XrActionStateFloat pressure = {.type = XR_TYPE_ACTION_STATE_FLOAT};
     result = xrGetActionStateFloat(session, &grip, &pressure);
     if (result != XR_SUCCESS) return result;
-    if (!actions->neutral) {
-        actions->neutral = fabsf(left.x) < 0.15f && fabsf(left.y) < 0.15f &&
-                           fabsf(right.x) < 0.15f && fabsf(right.y) < 0.15f;
-        return XR_SUCCESS;
-    }
     actions->left = left;
     actions->right = right;
     actions->moving_captions = pressure.isActive && pressure.currentState >= 0.5f;
