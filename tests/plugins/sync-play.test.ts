@@ -42,6 +42,13 @@ for (const [manifest, connect, restore] of [[managerManifest, manager, restoreMa
       [{ SyncPlayAccess: 'CreateAndJoinGroups', EnableMediaPlayback: false }, userId],
       [{ IsAdministrator: true }, '0'.repeat(32)]] as const) {
       const { session } = await fixture(policy, id);
+      if (id === '0'.repeat(32)) {
+        assert.equal(session.accountKind, 'admin-api-key');
+        assert.equal(session.playable, false);
+        assert.equal(session.prepare, undefined);
+        assert.equal(session.browseMovies, undefined);
+        assert.equal(session.realtime, undefined);
+      }
       assert.equal(session.listSyncGroups, undefined);
       assert.equal(session.realtime?.syncMessageTypes, undefined);
     }

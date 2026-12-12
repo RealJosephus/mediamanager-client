@@ -1746,8 +1746,10 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     username: client.name,
   };
   if (isManagementIdentity(client.userId)) {
-    return { ...identity, accountKind: /** @type {const} */ ('admin-api-key'), playable: false,
+    /** @type {import('../../plugin-sdk/src/index.ts').SourceSession & { accountKind: 'admin-api-key' }} */
+    const management = { ...identity, accountKind: 'admin-api-key', playable: false,
       ...client.admin, signOut: () => client.signOut() };
+    return management;
   }
   return {
     ...identity,
