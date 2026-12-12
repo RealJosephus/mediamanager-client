@@ -68,6 +68,27 @@ print(f"Android NDK MediaCodec presented 8 decoded pictures, PSNR {psnr:.2f} dB"
 assert psnr > 40
 PY
 
+cc -std=c17 -Wall -Wextra -Werror -I"$script_dir/../../apps/tauri/android/native" \
+  "$script_dir/android-mvc-probe.c" -o mvc-probe
+./mvc-probe
+python3 "$script_dir/android-mvc.py" stereo.mkv
+adb push stereo.mkv "$remote/stereo.mkv"
+decode -c:v h264_mvc -i "$remote/stereo.mkv" -map 0:v:0 -fps_mode passthrough -pix_fmt yuv420p -f rawvideo "$remote/stereo.yuv"
+adb pull "$remote/stereo.yuv" stereo.yuv
+python3 - <<'PY'
+from pathlib import Path
+
+def expected(left, right):
+    return b"".join((bytes([l]) * w + bytes([r]) * w) * h
+                    for l, r, w, h in zip(left, right, (128, 64, 64), (72, 36, 36)))
+
+frames = expected((81, 90, 240), (41, 240, 110)) * 8 + expected((106, 202, 222), (170, 166, 16)) * 8
+decoded = Path("stereo.yuv").read_bytes()
+assert len(decoded) == len(frames), (len(decoded), len(frames))
+assert decoded == frames, next((i, a, b) for i, (a, b) in enumerate(zip(decoded, frames)) if a != b)
+print("Android MVC returned all 16 stereo pairs with both cropped views byte-exact")
+PY
+
 ndk_bin="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
 "$ndk_bin/x86_64-linux-android23-clang" -Wall -Wextra -Werror "$script_dir/mpv-playback.c" \
   -I"$prefix/include" -L"$prefix/lib" -Wl,-rpath-link,"$prefix/lib" -lmpv -o android-mpv
