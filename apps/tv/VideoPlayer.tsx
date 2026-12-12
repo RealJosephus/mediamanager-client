@@ -1,6 +1,6 @@
 import type { LibraryStream } from '@mediamanager/app-state/library';
 import { matchingTier } from '@mediamanager/app-state/quality-preferences';
-import { musicTrackClock } from '@mediamanager/app-state/music-playback';
+import { alignMusicDecoder, musicTrackClock } from '@mediamanager/app-state/music-playback';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
 import { activeMediaSegment, skipSegmentLabel, timelineFrame } from '@mediamanager/app-state/timeline';
 import { nativeRenditions, qualityMenu, retainVideoQuality, separateVideoRenditions, type Renditions } from '@mediamanager/app-state/renditions';
@@ -283,7 +283,8 @@ function PlayerSurface({ item, close, insets, network, compactAudio, audioConten
     setCommandError("");
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
-    const restoring = !!split || !!nativeAudio || network?.restoreAudio !== undefined || network?.restoreSubtitle !== undefined;
+    const alignAudio = network?.audioOnly && network.stream.playMethod === 'Transcode' && network.position > 0;
+    const restoring = alignAudio || !!split || !!nativeAudio || network?.restoreAudio !== undefined || network?.restoreSubtitle !== undefined;
     const openPaused = !!group || restoring || !!network?.paused;
     async function read() {
       try {
@@ -294,7 +295,11 @@ function PlayerSurface({ item, close, insets, network, compactAudio, audioConten
             remoteOpen.current ??= handle.openNetwork(network.stream.url, item.name, network.position, openPaused, !!network.stream.protectedContent);
             await remoteOpen.current;
           }
-          const clock: PlaybackState = JSON.parse(await handle.playbackState(statistics));
+          let clock: PlaybackState = JSON.parse(await handle.playbackState(statistics));
+          if (network && alignAudio && !trackRevision.current && clock.trackRevision) {
+            clock = await alignMusicDecoder(network.position, clock, () => active && handle === surface.current,
+              seconds => handle.seek(seconds), async () => JSON.parse(await handle.playbackState(statistics)));
+          }
           const value = network?.audioOnly ? musicTrackClock(clock, network.stream, network.trackDuration ?? 0) : clock;
           if (active) {
             playbackClock.current = value;

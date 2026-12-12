@@ -23,6 +23,26 @@ export function musicTrackClock<T extends MusicClock>(state: T, stream: LibraryS
     duration: duration > 0 ? duration : state.duration > 0 ? state.duration + offset : state.duration };
 }
 
+/** A progressive transcode cannot honor an initial HTTP seek. Once packets
+ * arrive, mpv can still seek within its in-memory demuxer cache. Keep output
+ * paused until the same decoder actually reaches the requested sample. */
+export async function alignMusicDecoder<T extends { trackRevision?: number; buffering?: boolean; time: number; paused: boolean; error?: string }>(
+  target: number, clock: T, active: () => boolean, seek: (seconds: number) => Promise<void>, read: () => Promise<T>,
+  wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)),
+): Promise<T> {
+  const revision = clock.trackRevision;
+  if (!revision || !Number.isFinite(target) || target < 0) throw Error('request');
+  for (let attempt = 0; attempt < 80; attempt++) {
+    if (!active() || clock.error || clock.trackRevision !== revision || !clock.paused) throw Error('playback');
+    if (!clock.buffering && Math.abs(clock.time - target) < 0.05) return clock;
+    if (!clock.buffering && attempt % 4 === 0) await seek(target);
+    await wait(125);
+    if (!active()) throw Error('playback');
+    clock = await read();
+  }
+  throw Error('playback');
+}
+
 type MusicSelection = { qualityId: string; mediaSourceId?: string };
 
 export interface MusicOutput {

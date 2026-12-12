@@ -1,3 +1,4 @@
+import { alignMusicDecoder } from '@mediamanager/app-state/music-playback';
 import { invoke } from '@tauri-apps/api/core';
 import { nativeRenditions, separateVideoRenditions } from '@mediamanager/app-state/renditions';
 import { nativeMovieStage, runNative } from './native-stage';
@@ -215,6 +216,10 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
         await invoke('stop');
         await open(movie.fallbackUrl);
         streamStripStats = { deliveryMode: 'server' };
+      }
+      if (movie.playMethod === 'Transcode' && movie.contentType?.startsWith('audio/') && movie.startTime > 0) {
+        await alignMusicDecoder(movie.startTime, status, () => !signal.aborted,
+          seconds => invoke('seek', { seconds }), async () => { await readStatus(); return status; }, ms => delay(signal, ms));
       }
       if (split) {
         const video = movie.separateVideo!.find(entry => entry.qualityId === split.selected())!;

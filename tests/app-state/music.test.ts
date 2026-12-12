@@ -2,8 +2,20 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createLibraryHub, type LibraryStream } from '../../packages/app-state/src/library.ts';
 import { albumOrder, stepMusicQueue, type QueuedTrack } from '../../packages/app-state/src/music.ts';
-import { createMusicSessions, musicProfiles, musicTrackClock } from '../../packages/app-state/src/music-playback.ts';
+import { alignMusicDecoder, createMusicSessions, musicProfiles, musicTrackClock } from '../../packages/app-state/src/music-playback.ts';
 import type { SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
+
+test('a progressive audio seek waits for cached packets and never resumes a replaced decoder', async () => {
+  const initial = { time: 0, trackRevision: 42, paused: true };
+  const seeks: number[] = [];
+  let reads = 0;
+  const aligned = await alignMusicDecoder(3.5, initial, () => true, async at => { seeks.push(at); },
+    async () => ({ ...initial, time: ++reads >= 5 ? 3.5 : 0, buffering: reads === 2 }), async () => {});
+  assert.equal(aligned.time, 3.5);
+  assert.deepEqual(seeks, [3.5, 3.5]);
+  await assert.rejects(alignMusicDecoder(3.5, initial, () => true, async () => {},
+    async () => ({ ...initial, trackRevision: 43, time: 3.5 }), async () => {}), /playback/);
+});
 
 const prepared: LibraryStream = { id: 'server-session', url: 'https://audio.example/audio', hasAudio: true,
   audioIndices: [0], audioTracks: [{ index: 0 }], subtitleIndices: [], externalSubtitles: [],
