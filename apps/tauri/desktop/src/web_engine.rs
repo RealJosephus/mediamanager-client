@@ -22,6 +22,43 @@ pub(super) struct Profile {
 }
 
 #[derive(Deserialize)]
+pub(super) struct Permission {
+    origin: String,
+    popups: bool,
+    downloads: bool,
+}
+
+#[derive(Default, Clone)]
+struct SiteRules(Rc<RefCell<HashMap<String, Permission>>>);
+
+impl SiteRules {
+    fn replace(&self, permissions: Vec<Permission>) -> Result<(), String> {
+        let mut next = HashMap::new();
+        for rule in permissions {
+            let origin = permitted_url(&rule.origin)
+                .and_then(|u| Url::parse(&u).ok())
+                .map(|url| url.origin().ascii_serialization())
+                .ok_or("Invalid permission origin")?;
+            if origin != rule.origin || next.insert(origin, rule).is_some() {
+                return Err("Invalid permission origin".into());
+            }
+        }
+        *self.0.borrow_mut() = next;
+        Ok(())
+    }
+
+    fn allows(&self, url: &str, check: fn(&Permission) -> bool) -> bool {
+        let Ok(url) = Url::parse(url) else {
+            return false;
+        };
+        self.0
+            .borrow()
+            .get(&url.origin().ascii_serialization())
+            .is_none_or(check)
+    }
+}
+
+#[derive(Deserialize)]
 pub(super) struct Bounds {
     x: u32,
     y: u32,
@@ -81,6 +118,10 @@ pub(super) enum Request {
     },
     WebDataSites {
         profile: Profile,
+    },
+    SetSitePermissions {
+        profile: Profile,
+        permissions: Vec<Permission>,
     },
     ClearWebData {
         profile: Profile,
@@ -152,6 +193,7 @@ fn named_stores() -> bool {
 
 #[derive(Default)]
 struct Events {
+    document: Option<String>,
     title: String,
     loading: bool,
     popups: Vec<String>,
@@ -219,6 +261,7 @@ struct Partition {
 #[derive(Default)]
 struct SystemWebViewBackend {
     tabs: HashMap<String, Tab>,
+    rules: HashMap<String, SiteRules>,
     maintenance: Option<Tab>,
     partitions: HashMap<String, Partition>,
     transfers: HashMap<String, downloads::Transfers>,
@@ -271,6 +314,7 @@ impl SystemWebViewBackend {
     fn reset(&mut self) {
         self.detach_viewport();
         self.tabs.clear();
+        self.rules.clear();
         self.maintenance = None;
         self.partitions.clear();
         self.transfers.clear();
@@ -334,6 +378,8 @@ impl SystemWebViewBackend {
         let title = events.clone();
         let popup = events.clone();
         let load = events.clone();
+        let rules = self.rules.entry(profile.id.clone()).or_default().clone();
+        let popup_rules = rules.clone();
         let builder = WebViewBuilder::new_with_web_context(&mut slot.context)
             .with_visible(false)
             .with_focused(false)
@@ -346,18 +392,25 @@ impl SystemWebViewBackend {
             .with_new_window_req_handler(move |url, _| {
                 if let Some(url) = permitted_url(&url) {
                     let mut state = popup.borrow_mut();
-                    if state.popups.len() < 8 {
+                    if state.popups.len() < 8
+                        && popup_rules.allows(
+                            state.document.as_ref().unwrap_or(&state.requested_url),
+                            |r| r.popups,
+                        )
+                    {
                         state.popups.push(url);
                     }
                 }
                 wry::NewWindowResponse::Deny
             })
-            .with_on_page_load_handler(move |kind, _| {
+            .with_on_page_load_handler(move |kind, url| {
                 let mut state = load.borrow_mut();
                 state.loading = matches!(kind, wry::PageLoadEvent::Started);
                 if state.loading {
                     state.title.clear();
                     state.context_menu = None;
+                } else if let Some(url) = permitted_url(&url) {
+                    state.document = Some(url);
                 }
             });
         let builder = self
@@ -368,6 +421,8 @@ impl SystemWebViewBackend {
                 builder,
                 downloads::directory(window, &key)?,
                 profile.id.clone(),
+                events.clone(),
+                rules,
             );
         #[cfg(windows)]
         let builder = {
@@ -523,6 +578,7 @@ impl SystemWebViewBackend {
     }
 
     fn discard(&mut self, id: &str) {
+        self.rules.remove(id);
         if self
             .maintenance
             .as_ref()
@@ -552,6 +608,16 @@ impl SystemWebViewBackend {
                 );
             }
             WebDataSites { profile } => self.manage_data(window, profile, None, tx)?,
+            SetSitePermissions {
+                profile,
+                permissions,
+            } => {
+                self.key(&profile.id)?;
+                self.rules
+                    .entry(profile.id)
+                    .or_default()
+                    .replace(permissions)?;
+            }
             ClearWebData { profile, selection } => {
                 self.manage_data(window, profile, Some(selection), tx)?
             }
@@ -767,6 +833,36 @@ pub(super) async fn web_engine(window: WebviewWindow, request: Request) -> Reply
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn site_restrictions_follow_the_exact_origin_and_reach_open_views() {
+        let rules = SiteRules::default();
+        let existing = rules.clone();
+        let rule = |origin: &str| Permission {
+            origin: origin.into(),
+            popups: true,
+            downloads: false,
+        };
+        rules.replace(vec![rule("https://media.example")]).unwrap();
+        assert!(existing.allows("https://media.example/page", |r| r.popups));
+        assert!(!existing.allows("blob:https://media.example/id", |r| r.downloads));
+        assert!(!existing.allows("https://media.example:443/media", |r| r.downloads));
+        for other in [
+            "http://media.example",
+            "https://media.example:444",
+            "https://sub.media.example",
+        ] {
+            assert!(existing.allows(other, |r| r.downloads));
+        }
+        assert!(
+            rules
+                .replace(vec![rule("https://media.example/path")])
+                .is_err()
+        );
+        assert!(!existing.allows("https://media.example", |r| r.downloads));
+        rules.replace(vec![]).unwrap();
+        assert!(existing.allows("https://media.example", |r| r.downloads));
+    }
+
     #[test]
     fn restricts_top_level_navigation_and_popup_targets() {
         for url in [

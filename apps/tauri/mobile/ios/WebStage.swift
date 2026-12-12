@@ -4,6 +4,8 @@ import WebKit
 
 struct WebStageRequest: Decodable {
     struct Profile: Decodable { let id: String; let ephemeral: Bool }
+    struct Permission: Decodable { let origin: String; let popups, downloads: Bool }
+    let permissions: [Permission]?
     struct Bounds: Decodable { let x, y, width, height: UInt32 }
     let operation: String
     let scope, profileId, id, tabId, url, text: String?
@@ -31,6 +33,14 @@ private func downloadURL(_ url: URL?) -> URL? {
         return webURL(URL(string: String(url.absoluteString.dropFirst(5)))) == nil ? nil : url
     }
     return webURL(url)
+}
+
+private func siteOrigin(_ url: URL?) -> String? {
+    let source = url?.scheme == "blob" ? URL(string: String((url?.absoluteString ?? "").dropFirst(5))) : url
+    guard let address = webURL(source), let scheme = address.scheme?.lowercased(), let host = address.host?.lowercased() else { return nil }
+    let domain = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+    let port = address.port.flatMap { $0 == (scheme == "https" ? 443 : 80) ? nil : ":\($0)" } ?? ""
+    return "\(scheme)://\(domain)\(port)"
 }
 
 @MainActor private final class Partition {
@@ -155,13 +165,17 @@ private func downloadURL(_ url: URL?) -> URL? {
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = webURL(navigationAction.request.url), popups.count < 8 { popups.append(url.absoluteString) }
+        if let url = webURL(navigationAction.request.url), popups.count < 8,
+           stage?.allows(profile, webView.url ?? requested, popups: true) == true { popups.append(url.absoluteString) }
         return nil
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        if action.shouldPerformDownload && downloadURL(action.request.url) != nil { decisionHandler(.download); return }
+        if action.shouldPerformDownload {
+            decisionHandler(mayDownload(action.request.url) ? .download : .cancel)
+            return
+        }
         if action.targetFrame?.isMainFrame == false { decisionHandler(.allow); return }
         decisionHandler(webURL(action.request.url) == nil ? .cancel : .allow)
     }
@@ -170,8 +184,13 @@ private func downloadURL(_ url: URL?) -> URL? {
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
         let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
         if !response.canShowMIMEType || disposition?.lowercased().hasPrefix("attachment") == true {
-            decisionHandler(downloadURL(response.response.url) == nil ? .cancel : .download)
+            decisionHandler(mayDownload(response.response.url) ? .download : .cancel)
         } else { decisionHandler(.allow) }
+    }
+
+    private func mayDownload(_ url: URL?) -> Bool {
+        guard let stage, let target = downloadURL(url) else { return false }
+        return stage.allows(profile, view.url ?? requested) && stage.allows(profile, target)
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
@@ -199,6 +218,13 @@ private func downloadURL(_ url: URL?) -> URL? {
     private let scope: String
     private var tabs: [String: WebTab] = [:]
     private var partitions: [String: Partition] = [:]
+    private var permissions: [String: [String: WebStageRequest.Permission]] = [:]
+
+    fileprivate func allows(_ profile: String, _ url: URL?, popups: Bool = false) -> Bool {
+        guard let origin = siteOrigin(url) else { return false }
+        guard let rule = permissions[profile]?[origin] else { return true }
+        return popups ? rule.popups : rule.downloads
+    }
     private var visible: String?
     private var transfers: [ObjectIdentifier: Transfer] = [:]
 
@@ -238,6 +264,7 @@ private func downloadURL(_ url: URL?) -> URL? {
         transfers.removeAll()
         tabs.removeAll()
         partitions.removeAll()
+        permissions.removeAll()
         visible = nil
     }
 
@@ -275,6 +302,16 @@ private func downloadURL(_ url: URL?) -> URL? {
         guard profile == "default" || validKey(profile) else { throw NativePlaybackError("Invalid profile") }
         let id = request.id ?? ""
         switch request.operation {
+        case "setSitePermissions":
+            guard let rules = request.permissions else { throw NativePlaybackError("Missing permissions") }
+            var next: [String: WebStageRequest.Permission] = [:]
+            for rule in rules {
+                guard siteOrigin(URL(string: rule.origin)) == rule.origin, next[rule.origin] == nil else {
+                    throw NativePlaybackError("Invalid permission origin")
+                }
+                next[rule.origin] = rule
+            }
+            permissions[profile] = next
         case "webDataSites", "clearWebData":
             guard Self.supportsStores else { throw NativePlaybackError("Cannot erase a shared WebKit store") }
             guard let info = request.profile, info.id == profile, !(profile == "default" && info.ephemeral),
@@ -328,6 +365,7 @@ private func downloadURL(_ url: URL?) -> URL? {
                 if visible == id { visible = nil }
             }
             if deleting {
+                permissions.removeValue(forKey: profile)
                 for (id, item) in transfers where item.profile == profile {
                     if item.status == "downloading" { item.download.cancel { _ in } }
                     transfers.removeValue(forKey: id)
@@ -393,7 +431,7 @@ private func downloadURL(_ url: URL?) -> URL? {
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
                   completionHandler: @escaping (URL?) -> Void) {
-        guard let item = transfers[ObjectIdentifier(download)], let url = downloadURL(response.url),
+        guard let item = transfers[ObjectIdentifier(download)], let url = downloadURL(response.url), allows(item.profile, url),
               let dir = try? directory(profile: item.profile, id: item.id) else { completionHandler(nil); return }
         var original = URLComponents(url: url, resolvingAgainstBaseURL: false)
         original?.query = nil

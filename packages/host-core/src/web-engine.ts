@@ -47,6 +47,7 @@ export function bindWebEngine(engine: WebEngineController, signal: AbortSignal,
   const granted: WebEngineController = {
     backend: engine.backend, namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
     dataRemoval: engine.dataRemoval,
+    setSitePermissions: (...args) => grant(() => engine.setSitePermissions(...args)),
     listWebDataSites: id => grant(() => engine.listWebDataSites(id)),
     clearWebData: (...args) => grant(() => engine.clearWebData(...args)),
     listProfiles: () => grant(() => engine.listProfiles()),
@@ -133,6 +134,17 @@ export async function createWebEngine(transport: WebEngineTransport) {
     namedProfiles: transport.namedProfiles,
     privateProfiles: transport.privateProfiles !== false,
     dataRemoval: removal,
+    async setSitePermissions(profileId, rules) {
+      if (!Array.isArray(rules)) throw Error('Invalid site permissions');
+      const seen = new Set<string>();
+      const permissions = rules.map(({ origin, popups, downloads }) => {
+        if (typeof popups !== 'boolean' || typeof downloads !== 'boolean' || seen.has(origin)
+          || new URL(target(origin)).origin !== origin) throw Error('Invalid site permissions');
+        seen.add(origin);
+        return { origin, popups, downloads };
+      });
+      await transport.request({ operation: 'setSitePermissions', profile: partition(profileId), permissions });
+    },
     async listWebDataSites(profileId) {
       if (removal?.siteScope !== 'record') throw Error('Site records unavailable');
       const { items } = await transport.request<{ items: string[] }>({ operation: 'webDataSites', profile: partition(profileId) });

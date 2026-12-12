@@ -157,6 +157,38 @@ test('standalone workspace follows SPA changes, owns its tab tree and restores h
   await assert.rejects(registry.openWorkspace(id), /forbidden/);
 });
 
+test('site restrictions precede tab restore, apply to the exact origin and stay in the selected profile', async () => {
+  const { transport, pages, storage, commands } = environment();
+  const { session } = await packaged(transport);
+  const origin = 'https://example.org:9443';
+  const first = await session.executeAction('go', { address: origin + '/film' });
+  const menu = await session.executeAction('panel', { name: 'permissions' });
+  const permissions = menu.controls!.panel!.rows[0]!;
+  assert.equal(permissions.title, origin);
+  for (const action of permissions.actions) await session.executeAction(action.id, action.payload);
+  assert.deepEqual(JSON.parse((await storage('web-default').get('permissions'))!), [{ origin, popups: false, downloads: false }]);
+  await session.executeAction('panel', {});
+  const page = pages.get(first.activeTabId!)!;
+  page.popups.push('https://other.example/');
+  assert.equal((await session.getSnapshot()).tabs.length, 1);
+  page.url = 'https://example.org/other';
+  page.popups.push('https://other.example/');
+  assert.equal((await session.getSnapshot()).tabs.length, 2);
+  await session.executeAction('createProfile', { ephemeral: true });
+  const privatePanel = await session.executeAction('panel', { name: 'permissions' });
+  assert.equal(privatePanel.controls!.panel!.rows.length, 0);
+  await session.dispose();
+  commands.length = 0;
+  const { session: restored } = await packaged(transport);
+  assert.equal(commands[0]?.operation, 'setSitePermissions');
+  assert.equal(commands[1]?.operation, 'open');
+  const actions = (await restored.executeAction('panel', { name: 'permissions' })).controls!.panel!.rows;
+  const reset = actions.find(row => row.title === origin)!.actions.find(a => a.payload?.name === 'reset')!;
+  await restored.executeAction(reset.id, reset.payload);
+  assert.deepEqual(commands.at(-1)?.permissions, []);
+  await restored.dispose();
+});
+
 test('a context menu uses the last trusted hit once and cannot promote privileged addresses', async () => {
   const { transport, pages } = environment();
   const send = transport.request;

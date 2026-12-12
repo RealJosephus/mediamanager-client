@@ -19,7 +19,8 @@ import org.json.JSONObject
 
 /** The system download listener supplies the response metadata. Never expose
  * filesystem names or a general native message interface to the document. */
-internal class WebTransfers(host: Activity, key: String, private val profile: String) {
+internal class WebTransfers(host: Activity, key: String, private val profile: String,
+                            private val canDownload: (String) -> Boolean) {
     companion object {
         private val formats = setOf("mp4", "mkv", "mov", "m4v", "webm", "avi", "ts", "m2ts", "mpeg", "mpg",
             "flv", "mp3", "aac", "flac", "m4a", "ogg", "oga", "opus", "wav", "aiff", "alac", "wma")
@@ -70,7 +71,7 @@ internal class WebTransfers(host: Activity, key: String, private val profile: St
             try {
                 var url = URL(address)
                 for (redirect in 0..10) {
-                    check(!closed && WebStage.allowed(url.toString()))
+                    check(!closed && WebStage.allowed(url.toString()) && canDownload(url.toString()))
                     val http = url.openConnection() as HttpURLConnection
                     connection = http
                     try {

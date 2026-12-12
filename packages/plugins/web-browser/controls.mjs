@@ -55,6 +55,7 @@ export function controls(state, ui) {
   const forms = [], rows = [];
   let title = '', empty;
   if (panel === 'history' || panel === 'profiles') actions.push(section('privacy', 'Clear browsing data'));
+  if (['context', 'profiles', 'privacy'].includes(panel)) actions.push(section('permissions', 'Site permissions'));
   if (panel === 'history' || panel === 'bookmarks') {
     forms.push(form('filter-' + panel, [field('query', 'Filter by title or address', ui.query, false)], button('filter', 'Filter')));
   }
@@ -148,6 +149,24 @@ export function controls(state, ui) {
           actions: options });
       }
       break;
+    case 'permissions': {
+      title = 'Site permissions · ' + profile.label;
+      actions.push(section('profiles', 'Profiles'));
+      const current = tab && new URL(tab.url).origin;
+      const origins = new Set([...(current ? [current] : []), ...ui.permissions.map(rule => rule.origin)]);
+      for (const origin of origins) {
+        const rule = ui.permissions.find(item => item.origin === origin);
+        const update = (name, allow) => ({ origin, name, allow, profileId: activeProfileId });
+        const choices = [['popups', 'Pop-ups'], ['downloads', 'Downloads']].map(([name, label]) => {
+          const allowed = rule?.[name] !== false;
+          return button('permission', label + (allowed ? ' · Allowed' : ' · Blocked'), update(name, !allowed), { pressed: allowed });
+        });
+        if (rule) choices.push(button('permission', 'Reset', update('reset')));
+        rows.push({ key: origin, title: origin, detail: origin === current ? 'Current site' : 'Saved site permissions', actions: choices });
+      }
+      empty = 'Open a page to change its pop-up and download permissions.';
+      break;
+    }
     case 'privacy': {
       title = (ui.cleared ? 'Site data cleared · ' : 'Clear browsing data · ') + profile.label;
       actions.push(section('profiles', 'Profiles'));

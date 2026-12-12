@@ -29,6 +29,7 @@ export async function openWorkspace(_values, context) {
   let tabs = [], bookmarks = [], history = [], downloads = [], search = 'DuckDuckGo';
   let sites = [], cleared = false;
   let contextMenu, bookmarkTarget;
+  let permissions = [];
   let disposed = false;
   const live = new Set();
   const current = () => tabs.find(t => t.tabId === activeTabId);
@@ -74,14 +75,17 @@ export async function openWorkspace(_values, context) {
   async function switchProfile(profileId) {
     const profile = profiles.find(p => p.profileId === profileId);
     if (!profile || (!profile.ephemeral && !profile.builtInDefault && !engine.namedProfiles)) throw Error('Profile unavailable');
-    const [session, items, visits, files] = await Promise.all([
+    const [session, items, visits, files, remembered] = await Promise.all([
       read(profileId, 'session', {}), read(profileId, 'bookmarks', []), read(profileId, 'history', []), read(profileId, 'downloads', []),
+      read(profileId, 'permissions', []),
     ]);
+    if (remembered.length) await engine.setSitePermissions(profileId, remembered);
     if (activeProfileId !== profileId) {
       await engine.hibernateInactiveProfiles(profileId);
       live.clear();
     }
     activeProfileId = profileId;
+    permissions = remembered;
     search = Object.hasOwn(engines, session.search) ? session.search : 'DuckDuckGo';
     bookmarks = items;
     history = visits;
@@ -170,7 +174,9 @@ export async function openWorkspace(_values, context) {
       show('context');
       contextMenu = hit;
     }
-    for (const url of popups) await open(url, tab.tabId);
+    if (!permissions.some(rule => rule.origin === new URL(tab.url).origin && !rule.popups)) {
+      for (const url of popups) await open(url, tab.tabId);
+    }
   }
 
   async function transfers() {
@@ -209,6 +215,23 @@ export async function openWorkspace(_values, context) {
         await engine.clearWebData(activeProfileId, { kind: data.kind, site: data.site, hours: data.hours });
         cleared = true;
         if (engine.dataRemoval.siteScope === 'record') sites = await engine.listWebDataSites(activeProfileId);
+        break;
+      }
+      case 'permission': {
+        if (panel !== 'permissions' || data.profileId !== activeProfileId) throw Error('Profile changed');
+        const { origin, name, allow } = data;
+        const previous = permissions.find(rule => rule.origin === origin);
+        if (!previous && (!tab || origin !== new URL(tab.url).origin)) throw Error('Site changed');
+        const next = permissions.filter(rule => rule.origin !== origin);
+        if (name !== 'reset') {
+          if (!['popups', 'downloads'].includes(name) || typeof allow !== 'boolean') throw Error('Invalid permission');
+          const rule = { origin, popups: true, downloads: true, ...previous, [name]: allow };
+          if (!rule.popups || !rule.downloads) next.push(rule);
+        }
+        await engine.setSitePermissions(activeProfileId, next);
+        try { await write('permissions', next); }
+        catch (reason) { await engine.setSitePermissions(activeProfileId, permissions); throw reason; }
+        permissions = next;
         break;
       }
       case 'go': {
@@ -318,7 +341,7 @@ export async function openWorkspace(_values, context) {
         adblockPaused: t.adblockPaused, scriptsPaused: t.scriptsPaused, crashed: t.crashed })) };
     return { ...state, controls: controls(state, { panel, query, folder, editId, finding, findText, search,
       engines: Object.keys(engines), namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
-      removal: engine.dataRemoval, sites, cleared, contextMenu, bookmarkTarget, locale: context.locale }) };
+      removal: engine.dataRemoval, sites, cleared, contextMenu, bookmarkTarget, permissions, locale: context.locale }) };
   }
 
   await switchProfile('default');

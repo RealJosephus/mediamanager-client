@@ -189,11 +189,21 @@ impl Transfers {
         builder: wry::WebViewBuilder<'a>,
         root: PathBuf,
         profile: String,
+        events: Rc<RefCell<super::Events>>,
+        rules: super::SiteRules,
     ) -> wry::WebViewBuilder<'a> {
         let started = self.clone();
         let done = self.clone();
         builder
             .with_download_started_handler(move |url, path| {
+                let state = events.borrow();
+                if !rules.allows(
+                    state.document.as_ref().unwrap_or(&state.requested_url),
+                    |r| r.downloads,
+                ) || !rules.allows(&url, |r| r.downloads)
+                {
+                    return false;
+                }
                 started.start(&root, &profile, url, path)
             })
             .with_download_completed_handler(move |url, _, success| done.finish(&url, success))

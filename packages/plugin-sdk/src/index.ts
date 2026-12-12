@@ -903,6 +903,13 @@ export interface WebEngineUserscriptRegistration {
 
 export type WebDataKind = 'all' | 'cookies' | 'storage' | 'cache';
 
+/** Per-origin restrictions on ordinary web actions. These never grant device access. */
+export interface WebSitePermissions {
+  origin: string;
+  popups: boolean;
+  downloads: boolean;
+}
+
 export interface WebDataRemoval {
   readonly kinds: readonly WebDataKind[];
   readonly recent: readonly WebDataKind[];
@@ -915,6 +922,7 @@ export interface WebEngineController {
   readonly namedProfiles: boolean;
   readonly privateProfiles: boolean;
   readonly dataRemoval?: WebDataRemoval;
+  setSitePermissions(profileId: string, rules: readonly WebSitePermissions[]): Promise<void>;
   listWebDataSites(profileId: string): Promise<readonly string[]>;
   clearWebData(profileId: string, selection: { kind: WebDataKind; site?: string; hours?: 1 | 24 | 168 }): Promise<void>;
   listProfiles(): Promise<readonly WebEngineProfile[]>;

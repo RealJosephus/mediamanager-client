@@ -20,6 +20,7 @@ import androidx.webkit.WebViewFeature
 import app.tauri.plugin.JSObject
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -45,6 +46,17 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             }
         }
         val token = Regex("[0-9a-f]{32}")
+        private fun origin(address: String?): String? {
+            val raw = address?.removePrefix("blob:") ?: return null
+            if (!allowed(raw)) return null
+            val uri = Uri.parse(raw)
+            val scheme = uri.scheme?.lowercase() ?: return null
+            val host = uri.host?.lowercase() ?: return null
+            val domain = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
+            val port = uri.port
+            val suffix = if (port == -1 || port == (if (scheme == "https") 443 else 80)) "" else ":$port"
+            return "$scheme://$domain$suffix"
+        }
         fun allowed(address: String?): Boolean {
             if (address.isNullOrBlank() || address.length > 32768 || address.any { it.isISOControl() || it == '\\' }) return false
             val uri = Uri.parse(address)
@@ -57,6 +69,27 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
     private val tabs = mutableMapOf<String, Tab>()
     private val popups = mutableSetOf<WebView>()
     private val transfers = mutableMapOf<String, WebTransfers>()
+    private data class Permission(val popups: Boolean, val downloads: Boolean)
+    private val permissions = ConcurrentHashMap<String, Map<String, Permission>>()
+    private fun allows(profile: String, address: String?, popups: Boolean = false): Boolean {
+        val source = origin(address) ?: return false
+        val rule = permissions[profile]?.get(source) ?: return true
+        return if (popups) rule.popups else rule.downloads
+    }
+
+    private fun permissions(request: JSONObject) {
+        val profile = request.getJSONObject("profile").getString("id")
+        partition(profile)
+        val rules = request.getJSONArray("permissions")
+        val next = mutableMapOf<String, Permission>()
+        for (index in 0 until rules.length()) {
+            val rule = rules.getJSONObject(index)
+            val site = rule.getString("origin")
+            require(origin(site) == site && !next.containsKey(site))
+            next[site] = Permission(rule.getBoolean("popups"), rule.getBoolean("downloads"))
+        }
+        permissions[profile] = next
+    }
     private var visible: String? = null
     private val closed = mutableSetOf<String>()
 
@@ -67,7 +100,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
     }
 
     private fun files(profile: String) = transfers.getOrPut(profile) {
-        WebTransfers(host, partition(profile), profile)
+        WebTransfers(host, partition(profile), profile) { allows(profile, it) }
     }
 
     private fun isolated(profile: String): WebView {
@@ -163,7 +196,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             }
             view.webChromeClient = object : WebChromeClient() {
                 override fun onCreateWindow(source: WebView, dialog: Boolean, gesture: Boolean, result: Message): Boolean {
-                    if (!gesture || pending.size >= 8 || popups.size >= 8) return false
+                    if (!gesture || pending.size >= 8 || popups.size >= 8 || !allows(profile, source.url ?: requested, true)) return false
                     val transport = result.obj as? WebView.WebViewTransport ?: return false
                     val child = isolated(profile)
                     popups.add(child)
@@ -193,7 +226,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 }
             }
             view.setDownloadListener { url, agent, disposition, type, length ->
-                if (!crashed) {
+                if (!crashed && allows(profile, view.url ?: requested) && allows(profile, url)) {
                     val cookies = if (multipleProfiles) WebViewCompat.getProfile(view).cookieManager else CookieManager.getInstance()
                     files(profile).start(view, cookies, url, agent, disposition, type, length)
                 }
@@ -242,6 +275,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         popups.clear()
         transfers.values.forEach { it.shutdown() }
         transfers.clear()
+        permissions.clear()
     }
 
     private fun present(key: String?, bounds: JSONObject?) {
@@ -272,6 +306,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         val response = JSObject()
         fun tab() = tabs.getValue(key).also { check(!it.crashed) }
         when (data.getString("operation")) {
+            "setSitePermissions" -> permissions(data)
             "open" -> {
                 val info = data.getJSONObject("profile")
                 val url = data.getString("url")
@@ -309,6 +344,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 tabs.filterValues { it.profile == profile }.keys.toList().forEach(::close)
                 transfers.remove(profile)?.shutdown()
                 ProfileStore.getInstance().deleteProfile(name)
+                permissions.remove(profile)
                 closed.add(profile)
             }
             "downloads" -> response.put("items", transfers[profile]?.items() ?: JSONArray())
