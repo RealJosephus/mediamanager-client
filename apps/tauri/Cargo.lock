@@ -1998,6 +1998,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "webpki-roots",
+ "windows",
  "windows-sys 0.61.2",
 ]
 

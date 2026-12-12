@@ -214,6 +214,9 @@ try {
   await writeFile(localFile, movie);
   await writeFile(join(local, 'Native fixture.xml'), '<i><d p="0,5,25,16711680">Native comment</d></i>');
   const page = await launch(localFile);
+  const network = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('quality_network'));
+  assert.deepEqual(Object.keys(network), ['network']);
+  assert.ok(['standard', 'metered', null].includes(network.network));
   await page.getByLabel('Server URL').fill(`http://127.0.0.1:${serverPort}/library`);
   await page.getByLabel('Username').fill('Native tester');
   await page.getByLabel('Password').fill('test-passphrase');

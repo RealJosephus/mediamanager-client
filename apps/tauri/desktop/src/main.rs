@@ -14,6 +14,7 @@ mod platform;
 mod library_http;
 #[path = "../../playback/network.rs"]
 mod network;
+mod quality_network;
 #[path = "../../playback/settings_frame.rs"]
 mod settings_frame;
 
@@ -517,6 +518,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             library_storage,
             library_http,
+            quality_network::quality_network,
             library_extractor,
             playback_status,
             playback_statistics,

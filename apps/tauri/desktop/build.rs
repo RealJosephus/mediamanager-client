@@ -15,11 +15,14 @@ fn main() {
     #[cfg(target_os = "macos")]
     {
         println!("cargo:rerun-if-changed=src/metal_surface.m");
+        println!("cargo:rerun-if-changed=src/network_cost.m");
         cc::Build::new()
             .file("src/metal_surface.m")
+            .file("src/network_cost.m")
+            .flag("-fblocks")
             .flag("-fobjc-arc")
             .compile("mm_metal_surface");
-        for framework in ["AppKit", "QuartzCore", "Metal"] {
+        for framework in ["AppKit", "QuartzCore", "Metal", "Network"] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
     }
