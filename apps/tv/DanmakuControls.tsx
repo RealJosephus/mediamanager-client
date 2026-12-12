@@ -38,6 +38,8 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
 }) {
   const t = useMessages(), locale = i18n.resolvedLanguage ?? 'en-US';
   const [panel, setPanel] = useState<Panel>(), [enabled, enable] = useState(false);
+  const [presentation, setPresentation] = useState(0);
+  const [returning, setReturning] = useState<Panel>();
   const [provider, setProvider] = useState(providers[0]);
   const schema = provider?.manifest.uiSchema;
   const [fields, setFields] = useState<SourcePluginFieldValues>({});
@@ -54,6 +56,7 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
   const lastSource = useRef<{ provider: typeof provider; media: CommentMedia; source: CommentSource } | undefined>(undefined);
   const currentSettings = useRef(settings);
   const trigger = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
+  const parentAction = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
 
   function display(session: CommentSession, n: number, offset: number) {
     setCount(n); show(n ? { session, revision: ++revision.current, offset } : undefined);
@@ -94,8 +97,23 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
   useEffect(() => () => onOpen(false), [onOpen]);
   useEffect(() => () => fileTransfer.current?.abort(), [panel]);
   function close() {
-    setPanel(undefined); onOpen(false); interact();
+    setReturning(undefined); setPanel(undefined); onOpen(false); interact();
     requestAnimationFrame(() => trigger.current?.requestTVFocus?.());
+  }
+  function menuLink(next: Panel) {
+    const preferred = returning === next;
+    return { ref: preferred ? parentAction : undefined, preferred, press() {
+      setReturning(undefined);
+      setPanel(next);
+    } };
+  }
+  function goBack(dismissed: boolean) {
+    if (!panel || panel === 'main') { close(); return; }
+    // tvOS Fabric dismisses the native controller before delivering the Menu
+    // event. Present the parent in a fresh controller and keep the session alive.
+    if (dismissed && Platform.OS === 'ios') setPresentation(value => value + 1);
+    setReturning(panel);
+    setPanel(panel === 'connection' ? 'online' : 'main');
   }
   function run(action: (session: CommentSession, signal: AbortSignal) => Promise<void>) {
     const session = client.current, signal = lifetime.current?.signal;
@@ -189,14 +207,15 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
   if (!providers.length) return null;
   return <>
     <Action ref={trigger} overlay label={t('danmaku:title')} onFocus={interact} press={() => { interact(); onOpen(true); setPanel('main'); }} />
-    <Modal visible={!!panel} transparent onRequestClose={() => panel === 'main' ? close() : setPanel(panel === 'connection' ? 'online' : 'main')}
-      onDismiss={() => trigger.current?.requestTVFocus?.()}>
+    <Modal key={presentation} visible={!!panel} transparent onRequestClose={() => goBack(true)}
+      onShow={() => parentAction.current?.requestTVFocus?.()}
+      onDismiss={() => { if (!panel) trigger.current?.requestTVFocus?.(); }}>
       <View className="flex-1 items-end bg-black/60">
         <View className="h-full w-2/3 bg-canvas p-6 gap-3">
           <TVFocusGuideView autoFocus style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
             <Text className="text-ink text-xl" accessibilityRole="header">{t(panel === 'xml' ? 'danmaku:commentFile' : panel === 'online'
               ? 'danmaku:online' : panel === 'connection' ? 'danmaku:connection' : panel === 'filters' ? 'danmaku:filter' : 'danmaku:title')}</Text>
-            <Action preferred label={t('common:close')} press={close} />
+            <Action preferred={!returning} label={t('common:close')} press={close} />
           </TVFocusGuideView>
           <ScrollView key={panel} contentContainerStyle={{ gap: 8, padding: 3 }}>
             {panel === 'main' && <>
@@ -204,11 +223,11 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
               {enabled && <>
                 {providers.length > 1 && providers.map(p => <Action key={p.manifest.id} label={p.manifest.name}
                   checked={p === provider} press={() => setProvider(p)} />)}
-                <Action label={t('danmaku:openXml')} press={() => setPanel('xml')} />
+                <Action {...menuLink('xml')} label={t('danmaku:openXml')} />
                 {media.readSidecar && <Action label={t('danmaku:sidecar')} disabled={unavailable}
                   press={() => run((s, signal) => load(s, signal, { kind: 'server' }))} />}
-                <Action label={t('danmaku:online')} press={() => setPanel('online')} />
-                <Action label={t('danmaku:filter')} press={() => setPanel('filters')} />
+                <Action {...menuLink('online')} label={t('danmaku:online')} />
+                <Action {...menuLink('filters')} label={t('danmaku:filter')} />
               </>}
             </>}
             {panel === 'xml' && <>
@@ -226,10 +245,10 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
               {schema && <PluginFields key={provider!.manifest.id} schema={schema} values={fields} locale={locale} scope={provider!.manifest.id + '/' + media.scope}
                 busy={unavailable} change={(id, value) => { setFields(prev => ({ ...prev, [id]: value })); resetMatches(); }} />}
               {!unavailable && fieldError && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{fieldError}</Text>}
-              <Action label={t('danmaku:online')} press={() => setPanel('online')} />
+              <Action label={t('danmaku:online')} press={() => goBack(false)} />
             </>}
             {panel === 'online' && <>
-              {schema && <Action label={t('danmaku:connection')} press={() => setPanel('connection')} />}
+              {schema && <Action {...menuLink('connection')} label={t('danmaku:connection')} />}
               {!unavailable && fieldError && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{fieldError}</Text>}
               <Input label={t('danmaku:searchTitle')} value={query} disabled={busy} change={v => { setQuery(v); resetMatches(); }} />
               <Input label={t('danmaku:episode')} value={episode} numeric disabled={busy} change={v => { setEpisode(v); resetMatches(); }} />
