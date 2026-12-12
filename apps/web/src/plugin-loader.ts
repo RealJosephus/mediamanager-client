@@ -11,6 +11,18 @@ const manifestModules = import.meta.glob<Record<string, unknown>>(
 
 declare const __MM_PROGRAMS__: Record<string, { file: string; exports: readonly string[] }>;
 
+/** Workspaces run in their own window-owned workers, outside the library worker. */
+export function discoverWorkspaces(load: (file: string) => NonNullable<RawPluginModuleExports['openWorkspace']>) {
+  const entries: RawDiscoveredPlugin[] = [];
+  for (const manifest of Object.values(manifestModules)) {
+    if (manifest.slot !== 'workspace' || typeof manifest.id !== 'string') continue;
+    const program = __MM_PROGRAMS__[manifest.id];
+    if (!program?.exports.includes('openWorkspace')) continue;
+    entries.push({ manifest, loadModule: async () => ({ openWorkspace: load(program.file) }) });
+  }
+  return entries;
+}
+
 export function detectWebHostCapabilities(nativeTransport = false): ReadonlySet<HostCapability> {
   const caps = new Set<HostCapability>();
   if (nativeTransport) caps.add('rawHttpHeaders');
@@ -34,7 +46,7 @@ export function discoverPluginEntries(extractors?: Extractors): RawDiscoveredPlu
     const program = typeof manifest?.id === 'string' ? __MM_PROGRAMS__[manifest.id] : undefined;
     if (!program?.file) continue;
     const checked = validatePluginManifest(manifest);
-    if (!checked.valid) continue;
+    if (!checked.valid || checked.manifest.slot === 'workspace') continue;
     if (checked.manifest.slot === 'source') {
       const { id, requiredHostCapabilities } = checked.manifest;
       const needsExtractor = requiredHostCapabilities?.includes('sidecarProcess');

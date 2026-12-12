@@ -1,0 +1,155 @@
+import type { ScopedStorage, WebEngineController, WebEngineProfile, WebEngineTabViewport } from '@mediamanager/plugin-sdk';
+
+export interface ViewportBounds { x: number; y: number; width: number; height: number }
+export interface WebEngineTransport {
+  request<T>(command: Record<string, unknown>): Promise<T>;
+  storage(slotId: string): ScopedStorage;
+  clear(slotId: string): Promise<void>;
+  namedProfiles: boolean;
+}
+
+const key = /^[0-9a-f]{32}$/;
+function validId(id: string) { return typeof id === 'string' && key.test(id); }
+function target(value: string) {
+  if (typeof value !== 'string' || value.length > 32768 || /[\u0000-\u001f\u007f]/.test(value)) throw Error('Invalid address');
+  const url = new URL(value);
+  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password
+    || /^(tauri|ipc|settings-frame|asset)\.localhost\.*$/i.test(url.hostname)) throw Error('Invalid address');
+  return url.href;
+}
+
+function privateStorage(): ScopedStorage {
+  const values = new Map<string, string>();
+  return {
+    async get(k) { return values.get(k) ?? null; },
+    async set(k, v) { values.set(k, v); },
+    async delete(k) { values.delete(k); },
+    async listKeys() { return [...values.keys()]; },
+  };
+}
+
+/** A single plugin activation owns this controller and the underlying native stage.
+ * The program cannot pick an owner, use another activation's view, or position a child. */
+export async function createWebEngine(transport: WebEngineTransport) {
+  const registry = transport.storage('web-index');
+  const profiles = new Map<string, WebEngineProfile>();
+  const stores = new Map<string, ScopedStorage>();
+  const tabs = new Map<string, WebEngineTabViewport>();
+  const register = (profile: WebEngineProfile) => {
+    profiles.set(profile.profileId, Object.freeze(profile));
+    stores.set(profile.profileId, profile.ephemeral ? privateStorage() : transport.storage('web-' + profile.profileId));
+    return profile;
+  };
+  register({ profileId: 'default', label: 'Default', ephemeral: false, builtInDefault: true });
+  const saved: unknown = JSON.parse(await registry.get('profiles') ?? '[]');
+  if (!Array.isArray(saved)) throw Error('Invalid profile catalog');
+  for (const profile of saved) {
+    if (!validId(profile?.profileId) || typeof profile?.label !== 'string') throw Error('Invalid profile');
+    register({ profileId: profile.profileId, label: profile.label, ephemeral: false });
+  }
+  function persistent(except?: string) {
+    return [...profiles.values()].filter(p => !p.ephemeral && !p.builtInDefault && p.profileId !== except);
+  }
+  function store(profileId: string, name: string) {
+    const data = stores.get(profileId);
+    if (!data || typeof name !== 'string' || !name || name.length > 512) throw Error('Invalid profile key');
+    return data;
+  }
+  function tab(tabId: string) {
+    const owned = tabs.get(tabId);
+    if (!owned) throw Error('This viewport has closed');
+    return owned;
+  }
+  let visible: string | undefined;
+  let previous: string | undefined;
+  const controller: WebEngineController = {
+    backend: 'system-webview',
+    namedProfiles: transport.namedProfiles,
+    async listProfiles() { return [...profiles.values()]; },
+    async ensureProfile(profileId, opts = {}) {
+      const current = profiles.get(profileId);
+      if (current) {
+        if (opts.ephemeral !== undefined && current.ephemeral !== opts.ephemeral) throw Error('Profile mode mismatch');
+        return current;
+      }
+      const ephemeral = opts.ephemeral === true;
+      if (!validId(profileId) || (!ephemeral && !transport.namedProfiles)) throw Error('Invalid profile');
+      const label = opts.label?.trim();
+      if (!label || label.length > 80) throw Error('Enter a profile name of up to 80 characters');
+      const profile = { profileId, label, ephemeral };
+      if (!ephemeral) await registry.set('profiles', JSON.stringify([...persistent(), profile]));
+      return register(profile);
+    },
+    async deleteProfile(profileId) {
+      const profile = profiles.get(profileId);
+      if (!profile || profile.builtInDefault) throw Error('Cannot remove this profile');
+      await transport.request({ operation: 'deleteProfile', profileId });
+      for (const [id, view] of tabs) if (view.profileId === profileId) tabs.delete(id);
+      if (!profile.ephemeral) {
+        await transport.clear('web-' + profileId);
+        await registry.set('profiles', JSON.stringify(persistent(profileId)));
+      }
+      stores.delete(profileId);
+      profiles.delete(profileId);
+    },
+    async getProfileValue(profileId, name) { return store(profileId, name).get(name); },
+    async setProfileValue(profileId, name, value) {
+      if (value !== null && typeof value !== 'string') throw Error('Invalid profile value');
+      const data = store(profileId, name);
+      if (value === null) await data.delete(name);
+      else await data.set(name, value);
+    },
+    async openTab({ profileId = 'default', url }) {
+      const profile = profiles.get(profileId);
+      if (!profile) throw Error('Unknown profile');
+      const tabId = crypto.randomUUID().replaceAll('-', '');
+      const view = { tabId, profileId, url: target(url), title: '', loading: true,
+        canGoBack: false, canGoForward: false, adblockPaused: false, scriptsPaused: false };
+      await transport.request({ operation: 'open', tabId, profile: { id: profileId, ephemeral: profile.ephemeral }, url: view.url });
+      tabs.set(tabId, view);
+      return { ...view };
+    },
+    async navigateTab(tabId, url) {
+      const view = { ...tab(tabId), url: target(url), title: '', loading: true };
+      await transport.request({ operation: 'navigate', tabId, url: view.url });
+      tabs.set(tabId, view);
+      return { ...view };
+    },
+    async readTab(tabId) {
+      const old = tab(tabId);
+      const { popups, ...state } = await transport.request<{ popups: string[] } &
+        Pick<WebEngineTabViewport, 'url' | 'title' | 'loading' | 'canGoBack' | 'canGoForward' | 'crashed'>>({ operation: 'read', tabId });
+      const view = { ...old, ...state, url: target(state.url), tabId, profileId: old.profileId };
+      tabs.set(tabId, view);
+      return { view: { ...view }, popups: popups.map(target) };
+    },
+    async controlTab(tabId, command, text = '', backwards = false) {
+      tab(tabId);
+      if (!['back', 'forward', 'reload', 'find'].includes(command) || typeof text !== 'string' || typeof backwards !== 'boolean') {
+        throw Error('Unsupported viewport operation');
+      }
+      await transport.request({ operation: command, tabId, text, backwards });
+    },
+    async closeTab(tabId) {
+      tab(tabId);
+      await transport.request({ operation: 'close', tabId });
+      tabs.delete(tabId);
+    },
+    async hibernateInactiveProfiles(activeProfileId) {
+      if (!profiles.has(activeProfileId)) throw Error('Unknown profile');
+      await transport.request({ operation: 'hibernate', profileId: activeProfileId });
+      for (const [id, view] of tabs) if (view.profileId !== activeProfileId) tabs.delete(id);
+    },
+  };
+  return {
+    controller: Object.freeze(controller),
+    async present(tabId?: string, bounds?: ViewportBounds) {
+      if (tabId) tab(tabId);
+      const next = JSON.stringify(bounds);
+      if (visible === tabId && next === previous) return;
+      await transport.request({ operation: 'present', tabId, bounds });
+      visible = tabId;
+      previous = next;
+    },
+  };
+}

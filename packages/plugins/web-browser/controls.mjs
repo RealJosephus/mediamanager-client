@@ -1,0 +1,125 @@
+const button = (id, label, payload, extra) => ({ id, label, payload, ...extra });
+const field = (name, label, value = '', required = true, focus = false) => ({ name, label, value, required, focus });
+const form = (key, fields, submit) => ({ key, fields, submit });
+const section = (name, label) => button('panel', label, { name });
+const open = url => button('open', 'Open', { url });
+const match = (row, query) => !query || [row.title, row.url, row.folder].join(' ').toLowerCase().includes(query.toLowerCase());
+
+function tree(tabs) {
+  const children = new Map(), rows = [];
+  for (const tab of tabs) {
+    if (!children.has(tab.parentTabId)) children.set(tab.parentTabId, []);
+    children.get(tab.parentTabId).push(tab);
+  }
+  const pending = (children.get(undefined) ?? []).map(tab => ({ tab, depth: 0 })).reverse();
+  while (pending.length) {
+    const { tab, depth } = pending.pop();
+    rows.push({ tab, depth });
+    for (const child of (children.get(tab.tabId) ?? []).slice().reverse()) pending.push({ tab: child, depth: depth + 1 });
+  }
+  return rows;
+}
+
+export function controls(state, ui) {
+  const { activeTabId, tabs, profiles, bookmarks, history, activeProfileId } = state;
+  const tab = tabs.find(item => item.tabId === activeTabId);
+  const profile = profiles.find(item => item.profileId === activeProfileId);
+  const panel = ui.panel || (!tab ? 'new' : undefined);
+  const blank = panel === 'new';
+  const site = tab && new URL(tab.url).hostname;
+  const saved = bookmarks.find(row => row.url === tab?.url);
+  const result = {
+    leading: [
+      button('back', 'Back', {}, { disabled: !tab?.canGoBack || !!panel }),
+      button('forward', 'Forward', {}, { disabled: !tab?.canGoForward || !!panel }),
+      button('reload', 'Reload', {}, { disabled: !tab || !!panel }),
+    ],
+    primary: form(blank ? 'new-' + activeProfileId : 'url-' + tab?.tabId,
+      [field('address', 'Search or enter an address', blank ? '' : tab?.url, true, blank)], button('go', 'Go')),
+    actions: [
+      section('new', 'New tab'), section('tabs', 'Tabs (' + tabs.length + ')'),
+      ...(tab ? [button('edit', saved ? 'Edit bookmark' : 'Save page', { id: saved?.id })] : []),
+      section('bookmarks', 'Bookmarks'), section('history', 'History'),
+      ...(tab && !panel ? [button('find', 'Find', {}, { pressed: ui.finding })] : []),
+      section('profiles', (profile.ephemeral ? 'Private · ' : 'Profile · ') + profile.label),
+    ],
+  };
+  if (ui.finding && !panel) {
+    result.tools = form('find-' + tab.tabId, [field('text', 'Find in page', ui.findText, true, true)], button('match', 'Next'));
+    result.actions.push(button('match', 'Previous', { backwards: true }, { disabled: !ui.findText }));
+  }
+  if (!panel) return result;
+  const actions = tab && !tab.crashed ? [section(undefined, 'Return to page')] : [];
+  const forms = [], rows = [];
+  let title = '', empty;
+  if (panel === 'history' || panel === 'bookmarks') {
+    forms.push(form('filter-' + panel, [field('query', 'Filter by title or address', ui.query, false)], button('filter', 'Filter')));
+  }
+  switch (panel) {
+    case 'new':
+      title = profile.ephemeral ? 'Private tab' : 'New tab';
+      for (const name of ui.engines) actions.push(button('searchEngine', name, { name }, { pressed: name === ui.search }));
+      for (const row of bookmarks.slice(0, 10)) rows.push({ key: row.id, title: row.title, detail: row.url, actions: [open(row.url)] });
+      empty = 'Search with ' + ui.search + ' or enter a web address above.';
+      break;
+    case 'tabs':
+      title = 'Open tabs';
+      empty = 'No open tabs in this profile.';
+      for (const { tab: item, depth } of tree(tabs)) {
+        const { tabId, crashed } = item;
+        rows.push({ key: tabId, depth, title: item.title || item.url, detail: crashed ? 'Page stopped responding' : item.url,
+          actions: [button('select', crashed ? 'Restore' : 'View', { tabId }, { pressed: tabId === activeTabId }),
+            button('close', 'Close', { tabId })] });
+      }
+      break;
+    case 'profiles':
+      title = 'Profiles';
+      actions.push(button('createProfile', 'New private profile', { ephemeral: true }));
+      if (ui.namedProfiles) forms.push(form('profile', [field('label', 'Profile name')], button('createProfile', 'Create profile')));
+      for (const item of profiles) {
+        const id = item.profileId;
+        rows.push({ key: id, title: item.label, detail: item.ephemeral ? 'Private · cleared on exit' : 'Stored on this device',
+          actions: [button('profile', 'Use', { id }, { pressed: id === activeProfileId }),
+            ...(!item.builtInDefault ? [button('deleteProfile', 'Delete', { id },
+              { confirmation: 'Delete ' + item.label + ' and its saved pages, history and site data?' })] : [])] });
+      }
+      break;
+    case 'edit': {
+      const row = bookmarks.find(item => item.id === ui.editId);
+      title = row ? 'Edit bookmark' : 'Save bookmark';
+      forms.push(form('bookmark-' + (row?.id ?? tab?.tabId), [
+        field('title', 'Title', row?.title || tab?.title || tab?.url, true, true),
+        field('url', 'Web address', row?.url || tab?.url), field('folder', 'Folder', row?.folder, false),
+      ], button('bookmark', 'Save')));
+      break;
+    }
+    case 'bookmarks': {
+      title = 'Bookmarks';
+      const folders = [...new Set(bookmarks.map(row => row.folder).filter(Boolean))].sort();
+      if (folders.length || ui.folder) for (const name of ['', ...folders]) {
+        actions.push(button('folder', name || 'All folders', { name }, { pressed: name === ui.folder }));
+      }
+      for (const row of bookmarks) {
+        if ((ui.folder && ui.folder !== row.folder) || !match(row, ui.query)) continue;
+        rows.push({ key: row.id, title: row.title, detail: [row.folder, row.url].filter(Boolean).join(' · '),
+          actions: [open(row.url), button('edit', 'Edit', { id: row.id }), button('removeBookmark', 'Remove', { id: row.id })] });
+      }
+      empty = bookmarks.length ? 'No matching bookmarks.' : 'Save a page to add it here.';
+      break;
+    }
+    case 'history':
+      title = 'History';
+      for (const [label, payload] of [['Last hour', { hours: 1 }], ['Last day', { hours: 24 }], ['All visits', {}],
+        ...(site ? [[site, { site }]] : [])]) {
+        actions.push(button('clearVisits', 'Clear · ' + label, payload, { confirmation: 'Clear browsing history for ' + label + '?' }));
+      }
+      for (const row of history) if (match(row, ui.query)) {
+        rows.push({ key: row.id, title: row.title, detail: new Date(row.visitedAt).toLocaleString(ui.locale) + ' · ' + row.url,
+          actions: [open(row.url), button('removeVisit', 'Remove', { id: row.id })] });
+      }
+      empty = history.length ? 'No matching visits.' : 'No browsing history in this profile.';
+      break;
+  }
+  result.panel = { title, forms, actions, rows, empty };
+  return result;
+}

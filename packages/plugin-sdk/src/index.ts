@@ -880,6 +880,7 @@ export interface WebEngineProfile {
 
 export interface WebEngineTabViewport {
   tabId: string;
+  parentTabId?: string;
   profileId: string;
   url: string;
   title: string;
@@ -902,18 +903,23 @@ export interface WebEngineUserscriptRegistration {
 
 export interface WebEngineController {
   readonly backend: WebEngineBackendKind;
+  readonly namedProfiles: boolean;
   listProfiles(): Promise<readonly WebEngineProfile[]>;
   ensureProfile(profileId: string, options?: { label?: string; ephemeral?: boolean }): Promise<WebEngineProfile>;
   deleteProfile(profileId: string): Promise<void>;
+  getProfileValue(profileId: string, key: string): Promise<string | null>;
+  setProfileValue(profileId: string, key: string, value: string | null): Promise<void>;
   openTab(input: { profileId?: string; url: string }): Promise<WebEngineTabViewport>;
   navigateTab(tabId: string, url: string): Promise<WebEngineTabViewport>;
+  readTab(tabId: string): Promise<{ view: WebEngineTabViewport; popups: readonly string[] }>;
+  controlTab(tabId: string, command: 'back' | 'forward' | 'reload' | 'find', text?: string, backwards?: boolean): Promise<void>;
   closeTab(tabId: string): Promise<void>;
   hibernateInactiveProfiles(activeProfileId: string): Promise<void>;
-  setDomainShields(tabId: string, shields: { adblockPaused?: boolean; scriptsPaused?: boolean }): Promise<WebEngineTabViewport>;
-  setFilterRules(rulesText: string): Promise<{ ruleCount: number }>;
-  registerUserscript(script: WebEngineUserscriptRegistration): Promise<void>;
-  requestCrossOriginFetch(scriptId: string, targetUrl: string): Promise<{ allowed: boolean; reason?: string }>;
-  setFrameCaptureTarget(tabId: string, target: 'none' | 'webgpu-canvas' | 'openxr-surface'): Promise<{ active: boolean; protectedContentBypassed: boolean }>;
+  setDomainShields?(tabId: string, shields: { adblockPaused?: boolean; scriptsPaused?: boolean }): Promise<WebEngineTabViewport>;
+  setFilterRules?(rulesText: string): Promise<{ ruleCount: number }>;
+  registerUserscript?(script: WebEngineUserscriptRegistration): Promise<void>;
+  requestCrossOriginFetch?(scriptId: string, targetUrl: string): Promise<{ allowed: boolean; reason?: string }>;
+  setFrameCaptureTarget?(tabId: string, target: 'none' | 'webgpu-canvas' | 'openxr-surface'): Promise<{ active: boolean; protectedContentBypassed: boolean }>;
 }
 
 export interface WorkspaceBookmark {
@@ -945,7 +951,38 @@ export interface WorkspaceDownloadItem {
   playableInClient: boolean;
 }
 
+/** Data-only controls. Only the owning plugin interprets actions and field names. */
+export interface WorkspaceAction {
+  id: string;
+  label: string;
+  payload?: Readonly<Record<string, unknown>>;
+  disabled?: boolean;
+  pressed?: boolean;
+  confirmation?: string;
+}
+
+export interface WorkspaceForm {
+  key: string;
+  fields: readonly { name: string; label: string; value?: string; required?: boolean; focus?: boolean }[];
+  submit: WorkspaceAction;
+}
+
+export interface WorkspaceControls {
+  leading?: readonly WorkspaceAction[];
+  primary?: WorkspaceForm;
+  actions: readonly WorkspaceAction[];
+  tools?: WorkspaceForm;
+  panel?: {
+    title: string;
+    actions: readonly WorkspaceAction[];
+    forms?: readonly WorkspaceForm[];
+    rows: readonly { key: string; title: string; detail?: string; depth?: number; actions: readonly WorkspaceAction[] }[];
+    empty?: string;
+  };
+}
+
 export interface WorkspaceSnapshot {
+  controls?: WorkspaceControls;
   activeProfileId: string;
   profiles: readonly WebEngineProfile[];
   tabs: readonly WebEngineTabViewport[];

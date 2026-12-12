@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createMemoryBackend, createScopedStorage, type WorkspacePlugin } from '../../packages/plugin-sdk/src/index.ts';
+import { createWebEngine, type WebEngineTransport } from '../../packages/host-core/src/web-engine.ts';
+import { createPluginRuntimeRegistry } from '../../packages/host-core/src/index.ts';
+import { portablePlugin } from '../../tools/portable-plugin.mjs';
+
+function environment() {
+  const backend = createMemoryBackend();
+  const storage = (slot: string) => createScopedStorage(backend, 'web-browser', slot);
+  const pages = new Map<string, { url: string; popups: string[]; profile: string; crashed: boolean }>();
+  const commands: Record<string, unknown>[] = [];
+  const transport: WebEngineTransport = {
+    storage, namedProfiles: true,
+    async clear(slot) { for (const key of await storage(slot).listKeys()) await storage(slot).delete(key); },
+    async request<T>(command: Record<string, unknown>) {
+      commands.push(command);
+      const id = command.tabId as string;
+      if (command.operation === 'open') pages.set(id, { url: command.url as string,
+        profile: (command.profile as { id: string }).id, popups: [], crashed: false });
+      if (command.operation === 'read') {
+        const page = pages.get(id)!;
+        return { url: page.url, title: new URL(page.url).pathname, loading: false, canGoBack: false, canGoForward: false,
+          crashed: page.crashed, popups: page.popups.splice(0) } as T;
+      }
+      if (command.operation === 'navigate') pages.get(id)!.url = command.url as string;
+      if (command.operation === 'close') pages.delete(id);
+      if (command.operation === 'hibernate') for (const [tabId, page] of pages) {
+        if (page.profile !== command.profileId) pages.delete(tabId);
+      }
+      return undefined as T;
+    },
+  };
+  return { backend, pages, commands, transport, storage };
+}
+
+async function packaged(transport: WebEngineTransport) {
+  const program = await portablePlugin('packages/plugins/web-browser/manifest.json');
+  assert.deepEqual(program.exports, ['openWorkspace']);
+  const module: WorkspacePlugin = await import('data:text/javascript;base64,' + Buffer.from(program.code).toString('base64'));
+  const entry = { manifest: program.manifest, loadModule: async () => module };
+  const id = program.manifest.id;
+  const unavailable = createPluginRuntimeRegistry([entry]);
+  assert.equal(unavailable.listPlugins('workspace')[0]?.eligible, false);
+  await assert.rejects(unavailable.openWorkspace(id), /unsupported/);
+  const { controller } = await createWebEngine(transport);
+  const registry = createPluginRuntimeRegistry([entry], { webEngine: controller, availableHostCapabilities: new Set(['webEngine']) });
+  assert.equal(registry.listPlugins('workspace')[0]?.enabled, true);
+  return { registry, session: await registry.openWorkspace(id), id };
+}
+
+test('standalone workspace follows SPA changes, owns its tab tree and restores history after hibernation', async () => {
+  const { transport, pages, commands } = environment();
+  const { registry, session, id } = await packaged(transport);
+  assert.equal(commands.length, 0);
+  assert.equal((await session.getSnapshot()).controls?.panel?.title, 'New tab');
+  const first = await session.executeAction('go', { address: 'example.org/start' });
+  assert.equal(first.tabs[0]?.url, 'https://example.org/start');
+  const parent = first.activeTabId!;
+  await session.getSnapshot();
+  pages.get(parent)!.url = 'https://example.org/spa';
+  const after = await session.getSnapshot();
+  assert.deepEqual(after.history.map(item => item.title), ['/spa', '/start']);
+  assert.equal((await session.getSnapshot()).history.length, 2);
+  assert.equal(after.tabs[0]?.canGoBack, true);
+  pages.get(parent)!.popups.push('https://example.org/child');
+  const popup = await session.getSnapshot();
+  assert.equal(popup.tabs.length, 2);
+  assert.equal(popup.tabs[1]?.parentTabId, parent);
+  const child = popup.activeTabId!;
+  pages.get(child)!.crashed = true;
+  assert.equal((await session.getSnapshot()).controls?.panel?.title, 'Open tabs');
+  const recovered = await session.executeAction('select', { tabId: child });
+  assert.notEqual(recovered.activeTabId, child);
+  assert.ok(pages.has(parent));
+  assert.equal(recovered.tabs[1]?.parentTabId, parent);
+  await session.executeAction('close', { tabId: recovered.activeTabId });
+  const selected = await session.getSnapshot();
+  assert.equal(selected.activeTabId, parent);
+  await session.executeAction('edit');
+  await session.executeAction('bookmark', { title: 'Saved', url: selected.tabs[0]?.url, folder: 'Film' });
+  const other = await session.executeAction('createProfile', { label: 'Second' });
+  assert.equal(pages.size, 0);
+  assert.deepEqual(other.history, []);
+  assert.deepEqual(other.bookmarks, []);
+  const restored = await session.executeAction('profile', { id: 'default' });
+  assert.equal(restored.bookmarks[0]?.folder, 'Film');
+  assert.equal(restored.tabs[0]?.canGoBack, true);
+  assert.equal((await session.executeAction('back')).tabs[0]?.url, 'https://example.org/start');
+  assert.equal((await session.executeAction('forward')).tabs[0]?.url, 'https://example.org/spa');
+  await session.getSnapshot();
+  await session.executeAction('clearVisits', { site: 'example.org' });
+  assert.equal((await session.getSnapshot()).history.length, 0);
+  await registry.setPluginEnabled(id, false);
+  assert.equal(pages.size, 0);
+  await assert.rejects(session.getSnapshot(), /closed/);
+  await assert.rejects(registry.openWorkspace(id), /forbidden/);
+});
+
+test('private profiles remain in memory and deletion removes the native partition and its scoped data', async () => {
+  const { transport, backend, commands, storage } = environment();
+  const { session } = await packaged(transport);
+  const privateState = await session.executeAction('createProfile', { ephemeral: true });
+  assert.equal(privateState.profiles[1]?.ephemeral, true);
+  await session.executeAction('go', { address: 'secret.example' });
+  await session.getSnapshot();
+  assert.deepEqual(await backend.keys(''), []);
+  await session.executeAction('profile', { id: 'default' });
+  const next = await session.executeAction('createProfile', { label: 'Other' });
+  const id = next.activeProfileId;
+  await session.executeAction('go', { address: 'movie trailer' });
+  assert.match((await session.getSnapshot()).tabs[0]!.url, /movie%20trailer/);
+  assert.ok((await storage('web-' + id).listKeys()).includes('history'));
+  await session.executeAction('deleteProfile', { id });
+  assert.ok(commands.some(c => c.operation === 'deleteProfile' && c.profileId === id));
+  assert.deepEqual(await storage('web-' + id).listKeys(), []);
+  assert.deepEqual((await (await createWebEngine(transport)).controller.listProfiles()).map(p => p.profileId), ['default']);
+  await session.dispose();
+});
+
+test('viewport authority rejects unknown profiles, stale tabs, host schemes and commands outside the SDK', async () => {
+  const { transport, commands } = environment();
+  const { controller, present } = await createWebEngine(transport);
+  for (const url of ['file:///tmp/foo', 'tauri://localhost/', 'http://ipc.localhost./', 'https://u:p@site.test/']) {
+    await assert.rejects(controller.openTab({ url }));
+  }
+  await assert.rejects(controller.openTab({ profileId: 'stale', url: 'https://example.org' }));
+  await assert.rejects(controller.ensureProfile('default', { ephemeral: true }));
+  await assert.rejects(controller.ensureProfile('../profile', { label: 'Invalid' }));
+  await assert.rejects(controller.deleteProfile('default'));
+  await assert.rejects(controller.getProfileValue('hidden', 'history'));
+  assert.equal(commands.length, 0);
+  const view = await controller.openTab({ url: 'https://example.org' });
+  await assert.rejects(controller.controlTab(view.tabId, 'shutdown' as 'back'));
+  await present(view.tabId, { x: 0, y: 120, width: 400, height: 200 });
+  await controller.closeTab(view.tabId);
+  await assert.rejects(present(view.tabId));
+  await assert.rejects(controller.readTab(view.tabId));
+  assert.deepEqual(commands.map(c => c.operation), ['open', 'present', 'close']);
+});

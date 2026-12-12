@@ -1,0 +1,282 @@
+import { controls } from './controls.mjs';
+
+const id = () => crypto.randomUUID().replace(/-/g, '');
+const engines = {
+  DuckDuckGo: 'https://duckduckgo.com/?q=',
+  Google: 'https://www.google.com/search?q=',
+  Bing: 'https://www.bing.com/search?q=',
+};
+
+function address(input, search) {
+  const value = input.trim();
+  if (!value) throw Error('Enter an address or search term');
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value) && !/^[^:/\s]+:\d+(?:[/?#]|$)/.test(value)) {
+    const url = new URL(value);
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password) throw Error('Use an HTTP or HTTPS address');
+    return url.href;
+  }
+  if (/^(?:localhost|[^\s/]+\.[^\s/]+|\[[0-9a-f:]+\])(?::\d+)?(?:[/?#]\S*)?$/i.test(value)) {
+    return new URL('https://' + value).href;
+  }
+  return engines[search] + encodeURIComponent(value);
+}
+
+export async function openWorkspace(_values, context) {
+  const engine = context.webEngine;
+  if (!engine) throw Error('A web engine is required');
+  let profiles = await engine.listProfiles();
+  let activeProfileId = 'default', activeTabId, panel, editId, query = '', folder = '', finding = false, findText = '';
+  let tabs = [], bookmarks = [], history = [], search = 'DuckDuckGo';
+  let disposed = false;
+  const live = new Set();
+  const current = () => tabs.find(t => t.tabId === activeTabId);
+  const write = (name, data) => engine.setProfileValue(activeProfileId, name, JSON.stringify(data));
+  const read = async (profile, name, fallback) => JSON.parse(await engine.getProfileValue(profile, name) ?? 'null') ?? fallback;
+  const save = () => write('session', { activeTabId, search, tabs: tabs.map(({ tabId, parentTabId, url, title, stack, cursor }) =>
+    ({ tabId, parentTabId, url, title, stack, cursor })) });
+
+  function show(next) {
+    panel = next;
+    query = '';
+    folder = '';
+    editId = undefined;
+    finding = false;
+  }
+
+  async function attach(tab, url = tab.url) {
+    const previous = tab.tabId;
+    const opened = await engine.openTab({ profileId: activeProfileId, url });
+    if (live.has(previous)) {
+      try { await engine.closeTab(previous); }
+      catch (reason) { await engine.closeTab(opened.tabId); throw reason; }
+      live.delete(previous);
+    }
+    const title = tab.url === opened.url ? tab.title : '';
+    Object.assign(tab, opened, { title, crashed: false, lastVisit: undefined });
+    for (const child of tabs) if (child.parentTabId === previous) child.parentTabId = tab.tabId;
+    live.add(tab.tabId);
+    activeTabId = tab.tabId;
+  }
+
+  async function activate(tab) {
+    if (!tab) throw Error('This tab has closed');
+    if (!live.has(tab.tabId) || tab.crashed) await attach(tab);
+    activeTabId = tab.tabId;
+    show();
+    await save();
+  }
+
+  async function switchProfile(profileId) {
+    const profile = profiles.find(p => p.profileId === profileId);
+    if (!profile || (!profile.ephemeral && !profile.builtInDefault && !engine.namedProfiles)) throw Error('Profile unavailable');
+    const [session, items, visits] = await Promise.all([
+      read(profileId, 'session', {}), read(profileId, 'bookmarks', []), read(profileId, 'history', []),
+    ]);
+    if (activeProfileId !== profileId) {
+      await engine.hibernateInactiveProfiles(profileId);
+      live.clear();
+    }
+    activeProfileId = profileId;
+    search = Object.hasOwn(engines, session.search) ? session.search : 'DuckDuckGo';
+    bookmarks = items;
+    history = visits;
+    tabs = (session.tabs ?? []).map(t => ({ ...t, profileId, loading: false, canGoBack: false, canGoForward: false,
+      adblockPaused: false, scriptsPaused: false }));
+    activeTabId = session.activeTabId;
+    show();
+    const tab = current();
+    if (tab) {
+      try { await attach(tab); await save(); }
+      catch (reason) { tab.crashed = true; show('tabs'); throw reason; }
+    }
+  }
+
+  async function open(url, parentTabId) {
+    const opened = await engine.openTab({ profileId: activeProfileId, url });
+    live.add(opened.tabId);
+    tabs.push({ ...opened, parentTabId, stack: [opened.url], cursor: 0 });
+    activeTabId = opened.tabId;
+    show();
+    await save();
+  }
+
+  async function close(tabId) {
+    const index = tabs.findIndex(t => t.tabId === tabId);
+    if (index < 0) return;
+    if (live.has(tabId)) { await engine.closeTab(tabId); live.delete(tabId); }
+    const [removed] = tabs.splice(index, 1);
+    for (const tab of tabs) if (tab.parentTabId === tabId) tab.parentTabId = removed.parentTabId;
+    if (tabId === activeTabId) {
+      activeTabId = undefined;
+      const next = tabs.find(t => t.tabId === removed.parentTabId) ?? tabs[index] ?? tabs[index - 1];
+      if (next) await activate(next);
+      else show();
+    }
+    await save();
+  }
+
+  async function move(tab, distance) {
+    const cursor = tab.cursor + distance;
+    if (distance < 0 ? tab.canGoBack : tab.canGoForward) {
+      await engine.controlTab(tab.tabId, distance < 0 ? 'back' : 'forward');
+      tab.direction = distance;
+    } else if (tab.stack[cursor]) {
+      // A hibernated renderer has no native back-forward list. Recreate only the
+      // selected entry so a restored stack does not submit forms or replay scripts.
+      await attach(tab, tab.stack[cursor]);
+      tab.cursor = cursor;
+      await save();
+    }
+  }
+
+  async function refresh() {
+    const tab = current();
+    if (!tab || !live.has(tab.tabId) || tab.crashed) return;
+    const { view, popups } = await engine.readTab(tab.tabId);
+    const changed = tab.url !== view.url || tab.title !== view.title;
+    Object.assign(tab, view);
+    if (tab.crashed) { show('tabs'); return; }
+    if (!tab.loading) {
+      let moved = false;
+      if (tab.stack[tab.cursor] !== tab.url) {
+        const previous = tab.cursor + (tab.direction || 0);
+        if (tab.direction && tab.stack[previous] === tab.url) tab.cursor = previous;
+        else {
+          tab.stack.splice(tab.cursor + 1, Infinity, tab.url);
+          tab.cursor++;
+        }
+        moved = true;
+        tab.direction = undefined;
+      }
+      const last = history.find(item => item.id === tab.lastVisit);
+      if (tab.lastObserved !== tab.url) {
+        tab.lastObserved = tab.url;
+        tab.lastVisit = id();
+        history.unshift({ id: tab.lastVisit, profileId: activeProfileId, url: tab.url, title: tab.title || tab.url, visitedAt: Date.now() });
+        await write('history', history);
+      } else if (last && tab.title && last.title !== tab.title) {
+        last.title = tab.title;
+        await write('history', history);
+      }
+      if (changed || moved || tab.needsSave) { await save(); tab.needsSave = false; }
+    } else if (changed) tab.needsSave = true;
+    for (const url of popups) await open(url, tab.tabId);
+  }
+
+  async function act(action, data) {
+    const tab = current();
+    switch (action) {
+      case 'panel': show(data.name); break;
+      case 'go': {
+        const url = address(data.address, search);
+        if (!tab || panel === 'new') return open(url, tab?.tabId);
+        Object.assign(tab, await engine.navigateTab(tab.tabId, url));
+        tab.direction = undefined;
+        show();
+        await save();
+        break;
+      }
+      case 'open': return open(data.url, tab?.tabId);
+      case 'select': return activate(tabs.find(t => t.tabId === data.tabId));
+      case 'close': return close(data.tabId);
+      case 'back': return move(tab, -1);
+      case 'forward': return move(tab, 1);
+      case 'reload':
+        if (tab.crashed || !live.has(tab.tabId)) return activate(tab);
+        return engine.controlTab(tab.tabId, 'reload');
+      case 'find':
+        finding = !finding;
+        break;
+      case 'match':
+        if (data.text != null) findText = data.text;
+        if (findText) await engine.controlTab(tab.tabId, 'find', findText, !!data.backwards);
+        break;
+      case 'searchEngine':
+        if (!Object.hasOwn(engines, data.name)) throw Error('Unknown search provider');
+        search = data.name;
+        await save();
+        break;
+      case 'profile':
+        if (data.id !== activeProfileId) await switchProfile(data.id);
+        else show();
+        break;
+      case 'createProfile': {
+        const label = data.label?.trim() || (data.ephemeral ? 'Private' : '');
+        const profile = await engine.ensureProfile(id(), { label, ephemeral: !!data.ephemeral });
+        profiles = await engine.listProfiles();
+        await switchProfile(profile.profileId);
+        break;
+      }
+      case 'deleteProfile':
+        if (data.id === 'default') throw Error('Cannot delete the default profile');
+        if (data.id === activeProfileId) await switchProfile('default');
+        await engine.deleteProfile(data.id);
+        profiles = await engine.listProfiles();
+        show('profiles');
+        break;
+      case 'filter': query = data.query.trim(); break;
+      case 'folder': folder = data.name; break;
+      case 'edit':
+        show('edit');
+        editId = data.id;
+        break;
+      case 'bookmark': {
+        const item = bookmarks.find(b => b.id === editId);
+        const title = data.title.trim();
+        const parsed = new URL(data.url);
+        if (!title || !/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password) throw Error('Enter a title and a web address');
+        const values = { title, url: parsed.href, folder: data.folder?.trim() || undefined };
+        if (item) Object.assign(item, values);
+        else bookmarks.unshift({ id: id(), profileId: activeProfileId, createdAt: Date.now(), ...values });
+        await write('bookmarks', bookmarks);
+        show('bookmarks');
+        folder = values.folder ?? '';
+        break;
+      }
+      case 'removeBookmark':
+        bookmarks = bookmarks.filter(item => item.id !== data.id);
+        await write('bookmarks', bookmarks);
+        break;
+      case 'removeVisit':
+        history = history.filter(item => item.id !== data.id);
+        await write('history', history);
+        break;
+      case 'clearVisits': {
+        const since = data.hours ? Date.now() - data.hours * 3600000 : 0;
+        history = history.filter(item => item.visitedAt < since || (data.site && new URL(item.url).hostname !== data.site));
+        await write('history', history);
+        break;
+      }
+      default: throw Error('Unknown browser action');
+    }
+  }
+
+  function snapshot() {
+    const state = { activeProfileId, profiles, activeTabId, bookmarks, history, downloads: [], searchQuery: query,
+      tabs: tabs.map(t => ({ tabId: t.tabId, parentTabId: t.parentTabId, profileId: t.profileId, url: t.url, title: t.title,
+        loading: t.loading, canGoBack: t.canGoBack || t.cursor > 0, canGoForward: t.canGoForward || t.cursor + 1 < t.stack.length,
+        adblockPaused: t.adblockPaused, scriptsPaused: t.scriptsPaused, crashed: t.crashed })) };
+    return { ...state, controls: controls(state, { panel, query, folder, editId, finding, findText, search,
+      engines: Object.keys(engines), namedProfiles: engine.namedProfiles, locale: context.locale }) };
+  }
+
+  await switchProfile('default');
+  return {
+    async getSnapshot() {
+      if (disposed) throw Error('Workspace closed');
+      await refresh();
+      return snapshot();
+    },
+    async executeAction(action, data = {}) {
+      if (disposed) throw Error('Workspace closed');
+      await act(action, data);
+      return snapshot();
+    },
+    async dispose() {
+      if (disposed) return;
+      disposed = true;
+      await Promise.all([...live].map(tabId => engine.closeTab(tabId)));
+      live.clear();
+    },
+  };
+}

@@ -58,6 +58,26 @@ export function leaveLocalStage() {
   });
 }
 
+export function nativeWebStage(scope: string) {
+  const request = <T>(command: Record<string, unknown>) => invoke<T>('web_engine', { request: command });
+  const owner: StageBackend = {
+    kind: 'web-engine',
+    enter: () => request<void>({ operation: 'begin', scope }),
+    leave: () => request<void>({ operation: 'shutdown' }),
+  };
+  return {
+    open: () => runNative(async () => {
+      if (panelOwnsStage()) await observe();
+      await stages.switchTo(owner);
+    }),
+    request: <T>(command: Record<string, unknown>) => runNative(async () => {
+      if (stages.active !== owner) throw Error('This stage has closed');
+      return request<T>(command);
+    }),
+    close: () => runNative(() => stages.release(owner)),
+  };
+}
+
 export function nativeMovieStage(open: () => Promise<void>, close: () => Promise<void>) {
   const backend: StageBackend = {
     kind: 'native-mpv',

@@ -1,0 +1,37 @@
+.native-header .workspace-entry { width: auto; padding-inline: 1.1rem; }
+.workspace-dialog { margin: auto; padding: 24px; width: min(94vw, 420px); color: var(--color-ink); background: #141416; border: 1px solid #38383c; border-radius: 22px; }
+.workspace-dialog::backdrop { background: #000a; }
+.workspace-dialog [role=switch] { padding-block: 18px; width: 100%; display: flex; justify-content: space-between; gap: 20px; }
+.workspace-dialog [aria-checked=true] span { color: #97eabd; }
+.workspace-dialog .secondary { float: inline-end; margin-top: 16px; }
+.workspace { display: flex; flex-direction: column; position: fixed; inset: 0; background: #0e0e10; color: var(--color-ink); font-size: 14px;
+  padding: var(--host-top, 0) var(--host-right, 0) var(--host-bottom, 0) var(--host-left, 0); }
+.workspace header, .workspace nav, .workspace form, .workspace-actions, .workspace-row { display: flex; align-items: center; gap: 6px; }
+.workspace header, .workspace nav, .workspace > form { flex: none; padding: 8px 12px; }
+.workspace nav { overflow-x: auto; padding-top: 0; scrollbar-width: thin; }
+.workspace button { border-radius: 9px; padding: 8px 12px; font-size: 13px; font-weight: 550; background: #202023; flex: none; white-space: nowrap; }
+.workspace button:hover:enabled { background: #343439; }
+.workspace button[aria-pressed=true], .workspace .workspace-submit { color: #121214; background: #efeff1; }
+.workspace button[aria-pressed=true]:hover, .workspace .workspace-submit:hover:enabled { background: #d3d3da; }
+.workspace .workspace-exit { background: transparent; padding-inline: 8px; color: #cfced3; }
+.workspace header form, .workspace input { flex: 1 1 12rem; min-width: 0; }
+.workspace input { border-radius: 10px; height: 38px; padding: 0 15px; background: #19191d; border: 1px solid #303036; }
+.workspace input:focus { outline: none; border-color: #9c9ca3; }
+.workspace-surface { flex: 1 1 auto; min-height: 0; border-top: 1px solid #27272c; }
+.workspace-surface[aria-busy=true] { border-color: #86c3ff; }
+.workspace section { padding: clamp(18px, 5vw, 56px) max(20px, (100% - 900px) / 2) 32px; border-top: 1px solid #29292f; overflow-y: auto; }
+.workspace section form, .workspace-actions { flex-wrap: wrap; margin-block: 20px; }
+.workspace h2, .workspace-dialog h2 { font-size: 22px; font-weight: 600; letter-spacing: -.025em; margin-bottom: 14px; }
+.workspace p { color: #aaaab2; }
+.workspace [role=alert] { padding: 6px 16px; color: #ffaaa7; overflow-wrap: anywhere; }
+.workspace-row { padding-block: 15px; border-top: 1px solid #28282d; }
+.workspace-row > div { flex: 1; min-width: 0; margin-inline-end: 14px; }
+.workspace-row h3, .workspace-row p { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.workspace-row h3 { font-weight: 550; }
+.workspace-row p { margin-top: 3px; font-size: 13px; }
+@media (max-width: 620px) {
+  .workspace header, .workspace-row { flex-wrap: wrap; }
+  .workspace header form, .workspace-row > div { flex-basis: 100%; }
+  .workspace button { min-height: 40px; }
+  .native-header .workspace-entry { padding-inline: 10px; }
+}

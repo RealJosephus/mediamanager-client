@@ -15,6 +15,8 @@ import { VideoShaderControls } from './video-shader-controls';
 import { ServerLibrary } from './server-library';
 import { HeadsetOptions } from './headset-options';
 import { NativeTrackMenus } from './native-tracks';
+import { nativeWorkspaces, type WorkspaceCatalog } from './native-workspace';
+import { WorkspaceMenu, WorkspaceStage } from './workspace-stage';
 import type { PlaybackTracks } from '../../tauri/playback/tracks';
 import type { SavedHeadsetLayout } from './headset-layout';
 
@@ -61,11 +63,21 @@ export function NativePlayerApp() {
     [state.trackRevision, state.videoShaderAvailable, state.shaderAdapter, state.appleSilicon, state.videoShaderTier]);
   useEffect(() => { if (!state.trackRevision) setTrackList(undefined); }, [state.trackRevision]);
   const [error, setError] = useState(''), [immersive, setImmersive] = useState(false);
+  const [catalog, setCatalog] = useState<WorkspaceCatalog>();
+  const [entries, setEntries] = useState<ReturnType<WorkspaceCatalog['list']>>([]);
+  const [workspace, setWorkspace] = useState<string>();
+  useEffect(() => {
+    let active = true;
+    void nativeWorkspaces(nativeHost).then(result => {
+      if (active && result) { setCatalog(result); setEntries(result.list()); }
+    }, reason => { if (active) setError(String(reason)); });
+    return () => { active = false; };
+  }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
   useEffect(() => { if (!state.title) setSettingsOpen(false); }, [state.title]);
   const { stage, inactive, wake } = useIdleControls(!state.paused && !state.ended && !state.keepControlsVisible ? state.title : null);
   useEffect(() => {
-    if (libraryOpen) return;
+    if (libraryOpen || workspace) return;
     let active = true;
     let timer: number;
     const poll = async () => {
@@ -75,7 +87,7 @@ export function NativePlayerApp() {
     };
     void poll();
     return () => { active = false; clearTimeout(timer); };
-  }, [libraryOpen]);
+  }, [libraryOpen, workspace]);
 
   async function command(name: string, args?: Record<string, unknown>) {
     try { setError(''); setState(await panelCommand<Status>(name, args)); return true; }
@@ -113,6 +125,8 @@ export function NativePlayerApp() {
     } catch (reason) { setError(String(reason)); }
     finally { setSwitching(false); }
   }
+  if (workspace && catalog) return <WorkspaceStage catalog={catalog} pluginId={workspace} style={safeArea}
+    onLeave={() => setWorkspace(undefined)} />;
   if (libraryOpen) return <main className="app native-library" style={safeArea}>
     <header className="top"><button className="secondary" onClick={() => setLibraryOpen(false)}>{t('player:localPlayback')}</button></header>
     <ServerLibrary openSource={openNativeLibrary} playback={nativeLibraryPlayback} />
@@ -121,6 +135,8 @@ export function NativePlayerApp() {
     inert={state.immersiveActive} aria-label={t('player:mediaPlayer')}>
     <header className="native-header">
       {state.title && <h1 title={state.title}>{state.title}</h1>}
+      {!state.title && catalog && <WorkspaceMenu catalog={catalog} disabled={switching} entries={entries}
+        open={setWorkspace} onChange={setEntries} onError={setError} />}
       <button className="secondary" aria-label={t('library:library')} disabled={switching} onClick={() => void enterLibrary()}>
         <Icon name="film" /><span>{t('library:library')}</span></button>
       <button className="secondary" aria-label={t('player:openFile')} disabled={switching} onClick={() => void command('choose_file')}>

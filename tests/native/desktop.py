@@ -5,7 +5,9 @@ import subprocess
 import sys
 import time
 from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 
 from PIL import ImageGrab
 from Xlib.display import Display
@@ -74,6 +76,60 @@ def click(x_fraction=None, right=None):
     command("xdotool", "click", "1")
 
 
+class Page(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path not in ["/start", "/child"]:
+            self.send_error(404)
+            return
+        child = self.path == "/child"
+        # A visible failure color also catches a script that never ran.
+        html = """<!doctype html><title>Viewport</title>
+        <body style="background:red"><a href="/child" target="_blank" style="position:fixed;inset:0"></a>
+        <script>
+        if (!('__TAURI_INTERNALS__' in window) && !('__TAURI__' in window) && !('ipc' in window)) {
+            if (CHILD) {
+                if (localStorage.marker === 'shared') document.body.style.background = '#ff00ff';
+            } else {
+                localStorage.marker = 'shared';
+                history.pushState({}, '', '/spa');
+                document.body.style.background = '#00ff00';
+            }
+        }
+        </script>""".replace("CHILD", json.dumps(child)).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(html)))
+        self.end_headers()
+        self.wfile.write(html)
+
+
+def workspace_ready():
+    x, y, w, _ = geometry()
+    screen = ImageGrab.grab()
+    return sum(min(screen.getpixel((x + w - 32, y + dy))[:3]) > 200 for dy in range(10, 43)) > 16
+
+
+def exercise_workspace():
+    with ThreadingHTTPServer(("127.0.0.1", 0), Page) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            command("xdotool", "key", "F6")
+            wait_for("Workspace address form did not open", workspace_ready)
+            command("xdotool", "type", "--delay", "18", f"http://127.0.0.1:{server.server_port}/start")
+            command("xdotool", "key", "Return")
+            wait_for("Isolated WebKitGTK page did not render", green_pixel)
+            command("xdotool", "windowsize", "--sync", window, "860", "510")
+            wait_for("Child view did not resize with the workspace", lambda: geometry()[2:] == (860, 510) and green_pixel())
+            x, y, w, h = geometry()
+            command("xdotool", "mousemove", str(x + w // 2), str(y + h // 2), "click", "1")
+            wait_for("Popup did not open in a child tab sharing the profile", magenta_pixel)
+            assert not find_window("^Viewport$"), "A separate popup window escaped the workspace"
+            command("xdotool", "mousemove", str(x + 40), str(y + 26), "click", "1")
+            wait_for("The workspace did not release its web surface", lambda: not workspace_ready() and not magenta_pixel())
+        finally:
+            server.shutdown()
+
+
 fixture = Path(sys.argv[2]).resolve()
 wait_for_desktop()
 process = subprocess.Popen([sys.argv[1], "--software-gpu", str(fixture)])
@@ -94,6 +150,7 @@ try:
     wait_for("Escape did not exit fullscreen", lambda: "_NET_WM_STATE_FULLSCREEN" not in command("xprop", "-id", window, "_NET_WM_STATE"))
     click(right=40)
     wait_for("Stop did not release the active file", lambda: command("xdotool", "getwindowname", window) == "MediaManager")
+    exercise_workspace()
     print(json.dumps({"green": green, "afterSeek": magenta, "resized": [660, 425], "fullscreen": True, "stopped": True}))
 finally:
     if sys.exc_info()[0]:

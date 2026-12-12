@@ -1,0 +1,9 @@
+{
+  "id": "web-browser",
+  "name": "Browser",
+  "version": "1.0.0",
+  "slot": "workspace",
+  "entry": "browser.mjs",
+  "defaultEnabled": true,
+  "requiredHostCapabilities": ["webEngine"]
+}

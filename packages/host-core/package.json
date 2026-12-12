@@ -10,7 +10,8 @@
     "./source-runtime": "./src/source-runtime.ts",
     "./source-endpoint": "./src/source-endpoint.mjs",
     "./video-mask": "./src/video-mask.ts",
-    "./video-shaders": "./src/video-shaders.ts"
+    "./video-shaders": "./src/video-shaders.ts",
+    "./web-engine": "./src/web-engine.ts"
   },
   "dependencies": {
     "@mediamanager/plugin-sdk": "workspace:*"

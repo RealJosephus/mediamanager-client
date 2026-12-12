@@ -1,0 +1,178 @@
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import type { WorkspaceAction, WorkspaceForm, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
+import type { RegisteredPluginStatus } from '@mediamanager/host-core';
+import type { ActiveWorkspace, WorkspaceCatalog } from './native-workspace';
+import './workspace.css';
+
+type Execute = (action: WorkspaceAction, data?: Record<string, string>) => void;
+
+function Controls({ actions, run }: { actions?: readonly WorkspaceAction[]; run: Execute }) {
+  return actions?.map((action, index) => <button key={action.id + '-' + index} type="button" disabled={action.disabled}
+    aria-pressed={action.pressed} onClick={() => run(action)}>{action.label}</button>);
+}
+
+function Fields({ form, run }: { form: WorkspaceForm; run: Execute }) {
+  const values = useRef<Record<string, string>>({});
+  return <form autoComplete="off" onSubmit={event => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(event.currentTarget).entries()) as Record<string, string>;
+    values.current = {};
+    run(form.submit, data);
+  }}>
+    {form.fields.map(field => <input key={field.name} name={field.name} aria-label={field.label} placeholder={field.label}
+      autoFocus={field.focus} required={field.required} spellCheck={false} defaultValue={field.value} autoCapitalize="off"
+      onFocus={event => event.currentTarget.select()} onInput={event => { values.current[field.name] = event.currentTarget.value; }}
+      ref={node => {
+        if (node && node !== document.activeElement && !Object.hasOwn(values.current, field.name)) node.value = field.value ?? '';
+      }} />)}
+    <button className="workspace-submit" disabled={form.submit.disabled} type="submit">{form.submit.label}</button>
+  </form>;
+}
+
+export function WorkspaceMenu({ catalog, entries, disabled, open, onChange, onError }: {
+  catalog: WorkspaceCatalog; entries: RegisteredPluginStatus[]; disabled: boolean; open(id: string): void;
+  onChange(items: RegisteredPluginStatus[]): void; onError(reason: string): void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    function shortcuts(event: KeyboardEvent) {
+      if (disabled || event.defaultPrevented || dialog.current?.open || event.key !== 'F6') return;
+      const first = entries.find(entry => entry.enabled);
+      if (first) { event.preventDefault(); open(first.id); }
+    }
+    window.addEventListener('keydown', shortcuts);
+    return () => window.removeEventListener('keydown', shortcuts);
+  }, [entries, open, disabled]);
+  return <>
+    {entries.filter(item => item.enabled).map(item =>
+      <button key={item.id} className="secondary workspace-entry" disabled={disabled} onClick={() => open(item.id)}>{item.name}</button>)}
+    <button className="secondary workspace-entry" aria-haspopup="dialog" disabled={disabled}
+      onClick={() => dialog.current?.showModal()}>Plugins</button>
+    <dialog className="workspace-dialog" ref={dialog} aria-label="Workspace plugins">
+      <h2>Workspace plugins</h2>
+      {entries.map(item => <button type="button" role="switch" aria-checked={item.enabled} key={item.id}
+        disabled={saving} onClick={async () => {
+          setSaving(true);
+          try { await catalog.enable(item.id, !item.enabled); onChange(catalog.list()); }
+          catch (reason) { dialog.current?.close(); onError(String(reason)); }
+          finally { setSaving(false); }
+        }}>{item.name}<span>{item.enabled ? 'On' : 'Off'}</span></button>)}
+      <button className="secondary" onClick={() => dialog.current?.close()}>Done</button>
+    </dialog>
+  </>;
+}
+
+export function WorkspaceStage({ catalog, pluginId, style, onLeave }: {
+  catalog: WorkspaceCatalog; pluginId: string; style?: CSSProperties; onLeave(): void;
+}) {
+  const [snapshot, setSnapshot] = useState<WorkspaceSnapshot>();
+  const [error, setError] = useState('');
+  const [confirm, setConfirm] = useState<{ action: WorkspaceAction; data?: Record<string, string> }>();
+  const [leaving, setLeaving] = useState(false);
+  const viewport = useRef<HTMLDivElement>(null);
+  const owner = useRef<ActiveWorkspace | undefined>(undefined);
+  const lifetime = useRef<AbortController | undefined>(undefined);
+  const dispatch = useRef<Execute>(() => {});
+  useEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller;
+    const { signal } = controller;
+    let timer: number | undefined;
+    let pending = Promise.resolve();
+    function enqueue(action?: WorkspaceAction, data?: Record<string, string>) {
+      clearTimeout(timer);
+      pending = pending.then(async () => {
+        const active = owner.current;
+        if (!active || signal.aborted) return;
+        try {
+          const next = action ? await active.session.executeAction(action.id, { ...action.payload, ...data })
+            : await active.session.getSnapshot();
+          if (!signal.aborted) {
+            if (action) setError('');
+            setSnapshot(next);
+          }
+        } catch (reason) {
+          if (!signal.aborted) setError(String(reason));
+        }
+      });
+      const scheduled = pending;
+      void pending.then(() => {
+        if (scheduled === pending && !signal.aborted) timer = window.setTimeout(() => enqueue(), 450);
+      });
+    }
+    dispatch.current = enqueue;
+    void catalog.open(pluginId, signal).then(active => {
+      if (!signal.aborted) { owner.current = active; enqueue(); }
+    }, reason => { if (!signal.aborted) setError(String(reason)); });
+    return () => { controller.abort(); owner.current = undefined; clearTimeout(timer); };
+  }, [catalog, pluginId]);
+  const ui = snapshot?.controls;
+  const panel = ui?.panel;
+  const tabId = !panel && !confirm && !leaving ? snapshot?.activeTabId : undefined;
+  const tab = snapshot?.tabs.find(item => item.tabId === tabId);
+  useLayoutEffect(() => {
+    const surface = viewport.current;
+    const present = owner.current?.present;
+    if (!present) return;
+    let active = true;
+    function resize() {
+      const rect = surface?.getBoundingClientRect();
+      const px = (value: number) => Math.max(0, Math.round(value * window.devicePixelRatio));
+      const bounds = rect && rect.width && rect.height ? {
+        x: px(rect.x), y: px(rect.y), width: px(rect.width), height: px(rect.height),
+      } : undefined;
+      void present(bounds ? tabId : undefined, bounds).catch(reason => { if (active) setError(String(reason)); });
+    }
+    resize();
+    const observer = new ResizeObserver(resize);
+    if (surface) observer.observe(surface);
+    window.addEventListener('resize', resize);
+    return () => { active = false; observer.disconnect(); window.removeEventListener('resize', resize); };
+  }, [tabId, !!ui?.tools, !!error, !!snapshot]);
+  const run: Execute = (action, data) => {
+    if (action.disabled) return;
+    if (action.confirmation) setConfirm({ action, data });
+    else dispatch.current(action, data);
+  };
+  async function leave() {
+    setLeaving(true);
+    const active = owner.current;
+    owner.current = undefined;
+    try { await active?.close(); }
+    catch (reason) { setError(String(reason)); }
+    finally { lifetime.current?.abort(); onLeave(); }
+  }
+  return <main className="workspace" style={style} onKeyDown={event => {
+    if (event.key === 'Escape' && confirm) setConfirm(undefined);
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'l') {
+      event.preventDefault();
+      event.currentTarget.querySelector('input')?.select();
+    }
+  }}>
+    <header>
+      <button className="workspace-exit" disabled={leaving} onClick={() => void leave()}>Player</button>
+      {ui && <><Controls actions={ui.leading} run={run} />
+        {ui.primary && <Fields key={ui.primary.key} form={ui.primary} run={run} />}</>}
+    </header>
+    {error && <p role="alert">{error}</p>}
+    {confirm ? <section role="alertdialog" aria-label="Confirm action">
+      <h2>{confirm.action.confirmation}</h2>
+      <button onClick={() => setConfirm(undefined)} autoFocus>Cancel</button>
+      <button onClick={() => { dispatch.current(confirm.action, confirm.data); setConfirm(undefined); }}>Confirm</button>
+    </section> : <>
+      {ui && <nav><Controls actions={ui.actions} run={run} /></nav>}
+      {ui?.tools && <Fields key={ui.tools.key} form={ui.tools} run={run} />}
+      {panel ? <section>
+        <h2>{panel.title}</h2>
+        <div className="workspace-actions"><Controls actions={panel.actions} run={run} /></div>
+        {panel.forms?.map(form => <Fields key={form.key} form={form} run={run} />)}
+        {panel.rows.map(row => <div key={row.key} className="workspace-row" style={{ paddingInlineStart: Math.min(row.depth ?? 0, 10) * 16 }}>
+          <div><h3 title={row.title}>{row.title}</h3>{row.detail && <p title={row.detail}>{row.detail}</p>}</div>
+          <Controls actions={row.actions} run={run} />
+        </div>)}
+        {!panel.rows.length && panel.empty && <p>{panel.empty}</p>}
+      </section> : <div className="workspace-surface" aria-label={tab?.title || tab?.url} aria-busy={!!tab?.loading} ref={viewport} />}
+    </>}
+  </main>;
+}

@@ -1,0 +1,146 @@
+import { invoke } from '@tauri-apps/api/core';
+import { createPluginRuntimeRegistry } from '@mediamanager/host-core';
+import { createWebEngine } from '@mediamanager/host-core/web-engine';
+import type { ScopedStorage, WorkspacePlugin, WorkspaceSession } from '@mediamanager/plugin-sdk';
+import type { LibraryHost } from './library-host-port';
+import { nativeWebStage } from './native-stage';
+import { discoverWorkspaces } from './plugin-loader';
+import { providerChannel } from './provider-channel';
+import type { WorkspaceStart } from './workspace-worker';
+
+function load(file: string): WorkspacePlugin['openWorkspace'] {
+  return async (values, context) => {
+    context.signal?.throwIfAborted();
+    if (!/^assets\/provider-[a-f0-9]{64}\.js$/.test(file)) throw Error('Invalid workspace program');
+    const worker = new Worker(new URL('./workspace-worker.ts', import.meta.url), { type: 'module' });
+    const { port1, port2 } = new MessageChannel();
+    const engine = context.webEngine;
+    const methods = new Map<string, (...args: unknown[]) => Promise<unknown>>();
+    // Expose only own controller operations. The transport, geometry and stage
+    // transitions remain private, including when a worker sends malformed calls.
+    for (const [name, method] of Object.entries(engine ?? {})) {
+      if (typeof method === 'function') methods.set(name, (...args) => method(...args));
+    }
+    let closed = false;
+    let pending = Promise.resolve<unknown>(undefined);
+    const channel = providerChannel(port1, (name, args) => {
+      async function service() {
+        if (closed) throw Error('Workspace closed');
+        context.signal?.throwIfAborted();
+        const [key, ...params] = args;
+        if (name === 'listKeys') return context.storage.listKeys();
+        if (typeof key !== 'string') throw Error('Invalid key');
+        if (name === 'get') return context.storage.get(key);
+        if (name === 'set' && typeof params[0] === 'string') return context.storage.set(key, params[0]);
+        if (name === 'delete') return context.storage.delete(key);
+        const method = name === 'engine' && methods.get(key);
+        if (!method) throw Error('Operation unavailable');
+        return method(...params);
+      }
+      pending = pending.then(service, service);
+      return pending;
+    }, close);
+    function close() {
+      if (closed) return;
+      closed = true;
+      context.signal?.removeEventListener('abort', close);
+      channel.close();
+      worker.terminate();
+    }
+    worker.onerror = worker.onmessageerror = close;
+    context.signal?.addEventListener('abort', close, { once: true });
+    const { deviceId, locale, appVersion } = context;
+    try {
+      worker.postMessage({ port: port2, program: new URL(file, document.baseURI).href, metadata: { deviceId, locale, appVersion }, values,
+        engine: engine && { backend: engine.backend, namedProfiles: engine.namedProfiles, methods: [...methods.keys()] },
+      } satisfies WorkspaceStart, [port2]);
+    } catch (reason) { close(); throw reason; }
+    return {
+      getSnapshot: () => channel.call('snapshot'),
+      executeAction: (action, data) => channel.call('execute', action, data),
+      async dispose() {
+        if (closed) return;
+        const timer = window.setTimeout(close, 1500);
+        try { await channel.call('dispose'); }
+        finally { clearTimeout(timer); close(); }
+      },
+    } satisfies WorkspaceSession;
+  };
+}
+
+function scopedStorage(host: LibraryHost, pluginId: string, slotId: string): ScopedStorage {
+  const scope = { pluginId, slotId };
+  return {
+    get: key => host.storage({ operation: 'get', ...scope, key }) as Promise<string | null>,
+    async set(key, value) { await host.storage({ operation: 'set', ...scope, key, value, updatedAt: Date.now(), requireConnection: false }); },
+    async delete(key) { await host.storage({ operation: 'delete', ...scope, key }); },
+    listKeys: () => host.storage({ operation: 'listKeys', ...scope }) as Promise<string[]>,
+  };
+}
+
+export async function nativeWorkspaces(host: LibraryHost) {
+  const entries = discoverWorkspaces(load);
+  if (!entries.length) return;
+  const capabilities = await invoke<{ namedProfiles: boolean }>('web_engine', { request: { operation: 'capabilities' } })
+    .catch(() => undefined);
+  const options = { availableHostCapabilities: new Set<'webEngine'>(capabilities ? ['webEngine'] : []),
+    scopedStorage: (id: string, slot: string) => scopedStorage(host, id, slot), locale: navigator.language };
+  const registry = createPluginRuntimeRegistry(entries, options);
+  const list = () => registry.listPlugins('workspace').filter(item => item.eligible);
+  if (!list().length) return;
+  const saved = new Map(await host.storage({ operation: 'pluginEnabledStates' }) as [string, boolean][]);
+  for (const item of list()) {
+    const enabled = saved.get(item.id);
+    if (enabled !== undefined) await registry.setPluginEnabled(item.id, enabled);
+  }
+  return {
+    list,
+    async enable(pluginId: string, enabled: boolean) {
+      if (!list().some(item => item.id === pluginId)) throw Error('Unknown workspace');
+      await host.storage({ operation: 'setPluginEnabled', pluginId, enabled });
+      await registry.setPluginEnabled(pluginId, enabled);
+    },
+    async open(pluginId: string, signal: AbortSignal) {
+      const entry = entries.find(e => (e.manifest as { id: string }).id === pluginId);
+      const item = list().find(record => record.id === pluginId);
+      if (!entry || !item?.enabled) throw Error('Workspace unavailable');
+      const stage = capabilities && item.manifest.requiredHostCapabilities?.includes('webEngine')
+        ? nativeWebStage(pluginId + '::default') : undefined;
+      let activation: typeof registry | undefined, session: WorkspaceSession | undefined;
+      async function shutdown() {
+        signal.removeEventListener('abort', abort);
+        try { await activation?.disposeAll(); }
+        finally { await stage?.close(); }
+      }
+      function abort() { void shutdown().catch(() => {}); }
+      signal.throwIfAborted();
+      signal.addEventListener('abort', abort, { once: true });
+      try {
+        await stage?.open();
+        signal.throwIfAborted();
+        const engine = stage && capabilities && await createWebEngine({
+          request: stage.request,
+          namedProfiles: capabilities.namedProfiles,
+          storage: slot => scopedStorage(host, pluginId, slot),
+          async clear(slotId) { await host.storage({ operation: 'clearScope', pluginId, slotId }); },
+        });
+        signal.throwIfAborted();
+        activation = createPluginRuntimeRegistry([entry], { ...options, webEngine: engine?.controller });
+        await activation.setPluginEnabled(pluginId, true);
+        session = await activation.openWorkspace(pluginId);
+        signal.throwIfAborted();
+        return {
+          session,
+          present: engine?.present,
+          async close() {
+            try { await session?.dispose(); }
+            finally { await shutdown(); }
+          },
+        };
+      } catch (reason) { await shutdown(); throw reason; }
+    },
+  };
+}
+
+export type WorkspaceCatalog = NonNullable<Awaited<ReturnType<typeof nativeWorkspaces>>>;
+export type ActiveWorkspace = Awaited<ReturnType<WorkspaceCatalog['open']>>;
