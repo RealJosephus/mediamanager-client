@@ -1,0 +1,87 @@
+"""Serve the MVC transport and subtitle only to the authorized immersive session."""
+import re
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+
+movie = Path(sys.argv[1]).read_bytes()
+caption = b"1\n00:00:02,800 --> 00:00:03,700\nRemote subtitle\n\n"
+requests = []
+
+
+class Stream(BaseHTTPRequestHandler):
+    def do_GET(self):
+        requests.append((self.command, self.path, self.headers.get("Range")))
+        if self.path == "/movie.ssif?grant=2":
+            data, mime = movie, "video/mp2t"
+        elif self.path == "/subtitle.srt?grant=2":
+            data, mime = caption, "application/x-subrip"
+        else:
+            self.send_error(403)
+            return
+        start, end = 0, len(data) - 1
+        partial = self.headers.get("Range")
+        if partial:
+            match = re.fullmatch(r"bytes=(\d+)-(\d*)", partial)
+            if not match or int(match[1]) > min(end, int(match[2] or end)):
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{len(data)}")
+                self.end_headers()
+                return
+            start, end = int(match[1]), min(end, int(match[2] or end))
+        self.send_response(206 if partial else 200)
+        if partial:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(end - start + 1))
+        self.end_headers()
+        if self.command == "GET":
+            try:
+                self.wfile.write(data[start:end + 1])
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # The player changed ranges or closed the decoder.
+
+    do_HEAD = do_GET
+
+
+def adb(*args):
+    return subprocess.check_output(["adb", *args], text=True, timeout=30).strip()
+
+
+with ThreadingHTTPServer(("127.0.0.1", 0), Stream) as server:
+    worker = threading.Thread(target=server.serve_forever)
+    worker.start()
+    port = None
+    try:
+        port = int(adb("reverse", "tcp:0", f"tcp:{server.server_port}"))
+        adb("logcat", "-c")
+        print(adb("shell", "am", "start", "-W", "-n",
+                  "dev.mediamanager.surfacetest/dev.mediamanager.playback.NetworkHandoffActivity",
+                  "--ei", "port", str(port)))
+        deadline = time.monotonic() + 85
+        while True:
+            log = adb("logcat", "-d", "-s", "MMQuestStream:I", "AndroidRuntime:E")
+            done = "Returned and retired all three remote grants" in log
+            if done or "FATAL EXCEPTION" in log or time.monotonic() >= deadline:
+                print(log, flush=True)
+                assert done and "FATAL EXCEPTION" not in log
+                assert log.count("Read remote eyes") == 2
+                break
+            time.sleep(0.5)
+    finally:
+        server.shutdown()
+        worker.join()
+        if port is not None:
+            adb("reverse", "--remove", f"tcp:{port}")
+
+assert not any("grant=1" in path for _, path, _ in requests), requests
+assert any(method == "GET" and path == "/movie.ssif?grant=2" and byte_range
+           for method, path, byte_range in requests), requests
+assert any(method == "GET" and path == "/subtitle.srt?grant=2" for method, path, _ in requests), requests
+assert any(path == "/movie.ssif?grant=3" for _, path, _ in requests), requests
+print("Verified remote SSIF ranges, external subtitle, OpenXR fallback, revocation and HTTP denial")

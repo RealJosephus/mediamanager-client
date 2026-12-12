@@ -22,7 +22,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /** Owns the OpenXR session, decoder and document grant in the immersive process. */
-public final class QuestActivity extends Activity {
+public class QuestActivity extends Activity {
     // OpenXR allows only one active session per process; serialize re-entry until prior teardown finishes.
     private static final Object SESSION_LOCK = new Object();
     private final CancellationSignal opening = new CancellationSignal();
@@ -139,7 +139,7 @@ public final class QuestActivity extends Activity {
     }
 
     // JNI calls these methods on the thread that owns the EGL context and the libmpv handle.
-    private boolean startVideo(Surface surface, Surface subtitles, int subtitleWidth, int subtitleHeight) {
+    final boolean startVideo(Surface surface, Surface subtitles, int subtitleWidth, int subtitleHeight) {
         try {
             Intent request = getIntent();
             int projection = request.getIntExtra("projection", 0);
@@ -233,7 +233,7 @@ public final class QuestActivity extends Activity {
         } catch (RuntimeException | JSONException error) { Log.w("MMDepthSoak", "Cannot read depth diagnostics", error); }
     }
 
-    private void stopVideo() {
+    final void stopVideo() {
         try {
             if (player != 0) {
                 double next = PlaybackSurface.position(player);
@@ -252,7 +252,7 @@ public final class QuestActivity extends Activity {
         }
     }
 
-    private boolean shouldExit(boolean controllerToggle) {
+    final boolean shouldExit(boolean controllerToggle) {
         if (closing || failure != null || ended) return true;
         try {
             boolean mediaKey = toggle.getAndSet(false);
@@ -341,7 +341,7 @@ public final class QuestActivity extends Activity {
         return probeDepth();
     }
     private static native boolean probeDepth();
-    private native String runMovie(int width, int height, int projection, int packing, boolean swapEyes,
+    native String runMovie(int width, int height, int projection, int packing, boolean swapEyes,
                                    float widthMetres, float distanceMetres, float arcDegrees, float convergenceDegrees,
                                    float subtitleDistanceMetres, float projectionYaw, float projectionPitch, float projectionRoll, float lensDegrees,
                                    boolean surroundings, boolean toneMap, boolean depth, boolean traceDepth);

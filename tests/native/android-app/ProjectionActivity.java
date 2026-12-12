@@ -527,12 +527,12 @@ public final class ProjectionActivity extends Activity {
             " pixel=" + Integer.toHexString(worstPixel) + " " + PlaybackSurface.info(player));
     }
 
-    private static boolean near(int color, int expected) {
+    static boolean near(int color, int expected) {
         return Math.abs(Color.red(color) - Color.red(expected)) < 32 && Math.abs(Color.green(color) - Color.green(expected)) < 32
             && Math.abs(Color.blue(color) - Color.blue(expected)) < 32;
     }
 
-    private static int pixel(Image.Plane plane, int x, int y) {
+    static int pixel(Image.Plane plane, int x, int y) {
         ByteBuffer bytes = plane.getBuffer();
         int offset = y * plane.getRowStride() + x * plane.getPixelStride();
         return Color.rgb(bytes.get(offset) & 255, bytes.get(offset + 1) & 255, bytes.get(offset + 2) & 255);
