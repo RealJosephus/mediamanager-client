@@ -38,6 +38,20 @@ test('uses the active video track for stereo axis and eye order and the matching
   assert.equal(detectHeadsetLayout('Movie.VR360.VR180.mp4').projection, 'flat');
 });
 
+test('preserves suffixes in library titles and recognizes standalone field and view tags', () => {
+  const layout = (title: string) => detectHeadsetLayout(title, null, null, undefined, 2);
+  assert.deepEqual(layout('Ocean_180_3D.mp4'), { projection: '180', packing: 'full-sbs', swapEyes: false });
+  assert.deepEqual(layout('Ocean-360-3DF.mkv'), { projection: '360', packing: 'full-sbs', swapEyes: false });
+  assert.deepEqual(layout('Ocean.VR180.HSBS'), { projection: '180', packing: 'half-sbs', swapEyes: false });
+  assert.deepEqual(layout('Ocean 360 2D'), { projection: '360', packing: 'mono', swapEyes: false });
+  assert.equal(layout('Ocean_3D_HTAB.mp4').packing, 'half-tab');
+  assert.equal(layout('Ocean_2D_LR.mp4').packing, null);
+  assert.equal(layout('Ocean_360p.3Design.mp4').projection, 'flat');
+  assert.equal(layout('180 Days.mkv').projection, 'flat');
+  assert.equal(detectHeadsetLayout('Ocean_180_2D', 'ab2l', 'equirectangular').packing, 'full-tab');
+  for (const title of ['Ocean_180', 'Ocean_3D', 'Ocean.MVC', 'Ocean.MV-HEVC']) assert.equal(allowsDepthFromSource(title), false);
+});
+
 test('prefers the selected video projection over filename hints', () => {
   for (const [metadata, expected] of [['rectilinear', 'flat'], ['equirectangular', '360'], ['half-equirectangular', '180'],
     ['mesh', null], ['cubemap', 'cubemap'], ['fisheye', 'fisheye'], ['partial-equirectangular', null], ['unknown', null]]) {

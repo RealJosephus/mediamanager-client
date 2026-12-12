@@ -60,7 +60,8 @@ function stereoTags(name: string) {
 }
 
 export function allowsDepthFromSource(name: string, packing?: SourceSpatialVideo['packing']) {
-  return !packing && dualLens(name) === undefined && !stereoTags(name.toLowerCase()).length && detectHeadsetLayout(name).projection === 'flat';
+  return !packing && dualLens(name) === undefined && !stereoTags(name.toLowerCase()).length &&
+    !/(?:^|[^a-z0-9])(?:3df?|mvc|mv[_. -]?hevc)(?=$|[^a-z0-9])/i.test(name) && detectHeadsetLayout(name).projection === 'flat';
 }
 
 function scaleFromAspect(axis: Axis, screen: Screen | null, aspect?: number): Scale | undefined {
@@ -74,10 +75,14 @@ function scaleFromAspect(axis: Axis, screen: Screen | null, aspect?: number): Sc
 /** Container metadata determines the axis and eye order. Explicit packing overrides the decoded display aspect. */
 export function detectHeadsetLayout(title: string, stereoMode?: string | null, projectionMode?: string | null,
   saved?: SavedHeadsetLayout, aspect?: number, sourcePacking?: SourceSpatialVideo['packing']): { projection: Screen | null; packing: Packing | null; swapEyes: boolean } {
-  const name = title.toLowerCase().replace(/\.[a-z0-9]+$/, '');
+  // Library titles need not have an extension. A final ".VR180" or ".HSBS" is still a tag.
+  const name = title.toLowerCase();
   const pair = dualLens(title);
   const panorama = [...name.matchAll(/(?:^|[^a-z0-9])(?:vr[\s_.-]*(180|360)|(180|360)(?:vr|deg|°|[x×]180))(?=$|[^a-z0-9])/g)]
     .map(tag => tag[1] ?? tag[2]);
+  if (!panorama.length) {
+    for (const tag of name.matchAll(/[\s_.-](180|360)(?=$|[\s_.-])/g)) panorama.push(tag[1]);
+  }
   const taggedProjection = panorama.length && panorama.every(value => value === panorama[0]) ? panorama[0] as '180' | '360' : 'flat';
   let projection: Screen | null = panorama.length ? taggedProjection : saved?.projection ?? 'flat';
   if (projectionMode) projection = projections.get(projectionMode) ?? null;
@@ -91,7 +96,10 @@ export function detectHeadsetLayout(title: string, stereoMode?: string | null, p
   if (stereoMode && !tagged && stereoMode !== 'mono' && stereoMode !== 'no')
     return { projection, packing: null, swapEyes: false };
   const hints = stereoTags(name);
-  if (!tagged && !hints.length && pair && projection === 'fisheye') hints.push({ axis: 'sbs' });
+  const mono = /(?:^|[^a-z0-9])2d(?=$|[^a-z0-9])/.test(name);
+  const stereo = /(?:^|[^a-z0-9])3d(f)?(?=$|[^a-z0-9])/.exec(name);
+  if (!tagged && !hints.length && stereo) hints.push({ axis: 'sbs', scale: stereo[1] ? 'full' : undefined, reversed: false });
+  if (!tagged && !hints.length && !mono && pair && projection === 'fisheye') hints.push({ axis: 'sbs' });
   if (!tagged && (sourcePacking === 'unknown' || sourcePacking === 'multiview'))
     return { projection, packing: null, swapEyes: false };
   const declared = sourcePacking && sourcePacking !== 'unknown' && sourcePacking !== 'multiview' ? sourcePacking : undefined;
@@ -101,6 +109,7 @@ export function detectHeadsetLayout(title: string, stereoMode?: string | null, p
     return { projection, packing: declared, swapEyes: tagged ? stereoMode === 'sbs2r' || stereoMode === 'ab2r' : order ?? false };
   }
   const axes = new Set(hints.map(hint => hint.axis));
+  if (!tagged && mono) return { projection, packing: axes.size ? null : 'mono', swapEyes: false };
   const axis = tagged ?? (axes.size === 1 ? hints[0]?.axis : undefined);
   if (!axis) {
     const packing = axes.size > 1 ? 'mono' : saved?.packing ?? 'mono';
