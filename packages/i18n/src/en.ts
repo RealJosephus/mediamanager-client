@@ -30,6 +30,8 @@ export const messageFields = {
   'player:audioSourceOpenFailed': ["name"],
   'player:subtitleReadFailed': ["name"],
   'player:milliseconds': ["value"],
+  'player:serverDirectStream': ["format"],
+  'player:serverTranscode': ["format"],
   'player:outputMode': ["mode"],
   'vr:automaticLayout': ["layout"],
   'vr:spatialDepth': ["name"],
