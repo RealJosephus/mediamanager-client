@@ -21,7 +21,51 @@ test('the administrator API key session exposes no personal music operations', a
     },
   });
   assert.equal(session.accountKind, 'admin-api-key');
-  for (const method of ['browseArtists', 'browseAlbums', 'browseTracks', 'albumTracks', 'prepareTrack', 'lyrics']) assert.equal(method in session, false);
+  for (const method of ['browseArtists', 'browseAlbums', 'browseTracks', 'browseAudiobooks', 'albumTracks', 'prepareTrack', 'lyrics']) assert.equal(method in session, false);
+});
+
+test('Emby audiobook search pages across authorized views without including ordinary songs', async () => {
+  const calls: string[] = [];
+  const session: SourceSession = await connectEmby({ address: 'https://music.example', username: 'Listener', password: '' }, {
+    locale: 'en-US', deviceId: 'player', appVersion: '1', storage: createScopedStorage(createMemoryBackend(), 'music', 'slot'),
+    fetch: async input => {
+      const url = new URL(String(input)), params = url.searchParams;
+      if (url.pathname.endsWith('/Users/AuthenticateByName')) return Response.json({ AccessToken: 'secret',
+        User: { Id: '42', Name: 'Listener' }, ServerId: 'server' });
+      if (url.pathname.endsWith('/Users/42/Views')) return Response.json({ Items: [
+        { Id: '10', CollectionType: 'music' }, { Id: '11', CollectionType: 'audiobooks' },
+        { Id: '../other', CollectionType: 'audiobooks' }, { Id: '12', CollectionType: 'audiobooks' },
+      ] });
+      assert.equal(url.pathname, '/emby/Users/42/Items');
+      assert.equal(params.get('IncludeItemTypes'), 'Audio');
+      assert.equal(params.get('EnableImages'), 'true');
+      assert.equal(params.get('Fields'), 'Chapters');
+      assert.equal(params.get('SearchTerm'), 'winter');
+      const parent = params.get('ParentId')!;
+      assert.ok(['11', '12'].includes(parent));
+      const total = parent === '11' ? 39 : 2;
+      const start = Number(params.get('StartIndex'));
+      calls.push([parent, start, params.get('Limit')].join('/'));
+      const count = Math.max(0, Math.min(Number(params.get('Limit')), total - start));
+      return Response.json({ TotalRecordCount: total, Items: Array.from({ length: count }, (_, i) => ({
+        Type: 'Audio', Id: parent + (start + i), Name: 'Winter', ImageTags: { Primary: 'cover' }, NormalizationGain: 4.5,
+        RunTimeTicks: 7_200_000_000, Chapters: [{ Name: 'Return', StartPositionTicks: 3_600_000_000 }],
+      })) });
+    },
+  });
+  const first = await session.browseAudiobooks!(' winter ', 0);
+  assert.equal(first.next, 40);
+  assert.equal(first.entries.length, 40);
+  const last = first.entries[39]!;
+  assert.ok(last.isAudiobook);
+  assert.equal(last.id, '120');
+  assert.equal(last.replayGainDb, 4.5);
+  assert.equal(new URL(last.posterUrl!).pathname, '/emby/Items/120/Images/Primary');
+  assert.deepEqual(last.chapters, [{ start: 360, title: 'Return' }]);
+  const second = await session.browseAudiobooks!('winter', first.next);
+  assert.deepEqual(second.entries.map(book => book.id), ['121']);
+  assert.equal(second.next, null);
+  assert.deepEqual(calls, ['11/0/40', '12/0/1', '11/40/40', '12/1/40']);
 });
 
 for (const { name, connect } of sources) {

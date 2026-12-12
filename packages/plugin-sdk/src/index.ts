@@ -379,6 +379,8 @@ export interface SourceAlbumEntry {
 
 export interface SourceTrackEntry {
   id: string;
+  /** Ephemeral artwork for the current authorized listing. */
+  posterUrl?: string;
   albumId?: string;
   title: string;
   artist?: string;

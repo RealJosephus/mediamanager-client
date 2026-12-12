@@ -476,7 +476,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     const artists = type === 'MusicArtist', audio = type === 'Audio' || type === 'AudioBook';
     const query = new URLSearchParams({ UserId: login.User.Id, StartIndex: String(offset), Limit: String(pageSize),
       SortBy: albumId ? 'ParentIndexNumber,IndexNumber,SortName' : 'SortName', SortOrder: 'Ascending',
-      EnableTotalRecordCount: 'true', EnableUserData: String(audio), EnableImages: String(!audio) });
+      EnableTotalRecordCount: 'true', EnableUserData: String(audio), EnableImages: String(type !== 'Audio') });
     if (type === 'AudioBook') query.set('Fields', 'Chapters');
     if (!artists) { query.set('Recursive', 'true'); query.set('IncludeItemTypes', type); }
     if (artistId) query.set('ArtistIds', artistId);
@@ -507,7 +507,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     const { rows, next } = await musicPage(audiobook ? 'AudioBook' : 'Audio', search, offset, filter);
     return { next, entries: rows.map(item => ({
       id: item.Id, title: item.Name, albumId: item.AlbumId ?? filter.albumId, albumTitle: item.Album,
-      ...(audiobook ? { isAudiobook: true, chapters: movieChapters(item.Chapters, seconds(item.RunTimeTicks)) } : {}),
+      ...(audiobook ? { isAudiobook: true, posterUrl: musicCard(item).posterUrl, chapters: movieChapters(item.Chapters, seconds(item.RunTimeTicks)) } : {}),
       ...(Number.isFinite(item.NormalizationGain) ? { replayGainDb: item.NormalizationGain }
         : Number.isFinite(item.AlbumNormalizationGain) ? { replayGainDb: item.AlbumNormalizationGain } : {}),
       artist: Array.isArray(item.Artists) && item.Artists.length ? item.Artists.join(', ') : item.AlbumArtist,

@@ -100,13 +100,14 @@ function MusicCatalog({ library }: { library: ReturnType<typeof useMusicLibrary>
       const disc = library.discHeading(index);
       const queueId = item.kind === 'track' ? item.queueId : undefined;
       const detail = item.kind === 'album' ? [item.artist, item.year] : item.kind === 'track'
-        ? [item.artist, !route.album && item.albumTitle, item.duration > 0 && formatPlaybackTime(item.duration)] : [];
+        ? [item.artist, !route.album && item.albumTitle, item.duration > 0 && (item.isAudiobook && item.position > 0
+            ? formatPlaybackTime(item.position) + ' / ' + formatPlaybackTime(item.duration) : formatPlaybackTime(item.duration))] : [];
       return <li key={queueId ?? item.id}>
         {disc !== undefined && <h2>{t('library:musicDisc', { number: disc })}</h2>}
         <div className="music-row">
           <button className="music-item" aria-current={queueId !== undefined && queueId === current?.key || undefined}
             onClick={() => library.open(item)}>
-            {item.kind !== 'track' && item.posterUrl && <img className={'music-cover ' + item.kind} src={item.posterUrl}
+            {item.posterUrl && <img className={'music-cover ' + item.kind} src={item.posterUrl}
               loading="lazy" referrerPolicy="no-referrer" alt="" />}
             {item.kind === 'track' && route.album && item.trackNumber !== undefined && <span className="music-number">{item.trackNumber}</span>}
             <span><strong dir="auto">{item.title}</strong><small dir="auto">{detail.filter(Boolean).join(' · ')}</small></span>

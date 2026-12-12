@@ -26,10 +26,26 @@ test('spoken resumes rewind once and exact chapter selections survive suspension
   assert.equal(next.resumePosition(), 410);
   next.suspend();
   next.seekWhileSuspended(360);
-  next.select(1);
-  assert.equal(next.resumePosition(), 360);
-  next.step(1, 1);
-  assert.equal(next.resumePosition(), 0);
+  const restored = createMusicQueue(storage);
+  await restored.restore();
+  restored.select(1);
+  assert.equal(restored.resumePosition(), 360);
+  restored.observe(1, 485, true, true);
+  restored.step(1, 1);
+  assert.equal(restored.resumePosition(), 0);
+  restored.step(2, -1);
+  assert.equal(restored.resumePosition(), 475);
+  restored.ended(1);
+  restored.step(2, -1);
+  assert.equal(restored.resumePosition(), 0, 'Completed books restart at the beginning');
+  restored.enqueue('reader', [track, book], 0);
+  restored.remove(3);
+  assert.equal(restored.resumePosition(), 360);
+  restored.suspend();
+  restored.enqueue('reader', [book]);
+  restored.remove(4);
+  restored.select(5);
+  assert.equal(restored.resumePosition(), 360);
 });
 
 test('the sleep timer follows track changes, cancels cleanly and stops at the last observed position', async t => {

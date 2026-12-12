@@ -19,6 +19,8 @@ export interface MusicQueue {
 
 export interface SavedMusicQueue extends MusicQueue {
   position: number;
+  /** A chapter or slider target picked while the decoder was closed. */
+  exactCue?: boolean;
   /** Stable edition of the current occurrence, used for lyrics even while the decoder is closed. */
   mediaSourceId?: string;
 }
@@ -34,7 +36,8 @@ export function stepMusicQueue(queue: MusicQueue, key: number, direction: -1 | 1
 export function musicResume(track: SourceTrackEntry, position = track.position) {
   const end = track.duration > 0 ? track.duration : Infinity;
   const time = Math.min(nonnegative(position), end);
-  return track.isAudiobook ? Math.max(0, time - 10) : time;
+  if (!track.isAudiobook) return time;
+  return time === end ? 0 : Math.max(0, time - 10);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -76,7 +79,8 @@ export function readMusicQueue(value: unknown, allowed: (slotId: string) => bool
   const position = current ? nonnegative(value.position) : 0;
   const mediaSourceId = current && typeof value.mediaSourceId === 'string' && !/[/\\?#\s]/.test(value.mediaSourceId)
     ? value.mediaSourceId : undefined;
-  return { entries, current: current?.key, mediaSourceId, position: current && current.track.duration > 0 ? Math.min(position, current.track.duration) : position };
+  return { entries, current: current?.key, mediaSourceId, ...(current?.track.isAudiobook && value.exactCue === true ? { exactCue: true } : {}),
+    position: current && current.track.duration > 0 ? Math.min(position, current.track.duration) : position };
 }
 
 interface QueueStorage {
@@ -89,7 +93,7 @@ export function createMusicQueue(storage: QueueStorage) {
   let state: SavedMusicQueue & { ready: boolean; attached: boolean; storageError: boolean; sleep?: { preset: SleepPreset; until?: number } } =
     { entries: [], position: 0, ready: false, attached: false, storageError: false };
   let serial = 0, position = 0, lastSaved = 0, revision = 0;
-  let dirty = false, paused = true, explicitCue = false;
+  let dirty = false, paused = true;
   let alarm: ReturnType<typeof setTimeout> | undefined;
   let loading: Promise<void> | undefined;
   const listeners = new Set<() => void>();
@@ -104,7 +108,7 @@ export function createMusicQueue(storage: QueueStorage) {
     dirty = false;
     const saving = ++revision;
     lastSaved = Date.now();
-    void storage.saveMusicQueue({ entries: state.entries, current: state.current, mediaSourceId: state.mediaSourceId, position }).then(() => {
+    void storage.saveMusicQueue({ entries: state.entries, current: state.current, mediaSourceId: state.mediaSourceId, exactCue: state.exactCue, position }).then(() => {
       if (saving === revision) storageError(false);
     }, () => {
       if (saving === revision) { dirty = true; storageError(true); }
@@ -132,11 +136,15 @@ export function createMusicQueue(storage: QueueStorage) {
     schedule();
     notify();
   }
-  function change(queue: MusicQueue, attached: boolean, start: number) {
+  function change(queue: MusicQueue, attached: boolean, start: number, completed = false, exactCue = false) {
     if (!attached || !queue.current || (state.sleep?.preset === 'track' && state.current !== queue.current)) disarm();
+    // Each occurrence owns its own bookmark even if the same item is queued
+    // twice. Never replace the upcoming occurrence held by a live decoder.
+    const entries = state.current === queue.current ? queue.entries : queue.entries.map(entry =>
+      entry.key === state.current && entry.track.isAudiobook
+        ? { ...entry, track: { ...entry.track, position: completed ? 0 : position } } : entry);
     position = start;
-    explicitCue = false;
-    state = { ...state, entries: queue.entries, current: queue.current, mediaSourceId: queue.current === state.current ? state.mediaSourceId : undefined,
+    state = { ...state, entries, exactCue, current: queue.current, mediaSourceId: queue.current === state.current ? state.mediaSourceId : undefined,
       attached: attached && queue.current !== undefined, position: start };
     dirty = true;
     flush();
@@ -152,15 +160,15 @@ export function createMusicQueue(storage: QueueStorage) {
   function select(key: number) {
     const entry = state.entries.find(item => item.key === key);
     if (!entry || (state.current === key && state.attached)) return;
-    const at = key === state.current ? explicitCue ? position : musicResume(entry.track, position)
+    const at = key === state.current ? state.exactCue ? position : musicResume(entry.track, position)
       : entry.track.isAudiobook ? musicResume(entry.track) : 0;
     change({ entries: state.entries, current: key }, true, at);
   }
-  function step(key: number, direction: -1 | 1) {
+  function step(key: number, direction: -1 | 1, completed = false) {
     const next = stepMusicQueue(state, key, direction);
     if (next !== state) {
       const track = next.entries.find(item => item.key === next.current)?.track;
-      change(next, true, track?.isAudiobook ? musicResume(track) : 0);
+      change(next, true, track?.isAudiobook ? musicResume(track) : 0, completed);
     }
   }
   return {
@@ -205,23 +213,25 @@ export function createMusicQueue(storage: QueueStorage) {
     select, step, setSleep, checkSleep,
     ended(key: number) {
       if (!state.attached || key !== state.current || checkSleep()) return;
-      if (state.sleep?.preset === 'track') change({ entries: state.entries }, false, 0);
-      else step(key, 1);
+      if (state.sleep?.preset === 'track') change({ entries: state.entries }, false, 0, true);
+      else step(key, 1, true);
     },
     remove(key: number) {
       const next = stepMusicQueue(state, key, 1);
       const entries = next.entries.filter(entry => entry.key !== key);
       if (entries.length === state.entries.length) return;
-      if (key === state.current) change({ entries, current: next.current }, state.attached, 0);
-      else replaceEntries(entries);
+      if (key === state.current) {
+        const following = entries.find(entry => entry.key === next.current)?.track;
+        const cue = following?.isAudiobook ? nonnegative(following.position) : 0;
+        change({ entries, current: next.current }, state.attached, following && state.attached ? musicResume(following, cue) : cue);
+      } else replaceEntries(entries);
     },
     stop() { change({ entries: state.entries, current: undefined }, false, 0); },
     suspend() { if (state.attached) change(state, false, position); },
     seekWhileSuspended(time: number) {
       if (state.current === undefined || state.attached || !Number.isFinite(time) || time < 0) return;
       const duration = state.entries.find(entry => entry.key === state.current)?.track.duration;
-      change(state, false, duration !== undefined && duration > 0 ? Math.min(duration, time) : time);
-      explicitCue = true;
+      change(state, false, duration !== undefined && duration > 0 ? Math.min(duration, time) : time, false, true);
     },
     observe(key: number, time: number, isPaused: boolean, seeked: boolean) {
       if (!state.attached || key !== state.current || !Number.isFinite(time) || time < 0) return;

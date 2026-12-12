@@ -135,7 +135,8 @@ function MusicCatalog({ library, slots }: { library: ReturnType<typeof useMusicL
         const disc = library.discHeading(index);
         const queueId = item.kind === 'track' ? item.queueId : undefined;
         const detail = item.kind === 'album' ? [item.artist, item.year] : item.kind === 'track'
-          ? [item.artist, !route.album && item.albumTitle, item.duration > 0 && formatPlaybackTime(item.duration)] : [];
+          ? [item.artist, !route.album && item.albumTitle, item.duration > 0 && (item.isAudiobook && item.position > 0
+            ? formatPlaybackTime(item.position) + ' / ' + formatPlaybackTime(item.duration) : formatPlaybackTime(item.duration))] : [];
         const subtitle = detail.filter(Boolean).join(' · ');
         const trackNumber = route.album && item.kind === 'track' ? item.trackNumber : undefined;
         return <View>
@@ -145,7 +146,7 @@ function MusicCatalog({ library, slots }: { library: ReturnType<typeof useMusicL
               accessibilityLabel={[trackNumber?.toString(), item.title, subtitle].filter(Boolean).join(' · ')}
               accessibilityState={{ selected: queueId !== undefined && queueId === current?.key }}
               className="flex-1 flex-row gap-3 items-center p-2 rounded-lg border-2 border-transparent focus:border-white">
-              {target === 'Cell' && item.kind !== 'track' && item.posterUrl && <Image source={{ uri: item.posterUrl }}
+              {target === 'Cell' && item.posterUrl && <Image source={{ uri: item.posterUrl }}
                 style={{ width: 48, height: 48, borderRadius: item.kind === 'artist' ? 24 : 8 }} />}
               {trackNumber !== undefined && <Text className="text-secondary text-lg">{trackNumber}</Text>}
               <View className="flex-1">
