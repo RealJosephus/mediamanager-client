@@ -5,7 +5,7 @@ import { formatPlaybackTime, i18n } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, LibraryStream, MergedCatalogEntry, RegisteredSourcePluginInfo } from '@mediamanager/app-state/library';
 import type { ConnectionSlot } from '@mediamanager/host-core';
-import { defaultValuesForSchema, isUiFieldVisible, pluginInputValues, type SourceCatalogEntry, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
+import { defaultValuesForSchema, isUiFieldVisible, pluginInputValues, type QualityOption, type SourceCatalogEntry, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { AppState, BackHandler, findNodeHandle, Image, Platform, Pressable, ScrollView, Text, TextInput, TVEventControl, TVFocusGuideView, View, type PressableInstance } from 'react-native';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
@@ -30,7 +30,7 @@ type Catalog = { entries: Card[]; next: number | null };
 type Series = { detail: LibrarySeries; episodes: readonly LibraryEpisode[]; seasonId?: string; alternatives?: MergedCatalogEntry };
 type Run = { movie: LibraryMovie; stream: LibraryStream; network: NetworkPlayback; seen?: PlaybackState;
   readTracks?: Parameters<NetworkPlayback['observe']>[1]; reportedAt: number; running: Promise<unknown>; stopped: boolean; started: boolean };
-type ResumeOptions = { audioStreamIndex?: number; subtitleStreamIndex?: number; paused?: boolean; audioDelay?: number; maxBitrate?: number };
+type ResumeOptions = { audioStreamIndex?: number; subtitleStreamIndex?: number; paused?: boolean; audioDelay?: number; quality?: QualityOption };
 
 function card(entry: SourceCatalogEntry, kind: Card['kind'], slotId?: string): Card {
   return { key: `${slotId ?? ''}:${entry.id}`, id: entry.id, title: entry.title, kind, slotId, poster: entry.posterUrl };
@@ -227,7 +227,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     await run(async () => {
       const release = musicPriority.claim();
       const stream = await hub.prepare(target.id, position, ['application/vnd.apple.mpegurl'], true, {
-        mediaSourceId: target.versionId, slotId: target.slotId, audioStreamIndex: resume.audioStreamIndex, maxBitrate: resume.maxBitrate,
+        mediaSourceId: target.versionId, slotId: target.slotId, audioStreamIndex: resume.audioStreamIndex, quality: resume.quality,
         supportsExternalAudio: !target.protectedContent, directVideoProfiles: nativeDirectVideoProfiles, watchItem: target,
       }).finally(release);
       const session: Run = { movie: target, stream, reportedAt: 0, running: Promise.resolve(), started: false, stopped: false,
@@ -245,7 +245,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
             finally { playerRef.current = null; if (mounted.current) setPlayer(undefined); }
             if (mounted.current) await play(target, state.time, {
               audioStreamIndex: change.audioIndex ?? selected?.audio ?? stream.audioIndex,
-              subtitleStreamIndex: selected?.subtitle, paused: state.paused, audioDelay: delay, maxBitrate: quality?.bitrate,
+              subtitleStreamIndex: selected?.subtitle, paused: state.paused, audioDelay: delay, quality,
             });
           },
           segments: stream.mediaSourceId === target.versionId ? target.segments : undefined,

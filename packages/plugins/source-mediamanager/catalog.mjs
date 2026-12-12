@@ -1,4 +1,5 @@
 // @ts-check
+import { buildQualities, qualityBudget } from '../library-quality.mjs';
 import { isManagementIdentity } from '../media-browser-auth.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 
@@ -76,13 +77,6 @@ function videoMetadata(source, item) {
   return { ...(packing || fileName ? { spatialVideo: { packing, fileName } } : {}), ...(protectedContent ? { protectedContent } : {}) };
 }
 
-const qualitySteps = [
-  { id: 'bitrate:20000000', bitrate: 20000000, label: '1080p · 20 Mbps' },
-  { id: 'bitrate:10000000', bitrate: 10000000, label: '1080p · 10 Mbps' },
-  { id: 'bitrate:4000000', bitrate: 4000000, label: '720p · 4 Mbps' },
-  { id: 'bitrate:1500000', bitrate: 1500000, label: '480p · 1.5 Mbps' },
-  { id: 'bitrate:720000', bitrate: 720000, label: '360p · 720 kbps' },
-];
 const videoTranscodeReasons = new Set([
   'VideoCodecNotSupported', 'VideoProfileNotSupported', 'VideoLevelNotSupported', 'VideoResolutionNotSupported',
   'VideoBitDepthNotSupported', 'VideoFramerateNotSupported', 'RefFramesNotSupported', 'AnamorphicVideoNotSupported',
@@ -113,34 +107,6 @@ function resolveServerUrl(target, root) {
     throw new Error('response');
   }
   return resolved;
-}
-
-/**
- * @typedef {{ id: string, label: string, bitrate?: number, original: boolean, auto?: boolean }} QualityOption
- * @param {number | undefined} sourceBitrate
- * @param {boolean} directPlayAvailable
- * @param {boolean} transcodingAvailable
- * @param {boolean} autoTranscode
- * @param {number | undefined} requestedBitrate
- * @returns {QualityOption[]}
- */
-function buildQualities(sourceBitrate, directPlayAvailable, transcodingAvailable, autoTranscode, requestedBitrate) {
-  /** @type {QualityOption[]} */
-  const list = [];
-  if (directPlayAvailable) list.push({ id: 'original', label: '', original: true });
-  else if (autoTranscode) list.push({ id: 'auto', label: '', original: false, auto: true });
-  if (transcodingAvailable) {
-    for (const step of qualitySteps) {
-      if (!sourceBitrate || step.bitrate < sourceBitrate || step.bitrate === requestedBitrate || step.bitrate === 720000) {
-        list.push({ id: step.id, bitrate: step.bitrate, label: step.label, original: false });
-      }
-    }
-    if (requestedBitrate && !list.some(entry => entry.bitrate === requestedBitrate)) {
-      list.push({ id: 'bitrate:' + requestedBitrate, bitrate: requestedBitrate,
-        label: Math.round(requestedBitrate / 1000) + ' kbps', original: false });
-    }
-  }
-  return list;
 }
 
 /** @param {number} position */
@@ -347,7 +313,7 @@ function readTrickplay(data, itemId, version, root, token) {
     intervalSeconds: interval / 1000, frameCount: count };
 }
 
-/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, Policy?: { IsAdministrator?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean, SyncPlayAccess?: string, EnableMediaPlayback?: boolean } }, ServerId?: string }} CatalogLogin */
+/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, Policy?: { IsAdministrator?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean, SyncPlayAccess?: string, EnableVideoPlaybackTranscoding?: boolean, EnableMediaPlayback?: boolean } }, ServerId?: string }} CatalogLogin */
 
 /**
  * @param {string} deviceId
@@ -607,7 +573,8 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         User: { Id: login.User.Id, Name: login.User.Name ?? username,
           Policy: { IsAdministrator: policy?.IsAdministrator, EnableLiveTvAccess: policy?.EnableLiveTvAccess,
             EnableLiveTvManagement: policy?.EnableLiveTvManagement, SyncPlayAccess: policy?.SyncPlayAccess ?? 'None',
-            EnableMediaPlayback: policy?.EnableMediaPlayback } } },
+            EnableMediaPlayback: policy?.EnableMediaPlayback,
+            EnableVideoPlaybackTranscoding: policy?.EnableVideoPlaybackTranscoding } } },
     })),
     liveTv: policy?.EnableLiveTvAccess === false && !policy.IsAdministrator ? undefined : {
       ...liveTv.guide,
@@ -951,8 +918,8 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       return serialized(async () => {
         if (policy?.EnableMediaPlayback === false || /^0+$/.test(login.User.Id.replace(/-/g, ''))) throw new Error('forbidden');
         const requestedSourceId = typeof options?.mediaSourceId === 'string' ? options.mediaSourceId : itemId;
-        const requestedBitrate = typeof options?.maxBitrate === 'number' && Number.isSafeInteger(options.maxBitrate) && options.maxBitrate > 0
-          ? options.maxBitrate : undefined;
+        const videoTranscoding = policy?.EnableVideoPlaybackTranscoding !== false;
+        const requestedBitrate = qualityBudget(options, videoTranscoding);
         const requestedAudio = typeof options?.audioStreamIndex === 'number' && Number.isSafeInteger(options.audioStreamIndex) && options.audioStreamIndex >= 0
           ? options.audioStreamIndex : undefined;
         if (!guid.test(itemId) || !guid.test(requestedSourceId)) throw new Error('response');
@@ -972,7 +939,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         }
         const canPlayHls = supported.includes(hlsMime) || useDecoder;
         if (!DirectPlayProfiles.length && !canPlayHls) throw new Error('unsupported');
-        const allowDirectPlay = requestedBitrate === undefined;
+        const allowDirectPlay = requestedBitrate === undefined && options.qualityId !== 'auto';
         const maxBitrate = requestedBitrate ?? 2147483647;
         const result = await (await request('Items/' + encodeURIComponent(itemId) + '/PlaybackInfo', { method: 'POST', body: JSON.stringify({
           UserId: login.User.Id, MediaSourceId: requestedSourceId, StartTimeTicks: ticks(position),
@@ -1087,7 +1054,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
           }) : [];
           const externalSubtitles = collectExternalSubtitles(Boolean(decoder && !format));
           const subtitleIndices = [...new Set([...embeddedSubtitleIndices, ...externalSubtitles.map(entry => entry.index)])].sort((a, b) => a - b);
-          const qualities = buildQualities(sourceBitrate, true, Boolean(source.SupportsTranscoding && canPlayHls), false, undefined);
+          const qualities = buildQualities(sourceBitrate, true, Boolean(source.SupportsTranscoding && canPlayHls && videoTranscoding), undefined, video);
           playback = { id: result.PlaySessionId, itemId, sourceId: String(source.Id), playMethod: 'DirectPlay',
             activeEncoding: false, started: false, position, paused: false };
           const url = new URL('Videos/' + encodeURIComponent(itemId) + '/stream', root);
@@ -1122,8 +1089,8 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         const playMethod = reasons.length > 0 && reasons.every(reason => !videoTranscodeReasons.has(reason)) ? 'DirectStream' : 'Transcode';
         const incompatibleDirectReason = reasons.some(r => r === 'ContainerNotSupported' || r === 'VideoCodecNotSupported' || r === 'AudioCodecNotSupported' || r === 'DirectPlayError');
         const originalAvailable = canDirectPlayLocally && (allowDirectPlay ? Boolean(source.SupportsDirectPlay) : !incompatibleDirectReason);
-        const autoTranscode = !originalAvailable && requestedBitrate === undefined;
-        const qualities = buildQualities(sourceBitrate, originalAvailable, true, autoTranscode, requestedBitrate);
+        const autoTranscode = videoTranscoding && (!originalAvailable || options.qualityId === 'auto') && requestedBitrate === undefined;
+        const qualities = buildQualities(sourceBitrate, originalAvailable, videoTranscoding, requestedBitrate, video);
         const selectedQualityId = requestedBitrate ? 'bitrate:' + requestedBitrate : (autoTranscode ? 'auto' : qualities[0]?.id ?? 'auto');
         const externalSubtitles = collectExternalSubtitles(false);
         const subtitleIndices = [...new Set([...embeddedSubtitleIndices, ...externalSubtitles.map(entry => entry.index)])].sort((a, b) => a - b);
@@ -1714,7 +1681,8 @@ export async function restoreSource(context) {
       const user = await (await request('Users/Me', { signal: AbortSignal.timeout(2500) })).json();
       if (syncId(user.Id) === syncId(saved.login.User.Id) && user.Policy) {
         saved.login.User.Policy = { ...saved.login.User.Policy, SyncPlayAccess: user.Policy.SyncPlayAccess ?? 'None',
-          IsAdministrator: user.Policy.IsAdministrator === true, EnableMediaPlayback: user.Policy.EnableMediaPlayback };
+          IsAdministrator: user.Policy.IsAdministrator === true, EnableMediaPlayback: user.Policy.EnableMediaPlayback,
+          EnableVideoPlaybackTranscoding: user.Policy.EnableVideoPlaybackTranscoding };
         await context.storage.set('session', JSON.stringify(saved));
       }
     } catch { /* Offline restoration still serves the cached library. */ }
@@ -1808,6 +1776,9 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     },
     /** @param {string} itemId @param {number} position @param {readonly string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
     prepare: (itemId, position, supported, useDecoder, options) => client.prepare(itemId, position, [...supported], useDecoder, options),
+    /** @param {string} id @param {number} positionMs @param {import('../../plugin-sdk/src/index.ts').SourceQualityRequest} selection */
+    selectQuality: (id, positionMs, selection) => client.prepare(selection.itemId, positionMs / 1000, [...selection.supported],
+      selection.useDecoder, { ...selection.options, qualityId: id }),
     /** @param {string} sessionId @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {{ audio?: number, subtitle?: number }} [tracks] */
     update: (sessionId, event, position, paused, tracks) => client.update(sessionId, event, position, paused, tracks),
     signOut: () => client.signOut(),

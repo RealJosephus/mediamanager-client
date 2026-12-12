@@ -271,7 +271,16 @@ export interface SourcePreparedStream {
   matroskaWindows?: SourceMatroskaWindows;
 }
 
+export interface SourceQualityRequest {
+  itemId: string;
+  supported: readonly string[];
+  useDecoder: boolean;
+  options: SourcePrepareOptions;
+}
+
 export interface SourcePrepareOptions {
+  /** Opaque provider option, independent of the edition and any measured bitrate. */
+  qualityId?: string;
   supportsExternalAudio?: boolean;
   /** The consumer can reconstruct seekable Matroska from compact Cluster windows. */
   supportsMatroskaWindows?: boolean;
@@ -596,6 +605,8 @@ export interface SourceSession {
     useDecoder?: boolean,
     options?: SourcePrepareOptions,
   ): Promise<SourcePreparedStream>;
+  /** Negotiate a replacement after the outgoing playback has stopped. */
+  selectQuality?(optionId: string, positionMs: number, request: SourceQualityRequest): Promise<SourcePreparedStream>;
   refreshStream?(sessionId: string): Promise<SourcePreparedStream>;
   /** Recheck this slot's approval and return the current ticket, renewing near expiry. */
   renewMatroskaWindows?(sessionId: string, initialEndpoint: string): Promise<SourceMatroskaWindows | undefined>;

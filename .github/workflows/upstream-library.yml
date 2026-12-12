@@ -9,6 +9,7 @@ on:
       - 'tests/integration/upstream-audio.mjs'
       - 'tests/integration/library-audio-fixture.mjs'
       - 'packages/plugins/library-audio.mjs'
+      - 'packages/plugins/library-quality.mjs'
       - 'tests/integration/upstream-emby-admin.mjs'
       - 'tests/integration/upstream-emby-web.mjs'
       - 'tests/integration/upstream-books.mjs'

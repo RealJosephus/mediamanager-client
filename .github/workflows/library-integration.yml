@@ -8,6 +8,7 @@ on:
       - 'tests/integration/mediamanager-library.mjs'
       - 'tests/integration/library-audio-fixture.mjs'
       - 'packages/plugins/library-audio.mjs'
+      - 'packages/plugins/library-quality.mjs'
       - 'tests/integration/mediamanager-sync-play.mjs'
       - 'packages/app-state/src/sync-*.ts'
       - 'packages/app-state/src/library.ts'

@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
+import { createMemoryBackend, createScopedStorage, type QualityOption } from '../../packages/plugin-sdk/src/index.ts';
 import { portablePlugin, standaloneDescriptor, webPrograms } from '../../tools/portable-plugin.mjs';
 
 test('browser and Hermes provider inputs are standalone modules exposing only SDK operations', async () => {
@@ -23,19 +23,52 @@ test('browser and Hermes provider inputs are standalone modules exposing only SD
     assert.deepEqual(program.exports, program.manifest.sourceCapabilities?.includes('deviceSignIn')
       ? ['connectSource', 'restoreSource', 'beginDeviceSignIn'] : ['connectSource', 'restoreSource']);
     if (!program.manifest.sourceCapabilities?.includes('playback')) continue;
+    const itemId = '2'.repeat(32);
+    let allowed = true;
+    const plans: { rate: number; ticks: number; direct: boolean }[] = [];
     const context = { storage: createScopedStorage(createMemoryBackend(), id, 'session'), locale: 'en-US',
       deviceId: 'player', appVersion: '1.2.3', fetch: async (url: string, init: RequestInit) => {
+        const target = new URL(url);
+        if (target.pathname.endsWith('/PlaybackInfo')) {
+          const plan = JSON.parse(String(init.body)), query = target.searchParams;
+          const direct = (plan.EnableDirectPlay ?? (query.get('EnableDirectPlay') === 'true')) as boolean;
+          plans.push({ direct, rate: plan.DeviceProfile.MaxStreamingBitrate,
+            ticks: Number(plan.StartTimeTicks ?? query.get('StartTimeTicks')) });
+          return Response.json({ PlaySessionId: '4'.repeat(32),
+            MediaSources: [{ Id: itemId, Container: 'mp4', SupportsDirectPlay: direct, SupportsTranscoding: true,
+              TranscodingSubProtocol: 'hls', TranscodingUrl: 'videos/' + itemId + '/master.m3u8?TranscodeReasons=ContainerBitrateExceedsLimit',
+              Bitrate: 66000000, MediaStreams: [{ Type: 'Video', Codec: 'h264', Index: 0, Width: 3840, Height: 2160,
+                VideoRangeType: 'HDR10', AverageFrameRate: 59.94 }, { Type: 'Audio', Codec: 'aac', Index: 1, IsDefault: true }] }] });
+        }
+        if (target.pathname.endsWith('/ActiveEncodings') && init.method === 'DELETE') return new Response(null, { status: 204 });
         assert.match(String(url), /^https:\/\/test\.invalid\/media\/(?:emby\/)?Users\/AuthenticateByName$/);
         const headers = new Headers(init.headers);
         assert.match(headers.get('X-Emby-Authorization') ?? headers.get('Authorization') ?? '', /Version="1.2.3"/);
         return Response.json({ AccessToken: 'approved', ServerId: 'library',
-          User: { Id: '1'.repeat(32), Name: 'Reader', Policy: { SyncPlayAccess: 'None' } } });
+          User: { Id: '1'.repeat(32), Name: 'Reader', Policy: { SyncPlayAccess: 'None', EnableVideoPlaybackTranscoding: allowed } } });
       } };
     const first = await provider.connectSource({ address: 'https://test.invalid/media', username: 'Reader', password: '' }, context);
     const restored = await provider.restoreSource(context);
     assert.equal(first.serverId, 'library');
     assert.equal(restored.userId, first.userId);
     assert.equal(restored.accountKind, 'user');
+    const select = (session: typeof restored, option: string) => session.selectQuality(option, 12345, {
+      itemId, supported: [], useDecoder: true, options: { mediaSourceId: itemId },
+    });
+    const direct = await select(restored, 'original');
+    assert.equal(direct.qualities[0].hdr, 'HDR10');
+    assert.equal(direct.qualities[0].frameRate, 59.94);
+    assert.ok(direct.qualities.some((option: QualityOption) => option.tierHint === 'ultra'));
+    assert.equal((await select(restored, 'bitrate:4000000')).selectedQualityId, 'bitrate:4000000');
+    assert.equal((await select(restored, 'auto')).selectedQualityId, 'auto');
+    await assert.rejects(select(restored, 'bitrate:Infinity'), /unsupported/);
+    allowed = false;
+    const restricted = await provider.connectSource({ address: 'https://test.invalid/media', username: 'Reader', password: '' }, context);
+    assert.deepEqual((await select(restricted, 'original')).qualities.map((q: QualityOption) => q.id), ['original']);
+    await assert.rejects(select(restricted, 'bitrate:4000000'), /forbidden/);
+    assert.deepEqual(plans, [true, false, false, true].map((direct, index) => ({
+      direct, rate: index === 1 ? 4000000 : 2147483647, ticks: 123450000,
+    })), id);
   }
 });
 

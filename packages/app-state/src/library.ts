@@ -8,7 +8,7 @@ import {
   type CatalogCandidate, type ConnectionSlot, type StreamRouteContext,
 } from '@mediamanager/host-core';
 import {
-  createMemoryBackend, createScopedStorage, fieldValueError, isInputField, isUiFieldEnabled, isUiFieldVisible, validateUiSchema, type KeyValueBackend, type ProviderIds, type CrossSourceWatchState,
+  createMemoryBackend, createScopedStorage, fieldValueError, isInputField, isUiFieldEnabled, isUiFieldVisible, validateUiSchema, type KeyValueBackend, type ProviderIds, type QualityOption, type CrossSourceWatchState,
   type SourceAdminState, type SyncAction,
   type SourceDirectAudioProfile,
   type SourceDownloadRequest,
@@ -75,7 +75,7 @@ export type LibraryMovie = SourceVideoDetail & { slotId?: string; canReadDanmaku
 export type LibraryStream = SourcePreparedStream & { slotId?: string };
 export type LibraryBook = SourceBookManifest & { slotId: string };
 type WatchItem = Pick<SourceVideoDetail, 'type' | 'providerIds' | 'duration' | 'played'>;
-type WatchOptions = SourcePrepareOptions & { slotId?: string; watchItem?: WatchItem };
+type WatchOptions = SourcePrepareOptions & { slotId?: string; watchItem?: WatchItem; quality?: QualityOption };
 
 export interface WatchSyncDestination {
   originSlotId: string;
@@ -1077,11 +1077,23 @@ export function createLibraryHub(
       useDecoder = false,
       options?: WatchOptions,
     ): Promise<LibraryStream> {
-      const { slotId, watchItem, ...streamOptions } = options ?? {};
+      const { slotId, watchItem, quality, ...streamOptions } = options ?? {};
       const runtime = requirePlayable(slotId);
-      if (!runtime.session.prepare) throw new Error('unsupported');
-      return preparePlayback(runtime.slot.slotId, runtime.session, position,
-        () => runtime.session.prepare!(itemId, position, supported, useDecoder, streamOptions),
+      const session = runtime.session;
+      if (!session.prepare) throw new Error('unsupported');
+      if (quality) {
+        if (!quality.id || !Number.isFinite(position) || position < 0) throw new Error('request');
+        streamOptions.qualityId = quality.id;
+        // Only legacy server-budget providers need a bitrate passed by the host.
+        // Pre-encoded, automatic and original entries may advertise measured rates.
+        if (!session.selectQuality && !quality.original && !quality.auto &&
+          (!quality.deliveryKind || quality.deliveryKind === 'transcode')) streamOptions.maxBitrate = quality.bitrate;
+        else delete streamOptions.maxBitrate;
+      }
+      return preparePlayback(runtime.slot.slotId, session, position,
+        () => quality && session.selectQuality
+          ? session.selectQuality(quality.id, Math.round(position * 1000), { itemId, supported, useDecoder, options: streamOptions })
+          : session.prepare!(itemId, position, supported, useDecoder, streamOptions),
         stream => watchItem && { ...watchItem, itemId, versionId: stream.mediaSourceId ?? streamOptions.mediaSourceId ?? itemId });
     },
 

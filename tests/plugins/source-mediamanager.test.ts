@@ -226,7 +226,12 @@ test('negotiates controlled HLS DirectStream and Transcode under a base path and
     assert.equal(capped.playMethod, 'Transcode');
     assert.equal(capped.selectedQualityId, 'bitrate:4000000');
     assert.equal(capped.audioIndex, 2);
-    assert.deepEqual(capped.qualities.map(q => q.id), ['original', 'bitrate:10000000', 'bitrate:4000000', 'bitrate:1500000', 'bitrate:720000']);
+    assert.deepEqual(capped.qualities.map(q => q.id), ['original', 'auto', 'bitrate:10000000', 'bitrate:4000000', 'bitrate:1500000', 'bitrate:720000']);
+    assert.equal(capped.qualities[0]?.bitrate, 12000000);
+    assert.equal(capped.qualities[0]?.codec, 'h264');
+    assert.equal(capped.qualities[1]?.auto, true);
+    assert.equal(capped.qualities[3]?.tierHint, 'medium');
+    assert.equal(capped.qualities[3]?.deliveryKind, 'transcode');
     const cappedPlan = requests.filter(r => r.url.pathname.endsWith('/PlaybackInfo'))[1]?.body;
     assert.equal(cappedPlan?.EnableDirectPlay, false);
     assert.equal(cappedPlan?.MaxStreamingBitrate, 4000000);

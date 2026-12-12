@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
 import { HOST_PLAYBACK_MIME_TYPES } from '../../apps/web/src/playback-probe.ts';
 import { buildDiscoveredSourcePlugins, type RawDiscoveredPlugin } from '../../packages/host-core/src/index.ts';
-import { createMemoryBackend, type CrossSourceWatchEvent, type SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
+import { createMemoryBackend, type CrossSourceWatchEvent, type QualityOption, type SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
 import { ClientMediaStore, initializeSchema, type SqlRow, type SqlValue } from '../../packages/sqlite-engine/src/index.ts';
 
 async function readJson(req: IncomingMessage) {
@@ -45,6 +45,42 @@ async function discoverPluginsFromDisk(): Promise<SourcePlugin[]> {
   }
   return buildDiscoveredSourcePlugins(raw);
 }
+
+test('pre-encoded options with equal bitrates preserve source identity, edition and millisecond position', async () => {
+  const qualities: QualityOption[] = ['hdr-av1', 'sdr-avc'].map(id => ({
+    id, label: id, original: false, bitrate: 5000000, deliveryKind: 'preencoded',
+  }));
+  const events: string[] = [];
+  const plugin: SourcePlugin = {
+    manifest: { id: 'alternate-source', name: 'Alternate', version: '1.0.0', slot: 'source', sourceCapabilities: ['playback'] },
+    async connect() {
+      return {
+        serverId: 'service', serverName: 'Catalog', userId: 'user', playable: true, async signOut() {},
+        async prepare() { throw Error('Must use the source selection callback'); },
+        async selectQuality(id, positionMs, { itemId, supported, useDecoder, options }) {
+          assert.equal(itemId, 'film');
+          assert.equal(positionMs, 12789);
+          assert.deepEqual(supported, ['video/mp4']);
+          assert.ok(useDecoder);
+          assert.deepEqual(options, { mediaSourceId: 'edition', audioStreamIndex: 2, qualityId: 'sdr-avc' });
+          events.push(id);
+          return { id: 'provider-session', mediaSourceId: 'edition', url: 'https://media.example/sdr.mp4',
+            audioIndices: [2], subtitleIndices: [], hasAudio: true, audioTracks: [], externalSubtitles: [],
+            playMethod: 'DirectPlay', isHls: false, qualities, selectedQualityId: id };
+        },
+        async update(id, event) { events.push(id + '/' + event); },
+      };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1');
+  const account = await hub.connectSlot({ pluginId: plugin.manifest.id, values: { address: 'https://media.example' }, deviceId: 'test' });
+  const result = await hub.prepare('film', 12.7893, ['video/mp4'], true, { slotId: account.slotId,
+    mediaSourceId: 'edition', audioStreamIndex: 2, maxBitrate: 3500000, quality: qualities[1] });
+  assert.equal(result.selectedQualityId, 'sdr-avc');
+  await hub.update(result.id, 'stop', 13, true);
+  assert.deepEqual(events, ['sdr-avc', 'provider-session/stop']);
+  await hub.close();
+});
 
 test('device sign-in keeps the challenge in the hub and commits an approved slot only once', async () => {
   const backend = createMemoryBackend();

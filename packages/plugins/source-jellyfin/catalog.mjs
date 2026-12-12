@@ -1,4 +1,5 @@
 // @ts-check
+import { buildQualities, qualityBudget } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
 import { isManagementIdentity, authorizationHeader } from '../media-browser-auth.mjs';
@@ -64,13 +65,6 @@ function videoMetadata(source, item) {
   return { ...(packing || fileName ? { spatialVideo: { packing, fileName } } : {}), ...(protectedContent ? { protectedContent } : {}) };
 }
 
-const qualitySteps = [
-  { id: 'bitrate:20000000', bitrate: 20000000, label: '1080p · 20 Mbps' },
-  { id: 'bitrate:10000000', bitrate: 10000000, label: '1080p · 10 Mbps' },
-  { id: 'bitrate:4000000', bitrate: 4000000, label: '720p · 4 Mbps' },
-  { id: 'bitrate:1500000', bitrate: 1500000, label: '480p · 1.5 Mbps' },
-  { id: 'bitrate:720000', bitrate: 720000, label: '360p · 720 kbps' },
-];
 const videoTranscodeReasons = new Set([
   'VideoCodecNotSupported', 'VideoProfileNotSupported', 'VideoLevelNotSupported', 'VideoResolutionNotSupported',
   'VideoBitDepthNotSupported', 'VideoFramerateNotSupported', 'RefFramesNotSupported', 'AnamorphicVideoNotSupported',
@@ -89,32 +83,6 @@ function subtitleFormat(pathname, codec) {
   if (raw === 'ssa') return 'ssa';
   if (raw === 'sup' || raw === 'pgssub' || raw === 'pgs') return 'sup';
   if (raw === 'mks' || raw === 'dvdsub' || raw === 'vobsub') return 'mks';
-}
-
-/**
- * @param {number | undefined} sourceBitrate
- * @param {boolean} directPlayAvailable
- * @param {boolean} transcodingAvailable
- * @param {boolean} autoTranscode
- * @param {number | undefined} requestedBitrate
- */
-function buildQualities(sourceBitrate, directPlayAvailable, transcodingAvailable, autoTranscode, requestedBitrate) {
-  /** @type {{ id: string, label: string, bitrate?: number, original: boolean, auto?: boolean }[]} */
-  const list = [];
-  if (directPlayAvailable) list.push({ id: 'original', label: '', original: true });
-  else if (autoTranscode) list.push({ id: 'auto', label: '', original: false, auto: true });
-  if (transcodingAvailable) {
-    for (const step of qualitySteps) {
-      if (!sourceBitrate || step.bitrate < sourceBitrate || step.bitrate === requestedBitrate || step.bitrate === 720000) {
-        list.push({ id: step.id, bitrate: step.bitrate, label: step.label, original: false });
-      }
-    }
-    if (requestedBitrate && !list.some(entry => entry.bitrate === requestedBitrate)) {
-      list.push({ id: 'bitrate:' + requestedBitrate, bitrate: requestedBitrate,
-        label: Math.round(requestedBitrate / 1000) + ' kbps', original: false });
-    }
-  }
-  return list;
 }
 
 /** @param {string} address */
@@ -238,7 +206,7 @@ function readTrickplay(data, itemId, version, root, token) {
     intervalSeconds: interval / 1000, frameCount: count };
 }
 
-/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, ServerId?: string, Policy?: { IsAdministrator?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean, SyncPlayAccess?: string, EnableMediaPlayback?: boolean } }, SessionInfo?: { ServerId?: string }, ServerId?: string }} CatalogLogin */
+/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, ServerId?: string, Policy?: { IsAdministrator?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean, SyncPlayAccess?: string, EnableVideoPlaybackTranscoding?: boolean, EnableMediaPlayback?: boolean } }, SessionInfo?: { ServerId?: string }, ServerId?: string }} CatalogLogin */
 
 
 /**
@@ -603,7 +571,8 @@ export async function connectJellyfin({ address, username, password, deviceId, c
       login: { AccessToken: token, ServerId: serverId, User: { Id: login.User.Id, Name: login.User.Name ?? username,
           Policy: { IsAdministrator: policy?.IsAdministrator, EnableLiveTvAccess: policy?.EnableLiveTvAccess,
             EnableLiveTvManagement: policy?.EnableLiveTvManagement, SyncPlayAccess: policy?.SyncPlayAccess ?? 'None',
-            EnableMediaPlayback: policy?.EnableMediaPlayback } } },
+            EnableMediaPlayback: policy?.EnableMediaPlayback,
+            EnableVideoPlaybackTranscoding: policy?.EnableVideoPlaybackTranscoding } } },
     })),
     liveTv: policy?.EnableLiveTvAccess === false && !policy.IsAdministrator ? undefined : {
       ...liveTv.guide,
@@ -892,8 +861,8 @@ export async function connectJellyfin({ address, username, password, deviceId, c
       return serialized(async () => {
         if (policy?.EnableMediaPlayback === false || /^0+$/.test(userId.replace(/-/g, ''))) throw new Error('forbidden');
         const requestedSourceId = typeof options?.mediaSourceId === 'string' ? options.mediaSourceId : itemId;
-        const requestedBitrate = typeof options?.maxBitrate === 'number' && Number.isSafeInteger(options.maxBitrate) && options.maxBitrate > 0
-          ? options.maxBitrate : undefined;
+        const videoTranscoding = policy?.EnableVideoPlaybackTranscoding !== false;
+        const requestedBitrate = qualityBudget(options, videoTranscoding);
         const requestedAudio = typeof options?.audioStreamIndex === 'number' && Number.isSafeInteger(options.audioStreamIndex) && options.audioStreamIndex >= 0
           ? options.audioStreamIndex : undefined;
         if (!guid.test(itemId) || !guid.test(requestedSourceId)) throw new Error('response');
@@ -913,7 +882,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
         const canPlayHls = supported.includes(hlsMime) || useDecoder;
         if (!DirectPlayProfiles.length && !canPlayHls) throw new Error('unsupported');
         const maxBitrate = requestedBitrate ?? 2147483647;
-        const allowDirectPlay = requestedBitrate === undefined;
+        const allowDirectPlay = requestedBitrate === undefined && options.qualityId !== 'auto';
         const result = await (await request('Items/' + encodeURIComponent(itemId) + '/PlaybackInfo', {
           method: 'POST',
           body: JSON.stringify({
@@ -1011,7 +980,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
         if (allowDirectPlay && source.SupportsDirectPlay === true && canDirectPlayLocally) {
           const externalSubtitles = collectExternalSubtitles(Boolean(matchedDecoder && !matchedFormat));
           const subtitleIndices = [...new Set([...embeddedSubtitleIndices, ...externalSubtitles.map(e => e.index)])].sort((a, b) => a - b);
-          const qualities = buildQualities(sourceBitrate, true, Boolean(source.SupportsTranscoding && canPlayHls), false, undefined);
+          const qualities = buildQualities(sourceBitrate, true, Boolean(source.SupportsTranscoding && canPlayHls && videoTranscoding), undefined, videoStream);
           playback = { id: result.PlaySessionId, itemId, sourceId: source.Id, playMethod: 'DirectPlay', activeEncoding: false, started: false, position, paused: false };
           const url = new URL('Videos/' + encodeURIComponent(itemId) + '/stream', root);
           url.search = new URLSearchParams({ Static: 'true', MediaSourceId: source.Id, DeviceId: deviceId, PlaySessionId: playback.id, ApiKey: token }).toString();
@@ -1047,8 +1016,8 @@ export async function connectJellyfin({ address, username, password, deviceId, c
         const playMethod = reasons.length > 0 && reasons.every(reason => !videoTranscodeReasons.has(reason)) ? 'DirectStream' : 'Transcode';
         const incompatibleDirectReason = reasons.some(r => r === 'ContainerNotSupported' || r === 'VideoCodecNotSupported' || r === 'AudioCodecNotSupported' || r === 'DirectPlayError');
         const originalAvailable = canDirectPlayLocally && (allowDirectPlay ? Boolean(source.SupportsDirectPlay) : !incompatibleDirectReason);
-        const autoTranscode = !originalAvailable && requestedBitrate === undefined;
-        const qualities = buildQualities(sourceBitrate, originalAvailable, true, autoTranscode, requestedBitrate);
+        const autoTranscode = videoTranscoding && (!originalAvailable || options.qualityId === 'auto') && requestedBitrate === undefined;
+        const qualities = buildQualities(sourceBitrate, originalAvailable, videoTranscoding, requestedBitrate, videoStream);
         const selectedQualityId = requestedBitrate ? 'bitrate:' + requestedBitrate : (autoTranscode ? 'auto' : qualities[0]?.id ?? 'auto');
         const externalSubtitles = collectExternalSubtitles(false);
         const subtitleIndices = [...new Set([...embeddedSubtitleIndices, ...externalSubtitles.map(e => e.index)])].sort((a, b) => a - b);
@@ -1162,7 +1131,8 @@ export async function restoreSource(context) {
       const user = await (await request('Users/Me', { signal: AbortSignal.timeout(2500) })).json();
       if (syncId(user.Id) === syncId(saved.login.User.Id) && user.Policy) {
         saved.login.User.Policy = { ...saved.login.User.Policy, SyncPlayAccess: user.Policy.SyncPlayAccess ?? 'None',
-          IsAdministrator: user.Policy.IsAdministrator === true, EnableMediaPlayback: user.Policy.EnableMediaPlayback };
+          IsAdministrator: user.Policy.IsAdministrator === true, EnableMediaPlayback: user.Policy.EnableMediaPlayback,
+          EnableVideoPlaybackTranscoding: user.Policy.EnableVideoPlaybackTranscoding };
         await context.storage.set('session', JSON.stringify(saved));
       }
     } catch { /* Offline restoration still serves the cached library. */ }
@@ -1240,6 +1210,9 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     browsePhotos: client.browsePhotos,
     /** @param {string} itemId @param {number} position @param {readonly string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
     prepare: (itemId, position, supported, useDecoder, options) => client.prepare(itemId, position, [...supported], useDecoder, options),
+    /** @param {string} id @param {number} positionMs @param {import('../../plugin-sdk/src/index.ts').SourceQualityRequest} selection */
+    selectQuality: (id, positionMs, selection) => client.prepare(selection.itemId, positionMs / 1000, [...selection.supported],
+      selection.useDecoder, { ...selection.options, qualityId: id }),
     renewMatroskaWindows: client.renewMatroskaWindows,
     matroskaProxyBase: client.matroskaProxyBase,
     /** @param {string} sessionId @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {{ audio?: number, subtitle?: number }} [tracks] */

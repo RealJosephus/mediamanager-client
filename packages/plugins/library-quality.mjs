@@ -1,0 +1,70 @@
+// @ts-check
+
+/** @typedef {import('../plugin-sdk/src/index.ts').QualityOption} QualityOption */
+
+/** @type {readonly QualityOption[]} */
+const budgets = [
+  { id: 'bitrate:40000000', bitrate: 40000000, label: '4K · 40 Mbps', tierHint: 'ultra', original: false },
+  { id: 'bitrate:20000000', bitrate: 20000000, label: '1080p · 20 Mbps', tierHint: 'high', original: false },
+  { id: 'bitrate:10000000', bitrate: 10000000, label: '1080p · 10 Mbps', tierHint: 'high', original: false },
+  { id: 'bitrate:4000000', bitrate: 4000000, label: '720p · 4 Mbps', tierHint: 'medium', original: false },
+  { id: 'bitrate:1500000', bitrate: 1500000, label: '480p · 1.5 Mbps', tierHint: 'low', original: false },
+  { id: 'bitrate:720000', bitrate: 720000, label: '360p · 720 kbps', tierHint: 'low', original: false },
+];
+
+/** @param {import('../plugin-sdk/src/index.ts').SourcePrepareOptions} options @param {boolean} permitted */
+export function qualityBudget(options, permitted) {
+  const id = options.qualityId;
+  if (id === 'original') return;
+  if (id === 'auto') {
+    if (!permitted) throw new Error('forbidden');
+    return;
+  }
+  if (id !== undefined && !/^bitrate:[1-9]\d{0,9}$/.test(id)) throw new Error('unsupported');
+  const rate = id === undefined ? options.maxBitrate : Number(id.slice('bitrate:'.length));
+  if (rate === undefined) return;
+  if (!permitted) throw new Error('forbidden');
+  if (!Number.isSafeInteger(rate) || rate <= 0 || rate > 2147483647) throw new Error('unsupported');
+  return rate;
+}
+
+/** @param {unknown} value */
+function positive(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+/**
+ * The resolution on a budget is a target label. Only report actual video
+ * measurements on the original, since a server may select different output.
+ * @param {number | undefined} sourceBitrate
+ * @param {boolean} original
+ * @param {boolean} transcode
+ * @param {number | undefined} requested
+ * @param {unknown} stream
+ * @returns {QualityOption[]}
+ */
+export function buildQualities(sourceBitrate, original, transcode, requested, stream) {
+  /** @type {QualityOption[]} */
+  const list = [];
+  if (original || !transcode) {
+    const video = /** @type {Record<string, unknown> | undefined} */ (stream);
+    const range = video?.VideoRangeType;
+    list.push({ id: 'original', label: '', original: true, tierHint: 'original', deliveryKind: 'original',
+      bitrate: sourceBitrate, width: positive(video?.Width), height: positive(video?.Height),
+      frameRate: positive(video?.AverageFrameRate) ?? positive(video?.RealFrameRate),
+      codec: typeof video?.Codec === 'string' ? video.Codec : undefined,
+      hdr: typeof range === 'string' && !/^(?:sdr|unknown|none)?$/i.test(range) ? range : undefined });
+  }
+  if (!transcode) return list;
+  list.push({ id: 'auto', label: '', original: false, auto: true, tierHint: 'auto', deliveryKind: 'transcode' });
+  for (const step of budgets) {
+    if (!sourceBitrate || (step.bitrate ?? 0) < sourceBitrate || step.bitrate === requested || step.bitrate === 720000) {
+      list.push({ ...step, deliveryKind: 'transcode' });
+    }
+  }
+  if (requested && !list.some(entry => entry.deliveryKind === 'transcode' && entry.bitrate === requested)) {
+    list.push({ id: 'bitrate:' + requested, bitrate: requested, label: Math.round(requested / 1000) + ' kbps',
+      deliveryKind: 'transcode', original: false });
+  }
+  return list;
+}

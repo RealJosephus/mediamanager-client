@@ -51,7 +51,7 @@ interface Attempt {
   sample?: () => void;
   stoppedSessionId?: string;
 }
-interface StartOptions { position?: number; paused?: boolean; maxBitrate?: number; audioStreamIndex?: number }
+interface StartOptions { position?: number; paused?: boolean; quality?: QualityOption; audioStreamIndex?: number }
 type PlayerError = 'library:playbackLimit' | 'library:unsupported' | 'library:playError' | 'library:reportError' | 'library:tapToPlay' | 'library:trackError' | 'library:outputError'
   | 'library:livePlaybackError' | 'library:tunerBusy' | 'library:liveTapToPlay';
 const idle = { time: 0, duration: 0, paused: true, ended: false };
@@ -176,7 +176,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
           ? await source.call('prepareLiveChannel', movie.slotId, movie.id, playback.supportedTypes(), playback.decoderAvailable())
           : await source.call('prepare', movie.id, startPosition, playback.supportedTypes(),
           playback.decoderAvailable(), {
-            mediaSourceId: movie.versionId, maxBitrate: options.maxBitrate, audioStreamIndex: options.audioStreamIndex,
+            mediaSourceId: movie.versionId, quality: options.quality, audioStreamIndex: options.audioStreamIndex,
             supportsExternalAudio: !movie.protectedContent && (playback.nativeSurface === true ||
               typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function' && (typeof MediaSource === 'function' || 'ManagedMediaSource' in window)),
             supportsMatroskaWindows: playback.supportsMatroskaWindows && !movie.protectedContent,
@@ -312,7 +312,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       if (mounted.current) setPhase('idle');
     }
   }
-  async function switchStream(next: Pick<StartOptions, 'maxBitrate' | 'audioStreamIndex'>) {
+  async function switchStream(next: Pick<StartOptions, 'quality' | 'audioStreamIndex'>) {
     const active = attempt.current;
     const currentPlayer = active?.player;
     const currentStream = active?.stream;
@@ -326,7 +326,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     setPhase('opening'); setImmersive(false);
     try { await stop(snapshot.time); } catch { /* Tear down before starting the next stream. */ }
     if (!mounted.current) return;
-    await start({ position: snapshot.time, paused: snapshot.paused, maxBitrate: next.maxBitrate, audioStreamIndex: audioIndex }, true);
+    await start({ position: snapshot.time, paused: snapshot.paused, quality: next.quality, audioStreamIndex: audioIndex }, true);
   }
   const active = attempt.current, player = active?.player, stream = active?.stream;
   const controls = group && groupTransport(group);
@@ -353,7 +353,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     delay: player?.audio?.delay,
     select: (index: number) => {
       const currentQuality = stream.qualities.find(entry => entry.id === stream.selectedQualityId);
-      return switchStream({ maxBitrate: currentQuality?.bitrate, audioStreamIndex: index });
+      return switchStream({ quality: currentQuality, audioStreamIndex: index });
     },
   } : undefined;
   const headset = player?.headset;
@@ -407,7 +407,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
               return;
             }
             const chosen = stream?.qualities.find(entry => 'source:' + entry.id === nextId);
-            if (chosen) void switchStream({ maxBitrate: chosen.bitrate });
+            if (chosen) void switchStream({ quality: chosen });
           }} />}
       </fieldset>}
       {player.captions && <SubtitleTracks captions={player.captions} select={changeTrack} delay={subtitleDelay}
