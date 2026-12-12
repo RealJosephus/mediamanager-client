@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createMemoryBackend, createScopedStorage, type WorkspacePlugin } from '../../packages/plugin-sdk/src/index.ts';
+import { createMemoryBackend, createScopedStorage, type WebEngineController, type WorkspacePlugin } from '../../packages/plugin-sdk/src/index.ts';
 import { createWebEngine, type WebEngineTransport } from '../../packages/host-core/src/web-engine.ts';
 import { createPluginRuntimeRegistry } from '../../packages/host-core/src/index.ts';
 import { portablePlugin } from '../../tools/portable-plugin.mjs';
@@ -45,10 +45,63 @@ async function packaged(transport: WebEngineTransport) {
   assert.equal(unavailable.listPlugins('workspace')[0]?.eligible, false);
   await assert.rejects(unavailable.openWorkspace(id), /unsupported/);
   const { controller } = await createWebEngine(transport);
-  const registry = createPluginRuntimeRegistry([entry], { webEngine: controller, availableHostCapabilities: new Set(['webEngine']) });
+  const registry = createPluginRuntimeRegistry([entry], { scopedWebEngine: () => controller, availableHostCapabilities: new Set(['webEngine']) });
   assert.equal(registry.listPlugins('workspace')[0]?.enabled, true);
   return { registry, session: await registry.openWorkspace(id), id };
 }
+
+test('engine grants expire on disable and release both live and late-arriving renderers', async () => {
+  const { transport, pages, commands } = environment();
+  const send = transport.request;
+  const finish = Promise.withResolvers<void>(), dropped = Promise.withResolvers<void>();
+  const held = 'https://example.org/slow';
+  transport.request = async <T>(command: Record<string, unknown>) => {
+    if (command.url === held) await finish.promise;
+    const result = await send<T>(command);
+    if (command.operation === 'close' && finishStarted) dropped.resolve();
+    return result;
+  };
+  let finishStarted = false;
+  const { controller } = await createWebEngine(transport);
+  const active: WebEngineController[] = [];
+  const manifest = { id: 'workspace', name: 'Workspace', version: '1.0.0', slot: 'workspace' as const,
+    requiredHostCapabilities: ['webEngine' as const], entry: 'index.mjs' };
+  const snapshot = { activeProfileId: 'default', profiles: [], tabs: [], bookmarks: [], history: [], downloads: [] };
+  const plugin: WorkspacePlugin = { manifest, async openWorkspace(_, context) {
+    assert.ok(context.webEngine);
+    active.push(context.webEngine);
+    return { async getSnapshot() { return snapshot; }, async executeAction() { return snapshot; }, async dispose() {} };
+  } };
+  const registry = createPluginRuntimeRegistry([{ manifest, async loadModule() { return plugin; } }], {
+    scopedWebEngine: (owner, slot) => {
+      assert.deepEqual([owner, slot], ['workspace', 'one']);
+      return Object.assign({ privateMethod: () => {} }, controller);
+    },
+    availableHostCapabilities: new Set(['webEngine']),
+  });
+  await registry.openWorkspace('workspace', {}, 'one');
+  const old = active[0]!;
+  assert.ok(Object.isFrozen(old));
+  assert.ok(!('privateMethod' in old));
+  await old.openTab({ url: 'https://example.org/old' });
+  const slow = assert.rejects(old.openTab({ url: held }), /forbidden/);
+  await registry.setPluginEnabled('workspace', false);
+  await slow;
+  assert.equal(pages.size, 0);
+  await registry.setPluginEnabled('workspace', true);
+  await registry.openWorkspace('workspace', {}, 'one');
+  const current = await active[1]!.openTab({ url: 'https://example.org/new' });
+  const count = commands.length;
+  await assert.rejects(old.closeTab(current.tabId), /forbidden/);
+  await assert.rejects(old.setProfileValue('default', 'session', 'retired'), /forbidden/);
+  assert.equal(commands.length, count);
+  finishStarted = true;
+  finish.resolve();
+  await dropped.promise;
+  assert.deepEqual([...pages.keys()], [current.tabId]);
+  await registry.disposeAll();
+  assert.equal(pages.size, 0);
+});
 
 test('standalone workspace follows SPA changes, owns its tab tree and restores history after hibernation', async () => {
   const { transport, pages, commands } = environment();

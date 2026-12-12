@@ -1,4 +1,5 @@
 import { connectionAddress } from './source-runtime.ts';
+import { bindWebEngine } from './web-engine.ts';
 import {
   checkHostCapabilities, createMemoryBackend, createScopedStorage, validatePluginManifest,
   type CrossSourceWatchEvent, type DanmakuComment, type DanmakuFilterRule, type DanmakuFingerprint,
@@ -594,7 +595,7 @@ export interface PluginRuntimeRegistryOptions {
   deviceId?: string;
   appVersion?: string;
   locale?: string;
-  webEngine?: WebEngineController;
+  scopedWebEngine?: (pluginId: string, instanceSlotId: string) => WebEngineController | undefined;
 }
 
 /**
@@ -666,6 +667,7 @@ export function createPluginRuntimeRegistry(
       return during(signal, run());
     }
     const grantsWebEngine = hostCaps.has('webEngine') && Boolean(plugin.requiredHostCapabilities?.includes('webEngine'));
+    const engine = grantsWebEngine ? options.scopedWebEngine?.(plugin.id, instanceSlotId) : undefined;
     return {
       deviceId,
       appVersion,
@@ -678,7 +680,7 @@ export function createPluginRuntimeRegistry(
         delete: key => granted(() => storage.delete(key)),
       },
       fetch: transport && ((input, init) => granted(() => transport(input, init))),
-      webEngine: grantsWebEngine ? options.webEngine : undefined,
+      webEngine: engine && bindWebEngine(engine, signal, granted),
     };
   }
 

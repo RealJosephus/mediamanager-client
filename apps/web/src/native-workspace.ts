@@ -127,7 +127,9 @@ export async function nativeWorkspaces(host: LibraryHost) {
           async clear(slotId) { await host.storage({ operation: 'clearScope', pluginId, slotId }); },
         });
         signal.throwIfAborted();
-        activation = createPluginRuntimeRegistry([entry], { ...options, webEngine: engine?.controller });
+        activation = createPluginRuntimeRegistry([entry], { ...options,
+          scopedWebEngine: (owner, slot) => owner === pluginId && slot === 'default' ? engine?.controller : undefined,
+        });
         await activation.setPluginEnabled(pluginId, true);
         session = await activation.openWorkspace(pluginId);
         signal.throwIfAborted();

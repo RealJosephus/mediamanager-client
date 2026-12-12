@@ -29,6 +29,54 @@ function privateStorage(): ScopedStorage {
   };
 }
 
+/** Grant only SDK operations for the current lifetime. Even an uncooperative
+ * provider cannot retain a controller or an opening tab across disable/enable. */
+export function bindWebEngine(engine: WebEngineController, signal: AbortSignal,
+  grant: <T>(run: () => Promise<T>) => Promise<T>): WebEngineController {
+  const views = new Map<string, string>();
+  const release = (id: string) => { void engine.closeTab(id).catch(() => {}); };
+  signal.addEventListener('abort', () => {
+    for (const id of views.keys()) release(id);
+    views.clear();
+  }, { once: true });
+  const granted: WebEngineController = {
+    backend: engine.backend, namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
+    listProfiles: () => grant(() => engine.listProfiles()),
+    ensureProfile: (...args) => grant(() => engine.ensureProfile(...args)),
+    deleteProfile: id => grant(async () => {
+      await engine.deleteProfile(id);
+      for (const [tab, profile] of views) if (profile === id) views.delete(tab);
+    }),
+    getProfileValue: (...args) => grant(() => engine.getProfileValue(...args)),
+    setProfileValue: (...args) => grant(() => engine.setProfileValue(...args)),
+    listDownloads: id => grant(() => engine.listDownloads(id)),
+    forgetDownload: (...args) => grant(() => engine.forgetDownload(...args)),
+    openTab: input => grant(async () => {
+      const view = await engine.openTab(input);
+      if (signal.aborted) release(view.tabId);
+      else views.set(view.tabId, view.profileId);
+      return view;
+    }),
+    closeTab: id => grant(async () => {
+      await engine.closeTab(id);
+      views.delete(id);
+    }),
+    readTab: id => grant(() => engine.readTab(id)),
+    navigateTab: (...args) => grant(() => engine.navigateTab(...args)),
+    controlTab: (...args) => grant(() => engine.controlTab(...args)),
+    hibernateInactiveProfiles: id => grant(async () => {
+      await engine.hibernateInactiveProfiles(id);
+      for (const [tab, profile] of views) if (profile !== id) views.delete(tab);
+    }),
+  };
+  if (engine.setDomainShields) granted.setDomainShields = (...args) => grant(() => engine.setDomainShields!(...args));
+  if (engine.setFilterRules) granted.setFilterRules = text => grant(() => engine.setFilterRules!(text));
+  if (engine.registerUserscript) granted.registerUserscript = script => grant(() => engine.registerUserscript!(script));
+  if (engine.requestCrossOriginFetch) granted.requestCrossOriginFetch = (...args) => grant(() => engine.requestCrossOriginFetch!(...args));
+  if (engine.setFrameCaptureTarget) granted.setFrameCaptureTarget = (...args) => grant(() => engine.setFrameCaptureTarget!(...args));
+  return Object.freeze(granted);
+}
+
 /** A single plugin activation owns this controller and the underlying native stage.
  * The program cannot pick an owner, use another activation's view, or position a child. */
 export async function createWebEngine(transport: WebEngineTransport) {
