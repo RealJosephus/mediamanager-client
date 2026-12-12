@@ -32,6 +32,7 @@ class TVBookView(context: Context, appContext: AppContext) : ExpoView(context, a
     private val onReaderEvent by EventDispatcher()
     @Volatile private var file: HttpUrl? = null
     @Volatile private var format = ""
+    private var initialPaper = "light"
     private var startPosition = 0.0
     private var closed = false
 
@@ -80,7 +81,7 @@ class TVBookView(context: Context, appContext: AppContext) : ExpoView(context, a
             override fun onPageFinished(view: WebView, url: String) {
                 if (!closed && url == "$origin/index.html") {
                     browser.evaluateJavascript("typeof tvBook === 'object' && (tvBook.start(" +
-                        JSONObject.quote(format) + ",$startPosition), true)") { result ->
+                        JSONObject.quote(format) + ",$startPosition," + JSONObject.quote(initialPaper) + "), true)") { result ->
                         if (!closed && result != "true") onReaderEvent(mapOf("json" to """{"kind":"error"}"""))
                     }
                 }
@@ -119,9 +120,11 @@ class TVBookView(context: Context, appContext: AppContext) : ExpoView(context, a
         require(url.username.isEmpty() && url.password.isEmpty())
         file = url
         format = book.getString("format")
+        initialPaper = book.getString("paper")
         startPosition = book.getDouble("position")
         browser.loadUrl("$origin/index.html")
     }
+    fun paper(theme: String) { if (!closed) browser.evaluateJavascript("tvBook.paper(${JSONObject.quote(theme)})", null) }
     fun turn(direction: Int) { if (!closed) browser.evaluateJavascript("tvBook.turn(${direction.coerceIn(-1, 1)})", null) }
     fun unlock(password: String) { if (!closed) browser.evaluateJavascript("tvBook.unlock(${JSONObject.quote(password)})", null) }
     fun closeBook() {
@@ -142,6 +145,7 @@ class TVBookModule : Module() {
         View(TVBookView::class) {
             Events("onReaderEvent")
             Prop("document") { view: TVBookView, value: String? -> view.open(value) }
+            AsyncFunction("paper") { view: TVBookView, theme: String -> view.paper(theme) }
             AsyncFunction("turn") { view: TVBookView, direction: Int -> view.turn(direction) }
             AsyncFunction("unlock") { view: TVBookView, password: String -> view.unlock(password) }
             OnViewDestroys { view: TVBookView -> view.closeBook() }

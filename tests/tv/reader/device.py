@@ -39,6 +39,11 @@ def read_books(select_button, wait_focus, wait_text, remote, wait_pixel, adb):
         if title == "PDF pages":
             remote("DPAD_DOWN")
             wait_focus("Back to books")
+            for current, target in [("White", "Sepia"), ("Sepia", "Dark"), ("Dark", "White")]:
+                select_button("Paper · " + current)
+                wait_text("Paper · " + target)
+                wait_text("Page 2 of 2")
+            wait_pixel("book-restored-paper", (255, 0, 0))
             select_button("Mark as read")
         remote("BACK")
         wait_focus(title)

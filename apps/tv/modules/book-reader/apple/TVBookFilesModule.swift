@@ -66,16 +66,19 @@ private final class BookDocument: SharedObject {
         layout = pages
         return pages.count
     }
-    func render(_ index: Int, image: String?) throws -> [String: String] {
+    func render(_ index: Int, image: String?, paper: String?, ink: String?) throws -> [String: String] {
         guard !cancelled() else { throw BookError.closed }
         let output = directory.appendingPathComponent("page-" + UUID().uuidString + ".png")
+        let colors: PageInk?
+        if let paper, let ink { colors = try PageInk(paper: paper, ink: ink) }
+        else { colors = nil }
         var text = ""
         if let image {
             guard !image.contains("/"), image.hasPrefix("asset-") || image.hasPrefix("comic-") else { throw BookError.invalid }
             try renderImage(directory.appendingPathComponent(image), size: size, to: output)
         } else if let pdf {
             guard index >= 0, index < pdf.numberOfPages, let page = pdf.page(at: index + 1) else { throw BookError.invalid }
-            try writePage(size, to: output) { context in
+            try writePage(size, to: output, ink: colors) { context in
                 context.translateBy(x: 0, y: size.height)
                 context.scaleBy(x: 1, y: -1)
                 context.concatenate(page.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: size), rotate: 0, preserveAspectRatio: true))
@@ -83,7 +86,7 @@ private final class BookDocument: SharedObject {
             }
             if ranges?.failed == true { throw BookError.invalid }
         } else if let layout {
-            text = try layout.render(index, to: output)
+            text = try layout.render(index, to: output, ink: colors)
         } else { throw BookError.invalid }
         return ["uri": output.absoluteString, "text": text]
     }
@@ -102,7 +105,9 @@ public final class TVBookFilesModule: Module {
             AsyncFunction("openLocalPDF") { (doc: BookDocument) in try doc.openLocalPDF() }.runOnQueue(reader)
             AsyncFunction("unlock") { (doc: BookDocument, password: String) in try doc.unlock(password) }.runOnQueue(reader)
             AsyncFunction("paginate") { (doc: BookDocument, runs: String) in try doc.paginate(runs) }.runOnQueue(reader)
-            AsyncFunction("render") { (doc: BookDocument, index: Int, image: String?) in try doc.render(index, image: image) }.runOnQueue(reader)
+            AsyncFunction("render") { (doc: BookDocument, index: Int, image: String?, paper: String?, ink: String?) in
+                try doc.render(index, image: image, paper: paper, ink: ink)
+            }.runOnQueue(reader)
         }
     }
 }

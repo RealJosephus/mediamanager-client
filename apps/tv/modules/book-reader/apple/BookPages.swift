@@ -17,6 +17,41 @@ private enum Leaf {
     case image(URL)
 }
 
+struct PageInk {
+    let inverted: Bool
+    let scale: CGColor
+    let base: CGColor
+
+    init(paper: String, ink: String) throws {
+        func rgb(_ hex: String) throws -> [CGFloat] {
+            guard hex.hasPrefix("#"), hex.count == 7, let value = UInt32(hex.dropFirst(), radix: 16) else { throw BookError.invalid }
+            return [16, 8, 0].map { CGFloat((value >> $0) & 255) / 255 }
+        }
+        let background = try rgb(paper), foreground = try rgb(ink)
+        let deltas = zip(background, foreground).map { $0.0 - $0.1 }
+        guard deltas.allSatisfy({ $0 >= 0 }) || deltas.allSatisfy({ $0 <= 0 }) else { throw BookError.invalid }
+        inverted = deltas[0] < 0
+        let low = inverted ? background : foreground
+        scale = UIColor(red: abs(deltas[0]), green: abs(deltas[1]), blue: abs(deltas[2]), alpha: 1).cgColor
+        base = UIColor(red: low[0], green: low[1], blue: low[2], alpha: 1).cgColor
+    }
+
+    // Map black and white to the requested endpoints, keeping the antialiased glyph edges.
+    func apply(_ context: CGContext, rect: CGRect) {
+        if inverted {
+            context.setBlendMode(.difference)
+            context.setFillColor(UIColor.white.cgColor)
+            context.fill(rect)
+        }
+        context.setBlendMode(.multiply)
+        context.setFillColor(scale)
+        context.fill(rect)
+        context.setBlendMode(.plusLighter)
+        context.setFillColor(base)
+        context.fill(rect)
+    }
+}
+
 final class BookPages {
     let size: CGSize
     private let box: CGRect
@@ -67,14 +102,14 @@ final class BookPages {
         guard !pages.isEmpty else { throw BookError.invalid }
     }
 
-    func render(_ index: Int, to url: URL) throws -> String {
+    func render(_ index: Int, to url: URL, ink: PageInk?) throws -> String {
         guard pages.indices.contains(index) else { throw BookError.invalid }
         switch pages[index] {
         case .image(let image):
             try renderImage(image, size: size, to: url)
             return ""
         case .text(let setter, let range, let text):
-            try writePage(size, to: url) { context in
+            try writePage(size, to: url, ink: ink) { context in
                 context.translateBy(x: 0, y: size.height)
                 context.scaleBy(x: 1, y: -1)
                 context.textMatrix = .identity
@@ -85,14 +120,17 @@ final class BookPages {
     }
 }
 
-func writePage(_ size: CGSize, to url: URL, draw: (CGContext) -> Void) throws {
+func writePage(_ size: CGSize, to url: URL, ink: PageInk? = nil, draw: (CGContext) -> Void) throws {
     let format = UIGraphicsImageRendererFormat()
     format.opaque = true
     format.scale = min(2, 1920 / size.width, 1080 / size.height)
     let data = UIGraphicsImageRenderer(size: size, format: format).pngData { canvas in
         UIColor.white.setFill()
         canvas.fill(CGRect(origin: .zero, size: size))
+        canvas.cgContext.saveGState()
         draw(canvas.cgContext)
+        canvas.cgContext.restoreGState()
+        ink?.apply(canvas.cgContext, rect: CGRect(origin: .zero, size: size))
     }
     try data.write(to: url, options: .atomic)
 }

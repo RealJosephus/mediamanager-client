@@ -1,3 +1,4 @@
+import { readingColors, type ReadingTheme } from '@mediamanager/app-state/reading';
 import type { SourceBookManifest } from '@mediamanager/plugin-sdk';
 import { fetchBook, type ReaderBook } from '../../../web/src/book-reader-io';
 import { openComic } from '../../../web/src/comic-reader';
@@ -8,7 +9,7 @@ import { epubPagePosition, type ReaderEvent } from '../session';
 declare global {
   interface Window {
     BookEvents: { send(json: string): void };
-    tvBook: { start(format: SourceBookManifest['format'], position: number): void; turn(direction: number): void; unlock(value: string): void };
+    tvBook: { start(format: SourceBookManifest['format'], position: number, paper?: ReadingTheme): void; paper(theme: ReadingTheme): void; turn(direction: number): void; unlock(value: string): void };
   }
 }
 const host = document.querySelector('main')!;
@@ -19,6 +20,8 @@ let unlock: ((value: string) => void) | undefined;
 let release: (() => void | Promise<void>) | undefined;
 let imageUrl: string | undefined;
 let busy = false;
+let theme: ReadingTheme = 'light';
+let repaint: (() => Promise<void>) | undefined;
 function send(value: ReaderEvent) { if (!signal.aborted) window.BookEvents.send(JSON.stringify(value)); }
 async function run(work: () => Promise<void>) {
   if (busy) return;
@@ -66,6 +69,13 @@ async function open(format: SourceBookManifest['format'], position: number) {
         location: { fraction, previous: !(renderer.atStart ?? section === 0),
         next: !(renderer.atEnd ?? section === starts.length - 2) } });
     }
+    repaint = async () => {
+      host.style.background = readingColors(theme).paper;
+      epub.appearance(theme, false);
+      await visible();
+    };
+    epub.appearance(theme, false);
+    host.style.background = readingColors(theme).paper;
     turn = async direction => { if (direction > 0) await view.next(); else await view.prev(); await visible(); };
     await visible();
     return;
@@ -80,7 +90,12 @@ async function open(format: SourceBookManifest['format'], position: number) {
   let page = Math.min(count - 1, Math.max(0, Math.floor(position)));
   let ahead: { index: number; read: Promise<Blob>; cancel: AbortController } | undefined;
   async function show(index: number, direction = 1) {
-    if (pdf) await pdf.load(index, host, host.clientWidth, signal, host.clientHeight);
+    if (pdf) {
+      const { paper, ink } = readingColors(theme);
+      host.style.background = paper;
+      await pdf.load(index, host, host.clientWidth, signal, host.clientHeight,
+        theme === 'light' ? undefined : { foreground: ink, background: paper });
+    }
     else {
       if (ahead && ahead.index !== index) { ahead.cancel.abort(); ahead = undefined; }
       const read = ahead?.read ?? comic!.load(index, signal);
@@ -109,11 +124,13 @@ async function open(format: SourceBookManifest['format'], position: number) {
     const excerpt = pdf ? host.textContent?.trim().replace(/\s+/gu, ' ').slice(0, 160) : undefined;
     send({ kind: 'page', location: { page, count }, excerpt });
   }
+  if (pdf) repaint = () => show(page);
   turn = direction => show(Math.max(0, Math.min(count - 1, page + direction)), direction);
   await show(page);
 }
 window.tvBook = {
-  start(format, position) { void run(() => open(format, position)); },
+  start(format, position, paper) { theme = paper ?? 'light'; void run(() => open(format, position)); },
+  paper(next) { if (repaint) void run(async () => { theme = next; await repaint!(); }); },
   turn(direction) { if (turn) void run(() => turn!(direction)); },
   unlock(value) { unlock?.(value); unlock = undefined; },
 };

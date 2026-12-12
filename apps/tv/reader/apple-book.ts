@@ -1,3 +1,4 @@
+import { readingColors, type ReadingTheme } from '@mediamanager/app-state/reading';
 import type { LibraryBook } from '@mediamanager/app-state/library';
 import { Uint8ArrayWriter } from '@zip.js/zip.js';
 import { requireNativeModule } from 'expo';
@@ -15,7 +16,7 @@ interface BookDocument {
   unlock(password: string): Promise<number>;
   unpack(): Promise<{ name: string; file: string }[]>;
   paginate(runs: string): Promise<number>;
-  render(index: number, image: string | null): Promise<Frame>;
+  render(index: number, image: string | null, paper: string | null, ink: string | null): Promise<Frame>;
   cancel(): void;
   release(): void;
 }
@@ -40,12 +41,13 @@ async function downloadDocument(url: string, file: File, signal: AbortSignal) {
   })).pipeTo(file.writableStream(), { signal });
 }
 
-export function appleBook(book: LibraryBook, width: number, height: number, display: (page: VisiblePage) => void, event: (value: ReaderEvent) => void) {
+export function appleBook(book: LibraryBook, width: number, height: number, initialPaper: ReadingTheme, display: (page: VisiblePage) => void, event: (value: ReaderEvent) => void) {
   const doc = new files.Document(width, height), dir = new Directory(doc.directory);
   const controller = new AbortController(), { signal } = controller;
   let zip: Zip | undefined, spine: SpineItem[] = [], chapter = -1;
   let comic: { name: string; file?: string }[] = [], count = 0, page = 0, sequence = 0;
   let chapterAssets: File[] = [], warmed: { index: number; file: Promise<File> } | undefined;
+  let theme = initialPaper;
   let running: Promise<void> | undefined;
 
   async function extract(name: string) {
@@ -101,7 +103,8 @@ export function appleBook(book: LibraryBook, width: number, height: number, disp
       warmed = undefined; image = raw.name;
     }
     let frame: Frame;
-    try { signal.throwIfAborted(); frame = await doc.render(index, image ?? null); }
+    const colors = theme === 'light' ? undefined : readingColors(theme);
+    try { signal.throwIfAborted(); frame = await doc.render(index, image ?? null, colors?.paper ?? null, colors?.ink ?? null); }
     finally { if (raw?.exists) raw.delete(); }
     signal.throwIfAborted();
     page = index;
@@ -157,6 +160,7 @@ export function appleBook(book: LibraryBook, width: number, height: number, disp
   }
   return {
     open() { run(open); },
+    paper(next: ReadingTheme) { run(async () => { theme = next; await show(page); }); },
     turn(direction: -1 | 1) {
       run(async () => {
         let next = page + direction;

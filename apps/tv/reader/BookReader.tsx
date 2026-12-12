@@ -1,3 +1,4 @@
+import { readingThemes, type ReadingTheme } from '@mediamanager/app-state/reading';
 import type { LibraryBook } from '@mediamanager/app-state/library';
 import type { SourceBookProgressInput } from '@mediamanager/plugin-sdk';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -20,6 +21,8 @@ export function BookReader({ book, insets, save, close }: {
   const [failed, setFailed] = useState(false), [saveError, setSaveError] = useState(false);
   const [password, setPassword] = useState(''), [prompt, setPrompt] = useState<'first' | 'wrong'>();
   const [attempt, setAttempt] = useState(0), [busy, setBusy] = useState(true);
+  const [paper, setPaper] = useState<ReadingTheme>('light');
+  const initialPaper = useRef<ReadingTheme>('light');
   const [initial, setInitial] = useState(book);
   const [footerEntry, setFooterEntry] = useState<number>();
   const footerRef = useCallback((button: PressableInstance | null) => {
@@ -79,6 +82,7 @@ export function BookReader({ book, insets, save, close }: {
     surface.current?.unlock(value); setPassword('');
   }
   function retry() {
+    initialPaper.current = paper;
     const last = accepted.current;
     if (last) setInitial({ ...book, position: 'page' in last ? last.page : last.fraction });
     setFailed(false); setBusy(true); setAttempt(value => value + 1);
@@ -95,7 +99,7 @@ export function BookReader({ book, insets, save, close }: {
         nextFocusDown={footerEntry}
         onPress={() => turn(1)} className="flex-1 overflow-hidden rounded-lg border-2 border-transparent focus:border-white bg-stage">
         <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flex: 1 }}>
-          <BookSurface key={attempt} ref={surface} book={initial} event={event} />
+          <BookSurface key={attempt} ref={surface} book={initial} initialPaper={initialPaper.current} event={event} />
         </View>
       </Pressable>
     </TVFocusGuideView>
@@ -121,6 +125,13 @@ export function BookReader({ book, insets, save, close }: {
       <Action ref={footerRef} label="Back to books" press={() => void back()} />
       <Action label="Previous page" disabled={!previous || !!prompt || failed} press={() => turn(-1)} />
       <Action label="Next page" disabled={!next || !!prompt || failed} press={() => turn(1)} />
+      {(book.format === 'epub' || book.format === 'pdf') && !failed && location && !prompt &&
+        <Action label={'Paper · ' + ({ light: 'White', sepia: 'Sepia', dark: 'Dark' })[paper]} press={() => {
+          if (busy || !surface.current) return;
+          const nextPaper = readingThemes[(readingThemes.indexOf(paper) + 1) % readingThemes.length]!;
+          setBusy(true); setPaper(nextPaper);
+          surface.current.paper(nextPaper);
+        }} />}
       <Action label={finished ? 'Finished' : 'Mark as read'} disabled={!location || finished || busy || failed} press={() => {
         if (location) { setFinished(true); reports.remember(location, true); void flush(); }
       }} />

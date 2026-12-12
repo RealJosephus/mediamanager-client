@@ -1,16 +1,18 @@
+import { type ReadingTheme } from '@mediamanager/app-state/reading';
 import { File } from 'expo-file-system';
 import { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 import type { SurfaceProps } from './BookSurface';
 import { appleBook, type VisiblePage } from './apple-book';
 
-export function BookSurface({ ref, book, event }: SurfaceProps) {
+export function BookSurface({ ref, book, initialPaper, event }: SurfaceProps) {
   const reader = useRef<ReturnType<typeof appleBook> | undefined>(undefined);
   const listener = useRef(event); listener.current = event;
   const [size, setSize] = useState<{ width: number; height: number }>();
   const [page, setPage] = useState<VisiblePage>();
   const shown = useRef(''), requested = useRef('');
   useImperativeHandle(ref, () => ({
+    paper(theme: ReadingTheme) { reader.current?.paper(theme); },
     turn(direction) { reader.current?.turn(direction); },
     unlock(password) { reader.current?.unlock(password); },
   }), []);
@@ -18,7 +20,7 @@ export function BookSurface({ ref, book, event }: SurfaceProps) {
     if (!size) return;
     let active = true;
     try {
-      const session = appleBook(book, size.width, size.height, next => {
+      const session = appleBook(book, size.width, size.height, initialPaper, next => {
         if (active) { requested.current = next.uri; setPage(next); }
       }, value => { if (active) listener.current(value); });
       reader.current = session;
@@ -28,7 +30,7 @@ export function BookSurface({ ref, book, event }: SurfaceProps) {
         void session.close().catch(() => undefined);
       };
     } catch { listener.current({ kind: 'error' }); }
-  }, [book, size]);
+  }, [book, size, initialPaper]);
   return <View style={{ flex: 1 }} onLayout={({ nativeEvent: { layout } }) => {
     const width = Math.floor(layout.width), height = Math.floor(layout.height);
     // Password and status controls can resize the surface. Keep the document
