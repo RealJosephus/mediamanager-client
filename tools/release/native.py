@@ -14,6 +14,23 @@ ANDROID = {"android", "android-quest", "android-tv"}
 APPLE = {"ios", "apple-tv"}
 
 
+def apple_linked_objects(path):
+    # ld can emit raw non-UTF-8 symbol names after the object table.
+    objects = []
+    with path.open("rb") as stream:
+        for line in stream:
+            if line.strip() == b"# Object files:":
+                break
+        for line in stream:
+            if line.startswith(b"#"):
+                break
+            if re.match(rb"^\[\s*\d+\]\s+\S", line):
+                objects.append(line.rstrip())
+    if not objects:
+        raise ValueError(f"Missing linker object table in {path}")
+    return objects
+
+
 def copy_input(sources, name, path, expected):
     sha = digest(path)
     if sha != expected:
@@ -167,11 +184,11 @@ def native(sources, payload, work, variant, target, evidence):
         maps = list(evidence.glob("*.linkmap"))
         if len(maps) != 1:
             raise ValueError(f"Expected the device application linker map in {evidence}")
-        listing = maps[0].read_text(encoding="utf-8")
-        objects = listing.split("# Object files:", 1)[1].split("\n#", 1)[0].splitlines()
+        objects = apple_linked_objects(maps[0])
         for name, item in link_inputs.items():
             archive = "libarchive.framework/libarchive" if name == "libarchive-tvOS" else name
-            used = sum(1 for line in objects if re.search(r"/" + re.escape(archive) + r"[\[(]", line))
+            member = re.compile(rb"/" + re.escape(archive.encode("utf-8")) + rb"[\[(]")
+            used = sum(1 for line in objects if member.search(line))
             if used:
                 item["linkedObjects"] = used
         required = ["libmpv.a", "libavcodec.a", "libass.a", "libdav1d.a", "libplacebo.a"]

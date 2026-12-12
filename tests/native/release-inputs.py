@@ -13,6 +13,7 @@ TOOLS = Path(__file__).resolve().parents[2] / "tools/release"
 sys.path.insert(0, str(TOOLS))
 from cargo_layout import asset_directories, release_fingerprints
 from desktop import verify_msys_source
+from native import apple_linked_objects
 from registries import maven_licenses
 from sources import Sources
 
@@ -22,6 +23,17 @@ class ReleaseInputs(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+
+    def test_link_evidence_is_limited_to_the_apple_object_table(self):
+        path = self.root / "host.linkmap"
+        objects = [b"[  1] /build path/libavcodec.a(video.o)", b"[  2] /build/libmpv.a[4](audio.o)"]
+        symbols = b"# Symbols:\n[  3] /build/libass.a(fake.o)\n\xff\x80\n"
+        for table in (b"", b"# Object files:\n", b"# Object files:\nmalformed\n"):
+            path.write_bytes(table + symbols)
+            with self.assertRaisesRegex(ValueError, "Missing linker object table"):
+                apple_linked_objects(path)
+        path.write_bytes(b"# Arch: arm64\n# Object files:\n" + b"\n".join(objects) + b"\n# Sections:\n" + symbols)
+        self.assertEqual(apple_linked_objects(path), objects)
 
     def test_android_inherited_license_uses_only_the_resolved_parent(self):
         project = '<project xmlns="http://maven.apache.org/POM/4.0.0">'
