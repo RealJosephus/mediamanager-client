@@ -124,6 +124,97 @@ test('relative subtitle and video Cues survive sparse audio removal, arbitrary r
   }
 });
 
+test('seeking or stopping one decoder releases its pending reads without consuming a shared Cluster', { timeout: 5000 }, async t => {
+  const file = indexedMovie();
+  const aborted = -(1 << 20) + 4, endOfFile = -(1 << 20);
+  let release!: () => void, entered!: () => void, windows = 0;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const stream = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/media',
+    windowParameter: 'extent', tracksParameter: 'retain' }, audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
+    async fetcher(input, init) {
+      const request = new Headers(init?.headers);
+      const window = new URL(String(input)).searchParams.get('extent');
+      const [lo, hi] = (window ?? request.get('Range')!.slice(6)).split('-').map(Number) as [number, number];
+      const extent = 'bytes ' + lo + '-' + hi + '/' + file.length;
+      if (!window) return new Response(file.slice(lo, hi + 1), { status: 206, headers: { 'Content-Range': extent } });
+      windows++;
+      entered();
+      await delayed;
+      assert.equal(init?.signal?.aborted, false);
+      return new Response(Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff, 0xe7, 0x81, 0x00), { headers: {
+        'X-Stream-Window-Range': extent, 'X-Stream-Keep-Tracks': '1,3', 'X-Stream-Raw-Bytes': String(hi - lo + 1) } });
+    } });
+  assert.ok(stream);
+  const video = stream.createLoader(class {}), audio = stream.createLoader(class {}), old = stream.createLoader(class {});
+  const mark = new Uint8Array(8).fill(99), tail = new Uint8Array(8).fill(77);
+  await Promise.all([video.seek(70000n), old.seek(72000n), audio.seek(BigInt(file.length - 4))]);
+  const stale = [video.read(mark), video.read(mark), old.read(mark)];
+  const active = [audio.read(tail), audio.read(tail)];
+  await started;
+  await video.seek(0n);
+  await old.stop();
+  assert.deepEqual(await Promise.all(stale), [aborted, aborted, aborted]);
+  assert.equal(await old.read(mark), aborted);
+  const head = new Uint8Array(8);
+  assert.equal(await video.read(head), 8);
+  assert.deepEqual(head, file.slice(0, 8));
+  release();
+  assert.deepEqual(await Promise.all(active), [4, endOfFile]);
+  assert.deepEqual(tail, Uint8Array.of(0, 0, 0, 0, 77, 77, 77, 77));
+  assert.equal(await video.read(head), 8);
+  assert.deepEqual(head, file.slice(8, 16));
+  assert.deepEqual(mark, new Uint8Array(8).fill(99));
+  assert.equal(windows, 1);
+  assert.equal(stream.stats().fallbackReason, undefined);
+  await Promise.all([audio.stop(), video.stop()]);
+});
+
+test('a superseded raw read cancels HTTP without retiring the preferred route', { timeout: 5000 }, async t => {
+  const file = indexedMovie();
+  let started!: () => void, cancelled = false;
+  const waiting = new Promise<void>(resolve => { started = resolve; });
+  const routes: string[] = [];
+  const stream = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/auto',
+    fallbackEndpoint: 'https://library.example/server', windowParameter: 'extent', tracksParameter: 'retain' },
+    audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
+    async fetcher(input, init) {
+      const url = new URL(String(input));
+      routes.push(url.pathname);
+      if (url.searchParams.has('extent')) {
+        // A valid but too short saving to fit even a Void header requires a raw read.
+        const range = url.searchParams.get('extent')!;
+        const [start, end] = range.split('-').map(Number) as [number, number];
+        const payload = ebmlElement([0xec], new Uint8Array(119999));
+        return new Response(concat(Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff), payload).slice(), { headers: {
+          'X-Stream-Window-Range': 'bytes ' + range + '/' + file.length,
+          'X-Stream-Keep-Tracks': '1,3', 'X-Stream-Raw-Bytes': String(end - start + 1) } });
+      }
+      const [lo, hi] = new Headers(init?.headers).get('Range')!.slice(6).split('-').map(Number) as [number, number];
+      if (lo === 70000) {
+        started();
+        return new Promise<Response>((_, reject) => {
+          init!.signal!.addEventListener('abort', () => { cancelled = true; reject(init!.signal!.reason); }, { once: true });
+        });
+      }
+      return new Response(file.slice(lo, hi + 1), { status: 206, headers: { 'Content-Range': 'bytes ' + lo + '-' + hi + '/' + file.length } });
+    } });
+  assert.ok(stream);
+  const io = stream.createLoader(class {});
+  await io.seek(70000n);
+  const cancelledRead = io.read(new Uint8Array(7));
+  await waiting;
+  await io.seek(71000n);
+  assert.equal(await cancelledRead, -(1 << 20) + 4);
+  assert.equal(cancelled, true);
+  const out = new Uint8Array(7);
+  assert.equal(await io.read(out), 7);
+  assert.deepEqual(out, file.slice(71000, 71007));
+  assert.deepEqual(routes, Array(5).fill('/auto'));
+  assert.equal(stream.stats().fallbackReason, undefined);
+  await io.stop();
+});
+
 test('a failed origin read or mismatched compact edition switches to the validated server route', async () => {
   const bytes = indexedMovie();
   const descriptor = { endpoint: 'https://library.example/media?route=auto', fallbackEndpoint: 'https://library.example/media?route=server',
