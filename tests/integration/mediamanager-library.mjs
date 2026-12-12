@@ -67,7 +67,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   execFileSync('ffmpeg', ['-loglevel', 'error', '-i', mkvFile, '-map', '0:v', '-map', '0:a', '-c', 'copy', '-cluster_time_limit', '1000', delegatedFile]);
   const remoteBytes = await readFile(delegatedFile);
   const upstreamReads = [];
-  let misalignPrefix = false;
+  let prefixFault;
   const name = delegatedTitle + ' (2026).mkv';
   const fileEntry = { name, is_dir: false, size: remoteBytes.length, raw_url: '/delegated.mkv' };
   const directoryEntry = { name: 'Delegated', is_dir: true, size: 0 };
@@ -88,8 +88,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     if (start > end) return res.writeHead(416, { 'Content-Range': `bytes */${remoteBytes.length}` }).end();
     const headers = { 'Content-Type': 'video/x-matroska', 'Accept-Ranges': 'bytes', 'Content-Length': end + 1 - start, ETag: '"delegated-fixture"' };
     if (range) headers['Content-Range'] = `bytes ${start}-${end}/${remoteBytes.length}`;
-    if (misalignPrefix && range && start === 0 && end === 65535) {
-      misalignPrefix = false;
+    if (prefixFault && range && start === 0 && end === 65535) {
+      const fault = prefixFault;
+      prefixFault = undefined;
+      if (fault === 'false-eof') return res.writeHead(416, { 'Content-Range': 'bytes */' + remoteBytes.length }).end();
       headers['Content-Range'] = 'bytes 1-65536/' + remoteBytes.length;
     }
     upstreamReads.push([req.method, start, end]);
@@ -303,20 +305,26 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     const stale = await fetch(raw.url, { headers: { Range: 'bytes=8-47', 'If-Range': '"other-edition"' } });
     assert.equal(stale.status, 502);
     await stale.body?.cancel();
-    misalignPrefix = true;
-    const retry = await openMatroskaWindows({ descriptor: negotiated.matroskaWindows, audioIndices: negotiated.audioIndices,
-      selectedAudioIndex: negotiated.audioIndex, signal: t.signal });
-    assert.ok(retry);
-    assert.equal(misalignPrefix, false);
-    assert.equal(retry.stats().deliveryMode, 'server');
-    assert.ok(retry.stats().fallbackReason);
-    const recovered = retry.createLoader(class {});
-    try {
-      assert.equal(await recovered.open(), 0);
-      const prefix = Buffer.alloc(64);
-      assert.equal(await recovered.read(prefix), prefix.length);
-      assert.deepEqual(prefix, remoteBytes.subarray(0, prefix.length));
-    } finally { await recovered.stop(); }
+    const eof = await fetch(raw.url, { headers: { Range: 'bytes=' + remoteBytes.length + '-' } });
+    assert.equal(eof.status, 416);
+    assert.equal(eof.headers.get('Content-Range'), 'bytes */' + remoteBytes.length);
+    assert.equal((await eof.arrayBuffer()).byteLength, 0);
+    for (const fault of ['misaligned', 'false-eof']) {
+      prefixFault = fault;
+      const retry = await openMatroskaWindows({ descriptor: negotiated.matroskaWindows, audioIndices: negotiated.audioIndices,
+        selectedAudioIndex: negotiated.audioIndex, signal: t.signal });
+      assert.ok(retry);
+      assert.equal(prefixFault, undefined);
+      assert.equal(retry.stats().deliveryMode, 'server');
+      assert.ok(retry.stats().fallbackReason);
+      const recovered = retry.createLoader(class {});
+      try {
+        assert.equal(await recovered.open(), 0);
+        const prefix = Buffer.alloc(64);
+        assert.equal(await recovered.read(prefix), prefix.length);
+        assert.deepEqual(prefix, remoteBytes.subarray(0, prefix.length));
+      } finally { await recovered.stop(); }
+    }
     await catalog.update(negotiated.id, 'stop', 0, true);
 
     const adminContext = { deviceId: randomUUID(), appVersion: '1', locale: 'en-US',
