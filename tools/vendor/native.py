@@ -78,13 +78,20 @@ def moltenvk():
 
 
 def inputs(patches):
+    def strip_prefix(path):
+        # Match git apply -p1. MPVKit uses forkSrcPrefix and forkDstPrefix.
+        _, separator, name = path.decode().partition("/")
+        if not separator or name.startswith("/") or ".." in name.split("/"):
+            raise ValueError(f"Unexpected patch member {path!r}")
+        return name
+
     created, needed = set(), set()
     for _, data in patches:
         for old, new in re.findall(rb"^--- ([^\t\n]+).*?\n\+\+\+ ([^\t\n]+)", data, re.M):
             if old == b"/dev/null":
-                created.add(new.decode().removeprefix("b/"))
+                created.add(strip_prefix(new))
             else:
-                name = old.decode().removeprefix("a/")
+                name = strip_prefix(old)
                 if name not in created:
                     needed.add(name)
     if not needed:
@@ -107,7 +114,12 @@ def replay(component, pin, plans, revision):
     names = set().union(*(files for files, _ in matrix.values()))
     with ThreadPoolExecutor(max_workers=5) as pool:
         jobs = {p: pool.submit(read, f"https://raw.githubusercontent.com/{repository}/{revision}/{quote(p)}") for p in names}
-        sources = {p: task.result() for p, task in jobs.items()}
+        sources = {}
+        for path, task in jobs.items():
+            try:
+                sources[path] = task.result()
+            except OSError as error:
+                raise ValueError(f"Missing patch input {repository}@{revision}/{path}") from error
     failures = []
     for platform, (files, patches) in matrix.items():
         with TemporaryDirectory(prefix="native-source-") as directory:
