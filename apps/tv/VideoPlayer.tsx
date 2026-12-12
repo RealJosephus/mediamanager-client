@@ -1,6 +1,7 @@
 import { activeMediaSegment, skipSegmentLabel, timelineFrame } from '@mediamanager/app-state/timeline';
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
+import { sourceTracks } from './source-tracks';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { requireNativeView, requireOptionalNativeModule } from "expo";
@@ -67,7 +68,9 @@ export interface NetworkPlayback {
   position: number;
   paused?: boolean;
   audioDelay?: number;
-  selectServerAudio?(index: number, delay: number): Promise<void>;
+  restoreAudio?: number;
+  restoreSubtitle?: number;
+  switchStream?(change: { qualityId: string; audioIndex?: never } | { audioIndex: number; qualityId?: never }, delay: number): Promise<void>;
   audioOnly?: boolean;
   segments?: readonly SourceMediaSegment[];
   timelinePreview?: SourceTimelinePreview;
@@ -161,12 +164,16 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
     });
   }, [network, t]);
   const audioControls = useMemo<LibraryAudioControls | undefined>(() => {
-    if (!network || !(nativeAudio || network.stream.serverAudioSelection && network.selectServerAudio)) return;
+    if (!network || !(nativeAudio || network.switchStream && (network.stream.serverAudioSelection ||
+      network.stream.playMethod !== 'DirectPlay' && network.stream.audioTracks.length > 1))) return;
     return {
       tracks: network.stream.audioTracks,
       selected: list => nativeAudio ? nativeAudio.selected(list) : network.stream.audioIndex,
       async select(index, list) {
-        if (!nativeAudio) { await network.selectServerAudio?.(index, audioDelay.current); return; }
+        if (!nativeAudio) {
+          if (network.stream.audioIndex !== index) await network.switchStream?.({ audioIndex: index }, audioDelay.current);
+          return;
+        }
         const id = await nativeAudio.resolve(index, list);
         if (!surface.current) throw new Error(t('player:stateUnavailable'));
         await surface.current.selectPlaybackTrack(list.revision, false, id);
@@ -210,13 +217,15 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
     setCommandError("");
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
+    const restoring = !!nativeAudio || network?.restoreAudio !== undefined || network?.restoreSubtitle !== undefined;
+    const openPaused = !!group || restoring || !!network?.paused;
     async function read() {
       try {
         const handle = surface.current;
         if (handle) {
           if (network) {
             if (network.stream.isLive && !liveDeadline.current) liveDeadline.current = Date.now() + 30000;
-            remoteOpen.current ??= handle.openNetwork(network.stream.url, item.name, network.position, !!group || !!nativeAudio || !!network.paused, !!network.stream.protectedContent);
+            remoteOpen.current ??= handle.openNetwork(network.stream.url, item.name, network.position, openPaused, !!network.stream.protectedContent);
             await remoteOpen.current;
           }
           const value: PlaybackState = JSON.parse(await handle.playbackState(statistics));
@@ -230,33 +239,41 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
             groupPlayer?.observe(handle, value);
             if (network?.stream.isLive && !value.trackRevision && Date.now() >= liveDeadline.current) throw new Error('playback');
             if (network && (value.trackRevision || network.audioOnly && value.ended)) {
+              let observed = value;
               if (value.trackRevision && value.trackRevision !== trackRevision.current) {
                 const first = !trackRevision.current;
-                if (nativeAudio && desiredAudio.current !== undefined) {
+                externalIds.current.clear();
+                if (nativeAudio || first && restoring) {
                   const list: PlaybackTracks = JSON.parse(await handle.playbackTracks());
                   if (list.revision !== value.trackRevision) throw new Error(t('player:stateUnavailable'));
-                  await handle.selectPlaybackTrack(list.revision, false, await nativeAudio.resolve(desiredAudio.current, list));
+                  const mapped = sourceTracks(list, network.stream, externalIds.current);
+                  if (nativeAudio && desiredAudio.current !== undefined) {
+                    await handle.selectPlaybackTrack(list.revision, false, await nativeAudio.resolve(desiredAudio.current, list));
+                  } else if (network.stream.playMethod === 'DirectPlay' && network.restoreAudio !== undefined) {
+                    const id = mapped.audio.id(network.restoreAudio);
+                    if (id !== undefined) await handle.selectPlaybackTrack(list.revision, false, id);
+                  }
+                  if (first && network.restoreSubtitle !== undefined) {
+                    const external = network.stream.externalSubtitles.find(track => track.index === network.restoreSubtitle);
+                    const id = mapped.subtitle.id(network.restoreSubtitle);
+                    if (external) await loadExternal(list.revision, external);
+                    else if (id !== undefined) await handle.selectPlaybackTrack(list.revision, true, id);
+                  }
                 }
                 if (audioDelay.current) await handle.audioDelay(value.trackRevision, audioDelay.current);
-                if (first && nativeAudio && !network.paused && !group) await handle.setPaused(false);
+                if (first && restoring && !network.paused && !group) {
+                  await handle.setPaused(false);
+                  observed = { ...value, paused: false };
+                  if (active) setState(observed);
+                }
                 if (!active) return;
                 trackRevision.current = value.trackRevision;
-                externalIds.current.clear();
               }
-              network.observe(value, async () => {
+              network.observe(observed, async () => {
                 const list: PlaybackTracks = JSON.parse(await handle.playbackTracks());
-                const selected = (kind: 'audio' | 'subtitle', indices: readonly number[]) => {
-                  const attached = new Set(externalIds.current.values());
-                  const available = list.tracks.filter(track => track.kind === kind && (kind === 'audio' || !attached.has(track.id)));
-                  const ordinal = available.findIndex(track => track.selected);
-                  const track = available[ordinal];
-                  if (track?.sourceIndex !== undefined && indices.includes(track.sourceIndex)) return track.sourceIndex;
-                  return ordinal >= 0 && available.length === indices.length ? indices[ordinal] : undefined;
-                };
-                const subtitle = list.tracks.find(track => track.kind === 'subtitle' && track.selected);
-                const remote = Array.from(externalIds.current).find(([, id]) => id === subtitle?.id);
-                return { audio: nativeAudio ? nativeAudio.selected(list) : network.stream.playMethod === 'DirectPlay' ? selected('audio', network.stream.audioIndices) : network.stream.audioIndex,
-                  subtitle: remote?.[0] ?? (subtitle ? selected('subtitle', network.stream.subtitleIndices) : -1) };
+                const mapped = sourceTracks(list, network.stream, externalIds.current);
+                return { audio: nativeAudio ? nativeAudio.selected(list) : network.stream.playMethod === 'DirectPlay' ? mapped.audio.selected : network.stream.audioIndex,
+                  subtitle: mapped.subtitle.selected };
               });
             }
           }
@@ -265,7 +282,7 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
         const handle = surface.current;
         if (active && handle && !nativeAudio && network?.stream.fallbackUrl && !triedFallback.current && !trackRevision.current) {
           triedFallback.current = true;
-          remoteOpen.current = handle.openNetwork(network.stream.fallbackUrl, item.name, network.position, !!group || !!nativeAudio || !!network.paused, !!network.stream.protectedContent);
+          remoteOpen.current = handle.openNetwork(network.stream.fallbackUrl, item.name, network.position, openPaused, !!network.stream.protectedContent);
           void remoteOpen.current.catch(() => undefined);
         } else if (active) {
           setPollError(reason instanceof Error && reason.message ? reason.message : t('player:stateUnavailable'));
@@ -276,7 +293,7 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
     }
     void read();
     return () => { active = false; clearTimeout(timer); };
-  }, [surfaceAttached, item.uri, item.name, network, statistics, t, group, groupPlayer, nativeAudio]);
+  }, [surfaceAttached, item.uri, item.name, network, statistics, t, group, groupPlayer, nativeAudio, loadExternal]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", nextState => {
@@ -423,7 +440,12 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
         {/* Up from the transport reaches the track and chapter controls on either video output. */}
         <PlaybackMenus key={item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
           chapterTime={canSeek ? state?.time : undefined} seek={seekTo} onOpenChange={setMenuOpen} onInteract={wakeOsd}
-          libraryAudio={audioControls} external={network?.stream.externalSubtitles} loadExternal={network ? loadExternal : undefined} />
+          quality={network?.switchStream && state?.trackRevision ? {
+            options: network.stream.qualities, selected: network.stream.selectedQualityId,
+            select: qualityId => { void network.switchStream?.({ qualityId }, audioDelay.current); },
+          } : undefined}
+          libraryAudio={audioControls} external={network?.stream.externalSubtitles}
+          attachedSubtitles={externalIds.current} loadExternal={network ? loadExternal : undefined} />
         {preview && unavailableSheet !== preview.url && <View pointerEvents="none" style={{ width: previewWidth, height: previewHeight, overflow: 'hidden' }}>
           <Image source={{ uri: preview.url }} resizeMode="stretch" accessible={false} onError={() => setUnavailableSheet(preview.url)}
             style={{ position: 'absolute', width: previewWidth * preview.columns, height: previewHeight * preview.rows,

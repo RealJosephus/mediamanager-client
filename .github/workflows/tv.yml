@@ -203,7 +203,7 @@ jobs:
           adb shell wm dismiss-keyguard
           bash tests/tv/android/install.sh "$TV_APK" dev.mediamanager.tv
           bash tests/tv/android/seed.sh .test-input/tv-fixtures
-          bash tests/tv/network-media.sh .test-input/tv-network-media
+          bash tests/tv/network-media.sh .test-input/tv-network-media '.test-input/tv-fixtures/assets/videos/Television colors.mkv'
           mkdir -p .test-output/tv/network
           : > .test-output/tv/network/port
           node tests/tv/library-fixture.mjs '.test-input/tv-fixtures/assets/videos/Television colors.mkv' .test-output/tv/network .test-input/tv-network-media &

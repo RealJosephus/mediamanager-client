@@ -5,8 +5,8 @@ import { DatabaseSync } from 'node:sqlite';
 const [log, sqlite] = process.argv.slice(2);
 const requests = (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
 const start = 'Sessions/Playing', progress = start + '/Progress', stop = start + '/Stopped';
-function session(item) {
-  const reports = requests.filter(r => r.item === item && r.path.startsWith(start));
+function session(item, id) {
+  const reports = requests.filter(r => r.item === item && (!id || r.session === id) && r.path.startsWith(start));
   assert.deepEqual(reports.filter(r => r.path !== progress).map(r => r.path), [start, stop], item);
   assert.equal(reports[0].path, start, item);
   assert.equal(reports.at(-1).path, stop, item);
@@ -14,10 +14,32 @@ function session(item) {
 }
 
 assert.equal(requests.filter(request => request.path === 'Users/AuthenticateByName').length, 1, 'The same account must survive restart');
-const movie = session('Network television');
+const decisions = requests.filter(r => r.path === 'Items/' + '2'.repeat(32) + '/PlaybackInfo');
+assert.deepEqual(decisions.map(r => [r.direct, r.bitrate]), [[true, 2147483647], [false, 720000], [true, 2147483647]]);
+assert.equal(new Set(decisions.map(r => r.session)).size, 3);
+const [movie, transcode, original] = decisions.map(r => session('Network television', r.session));
+for (const [before, decision, after] of [[movie, decisions[1], transcode], [transcode, decisions[2], original]]) {
+  assert.ok(requests.indexOf(before.at(-1)) < requests.indexOf(decision));
+  assert.ok(requests.indexOf(decision) < requests.indexOf(after[0]));
+  assert.equal(decision.audio, 2);
+  assert.equal(decision.position, before.at(-1).position);
+  for (const report of [before.at(-1), after[0], after.at(-1)]) {
+    assert.equal(report.audio, 2);
+    assert.equal(report.subtitle, -1);
+    assert.equal(report.paused, true);
+    assert.ok(Math.abs(report.position - decision.position) < 10_000_000, JSON.stringify(report));
+  }
+}
+assert.deepEqual([movie, transcode, original].map(items => items[0].methodName), ['DirectPlay', 'Transcode', 'DirectPlay']);
+const vod = requests.filter(r => r.path.startsWith('vod/') && r.session === decisions[1].session);
+assert.equal(vod[0]?.path, 'vod/movie.m3u8');
+assert.ok(vod.some(r => /^vod\/scene1[5-9]\.ts$/.test(r.path)), 'Read the requested scene of the VOD rendition');
+const releases = requests.filter(r => r.path === 'Videos/ActiveEncodings');
+assert.deepEqual(releases.map(r => [r.method, r.session]), [['DELETE', decisions[1].session]]);
+assert.ok(requests.indexOf(releases[0]) > requests.indexOf(vod[0]) && requests.indexOf(releases[0]) < requests.indexOf(decisions[2]));
 const browse = requests.filter(r => /\/Items$/.test(r.path) && r.type === 'Movie');
 assert.ok(requests.indexOf(browse[0]) >= 0 && requests.indexOf(browse[0]) < requests.indexOf(movie[0]));
-assert.ok(requests.indexOf(browse.at(-1)) > requests.indexOf(movie.at(-1)), 'The restarted app must re-open the movie library');
+assert.ok(requests.indexOf(browse.at(-1)) > requests.indexOf(original.at(-1)), 'The restarted app must re-open the movie library');
 assert.ok(requests.some(r => r.item === 'Network television' && r.method === 'GET' && r.range), 'libmpv must perform a ranged movie read');
 assert.ok(movie[0].position >= 310_000_000 && movie.at(-1).position >= movie[0].position, JSON.stringify(movie));
 
@@ -40,7 +62,7 @@ const open = requests.findIndex(r => r.path === 'LiveStreams/Open' && r.method =
 const playlist = requests.findIndex(r => r.path === 'live/live.m3u8' && r.method === 'GET' && !r.status);
 const segment = requests.findIndex(r => /^live\/part\d+\.ts$/.test(r.path) && r.method === 'GET' && !r.status);
 assert.ok(open >= 0 && playlist > open && segment > playlist && requests.indexOf(live.at(-1)) > segment, 'Open, read and release the tuner');
-assert.ok(!requests.some(r => ['LiveStreams/Close', 'Videos/ActiveEncodings'].includes(r.path)), 'The stopped report releases the live lease');
+assert.ok(!requests.some(r => r.path === 'LiveStreams/Close'), 'The stopped report releases the live lease');
 
 const timerWrites = requests.filter(r => r.path.startsWith('LiveTv/Timers') && r.method !== 'GET');
 assert.deepEqual(timerWrites.map(r => [r.method, r.path]), [['POST', 'LiveTv/Timers'], ['DELETE', 'LiveTv/Timers/studio-recording']]);
@@ -68,4 +90,4 @@ if (sqlite) {
     assert.deepEqual(cache.map(r => r.instance_slot_id).sort(), [saved.slot_id, 'local'].sort());
   } finally { database.close(); }
 } else assert.equal(requests.filter(r => r.path === 'comments.xml' && !r.status).length, 1, 'Explicit XML is fetched only on demand');
-console.log('Verified movie resume, ordered album playback and pause, live segment reads and tuner release, and DVR creation and cancellation.');
+console.log('Verified paused rendition switches, ordered album playback and pause, live segment reads and tuner release, and DVR creation and cancellation.');

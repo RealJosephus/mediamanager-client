@@ -30,6 +30,7 @@ type Catalog = { entries: Card[]; next: number | null };
 type Series = { detail: LibrarySeries; episodes: readonly LibraryEpisode[]; seasonId?: string; alternatives?: MergedCatalogEntry };
 type Run = { movie: LibraryMovie; stream: LibraryStream; network: NetworkPlayback; seen?: PlaybackState;
   readTracks?: Parameters<NetworkPlayback['observe']>[1]; reportedAt: number; running: Promise<unknown>; stopped: boolean; started: boolean };
+type ResumeOptions = { audioStreamIndex?: number; subtitleStreamIndex?: number; paused?: boolean; audioDelay?: number; maxBitrate?: number };
 
 function card(entry: SourceCatalogEntry, kind: Card['kind'], slotId?: string): Card {
   return { key: `${slotId ?? ''}:${entry.id}`, id: entry.id, title: entry.title, kind, slotId, poster: entry.posterUrl };
@@ -173,10 +174,11 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     });
   }
 
-  function report(target: Hub, session: Run, event: 'start' | 'progress' | 'stop', state: PlaybackState) {
+  function report(target: Hub, session: Run, event: 'start' | 'progress' | 'stop', state: PlaybackState,
+    readTracks = session.readTracks) {
     const previous = session.running;
     session.running = previous.catch(() => undefined).then(async () => {
-      const tracks = await session.readTracks?.().catch(() => undefined);
+      const tracks = await readTracks?.().catch(() => undefined);
       await target.update(session.stream.id, event, state.ended ? state.duration : state.time, state.paused, tracks, state.ended);
     });
     void session.running.catch(() => { if (mounted.current) setError(t('library:reportError')); });
@@ -196,36 +198,45 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     }, setMovie);
   }
 
-  async function play(target: LibraryMovie, position: number, audioStreamIndex?: number, paused = false, audioDelay = 0) {
+  async function play(target: LibraryMovie, position: number, resume: ResumeOptions = {}) {
     if (!hub) return;
     await run(async () => {
       const release = musicPriority.claim();
       const stream = await hub.prepare(target.id, position, ['application/vnd.apple.mpegurl'], true, {
-        mediaSourceId: target.versionId, slotId: target.slotId, audioStreamIndex, supportsExternalAudio: !target.protectedContent, directVideoProfiles: nativeDirectVideoProfiles, watchItem: target,
+        mediaSourceId: target.versionId, slotId: target.slotId, audioStreamIndex: resume.audioStreamIndex, maxBitrate: resume.maxBitrate,
+        supportsExternalAudio: !target.protectedContent, directVideoProfiles: nativeDirectVideoProfiles, watchItem: target,
       }).finally(release);
       const session: Run = { movie: target, stream, reportedAt: 0, running: Promise.resolve(), started: false, stopped: false,
-        network: { stream, position, paused, audioDelay, comments: libraryCommentMedia(hub, target),
-          async selectServerAudio(index, delay) {
+        network: { stream, position, paused: resume.paused, audioDelay: resume.audioDelay, comments: libraryCommentMedia(hub, target),
+          restoreAudio: resume.audioStreamIndex, restoreSubtitle: resume.subtitleStreamIndex,
+          async switchStream(change, delay) {
             if (session.stopped || !session.seen || playerRef.current !== session) return;
+            const quality = stream.qualities.find(entry => entry.id === (change.qualityId ?? stream.selectedQualityId));
+            if (change.qualityId !== undefined && (!quality || quality.id === stream.selectedQualityId)) return;
             const state = session.seen;
             session.stopped = true;
-            try { await report(hub, session, 'stop', state); }
+            const selected = await session.readTracks?.().catch(() => undefined);
+            try { await report(hub, session, 'stop', state, selected ? async () => selected : undefined); }
+            catch { return; }
             finally { playerRef.current = null; if (mounted.current) setPlayer(undefined); }
-            if (mounted.current) await play(target, state.time, index, state.paused, delay);
+            if (mounted.current) await play(target, state.time, {
+              audioStreamIndex: change.audioIndex ?? selected?.audio ?? stream.audioIndex,
+              subtitleStreamIndex: selected?.subtitle, paused: state.paused, audioDelay: delay, maxBitrate: quality?.bitrate,
+            });
           },
           segments: stream.mediaSourceId === target.versionId ? target.segments : undefined,
           timelinePreview: stream.mediaSourceId === target.versionId ? target.timelinePreview : undefined,
           observe(state, tracks) {
-          if (session.stopped) return;
-          const previous = session.seen;
-          session.seen = state; session.readTracks = tracks;
-          const now = Date.now();
-          if (!session.started || (state.paused !== previous?.paused || now - session.reportedAt >= 10000)) {
-            void report(hub, session, session.started ? 'progress' : 'start', state);
-            session.started = true; session.reportedAt = now;
-          }
-          if (state.ended) stopPlayback();
-        } } };
+            if (session.stopped) return;
+            const previous = session.seen;
+            session.seen = state; session.readTracks = tracks;
+            const now = Date.now();
+            if (!session.started || (state.paused !== previous?.paused || now - session.reportedAt >= 10000)) {
+              void report(hub, session, session.started ? 'progress' : 'start', state);
+              session.started = true; session.reportedAt = now;
+            }
+            if (state.ended) stopPlayback();
+          } } };
       if (!mounted.current) await hub.update(stream.id, 'stop', position, true);
       return session;
     }, session => { playerRef.current = session; setPlayer(session); });

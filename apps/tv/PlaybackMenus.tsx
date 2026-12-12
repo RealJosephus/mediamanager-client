@@ -4,7 +4,7 @@ import { requireOptionalNativeModule } from 'expo';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { FlatList, Modal, ScrollView, StyleSheet, Text, View, type PressableInstance } from 'react-native';
 import type { PlaybackTrack, PlaybackTracks, TrackKind } from '../tauri/playback/tracks';
-import type { SourceAudioTrack, SourceExternalSubtitle } from '@mediamanager/plugin-sdk';
+import type { QualityOption, SourceAudioTrack, SourceExternalSubtitle } from '@mediamanager/plugin-sdk';
 import { Action } from './Action';
 
 const systemNames = requireOptionalNativeModule<{ displayLanguage(tag: string, locale: string): string | null }>('TVPlayback');
@@ -28,7 +28,8 @@ export interface LibraryAudioControls {
   milliseconds(): number;
 }
 
-export function PlaybackMenus({ libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal }: {
+export function PlaybackMenus({ quality, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles }: {
+  quality?: { options: readonly QualityOption[]; selected: string; select(id: string): void };
   libraryAudio?: LibraryAudioControls;
   surface: RefObject<TrackControls | null>; revision: number;
   insets: { paddingHorizontal: number; paddingVertical: number };
@@ -36,14 +37,16 @@ export function PlaybackMenus({ libraryAudio, surface, revision, insets, chapter
   onOpenChange?: (isOpen: boolean) => void;
   onInteract?: () => void;
   external?: readonly SourceExternalSubtitle[];
+  attachedSubtitles?: ReadonlyMap<number, number>;
   loadExternal?: (revision: number, entry: SourceExternalSubtitle) => Promise<number>;
 }) {
   const t = useMessages();
   const [list, setList] = useState<PlaybackTracks>();
   const [error, setError] = useState('');
-  const [open, setOpen] = useState<'tracks' | 'chapters' | null>(null);
+  const [open, setOpen] = useState<'tracks' | 'chapters' | 'quality' | null>(null);
   type FocusButton = PressableInstance & { requestTVFocus?(): void };
   const tracksButton = useRef<FocusButton>(null), chaptersButton = useRef<FocusButton>(null);
+  const qualityButton = useRef<FocusButton>(null);
   const returnFocus = useRef<FocusButton | null>(null);
   const pending = useRef<symbol | null>(null);
   type TrackChoice = { kind: TrackKind; id: number } | SourceExternalSubtitle | { audioIndex: number } | { delay: number };
@@ -126,10 +129,12 @@ export function PlaybackMenus({ libraryAudio, surface, revision, insets, chapter
   const showTracks = !!libraryAudio || audio.length > 1 || subtitles.length > 0 || !!external?.length || Boolean(error);
   const chapters = list?.chapters ?? [];
   const showChapters = chapterTime !== undefined && chapters.length > 0;
-  if (!showTracks && !showChapters && !open) return null;
+  const selectedQuality = quality?.options.find(entry => entry.id === quality.selected);
+  const qualityLabel = (entry: QualityOption) => entry.original ? t('library:originalQuality') : entry.auto ? t('common:automatic') : entry.label;
+  if (!showTracks && !showChapters && !selectedQuality && !open) return null;
   const next = open === 'chapters' && chapterTime !== undefined ? chapters.findIndex(c => c.start > chapterTime) : -1;
   const active = (next < 0 ? chapters.length : next) - 1;
-  const menuTitle = t(open === 'chapters' ? 'player:chapters' : 'player:audioAndSubtitles');
+  const menuTitle = t(open === 'chapters' ? 'player:chapters' : open === 'quality' ? 'library:quality' : 'player:audioAndSubtitles');
   const option = (track: PlaybackTrack & { label: string }) => <Action key={track.kind + track.id} overlay
     label={track.label} checked={track.selected} press={() => { onInteract?.(); void load(track); }} />;
   return <View className="flex-row gap-3">
@@ -139,6 +144,11 @@ export function PlaybackMenus({ libraryAudio, surface, revision, insets, chapter
     {showChapters && <Action ref={chaptersButton} overlay onFocus={onInteract} label={t('player:chapters')} press={() => {
       onInteract?.(); returnFocus.current = chaptersButton.current; setOpen('chapters');
     }} />}
+    {quality && selectedQuality && (quality.options.length > 1 ?
+      <Action ref={qualityButton} overlay onFocus={onInteract} label={t('library:quality')} press={() => {
+        onInteract?.(); returnFocus.current = qualityButton.current; setOpen('quality');
+      }} /> :
+      <Text className="self-center text-osd text-lg px-3 py-1 rounded-xl" style={styles.panel}>{qualityLabel(selectedQuality)}</Text>)}
     <Modal visible={open !== null} transparent onRequestClose={() => setOpen(null)} onDismiss={() => returnFocus.current?.requestTVFocus?.()}>
       <View style={styles.backdrop}>
         <View className="h-full w-1/2 gap-3" style={[styles.panel, insets]}>
@@ -146,7 +156,15 @@ export function PlaybackMenus({ libraryAudio, surface, revision, insets, chapter
             <Text accessibilityRole="header" className="flex-1 text-osd text-xl font-semibold">{menuTitle}</Text>
             <Action overlay preferred label={t('common:close')} press={() => setOpen(null)} />
           </View>
-          {!current && !error && <Text className="text-osd text-lg">{t('player:opening')}</Text>}
+          {open !== 'quality' && !current && !error && <Text className="text-osd text-lg">{t('player:opening')}</Text>}
+          {open === 'quality' && quality && <ScrollView contentContainerStyle={{ gap: 8, padding: 2 }}>
+            {quality.options.map(entry => <Action key={entry.id} overlay label={qualityLabel(entry)} checked={entry.id === quality.selected}
+              press={() => {
+                onInteract?.();
+                setOpen(null);
+                if (entry.id !== quality.selected) quality.select(entry.id);
+              }} />)}
+          </ScrollView>}
           {open === 'chapters' && current && showChapters && <FlatList data={chapters} extraData={active}
             contentContainerStyle={{ gap: 8, padding: 2 }} keyExtractor={(_, index) => String(index)}
             renderItem={({ item, index }) => <Action overlay tabularNums checked={index === active}
@@ -176,7 +194,8 @@ export function PlaybackMenus({ libraryAudio, surface, revision, insets, chapter
               <Action overlay label={t('common:off')} checked={!subtitles.some(track => track.selected)}
                 press={() => { onInteract?.(); void load({ kind: 'subtitle', id: 0 }); }} />
               {subtitles.map(option)}
-              {external?.filter(track => !subtitles.some(subtitle => subtitle.id === loadedExternal.current.get(track.index))).map(track =>
+              {external?.filter(track => !subtitles.some(subtitle => subtitle.id ===
+                (attachedSubtitles?.get(track.index) ?? loadedExternal.current.get(track.index)))).map(track =>
                 <Action key={`external-${track.index}`} overlay label={mediaTrackLabel(track, track.index)} checked={false}
                   press={() => { onInteract?.(); void load(track); }} />)}
             </>}

@@ -37,6 +37,7 @@ const sessions = new Map([
   [channel.Id, { id: liveSession, source: 'studio-source', name: channel.Name }],
 ]);
 let tunedAt, timer;
+let movieRevision = 0, encoding;
 let position = 32 * 10_000_000;
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
@@ -99,6 +100,16 @@ const server = createServer(async (req, res) => {
     return res.writeHead(range ? 206 : 200, { 'Content-Type': song ? 'audio/wav' : 'video/x-matroska', 'Accept-Ranges': 'bytes',
       'Content-Length': end + 1 - start, 'X-Stream-Strip-Mode': 'server' }).end(req.method === 'HEAD' ? undefined : bytes.subarray(start, end + 1));
   }
+  if (path === 'vod/movie.m3u8' || /^vod\/scene\d\d\.ts$/.test(path)) {
+    if (!encoding || query.get('ApiKey') !== token || query.get('PlaySessionId') !== encoding || req.method !== 'GET') return json(403, {});
+    record({ session: encoding });
+    const data = await readFile(join(media, path.slice(4)));
+    if (path.endsWith('.m3u8')) {
+      const body = data.toString('utf8').replace(/scene\d\d\.ts/g, name => name + '?' + query);
+      return res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' }).end(body);
+    }
+    return res.writeHead(200, { 'Content-Type': 'video/mp2t' }).end(data);
+  }
   if (path === 'live/live.m3u8' || /^live\/part\d\d\.ts$/.test(path)) {
     if (query.get('api_key') !== token || query.get('LiveStreamId') !== lease || tunedAt === undefined) return json(403, {});
     if (req.method !== 'GET') return json(405, {});
@@ -112,6 +123,12 @@ const server = createServer(async (req, res) => {
     return res.writeHead(200, { 'Content-Type': 'video/mp2t' }).end(await readFile(join(media, path.slice(5))));
   }
   if (!req.headers.authorization?.includes(`Token="${token}"`)) return json(401, {});
+  if (path === 'Videos/ActiveEncodings' && req.method === 'DELETE') {
+    if (!encoding || query.get('playSessionId') !== encoding) return json(409, {});
+    record({ session: encoding });
+    encoding = undefined;
+    return res.writeHead(204).end();
+  }
   const movie = { Id: movieId, Type: 'Movie', Name: title, ProductionYear: 2020, RunTimeTicks: 60 * 10_000_000,
     ProviderIds: { Tmdb: '221' }, UserData: { Played: false, IsFavorite: false, PlaybackPositionTicks: position } };
   if (path === 'Artists' && req.method === 'GET') { record(); return list([artist]); }
@@ -126,9 +143,18 @@ const server = createServer(async (req, res) => {
   if (path === `Items/${movieId}/PlaybackInfo`) {
     const profiles = body?.DeviceProfile?.DirectPlayProfiles;
     if (!profiles?.some(profile => profile.Container.includes('mkv') && profile.VideoCodec.split(',').includes('ffv1'))) return json(400, {});
-    record({ position: body.StartTimeTicks });
-    return json(200, { PlaySessionId: playSessionId, MediaSources: [{
-      Id: movieId, Container: 'mkv', SupportsDirectPlay: true, MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' },
+    const direct = body.EnableDirectPlay;
+    if (encoding || body.MediaSourceId !== movieId || body.MaxStreamingBitrate !== body.DeviceProfile.MaxStreamingBitrate ||
+        (!direct && (body.MaxStreamingBitrate !== 720000 || !body.EnableTranscoding || body.AudioStreamIndex !== 2))) return json(400, {});
+    const session = (++movieRevision).toString().padStart(32, '3');
+    sessions.get(movieId).id = session;
+    if (!direct) encoding = session;
+    record({ position: body.StartTimeTicks, audio: body.AudioStreamIndex, bitrate: body.MaxStreamingBitrate, session, direct });
+    return json(200, { PlaySessionId: session, MediaSources: [{
+      Id: movieId, Container: 'mkv', Bitrate: 1200000, SupportsDirectPlay: direct, SupportsTranscoding: true,
+      ...(!direct ? { TranscodingSubProtocol: 'hls', TranscodingUrl: '/vod/movie.m3u8?ApiKey=' + token + '&PlaySessionId=' + session,
+        TranscodeReasons: ['ContainerBitrateExceedsLimit'] } : {}),
+      MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' },
         { Type: 'Audio', Index: 1, Codec: 'flac' }, { Type: 'Audio', Index: 2, Codec: 'flac' },
         { Type: 'Subtitle', Index: 3, Codec: 'ass' }, { Type: 'Subtitle', Index: 4, Codec: 'ass' }],
     }] });
@@ -185,7 +211,8 @@ const server = createServer(async (req, res) => {
     const session = sessions.get(body?.ItemId);
     if (!session || body.PlaySessionId !== session.id || body.MediaSourceId !== session.source) return json(400, {});
     if (body.ItemId === channel.Id && (body.LiveStreamId !== lease || body.CanSeek !== false || tunedAt === undefined)) return json(400, {});
-    record({ item: session.name, position: body.PositionTicks, paused: body.IsPaused });
+    record({ item: session.name, position: body.PositionTicks, paused: body.IsPaused, session: body.PlaySessionId,
+      audio: body.AudioStreamIndex, subtitle: body.SubtitleStreamIndex, methodName: body.PlayMethod });
     if (path.endsWith('/Stopped')) {
       if (body.ItemId === movieId) position = body.PositionTicks;
       if (body.ItemId === channel.Id) tunedAt = undefined;

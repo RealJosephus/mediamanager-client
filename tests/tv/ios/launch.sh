@@ -47,7 +47,7 @@ python3 tests/tv/fixtures.py "$data/Library/Caches/mediamanager-photos"
 command -v ffmpeg || brew install ffmpeg
 command -v 7zz || command -v 7z || brew install sevenzip
 bash tests/tv/video-fixture.sh "$data/Library/Caches/mediamanager-videos"
-bash tests/tv/network-media.sh "$out/media"
+bash tests/tv/network-media.sh "$out/media" "$data/Library/Caches/mediamanager-videos/Television colors.mkv"
 mkdir -p "$out/network"
 : > "$out/network/port"
 node tests/tv/library-fixture.mjs "$data/Library/Caches/mediamanager-videos/Television colors.mkv" "$out/network" "$out/media" &
