@@ -1,8 +1,10 @@
+import { socketLocks } from './realtime-locks';
 import {
   createRealtimeSockets, realtimeChannelName, type LibraryRealtimeNotice, type RealtimeRelay, type RealtimeRequest, type RealtimeSlot,
 } from './library-realtime-sockets';
 
-const relay = navigator.locks && typeof BroadcastChannel === 'function' ? new BroadcastChannel(realtimeChannelName) : undefined;
+const locks = socketLocks(id => { sockets.reconnect(id); });
+const relay = locks && typeof BroadcastChannel === 'function' ? new BroadcastChannel(realtimeChannelName) : undefined;
 const owners = new Map<MessagePort, readonly RealtimeSlot[]>();
 const groupOwners = new Map<string, MessagePort>();
 function notify(notice: LibraryRealtimeNotice) {
@@ -10,7 +12,7 @@ function notify(notice: LibraryRealtimeNotice) {
     if (slots.some(slot => slot.slotId === notice.slotId)) port.postMessage(notice);
   }
 }
-const sockets = createRealtimeSockets(notice => { notify(notice); relay?.postMessage(notice); }, navigator.locks);
+const sockets = createRealtimeSockets(notice => { notify(notice); relay?.postMessage(notice); }, locks);
 if (relay) relay.onmessage = ({ data }: MessageEvent<RealtimeRelay>) => {
   if (data.type === 'retire') sockets.reconnect(data.slotId);
   else if (data.type === 'probe') {

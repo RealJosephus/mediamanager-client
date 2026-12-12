@@ -15,7 +15,7 @@ async function until(predicate, description) {
   assert.fail(description);
 }
 
-for (const mode of ['shared', 'locked', 'mixed']) {
+for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
   test(`reuses the authenticated socket and refreshes the current view across ${mode} tabs`, { timeout: 50000 }, async t => {
     const userId = 'a'.repeat(32), movieId = 'b'.repeat(32), token = 'c'.repeat(32);
     let title = 'Initial movie', deviceId, signIns = 0, logouts = 0, peak = 0;
@@ -68,19 +68,21 @@ for (const mode of ['shared', 'locked', 'mixed']) {
       server.closeAllConnections();
       await new Promise(resolve => server.close(resolve));
     });
-    browser = await chromium.launch();
+    const lan = mode.startsWith('lan-');
+    browser = await chromium.launch({ args: lan ? ['--host-resolver-rules=MAP mediamanager-lan.test 127.0.0.1', '--no-proxy-server'] : [] });
     const context = await browser.newContext();
-    const origin = 'http://127.0.0.1:' + server.address().port;
+    const origin = (lan ? 'http://mediamanager-lan.test:' : 'http://127.0.0.1:') + server.address().port;
 
     async function open(forceFallback) {
       const page = await context.newPage();
       if (forceFallback) await page.addInitScript(() => { window.SharedWorker = undefined; });
       await page.goto(origin);
+      if (lan) assert.equal(await page.evaluate(() => !isSecureContext && !navigator.locks), true);
       await page.getByRole('button', { name: 'Media library' }).click();
       return page;
     }
 
-    const first = await open(mode === 'locked');
+    const first = await open(mode === 'locked' || mode === 'lan-fallback');
     await first.getByLabel('Server URL').fill(origin + '/media');
     await first.getByLabel('Username').fill('Viewer');
     await first.getByRole('button', { name: 'Sign in', exact: true }).click();

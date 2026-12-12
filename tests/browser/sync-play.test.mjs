@@ -172,6 +172,39 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await reader.close();
   await until(() => sockets.clients.size === 0);
 
+  await t.test('LAN group ownership rejects contenders and follows the lifetime of the owning tab', async () => {
+    const contenders = await Promise.all([context.newPage(), context.newPage(), context.newPage()]);
+    try {
+      await Promise.all(contenders.map(async surface => {
+        await surface.goto(origin + '/native-transport-test');
+        await surface.evaluate(async () => {
+          Object.defineProperty(navigator, 'locks', { value: undefined });
+          const { claimGroup } = await import('/src/realtime-locks.ts');
+          window.claim = async name => {
+            try {
+              window.release = await claimGroup(name, () => { throw Error('Lost live group lock'); });
+              return true;
+            } catch (reason) {
+              if (reason.message !== 'group-in-use') throw reason;
+              return false;
+            }
+          };
+        });
+      }));
+      const results = await Promise.all(contenders.map(page => page.evaluate(() => window.claim('same-account'))));
+      assert.equal(results.filter(Boolean).length, 1);
+      const owner = contenders[results.indexOf(true)];
+      const [next, last] = contenders.filter(page => page !== owner);
+      assert.equal(await next.evaluate(() => window.claim('different-account')), true);
+      await next.evaluate(() => window.release());
+      await owner.close();
+      assert.equal(await next.evaluate(() => window.claim('same-account')), true);
+      await next.evaluate(() => window.release());
+      assert.equal(await last.evaluate(() => window.claim('same-account')), true);
+      await last.evaluate(() => window.release());
+    } finally { await Promise.all(contenders.map(surface => surface.close())); }
+  });
+
   await t.test('a single-WebView host without shared workers or locks reuses its socket across library mounts', async () => {
     const surface = await context.newPage();
     await surface.goto(origin + '/native-transport-test');

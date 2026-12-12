@@ -1,3 +1,4 @@
+import { claimGroup, socketLocks } from './realtime-locks';
 import {
   createRealtimeSockets, realtimeChannelName, type GroupClaim, type LibraryRealtimeNotice, type RealtimeRelay, type RealtimeRequest, type RealtimeSlot,
 } from './library-realtime-sockets';
@@ -37,9 +38,10 @@ function openNativeTransport(notify: Listener): RealtimeTransport {
 }
 
 function openFallback(notify: Listener, native: boolean): RealtimeTransport | undefined {
-  if (!navigator.locks || typeof BroadcastChannel !== 'function') return native ? openNativeTransport(notify) : undefined;
+  const locks = socketLocks(id => { sockets.reconnect(id); });
+  if (!locks || typeof BroadcastChannel !== 'function') return native ? openNativeTransport(notify) : undefined;
   const relay = new BroadcastChannel(realtimeChannelName);
-  const sockets = createRealtimeSockets(notice => { notify(notice); relay.postMessage(notice); }, navigator.locks);
+  const sockets = createRealtimeSockets(notice => { notify(notice); relay.postMessage(notice); }, locks);
   const claims = new Set<string>();
   let previous = new Set<string>();
   relay.onmessage = ({ data }: MessageEvent<RealtimeRelay>) => {
@@ -68,6 +70,12 @@ function openFallback(notify: Listener, native: boolean): RealtimeTransport | un
 export function openLibraryRealtime(listener: Listener, native = false) {
   let slots: readonly RealtimeSlot[] = [];
   let transport: RealtimeTransport | undefined;
+  const releases = new Map<string, () => void>();
+  function retire() {
+    transport?.close();
+    transport = undefined;
+    for (const release of releases.values()) release();
+  }
   let suspended = native && document.visibilityState === 'hidden';
   const connected = new Set<string>();
   function notify(notice: LibraryRealtimeNotice) {
@@ -84,6 +92,7 @@ export function openLibraryRealtime(listener: Listener, native = false) {
   }
 
   function openTransport(): RealtimeTransport | undefined {
+    if (native && !navigator.locks) return openNativeTransport(notify);
     if (typeof SharedWorker !== 'function') return openFallback(notify, native);
     let worker: SharedWorker;
     try {
@@ -122,7 +131,7 @@ export function openLibraryRealtime(listener: Listener, native = false) {
     };
     function fallback() {
       if (stopped) return;
-      shared.close();
+      retire();
       for (const slotId of connected) notify({ type: 'disconnected', slotId });
       transport = openFallback(notify, native);
       transport?.replace(slots);
@@ -142,8 +151,7 @@ export function openLibraryRealtime(listener: Listener, native = false) {
   function suspend() {
     suspended = true;
     for (const slotId of connected) notify({ type: 'disconnected', slotId, detaching: true });
-    transport?.close();
-    transport = undefined;
+    retire();
   }
   function refresh() {
     if (suspended || !slots.length) return;
@@ -163,21 +171,30 @@ export function openLibraryRealtime(listener: Listener, native = false) {
     async claim(slotId: string) {
       const owner = transport;
       if (!connected.has(slotId) || !owner) throw new Error('disconnected');
-      if (!navigator.locks) return owner.claim(slotId);
-      return new Promise<() => void>((resolve, reject) => {
-        void navigator.locks.request('mediamanager.library.group:' + slotId, { ifAvailable: true }, async lock => {
-          if (!lock) { reject(new Error('group-in-use')); return; }
-          if (owner !== transport || !connected.has(slotId)) throw new Error('disconnected');
-          const releaseOwner = await owner.claim(slotId);
-          await new Promise<void>(unlock => resolve(() => { releaseOwner(); unlock(); }));
-        }).catch(reject);
-      });
+      if (releases.has(slotId)) throw Error('group-in-use');
+      const lock = navigator.locks || (!native && typeof indexedDB !== 'undefined');
+      const unlock = lock ? await claimGroup(slotId, () => {
+        if (transport === owner) { suspend(); resume(); }
+      }) : undefined;
+      try {
+        if (owner !== transport || !connected.has(slotId)) throw Error('disconnected');
+        const releaseOwner = await owner.claim(slotId);
+        if (owner !== transport || !connected.has(slotId)) { releaseOwner(); throw Error('disconnected'); }
+        const release = () => {
+          if (releases.get(slotId) !== release) return;
+          releases.delete(slotId);
+          try { releaseOwner(); } finally { unlock?.(); }
+        };
+        releases.set(slotId, release);
+        return release;
+      } catch (reason) { unlock?.(); throw reason; }
     },
     replace(next: readonly RealtimeSlot[]) {
       for (const slotId of connected) if (!next.some(slot => slot.slotId === slotId)) notify({ type: 'disconnected', slotId });
       slots = next;
       if (next.length) refresh();
-      else { transport?.close(); transport = undefined; }
+      else retire();
+      for (const [id, release] of releases) if (!next.some(slot => slot.slotId === id)) release();
     },
     close() {
       slots = [];
