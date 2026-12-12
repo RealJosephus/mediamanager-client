@@ -348,6 +348,19 @@ public final class ProjectionActivity extends Activity {
                     right = pixel(plane, 192, 36);
                     if (near(left, time < 2 ? Color.RED : Color.MAGENTA) && near(right, time < 2 ? Color.BLUE : Color.CYAN)) {
                         JSONObject stats = new JSONObject(PlaybackSurface.info(player));
+                        if (mvc) {
+                            // Adjacent pictures use the same eye colors. Read their distinct
+                            // luma markers so a late stereo pair cannot pass a seek check.
+                            int frame = (int)Math.round(time * 4);
+                            for (int eye = 0; eye < 2; ++eye) {
+                                int marker = pixel(plane, eye * 128 + 8, 8);
+                                int expected = Math.round((24 + 6 * eye + frame * 12 - 16) * 255f / 219);
+                                int green = Color.green(marker);
+                                if (Math.abs(green - expected) > 5)
+                                    throw new AssertionError("Wrong MVC picture at " + time + " eye " + eye +
+                                        " expected marker " + expected + " actual " + green + " " + PlaybackSurface.snapshot(player));
+                            }
+                        }
                         if (!"gpu-next".equals(stats.optString("output")) || !"sbs2l".equals(stats.optString("stereoMode"))
                                 || !"left-right".equals(stats.optString(mvc ? "mvcViews" : "hevcViews"))
                                 || !stats.isNull(mvc ? "hevcViews" : "mvcViews") || !"no".equals(stats.optString("hardwareDecoder"))

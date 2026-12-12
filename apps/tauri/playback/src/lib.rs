@@ -589,6 +589,10 @@ impl<S> NativePlayer<S> {
     #[cfg(target_os = "android")]
     pub fn enable_mvc_stereo(&self) -> Result<(), String> {
         self.command(&["set", "hwdec", "no"])?;
+        // A transport seek can land in the middle of a Blu-ray extent, past
+        // the matching dependent PES. Decode from before the interleave and
+        // let mpv discard complete pairs up to the exact presentation time.
+        self.command(&["set", "hr-seek-demuxer-offset", "2"])?;
         // A base-only AVC decoder would produce the wrong geometry for the two eye surfaces.
         self.command(&["set", "vd", "h264_mvc,-"])
     }

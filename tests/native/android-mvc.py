@@ -49,7 +49,7 @@ def picture(view, frame, color):
     y, cb, cr = color
     pcm = bytes([y]) * 256 + bytes([cb]) * 64 + bytes([cr]) * 64
     # Identify every view and instant, even within a run of identical center colors.
-    marker = bytes([32 + 96 * view + 5 * frame]) * 256 + pcm[256:]
+    marker = bytes([24 + 6 * view + 12 * frame]) * 256 + bytes([128]) * 128
     return nal(20 if view else 5, bits + ue(25), marker + (align(ue(25)) + pcm) * 39)
 
 

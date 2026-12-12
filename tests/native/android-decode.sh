@@ -93,8 +93,13 @@ def expected(i):
     data = bytearray(b"".join((bytes([l]) * w + bytes([r]) * w) * h
                               for l, r, w, h in zip(left, right, (128, 64, 64), (72, 36, 36))))
     for y in range(16):
-        data[256*y:256*y+16] = bytes([32 + i*5]) * 16
-        data[256*y+128:256*y+144] = bytes([128 + i*5]) * 16
+        data[256*y:256*y+16] = bytes([24 + i*12]) * 16
+        data[256*y+128:256*y+144] = bytes([30 + i*12]) * 16
+    for chroma in (256 * 72, 256 * 72 + 128 * 36):
+        for y in range(8):
+            for eye in (0, 64):
+                offset = chroma + y * 128 + eye
+                data[offset:offset+8] = bytes([128]) * 8
     return data
 
 frames = b"".join(expected(i) for i in range(16))
