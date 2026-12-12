@@ -38,6 +38,10 @@ public final class ProjectionActivity extends Activity {
     }
 
     private void exercise() throws Exception {
+        if (getIntent().getBooleanExtra("eightK", false)) {
+            HeadsetCodecTest.run(this);
+            return;
+        }
         if (getIntent().getBooleanExtra("dolby", false)) {
             int[][] five = dolbyMovie("dolby-5.mp4", 5);
             int[][] eight = dolbyMovie("dolby-8-1.mp4", 8);

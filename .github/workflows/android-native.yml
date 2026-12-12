@@ -196,6 +196,7 @@ jobs:
           status=0
           bash tests/native/android-decode.sh ".test-input/android/install/$ABI" .test-output || status=1
           bash tests/native/android-surface.sh ".test-input/android/install/$ABI" .test-output || status=1
+          python3 tests/native/android-8k.py || status=1
           timeout 90 bash tests/mobile/wake-emulator.sh
           python3 tests/native/track-fixture.py ffmpeg .test-output/tauri-tracks.mkv .test-output/surface-apk/assets/colors.mkv
           /usr/bin/python3 tests/native/android-tauri.py "$MM_ANDROID_APK" .test-output/tauri-tracks.mkv .test-output/tauri-android || status=1
