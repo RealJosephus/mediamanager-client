@@ -11,8 +11,47 @@ static bool compose(struct mm_movie_layers *out, XrSpace space, XrSwapchain chai
     return mm_movie_layers(out, space, chain, &layout, sharpen);
 }
 
+static void check_live_controls(void)
+{
+    struct mm_movie_layout layout = {.width = 3840, .height = 1080, .projection = MM_CYLINDER, .packing = MM_FULL_SBS,
+        .width_metres = 2.4f, .distance_metres = 2, .arc_degrees = 70};
+    const XrVector2f idle = {0.1f, -0.15f}, up = {1, 1}, down = {-1, -1};
+    float distance = 2;
+    assert(!mm_adjust_movie(&layout, &distance, true, false, idle, idle, false, 10000000));
+    assert(mm_adjust_movie(&layout, &distance, true, true, idle, idle, false, 10000000));
+    assert(layout.swap_eyes);
+    for (int i = 0; i < 100; ++i)
+        assert(mm_adjust_movie(&layout, &distance, true, false, up, up, false, 10000000));
+    assert(fabsf(layout.width_metres - 3.4f) < 0.0001f && fabsf(layout.distance_metres - 3) < 0.0001f);
+    assert(fabsf(layout.convergence_degrees - 1) < 0.0001f && fabsf(layout.arc_degrees - 115) < 0.001f);
+    assert(distance == 2);
+    struct mm_movie_layers layers;
+    assert(mm_movie_layers(&layers, (XrSpace)(uintptr_t)1, (XrSwapchain)(uintptr_t)2, &layout, true));
+    assert(layers.eyes[0].cylinder.subImage.imageRect.offset.x == 1920 &&
+           layers.eyes[1].cylinder.subImage.imageRect.offset.x == 0);
+    assert(layers.eyes[0].cylinder.pose.orientation.y < 0 && layers.eyes[1].cylinder.pose.orientation.y > 0);
+    assert(mm_adjust_movie(&layout, &distance, true, false, idle, down, true, 5000000000LL));
+    assert(fabsf(distance - 1.95f) < 0.0001f && fabsf(layout.distance_metres - 3) < 0.0001f);
+    for (int i = 0; i < 200; ++i) {
+        mm_adjust_movie(&layout, &distance, true, false, down, down, false, 50000000);
+        mm_adjust_movie(&layout, &distance, true, false, idle, down, true, 50000000);
+    }
+    assert(distance == 0.5f && layout.distance_metres == 0.5f && layout.width_metres == 0.6f);
+    assert(layout.convergence_degrees == -2 && layout.arc_degrees == 20);
+    layout.projection = MM_360;
+    assert(!mm_adjust_movie(&layout, &distance, false, true, up, up, false, 50000000));
+    assert(layout.swap_eyes && layout.convergence_degrees == -2);
+    layout.packing = MM_MONO;
+    assert(!mm_adjust_movie(&layout, &distance, true, true, up, up, false, 50000000));
+    assert(mm_adjust_movie(&layout, &distance, true, false, up, up, true, 50000000));
+    distance = 0;
+    assert(!mm_adjust_movie(&layout, &distance, true, false, idle, up, true, 50000000));
+    assert(distance == 0);
+}
+
 int main(void)
 {
+    check_live_controls();
     struct mm_movie_layers view;
     XrSpace space = (XrSpace)(uintptr_t)1;
     XrSwapchain chain = (XrSwapchain)(uintptr_t)2;

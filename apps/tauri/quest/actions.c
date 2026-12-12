@@ -1,11 +1,13 @@
 #include "actions.h"
+#include <math.h>
 
 static XrResult bind_controller(XrInstance instance, const struct mm_movie_actions *actions,
                                 const char *profile, const char *toggle, const char *leave, const char *center,
                                 const char *background, const char *depth)
 {
     XrActionSuggestedBinding bindings[] = {{.action = actions->toggle}, {.action = actions->leave},
-        {.action = actions->center}, {.action = actions->background}, {.action = actions->depth}};
+        {.action = actions->center}, {.action = actions->background}, {.action = actions->swap},
+        {.action = actions->optics}, {.action = actions->screen}, {.action = actions->captions}, {.action = actions->depth}};
     XrInteractionProfileSuggestedBinding info = {.type = XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING,
         .countSuggestedBindings = 4, .suggestedBindings = bindings};
     XrResult result = xrStringToPath(instance, profile, &info.interactionProfile);
@@ -18,10 +20,14 @@ static XrResult bind_controller(XrInstance instance, const struct mm_movie_actio
     if (XR_FAILED(result)) return result;
     result = xrStringToPath(instance, background, &bindings[3].binding);
     if (XR_FAILED(result)) return result;
-    if (depth && actions->depth) {
-        result = xrStringToPath(instance, depth, &bindings[4].binding);
-        if (XR_FAILED(result)) return result;
-        ++info.countSuggestedBindings;
+    if (depth) { // Touch profile. The simple controller has no sticks or grip.
+        const char *paths[] = {"/user/hand/left/input/thumbstick/click", "/user/hand/left/input/thumbstick",
+            "/user/hand/right/input/thumbstick", "/user/hand/left/input/squeeze/value", depth};
+        for (unsigned int i = 0; i < (actions->depth ? 5u : 4u); ++i) {
+            result = xrStringToPath(instance, paths[i], &bindings[4 + i].binding);
+            if (XR_FAILED(result)) return result;
+            ++info.countSuggestedBindings;
+        }
     }
     result = xrSuggestInteractionProfileBindings(instance, &info);
     // Runtimes can omit a controller profile and still support the other profile.
@@ -50,6 +56,22 @@ XrResult mm_attach_movie_actions(XrInstance instance, XrSession session, bool al
     if (XR_FAILED(result)) return result;
     result = xrCreateAction(actions->set, &background, &actions->background);
     if (XR_FAILED(result)) return result;
+    XrActionCreateInfo swap = {.type = XR_TYPE_ACTION_CREATE_INFO, .actionType = XR_ACTION_TYPE_BOOLEAN_INPUT,
+        .actionName = "swap_eyes", .localizedActionName = "Swap eyes"};
+    XrActionCreateInfo optics = {.type = XR_TYPE_ACTION_CREATE_INFO, .actionType = XR_ACTION_TYPE_VECTOR2F_INPUT,
+        .actionName = "adjust_optics", .localizedActionName = "Adjust convergence and curvature"};
+    XrActionCreateInfo screen = {.type = XR_TYPE_ACTION_CREATE_INFO, .actionType = XR_ACTION_TYPE_VECTOR2F_INPUT,
+        .actionName = "adjust_screen", .localizedActionName = "Adjust width and distance"};
+    XrActionCreateInfo captions = {.type = XR_TYPE_ACTION_CREATE_INFO, .actionType = XR_ACTION_TYPE_FLOAT_INPUT,
+        .actionName = "move_captions", .localizedActionName = "Adjust subtitle distance"};
+    result = xrCreateAction(actions->set, &swap, &actions->swap);
+    if (XR_FAILED(result)) return result;
+    result = xrCreateAction(actions->set, &optics, &actions->optics);
+    if (XR_FAILED(result)) return result;
+    result = xrCreateAction(actions->set, &screen, &actions->screen);
+    if (XR_FAILED(result)) return result;
+    result = xrCreateAction(actions->set, &captions, &actions->captions);
+    if (XR_FAILED(result)) return result;
     if (allow_depth) {
         XrActionCreateInfo depth = {.type = XR_TYPE_ACTION_CREATE_INFO, .actionType = XR_ACTION_TYPE_BOOLEAN_INPUT,
             .actionName = "toggle_depth", .localizedActionName = "Switch between 2D and depth conversion"};
@@ -69,10 +91,21 @@ XrResult mm_attach_movie_actions(XrInstance instance, XrSession session, bool al
     return xrAttachSessionActionSets(session, &attach);
 }
 
+static XrResult read_stick(XrSession session, XrAction action, XrVector2f *axes)
+{
+    XrActionStateGetInfo get = {.type = XR_TYPE_ACTION_STATE_GET_INFO, .action = action};
+    XrActionStateVector2f state = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
+    XrResult result = xrGetActionStateVector2f(session, &get, &state);
+    if (result == XR_SUCCESS && state.isActive) *axes = state.currentState;
+    return result;
+}
+
 XrResult mm_read_movie_actions(XrSession session, struct mm_movie_actions *actions, bool focused,
                                enum mm_movie_command *command)
 {
     *command = MM_MOVIE_NONE;
+    actions->left = actions->right = (XrVector2f){0};
+    actions->moving_captions = false;
     if (!focused) {
         actions->synchronized = false;
         return XR_SUCCESS;
@@ -87,10 +120,11 @@ XrResult mm_read_movie_actions(XrSession session, struct mm_movie_actions *actio
     // Input held across a system overlay belongs to the previous focus period.
     if (!actions->synchronized) {
         actions->synchronized = true;
+        actions->neutral = false;
         return XR_SUCCESS;
     }
-    const XrAction ordered[] = {actions->leave, actions->center, actions->background, actions->toggle, actions->depth};
-    const enum mm_movie_command commands[] = {MM_MOVIE_LEAVE, MM_MOVIE_CENTER, MM_MOVIE_BACKGROUND, MM_MOVIE_TOGGLE, MM_MOVIE_DEPTH};
+    const XrAction ordered[] = {actions->leave, actions->center, actions->background, actions->toggle, actions->depth, actions->swap};
+    const enum mm_movie_command commands[] = {MM_MOVIE_LEAVE, MM_MOVIE_CENTER, MM_MOVIE_BACKGROUND, MM_MOVIE_TOGGLE, MM_MOVIE_DEPTH, MM_MOVIE_SWAP};
     for (unsigned int i = 0; i < sizeof(ordered) / sizeof(ordered[0]); i++) {
         if (!ordered[i]) continue;
         XrActionStateGetInfo get = {.type = XR_TYPE_ACTION_STATE_GET_INFO, .action = ordered[i]};
@@ -99,8 +133,25 @@ XrResult mm_read_movie_actions(XrSession session, struct mm_movie_actions *actio
         if (result != XR_SUCCESS) return result;
         if (state.isActive && state.changedSinceLastSync && state.currentState) {
             *command = commands[i];
-            break;
+            return XR_SUCCESS;
         }
     }
+    XrVector2f left = {0}, right = {0};
+    result = read_stick(session, actions->optics, &left);
+    if (result != XR_SUCCESS) return result;
+    result = read_stick(session, actions->screen, &right);
+    if (result != XR_SUCCESS) return result;
+    XrActionStateGetInfo grip = {.type = XR_TYPE_ACTION_STATE_GET_INFO, .action = actions->captions};
+    XrActionStateFloat pressure = {.type = XR_TYPE_ACTION_STATE_FLOAT};
+    result = xrGetActionStateFloat(session, &grip, &pressure);
+    if (result != XR_SUCCESS) return result;
+    if (!actions->neutral) {
+        actions->neutral = fabsf(left.x) < 0.15f && fabsf(left.y) < 0.15f &&
+                           fabsf(right.x) < 0.15f && fabsf(right.y) < 0.15f;
+        return XR_SUCCESS;
+    }
+    actions->left = left;
+    actions->right = right;
+    actions->moving_captions = pressure.isActive && pressure.currentState >= 0.5f;
     return XR_SUCCESS;
 }

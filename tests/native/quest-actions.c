@@ -308,6 +308,39 @@ int main(void)
         packet.left.b_click = false;
         send_input(fd, &packet);
     }
+    sources.action = actions.swap;
+    CHECK(xrEnumerateBoundSourcesForAction(session, &sources, 8, &source_count, paths));
+    if (source_count) {
+        packet.left.thumbstick_click = true;
+        send_input(fd, &packet);
+        expect_edge(session, &actions, MM_MOVIE_SWAP);
+        expect_edge(session, &actions, MM_MOVIE_NONE);
+        packet.left.thumbstick_click = false;
+        send_input(fd, &packet);
+    }
+    sources.action = actions.screen;
+    CHECK(xrEnumerateBoundSourcesForAction(session, &sources, 8, &source_count, paths));
+    if (source_count) {
+        packet.right.thumbstick_touch = true;
+        packet.right.thumbstick.x = 0.7f;
+        packet.right.thumbstick.y = -0.9f;
+        send_input(fd, &packet);
+        for (int attempt = 0; attempt < 120; ++attempt) {
+            expect_edge(session, &actions, MM_MOVIE_NONE);
+            if (actions.right.x > 0.5f && actions.right.y < -0.7f) break;
+            nanosleep(&(const struct timespec){.tv_nsec = 8000000}, NULL);
+        }
+        assert(actions.right.x > 0.5f && actions.right.y < -0.7f);
+        CHECK(mm_read_movie_actions(session, &actions, false, &command));
+        assert(!actions.right.x && !actions.right.y);
+        for (int i = 0; i < 3; ++i) {
+            expect_edge(session, &actions, MM_MOVIE_NONE);
+            assert(!actions.right.x && !actions.right.y);
+        }
+        packet.right.thumbstick.x = packet.right.thumbstick.y = 0;
+        packet.right.thumbstick_touch = false;
+        send_input(fd, &packet);
+    }
     check_screen_position(session, fd, &packet);
     check_stereo_screen(session, &binding);
     close(fd);

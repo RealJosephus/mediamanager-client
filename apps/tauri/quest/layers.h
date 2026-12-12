@@ -29,6 +29,8 @@ struct mm_movie_layers {
 
 bool mm_movie_layers(struct mm_movie_layers *out, XrSpace space, XrSwapchain chain,
                      const struct mm_movie_layout *layout, bool sharpen);
+bool mm_adjust_movie(struct mm_movie_layout *layout, float *subtitle_distance, bool stereo,
+                     bool swap, XrVector2f left, XrVector2f right, bool captions, XrDuration period);
 bool mm_subtitle_layer(XrCompositionLayerQuad *out, XrSpace space, XrSwapchain chain,
                        int width, int height, float distance);
 uint32_t mm_frame_layers(const struct mm_movie_layers *movie, const XrCompositionLayerPassthroughFB *room,

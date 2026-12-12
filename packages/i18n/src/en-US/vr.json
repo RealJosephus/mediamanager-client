@@ -39,7 +39,7 @@
   "depthPluginError": "The depth plugin could not be opened.",
   "saveLayout": "Save layout for this movie",
   "forgetLayout": "Forget saved layout",
-  "backgroundControls": "Press X to switch the background or the right thumbstick to center the screen.",
+  "backgroundControls": "Press A to play or pause, B to return and X to switch backgrounds. Press the right stick to center the screen. Move it sideways to resize or vertically to change distance. Hold the left grip while moving it vertically to bring subtitles closer or farther away. Press the left stick to swap eyes. Move it sideways for convergence or vertically for curvature.",
   "enterView": "Enter headset view",
   "degrees": "{value} degrees",
   "metres": "{value} metres",

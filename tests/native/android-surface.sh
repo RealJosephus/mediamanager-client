@@ -85,6 +85,10 @@ PY
 sha256sum "$out/assets/colors.mkv" "$out"/assets/tv-* "$prefix/lib/libmpv.so" "$prefix/lib/libmediamanager_android.so"
 cp -L "$prefix"/lib/*.so "$out/lib/x86_64/"
 bash tools/build-quest-runtime.sh .test-input/quest x86_64
+openxr=".test-input/quest/openxr-$(jq -er .version apps/tauri/quest/sources.json)/prefab/modules/headers/include"
+"$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android33-clang" \
+  -std=c17 -Wall -Wextra -Werror -Iapps/tauri/quest -I"$openxr" tests/native/quest-layers.c \
+  -L.test-input/quest/x86_64 -lmediamanager_quest -lm -Wl,--no-undefined,-z,max-page-size=16384 -o "$out/quest-layers"
 cp .test-input/quest/x86_64/*.so "$out/lib/x86_64/"
 cp .test-input/quest/x86_64/LICENSE "$out/assets/OpenXR-LICENSE"
 "$ANDROID_NDK_ROOT/shader-tools/linux-x86_64/glslc" --target-env=vulkan1.1 -mfmt=num packages/plugins/zipdepth/rgb.comp -o "$out/fixture-rgb.inc"
@@ -106,6 +110,12 @@ keytool -genkeypair -noprompt -keystore test.p12 -storepass android -alias test 
 "$sdk/apksigner" sign --ks test.p12 --ks-pass pass:android --out surface.apk aligned.apk
 "$sdk/zipalign" -c -P 16 4 surface.apk
 if [[ ${3:-} == --build-only ]]; then exit 0; fi
+controls=/data/local/tmp/quest-layers
+adb shell mkdir -p "$controls"
+adb push quest-layers lib/x86_64/libmediamanager_quest.so lib/x86_64/libopenxr_loader.so "$controls/"
+adb shell chmod 755 "$controls/quest-layers"
+adb shell env "LD_LIBRARY_PATH=$controls" "$controls/quest-layers"
+echo 'Verified OpenXR eye rectangles, screen adjustment and subtitle planes with the Android playback library'
 python3 "$root/tests/native/android_install.py" surface.apk dev.mediamanager.surfacetest
 original_rotation=$(adb shell settings get system user_rotation | tr -d '\r')
 original_auto=$(adb shell settings get system accelerometer_rotation | tr -d '\r')

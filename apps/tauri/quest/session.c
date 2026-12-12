@@ -369,6 +369,15 @@ static bool play(struct movie *m)
             !checked(m, xrBeginFrame(m->session, &begin), "Frame start")) return false;
         bool position_ok = !m->visible || !frame.shouldRender || (m->screen && !m->recenter) ||
                            center_screen(m, frame.predictedDisplayTime);
+        if (position_ok && m->screen && m->visible && frame.shouldRender && !m->requested_exit &&
+            mm_adjust_movie(&m->layout, &m->subtitle_distance, !m->depth || m->depth_active, command == MM_MOVIE_SWAP,
+                            m->actions.left, m->actions.right, m->actions.moving_captions, frame.predictedDisplayPeriod)) {
+            position_ok = update_movie_layers(m, m->screen);
+            if (position_ok && m->subtitle_chain &&
+                !mm_subtitle_layer(&m->subtitle_layer, m->screen, m->subtitle_chain,
+                                   m->subtitle_width, m->subtitle_height, m->subtitle_distance))
+                position_ok = fail(m, "Cannot reposition the spatial subtitles");
+        }
         if (position_ok && m->screen && m->visible && frame.shouldRender && !m->feeding && !m->requested_exit) {
             position_ok = clear_subtitles(m);
             if (position_ok) {

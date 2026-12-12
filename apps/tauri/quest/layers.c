@@ -2,6 +2,39 @@
 #include <math.h>
 #include <stddef.h>
 
+static bool move_axis(float *value, float axis, float step, float low, float high)
+{
+    if (!isfinite(axis) || fabsf(axis) <= 0.2f) return false;
+    float speed = (fminf(fabsf(axis), 1.0f) - 0.2f) / 0.8f;
+    float before = *value;
+    *value = fminf(high, fmaxf(low, before + copysignf(speed * speed * step, axis)));
+    return *value != before;
+}
+
+bool mm_adjust_movie(struct mm_movie_layout *layout, float *subtitle_distance, bool stereo,
+                     bool swap, XrVector2f left, XrVector2f right, bool captions, XrDuration period)
+{
+    // Scale changes by the display period. A stalled frame cannot cause a large jump.
+    bool changed = false;
+    float dt = fminf(0.05f, fmaxf(0, period * 1e-9f));
+    if (stereo && layout->packing != MM_MONO) {
+        if (swap) {
+            layout->swap_eyes = !layout->swap_eyes;
+            changed = true;
+        }
+        changed |= move_axis(&layout->convergence_degrees, left.x, dt, -2, 2);
+    }
+    if (layout->projection == MM_CYLINDER)
+        changed |= move_axis(&layout->arc_degrees, left.y, dt * 45, 20, 160);
+    if (captions) {
+        if (*subtitle_distance > 0) changed |= move_axis(subtitle_distance, right.y, dt, 0.5f, 6);
+    } else if (layout->projection == MM_FLAT || layout->projection == MM_CYLINDER) {
+        changed |= move_axis(&layout->width_metres, right.x, dt, 0.6f, 6);
+        changed |= move_axis(&layout->distance_metres, right.y, dt, 0.5f, 6);
+    }
+    return changed;
+}
+
 bool mm_subtitle_layer(XrCompositionLayerQuad *out, XrSpace space, XrSwapchain chain,
                        int width, int height, float distance)
 {
