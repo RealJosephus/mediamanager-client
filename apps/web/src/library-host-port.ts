@@ -12,6 +12,8 @@ export type StorageCommand =
   | { operation: 'writeMusicQueue'; value: string }
   | { operation: 'listSlots' | 'activeSlot' | 'pluginEnabledStates' | 'listUnsyncedWatchProgress' | 'watchSyncDestinations' }
   | { operation: 'upsertSlot'; slot: ConnectionSlot }
+  | ({ operation: 'confirmConnection'; capabilities?: ConnectionSlot['capabilities'] }
+    & Pick<ConnectionSlot, 'slotId' | 'pluginId' | 'serverId' | 'userId' | 'deviceId' | 'address' | 'playable' | 'isApiKeyAdmin'>)
   | { operation: 'deleteSlot' | 'setActiveSlot'; slotId: string }
   | { operation: 'swapPriorities'; first: string; second: string }
   | { operation: 'setPluginEnabled'; pluginId: string; enabled: boolean }
@@ -24,7 +26,7 @@ export type StorageCommand =
   | { operation: 'setWatchSyncDestination'; originSlotId: string; targetSlotId: string | null }
   | ({ operation: 'clearScope' | 'listKeys' } & Scope)
   | ({ operation: 'get' | 'delete'; key: string } & Scope)
-  | ({ operation: 'set'; key: string; value: string; updatedAt: number } & Scope);
+  | ({ operation: 'set'; key: string; value: string; updatedAt: number; requireConnection: boolean } & Scope);
 
 interface HttpRequest {
   pluginId: string;
@@ -108,6 +110,11 @@ export function libraryServicesFromPort(port: MessagePort) {
     writeMusicQueue: value => call({ operation: 'writeMusicQueue', value }),
     listConnectionSlots: () => call({ operation: 'listSlots' }),
     upsertConnectionSlot: slot => call({ operation: 'upsertSlot', slot }),
+    confirmConnection: (slot, refreshCapabilities) => {
+      const { slotId, pluginId, serverId, userId, deviceId, address, playable, isApiKeyAdmin } = slot;
+      return call<boolean>({ operation: 'confirmConnection', slotId, pluginId, serverId, userId, deviceId, address, playable,
+        isApiKeyAdmin, capabilities: refreshCapabilities ? slot.capabilities : undefined });
+    },
     deleteConnectionSlot: slotId => call({ operation: 'deleteSlot', slotId }),
     swapConnectionPriorities: (first, second) => call({ operation: 'swapPriorities', first, second }),
     activeSlot: async () => (await call<string | null>({ operation: 'activeSlot' })) ?? undefined,
@@ -126,10 +133,10 @@ export function libraryServicesFromPort(port: MessagePort) {
     watchSyncDestinations: () => call({ operation: 'watchSyncDestinations' }),
     setWatchSyncDestination: (originSlotId, targetSlotId) => call({ operation: 'setWatchSyncDestination', originSlotId, targetSlotId }),
     clearPluginStorage: (pluginId, slotId) => call({ operation: 'clearScope', pluginId, slotId }),
-    scopedPluginStorage(pluginId, slotId) {
+    scopedPluginStorage(pluginId, slotId, requireConnection = false) {
       return {
         get: key => call({ operation: 'get', pluginId, slotId, key }),
-        set: (key, value) => call({ operation: 'set', pluginId, slotId, key, value, updatedAt: Date.now() }),
+        set: (key, value) => call({ operation: 'set', pluginId, slotId, key, value, requireConnection, updatedAt: Date.now() }),
         delete: key => call({ operation: 'delete', pluginId, slotId, key }),
         listKeys: () => call({ operation: 'listKeys', pluginId, slotId }),
       };

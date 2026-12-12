@@ -91,12 +91,25 @@ impl MediaStore {
         value: &str,
         updated_at: i64,
     ) -> Result<()> {
+        self.store_plugin_value(plugin_id, instance_slot_id, key, value, updated_at, false)
+    }
+
+    fn store_plugin_value(
+        &self,
+        plugin_id: &str,
+        instance_slot_id: &str,
+        key: &str,
+        value: &str,
+        updated_at: i64,
+        require_connection: bool,
+    ) -> Result<()> {
         self.0.execute(
             "INSERT INTO plugin_storage (plugin_id, instance_slot_id, storage_key, value, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+             SELECT ?1, ?2, ?3, ?4, ?5 WHERE ?6 = 0 OR EXISTS
+                (SELECT 1 FROM connection_slot WHERE plugin_id = ?1 AND slot_id = ?2 AND enabled = 1)
              ON CONFLICT(plugin_id, instance_slot_id, storage_key) DO UPDATE SET
              value = excluded.value, updated_at = excluded.updated_at",
-            params![plugin_id, instance_slot_id, key, value, updated_at],
+            params![plugin_id, instance_slot_id, key, value, updated_at, require_connection],
         )?;
         Ok(())
     }

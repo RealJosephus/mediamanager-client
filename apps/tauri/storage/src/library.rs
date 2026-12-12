@@ -47,6 +47,17 @@ pub enum LibraryStorageRequest {
     UpsertSlot {
         slot: ConnectionSlot,
     },
+    ConfirmConnection {
+        slot_id: String,
+        plugin_id: String,
+        server_id: String,
+        user_id: Option<String>,
+        device_id: String,
+        address: Option<String>,
+        playable: bool,
+        is_api_key_admin: bool,
+        capabilities: Option<Vec<String>>,
+    },
     DeleteSlot {
         slot_id: String,
     },
@@ -117,6 +128,7 @@ pub enum LibraryStorageRequest {
         key: String,
         value: String,
         updated_at: i64,
+        require_connection: bool,
     },
     Delete {
         plugin_id: String,
@@ -210,6 +222,55 @@ impl MediaStore {
                         slot.username, slot.device_id, json!(slot.capabilities).to_string(), slot.playable, slot.is_api_key_admin, slot.enabled],
                 )?;
                 Ok(Value::Null)
+            }
+            ConfirmConnection {
+                slot_id,
+                plugin_id,
+                server_id,
+                user_id,
+                device_id,
+                address,
+                playable,
+                is_api_key_admin,
+                capabilities,
+            } => {
+                validate_scope(&plugin_id, &slot_id)?;
+                const MATCH: &str = "slot_id = ?1 AND plugin_id = ?2 AND server_id = ?3 AND user_id IS ?4
+                    AND device_id = ?5 AND address IS ?6 AND playable = ?7 AND is_api_key_admin = ?8 AND enabled = 1";
+                let exists =
+                    match capabilities {
+                        Some(values) => self.0.execute(
+                            &format!(
+                                "UPDATE connection_slot SET capabilities_json = ?9 WHERE {MATCH}"
+                            ),
+                            params![
+                                slot_id,
+                                plugin_id,
+                                server_id,
+                                user_id,
+                                device_id,
+                                address,
+                                playable,
+                                is_api_key_admin,
+                                json!(values).to_string()
+                            ],
+                        )? == 1,
+                        None => self.0.query_row(
+                            &format!("SELECT EXISTS(SELECT 1 FROM connection_slot WHERE {MATCH})"),
+                            params![
+                                slot_id,
+                                plugin_id,
+                                server_id,
+                                user_id,
+                                device_id,
+                                address,
+                                playable,
+                                is_api_key_admin
+                            ],
+                            |row| row.get::<_, bool>(0),
+                        )?,
+                    };
+                Ok(Value::Bool(exists))
             }
             DeleteSlot { slot_id } => {
                 self.delete_connection_slot(&slot_id)?;
@@ -447,10 +508,18 @@ impl MediaStore {
                 key,
                 value,
                 updated_at,
+                require_connection,
             } => {
                 validate_scope(&plugin_id, &slot_id)?;
                 validate_key(&key)?;
-                self.plugin_storage_set(&plugin_id, &slot_id, &key, &value, updated_at)?;
+                self.store_plugin_value(
+                    &plugin_id,
+                    &slot_id,
+                    &key,
+                    &value,
+                    updated_at,
+                    require_connection,
+                )?;
                 Ok(Value::Null)
             }
             Delete {
@@ -480,6 +549,51 @@ impl MediaStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guarded_storage_and_capability_refresh_never_recreate_a_logged_out_slot() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("accounts.sqlite3");
+        let run = |request| {
+            MediaStore::open(&path)
+                .unwrap()
+                .library_storage(serde_json::from_value(request).unwrap())
+                .unwrap()
+        };
+        let write = json!({"operation":"set", "slotId":"one", "pluginId":"source-fixture",
+            "requireConnection":true, "key":"session", "value":"current", "updatedAt":1});
+        let read = json!({"operation":"get", "slotId":"one", "pluginId":"source-fixture", "key":"session"});
+        let mut confirm = json!({"operation":"confirmConnection", "slotId":"one", "pluginId":"source-fixture",
+            "serverId":"server", "userId":"viewer", "deviceId":"device", "playable":true, "isApiKeyAdmin":false});
+        run(write.clone());
+        assert_eq!(run(read.clone()), Value::Null);
+        run(json!({"operation":"upsertSlot", "slot":{
+            "slotId":"one", "pluginId":"source-fixture", "serverId":"server", "serverName":"Server",
+            "deviceId":"device", "userId":"viewer", "capabilities":["playback"], "playable":true,
+            "enabled":true, "isApiKeyAdmin":false
+        }}));
+        assert_eq!(run(confirm.clone()), true);
+        run(write.clone());
+        assert_eq!(run(read.clone()), "current");
+        confirm["capabilities"] = json!(["catalog"]);
+        confirm["userId"] = json!("stranger");
+        assert_eq!(run(confirm.clone()), false);
+        assert_eq!(
+            run(json!({"operation":"listSlots"}))[0]["capabilities"],
+            json!(["playback"])
+        );
+        confirm["userId"] = json!("viewer");
+        assert_eq!(run(confirm.clone()), true);
+        assert_eq!(
+            run(json!({"operation":"listSlots"}))[0]["capabilities"],
+            json!(["catalog"])
+        );
+        run(json!({"operation":"deleteSlot", "slotId":"one"}));
+        run(write);
+        assert_eq!(run(read), Value::Null);
+        assert_eq!(run(confirm), false);
+        assert_eq!(run(json!({"operation":"listSlots"})), json!([]));
+    }
 
     #[test]
     fn catalog_identity_lookups_respect_domain_expiry_and_logout() {
@@ -564,7 +678,7 @@ mod tests {
                 execute(
                     &mut store,
                     json!({ "operation": "set", "pluginId": "source-fixture", "slotId": name,
-                    "key": "session", "value": format!("token-{name}"), "updatedAt": 1 }),
+                    "key": "session", "value": format!("token-{name}"), "updatedAt": 1, "requireConnection": true }),
                 );
             }
             execute(

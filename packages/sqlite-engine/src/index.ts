@@ -127,10 +127,15 @@ export class ClientMediaStore {
   }
 
   /** A delayed plugin restore may refresh an existing account, but cannot recreate one after logout. */
-  async updateConnectionCapabilities(slot: ConnectionSlot): Promise<boolean> {
-    const rows = await this.#db.query(`UPDATE connection_slot SET capabilities_json = ?1
-      WHERE slot_id = ?2 AND plugin_id = ?3 AND server_id = ?4 AND user_id IS ?5 AND enabled = 1 RETURNING slot_id`,
-    [JSON.stringify(slot.capabilities), slot.slotId, slot.pluginId, slot.serverId, slot.userId ?? null]);
+  async confirmConnection(slot: ConnectionSlot, refreshCapabilities: boolean): Promise<boolean> {
+    const match = `slot_id = ?1 AND plugin_id = ?2 AND server_id = ?3 AND user_id IS ?4 AND device_id = ?5
+      AND address IS ?6 AND playable = ?7 AND is_api_key_admin = ?8 AND enabled = 1`;
+    const params: SqlValue[] = [slot.slotId, slot.pluginId, slot.serverId, slot.userId ?? null,
+      slot.deviceId, slot.address ?? null, slot.playable ? 1 : 0, slot.isApiKeyAdmin ? 1 : 0];
+    const rows = refreshCapabilities
+      ? await this.#db.query(`UPDATE connection_slot SET capabilities_json = ?9 WHERE ${match} RETURNING slot_id`,
+        [...params, JSON.stringify(slot.capabilities)])
+      : await this.#db.query(`SELECT slot_id FROM connection_slot WHERE ${match}`, params);
     return rows.length === 1;
   }
 
@@ -435,6 +440,5 @@ export type LibraryPersistence = Pick<ClientMediaStore, 'listConnectionSlots' | 
   | 'swapConnectionPriorities' | 'activeSlot' | 'setActiveSlot' | 'listPluginEnabledStates' | 'setPluginEnabled'
   | 'scopedPluginStorage' | 'clearPluginStorage' | 'upsertWatchProgress' | 'getWatchProgress' | 'listUnsyncedWatchProgress'
   | 'markWatchProgressSynced' | 'enqueueWatchEvent' | 'pendingWatchEvents' | 'acknowledgeWatchEvents'
-  | 'watchSyncDestinations' | 'setWatchSyncDestination'>
-  & Partial<Pick<ClientMediaStore, 'updateConnectionCapabilities'>>
+  | 'watchSyncDestinations' | 'setWatchSyncDestination' | 'confirmConnection'>
   & { upsertConnectionSlot(slot: ConnectionSlot): Promise<void> };

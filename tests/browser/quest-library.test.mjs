@@ -30,7 +30,16 @@ test('the Quest library negotiates once, reports the immersive clock and restore
           case 'setActiveSlot': activeSlot = r.slotId; return;
           case 'listSlots': return Array.from(slots.values());
           case 'upsertSlot': slots.set(r.slot.slotId, r.slot); return;
-          case 'set': kv.set(key, r.value); return;
+          case 'confirmConnection': {
+            const saved = slots.get(r.slotId);
+            if (!saved?.enabled || ['pluginId', 'serverId', 'userId', 'deviceId', 'address', 'playable', 'isApiKeyAdmin']
+              .some(field => saved[field] !== r[field])) return false;
+            if (r.capabilities) saved.capabilities = r.capabilities;
+            return true;
+          }
+          case 'set':
+            if (!r.requireConnection || slots.get(r.slotId)?.pluginId === r.pluginId) kv.set(key, r.value);
+            return;
           case 'get': return kv.get(key);
           case 'getWatchProgress': return null;
           default: return [];

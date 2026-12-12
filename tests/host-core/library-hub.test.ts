@@ -144,6 +144,50 @@ test('source adapters restrict protocol management identities during login and S
   await restored.release();
 });
 
+test('sign-out in another window fences late authentication writes and an in-flight restore', async t => {
+  const sql = await libraryDatabase(t);
+  const primary = new ClientMediaStore(sql), secondary = new ClientMediaStore(sql);
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  let write: ((value: string) => Promise<void>) | undefined;
+  let disposed = 0;
+  const identity = { serverId: 'server', serverName: 'Server', userId: 'viewer', playable: true, async signOut() {} };
+  const plugin: SourcePlugin = {
+    manifest: { id: 'auth-scope', name: 'Auth scope', slot: 'source', version: '1', sourceCapabilities: ['catalog'] },
+    async connect(_, context) {
+      write = value => context.storage.set('session', value);
+      await write('initial');
+      return identity;
+    },
+    async restore(context) {
+      assert.equal(await context.storage.get('session'), 'current');
+      entered.resolve();
+      await finish.promise;
+      await context.storage.set('session', 'late-restore');
+      return { ...identity, dispose() { disposed++; } };
+    },
+  };
+  const first = createLibraryHub([plugin], '1', { mediaStore: primary });
+  const slot = await first.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'test', values: {} });
+  const storage = secondary.scopedPluginStorage(slot.pluginId, slot.slotId);
+  assert.equal(await storage.get('session'), 'initial');
+  await write!('current');
+  assert.equal(await storage.get('session'), 'current');
+  assert.equal(await secondary.confirmConnection({ ...slot, userId: 'unrelated' }, true), false);
+  assert.equal(await secondary.confirmConnection({ ...slot, deviceId: 'other' }, false), false);
+  const reader = createLibraryHub([plugin], '1', { mediaStore: secondary });
+  const pending = reader.restorePersistedState();
+  await entered.promise;
+  await secondary.deleteConnectionSlot(slot.slotId);
+  await write!('late-original');
+  finish.resolve();
+  await pending;
+  assert.equal(disposed, 1);
+  assert.equal(await secondary.confirmConnection(slot, true), false);
+  assert.deepEqual((await reader.listSlots()).slots, []);
+  assert.deepEqual(await storage.listKeys(), []);
+  await Promise.all([reader.close(), first.close()]);
+});
+
 test('a provider cannot change the credential kind of a persisted identity during restoration', async t => {
   const mediaStore = new ClientMediaStore(await libraryDatabase(t));
   let disposed = 0;

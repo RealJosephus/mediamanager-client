@@ -196,8 +196,20 @@ export function createLibraryHub(
     if (closed) throw new Error('closed');
     const controller = new AbortController();
     const base = address || pluginMap.get(pluginId)?.manifest.networkOrigins?.[0];
-    const context = { deviceId, appVersion: version, locale, address, signal: controller.signal,
-      storage: mediaStore?.scopedPluginStorage(pluginId, slotId, restoring) ?? createScopedStorage(storageBackend, pluginId, slotId),
+    const persisted = mediaStore?.scopedPluginStorage(pluginId, slotId, true);
+    const staging = !restoring && mediaStore?.scopedPluginStorage(pluginId, slotId);
+    // Initial authentication may need to save a token before the slot exists.
+    // Once registered, even the first session must check the slot inside SQLite
+    // because another window can sign it out before the next change event.
+    const storage = persisted && staging ? {
+      ...persisted,
+      set(key: string, value: string) {
+        const provisioning = !controller.signal.aborted && !runtimes.has(slotId)
+          && (starting.get(slotId)?.controller === controller || pendingDeviceSignIns.has(slotId));
+        return (provisioning ? staging : persisted).set(key, value);
+      },
+    } : persisted ?? createScopedStorage(storageBackend, pluginId, slotId);
+    const context = { deviceId, appVersion: version, locale, address, signal: controller.signal, storage,
       fetch: base ? options.fetchSource?.(base, pluginId) : undefined,
     };
     starting.set(slotId, { pluginId, controller });
@@ -263,11 +275,7 @@ export function createLibraryHub(
         const capabilities = sessionCapabilities(plugin, session);
         const restored = capabilities.length === slot.capabilities.length && capabilities.every(capability => slot.capabilities.includes(capability))
           ? slot : { ...slot, capabilities };
-        if (restored !== slot) {
-          if (mediaStore.updateConnectionCapabilities) {
-            if (!await mediaStore.updateConnectionCapabilities(restored)) continue;
-          } else await mediaStore.upsertConnectionSlot(restored);
-        }
+        if (!await mediaStore.confirmConnection(restored, restored !== slot)) continue;
         if (context.signal.aborted) continue;
         runtimes.set(slot.slotId, { slot: restored, session });
         session = undefined;
