@@ -92,5 +92,21 @@ export async function verifyMusicQuality(t, { catalog, file, origin, eventually,
     assert.equal(resumed.playMethod, 'DirectPlay');
     assert.equal(digest(data), hash);
   });
+  // Repeat the same edition. The item and source are deliberately identical,
+  // so only the grant identity can distinguish the two queue occurrences.
+  const playing = await catalog.prepareTrack(song.id, musicProfiles);
+  await catalog.update(playing.id, 'start', 0, false);
+  let queued;
+  try {
+    queued = await catalog.prepareNextTrack(song.id, musicProfiles, { positionMs: 0 });
+    assert.ok(queued.id && queued.id !== playing.id);
+    assert.equal(queued.mediaSourceId, playing.mediaSourceId);
+    assert.equal(queued.playMethod, 'DirectPlay');
+    assert.equal(digest(await bytes(queued)), hash);
+    await catalog.update(playing.id, 'progress', 15.75, false);
+    assert.equal(digest(await bytes(playing)), hash);
+  } finally { await catalog.update(playing.id, 'stop', 16, true); }
+  await play(queued, 0, 3, data => assert.equal(digest(data), hash));
+  t.diagnostic('Distinct queued grants survived simultaneous reads and the preceding stop');
   if (failures.length) throw new AggregateError(failures, 'One or more MP3 cues failed');
 }

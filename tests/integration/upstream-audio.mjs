@@ -7,7 +7,11 @@ async function deliveredTone(url) {
   // Discard AAC priming. Count positive zero crossings in decoded 48 kHz mono PCM.
   const { stdout } = await promisify(execFile)('ffmpeg', ['-nostdin', '-v', 'error', '-i', url, '-map', '0:a:0',
     '-ss', '0.25', '-t', '0.5', '-ac', '1', '-ar', '48000', '-f', 's16le', 'pipe:1'],
-  { windowsHide: true, timeout: 30000, encoding: 'buffer' }).catch(() => { throw Error('Could not decode the negotiated audio'); });
+  { windowsHide: true, timeout: 30000, encoding: 'buffer' }).catch(error => {
+    // Never include the invocation, input URL or query in a diagnostic.
+    const causes = String(error.stderr).match(/HTTP error \d{3}|Server returned \d{3}|Invalid data|Connection (?:refused|reset)|End of file|timed out|Stream map|Error opening|Unable to open|failed to open segment \d+/gi);
+    throw Error('Could not decode the negotiated audio (' + (causes?.join(', ') || error.signal || error.code) + ')');
+  });
   assert.ok(stdout.length >= 46080);
   let crossings = 0;
   for (let n = 2; n < stdout.length; n += 2) {
@@ -54,6 +58,8 @@ export async function verifyUpstreamAudio(t, { root, plugin, guest, storage, eve
       assert.equal(selected.audioIndex, track.index);
       assert.equal(selected.externalAudio, undefined);
       assert.equal(new URL(selected.url).origin, root.origin);
+      t.diagnostic('Reading server row ' + track.index + ' through ' + selected.playMethod + ' ' + selected.extension);
+      await reader.update(selected.id, 'start', 0, false, { audio: track.index });
       const hz = await deliveredTone(selected.url);
       t.diagnostic('Server row ' + track.index + ' delivered ' + hz + ' Hz');
       const row = rows.find(row => row.Index === track.index);
@@ -61,7 +67,7 @@ export async function verifyUpstreamAudio(t, { root, plugin, guest, storage, eve
       const expected = row.Codec === 'dts' ? 1200 : mka.includes(row) ? [480, 960][mka.indexOf(row)] :
         row.Path?.toLowerCase().endsWith('.flac') ? 660 : undefined;
       if (expected !== undefined) assert.ok(Math.abs(hz - expected) < 30, 'Unexpected tone for server row ' + track.index);
-      await reader.update(selected.id, 'stop', 0, true, { audio: track.index });
+      await reader.update(selected.id, 'stop', 0.75, true, { audio: track.index });
     }
   } finally { await reader.signOut(); }
 }
