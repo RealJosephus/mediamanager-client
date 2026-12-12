@@ -13,4 +13,6 @@ video=(-c:v libx264 -threads 1 -pix_fmt yuv420p -bf 0 -g 24 -sc_threshold 0 -b:v
 split=(-c:v libx264 -threads 1 -pix_fmt yuv420p -bf 0 -g 24 -movflags +faststart)
 "$1" "${inputs[@]}" -map 0:v "${split[@]}" split-high.mp4 \
   -map 1:v "${split[@]}" split-low.mp4 -map 2:a -c:a aac -movflags +faststart split-audio.mp4
-sha256sum master.m3u8 master.mpd variant*.m3u8 split-*.mp4
+"$1" -v error -y -f lavfi -i sine=frequency=440:sample_rate=44100:duration=2 -c:a flac first.flac
+"$1" -v error -y -f lavfi -i sine=frequency=880:sample_rate=48000:duration=5 -c:a flac second.flac
+sha256sum first.flac second.flac master.m3u8 master.mpd variant*.m3u8 split-*.mp4

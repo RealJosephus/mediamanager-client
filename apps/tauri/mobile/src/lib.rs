@@ -191,6 +191,19 @@ async fn select_library_video(
 }
 
 #[tauri::command]
+async fn queue_music(webview: Webview, revision: u64, url: String) -> Result<Value, String> {
+    if webview.label() != "player" {
+        return Err("Player window required".into());
+    }
+    call(
+        webview,
+        "queueMusic",
+        json!({ "revision": revision, "url": url }),
+    )
+    .await
+}
+
+#[tauri::command]
 async fn load_library_audio(
     webview: Webview,
     revision: u64,
@@ -359,6 +372,7 @@ pub fn run() {
             playback_track_delay,
             load_remote_subtitle,
             select_library_video,
+            queue_music,
             load_library_audio,
             save_headset_layout,
             enter_immersive,

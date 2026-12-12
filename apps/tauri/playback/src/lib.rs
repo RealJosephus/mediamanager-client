@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static NEXT_TRACK_REVISION: AtomicU64 = AtomicU64::new(1);
 mod foreground_mask;
 mod library_audio;
+mod music_queue;
 mod playback_filters;
 mod renditions;
 mod shaders;
@@ -20,6 +21,9 @@ pub struct NativePlayer<S> {
     track_revision: Cell<u64>,
     paused_audio_seek: Cell<Option<f64>>,
     playlist_entry: Cell<i64>,
+    music_mode: Cell<bool>,
+    queued_music: Cell<Option<(i64, u64)>>,
+    music_from: Cell<Option<u64>>,
     mask_assets: Option<foreground_mask::MaskAssets>,
     pending_error: RefCell<Option<String>>,
     shader_files: RefCell<Option<tempfile::TempDir>>,
@@ -35,6 +39,7 @@ pub struct NativePlayer<S> {
 #[derive(Debug)]
 pub struct PlaybackStatus {
     pub track_revision: u64,
+    pub music_from: Option<u64>,
     pub video_mask_providers: Vec<String>,
     pub video_shader_available: bool,
     pub buffering: bool,
@@ -218,6 +223,9 @@ impl<S> NativePlayer<S> {
             track_revision: Cell::new(0),
             paused_audio_seek: Cell::new(None),
             playlist_entry: Cell::new(-1),
+            music_mode: Cell::new(false),
+            queued_music: Cell::new(None),
+            music_from: Cell::new(None),
             mask_assets: None,
             pending_error: RefCell::new(None),
             shader_files: RefCell::new(None),
@@ -300,6 +308,7 @@ impl<S> NativePlayer<S> {
     }
 
     pub fn open(&self, source: &str) -> Result<(), String> {
+        self.leave_music_mode()?;
         self.command(&[
             "loadfile",
             source,
@@ -396,6 +405,7 @@ impl<S> NativePlayer<S> {
             Some(id) => options.push_str(&format!(",sid={id}")),
             None => {}
         }
+        self.leave_music_mode()?;
         self.set_paused(paused)?;
         self.command(&["loadfile", source, "replace", "-1", &options])?;
         self.set_track_revision(0);
@@ -522,6 +532,7 @@ impl<S> NativePlayer<S> {
     pub fn stop(&self) -> Result<(), String> {
         self.command(&["stop"])?;
         self.set_track_revision(0);
+        self.leave_music_mode()?;
         Ok(())
     }
 
@@ -765,6 +776,12 @@ impl<S> NativePlayer<S> {
                 self.set_track_revision(0);
                 let start = unsafe { &*event.data.cast::<mpv::mpv_event_start_file>() };
                 self.playlist_entry.set(start.playlist_entry_id);
+                self.music_from.set(
+                    self.queued_music
+                        .take()
+                        .filter(|(id, _)| *id == start.playlist_entry_id)
+                        .map(|(_, revision)| revision),
+                );
             }
             if event.event_id == mpv::mpv_event_id_MPV_EVENT_FILE_LOADED {
                 self.set_track_revision(NEXT_TRACK_REVISION.fetch_add(1, Ordering::Relaxed));
@@ -822,6 +839,7 @@ impl<S> NativePlayer<S> {
             playback_filters: self.refresh_playback_filters(),
             video_shader_available,
             track_revision: self.track_revision.get(),
+            music_from: self.music_from.get(),
             video_mask_providers: self.foreground_mask_providers(),
             buffering: self.property(c"paused-for-cache").as_deref() == Some("yes")
                 || self.property(c"seeking").as_deref() == Some("yes"),

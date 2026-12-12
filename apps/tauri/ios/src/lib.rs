@@ -218,6 +218,26 @@ pub unsafe extern "C" fn mm_ios_player_library_video(
 /// # Safety
 /// The caller serializes access to the live player and supplies a nul-terminated URL.
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn mm_ios_player_music_queue(
+    player: *mut IosPlayer,
+    revision: u64,
+    url: *const c_char,
+) -> bool {
+    let Some(player) = (unsafe { player.as_ref() }) else {
+        return false;
+    };
+    if url.is_null() {
+        return false;
+    }
+    let Ok(url) = (unsafe { CStr::from_ptr(url) }).to_str() else {
+        return false;
+    };
+    report(player.0.queue_music(revision, url))
+}
+
+/// # Safety
+/// The caller serializes access to the live player and supplies a nul-terminated URL.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mm_ios_player_library_audio(
     player: *mut IosPlayer,
     revision: u64,
@@ -383,6 +403,7 @@ pub unsafe extern "C" fn mm_ios_player_snapshot(
         let state = player.0.status();
         json!({
             "trackRevision": state.track_revision,
+            "musicFrom": state.music_from,
             "videoMaskProviders": state.video_mask_providers,
             "playbackFilters": state.playback_filters,
             "videoShaderAvailable": state.video_shader_available,

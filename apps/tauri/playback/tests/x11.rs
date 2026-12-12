@@ -214,6 +214,77 @@ fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
     check_tone(880)?;
     player.stop()?;
     until("the split resources did not close", || player.status().idle);
+
+    player.open_at(&format!("{url}/first.flac"), 0.0, true)?;
+    until("the first queued track did not open", || {
+        player.status().track_revision != 0
+    });
+    let first = player.status().track_revision;
+    assert!(
+        player
+            .queue_music(revision, &format!("{url}/second.flac"))
+            .is_err()
+    );
+    assert!(player.queue_music(first, "file:///local").is_err());
+    player.queue_music(first, &format!("{url}/first.flac"))?;
+    player.queue_music(first, "")?;
+    player.queue_music(first, &format!("{url}/second.flac"))?;
+    assert_eq!(player.status().track_revision, first);
+    let monitor = std::process::Command::new("timeout")
+        .args(["10", "sh", "-c",
+        "parec --device=tracks.monitor --rate=48000 --channels=1 --format=s16le --latency-msec=50 --raw | head -c 432000"])
+        .stdout(std::process::Stdio::piped()).spawn()?;
+    sleep(Duration::from_millis(200));
+    player.set_paused(false)?;
+    let output = monitor.wait_with_output()?;
+    assert!(output.status.success());
+    let pcm: Vec<_> = output
+        .stdout
+        .chunks_exact(2)
+        .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+        .collect();
+    let tones: Vec<_> = pcm
+        .chunks_exact(4800)
+        .map(|samples| {
+            samples
+                .windows(2)
+                .filter(|pair| pair[0] <= 0 && pair[1] > 0)
+                .count()
+        })
+        .collect();
+    let left = tones
+        .iter()
+        .rposition(|n| n.abs_diff(44) <= 1)
+        .expect("missing first track");
+    let right = tones
+        .iter()
+        .enumerate()
+        .skip(left + 1)
+        .find(|(_, n)| n.abs_diff(88) <= 1)
+        .expect("missing second track")
+        .0;
+    let mut silence = 0;
+    let mut longest = 0;
+    for sample in &pcm[left * 4800..(right + 1) * 4800] {
+        silence = if sample.unsigned_abs() < 32 {
+            silence + 1
+        } else {
+            0
+        };
+        longest = longest.max(silence);
+    }
+    println!(
+        "44.1 kHz to 48 kHz, longest quiet interval at transition: {longest} samples, crossings {tones:?}"
+    );
+    assert!(longest < 1200, "25 ms or longer dropout between tracks");
+    let next = player.status();
+    assert_eq!(next.music_from, Some(first));
+    assert_ne!(next.track_revision, first);
+    assert!(!next.paused && next.position.is_some_and(|p| p > 0.25));
+    assert!(player.queue_music(first, "").is_err());
+    player.queue_music(next.track_revision, "")?;
+    player.stop()?;
+    until("music output did not close", || player.status().idle);
     Ok(())
 }
 

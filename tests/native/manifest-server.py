@@ -14,7 +14,7 @@ assets = {"/" + path.name: path for path in root.iterdir() if path.is_file()}
 assets["/channel"] = assets["/master.m3u8"]
 assets["/manifest"] = assets["/master.mpd"]
 types = {".m3u8": "application/vnd.apple.mpegurl", ".mpd": "application/dash+xml",
-         ".ts": "video/mp2t", ".mp4": "video/mp4", ".m4s": "video/iso.segment"}
+         ".flac": "audio/flac", ".ts": "video/mp2t", ".mp4": "video/mp4", ".m4s": "video/iso.segment"}
 
 
 class Fixture(BaseHTTPRequestHandler):

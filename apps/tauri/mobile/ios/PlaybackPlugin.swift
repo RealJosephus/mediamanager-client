@@ -190,6 +190,14 @@ final class PlaybackPlugin: Plugin {
             return nil
         }
     }
+
+    @objc func queueMusic(_ invoke: Invoke) {
+        withPlayback(invoke) { player in
+            let args = try invoke.parseArgs(LibraryAudioArgs.self)
+            try player.queueMusic(revision: args.revision, url: args.url)
+            return nil
+        }
+    }
     @objc func loadLibraryAudio(_ invoke: Invoke) {
         withPlayback(invoke) { player in
             let args = try invoke.parseArgs(LibraryAudioArgs.self)

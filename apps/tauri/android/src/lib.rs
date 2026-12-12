@@ -498,6 +498,21 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_libraryVid
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_musicQueue(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    revision: jlong,
+    url: JString,
+) {
+    let result = (|| {
+        let url: String = env.get_string(&url).map_err(|e| e.to_string())?.into();
+        with_player(id, |p| p.queue_music(revision as u64, &url))
+    })();
+    checked(&mut env, result);
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_libraryAudio(
     mut env: JNIEnv,
     _: JClass,
@@ -543,6 +558,7 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_snapshot(
         let state = p.status();
         serde_json::to_string(&serde_json::json!({
             "trackRevision": state.track_revision,
+            "musicFrom": state.music_from,
             "videoMaskProviders": state.video_mask_providers,
             "playbackFilters": state.playback_filters,
             "videoShaderAvailable": state.video_shader_available,

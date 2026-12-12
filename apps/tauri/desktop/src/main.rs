@@ -119,6 +119,7 @@ struct Status {
     apple_silicon: bool,
     shader_adapter: Option<String>,
     track_revision: u64,
+    music_from: Option<u64>,
     buffering: bool,
     time: f64,
     duration: f64,
@@ -160,6 +161,7 @@ fn playback_status(window: WebviewWindow) -> Result<Status, String> {
                 apple_silicon: cfg!(all(target_os = "macos", target_arch = "aarch64")),
                 shader_adapter: state.player.shader_adapter(),
                 track_revision: status.track_revision,
+                music_from: status.music_from,
                 buffering: status.buffering,
                 time: status.position.unwrap_or_default(),
                 duration: status.duration.unwrap_or_default(),
@@ -339,6 +341,19 @@ fn select_library_video(window: WebviewWindow, revision: u64, url: String) -> Re
             return Err("Protected media".into());
         }
         state.player.select_library_video(revision, &url)
+    })
+}
+
+#[tauri::command]
+fn queue_music(window: WebviewWindow, revision: u64, url: String) -> Result<(), String> {
+    if window.label() != "player" {
+        return Err("Player window required".into());
+    }
+    with_player(|state| {
+        if state.protected_content {
+            return Err("Protected media".into());
+        }
+        state.player.queue_music(revision, &url)
     })
 }
 
@@ -533,6 +548,7 @@ fn main() {
             playback_track_delay,
             load_remote_subtitle,
             select_library_video,
+            queue_music,
             load_library_audio,
             open_network,
             choose_file,

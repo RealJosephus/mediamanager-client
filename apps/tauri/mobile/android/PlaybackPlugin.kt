@@ -716,6 +716,12 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         JSObject()
     }
 
+    @Command fun queueMusic(invoke: Invoke) = withVideo(invoke) { surface ->
+        val args = invoke.getArgs()
+        surface.queueMusic(args.getLong("revision"), args.getString("url"))
+        JSObject()
+    }
+
     @Command fun loadLibraryAudio(invoke: Invoke) = withVideo(invoke) { surface ->
         val args = invoke.getArgs()
         JSObject().apply { put("value", surface.loadLibraryAudio(args.getLong("revision"), args.getString("url"))) }
