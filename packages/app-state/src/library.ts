@@ -981,12 +981,13 @@ export function createLibraryHub(
       options: import('@mediamanager/plugin-sdk').SourceTrackOptions = { positionMs: 0 }): Promise<LibraryStream> {
       const session = musicSession(slotId);
       if (!session.prepareTrack || !session.update) throw new Error('unsupported');
-      const { positionMs, mediaSourceId, qualityId } = options;
-      if (!Number.isFinite(positionMs) || positionMs < 0 || positionMs > Number.MAX_SAFE_INTEGER / 10000 || qualityId === '')
+      const { positionMs, mediaSourceId, qualityId, trackDurationMs } = options;
+      if (!Number.isFinite(positionMs) || positionMs < 0 || positionMs > Number.MAX_SAFE_INTEGER / 10000 || qualityId === '' ||
+        (trackDurationMs !== undefined && (!Number.isFinite(trackDurationMs) || trackDurationMs <= 0 || trackDurationMs > Number.MAX_SAFE_INTEGER / 10000)))
         throw new Error('request');
       return preparePlayback(slotId, session, positionMs / 1000, async () => {
         if (qualityId && session.selectQuality) return session.selectQuality(qualityId, positionMs, {
-          itemId: trackId, audioProfiles: profiles, supported: profiles.map(profile => profile.contentType),
+          itemId: trackId, trackDurationMs, audioProfiles: profiles, supported: profiles.map(profile => profile.contentType),
           useDecoder: false, options: { mediaSourceId, qualityId },
         });
         const tier = qualityId ? undefined : await preferredTier('Music');

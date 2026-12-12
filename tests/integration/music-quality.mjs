@@ -45,7 +45,7 @@ export async function verifyMusicQuality(t, { catalog, file, origin, eventually,
     if (kind !== 'emby') assert.equal(original.qualities.some(option => option.id === 'mp3:320000'), false, 'stereo MP3 ceiling');
   });
   const select = (qualityId, positionMs) => catalog.prepareTrack(song.id, musicProfiles,
-    { positionMs, qualityId, mediaSourceId: original.mediaSourceId });
+    { positionMs, trackDurationMs: song.duration * 1000, qualityId, mediaSourceId: original.mediaSourceId });
   for (const [positionMs, rate, stop] of [[6125, 128000, 8], [14500, 96000, 14.5]]) {
     const encoded = await select('mp3:' + rate, positionMs);
     await play(encoded, positionMs / 1000, stop, data => {
@@ -63,7 +63,7 @@ export async function verifyMusicQuality(t, { catalog, file, origin, eventually,
         if (pcm.readInt16LE(i) <= 0 && pcm.readInt16LE(i + 2) > 0) cycles++;
       t.diagnostic(JSON.stringify({ positionMs, start, rate, negotiated: Number(bitrate?.[1]), duration, cycles }));
       assert.equal(Number(bitrate?.[1]), rate);
-      if (kind !== 'emby') assert.equal(start, Math.min(11000, positionMs));
+      assert.equal(start, Math.min(11000, positionMs));
       assert.ok(start >= 0 && start <= positionMs);
       assert.ok(Math.abs(duration + start / 1000 - 16) < 0.15, 'MP3 duration ' + duration + ' at origin ' + start);
       assert.ok(Math.abs(cycles - 880) <= 3, 'expected the second passage, measured ' + cycles + ' Hz');

@@ -91,7 +91,7 @@ test('music quality retains edition, position and pause across an ordered stop a
   await stopping;
   const stream = (await next.ready)!;
   assert.deepEqual(events.slice(-2), [[prepared.id, 'stop', 2.125, true],
-    ['prepare', 'one', track.id, { qualityId: 'low', mediaSourceId: 'edition', positionMs: 2125 }]]);
+    ['prepare', 'one', track.id, { qualityId: 'low', mediaSourceId: 'edition', positionMs: 2125, trackDurationMs: 4000 }]]);
   const position = musicTrackClock({ time: 0.5, paused: false, duration: 1.875, ended: false }, stream, 4);
   assert.equal(position.time, 2.625);
   assert.equal(position.duration, 4);

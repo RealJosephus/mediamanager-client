@@ -50,7 +50,9 @@ export function createMusicSessions(api: Pick<MusicLibraryApi, 'prepareTrack' | 
     let stopping: Promise<void> | undefined;
     const ready = run(async () => {
       if (closed) return;
-      stream = await api.prepareTrack(entry.track.id, profiles, entry.slotId, { ...selection, positionMs: position * 1000 });
+      const duration = entry.track.duration;
+      stream = await api.prepareTrack(entry.track.id, profiles, entry.slotId, { ...selection, positionMs: position * 1000,
+        trackDurationMs: duration > 0 && Number.isFinite(duration) ? duration * 1000 : undefined });
       return closed ? undefined : stream;
     });
     function stop(completed = false) {

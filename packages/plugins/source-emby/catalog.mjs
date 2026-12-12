@@ -1,5 +1,5 @@
 // @ts-check
-import { buildQualities, qualityBudget, musicBudget, musicQualities, musicTimelineStart } from '../library-quality.mjs';
+import { buildQualities, qualityBudget, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
 import { isManagementIdentity, authorizationHeader, clientName } from '../media-browser-auth.mjs';
@@ -532,7 +532,8 @@ export async function connectEmby({ address, username, password, deviceId, clien
         throw new Error('request');
       const canTranscodeAudio = policy?.EnableAudioPlaybackTranscoding !== false && profiles.some(profile => profile.contentType === 'audio/mpeg');
       const rate = musicBudget(options.qualityId, canTranscodeAudio, options.preferredTier);
-      const plan = { StartTimeTicks: ticks(position), MediaSourceId: options.mediaSourceId,
+      const start = options.qualityId === 'original' || !canTranscodeAudio ? ticks(position) : musicStartTicks(ticks(position), options.trackDurationMs);
+      const plan = { StartTimeTicks: start, MediaSourceId: options.mediaSourceId,
         MaxStreamingBitrate: rate ?? 2147483647, EnableDirectPlay: !rate || !options.qualityId, EnableDirectStream: false,
         EnableTranscoding: canTranscodeAudio, AllowAudioStreamCopy: rate ? false : undefined };
       await finish().catch(() => undefined);
@@ -1234,7 +1235,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     prepare: (itemId, position, supported, useDecoder, options) => client.prepare(itemId, position, [...supported], useDecoder, options),
     /** @param {string} id @param {number} positionMs @param {import('../../plugin-sdk/src/index.ts').SourceQualityRequest} selection */
     selectQuality: (id, positionMs, selection) => selection.audioProfiles
-      ? client.prepareTrack(selection.itemId, selection.audioProfiles, { qualityId: id, positionMs, mediaSourceId: selection.options.mediaSourceId })
+      ? client.prepareTrack(selection.itemId, selection.audioProfiles, { qualityId: id, positionMs, trackDurationMs: selection.trackDurationMs, mediaSourceId: selection.options.mediaSourceId })
       : client.prepare(selection.itemId, positionMs / 1000, [...selection.supported], selection.useDecoder,
         { ...selection.options, qualityId: id }),
     renewMatroskaWindows: client.renewMatroskaWindows,

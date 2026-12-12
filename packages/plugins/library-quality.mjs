@@ -117,6 +117,18 @@ export function mp3Ceiling(channels) {
   return channels === 1 ? 128000 : channels === 2 ? 256000 : 320000;
 }
 
+/**
+ * Older encoders seek literally, newer ones retain at least five seconds of input.
+ * Negotiate their common window without rewriting a server-issued URL.
+ * @param {number} requested
+ * @param {number | undefined} durationMs
+ */
+export function musicStartTicks(requested, durationMs) {
+  const ticks = Math.round(Number(durationMs) * 10000);
+  if (!Number.isSafeInteger(ticks) || ticks <= 0) return requested;
+  return Math.min(requested, Math.max(0, ticks - 50000000));
+}
+
 /** @param {URL} url @param {number} positionTicks @param {unknown} [runtimeTicks] */
 export function musicTimelineStart(url, positionTicks, runtimeTicks) {
   const values = [...url.searchParams].filter(([key]) => key.toLowerCase() === 'starttimeticks');

@@ -290,6 +290,8 @@ export interface SourcePreparedStream {
 export type SourceQualityTier = 'original' | 'ultra' | 'high' | 'medium' | 'low';
 
 export interface SourceTrackOptions {
+  /** Duration of the queued track, when the catalog has one. The requested position remains absolute. */
+  trackDurationMs?: number;
   preferredTier?: SourceQualityTier;
   positionMs: number;
   mediaSourceId?: string;
@@ -297,6 +299,7 @@ export interface SourceTrackOptions {
 }
 
 export interface SourceQualityRequest {
+  trackDurationMs?: number;
   /** Audio-only requests carry the negotiated music output profiles. */
   audioProfiles?: readonly SourceDirectAudioProfile[];
   itemId: string;

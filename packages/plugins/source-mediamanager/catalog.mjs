@@ -1,5 +1,5 @@
 // @ts-check
-import { buildQualities, qualityBudget, musicBudget, musicQualities, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
+import { buildQualities, qualityBudget, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { isManagementIdentity } from '../media-browser-auth.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 
@@ -520,7 +520,8 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         throw new Error('request');
       const canTranscodeAudio = policy?.EnableAudioPlaybackTranscoding !== false && profiles.some(profile => profile.contentType === 'audio/mpeg');
       const rate = musicBudget(options.qualityId, canTranscodeAudio, options.preferredTier);
-      const plan = { StartTimeTicks: ticks(position), MediaSourceId: options.mediaSourceId,
+      const start = options.qualityId === 'original' || !canTranscodeAudio ? ticks(position) : musicStartTicks(ticks(position), options.trackDurationMs);
+      const plan = { StartTimeTicks: start, MediaSourceId: options.mediaSourceId,
         MaxStreamingBitrate: rate ?? 2147483647, EnableDirectPlay: !rate || !options.qualityId, EnableDirectStream: false,
         EnableTranscoding: canTranscodeAudio, AllowAudioStreamCopy: rate ? false : undefined };
       await finish().catch(() => undefined);
@@ -1794,7 +1795,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     prepare: (itemId, position, supported, useDecoder, options) => client.prepare(itemId, position, [...supported], useDecoder, options),
     /** @param {string} id @param {number} positionMs @param {import('../../plugin-sdk/src/index.ts').SourceQualityRequest} selection */
     selectQuality: (id, positionMs, selection) => selection.audioProfiles
-      ? client.prepareTrack(selection.itemId, selection.audioProfiles, { qualityId: id, positionMs, mediaSourceId: selection.options.mediaSourceId })
+      ? client.prepareTrack(selection.itemId, selection.audioProfiles, { qualityId: id, positionMs, trackDurationMs: selection.trackDurationMs, mediaSourceId: selection.options.mediaSourceId })
       : client.prepare(selection.itemId, positionMs / 1000, [...selection.supported], selection.useDecoder,
         { ...selection.options, qualityId: id }),
     /** @param {string} sessionId @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {{ audio?: number, subtitle?: number }} [tracks] */

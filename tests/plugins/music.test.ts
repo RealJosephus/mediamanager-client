@@ -58,6 +58,7 @@ for (const { name, connect } of sources) {
     const sessionId = 'c'.repeat(32), token = 'music-account';
     const queries: URL[] = [], reports: { path: string; body: Record<string, unknown> }[] = [];
     let response: 'direct' | 'transcode' | 'foreign' = 'direct';
+    let expectedEncoderStart = 33125678;
     const client = await connect({ address: 'https://music.example/base', username: 'Listener', password: '' }, {
       locale: 'en-US', deviceId: 'music-device', appVersion: '1', storage: createScopedStorage(createMemoryBackend(), 'music', 'slot'),
       fetch: async (input, init) => {
@@ -108,7 +109,7 @@ for (const { name, connect } of sources) {
             const plan = name === 'Emby' ? Object.fromEntries(params) : body;
             assert.equal(rate, 128000);
             assert.equal(Number(plan.MaxStreamingBitrate), rate);
-            assert.equal(Number(plan.StartTimeTicks), 33125678);
+            assert.equal(Number(plan.StartTimeTicks), expectedEncoderStart);
             assert.equal(plan.MediaSourceId, alternate);
             assert.equal(String(plan.EnableDirectPlay), 'false');
             assert.equal(String(plan.AllowAudioStreamCopy), 'false');
@@ -119,7 +120,7 @@ for (const { name, connect } of sources) {
             { Type: 'Video', Codec: 'mjpeg', Index: 0, IsAttachedPic: true }] };
           return Response.json({ PlaySessionId: sessionId, MediaSources: [{ ...source, SupportsDirectPlay: response === 'direct',
             SupportsTranscoding: true, TranscodingContainer: 'mp3', TranscodingUrl: response === 'foreign'
-              ? 'https://foreign.example/audio/' + song + '/stream.mp3' : '/Audio/' + song + '/stream.mp3?PlaySessionId=' + sessionId + (rate ? '&StartTimeTicks=33125678' : '') }] });
+              ? 'https://foreign.example/audio/' + song + '/stream.mp3' : '/Audio/' + song + '/stream.mp3?PlaySessionId=' + sessionId + (rate ? '&StartTimeTicks=' + expectedEncoderStart : '') }] });
         }
         if (path.startsWith('Sessions/Playing') || path === 'Videos/ActiveEncodings') {
           reports.push({ path, body });
@@ -175,6 +176,15 @@ for (const { name, connect } of sources) {
     assert.equal(locked.timelineStartMs, 3312.5678);
     assert.equal(locked.qualities[0]?.id, 'original');
     await client.update!(locked.id, 'stop', 3.3125678, true);
+    for (const [duration, start] of [[16000, 11000], [4750, 0]] as const) {
+      expectedEncoderStart = start * 10000;
+      const at = duration - 1500;
+      const tail = await client.selectQuality!('mp3:128000', at, { ...selection, trackDurationMs: duration });
+      assert.equal(tail.timelineStartMs, start);
+      await client.update!(tail.id, 'start', at / 1000, true);
+      assert.equal(reports.at(-1)?.body.PositionTicks, at * 10000);
+      await client.update!(tail.id, 'stop', at / 1000, true);
+    }
     await assert.rejects(client.selectQuality!('mp3:42', 0, selection), /unsupported/);
     await assert.rejects(client.selectQuality!('mp3:128000', 0, { ...selection,
       audioProfiles: musicProfiles.filter(entry => entry.contentType !== 'audio/mpeg') }), /forbidden/);
