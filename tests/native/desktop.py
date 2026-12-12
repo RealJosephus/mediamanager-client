@@ -1,5 +1,6 @@
 """Exercise the installed GTK WebView and mpv together on a composited X11 desktop."""
 import json
+import os
 import re
 import subprocess
 import sys
@@ -7,6 +8,7 @@ import time
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Thread
 
 from PIL import ImageGrab
@@ -78,6 +80,15 @@ def click(x_fraction=None, right=None):
 
 class Page(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/download" and "login=local" in self.headers.get("Cookie", ""):
+            data = b"authenticated response"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition", 'attachment; filename="signed.bin"')
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if self.path not in ["/start", "/child"]:
             self.send_error(404)
             return
@@ -89,8 +100,20 @@ class Page(BaseHTTPRequestHandler):
         if (!('__TAURI_INTERNALS__' in window) && !('__TAURI__' in window) && !('ipc' in window)) {
             if (CHILD) {
                 if (localStorage.marker === 'shared') document.body.style.background = '#ff00ff';
+                const link = document.querySelector('a');
+                link.removeAttribute('target');
+                link.href = '/download';
+                link.download = 'signed.bin';
+                link.style.right = '50%';
+                const blob = link.cloneNode();
+                blob.style.left = '50%';
+                blob.style.right = '0';
+                blob.download = 'chunks.bin';
+                blob.href = URL.createObjectURL(new Blob(['first', new Uint8Array(131072), 'last']));
+                document.body.appendChild(blob);
             } else {
                 localStorage.marker = 'shared';
+                document.cookie = 'login=local; SameSite=Strict; Path=/';
                 history.pushState({}, '', '/spa');
                 document.body.style.background = '#00ff00';
             }
@@ -124,6 +147,11 @@ def exercise_workspace():
             command("xdotool", "mousemove", str(x + w // 2), str(y + h // 2), "click", "1")
             wait_for("Popup did not open in a child tab sharing the profile", magenta_pixel)
             assert not find_window("^Viewport$"), "A separate popup window escaped the workspace"
+            for name, pos, content in [("signed.bin", 1, b"authenticated response"), ("chunks.bin", 3, b"first" + bytes(131072) + b"last")]:
+                command("xdotool", "mousemove", str(x + w * pos // 4), str(y + h // 2), "click", "1")
+                wait_for("Missing engine download " + name,
+                         lambda: any(path.read_bytes() == content for path in downloads.rglob(name)))
+                assert len(list(downloads.rglob(name))) == 1, "Download routed to more than one tab"
             command("xdotool", "mousemove", str(x + 40), str(y + 26), "click", "1")
             wait_for("The workspace did not release its web surface", lambda: not workspace_ready() and not magenta_pixel())
         finally:
@@ -132,7 +160,11 @@ def exercise_workspace():
 
 fixture = Path(sys.argv[2]).resolve()
 wait_for_desktop()
-process = subprocess.Popen([sys.argv[1], "--software-gpu", str(fixture)])
+config = TemporaryDirectory()
+downloads = Path(config.name) / "Downloads"
+downloads.mkdir()
+(Path(config.name) / "user-dirs.dirs").write_text(f'XDG_DOWNLOAD_DIR="{downloads}"\n')
+process = subprocess.Popen([sys.argv[1], "--software-gpu", str(fixture)], env={**os.environ, "XDG_CONFIG_HOME": config.name})
 try:
     window = wait_for("The React controls did not receive the native file", lambda: find_window(re.escape(fixture.name) + r" \| MediaManager$"))
     command("xdotool", "windowactivate", "--sync", window)
@@ -169,3 +201,4 @@ finally:
                 raise AssertionError(f"Desktop player did not exit cleanly after Alt+F4 (code {exit_code})")
         if not sys.exc_info()[0] and exit_code != 0:
             raise AssertionError(f"Desktop player exited with non-zero status {exit_code}")
+    config.cleanup()

@@ -1,4 +1,4 @@
-import type { ScopedStorage, WebEngineController, WebEngineProfile, WebEngineTabViewport } from '@mediamanager/plugin-sdk';
+import type { ScopedStorage, WebEngineController, WebEngineProfile, WebEngineTabViewport, WorkspaceDownloadItem } from '@mediamanager/plugin-sdk';
 
 export interface ViewportBounds { x: number; y: number; width: number; height: number }
 export interface WebEngineTransport {
@@ -99,6 +99,14 @@ export async function createWebEngine(transport: WebEngineTransport) {
       if (value === null) await data.delete(name);
       else await data.set(name, value);
     },
+    async listDownloads(profileId) {
+      if (!profiles.has(profileId)) throw Error('Unknown profile');
+      return transport.request<WorkspaceDownloadItem[]>({ operation: 'downloads', profileId });
+    },
+    async forgetDownload(profileId, id) {
+      if (!profiles.has(profileId) || !validId(id)) throw Error('Unknown download');
+      await transport.request({ operation: 'forgetDownload', profileId, id });
+    },
     async openTab({ profileId = 'default', url }) {
       const profile = profiles.get(profileId);
       if (!profile) throw Error('Unknown profile');
@@ -143,6 +151,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
   };
   return {
     controller: Object.freeze(controller),
+    ownsProfile: (id: string) => profiles.has(id),
     async present(tabId?: string, bounds?: ViewportBounds) {
       if (tabId) tab(tabId);
       const next = JSON.stringify(bounds);

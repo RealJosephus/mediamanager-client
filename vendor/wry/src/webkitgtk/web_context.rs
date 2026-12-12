@@ -117,6 +117,7 @@ pub trait WebContextExt {
 
   fn register_download_handler(
     &mut self,
+    owner: &WebView,
     download_started_callback: Option<Box<dyn FnMut(String, &mut PathBuf) -> bool>>,
     download_completed_callback: Option<Rc<dyn Fn(String, Option<PathBuf>, bool) + 'static>>,
   );
@@ -304,6 +305,7 @@ impl WebContextExt for super::WebContext {
 
   fn register_download_handler(
     &mut self,
+    owner: &WebView,
     download_started_handler: Option<Box<dyn FnMut(String, &mut PathBuf) -> bool>>,
     download_completed_handler: Option<Rc<dyn Fn(String, Option<PathBuf>, bool) + 'static>>,
   ) {
@@ -311,7 +313,13 @@ impl WebContextExt for super::WebContext {
 
     let download_started_handler = Rc::new(RefCell::new(download_started_handler));
 
+    let owner = owner.downgrade();
     context.connect_download_started(move |_context, download| {
+      // The context broadcasts every download to every tab using this store.
+      let Some(owner) = owner.upgrade() else { return };
+      if download.web_view().as_ref() != Some(&owner) {
+        return;
+      }
       // Failure belongs to this download, not every download in the context.
       let failed = Rc::new(RefCell::new(false));
       let download_started_handler = download_started_handler.clone();

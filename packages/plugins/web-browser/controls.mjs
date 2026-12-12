@@ -21,7 +21,7 @@ function tree(tabs) {
 }
 
 export function controls(state, ui) {
-  const { activeTabId, tabs, profiles, bookmarks, history, activeProfileId } = state;
+  const { activeTabId, tabs, profiles, bookmarks, history, downloads, activeProfileId } = state;
   const tab = tabs.find(item => item.tabId === activeTabId);
   const profile = profiles.find(item => item.profileId === activeProfileId);
   const panel = ui.panel || (!tab ? 'new' : undefined);
@@ -40,6 +40,7 @@ export function controls(state, ui) {
       section('new', 'New tab'), section('tabs', 'Tabs (' + tabs.length + ')'),
       ...(tab ? [button('edit', saved ? 'Edit bookmark' : 'Save page', { id: saved?.id })] : []),
       section('bookmarks', 'Bookmarks'), section('history', 'History'),
+      section('downloads', downloads.length ? 'Downloads (' + downloads.length + ')' : 'Downloads'),
       ...(tab && !panel ? [button('find', 'Find', {}, { pressed: ui.finding })] : []),
       section('profiles', (profile.ephemeral ? 'Private · ' : 'Profile · ') + profile.label),
     ],
@@ -107,6 +108,25 @@ export function controls(state, ui) {
       empty = bookmarks.length ? 'No matching bookmarks.' : 'Save a page to add it here.';
       break;
     }
+    case 'downloads':
+      title = 'Downloads';
+      empty = 'Files saved from this profile will appear here.';
+      actions.push(button('clearDownloads', 'Clear list', {}, {
+        disabled: !downloads.some(item => item.status !== 'downloading'),
+        confirmation: 'Remove finished transfers from the list and keep the files on this device?',
+      }));
+      for (const item of downloads) {
+        const { id, profileId, fileName, receivedBytes, status } = item;
+        const options = [];
+        if (status === 'completed' && item.playableInClient) options.push(button('play', 'Play', {},
+          { download: { id, profileId, operation: 'play' } }));
+        if (status !== 'downloading') options.push(button('forgetDownload', 'Remove from list', { id }));
+        if (status === 'completed') options.push(button('forgetDownload', 'Delete file', { id },
+          { download: { id, profileId, operation: 'delete' } }));
+        rows.push({ key: id, title: fileName, detail: [status, receivedBytes.toLocaleString(ui.locale) + ' bytes', item.url].join(' · '),
+          actions: options });
+      }
+      break;
     case 'history':
       title = 'History';
       for (const [label, payload] of [['Last hour', { hours: 1 }], ['Last day', { hours: 24 }], ['All visits', {}],

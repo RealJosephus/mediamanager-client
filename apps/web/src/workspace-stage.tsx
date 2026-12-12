@@ -8,7 +8,8 @@ type Execute = (action: WorkspaceAction, data?: Record<string, string>) => void;
 
 function Controls({ actions, run }: { actions?: readonly WorkspaceAction[]; run: Execute }) {
   return actions?.map((action, index) => <button key={action.id + '-' + index} type="button" disabled={action.disabled}
-    aria-pressed={action.pressed} onClick={() => run(action)}>{action.label}</button>);
+    aria-pressed={action.pressed} onClick={() => run(action)}>{action.download
+      ? action.download.operation === 'play' ? 'Play in player' : 'Delete file' : action.label}</button>);
 }
 
 function Fields({ form, run }: { form: WorkspaceForm; run: Execute }) {
@@ -132,9 +133,32 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave }: {
   }, [tabId, !!ui?.tools, !!error, !!snapshot]);
   const run: Execute = (action, data) => {
     if (action.disabled) return;
-    if (action.confirmation) setConfirm({ action, data });
+    if (action.download) {
+      const confirmation = action.download.operation === 'delete'
+        ? 'Permanently delete this downloaded file from the device?' : 'Leave this workspace and play the downloaded file?';
+      setConfirm({ action: { ...action, confirmation }, data });
+    } else if (action.confirmation) setConfirm({ action, data });
     else dispatch.current(action, data);
   };
+  async function accept() {
+    if (!confirm) return;
+    const { action, data } = confirm;
+    const file = action.download;
+    setConfirm(undefined);
+    if (file) {
+      try {
+        const active = owner.current;
+        if (!active) return;
+        await active.download(file.profileId, file.id, file.operation);
+        if (file.operation === 'play') {
+          lifetime.current?.abort();
+          onLeave();
+          return;
+        }
+      } catch (reason) { setError(String(reason)); return; }
+    }
+    dispatch.current(action, data);
+  }
   async function leave() {
     setLeaving(true);
     const active = owner.current;
@@ -159,7 +183,7 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave }: {
     {confirm ? <section role="alertdialog" aria-label="Confirm action">
       <h2>{confirm.action.confirmation}</h2>
       <button onClick={() => setConfirm(undefined)} autoFocus>Cancel</button>
-      <button onClick={() => { dispatch.current(confirm.action, confirm.data); setConfirm(undefined); }}>Confirm</button>
+      <button onClick={() => void accept()}>Confirm</button>
     </section> : <>
       {ui && <nav><Controls actions={ui.actions} run={run} /></nav>}
       {ui?.tools && <Fields key={ui.tools.key} form={ui.tools} run={run} />}

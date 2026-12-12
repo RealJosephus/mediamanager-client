@@ -74,6 +74,11 @@ export function nativeWebStage(scope: string) {
       if (stages.active !== owner) throw Error('This stage has closed');
       return request<T>(command);
     }),
+    playDownload: (profileId: string, id: string) => runNative(async () => {
+      if (stages.active !== owner) throw Error('This stage has closed');
+      await request({ operation: 'playDownload', profileId, id });
+      await stages.synchronize(local);
+    }),
     close: () => runNative(() => stages.release(owner)),
   };
 }

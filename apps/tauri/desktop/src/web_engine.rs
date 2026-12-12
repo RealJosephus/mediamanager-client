@@ -1,5 +1,6 @@
 //! Web content lives in raw Wry views. They have no Tauri webview, URL schemes,
 //! IPC handler, initialization script or access to the player's WebContext.
+mod downloads;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -75,6 +76,21 @@ pub(super) enum Request {
     },
     DeleteProfile {
         profile_id: String,
+    },
+    Downloads {
+        profile_id: String,
+    },
+    ForgetDownload {
+        profile_id: String,
+        id: String,
+    },
+    PlayDownload {
+        profile_id: String,
+        id: String,
+    },
+    DeleteDownload {
+        profile_id: String,
+        id: String,
     },
     Shutdown,
 }
@@ -173,6 +189,7 @@ struct Partition {
 struct SystemWebViewBackend {
     tabs: HashMap<String, Tab>,
     partitions: HashMap<String, Partition>,
+    transfers: HashMap<String, downloads::Transfers>,
     visible: Option<String>,
     scope: Option<String>,
     #[cfg(target_os = "linux")]
@@ -213,6 +230,7 @@ impl SystemWebViewBackend {
         self.visible = None;
         self.tabs.clear();
         self.partitions.clear();
+        self.transfers.clear();
         self.scope = None;
     }
 
@@ -275,9 +293,8 @@ impl SystemWebViewBackend {
             .with_visible(false)
             .with_focused(false)
             .with_devtools(false)
-            .with_navigation_handler(|url| permitted_url(&url).is_some())
+            .with_navigation_handler(|url| downloads::allowed(&url))
             .with_permission_handler(|_| wry::PermissionResponse::Deny)
-            .with_download_started_handler(|_, _| false)
             .with_document_title_changed_handler(move |value| {
                 title.borrow_mut().title = value.chars().take(512).collect();
             })
@@ -298,6 +315,15 @@ impl SystemWebViewBackend {
                     state.crashed = false;
                 }
             });
+        let builder = self
+            .transfers
+            .entry(profile.id.clone())
+            .or_default()
+            .attach(
+                builder,
+                downloads::directory(window, &key)?,
+                profile.id.clone(),
+            );
         #[cfg(windows)]
         let builder = {
             use wry::WebViewBuilderExtWindows;
@@ -389,6 +415,7 @@ impl SystemWebViewBackend {
     fn discard(&mut self, id: &str) {
         self.tabs.retain(|_, t| t.profile != id);
         self.partitions.remove(id);
+        self.transfers.remove(id);
         if self
             .visible
             .as_ref()
@@ -518,6 +545,34 @@ impl SystemWebViewBackend {
                 }
                 #[cfg(windows)]
                 let _ = key;
+            }
+            Downloads { profile_id } => {
+                self.key(&profile_id)?;
+                return match self.transfers.get(&profile_id) {
+                    Some(items) => items.list(),
+                    None => Ok(json!([])),
+                };
+            }
+            ForgetDownload { profile_id, id } => {
+                if let Some(items) = self.transfers.get(&profile_id) {
+                    items.forget(&id)?;
+                }
+            }
+            DeleteDownload { profile_id, id } => {
+                let root = downloads::directory(window, &self.key(&profile_id)?)?;
+                let file = downloads::resolve(&root, &id, false)?;
+                std::fs::remove_file(file).map_err(error)?;
+                let _ = std::fs::remove_dir(root.join(&id));
+                if let Some(items) = self.transfers.get(&profile_id) {
+                    items.forget(&id)?;
+                }
+            }
+            PlayDownload { profile_id, id } => {
+                let root = downloads::directory(window, &self.key(&profile_id)?)?;
+                let file = downloads::resolve(&root, &id, true)?;
+                self.present(window, None, None)?;
+                super::open(&file)?;
+                self.reset();
             }
             Shutdown => self.reset(),
         }

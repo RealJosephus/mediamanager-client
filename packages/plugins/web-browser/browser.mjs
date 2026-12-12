@@ -26,7 +26,7 @@ export async function openWorkspace(_values, context) {
   if (!engine) throw Error('A web engine is required');
   let profiles = await engine.listProfiles();
   let activeProfileId = 'default', activeTabId, panel, editId, query = '', folder = '', finding = false, findText = '';
-  let tabs = [], bookmarks = [], history = [], search = 'DuckDuckGo';
+  let tabs = [], bookmarks = [], history = [], downloads = [], search = 'DuckDuckGo';
   let disposed = false;
   const live = new Set();
   const current = () => tabs.find(t => t.tabId === activeTabId);
@@ -69,8 +69,8 @@ export async function openWorkspace(_values, context) {
   async function switchProfile(profileId) {
     const profile = profiles.find(p => p.profileId === profileId);
     if (!profile || (!profile.ephemeral && !profile.builtInDefault && !engine.namedProfiles)) throw Error('Profile unavailable');
-    const [session, items, visits] = await Promise.all([
-      read(profileId, 'session', {}), read(profileId, 'bookmarks', []), read(profileId, 'history', []),
+    const [session, items, visits, files] = await Promise.all([
+      read(profileId, 'session', {}), read(profileId, 'bookmarks', []), read(profileId, 'history', []), read(profileId, 'downloads', []),
     ]);
     if (activeProfileId !== profileId) {
       await engine.hibernateInactiveProfiles(profileId);
@@ -80,6 +80,7 @@ export async function openWorkspace(_values, context) {
     search = Object.hasOwn(engines, session.search) ? session.search : 'DuckDuckGo';
     bookmarks = items;
     history = visits;
+    downloads = files;
     tabs = (session.tabs ?? []).map(t => ({ ...t, profileId, loading: false, canGoBack: false, canGoForward: false,
       adblockPaused: false, scriptsPaused: false }));
     activeTabId = session.activeTabId;
@@ -163,6 +164,28 @@ export async function openWorkspace(_values, context) {
     for (const url of popups) await open(url, tab.tabId);
   }
 
+  async function transfers() {
+    const incoming = await engine.listDownloads(activeProfileId);
+    let dirty = false;
+    for (const item of incoming) {
+      const previous = downloads.find(row => row.id === item.id);
+      if (!previous) {
+        downloads.unshift({ ...item, startedAt: Date.now() });
+        dirty = true;
+      } else {
+        if (previous.status !== item.status) dirty = true;
+        Object.assign(previous, item);
+      }
+    }
+    for (const item of downloads) {
+      if (item.status === 'downloading' && !incoming.some(row => row.id === item.id)) {
+        item.status = 'failed';
+        dirty = true;
+      }
+    }
+    if (dirty) await write('downloads', downloads);
+  }
+
   async function act(action, data) {
     const tab = current();
     switch (action) {
@@ -241,6 +264,19 @@ export async function openWorkspace(_values, context) {
         history = history.filter(item => item.id !== data.id);
         await write('history', history);
         break;
+      case 'forgetDownload': {
+        const item = downloads.find(row => row.id === data.id);
+        if (!item || item.status === 'downloading') throw Error('Download unavailable');
+        await engine.forgetDownload(activeProfileId, item.id);
+        downloads = downloads.filter(row => row !== item);
+        await write('downloads', downloads);
+        break;
+      }
+      case 'clearDownloads':
+        for (const item of downloads) if (item.status !== 'downloading') await engine.forgetDownload(activeProfileId, item.id);
+        downloads = downloads.filter(item => item.status === 'downloading');
+        await write('downloads', downloads);
+        break;
       case 'clearVisits': {
         const since = data.hours ? Date.now() - data.hours * 3600000 : 0;
         history = history.filter(item => item.visitedAt < since || (data.site && new URL(item.url).hostname !== data.site));
@@ -252,7 +288,7 @@ export async function openWorkspace(_values, context) {
   }
 
   function snapshot() {
-    const state = { activeProfileId, profiles, activeTabId, bookmarks, history, downloads: [], searchQuery: query,
+    const state = { activeProfileId, profiles, activeTabId, bookmarks, history, downloads, searchQuery: query,
       tabs: tabs.map(t => ({ tabId: t.tabId, parentTabId: t.parentTabId, profileId: t.profileId, url: t.url, title: t.title,
         loading: t.loading, canGoBack: t.canGoBack || t.cursor > 0, canGoForward: t.canGoForward || t.cursor + 1 < t.stack.length,
         adblockPaused: t.adblockPaused, scriptsPaused: t.scriptsPaused, crashed: t.crashed })) };
@@ -265,6 +301,7 @@ export async function openWorkspace(_values, context) {
     async getSnapshot() {
       if (disposed) throw Error('Workspace closed');
       await refresh();
+      if (tabs.length || downloads.length) await transfers();
       return snapshot();
     },
     async executeAction(action, data = {}) {

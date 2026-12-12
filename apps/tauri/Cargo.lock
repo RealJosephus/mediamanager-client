@@ -1997,6 +1997,7 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
+ "uuid",
  "webpki-roots",
  "webview2-com",
  "windows",

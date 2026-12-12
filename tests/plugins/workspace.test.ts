@@ -15,6 +15,7 @@ function environment() {
     async clear(slot) { for (const key of await storage(slot).listKeys()) await storage(slot).delete(key); },
     async request<T>(command: Record<string, unknown>) {
       commands.push(command);
+      if (command.operation === 'downloads') return [] as T;
       const id = command.tabId as string;
       if (command.operation === 'open') pages.set(id, { url: command.url as string,
         profile: (command.profile as { id: string }).id, popups: [], crashed: false });
@@ -137,4 +138,29 @@ test('viewport authority rejects unknown profiles, stale tabs, host schemes and 
   await assert.rejects(present(view.tabId));
   await assert.rejects(controller.readTab(view.tabId));
   assert.deepEqual(commands.map(c => c.operation), ['open', 'present', 'close']);
+});
+
+test('download metadata follows the owning profile and removing a record never deletes the file', async () => {
+  const { transport, commands } = environment();
+  const send = transport.request;
+  const file = { id: 'a'.repeat(32), profileId: 'default', fileName: 'movie.mp4', url: 'blob:https://example.org/id',
+    status: 'downloading', receivedBytes: 512, playableInClient: false };
+  transport.request = async <T>(command: Record<string, unknown>) => {
+    if (command.operation === 'downloads') return (command.profileId === 'default' ? [{ ...file }] : []) as T;
+    return send<T>(command);
+  };
+  const { session } = await packaged(transport);
+  await session.executeAction('go', { address: 'example.org' });
+  assert.equal((await session.getSnapshot()).downloads[0]?.receivedBytes, 512);
+  await assert.rejects(session.executeAction('forgetDownload', { id: file.id }));
+  Object.assign(file, { receivedBytes: 1024, status: 'completed', playableInClient: true });
+  await session.getSnapshot();
+  const panel = await session.executeAction('panel', { name: 'downloads' });
+  assert.equal(panel.controls?.panel?.rows[0]?.actions[0]?.download?.operation, 'play');
+  assert.equal((await session.executeAction('createProfile', { ephemeral: true })).downloads.length, 0);
+  await session.executeAction('profile', { id: 'default' });
+  assert.equal((await session.executeAction('clearDownloads')).downloads.length, 0);
+  assert.ok(commands.some(c => c.operation === 'forgetDownload'));
+  assert.ok(!commands.some(c => c.operation === 'deleteDownload'));
+  await session.dispose();
 });

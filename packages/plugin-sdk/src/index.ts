@@ -909,6 +909,8 @@ export interface WebEngineController {
   deleteProfile(profileId: string): Promise<void>;
   getProfileValue(profileId: string, key: string): Promise<string | null>;
   setProfileValue(profileId: string, key: string, value: string | null): Promise<void>;
+  listDownloads(profileId: string): Promise<readonly WorkspaceDownloadItem[]>;
+  forgetDownload(profileId: string, id: string): Promise<void>;
   openTab(input: { profileId?: string; url: string }): Promise<WebEngineTabViewport>;
   navigateTab(tabId: string, url: string): Promise<WebEngineTabViewport>;
   readTab(tabId: string): Promise<{ view: WebEngineTabViewport; popups: readonly string[] }>;
@@ -949,6 +951,7 @@ export interface WorkspaceDownloadItem {
   totalBytes?: number;
   status: 'downloading' | 'completed' | 'cancelled' | 'failed';
   playableInClient: boolean;
+  startedAt?: number;
 }
 
 /** Data-only controls. Only the owning plugin interprets actions and field names. */
@@ -959,6 +962,8 @@ export interface WorkspaceAction {
   disabled?: boolean;
   pressed?: boolean;
   confirmation?: string;
+  /** Resolved by the host on a user gesture, never by a worker RPC. */
+  download?: { profileId: string; id: string; operation: 'play' | 'delete' };
 }
 
 export interface WorkspaceForm {

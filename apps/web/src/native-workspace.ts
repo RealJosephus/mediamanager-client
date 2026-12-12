@@ -132,6 +132,12 @@ export async function nativeWorkspaces(host: LibraryHost) {
         return {
           session,
           present: engine?.present,
+          async download(profileId: string, id: string, operation: 'play' | 'delete') {
+            if (!stage || !engine?.ownsProfile(profileId) || !/^[0-9a-f]{32}$/.test(id)) throw Error('Invalid download');
+            if (operation === 'play') return stage.playDownload(profileId, id);
+            if (operation !== 'delete') throw Error('Operation unavailable');
+            await stage.request({ operation: 'deleteDownload', profileId, id });
+          },
           async close() {
             try { await session?.dispose(); }
             finally { await shutdown(); }
