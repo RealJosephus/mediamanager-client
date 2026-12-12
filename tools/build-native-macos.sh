@@ -20,6 +20,7 @@ apply_patch() {
 }
 
 bash "$(dirname "$patches")/patch-mpv-moltenvk.sh" "$work"
+apply_patch "$work/ffmpeg" "$patches/ffmpeg-dash-seek.patch"
 apply_patch "$work/mpv" "$patches/mpv-mkv-subtitle-seek.patch"
 apply_patch "$work/mpv" "$patches/mpv-file-track-selection.patch"
 apply_patch "$work/mpv" "$patches/mpv-playback-filter-probes.patch"

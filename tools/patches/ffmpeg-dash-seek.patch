@@ -1,0 +1,59 @@
+diff --git a/libavformat/dashdec.c b/libavformat/dashdec.c
+--- a/libavformat/dashdec.c
++++ b/libavformat/dashdec.c
+@@ -2398,10 +2398,21 @@ static int dash_close(AVFormatContext *s)
+-static int dash_seek(AVFormatContext *s, struct representation *pls, int64_t seek_pos_msec, int flags, int dry_run)
++static int dash_seek(AVFormatContext *s, struct representation *pls, int64_t seek_pos_msec, int flags)
+ {
+     int ret = 0;
+     int i = 0;
+     int j = 0;
+     int64_t duration = 0;
++    // The client may switch renditions and seek before the next packet read.
++    // In that case ctx still represents the old selection. Opening the new
++    // stream later via catch-up can skip the requested segment when probing
++    // the old stream has already advanced its sequence number.
++    int dry_run = pls->assoc_stream && pls->assoc_stream->discard == AVDISCARD_ALL;
++
++    pls->is_restart_needed = 0;
++    if (dry_run && pls->ctx) {
++        close_demux_for_component(pls);
++        ff_format_io_close(pls->parent, &pls->input);
++    }
+ 
+     av_log(pls->parent, AV_LOG_VERBOSE, "DASH seek pos[%"PRId64"ms] %s\n",
+            seek_pos_msec, dry_run ? " (dry)" : "");
+ 
+@@ -2411,6 +2422,12 @@ static int dash_seek(AVFormatContext *s, struct representation *pls, int64_t seek_pos_msec, int flags)
+         pls->cur_seg_offset = 0;
+         if (dry_run)
+             return 0;
++        if (!pls->ctx) {
++            pls->init_sec_buf_read_offset = 0;
++            ret = reopen_demux_for_component(s, pls);
++            if (ret < 0)
++                return ret;
++        }
+         ff_read_frame_flush(pls->ctx);
+         return av_seek_frame(pls->ctx, -1, seek_pos_msec * 1000, flags);
+     }
+@@ -2474,16 +2491,16 @@ static int dash_read_seek(AVFormatContext *s, int stream_index, int64_t timestamp, int flags)
+     /* Seek in discarded streams with dry_run=1 to avoid reopening them */
+     for (i = 0; i < c->n_videos; i++) {
+         if (!ret)
+-            ret = dash_seek(s, c->videos[i], seek_pos_msec, flags, !c->videos[i]->ctx);
++            ret = dash_seek(s, c->videos[i], seek_pos_msec, flags);
+     }
+     for (i = 0; i < c->n_audios; i++) {
+         if (!ret)
+-            ret = dash_seek(s, c->audios[i], seek_pos_msec, flags, !c->audios[i]->ctx);
++            ret = dash_seek(s, c->audios[i], seek_pos_msec, flags);
+     }
+     for (i = 0; i < c->n_subtitles; i++) {
+         if (!ret)
+-            ret = dash_seek(s, c->subtitles[i], seek_pos_msec, flags, !c->subtitles[i]->ctx);
++            ret = dash_seek(s, c->subtitles[i], seek_pos_msec, flags);
+     }
+ 
+     return ret;
+ }

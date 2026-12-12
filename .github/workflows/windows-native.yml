@@ -26,6 +26,7 @@ on:
       - 'pnpm-lock.yaml'
       - 'tools/build-native-windows.sh'
       - 'tools/patches/mpv-mkv-subtitle-seek.patch'
+      - 'tools/patches/ffmpeg-dash-seek.patch'
       - 'tools/patches/mpv-file-track-selection.patch'
       - 'tools/patches/mpv-playback-filter-probes.patch'
       - 'tools/patches/mpv-foreground-mask.patch'
@@ -80,7 +81,7 @@ jobs:
         id: native-cache
         with:
           path: .test-input/native/install
-          key: windows-native-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-windows.sh', 'tools/patches/mpv-mkv-subtitle-seek.patch', 'tools/patches/mpv-file-track-selection.patch', 'tools/patches/mpv-playback-filter-probes.patch', 'tools/patches/mpv-foreground-mask.patch', 'apps/tauri/playback/mask/*') }}
+          key: windows-native-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-windows.sh', 'tools/patches/mpv-mkv-subtitle-seek.patch', 'tools/patches/ffmpeg-dash-seek.patch', 'tools/patches/mpv-file-track-selection.patch', 'tools/patches/mpv-playback-filter-probes.patch', 'tools/patches/mpv-foreground-mask.patch', 'apps/tauri/playback/mask/*') }}
       - name: Build GPL libmpv and FFmpeg for the Win32 host
         if: steps.native-cache.outputs.cache-hit != 'true'
         shell: msys2 {0}

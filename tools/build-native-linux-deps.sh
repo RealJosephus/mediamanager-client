@@ -3,6 +3,10 @@ set -euo pipefail
 if [[ -n ${MM_RELEASE_EVIDENCE:-} ]]; then source "$(dirname "$0")/release/trace.sh"; fi
 
 work=$(cd "$1" && pwd)
+patch=$(cd "$(dirname "$0")/patches" && pwd)/ffmpeg-dash-seek.patch
+if ! git -C "$work/ffmpeg" apply --reverse --check "$patch" 2>/dev/null; then
+  git -C "$work/ffmpeg" apply "$patch"
+fi
 prefix="$work/install"
 mkdir -p "$prefix" "$work/build-ffmpeg"
 export PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"

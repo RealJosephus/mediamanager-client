@@ -38,6 +38,7 @@ on:
       - 'tools/patches/mpv-moltenvk-resize.patch'
       - 'tools/patches/mpv-ios-audio-session.patch'
       - 'tools/patches/mpv-mkv-subtitle-seek.patch'
+      - 'tools/patches/ffmpeg-dash-seek.patch'
       - 'tools/patches/mpv-file-track-selection.patch'
       - 'tools/patches/mpv-playback-filter-probes.patch'
       - 'tools/patches/mpv-foreground-mask.patch'

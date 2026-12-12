@@ -15,10 +15,12 @@ cc=$(xcrun --sdk "$sdk" --find clang)
 cxx=$(xcrun --sdk "$sdk" --find clang++)
 deps=()
 if [[ ${3:-} == --with-player-libraries ]]; then
-  runtime_patch=$(cd "$(dirname "$0")/patches" && pwd)/ffmpeg-ios-rubberband-libcxx.patch
-  if ! git -C "$work/ffmpeg" apply --reverse --check "$runtime_patch" 2>/dev/null; then
-    git -C "$work/ffmpeg" apply "$runtime_patch"
-  fi
+  patches=$(cd "$(dirname "$0")/patches" && pwd)
+  for patch in "$patches"/ffmpeg-{ios-rubberband-libcxx,dash-seek}.patch; do
+    if ! git -C "$work/ffmpeg" apply --reverse --check "$patch" 2>/dev/null; then
+      git -C "$work/ffmpeg" apply "$patch"
+    fi
+  done
   export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" PKG_CONFIG_PATH=
   deps=(--pkg-config=pkg-config --pkg-config-flags=--static --enable-libass --enable-libdav1d --enable-libplacebo --enable-librubberband
     --enable-libxml2 --extra-cflags="-I$prefix/include")

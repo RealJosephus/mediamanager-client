@@ -60,6 +60,7 @@ on:
       - 'tools/patches/mpv-spherical-projection.patch'
       - 'tools/patches/mpv-multiview.patch'
       - 'tools/patches/mpv-mkv-subtitle-seek.patch'
+      - 'tools/patches/ffmpeg-dash-seek.patch'
       - 'tools/patches/mpv-file-track-selection.patch'
       - 'tools/patches/mpv-playback-filter-probes.patch'
       - 'tools/patches/mpv-foreground-mask.patch'

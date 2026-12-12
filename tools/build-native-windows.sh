@@ -8,6 +8,13 @@ prefix="$work/install"
 mkdir -p "$prefix" "$work/build-ffmpeg"
 export PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 export PATH="$prefix/bin:$PATH"
+apply_patch() {
+  local repo=$1 patch=$2
+  if ! git -C "$repo" apply --reverse --check "$patch" 2>/dev/null; then
+    git -C "$repo" apply "$patch"
+  fi
+}
+apply_patch "$work/ffmpeg" "$patches/ffmpeg-dash-seek.patch"
 (
   cd "$work/build-ffmpeg"
   "$work/ffmpeg/configure" --prefix="$prefix" --target-os=mingw32 --disable-static --enable-shared \
@@ -18,12 +25,6 @@ export PATH="$prefix/bin:$PATH"
   make -j4
   make install
 )
-apply_patch() {
-  local repo=$1 patch=$2
-  if ! git -C "$repo" apply --reverse --check "$patch" 2>/dev/null; then
-    git -C "$repo" apply "$patch"
-  fi
-}
 apply_patch "$work/mpv" "$patches/mpv-mkv-subtitle-seek.patch"
 apply_patch "$work/mpv" "$patches/mpv-file-track-selection.patch"
 apply_patch "$work/mpv" "$patches/mpv-playback-filter-probes.patch"
