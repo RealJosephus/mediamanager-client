@@ -7,12 +7,15 @@ import { adb, installFromChrome, playFromLauncher, screen, tap } from './android
 const pkg = 'com.android.chrome';
 const fixture = await serveMobileFixture(process.env.LIBMEDIA_DIST);
 const target = 'http://127.0.0.1:' + fixture.port + '/scenario?device=android';
+const landing = new URL('/launch?device=android', target).href;
 let browser, port;
 try {
   assert.match(await adb('shell', 'pm', 'path', pkg), /package:/);
   await adb('reverse', 'tcp:' + fixture.port, 'tcp:' + fixture.port);
   port = await adb('forward', 'tcp:0', 'localabstract:chrome_devtools_remote');
-  const openFixture = () => adb('shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', target, pkg);
+  // First-run Chrome can replay the launch intent after leaving its account picker.
+  // Only navigate to the measured page once the browser is ready.
+  const openFixture = () => adb('shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', landing, pkg);
   await openFixture();
   let lastOpen = Date.now();
   const deadline = Date.now() + 70000;
@@ -23,7 +26,7 @@ try {
     if (choice) await tap(choice);
     else {
       const tabs = await fetch('http://127.0.0.1:' + port + '/json/list').then(r => r.json()).catch(() => []);
-      if (tabs.some(tab => tab.type === 'page' && tab.url.startsWith(target))) break;
+      if (tabs.some(tab => tab.type === 'page' && tab.url === landing)) break;
       const welcome = hierarchy.find(item => item.pkg === pkg && item.label === 'Welcome to Chrome');
       const account = hierarchy.find(item => item.pkg === pkg && item.label === 'Add account to device');
       if (welcome && account && account.y > welcome.y) {
@@ -38,10 +41,14 @@ try {
     await sleep(500);
   }
   browser = await chromium.connectOverCDP('http://127.0.0.1:' + port);
-  const page = browser.contexts()[0].pages().find(item => item.url().startsWith(target));
+  const pages = browser.contexts()[0].pages().filter(item => item.url() === landing);
+  const page = pages.find(item => !item.isClosed());
   assert.ok(page);
+  await page.bringToFront();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
+  await page.getByRole('link', { name: 'Open playback test', exact: true }).click();
+  await page.waitForURL(target);
   await page.getByRole('button', { name: 'Play twenty titles' }).click();
   await page.waitForFunction(() => window.mobilePlayback?.done || window.mobileErrors?.length, null, { timeout: 90000 });
   const result = await page.evaluate(() => window.mobilePlayback);
