@@ -45,9 +45,9 @@ assert.ok(requests.some(r => r.item === 'Network television' && r.method === 'GE
 assert.ok(movie[0].position >= 310_000_000 && movie.at(-1).position >= movie[0].position, JSON.stringify(movie));
 
 assert.ok(requests.some(r => r.path === 'Artists'));
-for (const type of ['MusicAlbum', 'Audio']) assert.ok(requests.some(r => r.type === type), type);
+for (const type of ['MusicAlbum', 'Audio', 'AudioBook']) assert.ok(requests.some(r => r.type === type), type);
 const audioReads = requests.filter(r => r.method === 'GET' && r.path.startsWith('Audio/') && !r.status);
-assert.deepEqual([...new Set(audioReads.map(r => r.item))], ['Prelude', 'Coda'], 'Read both audio files in disc order');
+assert.deepEqual([...new Set(audioReads.map(r => r.item))], ['Prelude', 'Coda', 'Tidal Reading'], 'Read both discs followed by the audiobook');
 const prelude = session('Prelude'), coda = session('Coda');
 assert.equal(prelude.at(-1).position, 30_000_000, 'The first track must reach its native end');
 assert.ok(requests.indexOf(prelude.at(-1)) < requests.indexOf(coda[0]), 'Close the completed track before starting the next one');
@@ -56,6 +56,12 @@ assert.ok(coda.some(r => r.path === progress && r.paused && r.position === 250_0
   'Report the paused lyric seek at its exact timeline position');
 assert.equal(coda.at(-1).position, 250_000_000, 'Closing the library preserves the selected lyric');
 assert.equal(coda.at(-1).paused, true);
+
+const spoken = session('Tidal Reading');
+assert.equal(requests.find(r => r.item === 'Tidal Reading' && r.path.endsWith('/PlaybackInfo'))?.cue, 170_000_000);
+assert.ok(spoken.some(r => r.path === progress && r.paused && r.position === 700_000_000), 'Seek to the chosen book chapter');
+assert.equal(spoken.at(-1).position, 700_000_000);
+assert.equal(spoken.at(-1).paused, true);
 
 const live = session('Studio TV');
 assert.equal(live.at(-1).paused, true, 'Release the paused live channel');
@@ -91,4 +97,4 @@ if (sqlite) {
     assert.deepEqual(cache.map(r => r.instance_slot_id).sort(), [saved.slot_id, 'local'].sort());
   } finally { database.close(); }
 } else assert.equal(requests.filter(r => r.path === 'comments.xml' && !r.status).length, 1, 'Explicit XML is fetched only on demand');
-console.log('Verified paused rendition switches, ordered album playback and pause, live segment reads and tuner release, and DVR creation and cancellation.');
+console.log('Verified paused rendition switches, ordered album playback, audiobook resume and chapter seeks, live segment reads and tuner release, and DVR creation and cancellation.');

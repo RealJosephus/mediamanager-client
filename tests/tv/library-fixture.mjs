@@ -25,6 +25,10 @@ const tracks = [
 ].map(track => ({ ...track, Type: 'Audio', IndexNumber: 1, Artists: [artist.Name], AlbumId: album.Id, Album: album.Name }));
 const audio = new Map(await Promise.all(tracks.map(async track =>
   [track.Id, await readFile(join(media, track.Name.toLowerCase() + '.wav'))])));
+const spoken = { Id: 'b'.repeat(32), Name: 'Tidal Reading', Type: 'AudioBook', RunTimeTicks: 1_200_000_000,
+  UserData: { PlaybackPositionTicks: 270_000_000 }, NormalizationGain: 6,
+  Chapters: [{ Name: 'Arrival', StartPositionTicks: 0 }, { Name: 'Return', StartPositionTicks: 700_000_000 }] };
+audio.set(spoken.Id, await readFile(join(media, 'spoken.wav')));
 const channel = { Id: '8'.repeat(32), Name: 'Studio TV', Number: '7' };
 const program = { Id: '9'.repeat(32), Name: 'Studio broadcast', ChannelId: channel.Id,
   StartDate: new Date(Date.now() - 1800_000).toISOString(), EndDate: new Date(Date.now() + 3600_000).toISOString() };
@@ -33,7 +37,7 @@ assert.ok(segments.length >= 3 && !segments.at(-1).includes('#EXT-X-ENDLIST'));
 const liveSession = 'studio-live', lease = 'studio-tuner';
 const sessions = new Map([
   [movieId, { id: playSessionId, source: movieId, name: title }],
-  ...tracks.map(track => [track.Id, { id: 'music-' + track.Id, source: track.Id, name: track.Name }]),
+  ...[...tracks, spoken].map(track => [track.Id, { id: 'music-' + track.Id, source: track.Id, name: track.Name }]),
   [channel.Id, { id: liveSession, source: 'studio-source', name: channel.Name }],
 ]);
 let tunedAt, timer;
@@ -136,6 +140,7 @@ const server = createServer(async (req, res) => {
     const type = query.get('IncludeItemTypes');
     record({ type });
     if (type === 'MusicAlbum') return list(query.get('ArtistIds') === artist.Id ? [album] : []);
+    if (type === 'AudioBook' && query.get('Fields')?.includes('Chapters')) return list([spoken]);
     if (type === 'Audio') return list(query.get('ParentId') === album.Id ? [...tracks].reverse() : []);
     return list([movie]);
   }
@@ -159,14 +164,14 @@ const server = createServer(async (req, res) => {
         { Type: 'Subtitle', Index: 3, Codec: 'ass' }, { Type: 'Subtitle', Index: 4, Codec: 'ass' }],
     }] });
   }
-  const track = tracks.find(track => path === `Items/${track.Id}/PlaybackInfo`);
+  const track = [...tracks, spoken].find(track => path === `Items/${track.Id}/PlaybackInfo`);
   if (req.method === 'GET' && path === 'Audio/' + tracks[1].Id + '/Lyrics') {
     record({ item: tracks[1].Name });
     return json(200, { Metadata: {}, Lyrics: [{ Text: 'Opening verse', Start: 0 }, { Text: 'Quiet room', Start: 250_000_000 }] });
   }
   if (track && req.method === 'POST') {
     if (!body?.DeviceProfile?.DirectPlayProfiles?.some(p => p.Type === 'Audio' && p.Container.split(',').includes('wav'))) return json(400, {});
-    record({ item: track.Name });
+    record({ item: track.Name, cue: body.StartTimeTicks });
     return json(200, { PlaySessionId: sessions.get(track.Id).id, MediaSources: [{ Id: track.Id, Container: 'wav',
       SupportsDirectPlay: true, MediaStreams: [{ Type: 'Audio', Index: 0, Codec: 'pcm_s16le' }] }] });
   }

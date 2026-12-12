@@ -166,6 +166,21 @@ final class FocusTests: XCTestCase {
         let stopped = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["Stop playback"])
         XCTAssertEqual(XCTWaiter.wait(for: [stopped], timeout: 5), .completed, app.debugDescription)
         XCTAssertTrue(app.buttons["Play album"].exists, app.debugDescription)
+        selectButton("Audiobooks", type: .any)
+        selectButton("Tidal Reading · 0:27 / 2:00")
+        selectButton("Pause")
+        XCTAssertTrue(focused("Play").waitForExistence(timeout: 5), app.debugDescription)
+        selectButton("Chapters")
+        selectButton("1:10 · Return", type: .any)
+        XCTAssertTrue(app.staticTexts["1:10 / 2:00"].waitForExistence(timeout: 5), app.debugDescription)
+        selectButton("Sleep timer")
+        selectButton("15 min", type: .any)
+        selectButton("Sleep timer · 15 min")
+        selectButton("Off", type: .any)
+        XCTAssertTrue(app.buttons["Sleep timer"].waitForExistence(timeout: 5), app.debugDescription)
+        selectButton("Stop playback")
+        let finished = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["Stop playback"])
+        XCTAssertEqual(XCTWaiter.wait(for: [finished], timeout: 5), .completed, app.debugDescription)
     }
 
     @MainActor
