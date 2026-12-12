@@ -118,6 +118,47 @@ test('music remains bound to its personal slot when item and server playback IDs
     ['A', prepared.id, 'start'], ['B', prepared.id, 'start'], ['A', prepared.id, 'stop'], ['B', prepared.id, 'stop']]);
 });
 
+test('audiobook capabilities require the music session and a duplicate reservation cannot stop the audible book', async () => {
+  const events: string[][] = [];
+  let reservation = prepared.id;
+  const plugin: SourcePlugin = {
+    manifest: { id: 'listening', slot: 'source', version: '1', name: 'Listening', sourceCapabilities: ['playback', 'audiobooks', 'music'] },
+    async connect({ username }) {
+      const account = String(username);
+      const empty = async () => ({ entries: [], next: null });
+      return { serverId: account, serverName: account, userId: account, playable: true,
+        accountKind: account === 'admin' ? 'admin-api-key' : 'user',
+        browseArtists: empty, browseAlbums: empty, browseTracks: empty, browseAudiobooks: empty,
+        ...(account === 'partial' ? {} : { async albumTracks() { return []; } }),
+        async prepareTrack() { return prepared; },
+        async prepareNextTrack() { return { ...prepared, id: reservation }; },
+        async update(id, event) { events.push([id, event]); }, async signOut() {} };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1');
+  const connect = (username: string) => hub.connectSlot({ pluginId: plugin.manifest.id, values: { username }, deviceId: 'player' });
+  for (const username of ['admin', 'partial']) {
+    const slot = await connect(username);
+    assert.ok(!slot.capabilities.includes('audiobooks') && !slot.capabilities.includes('music'));
+    await assert.rejects(hub.browseAudiobooks('', 0, slot.slotId), username === 'admin' ? /forbidden/ : /unsupported/);
+  }
+  const listener = await connect('reader');
+  assert.ok(listener.capabilities.includes('audiobooks'));
+  assert.deepEqual(await hub.browseAudiobooks('', 0, listener.slotId), { entries: [], next: null });
+  const playing = await hub.prepareTrack(track.id, musicProfiles, listener.slotId);
+  await hub.update(playing.id, 'start', 1, false);
+  const reserve = () => hub.prepareTrack(track.id, musicProfiles, listener.slotId, { positionMs: 0, prefetch: true });
+  await assert.rejects(reserve(), /response/);
+  reservation = ' ';
+  await assert.rejects(reserve(), /response/);
+  reservation = 'distinct';
+  const next = await reserve();
+  await hub.update(next.id, 'stop', 0, true);
+  await hub.update(playing.id, 'progress', 2, false);
+  await hub.release();
+  assert.deepEqual(events, [[prepared.id, 'start'], ['distinct', 'stop'], [prepared.id, 'progress'], [prepared.id, 'stop']]);
+});
+
 test('music quality retains edition, position and pause across an ordered stop and trimmed stream open', async () => {
   const events: unknown[][] = [];
   const hold = Promise.withResolvers<void>();

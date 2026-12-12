@@ -235,13 +235,14 @@ export function createLibraryHub(
     if (session.accountKind === 'admin-api-key' || session.isApiKeyAdmin) {
       return declared.filter(capability => capability === 'declarativeAdmin' && session.loadAdminState);
     }
+    const music = declared.includes('music') && session.playable && !!session.userId && session.accountKind !== 'anonymous'
+      && [session.browseArtists, session.browseAlbums, session.browseTracks, session.albumTracks, session.prepareTrack, session.update]
+        .every(method => typeof method === 'function');
     return declared.filter(capability => {
       if (capability === 'syncPlay') return hasGroupPlayback(session);
       if (capability === 'externalMatroskaProxy') return session.playable && !!session.userId && !!session.matroskaProxyBase;
-      if (capability === 'audiobooks') return declared.includes('music') && session.playable && !!session.userId
-        && !!session.browseAudiobooks && !!session.prepareTrack && !!session.update && session.accountKind !== 'anonymous';
-      if (capability === 'music') return session.playable && !!session.userId && session.accountKind !== 'anonymous'
-        && session.browseArtists && session.browseAlbums && session.browseTracks && session.albumTracks && session.prepareTrack && session.update;
+      if (capability === 'music') return music;
+      if (capability === 'audiobooks') return music && typeof session.browseAudiobooks === 'function';
       if (capability === 'offlineDownload') return session.playable && !!session.userId && typeof session.openDownload === 'function';
       if (capability === 'liveTvDvr') return session.listChannels && session.epgGrid;
       if (capability === 'manageRecordings') return session.scheduleRecording && session.cancelRecordingTimer;
@@ -563,11 +564,20 @@ export function createLibraryHub(
   }
 
   function preparePlayback(slotId: string, session: SourceSession, position: number,
-    prepare: () => Promise<SourcePreparedStream>, watchFor?: (stream: SourcePreparedStream) => PlaybackBinding['watch']) {
+    prepare: () => Promise<SourcePreparedStream>, options: {
+      music?: boolean;
+      watchFor?: (stream: SourcePreparedStream) => PlaybackBinding['watch'];
+    } = {}) {
     if (closed || disconnecting.has(slotId)) throw new Error('closed');
     const generation = releaseGeneration;
     const pending = (async () => {
       const stream = await prepare();
+      // A second occurrence must have an independently cancellable session.
+      // Stopping a colliding ID here would also stop the audible occurrence.
+      if (options.music && (typeof stream.id !== 'string' || !stream.id.trim() ||
+        Array.from(playbackSessions.values()).some(binding => binding.slotId === slotId && binding.sourceSessionId === stream.id))) {
+        throw new Error('response');
+      }
       if (generation !== releaseGeneration || disconnecting.has(slotId) || runtimes.get(slotId)?.session !== session
         || !currentStream(stream)) {
         await session.update?.(stream.id, 'stop', position, true);
@@ -576,7 +586,7 @@ export function createLibraryHub(
       // The server's playback ID may be identical on two accounts.
       const id = createId();
       const lease = stream.expiresAtMs !== undefined && session.refreshStream ? { stream } : undefined;
-      playbackSessions.set(id, { slotId, sourceSessionId: stream.id, position, paused: true, watch: watchFor?.(stream), lease,
+      playbackSessions.set(id, { slotId, sourceSessionId: stream.id, position, paused: true, watch: options.watchFor?.(stream), lease,
         windowEndpoint: stream.matroskaWindows?.expiresAtMs ? stream.matroskaWindows.endpoint : undefined });
       return { ...stream, id, slotId, renewable: !!lease };
     })();
@@ -1003,7 +1013,7 @@ export function createLibraryHub(
         });
         const tier = qualityId ? undefined : await preferredTier('Music');
         return session.prepareTrack!(trackId, profiles, tier ? { ...options, preferredTier: tier } : options);
-      });
+      }, { music: true });
     },
 
     async reportBookProgress(itemId: string, progress: SourceBookProgressInput, slotId: string) {
@@ -1182,7 +1192,7 @@ export function createLibraryHub(
           if (tier) streamOptions.preferredTier = tier;
         }
         return session.prepare!(itemId, position, supported, useDecoder, streamOptions);
-      }, stream => watchItem && { ...watchItem, itemId, versionId: stream.mediaSourceId ?? streamOptions.mediaSourceId ?? itemId });
+      }, { watchFor: stream => watchItem && { ...watchItem, itemId, versionId: stream.mediaSourceId ?? streamOptions.mediaSourceId ?? itemId } });
       const tier = streamOptions.preferredTier;
       return tier ? { ...preferredSeparateVideo(prepared, tier), preferredTier: tier } : prepared;
     },
