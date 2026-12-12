@@ -4,16 +4,19 @@ import XCTest
 extension XCTestCase {
     @MainActor
     func movieCell(in app: XCUIApplication, folderName: String) -> XCUIElement {
-        let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH[c] 'MediaManager Colors' OR identifier BEGINSWITH[c] 'MediaManager Colors'")).firstMatch
+        let files = app.cells.matching(NSPredicate(format: "label BEGINSWITH[c] 'MediaManager Colors' OR identifier BEGINSWITH[c] 'MediaManager Colors'"))
+        let title = app.staticTexts["MediaManager Colors.mkv"].firstMatch
         XCTAssertTrue(app.navigationBars.buttons["Cancel"].waitForExistence(timeout: 10), app.debugDescription)
         // Files can restore the application's directory asynchronously after presenting its browser.
         let folderLabel = NSPredicate(format: "label ==[c] %@ OR label BEGINSWITH[c] %@", folderName, folderName + ",")
         let folderCell = app.cells.matching(folderLabel).firstMatch
         let folderContents = app.cells.containing(folderLabel).firstMatch
-        let deadline = Date().addingTimeInterval(20)
+        let deadline = Date().addingTimeInterval(60)
         var enteredFolder = false
         while Date() < deadline {
-            if file.exists && file.isHittable { return file }
+            // Files may keep the previous directory's cells during a restore animation.
+            if let file = files.allElementsBoundByIndex.first(where: { $0.isHittable }) { return file }
+            if title.exists && title.isHittable { return title }
             if !enteredFolder {
                 let folder = folderCell.exists ? folderCell : folderContents
                 if folder.exists && folder.isHittable { folder.tap(); enteredFolder = true }
@@ -21,7 +24,7 @@ extension XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.15))
         }
         XCTFail("The movie did not appear in Files. " + app.debugDescription)
-        return file
+        return files.firstMatch
     }
 
     @MainActor
