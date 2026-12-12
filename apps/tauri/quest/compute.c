@@ -33,6 +33,7 @@ VkResult mm_read_compute_device(VkInstance instance, VkPhysicalDevice gpu, struc
             if (!strcmp(name, VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME)) float16 = true;
             if (!strcmp(name, "VK_ANDROID_external_memory_android_hardware_buffer")) out->android_buffer = true;
             if (!strcmp(name, VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME)) out->foreign_queue = true;
+            if (!strcmp(name, VK_KHR_SWAPCHAIN_EXTENSION_NAME)) out->swapchain = true;
         }
         free(extensions);
         if (result != VK_SUCCESS) return result;

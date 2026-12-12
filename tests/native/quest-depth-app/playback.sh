@@ -42,8 +42,11 @@ adb pull "$remote/sequence.mp4" "$out/sequence.mp4"
 # A one-scanline grating cannot survive a round trip through the smaller inference tensor.
 ffmpeg -v error -i "$out/sequence.mp4" -vf "scale=1024:576:flags=lanczos,drawbox=y=32:h=32:color=gray:t=fill,geq=lum='if(between(Y,32,63),16+219*mod(Y,2),lum(X,Y))':cb='cb(X,Y)':cr='cr(X,Y)'" \
   -threads 1 -c:v libx264 -profile:v baseline -qp 12 -g 1 -bf 0 -colorspace bt709 -color_range tv "$out/large.mp4"
-adb push "$out/large.mp4" "$remote/large.mp4"
-adb shell "run-as $package sh -c 'cat > files/large.mp4' < $remote/large.mp4"
+printf '1\n00:00:00,200 --> 00:00:00,800\nIndependent spatial caption\n\n' > "$out/timed.srt"
+ffmpeg -v error -i "$out/large.mp4" -f lavfi -i "sine=f=440:r=48000:d=2" -i "$out/timed.srt" \
+  -map 0:v -map 1:a -map 2:s -c:v copy -c:a pcm_s16le -ac 2 -c:s srt "$out/large.mkv"
+adb push "$out/large.mkv" "$remote/large.mkv"
+adb shell "run-as $package sh -c 'cat > files/large.mkv' < $remote/large.mkv"
 adb logcat -c
 adb shell am start -W -n "$package/dev.mediamanager.playback.DepthPlaybackActivity"
 for attempt in {1..300}; do
@@ -74,11 +77,13 @@ for i, frame in enumerate([0, 2, 0, 0]):
     observed = actual[i * size:(i + 1) * size]
     assert reference == observed, f"libmpv and MediaCodec eyes differ on observation {i}, frame {frame}"
 print("All four libmpv eye pairs match the direct MediaCodec renderer byte for byte")
-large = np.fromfile(out / "large.rgba", dtype=np.uint8).reshape(576, 2, 1024, 4)[..., :3].astype(np.float32)
-for eye in range(2):
-    rows = large[34:62, eye, 64:-64].mean(axis=(1, 2))
-    assert rows[::2].max() < 24 and rows[1::2].min() > 230, (eye, rows)
-assert np.mean(np.abs(large[64:, 0] - large[64:, 1])) > 0.255
-print("Both 1024x576 eyes preserve single source scanlines with 512x288 depth")
+large = np.fromfile(out / "large.rgba", dtype=np.uint8).reshape(3, 576, 2, 1024, 4)[..., :3].astype(np.float32)
+assert np.array_equal(large[0], large[2]), "The repeated movie frame changed after the caption cleared"
+for pair in large:
+    for eye in range(2):
+        rows = pair[34:62, eye, 64:-64].mean(axis=(1, 2))
+        assert rows[::2].max() < 24 and rows[1::2].min() > 230, (eye, rows)
+    assert np.mean(np.abs(pair[64:, 0] - pair[64:, 1])) > 0.255
+print("Both 1024x576 eyes preserve single source scanlines with 512x288 depth and an independent caption layer")
 PY
-echo 'Verified the installed depth plugin with libmpv, MediaCodec, a backward seek and a recreated surface.' >> "$GITHUB_STEP_SUMMARY"
+echo 'Verified the depth plugin with libmpv, MediaCodec, backward seeks, surface recreation, timed audio, spatial captions and 1024x576 eyes.' >> "$GITHUB_STEP_SUMMARY"

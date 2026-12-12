@@ -208,6 +208,7 @@ public final class QuestActivity extends Activity {
             double audio = PlaybackSurface.audioPts(player); // mpv's playback clock accounts for the audio driver's latency.
             long end = System.nanoTime();
             JSONObject row = new JSONObject(QuestDepth.diagnostics(depthRenderer));
+            JSONObject info = new JSONObject(PlaybackSurface.info(player));
             PowerManager power = (PowerManager)getSystemService(POWER_SERVICE);
             row.put("sessionNs", depthSessionNs).put("uptimeNs", SystemClock.elapsedRealtimeNanos())
                 .put("audioSampleNs", start + (end - start) / 2).put("audioSampleSpanNs", end - start)
@@ -216,7 +217,10 @@ public final class QuestActivity extends Activity {
                 .put("interruptions", interruptions).put("paused", paused)
                 .put("sourceWidth", getIntent().getIntExtra("width", 0)).put("sourceHeight", getIntent().getIntExtra("height", 0))
                 .put("modelWidth", getIntent().getIntExtra("depthWidth", 0)).put("modelHeight", getIntent().getIntExtra("depthHeight", 0))
-                .put("hardwareDecoder", new JSONObject(PlaybackSurface.info(player)).optString("hardwareDecoder", ""))
+                .put("hardwareDecoder", info.optString("hardwareDecoder", ""))
+                .put("audioDelayUs", info.getLong("audioDelayUs")).put("subtitleDelayUs", info.getLong("subtitleDelayUs"))
+                .put("userAudioDelayUs", stream == null ? 0 : Math.round(stream.getDouble("audioDelay") * 1000))
+                .put("userSubtitleDelayUs", stream == null ? 0 : Math.round(stream.getDouble("subtitleDelay") * 1000))
                 .put("thermalStatus", Build.VERSION.SDK_INT >= 29 ? power.getCurrentThermalStatus() : JSONObject.NULL);
             Log.d("MMDepthSoak", row.toString());
         } catch (RuntimeException | JSONException error) { Log.w("MMDepthSoak", "Cannot read depth diagnostics", error); }

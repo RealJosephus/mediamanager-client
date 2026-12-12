@@ -419,7 +419,7 @@ JNIEXPORT jboolean JNICALL Java_dev_mediamanager_playback_QuestActivity_probeDep
     if (mm_open_compute_gpu(&instance, &gpu) != VK_SUCCESS) return JNI_FALSE;
     struct mm_compute_device device;
     bool ok = mm_read_compute_device(instance, gpu, &device) == VK_SUCCESS && device.storage16 && device.android_buffer &&
-              device.foreign_queue && device.ycbcr && device.general_compute_family >= 0;
+              device.foreign_queue && device.ycbcr && device.swapchain && device.general_compute_family >= 0;
     vkDestroyInstance(instance, NULL);
     return ok;
 }

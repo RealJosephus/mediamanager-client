@@ -100,6 +100,10 @@ pub struct PlaybackStatistics {
     pub audio_output: Option<String>,
     pub audio_codec: Option<String>,
     pub audio_format: Option<String>,
+    #[cfg(target_os = "android")]
+    pub audio_delay_us: Option<i64>,
+    #[cfg(target_os = "android")]
+    pub subtitle_delay_us: Option<i64>,
     pub context: Option<String>,
     pub hardware_decoder: Option<String>,
     pub media_type: Option<String>,
@@ -743,6 +747,11 @@ impl<S> NativePlayer<S> {
     }
 
     pub fn statistics(&self) -> PlaybackStatistics {
+        #[cfg(target_os = "android")]
+        let delay_us = |name| {
+            let seconds = self.property(name)?.parse::<f64>().ok()?;
+            seconds.is_finite().then(|| (seconds * 1e6).round() as i64)
+        };
         #[cfg(any(target_os = "linux", target_os = "android"))]
         let projection = self.property(c"current-tracks/video/demux-projection");
         #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -764,6 +773,10 @@ impl<S> NativePlayer<S> {
             audio_output: self.property(c"current-ao"),
             audio_codec: self.property(c"current-tracks/audio/codec"),
             audio_format: self.property(c"audio-out-params/format"),
+            #[cfg(target_os = "android")]
+            audio_delay_us: delay_us(c"audio-delay"),
+            #[cfg(target_os = "android")]
+            subtitle_delay_us: delay_us(c"sub-delay"),
             context: self.property(c"current-gpu-context"),
             hardware_decoder: self.hardware_decoder(),
             media_type: self.property(c"file-format"),

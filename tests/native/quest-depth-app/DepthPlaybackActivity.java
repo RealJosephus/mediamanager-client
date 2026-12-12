@@ -55,17 +55,20 @@ public final class DepthPlaybackActivity extends Activity {
             plugin.width, plugin.height, getAssets(), plugin.preprocess, 1, 2);
         try (FileOutputStream pairs = openFileOutput("eyes.rgba", MODE_PRIVATE);
              FileOutputStream large = openFileOutput("large.rgba", MODE_PRIVATE)) {
-            play(model, plugin, pairs, "sequence.mp4", WIDTH, HEIGHT, 0, 2, 0);
-            play(model, plugin, pairs, "sequence.mp4", WIDTH, HEIGHT, 0);
-            play(model, plugin, large, "large.mp4", 2 * WIDTH, 2 * HEIGHT, 0);
+            play(model, plugin, pairs, "sequence.mp4", WIDTH, HEIGHT, false, 0, 2, 0);
+            play(model, plugin, pairs, "sequence.mp4", WIDTH, HEIGHT, false, 0);
+            play(model, plugin, large, "large.mkv", 2 * WIDTH, 2 * HEIGHT, true, 0, 2, 0);
         } finally {
             QuestDepth.closeModel(model);
         }
     }
 
     private void play(long model, DepthPluginAssets plugin, FileOutputStream pairs, String movie,
-                      int width, int height, int... frames) throws Exception {
+                      int width, int height, boolean timedTracks, int... frames) throws Exception {
         try (Display display = new Display();
+             AndroidAudioRoute audioRoute = new AndroidAudioRoute(this);
+             ImageReader captions = timedTracks ? ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 4,
+                 HardwareBuffer.USAGE_CPU_READ_OFTEN) : null;
              ImageReader output = ImageReader.newInstance(2 * width, height, PixelFormat.RGBA_8888, 4,
                  HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN)) {
             long renderer = QuestDepth.openRenderer(model, getAssets(), plugin.scene, plugin.normalize, plugin.dibr,
@@ -74,15 +77,26 @@ public final class DepthPlaybackActivity extends Activity {
             long player = 0;
             try {
                 input = QuestDepth.inputSurface(renderer);
-                player = PlaybackSurface.attach(input, null, false);
+                player = PlaybackSurface.attach(input, timedTracks ? captions.getSurface() : null, false);
+                audioRoute.apply(player);
+                if (timedTracks) PlaybackSurface.spatialSubtitles(player, 1, width, height);
                 QuestActivity.configureVideo(player, width, height, false, false);
-                PlaybackSurface.loadTracksAtDelay(player, new File(getFilesDir(), movie).getPath(), 0, true, -1, 0, PERIOD);
+                PlaybackSurface.loadTracksAtDelay(player, new File(getFilesDir(), movie).getPath(), 0, true,
+                    timedTracks ? 1 : -1, timedTracks ? 1 : 0, PERIOD);
                 for (int i = 0; i < frames.length; ++i) {
                     int pts = frames[i] * PERIOD;
                     if (i > 0) PlaybackSurface.seekTo(player, pts / 1000000.0);
                     JSONObject report = observe(player, renderer, output, pts, pairs);
                     require(display.isCurrent(), "Renderer did not restore the presentation context");
                     if (i == 2) require(report.getInt("discontinuities") > 0, "Backward seek left stale depth history");
+                    if (timedTracks) {
+                        JSONObject info = new JSONObject(PlaybackSurface.info(player));
+                        require("pcm_s16le".equals(info.optString("audioCodec")) && info.optInt("subtitleTrack") == 1,
+                            "Missing timed tracks " + info);
+                        require(info.getLong("audioDelayUs") == PERIOD && info.getLong("subtitleDelayUs") == PERIOD,
+                            "Incorrect presentation delay " + info);
+                        if (i > 0) verifyCaption(captions, pts);
+                    }
                 }
             } finally {
                 if (player != 0) PlaybackSurface.release(player);
@@ -90,6 +104,33 @@ public final class DepthPlaybackActivity extends Activity {
                 QuestDepth.closeRenderer(renderer);
             }
         }
+    }
+
+    // The cue spans 0.2-0.8 seconds. Only the extra half-second makes it visible at t=1.
+    // Seeking back must publish a cleared canvas in place of that cue.
+    private static void verifyCaption(ImageReader captions, int pts) {
+        long deadline = SystemClock.uptimeMillis() + 3000;
+        while (SystemClock.uptimeMillis() < deadline) {
+            try (Image image = captions.acquireLatestImage()) {
+                if (image != null) {
+                    Image.Plane plane = image.getPlanes()[0];
+                    require(plane.getPixelStride() == 4 && image.getWidth() == captions.getWidth()
+                        && image.getHeight() == captions.getHeight(), "Wrong spatial subtitle canvas");
+                    ByteBuffer data = plane.getBuffer();
+                    int opaque = 0;
+                    for (int y = 0; y < image.getHeight(); y++) {
+                        for (int x = 0; x < image.getWidth(); x++) {
+                            if ((data.get(y * plane.getRowStride() + 4 * x + 3) & 255) > 32) opaque++;
+                        }
+                    }
+                    Log.i(TAG, "Spatial subtitle at " + pts + " us has " + opaque + " visible pixels");
+                    require(pts == 1_000_000 ? opaque > 100 : opaque == 0, "Wrong spatial subtitle at " + pts);
+                    return;
+                }
+            }
+            SystemClock.sleep(8);
+        }
+        throw new AssertionError("Missing spatial subtitle update at " + pts);
     }
 
     private JSONObject observe(long player, long renderer, ImageReader output, int pts, FileOutputStream pairs) throws Exception {

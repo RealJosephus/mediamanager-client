@@ -68,6 +68,11 @@ class Observation:
         require(type(row["thermalStatus"]) is int and 0 <= row["thermalStatus"] <= 6, "The headset did not supply its thermal status")
         require(row["picturePtsUs"] is not None and row["audioPtsUs"] is not None, "Missing picture or audio clock")
         require(row["periodUs"] > 0 and 0 <= row["maxDepthAgeUs"] <= 2 * row["periodUs"], "Stale depth reached presentation")
+        for track in ("audio", "subtitle"):
+            applied = row.get(track + "DelayUs")
+            adjustment = row.get("user" + track.title() + "DelayUs")
+            require(type(applied) is int and type(adjustment) is int and abs(applied - adjustment - row["periodUs"]) <= 1,
+                    f"Missing or incorrect {track} presentation delay")
         if row["depthPtsUs"] is not None:
             require(0 <= row["picturePtsUs"] - row["depthPtsUs"] <= 2 * row["periodUs"], "Invalid presented depth timestamp")
             bounds = row.get("inverseDepthLow"), row.get("inverseDepthHigh")
@@ -110,6 +115,7 @@ class Observation:
             "elapsedSeconds": seconds,
             "sourceSize": [b["sourceWidth"], b["sourceHeight"]],
             "nominalPeriodUs": b["periodUs"],
+            "audioDelayUs": b["audioDelayUs"], "subtitleDelayUs": b["subtitleDelayUs"],
             "framesPerSecond": {key: delta(key) / seconds for key in ("xrFrames", "captured", "submitted", "completed")},
             "stereoPairs": delta("eyePairs") - delta("monoPairs"), "monoPairs": delta("monoPairs"),
             "lateResults": delta("lateResults"),

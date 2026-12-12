@@ -15,6 +15,7 @@ def sample(second):
     queued = 90_000_000_000 + pts * 1000
     return dict(sessionNs=10, uptimeNs=queued, audioSampleNs=queued + 4_000_000, audioSampleSpanNs=80_000,
                 pictureQueuedNs=queued, audioPtsUs=pts + 5000, picturePtsUs=pts, depthPtsUs=pts - 16_666,
+                audioDelayUs=16_666, userAudioDelayUs=0, subtitleDelayUs=-83_334, userSubtitleDelayUs=-100_000,
                 inverseDepthLow=0.1, inverseDepthHigh=0.6 + 0.1 * (second % 2),
                 plugin="zipdepth", modelWidth=512, modelHeight=288, hardwareDecoder="mediacodec",
                 sourceWidth=1920, sourceHeight=1080, depthActive=True, discontinuities=0, lateResults=second // 20,
@@ -78,6 +79,8 @@ class ObservationTests(unittest.TestCase):
         self.assertEqual(result["meanImportInferenceTransferMs"], 15)
         self.assertEqual(result["meanPresentationThreadMsPerXrFrame"], 2)
         self.assertEqual(result["meanCaptureToQueueMs"], 17)
+        self.assertEqual(result["audioDelayUs"], 16666)
+        self.assertEqual(result["subtitleDelayUs"], -83334)
         self.assertEqual(result["framesPerSecond"]["completed"], 25)
         self.assertEqual(result["stereoPairs"], 1800 * 60 - 360)
         self.assertEqual(result["depthRangeChanges"], 1800)
@@ -98,6 +101,7 @@ class ObservationTests(unittest.TestCase):
         for change in (dict(sessionNs=20), dict(uptimeNs=sample(9)["uptimeNs"]), dict(audioPtsUs=None),
                        dict(completed=1), dict(monoPairs=60), dict(depthPtsUs=0), dict(interruptions=1),
                        dict(discontinuities=1, cuts=1), dict(depthActive=False), dict(sourceWidth=3840),
+                       dict(audioDelayUs=0), dict(subtitleDelayUs=-100_000), dict(userSubtitleDelayUs=None),
                        dict(inverseDepthLow=-1), dict(inverseDepthHigh=0), dict(inverseDepthHigh=float("nan")),
                        dict(submitted=999), dict(thermalStatus=-1), dict(totalInferenceMs=float("nan"))):
             with self.subTest(change=change):

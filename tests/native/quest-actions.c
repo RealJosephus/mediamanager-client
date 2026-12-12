@@ -45,9 +45,11 @@ static void check_compute(VkPhysicalDevice gpu, const VkQueueFamilyProperties *f
     assert(vkEnumerateDeviceExtensionProperties(gpu, NULL, &extension_count, NULL) == VK_SUCCESS);
     VkExtensionProperties *gpu_extensions = calloc(extension_count, sizeof(*gpu_extensions));
     assert(gpu_extensions && vkEnumerateDeviceExtensionProperties(gpu, NULL, &extension_count, gpu_extensions) == VK_SUCCESS);
-    bool android_buffer = false;
-    for (uint32_t i = 0; i < extension_count; i++)
+    bool android_buffer = false, swapchain = false;
+    for (uint32_t i = 0; i < extension_count; i++) {
         android_buffer |= !strcmp(gpu_extensions[i].extensionName, "VK_ANDROID_external_memory_android_hardware_buffer");
+        swapchain |= !strcmp(gpu_extensions[i].extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    }
     free(gpu_extensions);
     fprintf(stderr, "Vulkan GPU %s: queried compute family %d, AHB extension %d; runtime family %d, AHB extension %d\n",
             props.deviceName, compute.compute_family, compute.android_buffer, compute_only, android_buffer);
@@ -55,6 +57,7 @@ static void check_compute(VkPhysicalDevice gpu, const VkQueueFamilyProperties *f
     assert(compute.general_compute_family >= 0 && (uint32_t)compute.general_compute_family < count);
     assert(families[compute.general_compute_family].queueFlags & VK_QUEUE_COMPUTE_BIT);
     assert(compute.android_buffer == android_buffer);
+    assert(compute.swapchain == swapchain);
     VkPhysicalDeviceVulkan12Features v12 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     VkPhysicalDeviceVulkan11Features v11 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, .pNext = &v12};
     VkPhysicalDeviceFeatures2 features = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &v11};
