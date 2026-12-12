@@ -38,6 +38,7 @@ export async function verifyUpstreamBooks(t, { kind, version, root, serverId, pl
   const serverPath = name => serverDirectory.includes('\\') ? win32.join(serverDirectory, name) : serverDirectory + '/' + name;
   if (!jellyfin) await admin('Library/VirtualFolders?name=Spoken&collectionType=audiobooks&refreshLibrary=false', 'POST', {
     LibraryOptions: { PathInfos: [{ Path: serverPath('Spoken') }], EnableRealtimeMonitor: false, EnableInternetProviders: false,
+      EnableAudioResume: true, MinResumeDurationSeconds: 300, MinResumePct: 1, MaxResumePct: 99,
       TypeOptions: ['MusicArtist', 'MusicAlbum', 'Audio'].map(Type => ({ Type, MetadataFetchers: [], ImageFetchers: [] })) },
   });
   await admin('Library/VirtualFolders?name=Books&collectionType=books&refreshLibrary=false', 'POST', {
