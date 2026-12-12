@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createMemoryBackend, createScopedStorage, type SourceFetch, type WebEngineController, type WorkspacePlugin } from '../../packages/plugin-sdk/src/index.ts';
 import { createWebEngine, type WebEngineTransport } from '../../packages/host-core/src/web-engine.ts';
+import { createScriptProfile } from '../../packages/host-core/src/web-scripts.ts';
 import { createPluginRuntimeRegistry } from '../../packages/host-core/src/index.ts';
 import { portablePlugin } from '../../tools/portable-plugin.mjs';
 
@@ -325,6 +326,51 @@ test('a backend without memory-only partitions never advertises private browsing
   await assert.rejects(session.executeAction('createProfile', { ephemeral: true }), /In-memory/);
   assert.deepEqual(await backend.keys(''), []);
   await session.dispose();
+});
+
+test('the packaged workspace installs, pauses and revokes scripts within one profile and restores them on reopen', async () => {
+  const { transport, pages, commands, backend } = environment();
+  const lifetime = new AbortController();
+  transport.documentScripts = (profile, store) => createScriptProfile(profile, store, {
+    signal: lifetime.signal, async confirm() { return true; }, async exchange() { throw Error('Unexpected request'); },
+    async *http() { throw Error('No external resources'); },
+  });
+  const code = '// ==UserScript==\n// @name Page marker\n// @match https://example.org/*\n// ==/UserScript==\nwindow.marker = 1;';
+  const { session } = await packaged(transport);
+  const first = await session.executeAction('go', { address: 'example.org' });
+  const profileId = first.activeProfileId;
+  await session.executeAction('panel', { name: 'scripts' });
+  const editor = await session.executeAction('editScript', { profileId });
+  assert.ok(editor.controls?.panel?.forms?.[0]?.fields[0]?.multiline);
+  const installed = await session.executeAction('installScript', { profileId, code });
+  assert.equal(pages.size, 1);
+  assert.ok(!pages.has(first.activeTabId!));
+  assert.match(String(commands.filter(item => item.operation === 'open').at(-1)?.initialization), /window.marker = 1/);
+  const entry = installed.controls?.panel?.rows[0]!;
+  assert.equal(entry.title, 'Page marker');
+  const view = await session.executeAction('panel');
+  const toggle = view.controls!.leading!.find(item => item.id === 'toggleScripts')!;
+  await assert.rejects(session.executeAction(toggle.id, { ...toggle.payload, site: 'other.org' }), /Site changed/);
+  const paused = await session.executeAction(toggle.id, toggle.payload);
+  assert.ok(paused.tabs[0]!.scriptsPaused);
+  const other = await session.executeAction('createProfile', { ephemeral: true });
+  assert.equal((await session.executeAction('panel', { name: 'scripts' })).controls?.panel?.rows.length, 0);
+  await session.executeAction('editScript', { profileId: other.activeProfileId });
+  await session.executeAction('installScript', { profileId: other.activeProfileId, code });
+  assert.ok((await backend.keys('')).every(key => !key.includes(other.activeProfileId)));
+  await session.dispose();
+  const reopened = (await packaged(transport)).session;
+  const snapshot = await reopened.getSnapshot();
+  assert.equal(snapshot.activeProfileId, profileId);
+  assert.ok(snapshot.tabs[0]!.scriptsPaused);
+  await reopened.executeAction('panel', { name: 'scripts' });
+  const disabled = await reopened.executeAction('enableScript', { profileId, id: entry.key, enabled: false });
+  assert.equal(disabled.controls!.panel!.rows[0]!.actions[0]!.label, 'Enable');
+  assert.equal(commands.filter(item => item.operation === 'open').at(-1)?.initialization, undefined);
+  const empty = await reopened.executeAction('removeScript', { profileId, id: entry.key });
+  assert.equal(empty.controls!.panel!.rows.length, 0);
+  await reopened.dispose();
+  lifetime.abort();
 });
 
 test('data cleanup keeps native scopes exact, retains files and never promotes unsupported requests to full deletion', async () => {
