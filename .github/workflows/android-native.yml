@@ -66,6 +66,7 @@ on:
       - 'tools/patches/mpv-playback-filter-probes.patch'
       - 'tools/patches/mpv-foreground-mask.patch'
       - 'tests/native/android-*'
+      - 'tests/native/headset_8k.py'
       - 'tests/native/quest-layers.c'
       - 'tests/native/quest-color-space.c'
       - 'tests/native/quest-passthrough.c'
