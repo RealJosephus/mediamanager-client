@@ -2,10 +2,12 @@ import { sleepLabel, sleepPresets, type SleepPreset, type QueuedTrack, type useM
 import { musicGainDb, musicTrackClock, type MusicClock, type useMusicListening } from '@mediamanager/app-state/music-playback';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
+import { boundedBody } from '@mediamanager/libmedia-custom/media-range';
 import { inspectBookChapters } from '@mediamanager/libmedia-custom/local-media';
 import { createPlaybackPresentation } from '@mediamanager/libmedia-custom/playback-presentation';
 import { useEffect, useRef, useState } from 'react';
 import type { LibraryPlaybackBackend } from './library-movie-player';
+import { musicLevels } from './music-levels';
 import { PlaybackQuality } from './playback-quality';
 import { MusicLyrics } from './library-music-lyrics';
 import { PlaybackFilterControls } from './playback-filter-controls';
@@ -118,20 +120,31 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
       };
     }
     if (!element || !frame.current) return;
+    const gainDb = stream.protectedContent ? 0 : musicGainDb(entry.track);
+    let levels: Awaited<ReturnType<typeof musicLevels>>;
+    let tail: string | undefined;
     let playing = false, usedFallback = false, aligning = false, resume = !startPaused;
     let alignmentTimer: number | undefined;
     const recover = () => {
-      if (!playing && !usedFallback && stream.fallbackUrl) {
+      if (!playing && levels && !levels.pcm && element.crossOrigin) {
+        // A server can allow ordinary element playback while disallowing
+        // origin-readable samples. Retire the graph before retrying.
+        levels.close();
+        levels = undefined;
+        element.removeAttribute('crossorigin');
+        load(element.src);
+      } else if (!playing && !usedFallback && stream.fallbackUrl) {
         usedFallback = true;
         load(stream.fallbackUrl);
       } else failed();
     };
     const play = () => {
       if (aligning) { resume = true; return Promise.resolve(); }
+      levels?.resume();
       const requested = element.src;
       return element.play().catch(error => {
         // After network negotiation, browsers may require a fresh press on Play.
-        if (!signal.aborted && requested === element.src && error?.name !== 'NotAllowedError' && error?.name !== 'AbortError') recover();
+        if (!signal.aborted && requested === element.src && error?.name !== 'NotAllowedError' && error?.name !== 'AbortError' && !element.error) recover();
       });
     };
     const offset = (stream.timelineStartMs ?? 0) / 1000;
@@ -159,14 +172,17 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
       presentation.setPlaying(!paused && !element.ended);
       sample({ time: element.currentTime, duration: element.duration, paused, ended: element.ended, seekable: element.seekable.length > 0 }, seeked);
     };
+    const updateFilters = () => setFilterTarget(browserPlaybackFilters({
+      elementAudio: levels?.pcm ? undefined : element, pcm: levels?.pcm ? () => levels?.pcm : undefined,
+      lifetime: shaderLifetime(frame.current!, signal, stream.protectedContent),
+    }));
+    element.addEventListener('loadedmetadata', () => { levels?.attach(); updateFilters(); }, { signal });
     element.addEventListener('playing', () => { playing = true; read(); }, { signal });
     for (const event of ['loadedmetadata', 'canplay', 'progress', 'timeupdate', 'pause', 'ended', 'durationchange']) {
       element.addEventListener(event, () => read(), { signal });
     }
     element.addEventListener('seeked', () => read(true), { signal });
     element.addEventListener('error', recover, { signal });
-    setFilterTarget(browserPlaybackFilters({ elementAudio: element,
-      lifetime: shaderLifetime(frame.current, signal, stream.protectedContent) }));
     function load(url: string) {
       if (!element) return;
       const media = element;
@@ -206,7 +222,36 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
       }
       alignmentTimer = window.setTimeout(align, 0);
     }
-    load(stream.url);
+    async function start() {
+      if (gainDb) {
+        levels = await musicLevels(element!, gainDb, signal).catch(() => undefined);
+        if (signal.aborted) return;
+        if (levels) element!.crossOrigin = 'anonymous';
+      }
+      // A progressive encoder can return the final seconds without a
+      // seekable range. Buffer only that short, bounded residual window.
+      const duration = entry.track.duration - offset;
+      if (!stream.protectedContent && stream.playMethod === 'Transcode' && startTime > 0
+        && duration >= startTime && duration <= 20 && stream.contentType?.startsWith('audio/')) {
+        const window = new AbortController();
+        const abort = () => window.abort();
+        signal.addEventListener('abort', abort, { once: true });
+        const timeout = setTimeout(abort, 10000);
+        try {
+          const response = await fetch(stream.url, { credentials: 'omit', signal: window.signal, redirect: 'error' });
+          if (response.status !== 200 || !response.headers.get('Content-Type')?.startsWith('audio/')) {
+            await response.body?.cancel();
+          } else {
+            const bytes = await boundedBody(response, 2 * 1024 * 1024);
+            signal.throwIfAborted();
+            if (bytes.length) tail = URL.createObjectURL(new Blob([bytes], { type: stream.contentType }));
+          }
+        } catch { /* Retain native element delivery for origins without CORS. */ }
+        finally { clearTimeout(timeout); signal.removeEventListener('abort', abort); }
+      }
+      if (!signal.aborted) load(tail ?? stream.url);
+    }
+    void start().catch(() => { if (!signal.aborted) failed(); });
     return () => {
       controller.abort();
       window.clearTimeout(alignmentTimer);
@@ -215,6 +260,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
       element.pause();
       element.removeAttribute('src');
       element.load();
+      if (tail) URL.revokeObjectURL(tail);
     };
   }, [output?.decoderId, playback]);
 
@@ -245,7 +291,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
   const title = <><strong dir="auto">{entry.track.title}</strong>{entry.track.artist && <span dir="auto"> · {entry.track.artist}</span>}</>;
   return <section className={'music-player' + (compact ? ' compact' : '')} aria-label={t('player:mediaPlayer')} ref={frame}
     onKeyDown={event => event.stopPropagation()}>
-    {playback ? <div ref={surface} /> : <audio ref={audio} preload="metadata" />}
+    {playback ? <div ref={surface} /> : <audio key={output?.decoderId} ref={audio} preload="metadata" />}
     {compact ? <button className="music-playing-title" ref={restoreButton} onClick={restore} title={t('library:nowPlaying')}>{title}</button>
       : <div className="music-playing-title">{title}</div>}
     {failed ? <p role="alert">{t(failed === 'playback-limit' ? 'library:playbackLimit' : 'player:playbackFailed')}{' '}

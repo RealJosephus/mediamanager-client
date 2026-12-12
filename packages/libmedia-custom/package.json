@@ -6,6 +6,7 @@
     "./ass-overlay": "./src/ass-overlay.ts",
     "./bitmap-overlay": "./src/bitmap-overlay.ts",
     "./chapters": "./src/chapters.ts",
+    "./media-range": "./src/media-range.ts",
     "./cluster-window": "./src/cluster-window.ts",
     "./companion-audio": "./src/companion-audio.ts",
     "./hybrid-playback": "./src/hybrid-playback.ts",

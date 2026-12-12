@@ -3,7 +3,7 @@ import type { PlaybackFilterOperation } from '@mediamanager/plugin-sdk';
 export type Compressor = Extract<PlaybackFilterOperation, { kind: 'compressor' }>;
 export type Equalizer = Extract<PlaybackFilterOperation, { kind: 'equalizer' }>;
 export interface AudioSettings { compressor?: Compressor; equalizer?: Equalizer }
-export type PcmOutput = { node: AudioNode; channels: number };
+export type PcmOutput = { node: AudioNode; channels: number; destination?: AudioNode };
 type CapturableMedia = HTMLMediaElement & { captureStream?: () => MediaStream };
 
 export function canCaptureAudio(element: HTMLMediaElement) {
@@ -105,7 +105,7 @@ export async function connectFilterAudio(input: PcmOutput | HTMLMediaElement, se
       track.addEventListener('ended', lost, { signal: events.signal });
       stream.addEventListener('removetrack', e => { if (e.track.kind === 'audio') lost(); }, { signal: events.signal });
     } else if (pcm) {
-      source = pcm.node; destination = source.context.destination;
+      source = pcm.node; destination = pcm.destination ?? source.context.destination;
     }
     const available = () => !closed && (!element || (canCaptureAudio(element) && track?.readyState === 'live' && track.getSettings().channelCount === channels));
     if (!available()) throw new Error('The audio output changed');

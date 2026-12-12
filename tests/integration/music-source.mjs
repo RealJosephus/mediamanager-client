@@ -56,7 +56,7 @@ export function createMusicFixture(user, token, introDuration = 0.7) {
       return json({ Items: [{ Id: album, Type: 'MusicAlbum', Name: 'Two Sides', AlbumArtist: 'The Quartet' }], TotalRecordCount: 1 });
     }
     if (type === 'AudioBook' && params.get('Fields')?.includes('Chapters')) {
-      return json({ Items: [{ Id: spoken, Type: 'AudioBook', Name: 'Tidal Reading', RunTimeTicks: 420_000_000,
+      return json({ Items: [{ Id: spoken, Type: 'AudioBook', Name: 'Tidal Reading', NormalizationGain: 12, RunTimeTicks: 420_000_000,
         UserData: { PlaybackPositionTicks: 170_000_000 }, Chapters: [
           { Name: 'Arrival', StartPositionTicks: 0 }, { Name: 'Return', StartPositionTicks: 250_000_000 },
         ] }], TotalRecordCount: 1 });

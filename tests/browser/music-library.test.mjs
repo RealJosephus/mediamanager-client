@@ -132,6 +132,7 @@ for (const quality of [false, true]) test(quality
     const decoder = await page.locator('audio').evaluate(audio => ({
       position: audio.currentTime, seekable: audio.seekable.length, duration: audio.duration,
     }));
+    assert.ok(await page.locator('audio').evaluate(audio => audio.currentSrc.startsWith('blob:')));
     assert.ok(Math.abs(decoder.position - 3.5) < 0.05, JSON.stringify(decoder));
     assert.equal(await seek.inputValue(), '18.5');
     const [[started]] = await Promise.all([
@@ -154,6 +155,37 @@ for (const quality of [false, true]) test(quality
     assert.ok(Math.abs(displayed - at) < 0.01 && Math.abs(1e-7 * paused.PositionTicks - at) < 0.01);
     await button('Stop playback').click();
     await page.locator('.music-player').waitFor({ state: 'detached' });
+    const levels = await page.evaluate(async () => {
+      const { levelNode } = await import('/src/music-levels.ts');
+      const context = new OfflineAudioContext(2, 48000, 48000);
+      const samples = context.createBuffer(2, 48000, 48000);
+      const left = samples.getChannelData(0), right = samples.getChannelData(1);
+      left.fill(0.1);
+      left.fill(0.92, 1024, 2048);
+      for (let i = 0; i < left.length; i++) right[i] = -0.5 * left[i];
+      const input = context.createBufferSource();
+      input.buffer = samples;
+      const limiter = await levelNode(context, 12);
+      input.connect(limiter).connect(context.destination);
+      input.start();
+      const rendered = await context.startRendering();
+      const l = rendered.getChannelData(0), r = rendered.getChannelData(1);
+      let peak = 0, balance = 0;
+      for (let i = 0; i < l.length; i++) {
+        peak = Math.max(peak, Math.abs(l[i]));
+        balance = Math.max(balance, Math.abs(r[i] + l[i] * 0.5));
+      }
+      const attach = AudioContext.prototype.createMediaElementSource;
+      window.musicOutputs = [];
+      AudioContext.prototype.createMediaElementSource = function (element) {
+        window.musicOutputs.push(this);
+        return attach.call(this, element);
+      };
+      return { peak, balance, quiet: l[100], recovered: l.at(-1), worklet: limiter instanceof AudioWorkletNode };
+    });
+    t.diagnostic('Rendered stereo audio ' + JSON.stringify(levels));
+    assert.ok(levels.worklet && levels.peak <= 0.98001 && levels.peak > 0.979 && levels.balance < 1e-6);
+    assert.ok(Math.abs(levels.quiet - 0.3981) < 0.001 && Math.abs(levels.quiet - levels.recovered) < 0.001);
     await button('Audiobooks').click();
     await page.getByRole('button', { name: /Tidal Reading/ }).first().click();
     await button('Pause').click();
@@ -183,6 +215,7 @@ for (const quality of [false, true]) test(quality
     await page.locator('.music-player').waitFor({ state: 'detached' });
     assert.equal(closed[0].ItemId, fixture.spoken);
     assert.equal(fixture.opened.filter(id => id === fixture.spoken).length, 1);
+    await page.waitForFunction(() => window.musicOutputs.length === 1 && window.musicOutputs[0].state === 'closed');
     assert.deepEqual(errors, []);
     return;
   }
