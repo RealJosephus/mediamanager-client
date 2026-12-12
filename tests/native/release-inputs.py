@@ -85,7 +85,8 @@ class ReleaseInputs(unittest.TestCase):
 
     def test_android_bsd_notices_are_bound_to_the_actual_package_and_revision(self):
         coord = "com.parse.bolts:bolts-tasks:1.4.0"
-        pin = json.loads((TOOLS / "components.json").read_bytes())["maven-sources"][coord]
+        pins = json.loads((TOOLS / "components.json").read_bytes())["maven-sources"]
+        pin = next(pin for pin in pins if coord in pin["artifacts"])
         pom = ET.fromstring(
             '<project xmlns="http://maven.apache.org/POM/4.0.0"><groupId>com.parse.bolts</groupId>'
             '<artifactId>bolts-tasks</artifactId><version>1.4.0</version>'
@@ -95,7 +96,7 @@ class ReleaseInputs(unittest.TestCase):
             '</license></licenses></project>')
         sources = Sources(self.root / "output", self.root / "cache")
         sources.components[pin["name"]] = dict(pin)
-        row = {}
+        row = {"artifacts": [{"name": "bolts-tasks-1.4.0.jar", "sha256": pin["artifacts"][coord]}]}
         with patch.object(sources, "checkout", return_value=self.root) as checkout, \
                 patch("registries.git", side_effect=[b"License text", b"Patent text"]) as read:
             for path in ("{*}version", "{*}scm/{*}url", "{*}licenses/{*}license/{*}url"):
@@ -114,7 +115,38 @@ class ReleaseInputs(unittest.TestCase):
             self.assertEqual(row["sourceComponent"], "bolts-tasks")
             read.side_effect = [b""]
             with self.assertRaisesRegex(ValueError, "Invalid upstream notice"):
-                maven_source_notices(sources, coord, {}, pom, pin)
+                maven_source_notices(sources, coord, row, pom, pin)
+
+    def test_android_layout_and_solver_require_their_own_binary_and_share_the_release_source(self):
+        pins = json.loads((TOOLS / "components.json").read_bytes())["maven-sources"]
+        pin = next(pin for pin in pins if pin["name"] == "androidx-constraintlayout")
+        sources = Sources(self.root / "output", self.root / "cache")
+
+        def add_source(name, repository, commit, **kwargs):
+            sources.components[name] = {"repository": repository, "commit": commit}
+
+        with patch.object(sources, "checkout", return_value=self.root), \
+                patch.object(sources, "add_git", side_effect=add_source) as add:
+            for module, ext, other in [("constraintlayout", "aar", "constraintlayout-solver"),
+                                       ("constraintlayout-solver", "jar", "constraintlayout")]:
+                coord = f"androidx.constraintlayout:{module}:2.0.1"
+                pom = ET.fromstring(
+                    f"<project><groupId>androidx.constraintlayout</groupId><artifactId>{module}</artifactId>"
+                    "<version>2.0.1</version><scm><url>https://android.googlesource.com/platform/tools/sherpa</url></scm>"
+                    "<licenses><license><url>http://www.apache.org/licenses/LICENSE-2.0.txt</url></license></licenses></project>")
+                other_coord = f"androidx.constraintlayout:{other}:2.0.1"
+                binary = {"name": f"{module}-2.0.1.{ext}", "sha256": pin["artifacts"][other_coord]}
+                row = {"artifacts": [binary]}
+                with self.assertRaisesRegex(ValueError, "Mismatched"):
+                    maven_source_notices(sources, coord, row, pom, pin)
+                self.assertNotIn("sourceComponent", row)
+                binary["sha256"] = pin["artifacts"][coord]
+                declared = maven_licenses(sources, self.root, coord, row, pom, {"Apache-2.0": b"Apache license"})
+                maven_source_notices(sources, coord, row, pom, pin, declared)
+                self.assertEqual(row["sourceComponent"], pin["name"])
+                self.assertEqual(sources.components[pin["name"]]["licenses"], declared)
+            add.assert_called_once_with(pin["name"], pin["repository"], pin["commit"],
+                                        repo=self.root, recurse=False, recipes=pin["recipes"])
 
     def test_android_inherited_license_uses_only_the_resolved_parent(self):
         project = '<project xmlns="http://maven.apache.org/POM/4.0.0">'

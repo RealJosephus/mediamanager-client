@@ -184,14 +184,16 @@ def cargo(sources, manifests, texts):
     return reports
 
 
-def maven_source_notices(sources, coord, row, pom, pin):
-    """Match the resolved POM before reading upstream notices at an immutable revision."""
+def maven_source_notices(sources, coord, row, pom, pin, declared=()):
+    """Bind the selected binary and its POM to a published Git source tree."""
     identity = ":".join((pom.findtext("{*}" + field) or "").strip()
                         for field in ("groupId", "artifactId", "version"))
     urls = {(entry.text or "").strip() for entry in pom.findall("{*}licenses/{*}license/{*}url")}
-    if (identity != coord or (pom.findtext("{*}scm/{*}url") or "").strip() != pin["repository"]
+    binaries = {item["sha256"] for item in row["artifacts"] if item["name"].endswith((".aar", ".jar"))}
+    if (identity != coord or binaries != {pin["artifacts"].get(coord)}
+            or (pom.findtext("{*}scm/{*}url") or "").strip() != pin.get("scm", pin["repository"])
             or pin["licenseUrl"] not in urls):
-        raise ValueError(f"Mismatched Maven license provenance for {coord}")
+        raise ValueError(f"Mismatched Maven source provenance for {coord}")
     name, commit = pin["name"], pin["commit"]
     repo = sources.checkout(pin["repository"], commit)
     if name not in sources.components:
@@ -205,6 +207,7 @@ def maven_source_notices(sources, coord, row, pom, pin):
         if not data.strip() or b"\0" in data:
             raise ValueError(f"Invalid upstream notice for {coord}: {path}")
         refs.append(sources.license(coord + "/" + path, data))
+    component["licenses"] = sorted(set(component.get("licenses", [])).union(declared, refs))
     row["sourceComponent"] = name
     return refs
 
@@ -253,6 +256,7 @@ def gradle(sources, home, evidence, project, texts, payload):
     abi = payload.native["abi"]
     libraries = payload.native["libraries"]
     pins = json.loads((ROOT / "tools/release/components.json").read_bytes())
+    source_pins = {coord: pin for pin in pins["maven-sources"] for coord in pin["artifacts"]}
     resolved = sorted((evidence / "maven").glob("*[Rr]eleaseRuntimeClasspath.json"))
     if not resolved:
         raise ValueError("Gradle did not record the app's resolved release classpath")
@@ -294,9 +298,10 @@ def gradle(sources, home, evidence, project, texts, payload):
                 elif path.suffix == ".pom":
                     pom = ET.fromstring(path.read_bytes())
                     row["scm"] = pom.findtext("{*}scm/{*}url")
-                    refs.extend(maven_licenses(sources, home, coord, row, pom, texts))
-                    if pin := pins["maven-sources"].get(coord):
-                        refs.extend(maven_source_notices(sources, coord, row, pom, pin))
+                    declared = maven_licenses(sources, home, coord, row, pom, texts)
+                    refs.extend(declared)
+                    if pin := source_pins.get(coord):
+                        refs.extend(maven_source_notices(sources, coord, row, pom, pin, declared))
             # React Native and Hermes AARs contain native code whose corresponding sources are Git inputs.
             if coord.startswith(("io.github.react-native-tvos:", "com.facebook.react:", "com.facebook.hermes:")):
                 component = "hermes" if ":hermes-" in coord else "react-native-tvos"
