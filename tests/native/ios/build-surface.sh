@@ -13,14 +13,15 @@ ffmpeg -loglevel error -y -f lavfi -i 'color=lime:s=128x72:r=8:d=2' -f lavfi -i 
   -f lavfi -i 'color=red:s=128x72:r=8:d=10' -f lavfi -i sine=sample_rate=48000:duration=14 \
   -filter_complex 'concat=n=3:v=1:a=0[v]' -map '[v]' -map 3:a -threads 1 -c:v libx264 -pix_fmt yuv420p -g 8 \
   -c:a flac -fflags +bitexact -map_metadata -1 "$work/timeline.mkv"
-shasum -a 256 "$work/frame.mp4" "$work/movie.mkv" "$work/timeline.mkv"
+# Both Xcode builds copy the same resources, including the VideoToolbox-only host.
+python3 -B apps/tauri/playback/mask/catalog.py packages/plugins "$work/VideoMasks"
+bash tests/native/foreground-mask-movie.sh ffmpeg "$work/portrait.mp4"
+shasum -a 256 "$work/frame.mp4" "$work/movie.mkv" "$work/timeline.mkv" "$work/portrait.mp4" "$work/VideoMasks/catalog.json"
 export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" PKG_CONFIG_PATH=
 packages=(libavformat libavcodec libavutil)
 settings=()
 extra=
 if [[ -f "$prefix/lib/libmediamanager_ios.a" ]]; then
-  python3 -B apps/tauri/playback/mask/catalog.py packages/plugins "$work/VideoMasks"
-  bash tests/native/foreground-mask-movie.sh ffmpeg "$work/portrait.mp4"
   packages=(mpv "${packages[@]}")
   extra="-L\"$prefix/lib\" -lmediamanager_ios -lobjc"
   settings=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) MM_LIBMPV' 'GCC_PREPROCESSOR_DEFINITIONS=$(inherited) MM_LIBMPV=1')

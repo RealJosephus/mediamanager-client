@@ -32,10 +32,8 @@ targets:
         buildPhase: resources
       - path: ../../../.test-input/ios-native/VideoMasks
         type: folder
-        optional: true
         buildPhase: resources
       - path: ../../../.test-input/ios-native/portrait.mp4
-        optional: true
         buildPhase: resources
       - path: ../foreground-mask-fixture.json
         buildPhase: resources
