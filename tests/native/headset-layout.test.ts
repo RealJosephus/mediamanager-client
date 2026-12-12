@@ -90,3 +90,22 @@ test('uses bounded circular lens tags and preserves the container projection and
   assert.deepEqual(detectHeadsetLayout('Dive.Fisheye220.HSBS.mkv'), { projection: 'fisheye', packing: 'half-sbs', swapEyes: false });
   assert.equal(detectHeadsetLayout('Dive.Fisheye220.mkv', 'mono', 'rectilinear').projection, 'flat');
 });
+
+test('resolves dual fisheye capture tags without overriding a declared layout', () => {
+  for (const [tag, angle] of [['F180', 180], ['180F', 180], ['RF52', 190], ['FISHEYE190', 190],
+    ['mkx200', 200], ['MKX22', 220], ['MKX220', 220], ['VRCA220', 220]] as const) {
+    const title = 'Harbor_' + tag + '.mp4';
+    assert.equal(circularLensDegrees(title), angle);
+    assert.equal(allowsDepthFromSource(title), false);
+    assert.deepEqual(detectHeadsetLayout(title, 'mono', null, undefined, 2),
+      { projection: 'fisheye', packing: 'full-sbs', swapEyes: false });
+    assert.equal(detectHeadsetLayout(title, null, null, undefined, 1).packing, 'half-sbs');
+    assert.equal(detectHeadsetLayout(title, 'ab2r', null, undefined, 0.5).packing, 'full-tab');
+    assert.equal(detectHeadsetLayout(title, 'mono', null, undefined, 2, 'half-tab').packing, 'half-tab');
+    assert.equal(detectHeadsetLayout(title, 'mono', 'rectilinear').packing, 'mono');
+  }
+  assert.equal(detectHeadsetLayout('Harbor_MKX200_RL').swapEyes, true);
+  assert.equal(detectHeadsetLayout('Harbor_MKX200_VRCA220.mkv').projection, null);
+  assert.equal(allowsDepthFromSource('Harbor_MKX200_VRCA220.mkv'), false);
+  assert.equal(circularLensDegrees('Harbor.MKX2200.RF52A.MKV'), undefined);
+});

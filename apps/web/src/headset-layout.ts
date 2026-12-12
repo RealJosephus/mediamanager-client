@@ -23,7 +23,23 @@ const stereoModes = new Map<string, Axis>([['sbs2l', 'sbs'], ['sbs2r', 'sbs'], [
 const projections = new Map<string, Screen>([['rectilinear', 'flat'], ['equirectangular', '360'], ['half-equirectangular', '180'],
   ['fisheye', 'fisheye'], ['cubemap', 'cubemap']]);
 
+// Filename conventions describe the capture field and stereo axis, not calibration coefficients.
+const dualLensFields = new Map([
+  ['f180', 180], ['180f', 180], ['fisheye190', 190], ['rf52', 190],
+  ['mkx200', 200], ['mkx22', 220], ['mkx220', 220], ['vrca220', 220],
+]);
+function dualLens(title: string) {
+  const fields = new Set<number>();
+  for (const token of title.toLowerCase().split(/[^a-z0-9]+/)) {
+    const degrees = dualLensFields.get(token);
+    if (degrees) fields.add(degrees);
+  }
+  return fields.size === 1 ? fields.values().next().value : fields.size > 1 ? null : undefined;
+}
+
 export function circularLensDegrees(title: string): number | undefined {
+  const pair = dualLens(title);
+  if (pair !== undefined) return pair ?? undefined;
   const hint = /(?:^|[^a-z0-9])fisheye(?:[\s_.-]*(\d{3})(?:deg|°)?)?(?=$|[^a-z0-9])/i.exec(title);
   if (!hint) return undefined;
   const degrees = Number(hint[1] ?? 180);
@@ -44,7 +60,7 @@ function stereoTags(name: string) {
 }
 
 export function allowsDepthFromSource(name: string, packing?: SourceSpatialVideo['packing']) {
-  return !packing && !stereoTags(name.toLowerCase()).length && detectHeadsetLayout(name).projection === 'flat';
+  return !packing && dualLens(name) === undefined && !stereoTags(name.toLowerCase()).length && detectHeadsetLayout(name).projection === 'flat';
 }
 
 function scaleFromAspect(axis: Axis, screen: Screen | null, aspect?: number): Scale | undefined {
@@ -59,12 +75,14 @@ function scaleFromAspect(axis: Axis, screen: Screen | null, aspect?: number): Sc
 export function detectHeadsetLayout(title: string, stereoMode?: string | null, projectionMode?: string | null,
   saved?: SavedHeadsetLayout, aspect?: number, sourcePacking?: SourceSpatialVideo['packing']): { projection: Screen | null; packing: Packing | null; swapEyes: boolean } {
   const name = title.toLowerCase().replace(/\.[a-z0-9]+$/, '');
+  const pair = dualLens(title);
   const panorama = [...name.matchAll(/(?:^|[^a-z0-9])(?:vr[\s_.-]*(180|360)|(180|360)(?:vr|deg|°|[x×]180))(?=$|[^a-z0-9])/g)]
     .map(tag => tag[1] ?? tag[2]);
   const taggedProjection = panorama.length && panorama.every(value => value === panorama[0]) ? panorama[0] as '180' | '360' : 'flat';
   let projection: Screen | null = panorama.length ? taggedProjection : saved?.projection ?? 'flat';
   if (projectionMode) projection = projections.get(projectionMode) ?? null;
-  else if (circularLensDegrees(name)) projection = 'fisheye';
+  else if (pair === null) projection = null;
+  else if (circularLensDegrees(title)) projection = 'fisheye';
   else if (/(?:^|[^a-z0-9])(?:c|cubemap[\s_.-]*)1[x×]6(?=$|[^a-z0-9])/.test(name)) projection = 'cubemap-1x6';
   else if (/(?:^|[^a-z0-9])(?:eac(?:360)?|360eac)(?=$|[^a-z0-9])/.test(name)) projection = 'eac';
   if (stereoMode === 'mv-hevc-left-right' || stereoMode === 'mv-hevc-right-left')
@@ -73,6 +91,7 @@ export function detectHeadsetLayout(title: string, stereoMode?: string | null, p
   if (stereoMode && !tagged && stereoMode !== 'mono' && stereoMode !== 'no')
     return { projection, packing: null, swapEyes: false };
   const hints = stereoTags(name);
+  if (!tagged && !hints.length && pair && projection === 'fisheye') hints.push({ axis: 'sbs' });
   if (!tagged && (sourcePacking === 'unknown' || sourcePacking === 'multiview'))
     return { projection, packing: null, swapEyes: false };
   const declared = sourcePacking && sourcePacking !== 'unknown' && sourcePacking !== 'multiview' ? sourcePacking : undefined;

@@ -6,7 +6,7 @@ final class QuestProjectionTest {
     }
 
     public static void main(String[] args) {
-        for (int field : new int[]{180, 190, 205, 220}) {
+        for (int field : new int[]{180, 190, 200, 205, 220}) {
             ProjectionMesh mesh = new ProjectionMesh(ProjectionMesh.FISHEYE, field);
             int columns = field == 180 ? 90 : 180;
             int stride = columns + 1;

@@ -78,7 +78,10 @@ public final class ProjectionActivity extends Activity {
                 return;
             }
             verify("lens-sbs.mp4", 512, 256, 1, ProjectionMesh.FISHEYE, 180, 0);
+            verify("lens-sbs.mp4", 512, 256, 1, ProjectionMesh.FISHEYE, 190, 0);
+            verify("lens-hsbs.mp4", 256, 256, 2, ProjectionMesh.FISHEYE, 200, 0);
             verify("lens-tab.mp4", 256, 512, 3, ProjectionMesh.FISHEYE, 220, 0);
+            verify("lens-htab.mp4", 256, 256, 4, ProjectionMesh.FISHEYE, 220, 0);
             verify("cube-sphere.mp4", 384, 256, 0, ProjectionMesh.CUBEMAP, 0, 4);
             verify("strip-sphere.mp4", 128, 768, 0, ProjectionMesh.CUBEMAP_1X6, 0, 0);
             verify("strip-sbs-sphere.mp4", 256, 766, 1, ProjectionMesh.CUBEMAP_1X6, 0, 0);
@@ -203,14 +206,23 @@ public final class ProjectionActivity extends Activity {
 
     private static void sample(String name, long player, PanoramaRenderer renderer, ImageReader output,
                                int packing, int field, boolean cubemap, boolean sought) throws Exception {
-        int otherX = packing == 1 ? 256 : 0, otherY = packing == 3 ? 256 : 0;
-        int upperX = field == 180 ? 192 : 172, upperY = field == 180 ? 64 : 55;
+        int otherX = packing == 1 || packing == 2 ? 256 : 0, otherY = packing == 3 || packing == 4 ? 256 : 0;
+        // Project the known marker at (177, 58) forward from the original circular image.
+        // The production mesh goes in the opposite direction, from longitude/latitude to the lens.
+        double radius = Math.hypot(49, 70), angle = Math.toRadians(field / 2.0) * radius / 128;
+        double longitude = Math.atan2(49 / radius * Math.sin(angle), Math.cos(angle));
+        double latitude = Math.asin(70 / radius * Math.sin(angle));
+        int upperX = (int)(128 + longitude * (field == 180 ? 256 : 128) / Math.PI);
+        int upperY = (int)(128 - latitude * 256 / Math.PI);
+        int border = field == 180 ? 0 : (int)(128 - field * 128.0 / 360);
         int[][] points = cubemap
             ? new int[][] {{192, 128, sought ? Color.MAGENTA : Color.RED}, {96, 128, Color.BLUE}, {288, 128, Color.GREEN},
                 {10, 128, Color.YELLOW}, {374, 128, Color.YELLOW}, {224, 43, Color.CYAN}, {154, 210, Color.WHITE},
                 {221, 104, Color.rgb(255, 165, 0)}}
             : new int[][] {{128, 128, sought ? Color.MAGENTA : Color.RED}, {otherX + 128, otherY + 128, sought ? Color.CYAN : Color.BLUE},
-                {upperX, upperY, Color.GREEN}, {otherX + upperX, otherY + upperY, Color.YELLOW}, {8, 128, field > 180 ? Color.BLACK : Color.WHITE}};
+                {upperX, upperY, Color.GREEN}, {otherX + upperX, otherY + upperY, Color.YELLOW},
+                {border + 5, 128, Color.WHITE}, {otherX + border + 5, otherY + 128, Color.WHITE},
+                {Math.abs(border - 5), 128, field > 180 ? Color.BLACK : Color.WHITE}};
         int cubeEyes = cubemap && packing == 1 ? 2 : 1;
         int[] actual = new int[points.length * cubeEyes];
         long deadline = SystemClock.elapsedRealtime() + 10000;
@@ -229,7 +241,8 @@ public final class ProjectionActivity extends Activity {
                             if (right && x == 192) expected = sought ? Color.WHITE : Color.CYAN;
                             x = right ? eyeWidth + (383 - x) * eyeWidth / 384 : x * eyeWidth / 384;
                             y = y * frame.getHeight() / 256;
-                        }
+                        } else if (packing == 2) x /= 2;
+                        else if (packing == 4) y /= 2;
                         actual[i] = pixel(plane, x, y);
                         if (Math.abs(Color.red(actual[i]) - Color.red(expected)) > 25 ||
                             Math.abs(Color.green(actual[i]) - Color.green(expected)) > 25 ||
@@ -238,7 +251,7 @@ public final class ProjectionActivity extends Activity {
                     if (matches) {
                         String info = PlaybackSurface.info(player);
                         if (!info.contains("\"hardwareDecoder\":\"mediacodec\"")) throw new AssertionError(info);
-                        Log.i("MMProjection", name + " sought=" + sought + " pixels=" + Arrays.toString(actual) + " " + info);
+                        Log.i("MMProjection", name + " field=" + field + " sought=" + sought + " pixels=" + Arrays.toString(actual) + " " + info);
                         return;
                     }
                 }

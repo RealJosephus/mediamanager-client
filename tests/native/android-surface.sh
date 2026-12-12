@@ -46,6 +46,10 @@ ffmpeg -v error -f lavfi -i "$left" -f lavfi -i "$right" \
   -filter_complex '[0:v]split[l1][l2];[1:v]split[r1][r2];[l1][r1]hstack[sbs];[l2][r2]vstack[tab]' \
   -map '[sbs]' -threads 1 -c:v libx264 -preset ultrafast -g 12 -bf 0 -y "$out/assets/lens-sbs.mp4" \
   -map '[tab]' -threads 1 -c:v libx264 -preset ultrafast -g 12 -bf 0 -y "$out/assets/lens-tab.mp4"
+ffmpeg -v error -i "$out/assets/lens-sbs.mp4" -vf 'scale=256:256,setsar=1' -threads 1 -c:v libx264 -preset ultrafast \
+  -g 12 -bf 0 -y "$out/assets/lens-hsbs.mp4"
+ffmpeg -v error -i "$out/assets/lens-tab.mp4" -vf 'scale=256:256,setsar=1' -threads 1 -c:v libx264 -preset ultrafast \
+  -g 12 -bf 0 -y "$out/assets/lens-htab.mp4"
 sha256sum "$out"/assets/lens-*.mp4
 python3 tests/native/android-cube-fixtures.py "$out/assets"
 (cd .test-input/hdr && sha256sum -c SHA256SUMS)
