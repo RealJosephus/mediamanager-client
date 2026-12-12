@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { nativeRenditions } from '@mediamanager/app-state/renditions';
 import { nativeMovieStage, runNative } from './native-stage';
 import { nativeFilterTarget, type FilterTarget } from '@mediamanager/host-core/playback-filters';
 import type { PlaybackFilterKind } from '@mediamanager/plugin-sdk';
@@ -87,6 +88,7 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
   async open(_surface, _stage, movie, signal, onError, onTrackError) {
     let status: NativePlaybackStatus = { title: movie.title, time: movie.startTime, duration: 0, paused: true, ended: false };
     let tracks: PlaybackTracks = { revision: 0, tracks: [] };
+    let rendition: ReturnType<typeof nativeRenditions>, lastSample = 0;
     let maskSource: MaskFrameSource | undefined;
     let filterTarget: FilterTarget | undefined;
     let shaderTarget: ShaderTarget | undefined;
@@ -124,6 +126,13 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
       }
       if (status.trackRevision && status.trackRevision !== tracks.revision) {
         tracks = await invoke<PlaybackTracks>('playback_tracks');
+        rendition = tracks.manifest && nativeRenditions(tracks.manifest, tracks.revision, signal, async (revision, id) => {
+          await command(async () => {
+            await invoke('select_rendition', { revision, id });
+            tracks = await invoke<PlaybackTracks>('playback_tracks');
+          });
+          return tracks.revision === revision ? tracks.manifest : undefined;
+        });
         if (libraryAudio && audioSelection !== undefined) {
           const id = await libraryAudio.resolve(audioSelection, tracks);
           if (selected('audio') !== id) await setTrack('audio', id);
@@ -133,6 +142,15 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
         if (subtitle) await addSubtitle(subtitle).catch(() => onTrackError?.('subtitle'));
         for (const kind of ['audio', 'subtitle'] as const) {
           if (delays[kind]) await invoke('playback_track_delay', { revision: tracks.revision, kind, milliseconds: delays[kind] });
+        }
+      }
+      if (rendition && !status.paused && !status.ended && status.trackRevision && performance.now() - lastSample >= 1000) {
+        lastSample = performance.now();
+        const sample = await invoke<PlaybackTracks>('playback_tracks');
+        if (sample.manifest && sample.revision === tracks.revision
+          && (movie.isLive || status.duration - status.time > sample.manifest.bufferedSeconds + 0.5)) {
+          // A switch goes through the serialized command queue after this observation completes.
+          void rendition.sample(sample.manifest).catch(() => {});
         }
       }
     }
@@ -241,6 +259,7 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
         };
       },
       get chapters() { return tracks.chapters; },
+      get renditions() { return rendition?.controls; },
       get pictureInPicture() { return status.pictureInPictureAvailable ? async () => { await command(() => invoke('picture_in_picture')); return true; } : undefined; },
       get nativeDisplay() { return status; },
       get filterTarget() { return filterTarget; },

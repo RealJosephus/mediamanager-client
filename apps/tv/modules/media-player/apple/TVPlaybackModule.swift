@@ -262,6 +262,13 @@ final class TVPlaybackView: ExpoView {
         return String(cString: data)
     }
 
+    func selectRendition(revision: Int, id: Int) throws {
+        guard let player, let revision = UInt64(exactly: revision), let id = UInt32(exactly: id),
+              mm_ios_player_select_rendition(player, revision, id) else {
+            throw playbackError("The requested rendition is unavailable")
+        }
+    }
+
     func selectTrack(revision: Int, subtitle: Bool, id: Int) throws {
         guard let player, let revision = UInt64(exactly: revision), let id = UInt32(exactly: id),
               mm_ios_player_select_track(player, revision, subtitle, id) else {
@@ -346,6 +353,9 @@ public final class TVPlaybackModule: Module {
             AsyncFunction("setPaused") { (view: TVPlaybackView, value: Bool?) in try view.setPaused(value) }
             AsyncFunction("seek") { (view: TVPlaybackView, seconds: Double) in try view.seek(seconds) }
             AsyncFunction("playbackTracks") { (view: TVPlaybackView) in try view.tracks() }
+            AsyncFunction("selectRendition") { (view: TVPlaybackView, revision: Int, id: Int) in
+                try view.selectRendition(revision: revision, id: id)
+            }
             AsyncFunction("selectPlaybackTrack") { (view: TVPlaybackView, revision: Int, subtitle: Bool, id: Int) in
                 try view.selectTrack(revision: revision, subtitle: subtitle, id: id)
             }

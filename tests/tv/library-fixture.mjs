@@ -100,12 +100,12 @@ const server = createServer(async (req, res) => {
     return res.writeHead(range ? 206 : 200, { 'Content-Type': song ? 'audio/wav' : 'video/x-matroska', 'Accept-Ranges': 'bytes',
       'Content-Length': end + 1 - start, 'X-Stream-Strip-Mode': 'server' }).end(req.method === 'HEAD' ? undefined : bytes.subarray(start, end + 1));
   }
-  if (path === 'vod/movie.m3u8' || /^vod\/scene\d\d\.ts$/.test(path)) {
+  if (/^vod\/(?:(?:movie|main|low)\.m3u8|(?:scene|small)\d\d\.ts)$/.test(path)) {
     if (!encoding || query.get('ApiKey') !== token || query.get('PlaySessionId') !== encoding || req.method !== 'GET') return json(403, {});
     record({ session: encoding });
     const data = await readFile(join(media, path.slice(4)));
     if (path.endsWith('.m3u8')) {
-      const body = data.toString('utf8').replace(/scene\d\d\.ts/g, name => name + '?' + query);
+      const body = data.toString('utf8').replace(/(?:scene|small)\d\d\.ts|(?:main|low)\.m3u8/g, name => name + '?' + query);
       return res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' }).end(body);
     }
     return res.writeHead(200, { 'Content-Type': 'video/mp2t' }).end(data);

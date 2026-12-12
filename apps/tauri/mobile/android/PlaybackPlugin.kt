@@ -717,6 +717,11 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         subtitleTrack = id
         JSObject().apply { put("id", id) }
     }
+    @Command fun selectRendition(invoke: Invoke) = withVideo(invoke) { surface ->
+        val args = invoke.getArgs()
+        surface.selectRendition(args.getLong("revision"), args.getInt("id"))
+        null
+    }
     @Command fun selectTrack(invoke: Invoke) = withVideo(invoke) { surface ->
         val args = invoke.getArgs()
         val subtitle = args.getBoolean("subtitle")

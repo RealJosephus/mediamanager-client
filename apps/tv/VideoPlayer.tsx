@@ -1,4 +1,5 @@
 import { activeMediaSegment, skipSegmentLabel, timelineFrame } from '@mediamanager/app-state/timeline';
+import { nativeRenditions, qualityMenu, type Renditions } from '@mediamanager/app-state/renditions';
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
 import { sourceTracks } from './source-tracks';
@@ -31,6 +32,7 @@ const OSD_IDLE_HIDE_MS = 10_000;
 const SEEK_ACCUMULATION_WINDOW_MS = 1000;
 
 interface PlaybackHandle extends TrackControls {
+  selectRendition(revision: number, id: number): Promise<void>;
   openNetwork(url: string, title: string, position: number, paused: boolean, protectedContent: boolean): Promise<void>;
   updateForegroundMask(revision: number, update: string): Promise<void>;
   playbackFilter(revision: number, request: string): Promise<string>;
@@ -105,6 +107,8 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
   const [surfaceAttached, setSurfaceAttached] = useState(false);
   const onSurfaceAttached = useCallback(() => setSurfaceAttached(true), []);
   const [state, setState] = useState<PlaybackState>();
+  const [renditions, setRenditions] = useState<Renditions>();
+  const playbackClock = useRef<PlaybackState | undefined>(undefined);
   const [pollError, setPollError] = useState("");
   const liveDeadline = useRef(0);
   const [commandError, setCommandError] = useState("");
@@ -231,6 +235,7 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
           }
           const value: PlaybackState = JSON.parse(await handle.playbackState(statistics));
           if (active) {
+            playbackClock.current = value;
             // Reopening the decoder temporarily clears the duration of the same cached file.
             // Keep its seek controls mounted so the remote retains its focused button.
             setState(previous => value.duration === 0 && !value.error && previous && previous.duration > 0
@@ -295,6 +300,44 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
     void read();
     return () => { active = false; clearTimeout(timer); };
   }, [surfaceAttached, item.uri, item.name, network, statistics, t, group, groupPlayer, nativeAudio, loadExternal]);
+
+  const revision = state?.trackRevision;
+  const manifestSource = network?.stream.isHls || network?.stream.extension === 'mpd';
+  useEffect(() => {
+    setRenditions(undefined);
+    const handle = surface.current;
+    if (!manifestSource || !revision || !handle) return;
+    const life = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function readManifest() {
+      const current: PlaybackTracks = JSON.parse(await handle!.playbackTracks());
+      return current.revision === revision ? current.manifest : undefined;
+    }
+    void readManifest().then(manifest => {
+      if (!manifest || life.signal.aborted) return;
+      const adaptive = nativeRenditions(manifest, revision, life.signal, async (trackRevision, id) => {
+        await handle.selectRendition(trackRevision, id);
+        return readManifest();
+      });
+      if (!adaptive) return;
+      setRenditions(adaptive.controls);
+      async function sample() {
+        const clock = playbackClock.current;
+        if (life.signal.aborted) return;
+        if (clock && !clock.paused && !clock.ended && adaptive?.controls.selected() === 'abr') {
+          try {
+            const observation = await readManifest();
+            if (observation && (network?.stream.isLive || clock.duration - clock.time > observation.bufferedSeconds + 0.5)) {
+              await adaptive.sample(observation);
+            }
+          } catch { /* Leave the confirmed rendition playing and retry on the next sample. */ }
+        }
+        if (!life.signal.aborted) timer = setTimeout(sample, 1000);
+      }
+      timer = setTimeout(sample, 1000);
+    }).catch(() => { if (!life.signal.aborted) setCommandError(t('player:stateUnavailable')); });
+    return () => { life.abort(); clearTimeout(timer); };
+  }, [manifestSource, revision, network?.stream.isLive, item.uri, t]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", nextState => {
@@ -385,6 +428,16 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
     ? (state.outputNotice.startsWith("Direct playback failed") ? t('player:directOutputFallback') : state.outputNotice)
     : "";
 
+  const quality = network && (network.switchStream || renditions) && revision ? {
+    ...qualityMenu(network.switchStream ? network.stream.qualities : [], network.stream.selectedQualityId, renditions),
+    select(id: string) {
+      if (id.startsWith('local:') && renditions) {
+        command(() => renditions.select(id.slice('local:'.length)));
+      } else if (id.startsWith('source:')) {
+        void network.switchStream?.({ qualityId: id.slice('source:'.length) }, audioDelay.current);
+      }
+    },
+  } : undefined;
   const filterControls = !!state?.trackRevision && !!state.playbackFilters?.length && !network?.stream.protectedContent &&
     <PlaybackFilters key={'filters-' + state.trackRevision} revision={state.trackRevision} kinds={state.playbackFilters}
       dispatch={dispatchFilter} interact={wakeOsd} onOpen={setMenuOpen} />;
@@ -438,7 +491,7 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
             state.statistics.dropped != null ? t('player:droppedFrames') + ' ' + state.statistics.dropped : undefined].filter(Boolean).join(" · ")}
         </Text> : null}
         {statistics && network && <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">
-          {[network.stream.slotId, network.stream.mediaSourceId, network.stream.selectedQualityId,
+          {[network.stream.slotId, network.stream.mediaSourceId, network.stream.selectedQualityId, renditions?.current().label,
             network.stream.streamStripStats?.deliveryMode, network.stream.streamStripStats?.fallbackReason].filter(Boolean).join(" · ")}
         </Text>}
         {statistics && formattedNotice ? <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">{formattedNotice}</Text> : null}
@@ -449,10 +502,7 @@ export function VideoPlayer({ item, close, insets, network, compactAudio, audioC
         {/* Up from the transport reaches the track and chapter controls on either video output. */}
         <PlaybackMenus key={item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
           chapterTime={canSeek ? state?.time : undefined} seek={seekTo} onOpenChange={setMenuOpen} onInteract={wakeOsd}
-          quality={network?.switchStream && state?.trackRevision ? {
-            options: network.stream.qualities, selected: network.stream.selectedQualityId,
-            select: qualityId => { void network.switchStream?.({ qualityId }, audioDelay.current); },
-          } : undefined}
+          quality={quality}
           libraryAudio={audioControls} external={network?.stream.externalSubtitles}
           attachedSubtitles={externalIds.current} loadExternal={network ? loadExternal : undefined} />
         {preview && unavailableSheet !== preview.url && <View pointerEvents="none" style={{ width: previewWidth, height: previewHeight, overflow: 'hidden' }}>

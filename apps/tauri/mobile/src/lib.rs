@@ -122,6 +122,16 @@ async fn playback_fingerprint(webview: Webview, revision: u64) -> Result<Value, 
 }
 
 #[tauri::command]
+async fn select_rendition(webview: Webview, revision: u64, id: u32) -> Result<Value, String> {
+    call(
+        webview,
+        "selectRendition",
+        json!({ "revision": revision, "id": id }),
+    )
+    .await
+}
+
+#[tauri::command]
 async fn select_playback_track(
     webview: Webview,
     revision: u64,
@@ -319,6 +329,7 @@ pub fn run() {
             update_foreground_mask,
             playback_fingerprint,
             select_playback_track,
+            select_rendition,
             playback_track_delay,
             load_remote_subtitle,
             load_library_audio,

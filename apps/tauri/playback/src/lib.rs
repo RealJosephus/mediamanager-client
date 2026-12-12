@@ -9,8 +9,10 @@ static NEXT_TRACK_REVISION: AtomicU64 = AtomicU64::new(1);
 mod foreground_mask;
 mod library_audio;
 mod playback_filters;
+mod renditions;
 mod shaders;
 pub use playback_filters::FilterKind;
+pub use renditions::Manifest;
 
 /// Owns the mpv core and its video child for the lifetime of the host surface.
 pub struct NativePlayer<S> {
@@ -70,6 +72,8 @@ pub struct PlaybackTrack {
 pub struct PlaybackTracks {
     pub revision: u64,
     pub tracks: Vec<PlaybackTrack>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manifest: Option<Manifest>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub chapters: Vec<PlaybackChapter>,
 }
@@ -380,7 +384,10 @@ impl<S> NativePlayer<S> {
         if !seconds.is_finite() || seconds < 0.0 {
             return Err("Invalid playback position".into());
         }
-        let mut options = format!("start={seconds:.6},{timing}");
+        let mut options = format!("start={seconds:.6},{timing},vid=auto");
+        if self.manifest_input(source) {
+            options.push_str(",flatten-editions=yes");
+        }
         if let Some(id) = audio {
             if id == 0 {
                 return Err("Invalid audio track".into());
@@ -597,9 +604,12 @@ impl<S> NativePlayer<S> {
             chapters.retain(|chapter| chapter.start.is_finite() && chapter.start >= 0.0);
             chapters.sort_by(|a, b| a.start.total_cmp(&b.start));
         }
+        let mut tracks = self.track_entries();
+        let manifest = self.manifest(&mut tracks);
         PlaybackTracks {
             revision,
-            tracks: self.track_entries(),
+            tracks,
+            manifest,
             chapters,
         }
     }

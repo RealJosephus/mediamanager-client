@@ -451,6 +451,11 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         return player == 0 ? "{\"revision\":0,\"tracks\":[]}" : trackList(player);
     }
 
+    public void selectRendition(long revision, int id) {
+        requireOpen();
+        chooseRendition(player, revision, id);
+    }
+
     public void selectTrack(long revision, boolean subtitle, int id) {
         requireOpen();
         chooseTrack(player, revision, subtitle, id);
@@ -586,6 +591,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     static native void headsetToneMap(long player);
     static native String info(long player);
     static native String trackList(long player);
+    static native void chooseRendition(long player, long revision, int id);
     static native void chooseTrack(long player, long revision, boolean subtitle, int id);
     private static native void updateMask(long player, long revision, String update);
     private static native void applyShaders(long player, long revision, String selection, String cache);

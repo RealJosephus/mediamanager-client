@@ -130,7 +130,8 @@ export function PlaybackMenus({ quality, libraryAudio, surface, revision, insets
   const chapters = list?.chapters ?? [];
   const showChapters = chapterTime !== undefined && chapters.length > 0;
   const selectedQuality = quality?.options.find(entry => entry.id === quality.selected);
-  const qualityLabel = (entry: QualityOption) => entry.original ? t('library:originalQuality') : entry.auto ? t('common:automatic') : entry.label;
+  const qualityLabel = (entry: QualityOption) => entry.original ? t('library:originalQuality')
+    : entry.auto && entry.deliveryKind !== 'rendition' ? t('common:automatic') : entry.label;
   if (!showTracks && !showChapters && !selectedQuality && !open) return null;
   const next = open === 'chapters' && chapterTime !== undefined ? chapters.findIndex(c => c.start > chapterTime) : -1;
   const active = (next < 0 ? chapters.length : next) - 1;

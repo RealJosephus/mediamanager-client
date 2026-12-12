@@ -161,6 +161,9 @@ class TVPlaybackModule : Module() {
             AsyncFunction("setPaused") { view: TVPlaybackView, paused: Boolean? -> view.setPaused(paused) }
             AsyncFunction("seek") { view: TVPlaybackView, seconds: Double -> view.seek(seconds) }
             AsyncFunction("playbackTracks") { view: TVPlaybackView -> view.playback.tracks() }
+            AsyncFunction("selectRendition") { view: TVPlaybackView, revision: Long, id: Int ->
+                view.playback.selectRendition(revision, id)
+            }
             AsyncFunction("selectPlaybackTrack") { view: TVPlaybackView, revision: Long, subtitle: Boolean, id: Int ->
                 view.playback.selectTrack(revision, subtitle, id)
             }

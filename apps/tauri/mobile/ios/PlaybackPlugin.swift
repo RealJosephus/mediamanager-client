@@ -5,6 +5,7 @@ import WebKit
 private struct PauseArgs: Decodable { let paused: Bool }
 private struct FingerprintArgs: Decodable { let revision: UInt64 }
 private struct TrackArgs: Decodable { let revision: UInt64; let subtitle: Bool; let id: UInt32 }
+private struct RenditionArgs: Decodable { let revision: UInt64; let id: UInt32 }
 private struct SeekArgs: Decodable { let seconds: Double }
 private struct FullscreenArgs: Decodable { let enabled: Bool }
 private struct NetworkMediaArgs: Decodable { let url: String; let title: String; let seconds: Double; let paused: Bool; let protectedContent: Bool? }
@@ -118,6 +119,13 @@ final class PlaybackPlugin: Plugin {
                     }
                 }
             } catch { invoke.reject(error.localizedDescription) }
+        }
+    }
+    @objc func selectRendition(_ invoke: Invoke) {
+        withPlayback(invoke) { player in
+            let args = try invoke.parseArgs(RenditionArgs.self)
+            try player.selectRendition(revision: args.revision, id: args.id)
+            return nil
         }
     }
     @objc func selectTrack(_ invoke: Invoke) {

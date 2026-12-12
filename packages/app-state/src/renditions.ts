@@ -38,6 +38,31 @@ export interface NetworkSample {
   stalled: boolean;
 }
 
+export interface NativeManifest extends NetworkSample {
+  variants: (VideoVariant & { id: number })[];
+  selectedIndex: number;
+}
+
+/** Native IDs are valid only until the player replaces its current track list. */
+export function nativeRenditions(manifest: NativeManifest, revision: number, signal: AbortSignal,
+  commit: (revision: number, id: number) => Promise<NativeManifest | undefined>) {
+  return createRenditions(manifest.variants, manifest.selectedIndex, async index => {
+    const id = manifest.variants[index]!.id;
+    const confirmed = await commit(revision, id);
+    if (confirmed?.variants[confirmed.selectedIndex]?.id !== id) throw new Error('Video rendition switch failed');
+  }, signal);
+}
+
+export function qualityMenu(options: readonly QualityOption[], selected: string, renditions?: Renditions) {
+  return {
+    options: [
+      ...options.filter(item => !renditions || item.id !== selected).map(item => ({ ...item, id: 'source:' + item.id })),
+      ...(renditions?.options ?? []).map(item => ({ ...item, id: 'local:' + item.id })),
+    ],
+    selected: renditions ? 'local:' + renditions.selected() : 'source:' + selected,
+  };
+}
+
 /** Drive the active manifest only. A source's bitrate budget and playback session remain unchanged. */
 export function createRenditions(variants: readonly VideoVariant[], initial: number,
   switchTo: (index: number) => Promise<void>, signal: AbortSignal) {
@@ -54,13 +79,16 @@ export function createRenditions(variants: readonly VideoVariant[], initial: num
   let actual = initial, selected = adaptive ? automatic.id : manual[initial]!.id;
   let estimate = 0, healthy = 0, starvation = 0, cooldown = 0, pending = 0, revision = 0;
   let tail = Promise.resolve();
+  function ensureActive() {
+    if (signal.aborted) throw signal.reason ?? new Error('Playback stopped');
+  }
   function change(index: number, version: number) {
     pending++;
     const operation = tail.then(async () => {
-      signal.throwIfAborted();
-      if (version !== revision || actual === index) return;
+      ensureActive();
+      if (version !== revision || actual === index || index < 0) return;
       await switchTo(index);
-      signal.throwIfAborted();
+      ensureActive();
       actual = index;
       cooldown = 5;
     }).finally(() => { pending--; });
@@ -72,12 +100,12 @@ export function createRenditions(variants: readonly VideoVariant[], initial: num
     selected: () => selected,
     current: () => manual[actual]!,
     async select(id) {
-      signal.throwIfAborted();
+      ensureActive();
       const index = manual.findIndex(entry => entry.id === id);
       if (index < 0 && !(adaptive && id === automatic.id)) throw new Error('Unknown video rendition');
       const version = ++revision;
       healthy = starvation = estimate = 0;
-      await change(index < 0 ? actual : index, version);
+      await change(index, version);
       if (version === revision) selected = id;
     },
   };

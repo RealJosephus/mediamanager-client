@@ -153,6 +153,12 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         return try readJSON(mm_ios_player_tracks(player))
     }
 
+    func selectRendition(revision: UInt64, id: UInt32) throws {
+        guard let player, mm_ios_player_select_rendition(player, revision, id) else {
+            throw NativePlaybackError("The requested rendition is unavailable")
+        }
+    }
+
     func selectTrack(revision: UInt64, subtitle: Bool, id: UInt32) throws {
         guard let player, mm_ios_player_select_track(player, revision, subtitle, id) else {
             throw NativePlaybackError("The requested track is unavailable")

@@ -90,6 +90,68 @@ fn check_tone(frequency: usize) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
+    let root = std::env::var("NATIVE_MANIFEST_FIXTURES")?;
+    let mut player = NativePlayer::attach(surface.handle(), true)?;
+    let mut previous = 0;
+    for file in ["master.m3u8", "master.mpd"] {
+        let path = std::path::Path::new(&root).join(file);
+        player.open_at(path.to_str().unwrap(), 6.0, true)?;
+        until("the multivariant stream did not open", || {
+            assert!(player.take_error().is_none());
+            player.status().track_revision != 0
+                && player
+                    .status()
+                    .position
+                    .is_some_and(|t| (t - 6.0).abs() < 0.3)
+        });
+        let tracks = player.tracks();
+        println!("{file}: {tracks:?}");
+        let manifest = tracks.manifest.expect("multiple representations");
+        assert_eq!(manifest.variants.len(), 2);
+        assert!(
+            player
+                .select_rendition(previous, manifest.variants[0].id)
+                .is_err()
+        );
+        assert!(player.select_rendition(tracks.revision, u32::MAX).is_err());
+        for (height, bgr) in [(180, [255, 255, 0]), (360, [0, 255, 255])] {
+            let target = manifest
+                .variants
+                .iter()
+                .find(|item| item.height == Some(height))
+                .unwrap();
+            player.select_rendition(tracks.revision, target.id)?;
+            until(
+                "the locked representation did not replace the paused frame",
+                || {
+                    let state = player.status();
+                    assert!(player.take_error().is_none());
+                    assert_eq!(state.track_revision, tracks.revision);
+                    assert!(state.paused);
+                    state.position.is_some_and(|t| (t - 6.0).abs() < 0.35)
+                        && surface.matches(160, 90, bgr)
+                },
+            );
+            let refreshed = player.tracks();
+            let current = refreshed.manifest.unwrap();
+            assert_eq!(current.variants[current.selected_index].id, target.id);
+            assert_eq!(
+                refreshed
+                    .tracks
+                    .iter()
+                    .filter(|track| track.kind == TrackKind::Audio && track.selected)
+                    .count(),
+                1
+            );
+        }
+        previous = tracks.revision;
+        player.stop()?;
+        until("the manifest did not stop", || player.status().idle);
+    }
+    Ok(())
+}
+
 fn check_tracks(surface: &Surface) -> Result<(), Box<dyn Error>> {
     let movie = std::env::var("NATIVE_TRACK_FIXTURE")?;
     let mut player = NativePlayer::attach(surface.handle(), true)?;
@@ -545,6 +607,7 @@ fn embeds_gpu_next_resizes_seeks_and_joins_the_video_child() -> Result<(), Box<d
     );
     let hdr = std::env::var("NATIVE_HDR_FIXTURES")?;
     check_srgb_mapping(&surface, std::path::Path::new(&hdr))?;
+    check_renditions(&surface)?;
     check_tracks(&surface)?;
     Ok(())
 }

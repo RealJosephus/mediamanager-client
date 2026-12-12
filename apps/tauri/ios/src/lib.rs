@@ -164,6 +164,20 @@ pub unsafe extern "C" fn mm_ios_player_uses_videotoolbox(player: *mut IosPlayer)
 /// # Safety
 /// The caller must own a live handle and serialize playback commands.
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn mm_ios_player_select_rendition(
+    player: *mut IosPlayer,
+    revision: u64,
+    id: u32,
+) -> bool {
+    let Some(player) = (unsafe { player.as_ref() }) else {
+        return false;
+    };
+    report(player.0.select_rendition(revision, id))
+}
+
+/// # Safety
+/// The caller must own a live handle and serialize playback commands.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mm_ios_player_select_track(
     player: *mut IosPlayer,
     revision: u64,

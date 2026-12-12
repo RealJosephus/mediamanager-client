@@ -12,5 +12,6 @@ export interface PlaybackTrack {
 export interface PlaybackTracks {
   revision: number;
   tracks: PlaybackTrack[];
+  manifest?: import('../../../packages/app-state/src/renditions').NativeManifest;
   chapters?: { start: number; title: string }[];
 }

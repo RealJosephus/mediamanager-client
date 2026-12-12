@@ -371,6 +371,24 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_applyShade
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_chooseRendition(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    revision: jlong,
+    track: jint,
+) {
+    checked(
+        &mut env,
+        (|| {
+            let revision = u64::try_from(revision).map_err(|_| "Invalid track revision")?;
+            let target = u32::try_from(track).map_err(|_| "Invalid rendition")?;
+            with_player(id, |p| p.select_rendition(revision, target))
+        })(),
+    );
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_chooseTrack(
     mut env: JNIEnv,
     _: JClass,

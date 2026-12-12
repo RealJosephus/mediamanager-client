@@ -34,6 +34,7 @@ assert.deepEqual([movie, transcode, original].map(items => items[0].methodName),
 const vod = requests.filter(r => r.path.startsWith('vod/') && r.session === decisions[1].session);
 assert.equal(vod[0]?.path, 'vod/movie.m3u8');
 assert.ok(vod.some(r => /^vod\/scene1[5-9]\.ts$/.test(r.path)), 'Read the requested scene of the VOD rendition');
+assert.ok(vod.some(r => /^vod\/small1[5-9]\.ts$/.test(r.path)), 'Read the matching scene of the locked rendition in the same session');
 const releases = requests.filter(r => r.path === 'Videos/ActiveEncodings');
 assert.deepEqual(releases.map(r => [r.method, r.session]), [['DELETE', decisions[1].session]]);
 assert.ok(requests.indexOf(releases[0]) > requests.indexOf(vod[0]) && requests.indexOf(releases[0]) < requests.indexOf(decisions[2]));

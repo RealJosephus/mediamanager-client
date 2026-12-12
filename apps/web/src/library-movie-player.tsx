@@ -2,6 +2,7 @@ import { activeMediaSegment, skipSegmentLabel } from '@mediamanager/app-state/ti
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import type { QualityOption } from '@mediamanager/plugin-sdk';
+import { qualityMenu } from '@mediamanager/app-state/renditions';
 import { attachGroupPlayer, groupTransport } from './library-sync-player';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
@@ -364,14 +365,12 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     '--host-bottom': (insets.bottom / scale) + 'px', '--host-left': (insets.left / scale) + 'px',
   } as CSSProperties;
   const rendition = player?.renditions;
-  const qualityLabel = (entry: QualityOption) => entry.original ? t('library:originalQuality') : entry.auto ? t('common:automatic') : entry.label;
+  const qualityLabel = (entry: QualityOption) => entry.original ? t('library:originalQuality')
+    : entry.auto && entry.deliveryKind !== 'rendition' ? t('common:automatic') : entry.label;
   const negotiated = stream?.qualities.find(entry => entry.id === stream.selectedQualityId);
-  const qualityChoices = [
-    ...(stream?.qualities ?? []).filter(entry => !rendition || entry !== negotiated)
-      .map(entry => ({ value: 'source:' + entry.id, label: qualityLabel(entry) })),
-    ...(rendition?.options ?? []).map(entry => ({ value: 'local:' + entry.id, label: entry.label })),
-  ];
-  const qualityId = rendition ? 'local:' + rendition.selected() : 'source:' + stream?.selectedQualityId;
+  const menu = qualityMenu(stream?.qualities ?? [], stream?.selectedQualityId ?? '', rendition);
+  const qualityChoices = menu.options.map(entry => ({ value: entry.id, label: qualityLabel(entry) }));
+  const qualityId = menu.selected;
   const statistics = phase === 'playing' && player && <StatisticsPanel read={player.statistics} source={t('library:library')}
     stream={{ slotId: stream?.slotId ?? movie.slotId, mediaSourceId: stream?.mediaSourceId,
       quality: negotiated ? qualityLabel(negotiated) : undefined, rendition: rendition?.current().label }} />;

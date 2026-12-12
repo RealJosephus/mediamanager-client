@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createRenditions } from '../../packages/app-state/src/renditions.ts';
+import { createRenditions, nativeRenditions, qualityMenu } from '../../packages/app-state/src/renditions.ts';
 
 const list = [
   { width: 1280, height: 720, bandwidth: 4e6, codec: 'avc1.42e01e,mp4a.40.2', frameRate: 59.94 },
@@ -9,6 +9,24 @@ const list = [
 ];
 const slow = { bufferedSeconds: 1, bitsPerSecond: 1400000, stalled: false };
 const fast = { bufferedSeconds: 8, bitsPerSecond: 24000000, stalled: false };
+
+test('native switches bind to the current player revision and keep source choices separate', async () => {
+  const manifest = { ...fast, variants: list.map((item, index) => ({ ...item, id: 21 + index })), selectedIndex: 1 };
+  const calls: number[][] = [];
+  const { controls } = nativeRenditions(manifest, 89, new AbortController().signal, async (revision, id) => {
+    calls.push([revision, id]);
+    return { ...manifest, selectedIndex: 2 };
+  })!;
+  const source = [{ id: 'variant:2', label: '', original: true }, { id: 'budget', label: '720p', original: false }];
+  const menu = qualityMenu(source, 'budget', controls);
+  assert.equal(menu.selected, 'local:abr');
+  assert.deepEqual(menu.options.map(item => item.id), ['source:variant:2', 'local:abr', 'local:variant:0', 'local:variant:1', 'local:variant:2']);
+  await controls.select('variant:2');
+  assert.equal(qualityMenu(source, 'budget', controls).selected, 'local:variant:2');
+  await assert.rejects(controls.select('variant:0'), /switch failed/);
+  assert.deepEqual(calls, [[89, 23], [89, 21]]);
+  assert.equal(controls.current().height, 360);
+});
 
 test('ABR uses buffer pressure, measured throughput and recovery hysteresis in manifest index order', async () => {
   const calls: number[] = [];

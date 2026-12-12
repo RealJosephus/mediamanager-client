@@ -314,6 +314,11 @@ async fn playback_comment_sidecar(
 }
 
 #[tauri::command]
+fn select_rendition(revision: u64, id: u32) -> Result<(), String> {
+    with_player(|state| state.player.select_rendition(revision, id))
+}
+
+#[tauri::command]
 fn select_playback_track(revision: u64, kind: TrackKind, id: u32) -> Result<(), String> {
     with_player(|state| state.player.select_track(revision, kind, id))
 }
@@ -456,6 +461,7 @@ fn main() {
             playback_fingerprint,
             playback_comment_sidecar,
             select_playback_track,
+            select_rendition,
             playback_track_delay,
             load_remote_subtitle,
             load_library_audio,

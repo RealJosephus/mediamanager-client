@@ -13,6 +13,7 @@ bool mm_ios_player_set_paused(MMIosPlayer * _Nonnull player, bool paused);
 bool mm_ios_player_uses_videotoolbox(MMIosPlayer * _Nonnull player);
 char * _Nullable mm_ios_player_tracks(MMIosPlayer * _Nonnull player);
 bool mm_ios_player_select_track(MMIosPlayer * _Nonnull player, uint64_t revision, bool subtitle, uint32_t id);
+bool mm_ios_player_select_rendition(MMIosPlayer * _Nonnull player, uint64_t revision, uint32_t id);
 bool mm_ios_player_update_foreground_mask(MMIosPlayer * _Nonnull player, uint64_t revision, const char * _Nonnull update);
 char * _Nullable mm_ios_playback_filter(MMIosPlayer * _Nonnull player, uint64_t revision, const char * _Nonnull request);
 bool mm_ios_player_set_video_shaders(MMIosPlayer * _Nonnull player, uint64_t revision, const char * _Nonnull selection, const char * _Nonnull cache);
