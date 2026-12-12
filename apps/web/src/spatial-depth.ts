@@ -22,7 +22,7 @@ export function queryDepth(request: DepthRequest, signal: AbortSignal, { host, s
       if (typeof key !== 'string') throw Error('forbidden');
       if (operation === 'get' || operation === 'delete') return host.storage({ operation, pluginId, slotId, key });
       if (operation === 'set' && typeof value === 'string') {
-        return host.storage({ operation, pluginId, slotId, key, value, updatedAt: Date.now() });
+        return host.storage({ operation, pluginId, slotId, key, value, requireConnection: false, updatedAt: Date.now() });
       }
       throw Error('forbidden');
     }, failed);
