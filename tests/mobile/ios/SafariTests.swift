@@ -111,8 +111,17 @@ final class SafariTests: XCTestCase {
             home.swipeLeft()
         }
         XCTAssertTrue(icon.exists && icon.isHittable, home.debugDescription)
+        let installed = XCUIApplication(bundleIdentifier: "com.apple.webapp")
+        let opened = Date()
         icon.tap()
-        playTwenty(in: XCUIApplication(bundleIdentifier: "com.apple.webapp"), playReceiver: true)
+        // SpringBoard starts a separate WebKit process for the installed app.
+        // Its launch view has no accessible page or buttons yet.
+        XCTAssertTrue(installed.wait(for: .runningForeground, timeout: 60), installed.debugDescription)
+        let firstControl = installed.buttons.matching(NSPredicate(
+            format: "label IN %@", ["Loading player", "Play twenty titles"])).firstMatch
+        XCTAssertTrue(firstControl.waitForExistence(timeout: 120), installed.debugDescription)
+        print("Home Screen player exposed its first control after \(Date().timeIntervalSince(opened)) seconds")
+        playTwenty(in: installed, playReceiver: true)
     }
 
     // Safari can expose only the remote share panel even while its actions are visible.
