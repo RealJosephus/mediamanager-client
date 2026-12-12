@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { matroskaElementHeader, parseMatroskaCues, parseMatroskaHeaderIndex } from '../../packages/libmedia-custom/src/matroska-cues.ts';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { chooseTrack, outputTone } from './playback-controls.mjs';
 
@@ -27,6 +28,17 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     '-metadata:s:a:0', 'title=Main soundtrack', '-metadata:s:a:1', 'title=Commentary soundtrack', media],
     { input: '1\n00:00:00,000 --> 00:00:10,000\nOpening line\n\n2\n00:00:10,000 --> 00:00:16,000\nMiddle line\n\n3\n00:00:16,000 --> 00:00:24,000\nClosing line\n' });
   const bytes = await readFile(media);
+  // Change only the size VINT, keeping the FFmpeg cue addresses, frames and subtitles intact.
+  const header = parseMatroskaHeaderIndex(bytes);
+  const offsets = [...new Set(parseMatroskaCues(header.cuesInline, header.segmentDataOffset).map(cue => cue.clusterOffset))].sort((a, b) => a - b);
+  const unknownStart = offsets.find((start, index) => {
+    const cluster = matroskaElementHeader(bytes.subarray(start));
+    return start + cluster.headerLength + cluster.payloadLength === offsets[index + 1];
+  });
+  assert.ok(unknownStart > 0);
+  const width = matroskaElementHeader(bytes.subarray(unknownStart)).headerLength - 4;
+  bytes.fill(255, unknownStart + 4, unknownStart + 4 + width);
+  bytes[unknownStart + 4] = 255 >>> (width - 1);
   const user = 'a'.repeat(32), id = 'b'.repeat(32), token = 'c'.repeat(32);
   const movie = { Id: id, Type: 'Movie', Name: 'Filtered Original', RunTimeTicks: 240_000_000 };
   const reads = [], reports = [];
@@ -169,6 +181,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
   await outputTone(page, 480);
   assert.ok(reads.some(entry => entry.sparse && entry.keep === '1,2,4' && entry.size < (entry.end + 1 - entry.start) * 0.6));
+  assert.ok(reads.some(entry => entry.sparse && entry.start === unknownStart && entry.size > 0));
   await chooseTrack(page.getByRole('group', { name: 'Subtitles' }), 'Dialogue');
   const caption = text => page.locator('.ASS-dialogue').filter({ hasText: text }).first().waitFor({ timeout: 5000 });
   await caption('Opening line');

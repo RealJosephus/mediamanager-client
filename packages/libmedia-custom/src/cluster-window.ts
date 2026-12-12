@@ -1,6 +1,6 @@
 import { boundedBody, parseContentRange, readMediaRange as readMatroskaRange } from './media-range.ts';
 export { readMatroskaRange };
-import { CLUSTER_ID, matroskaElementHeader, parseMatroskaCues, parseMatroskaHeaderIndex, sparseClusterGaps } from './matroska-cues.ts';
+import { CLUSTER_ID, matroskaElementHeader, parseMatroskaCues, parseMatroskaHeaderIndex, validateClusterPayload } from './matroska-cues.ts';
 
 const readAheadBytes = 256 * 1024;
 const zeros = new Uint8Array(64 * 1024);
@@ -167,6 +167,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
   }
   if (!header?.tracks?.length || header.cuesOffset === undefined) return;
   const tracks = header.tracks;
+  const boundaries = header.boundaries;
   const audio = tracks.filter(track => track.type === 2);
   if (audio.length !== audioIndices.length || tracks.some(track => track.number > 255)
     || new Set(tracks.map(track => track.number)).size !== tracks.length) return;
@@ -201,12 +202,20 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
   const buffered = new Map<number, ByteWindow>();
 
   async function compactCluster(start: number, limit: number): Promise<ByteWindow | null> {
-    const positions = indexed.get(start);
+    let positions = indexed.get(start);
+    limit = Math.min(limit, boundaries[floorIndex(boundaries, start) + 1] ?? prefix.size);
     if (delegated && fallbackReason || (positions && !descriptor.layoutParameter) || limit - start <= clusterHeaderProbe) return null;
     const probe = await raw(start, start + clusterHeaderProbe - 1, prefix);
     const header = matroskaElementHeader(probe.bytes);
-    if (!header || header.id !== CLUSTER_ID || !Number.isFinite(header.payloadLength)) return null;
-    const length = header.headerLength + header.payloadLength, end = start + length;
+    if (!header || header.id !== CLUSTER_ID) return null;
+    // Unknown-size Clusters need an exact map, even without relative cues.
+    // The following indexed sibling or Segment end supplies the upper bound.
+    if (header.payloadLength === Infinity) {
+      if (!descriptor.layoutParameter) return null;
+      positions ??= new Map();
+    }
+    const end = header.payloadLength === Infinity ? limit : start + header.headerLength + header.payloadLength;
+    const length = end - start;
     if (end > limit || length > maxClusterBytes) return null;
     for (const candidate of new Set([activeUrl, fallbackUrl])) {
       if (!candidate || delegated && fallbackReason) continue;
@@ -235,9 +244,10 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
         if (stripped?.id !== CLUSTER_ID || stripped.payloadLength !== Infinity) throw Error('Invalid compact Cluster');
         const payload = encoded.subarray(stripped.headerLength);
         const result = byteWindow(start, probe.bytes.subarray(0, header.headerLength));
+        const gaps = validateClusterPayload(payload, length - header.headerLength, positions, keptTracks);
         if (positions) {
           let from = 0;
-          for (const gap of sparseClusterGaps(payload, header.payloadLength, positions, keptTracks)) {
+          for (const gap of gaps) {
             append(result, payload.subarray(from, gap.start));
             const padding = ebmlVoid(gap.length);
             if (!padding) throw Error('Invalid virtual Void size');

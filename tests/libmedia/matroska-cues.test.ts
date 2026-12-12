@@ -124,6 +124,58 @@ test('relative subtitle and video Cues survive sparse audio removal, arbitrary r
   }
 });
 
+test('unknown-size Clusters stop at indexed siblings and malformed compact responses fall back to source bytes', async t => {
+  const timestamp = ebmlElement([0xe7], ebmlUint(0));
+  const removed = ebmlElement([0xa3], concat(Uint8Array.of(0x82, 0, 0, 0x80), new Uint8Array(90000).fill(42)));
+  const video = ebmlElement([0xa3], Uint8Array.of(0x81, 0, 0, 0x80, 55));
+  const body = concat(timestamp, removed, video);
+  const file = indexedMovie(body);
+  const start = parseMatroskaHeaderIndex(file)!.firstCluster!;
+  const header = file.length - body.length - start;
+  const gap = Uint8Array.of(0xec, 0x84, 0, removed.length >>> 16, removed.length >>> 8, removed.length);
+  const tags = ebmlElement([0x12, 0x54, 0xc3, 0x67], new Uint8Array());
+  for (const fault of ['track', 'cut', 'sibling', 'unknown', 'missing-gap', 'extra-section']) {
+    const sparse = ['unknown', 'missing-gap', 'extra-section'].includes(fault);
+    const original = concat(file, tags);
+    if (sparse) original.set([0x3f, 0xff, 0xff], start + 4);
+    let requested = 0;
+    const stream = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/media',
+      windowParameter: 'extent', tracksParameter: 'retain', layoutParameter: 'layout' },
+      audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
+      async fetcher(input, init) {
+        const url = new URL(String(input)), window = url.searchParams.get('extent');
+        const [lo, hi] = (window ?? new Headers(init?.headers).get('Range')!.slice(6)).split('-').map(Number) as [number, number];
+        const range = 'bytes ' + lo + '-' + hi + '/' + original.length;
+        if (!window) return new Response(original.slice(lo, hi + 1), { status: 206, headers: { 'Content-Range': range } });
+        assert.equal(window, start + '-' + (file.length - 1));
+        assert.equal(url.searchParams.get('layout'), sparse ? 'sparse' : null);
+        requested++;
+        const frame = video.slice();
+        if (fault === 'track') frame[2] = 0x82;
+        const encoded = concat(Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff), timestamp,
+          fault === 'unknown' ? gap : fault === 'extra-section' ? concat(tags,
+            Uint8Array.of(0xec, 0x84, 0, removed.length >>> 16, removed.length >>> 8, removed.length - tags.length)) : new Uint8Array(),
+          fault === 'sibling' ? tags : fault === 'cut' ? frame.subarray(0, -1) : frame);
+        return new Response(encoded.slice(), { headers: { 'X-Stream-Window-Range': range,
+          'X-Stream-Keep-Tracks': '1,3', 'X-Stream-Raw-Bytes': String(hi - lo + 1),
+          ...(sparse && { 'X-Stream-Window-Layout': 'sparse' }) } });
+      } });
+    assert.ok(stream);
+    const io = stream.createLoader(class {}), sample = new Uint8Array(8);
+    await io.seek(70000n);
+    assert.equal(await io.read(sample), 8);
+    assert.equal(requested, 1, fault);
+    assert.deepEqual(sample, fault === 'unknown' ? new Uint8Array(8) : original.slice(70000, 70008), fault);
+    assert.equal(stream.stats().strippedBytes > 0, fault === 'unknown', fault);
+    if (fault === 'unknown') {
+      const cached = stream.bufferedRange(start, file.length - 1)!;
+      assert.deepEqual(cached.slice(0, header), original.slice(start, start + header));
+      assert.deepEqual(cached.slice(-video.length), video);
+    }
+    await io.stop();
+  }
+});
+
 test('seeking or stopping one decoder releases its pending reads without consuming a shared Cluster', { timeout: 5000 }, async t => {
   const timestamp = ebmlElement([0xe7], ebmlUint(0));
   const skipped = ebmlElement([0xa3], concat(Uint8Array.of(0x82, 0, 0, 0x80), new Uint8Array(120000).fill(42)));

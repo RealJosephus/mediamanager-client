@@ -15,6 +15,8 @@ const TRACK_NUMBER_ID = 0xd7;
 const TRACK_TYPE_ID = 0x83;
 export const CLUSTER_ID = 0x1f43b675;
 const CUES_ID = 0x1c53bb6b;
+const segmentElements = new Set([EBML_HEADER_ID, SEGMENT_ID, SEEK_HEAD_ID, INFO_ID, TRACKS_ID, CLUSTER_ID, CUES_ID,
+  0x1941a469, 0x1043a770, 0x1254c367]);
 const CUE_POINT_ID = 0xbb;
 const CUE_TIME_ID = 0xb3;
 const CUE_TRACK_POSITIONS_ID = 0xb7;
@@ -65,6 +67,7 @@ export interface MatroskaHeaderIndex {
   cuesInline?: Uint8Array;
   tracks?: readonly { number: number; type: number }[];
   firstCluster?: number;
+  boundaries: readonly number[];
 }
 
 export function matroskaElementHeader(bytes: Uint8Array) {
@@ -87,6 +90,8 @@ export function parseMatroskaHeaderIndex(header: Uint8Array): MatroskaHeaderInde
     let cuesInline: Uint8Array | undefined;
     let firstCluster: number | undefined;
     let tracks: { number: number; type: number }[] | undefined;
+    const boundaries = new Set<number>();
+    if (Number.isSafeInteger(root.start + root.size)) boundaries.add(root.start + root.size);
     for (const child of ebmlElements(header, root)) {
       if (child.id === INFO_ID && child.complete) {
         for (const field of ebmlElements(header, child)) {
@@ -95,7 +100,7 @@ export function parseMatroskaHeaderIndex(header: Uint8Array): MatroskaHeaderInde
             if (parsed && parsed > 0) timestampScaleNs = parsed;
           }
         }
-      } else if (child.id === SEEK_HEAD_ID && child.complete && cuesOffset === undefined) {
+      } else if (child.id === SEEK_HEAD_ID && child.complete) {
         for (const seek of ebmlElements(header, child)) {
           if (seek.id !== SEEK_ID || !seek.complete) continue;
           let targetId: number | undefined, pos: number | undefined;
@@ -103,12 +108,14 @@ export function parseMatroskaHeaderIndex(header: Uint8Array): MatroskaHeaderInde
             if (field.id === SEEK_TARGET_ID) targetId = readUint(header, field);
             if (field.id === SEEK_POSITION_ID) pos = readUint(header, field);
           }
-          if (targetId === CUES_ID && pos !== undefined) {
-            cuesOffset = root.start + pos;
+          if (targetId !== undefined && segmentElements.has(targetId) && pos !== undefined && Number.isSafeInteger(root.start + pos)) {
+            boundaries.add(root.start + pos);
+            if (targetId === CUES_ID) cuesOffset ??= root.start + pos;
           }
         }
       } else if (child.id === CUES_ID) {
         cuesOffset = child.offset;
+        boundaries.add(child.offset);
         if (child.complete) cuesInline = header.subarray(child.start, child.end);
       } else if (child.id === TRACKS_ID && child.complete) {
         tracks = [];
@@ -125,7 +132,7 @@ export function parseMatroskaHeaderIndex(header: Uint8Array): MatroskaHeaderInde
         firstCluster = child.offset;
       }
     }
-    return { segmentDataOffset: root.start, timestampScaleNs, cuesOffset, cuesInline,
+    return { segmentDataOffset: root.start, timestampScaleNs, cuesOffset, cuesInline, boundaries: [...boundaries].sort((a, b) => a - b),
       ...(tracks?.length ? { tracks } : {}), ...(firstCluster === undefined ? {} : { firstCluster }) };
   }
 }
@@ -189,15 +196,15 @@ export interface CueByteRange {
   relativePosition?: number;
 }
 
-/** Validate a sparse Cluster payload against the original Cues before serving any bytes to the demuxer. */
-export function sparseClusterGaps(payload: Uint8Array, size: number, cues: ReadonlyMap<number, number>, keep: ReadonlySet<number>) {
+/** Check the entire response before a decoder can observe a partial block or a different track. */
+export function validateClusterPayload(payload: Uint8Array, size: number, cues: ReadonlyMap<number, number> | undefined, keep: ReadonlySet<number>) {
   const remaining = new Map(cues);
   const gaps: { start: number; end: number; length: number }[] = [];
   let encoded = 0, position = 0, count = 0;
   for (const element of ebmlElements(payload)) {
-    if (!element.complete || element.id === CLUSTER_ID || ++count > 131072) throw Error('Invalid sparse Cluster child');
+    if (!element.complete || segmentElements.has(element.id) || ++count > 131072) throw Error('Invalid Cluster child');
     encoded = element.end;
-    if (element.id === 0xec) {
+    if (cues && element.id === 0xec) {
       // Only direct children are gap records. A nested Void belongs to the retained block.
       const length = readUint(payload, element);
       if (element.size !== 4 || element.start !== element.offset + 2 || !length || length < 2
@@ -219,15 +226,15 @@ export function sparseClusterGaps(payload: Uint8Array, size: number, cues: Reado
         if (end !== element.end) throw Error('Incomplete BlockGroup');
       }
       const track = block && readVint(payload, block.start, block.end, 'number');
-      if (!block || !track || track.next + 3 > block.end || !keep.has(track.value)) throw Error('Unexpected sparse track');
+      if (!block || !track || track.next + 3 > block.end || !keep.has(track.value)) throw Error('Unexpected Cluster track');
       if (remaining.get(position) === track.value) remaining.delete(position);
       const inner = position + block.offset - element.offset;
       if (remaining.get(inner) === track.value) remaining.delete(inner);
     }
     position += element.end - element.offset;
-    if (position > size) throw Error('Sparse Cluster exceeded its source size');
+    if (position > size) throw Error('Cluster exceeded its source size');
   }
-  if (remaining.size || encoded !== payload.length || position !== size) throw Error('Sparse Cluster does not match the source index');
+  if (remaining.size || encoded !== payload.length || cues && position !== size) throw Error('Cluster does not match the source index');
   return gaps;
 }
 
