@@ -1,3 +1,27 @@
+diff --git a/demux/demux.c b/demux/demux.c
+--- a/demux/demux.c
++++ b/demux/demux.c
+@@ -3954,6 +3954,20 @@ static struct demux_cached_range *find_cache_seek_range(struct demux_internal *in,
+             if ((pts >= r->seek_start || r->is_bof) &&
+                 (pts <= r->seek_end || r->is_eof))
+             {
++                // A rendition switch can leave a complete audio range at EOF
++                // with no packets for the newly selected video. Seek the
++                // demuxer instead of resuming that video at the last segment.
++                bool missing_video = false;
++                for (int i = 0; i < r->num_streams; i++) {
++                    struct demux_queue *q = r->streams[i];
++                    if (q->ds->eager && q->ds->type == STREAM_VIDEO && !q->head) {
++                        missing_video = true;
++                        break;
++                    }
++                }
++                if (missing_video && in->d_thread->seekable &&
++                    !in->d_thread->partially_seekable)
++                    continue;
+                 MP_VERBOSE(in, "...using this range for in-cache seek.\n");
+                 res = r;
+                 break;
 diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
 --- a/demux/demux_lavf.c
 +++ b/demux/demux_lavf.c

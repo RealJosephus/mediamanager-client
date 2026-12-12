@@ -121,7 +121,9 @@ fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
                 .is_err()
         );
         assert!(player.select_rendition(tracks.revision, u32::MAX).is_err());
-        for (height, bgr) in [(180, [255, 255, 0]), (360, [0, 255, 255])] {
+        // Switch back after the first pair has filled the shared DASH audio cache.
+        let pair = [(180, [255, 255, 0]), (360, [0, 255, 255])];
+        for (height, bgr) in pair.into_iter().chain(pair) {
             let target = manifest
                 .variants
                 .iter()
