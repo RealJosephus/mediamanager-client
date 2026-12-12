@@ -103,6 +103,14 @@ def select_button(pattern, activate=True, scroll=False):
     raise AssertionError(f"Could not focus {pattern}; available controls: {[control_label(node) for node in controls]}")
 
 
+def wait_input(label, expected):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if any(node.get("content-desc") == label and node.get("text") == expected for node in window()):
+            return
+    raise AssertionError(f"The {label} field did not contain the complete entered value")
+
+
 def wait_text(pattern, timeout=20):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -228,12 +236,7 @@ def test_network_library():
         wait_focus(label)
         adb("shell", "input", "text", credential)
         if label != "Password":
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline:
-                if any(node.get("content-desc") == label and node.get("text") == credential for node in window()):
-                    break
-            else:
-                raise AssertionError(f"The {label} field did not contain the entered value")
+            wait_input(label, credential)
         remote("ENTER")
     wait_focus("Network television")
     remote("DPAD_CENTER")
@@ -267,7 +270,9 @@ def test_network_library():
     select_button("Open comment XML")
     select_button("Comment XML address")
     adb("shell", "input", "text", address + "/comments.xml")
+    wait_input("Comment XML address", address + "/comments.xml")
     remote("ENTER")
+    wait_input("Comment XML address", address + "/comments.xml")
     select_button("Load XML address")
     wait_text("17 comments")
     select_button("Close")

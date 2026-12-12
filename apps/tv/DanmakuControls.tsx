@@ -17,13 +17,19 @@ type Panel = 'main' | 'xml' | 'online' | 'connection' | 'filters';
 type CommentSource = { kind: 'xml'; file: File | string } | { kind: 'server' }
   | { kind: 'online'; match: DanmakuMatch; values: SourcePluginFieldValues };
 const settingsFile = { id: 'filters', kind: 'rule-io', label: 'Comment filters', ruleFormat: 'json' } as const;
-function Input({ label, value, change, disabled, numeric = false }: {
-  label: string; value: string; change(value: string): void; disabled: boolean; numeric?: boolean;
+function Input({ label, value, change, disabled, numeric = false, url = false }: {
+  label: string; value: string; change(value: string): void; disabled: boolean; numeric?: boolean; url?: boolean;
 }) {
+  // Keep the native URL editor in charge of the text while the video clock
+  // renders. A stale controlled value can truncate a burst of remote keys.
+  const initial = useRef(value);
   return <View><Text className="text-secondary text-lg">{label}</Text>
     <TextInput className="bg-stage text-ink border-2 border-secondary focus:border-white rounded-lg px-4 py-2 text-xl"
-      accessibilityLabel={label} autoCapitalize="none" autoCorrect={false} keyboardType={numeric ? 'numeric' : 'default'}
-      value={value} editable={!disabled} focusable={!disabled} onChangeText={change} /></View>;
+      accessibilityLabel={label} autoCapitalize="none" autoCorrect={false} keyboardType={url ? 'url' : numeric ? 'numeric' : 'default'}
+      value={url ? undefined : value} defaultValue={url ? initial.current : undefined}
+      editable={!disabled} focusable={!disabled} onChangeText={change}
+      onEndEditing={url ? event => change(event.nativeEvent.text) : undefined}
+      onSubmitEditing={url ? event => change(event.nativeEvent.text) : undefined} /></View>;
 }
 
 export const DanmakuControls = memo(function DanmakuControls({ media, duration, show, onOpen, interact, rendererError }: {
@@ -212,7 +218,7 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
                 const pick = await File.pickFileAsync({ mimeTypes: ['text/xml', 'application/xml', 'text/plain'] });
                 if (!pick.canceled) await load(s, signal, { kind: 'xml', file: pick.result });
               })} />}
-              <Input label={t('danmaku:xmlAddress')} value={address} change={setAddress} disabled={busy} />
+              <Input url label={t('danmaku:xmlAddress')} value={address} change={setAddress} disabled={busy} />
               <Action label={t('danmaku:loadAddress')} disabled={unavailable || !address.trim()}
                 press={() => run((s, signal) => load(s, signal, { kind: 'xml', file: address.trim() }))} />
             </>}
