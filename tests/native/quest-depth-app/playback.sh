@@ -30,13 +30,27 @@ jar cf "$out/classes.jar" -C "$out/classes" .
 )
 python3 tests/native/android_install.py "$out/depth.apk" "$package"
 
-# Use the exact bytes verified by the NDK fixture. The app verifies the hashes of both cached members.
+# Let Android fetch the publisher's archive using the shipped plugin descriptor.
+# Compare the independent installation with the fixture before restarting the app.
 metadata="$out/assets/spatial-depth/zipdepth/model.json"
 cache="files/spatial-depth/zipdepth/default/$(sha256sum "$metadata" | cut -d' ' -f1)"
-adb shell run-as "$package" mkdir -p "$cache"
-for name in $(jq -r '.ncnn.graph.file, .ncnn.weights.file' "$metadata"); do
-  adb shell "run-as $package sh -c 'cat > $cache/$name' < $remote/$name"
+adb logcat -c
+adb shell am start -W -n "$package/dev.mediamanager.playback.DepthPlaybackActivity" --ez install true
+for attempt in {1..120}; do
+  adb logcat -d -s MMDepthPlayback:I AndroidRuntime:E > "$out/installation.log"
+  if grep -Eq 'Installed published model|Failed libmpv|FATAL EXCEPTION' "$out/installation.log"; then break; fi
+  if ! adb shell pidof "$package" > /dev/null; then break; fi
+  sleep 2
 done
+cat "$out/installation.log"
+grep -Fq 'Installed published model over HTTPS' "$out/installation.log"
+adb shell am force-stop "$package"
+for member in graph weights; do
+  name=$(jq -er ".ncnn.$member.file" "$metadata")
+  expected=$(jq -er ".ncnn.$member.sha256" "$metadata")
+  adb exec-out run-as "$package" cat "$cache/$name" | sha256sum | grep -Fx "$expected  -"
+done
+adb exec-out run-as "$package" cat "$cache/LICENSE" | cmp - "$out/assets/spatial-depth/zipdepth/LICENSE"
 adb shell "run-as $package sh -c 'cat > files/sequence.mp4' < $remote/sequence.mp4"
 adb pull "$remote/sequence.mp4" "$out/sequence.mp4"
 # A one-scanline grating cannot survive a round trip through the smaller inference tensor.
@@ -66,6 +80,7 @@ if ! grep -Fq 'Passed libmpv stereo playback, seek and surface recreation' "$out
   adb shell run-as "$package" tail -120 files/mpv.log
   exit 1
 fi
+grep -Fq 'Reopened the verified model without network access' "$out/playback.log"
 adb exec-out run-as "$package" cat files/eyes.rgba > "$out/mpv.rgba"
 adb exec-out run-as "$package" cat files/large.rgba > "$out/large.rgba"
 adb exec-out run-as "$package" cat files/continuous.rgba > "$out/continuous.rgba"
@@ -98,4 +113,4 @@ for pair in large:
 assert np.array_equal(large[0], large[2]), "The repeated movie frame changed after the caption cleared"
 print("Both 1024x576 eyes preserve single source scanlines with 512x288 depth and an independent caption layer")
 PY
-echo 'Verified the depth plugin with libmpv, MediaCodec, continuous 25 fps input, backward seeks, surface recreation, timed audio, spatial captions and 1024x576 eyes.' >> "$GITHUB_STEP_SUMMARY"
+echo 'Verified a cold HTTPS model install and offline restart, libmpv, MediaCodec, continuous 25 fps input, backward seeks, surface recreation, timed audio, spatial captions and 1024x576 eyes.' >> "$GITHUB_STEP_SUMMARY"

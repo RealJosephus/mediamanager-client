@@ -13,6 +13,7 @@ import android.opengl.EGLDisplay;
 import android.opengl.EGLSurface;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.os.StrictMode;
 import android.system.Os;
 import android.util.Log;
 import android.view.Surface;
@@ -32,7 +33,6 @@ public final class DepthPlaybackActivity extends Activity {
         new Thread(() -> {
             try {
                 runPlayback();
-                Log.i(TAG, "Passed libmpv stereo playback, seek and surface recreation");
             } catch (Throwable failure) {
                 Log.e(TAG, "Failed libmpv stereo playback", failure);
             }
@@ -50,7 +50,21 @@ public final class DepthPlaybackActivity extends Activity {
         JSONObject descriptor = new JSONObject(new String(DepthPluginAssets.read(assets, "descriptor.json"), StandardCharsets.UTF_8));
         DepthPluginAssets plugin = DepthPluginAssets.resolve(assets, descriptor);
         require(plugin.acceptsSource(WIDTH, HEIGHT, (double)WIDTH / HEIGHT), "Incompatible source aspect ratio");
-        DepthModelFiles files = DepthModelFiles.install(getFilesDir(), assets, plugin, () -> false);
+        if (getIntent().getBooleanExtra("install", false)) {
+            File directory = new File(getFilesDir(), "spatial-depth");
+            require(!directory.exists(), "A cold installation must start without model files");
+            DepthModelFiles files = DepthModelFiles.install(getFilesDir(), assets, plugin, () -> false);
+            Log.i(TAG, "Installed published model over HTTPS, graph " + files.graph.length() + " weights " + files.weights.length());
+            return;
+        }
+        // The second process must be able to open the installed model offline.
+        StrictMode.ThreadPolicy saved = StrictMode.getThreadPolicy();
+        DepthModelFiles files;
+        try {
+            StrictMode.setThreadPolicy(new StrictMode.ThreadPolicy.Builder().detectNetwork().penaltyDeathOnNetwork().build());
+            files = DepthModelFiles.install(getFilesDir(), assets, plugin, () -> false);
+        } finally { StrictMode.setThreadPolicy(saved); }
+        Log.i(TAG, "Reopened the verified model without network access");
         long model = QuestDepth.openModel(files.graph.getPath(), files.weights.getPath(), files.input, files.output,
             plugin.width, plugin.height, getAssets(), plugin.preprocess, 1, 2);
         try (FileOutputStream pairs = openFileOutput("eyes.rgba", MODE_PRIVATE);
@@ -62,6 +76,7 @@ public final class DepthPlaybackActivity extends Activity {
         } finally {
             QuestDepth.closeModel(model);
         }
+        Log.i(TAG, "Passed libmpv stereo playback, seek and surface recreation");
     }
 
     // Keep audio, MediaCodec and the renderer running together. The software GPU
