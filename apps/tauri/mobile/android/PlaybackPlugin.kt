@@ -644,10 +644,10 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 main.post { finishNetworkView(lease, movie, outcome) }
             }
         })
-        request.putExtras(Bundle().apply { putBinder(QuestStreamLease.EXTRA, lease) })
         surface.stop()
         networkView = lease
         try {
+            lease.attachTo(request)
             host.startActivity(request)
             // Covers a launch that never reaches the private Activity or dies before it claims the Binder.
             main.postDelayed({

@@ -1,18 +1,21 @@
 package dev.mediamanager.playback;
 
+import android.content.Intent;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Parcel;
 import android.os.Process;
 import android.os.RemoteException;
+import java.util.UUID;
 
-/** One flat-to-OpenXR handoff. Only a Binder handle travels through the activity manager. */
+/** One flat-to-OpenXR handoff, claimed through a private bound service. */
 final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
     static final int RETURNED = 0, VIEW_FAILED = 1, STREAM_FAILED = 2;
     static final String EXTRA = "dev.mediamanager.playback.streamLease";
     private static final int OPEN = FIRST_CALL_TRANSACTION, CLOCK = OPEN + 1, RELEASE = OPEN + 2, CANCEL = OPEN + 3;
     private Bundle source;
+    private String pendingKey;
     private IBinder decoder;
     private boolean revoked, released;
     private final long expiresAtMs;
@@ -46,6 +49,13 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
     synchronized boolean claimed() { return decoder != null; }
     private boolean valid() { return !released && !revoked && System.currentTimeMillis() < expiresAtMs; }
 
+    synchronized void attachTo(Intent request) {
+        if (!valid() || pendingKey != null || decoder != null) throw new IllegalStateException("Invalid movie handoff");
+        pendingKey = UUID.randomUUID().toString();
+        QuestStreamService.offer(pendingKey, this);
+        request.putExtra(EXTRA, pendingKey);
+    }
+
     synchronized void revoke() {
         revoked = true;
         source = null;
@@ -61,6 +71,7 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
     private void finish(int outcome) {
         if (released) return;
         released = true;
+        if (pendingKey != null) QuestStreamService.withdraw(pendingKey, this);
         source = null;
         if (decoder != null) decoder.unlinkToDeath(this, 0);
         decoder = null;

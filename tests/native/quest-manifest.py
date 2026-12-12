@@ -50,6 +50,8 @@ with tempfile.TemporaryDirectory() as work:
     assert [p.attrib[android + "authorities"] for p in root.findall("queries/provider")] == [
         "org.khronos.openxr.runtime_broker;org.khronos.openxr.system_runtime_broker"]
     panel, immersive = root.findall("application/activity")
+    owner, = root.findall("application/service")
+    assert owner.attrib == {android + "name": "dev.mediamanager.playback.QuestStreamService", android + "exported": "false"}
     assert panel.attrib == {android + "name": ".MainActivity", android + "exported": "true"}
     assert names(panel, "intent-filter/category") == ["android.intent.category.LAUNCHER", "com.oculus.intent.category.2D"]
     assert immersive.attrib[android + "name"] == "dev.mediamanager.playback.QuestActivity"

@@ -17,6 +17,7 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
     private static final String TAG = "MMQuestStream";
     private static final int NO_RUNTIME = 1, PLAY = 2, DENIED = 3, SPATIAL = 4;
     private QuestStreamLease current;
+    private long opened;
     private volatile int outcome, samples;
     private volatile boolean playing, revoked;
 
@@ -38,12 +39,14 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         playing = revoked = false;
         current = new QuestStreamLease(stream, System.currentTimeMillis() + 60000,
             new QuestStreamLease.Clock(0.5, 4, true, false), this);
-        Bundle grant = new Bundle();
-        grant.putBinder(QuestStreamLease.EXTRA, current);
+        opened = SystemClock.elapsedRealtime();
         Intent request = new Intent(this, test == NO_RUNTIME ? QuestActivity.class : Receiver.class)
             .putExtra("position", 0.5).putExtra("duration", 4.0).putExtra("paused", true)
             .putExtra("width", 256).putExtra("height", 72).putExtra("packing", 1)
-            .putExtra("mvcStereo", true).putExtra("owner", Process.myPid()).putExtras(grant);
+            .putExtra("mvcStereo", true).putExtra("owner", Process.myPid());
+        current.attachTo(request);
+        if (request.getStringExtra(QuestStreamLease.EXTRA) == null || request.hasExtra("url") || request.hasExtra("subtitleUrl"))
+            throw new AssertionError("Only a one-time service key may cross the activity boundary");
         if (test == SPATIAL) request.putExtra("subtitleTrack", 1).putExtra("subtitleDistanceMetres", 2f);
         startActivityForResult(request, test);
     }
@@ -77,6 +80,10 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
                 throw new AssertionError("Unavailable OpenXR runtime consumed a stream grant");
             launch(PLAY);
         } else if (test == PLAY || test == SPATIAL) {
+            long elapsed = SystemClock.elapsedRealtime() - opened;
+            if (test == PLAY && (elapsed < 13000 || samples < 40))
+                throw new AssertionError("Lost clock callbacks while the library was in the background");
+            Log.i(TAG, "Bound owner pid=" + Process.myPid() + " elapsedMs=" + elapsed + " samples=" + samples);
             if (outcome != QuestStreamLease.RETURNED || !playing || !revoked || !clock.paused || clock.ended ||
                     clock.time < 1.9 || clock.time >= 4 || samples < 3)
                 throw new AssertionError("Did not return the paused remote decoder after revocation");
@@ -113,6 +120,12 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
             if (getIntent().getIntExtra("owner", -1) == Process.myPid() || width != 256 || height != 72 || packing != 1)
                 throw new AssertionError("Expected a separate immersive process with two eye rectangles");
             boolean spatial = subtitleDistanceMetres > 0;
+            if (spatial) {
+                try {
+                    android.system.Os.setenv("MEDIAMANAGER_MPV_LOG",
+                        new java.io.File(getFilesDir(), "spatial-mpv-gpu-remote.log").getAbsolutePath(), true);
+                } catch (android.system.ErrnoException error) { throw new AssertionError(error); }
+            }
             try (ImageReader captions = spatial ? ImageReader.newInstance(SUB_WIDTH, SUB_HEIGHT, PixelFormat.RGBA_8888, 3) : null;
                  ImageReader output = ImageReader.newInstance(width, height, PixelFormat.RGBX_8888, 3,
                      HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN)) {
@@ -121,12 +134,16 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
                 try {
                     int phase = 0, ink = -1;
                     boolean eyesReady = false;
+                    long resumeAfter = 0;
                     long deadline = SystemClock.uptimeMillis() + 25000;
                     while (SystemClock.uptimeMillis() < deadline) {
                         if (shouldExit(false)) return null;
                         try (Image caption = spatial ? captions.acquireLatestImage() : null;
                              Image image = output.acquireLatestImage()) {
-                            if (caption != null) ink = captionPixels(caption);
+                            if (caption != null) {
+                                ink = captionPixels(caption);
+                                Log.i(TAG, "Received caption surface with " + ink + " visible pixels");
+                            }
                             if (image != null && phase < 2 && !eyesReady) {
                                 Image.Plane plane = image.getPlanes()[0];
                                 int left = ProjectionActivity.pixel(plane, 64, 36);
@@ -135,10 +152,13 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
                                         ProjectionActivity.near(right, phase == 0 ? Color.BLUE : Color.CYAN)) {
                                     Log.i(TAG, "Read remote eyes " + Integer.toHexString(left) + " " + Integer.toHexString(right));
                                     eyesReady = true;
+                                    // Cross the cached-process freeze interval with the library off screen.
+                                    if (phase == 0 && !spatial) resumeAfter = SystemClock.uptimeMillis() + 13000;
                                 }
                             }
                         }
-                        if (eyesReady && (!spatial || (phase == 0 ? ink > 100 && ink < SUB_WIDTH * SUB_HEIGHT / 4 : ink == 0))) {
+                        if (eyesReady && SystemClock.uptimeMillis() >= resumeAfter &&
+                                (!spatial || (phase == 0 ? ink > 100 && ink < SUB_WIDTH * SUB_HEIGHT / 4 : ink == 0))) {
                             if (spatial) Log.i(TAG, "Remote subtitle pixels at phase " + phase + " = " + ink);
                             eyesReady = false;
                             phase++;

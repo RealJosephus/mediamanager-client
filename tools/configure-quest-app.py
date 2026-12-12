@@ -51,6 +51,7 @@ for item in loader_root.findall("queries/*"):
                [a.attrib for a in child] == [a.attrib for a in item] for child in queries):
         queries.append(copy.deepcopy(item))
 
+named(app, "service", "dev.mediamanager.playback.QuestStreamService", exported="false")
 immersive = named(app, "activity", "dev.mediamanager.playback.QuestActivity", exported="false",
                   process=":immersive", screenOrientation="landscape",
                   configChanges="orientation|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|screenLayout|density|uiMode")

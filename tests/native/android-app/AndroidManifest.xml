@@ -23,6 +23,7 @@
         <activity android:name="dev.mediamanager.playback.ProjectionActivity" android:exported="true" />
         <activity android:name="dev.mediamanager.playback.LayoutActivity" android:exported="true" />
         <activity android:name="dev.mediamanager.playback.NetworkHandoffActivity" android:exported="true" />
+        <service android:name="dev.mediamanager.playback.QuestStreamService" android:exported="false" />
         <activity android:name="dev.mediamanager.playback.NetworkHandoffActivity$Receiver" android:exported="false"
                   android:process=":immersive" />
         <activity android:name="dev.mediamanager.playback.QuestActivity" android:exported="false"

@@ -7,7 +7,6 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
-import android.os.IBinder;
 import android.os.ParcelFileDescriptor;
 import android.os.RemoteException;
 import android.os.PowerManager;
@@ -51,9 +50,6 @@ public class QuestActivity extends Activity {
         position = getIntent().getDoubleExtra("position", 0);
         paused = getIntent().getBooleanExtra("paused", false);
         duration = getIntent().getDoubleExtra("duration", 0);
-        Bundle extras = getIntent().getExtras();
-        IBinder lease = extras == null ? null : extras.getBinder(QuestStreamLease.EXTRA);
-        if (lease != null) remote = new QuestStreamLease.Client(lease, () -> { closing = true; opening.cancel(); });
         setResult(RESULT_CANCELED, playbackResult());
     }
 
@@ -70,6 +66,29 @@ public class QuestActivity extends Activity {
 
     private void play() {
         Intent request = getIntent();
+        if (request.hasExtra(QuestStreamLease.EXTRA)) {
+            // A bare Binder does not stop Android freezing a background process. Keep the
+            // binding until the decoder has released its surfaces and returned its clock.
+            try (QuestStreamService.Connection binding = new QuestStreamService.Connection(this)) {
+                remote = binding.connect(request.getStringExtra(QuestStreamLease.EXTRA), () -> { closing = true; opening.cancel(); });
+                playSession(request);
+            } catch (IOException | RuntimeException error) {
+                Log.w("MMOpenXR", "Could not complete the library handoff");
+            } finally {
+                remote = null;
+                stream = null;
+                // Decoder exceptions may contain a signed address. Only local document errors may enter an Activity result.
+                failure = null;
+            }
+        } else playSession(request);
+        finished = true;
+        Intent response = playbackResult().putExtra("error", failure);
+        runOnUiThread(() -> {
+            if (!isDestroyed()) { setResult(RESULT_OK, response); finish(); }
+        });
+    }
+
+    private void playSession(Intent request) {
         Uri uri = request.getData();
         synchronized (SESSION_LOCK) {
             if (!closing || remote != null) {
@@ -113,22 +132,12 @@ public class QuestActivity extends Activity {
                 }
             }
         }
-        if (remote != null) {
-            if (stream != null) {
-                int outcome = failure == null ? QuestStreamLease.RETURNED :
-                    streamFailed ? QuestStreamLease.STREAM_FAILED : QuestStreamLease.VIEW_FAILED;
-                try { remote.finish(position, duration, paused, ended, outcome); }
-                catch (RemoteException ignored) { /* The owning process has already ended. */ }
-            }
-            stream = null;
-            // Decoder exceptions may contain a signed address. Only local document errors may enter an Activity result.
-            failure = null;
+        if (remote != null && stream != null) {
+            int outcome = failure == null ? QuestStreamLease.RETURNED :
+                streamFailed ? QuestStreamLease.STREAM_FAILED : QuestStreamLease.VIEW_FAILED;
+            try { remote.finish(position, duration, paused, ended, outcome); }
+            catch (RemoteException ignored) { /* The owning process has already ended. */ }
         }
-        finished = true;
-        Intent response = playbackResult().putExtra("error", failure);
-        runOnUiThread(() -> {
-            if (!isDestroyed()) { setResult(RESULT_OK, response); finish(); }
-        });
     }
 
     private Intent playbackResult() {
@@ -285,11 +294,12 @@ public class QuestActivity extends Activity {
                 audioRoute.apply(player);
                 JSONObject state = new JSONObject(PlaybackSurface.snapshot(player));
                 if (stream != null && state.optLong("trackRevision") > 0) {
-                    position = state.optDouble("time", position);
+                    boolean buffering = state.optBoolean("buffering");
+                    if (!buffering) position = state.optDouble("time", position);
                     duration = state.optDouble("duration", duration);
                     paused = state.optBoolean("paused", paused);
-                    if (!restoredTracks) {
-                        restoreStreamSubtitle(state.getLong("trackRevision"));
+                    if (!restoredTracks && !buffering) {
+                        restoreStreamSubtitle(state.getLong("trackRevision"), state.optBoolean("seekable"));
                         restoredTracks = true;
                     }
                 }
@@ -308,10 +318,14 @@ public class QuestActivity extends Activity {
         return closing || ended || failure != null;
     }
 
-    private void restoreStreamSubtitle(long revision) {
+    private void restoreStreamSubtitle(long revision, boolean seekable) {
         boolean spatialSubtitles = getIntent().getIntExtra("subtitleTrack", 0) > 0;
-        if (stream.containsKey("subtitleUrl") && (depthModel == 0 || spatialSubtitles))
+        if (stream.containsKey("subtitleUrl") && (depthModel == 0 || spatialSubtitles)) {
             PlaybackSurface.addRemoteSubtitle(player, revision, stream.getString("subtitleUrl"), "", "");
+            // External tracks attach after the first frame. Re-render that frame with
+            // the selected cue even if the viewer stays paused in headset view.
+            if (paused && seekable) PlaybackSurface.seekTo(player, position);
+        }
     }
 
     @Override public boolean onKeyUp(int keyCode, KeyEvent event) {
