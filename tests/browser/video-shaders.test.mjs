@@ -137,6 +137,9 @@ test('a separate site renders its original MSE video with no frame transport, st
     return reply;
   });
   const source = await host.evaluate(async () => {
+    // The test shell is fulfilled by Playwright, outside Vite's normal
+    // HTML transform. Load the same build definitions as the player.
+    await import('/@vite/client');
     const { viewportFrames } = await import('/src/viewport-frames.ts');
     window.activation = new AbortController();
     window.videoService = viewportFrames(window.exchange, activation.signal);
