@@ -31,7 +31,10 @@ function requests(access: SourceAccess, context?: SourcePluginConnectContext) {
     const headers = new Headers(options.headers);
     if (!access.authorize(url, headers)) throw Error('forbidden');
     // A media route may direct a credential-free HEAD probe to the delivery origin.
-    const follow = options.method === 'HEAD' && options.redirect === 'follow' && !headers.keys().next().value;
+    // Browsers handle cross-origin redirects internally. Only opt in to forwarding
+    // transient headers that the package explicitly grants to its delivery service.
+    const delivery = options.method === 'GET' && options.body == null && access.authorize(url, headers, true);
+    const follow = options.redirect === 'follow' && (delivery || (options.method === 'HEAD' && !headers.keys().next().value));
     const transport: SourceFetch = context?.fetch ?? fetch;
     const timeout = Math.min(900000, Math.max(1, Number(options.timeoutMs) || 20000));
     const item: Transfer = { controller: new AbortController(), timeout };
@@ -42,6 +45,10 @@ function requests(access: SourceAccess, context?: SourcePluginConnectContext) {
         keepalive: options.keepalive, credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store',
         redirect: follow ? 'follow' : 'error', signal: item.controller.signal, timeoutMs: timeout });
       if (item.controller.signal.aborted) { await response.body?.cancel(); throw Error('aborted'); }
+      if (response.redirected && (!follow || (url.protocol === 'https:' && !response.url.startsWith('https://')))) {
+        await response.body?.cancel();
+        throw Error('forbidden');
+      }
       // Some engines expose an empty ReadableStream for HEAD and null-body
       // statuses. Response rejects any non-null body when reconstructed for a 204.
       const empty = options.method === 'HEAD' || [204, 205, 304].includes(response.status)

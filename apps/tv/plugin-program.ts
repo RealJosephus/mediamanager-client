@@ -1,3 +1,4 @@
+import type { SourceAccess } from '@mediamanager/host-core/source-runtime';
 import type { ScopedStorage } from '@mediamanager/plugin-sdk';
 import { commentPort, type CommentVM } from './danmaku-port.ts';
 import { commentServices } from './danmaku-services.ts';
@@ -19,7 +20,7 @@ export function openPluginPort(host: Pick<TVPluginHost, 'open'>, program: TVProg
   }, service, dispose);
 }
 
-export function openProgram(host: TVPluginHost, program: TVProgram, storage: ScopedStorage, authorize: (url: URL, headers?: Headers) => boolean) {
+export function openProgram(host: TVPluginHost, program: TVProgram, storage: ScopedStorage, authorize: SourceAccess['authorize']) {
   const services = commentServices(storage, host.fetch, host.sha256, authorize);
   const lifetime = new AbortController();
   const writes = new Set<Promise<unknown>>();

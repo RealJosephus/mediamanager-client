@@ -6,6 +6,10 @@
   "requestHeaders": ["x-appid", "x-signature", "x-timestamp"],
   "entry": "comments.mjs",
   "networkOrigins": ["https://api.dandanplay.net"],
+  "deliveryRedirects": [{
+    "prefix": "https://api.dandanplay.net/api/v2/comment/",
+    "headers": ["x-appid", "x-signature", "x-timestamp"]
+  }],
   "defaultEnabled": false,
   "uiSchema": {
     "version": 1,

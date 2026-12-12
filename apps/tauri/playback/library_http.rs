@@ -89,7 +89,6 @@ impl LibraryHttp {
             || request
                 .timeout_ms
                 .is_some_and(|timeout| !(1..=900_000).contains(&timeout))
-            || request.follow && (method != Method::HEAD || !request.headers.is_empty())
         {
             return Err("Invalid library request".into());
         }
@@ -122,6 +121,16 @@ impl LibraryHttp {
                 HeaderValue::from_str(&value).map_err(|_| "Invalid request header value")?,
             );
         }
+        if request.follow
+            && !(method == Method::HEAD && headers.is_empty()
+                || method == Method::GET
+                    && policy.allows_delivery(
+                        &url,
+                        &headers.keys().map(HeaderName::as_str).collect::<Vec<_>>(),
+                    ))
+        {
+            return Err("Redirects are not permitted for this request".into());
+        }
         let client = self.client()?;
         for hop in 0..=4 {
             let mut outbound = client
@@ -150,6 +159,7 @@ impl LibraryHttp {
                 if url.scheme() == "https" && next.scheme() == "http" {
                     return Err("The source redirect requires an insecure connection".into());
                 }
+                headers.clear();
                 url = super::network::media_url(next.as_str())?;
                 continue;
             }

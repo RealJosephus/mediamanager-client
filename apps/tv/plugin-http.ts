@@ -1,3 +1,4 @@
+import type { SourceAccess } from '@mediamanager/host-core/source-runtime';
 import { fromBase64, toBase64 } from '@exodus/bytes/base64.js';
 import type { SourceFetch } from '@mediamanager/plugin-sdk';
 
@@ -13,23 +14,25 @@ interface FetchOptions {
 
 /** Recheck redirects in the host, before sending credentials or request bytes to a destination. */
 async function fetchAuthorized(transport: SourceFetch, url: URL, init: RequestInit,
-  redirect: RequestRedirect, authorize: (url: URL, headers?: Headers) => boolean) {
+  redirect: RequestRedirect, authorize: SourceAccess['authorize']) {
   const headers = new Headers(init.headers);
   for (const [name] of headers.entries()) if (forbiddenHeader.test(name)) throw new Error('forbidden');
   if (!authorize(url, headers)) throw new Error('forbidden');
+  const delivery = redirect === 'follow' && init.method === 'GET' && init.body == null && authorize(url, headers, true);
   for (let count = 0; ; count++) {
     const response = await transport(url.href, { ...init, headers, redirect: 'manual' });
     const location = response.headers.get('location');
     if (!redirects.has(response.status) || redirect === 'manual' || (!location && redirect === 'follow')) return { response, redirected: count > 0 };
     await response.body?.cancel();
-    if (!location || redirect !== 'follow' || count >= 10) throw new Error('request');
+    if (!location || redirect !== 'follow' || count >= (delivery ? 4 : 10)) throw new Error('request');
     const next = new URL(location, url);
-    if (!['https:', 'http:'].includes(next.protocol) || next.username || next.password || !authorize(next)) throw new Error('forbidden');
+    if (!['https:', 'http:'].includes(next.protocol) || next.username || next.password || next.hash
+      || (url.protocol === 'https:' && next.protocol !== 'https:') || (!delivery && !authorize(next))) throw new Error('forbidden');
     if ((response.status === 303 && init.method !== 'HEAD') || ([301, 302].includes(response.status) && init.method === 'POST')) {
       init = { ...init, method: 'GET', body: undefined };
       headers.delete('content-type');
     }
-    if (url.origin !== next.origin) {
+    if (delivery || url.origin !== next.origin) {
       if (init.body != null) throw new Error('forbidden');
       for (const [name] of Array.from(headers.entries())) if (!['accept', 'accept-language'].includes(name)) headers.delete(name);
     }
@@ -48,7 +51,7 @@ interface Transfer {
 }
 
 /** Transfer IDs are private to one VM. Only a read requested by the consumer pulls bytes. */
-export function pluginHttp(transport: SourceFetch, authorize?: (url: URL, headers?: Headers) => boolean, bounded = !authorize) {
+export function pluginHttp(transport: SourceFetch, authorize?: SourceAccess['authorize'], bounded = !authorize) {
   const transfers = new Map<number, Transfer>();
   const limit = bounded ? commentLimit : Infinity;
   function abort(id: number) {

@@ -3,6 +3,7 @@ use url::Url;
 pub struct Policy {
     id: &'static str,
     origins: &'static [&'static str],
+    delivery: &'static [(&'static str, &'static [&'static str])],
     request: &'static [&'static str],
     response: &'static [&'static str],
     raw: bool,
@@ -102,6 +103,29 @@ impl Policy {
                 | "range"
                 | "if-range"
         ) || (self.request.contains(&name) && extension(name) && (name != "user-agent" || self.raw))
+    }
+
+    pub fn allows_delivery(&self, url: &Url, headers: &[&str]) -> bool {
+        let origin = url.origin().ascii_serialization();
+        if !valid(url) || url.scheme() != "https" || !self.origins.contains(&origin.as_str()) {
+            return false;
+        }
+        let resource = origin + url.path();
+        self.delivery.iter().any(|&(prefix, permitted)| {
+            prefix.ends_with('/')
+                && resource.strip_prefix(prefix).is_some_and(|id| {
+                    !id.is_empty()
+                        && id
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+                })
+                && headers.iter().all(|&name| {
+                    matches!(name, "accept" | "accept-language")
+                        || (name.starts_with("x-")
+                            && self.allows_request(name)
+                            && permitted.contains(&name))
+                })
+        })
     }
 
     pub fn response_headers(&self) -> impl Iterator<Item = &'static str> {

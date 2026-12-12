@@ -1030,6 +1030,9 @@ export interface PluginManifest {
   requiredHostCapabilities?: readonly HostCapability[];
   /** Fixed HTTPS API origins in addition to the user's configured connection endpoints. */
   networkOrigins?: readonly string[];
+  /** A GET for one resource ID below the HTTPS prefix may be delivered by a CDN.
+   * Only list transient signature headers that a browser may forward to the CDN. */
+  deliveryRedirects?: readonly { prefix: string; headers: readonly string[] }[];
   /** Lowercase extension headers, in addition to the SDK's standard HTTP request fields. */
   requestHeaders?: readonly string[];
   /** Additional response fields to expose over the native HTTP bridge. */
@@ -1219,6 +1222,18 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
     try { return typeof value !== 'string' || new URL(value).protocol !== 'https:' || new URL(value).origin !== value || value.includes('*'); }
     catch { return true; }
   }))) errors.push('networkOrigins must contain exact HTTPS origins.');
+  if (raw.deliveryRedirects !== undefined && (!Array.isArray(raw.deliveryRedirects) || raw.deliveryRedirects.length > 16
+    || raw.deliveryRedirects.some(rule => {
+      if (typeof rule?.prefix !== 'string' || !Array.isArray(rule.headers)) return true;
+      try {
+        const url = new URL(rule.prefix);
+        return url.protocol !== 'https:' || !Array.isArray(raw.networkOrigins) || !raw.networkOrigins.includes(url.origin)
+          || rule.prefix !== url.origin + url.pathname || !/^\/(?:[a-zA-Z0-9_-]+\/)+$/.test(url.pathname)
+          || new Set(rule.headers).size !== rule.headers.length
+          || rule.headers.some((field: unknown) => !isPluginHeader(field) || !field.startsWith('x-')
+            || !Array.isArray(raw.requestHeaders) || !raw.requestHeaders.includes(field));
+      } catch { return true; }
+    }))) errors.push('Delivery redirects require an exact HTTPS directory and declared signature headers.');
   for (const key of ['requestHeaders', 'responseHeaders'] as const) {
     const headers = raw[key];
     if (headers !== undefined && (!Array.isArray(headers) || headers.length > 32 || new Set(headers).size !== headers.length

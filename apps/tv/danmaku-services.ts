@@ -1,9 +1,10 @@
+import type { SourceAccess } from '@mediamanager/host-core/source-runtime';
 import { fromBase64, toBase64 } from '@exodus/bytes/base64.js';
 import type { ScopedStorage } from '@mediamanager/plugin-sdk';
 import { pluginHttp } from './plugin-http.ts';
 
 export function commentServices(storage: ScopedStorage, fetchText: typeof fetch, sha256: (bytes: Uint8Array<ArrayBuffer>) => Promise<ArrayBuffer>,
-  authorize?: (url: URL, headers?: Headers) => boolean, bounded = !authorize) {
+  authorize?: SourceAccess['authorize'], bounded = !authorize) {
   const http = pluginHttp(fetchText, authorize, bounded);
   const timers = new Map<number, () => void>();
   async function service(method: string, args: unknown[]) {

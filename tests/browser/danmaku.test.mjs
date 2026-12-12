@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -51,7 +52,7 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   const app = await preview({ ...config, preview: { host: '127.0.0.1', port: 0, allowedHosts: ['mediamanager-lan.test'] } });
   t.after(() => app.close());
   const origin = 'http://127.0.0.1:' + app.httpServer.address().port;
-  const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP mediamanager-lan.test 127.0.0.1', '--no-proxy-server'] });
+  const browser = await chromium.launch({ args: ['--no-proxy-server'] });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
   const errors = [];
@@ -172,19 +173,35 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   assert.equal(requests.length, 3);
   assert.deepEqual(errors, []);
 
-  await t.test('signs the provider request and reuses its SQLite cache on LAN HTTP without SubtleCrypto', async () => {
-    const context = await browser.newContext({ serviceWorkers: 'block' });
-    const lan = await context.newPage();
-    const seen = [];
-    await context.route('https://api.dandanplay.net/**', async route => {
-      const request = route.request(), path = new URL(request.url()).pathname;
-      const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST' };
-      if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
-      seen.push({ path, headers: await request.allHeaders() });
-      const payload = path.endsWith('/episodes') ? { animes: [{ animeTitle: title, episodes: [{ episodeId: 31, episodeTitle: 'Episode 1' }] }] }
-        : { comments: [{ p: '0,5,16711680,[sample]', m: 'Test' }] };
-      await route.fulfill({ json: payload, headers });
+  await t.test('signs requests, follows HTTPS delivery and reuses the SQLite cache on LAN without SubtleCrypto', async t => {
+    const key = join(dir, 'key.pem'), cert = join(dir, 'cert.pem');
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+      '-subj', '/CN=api.dandanplay.net', '-keyout', key, '-out', cert], { stdio: 'ignore' });
+    const seen = [], delivered = [];
+    const server = createHttpsServer({ key: await readFile(key), cert: await readFile(cert) }, (req, res) => {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Headers', 'x-appid,x-signature,x-timestamp,content-type');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST');
+      if (req.method === 'OPTIONS') return res.writeHead(204).end();
+      const path = new URL(req.url, 'https://localhost').pathname;
+      res.setHeader('Content-Type', 'application/json');
+      if (req.headers.host === 'delivery.test' && path === '/content/31') {
+        delivered.push(req.headers);
+        return res.end(JSON.stringify({ comments: [{ p: '0,5,16711680,[sample]', m: 'Test' }] }));
+      }
+      if (req.headers.host !== 'api.dandanplay.net') return res.writeHead(403).end();
+      seen.push({ path, headers: req.headers });
+      if (path === '/api/v2/comment/31') return res.writeHead(302, { location: 'https://delivery.test/content/31' }).end();
+      if (path !== '/api/v2/search/episodes') return res.writeHead(404).end();
+      res.end(JSON.stringify({ animes: [{ animeTitle: title, episodes: [{ episodeId: 31, episodeTitle: 'Episode 1' }] }] }));
     });
+    await listen(t, server);
+    const loopback = '127.0.0.1:' + server.address().port;
+    const client = await chromium.launch({ args: ['--no-proxy-server', '--host-resolver-rules=MAP mediamanager-lan.test 127.0.0.1,'
+      + 'MAP api.dandanplay.net ' + loopback + ',MAP delivery.test ' + loopback] });
+    t.after(() => client.close());
+    const context = await client.newContext({ serviceWorkers: 'block', ignoreHTTPSErrors: true });
+    const lan = await context.newPage();
     try {
       await lan.goto(origin.replace('127.0.0.1', 'mediamanager-lan.test'));
       assert.equal(await lan.evaluate(() => !isSecureContext && !crypto.subtle), true);
@@ -206,6 +223,11 @@ test('real playback renders XML at the media clock, matches a file, selects an e
         await controls.getByRole('option', { name: title + ' · Episode 1' }).click();
         await controls.getByText('1 comment', { exact: true }).waitFor();
       }
+      assert.equal(delivered.length, 1);
+      assert.equal(delivered[0].cookie, undefined);
+      assert.equal(delivered[0].referer, undefined);
+      assert.equal(delivered[0].authorization, undefined);
+      assert.ok(!JSON.stringify(delivered).includes('fixture-secret'));
       assert.deepEqual(seen.map(entry => entry.path), ['/api/v2/search/episodes', '/api/v2/comment/31']);
       for (const { path, headers } of seen) {
         assert.equal(headers['x-appid'], 'fixture-app');

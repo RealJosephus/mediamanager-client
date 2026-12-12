@@ -44,6 +44,28 @@ test('protocol extension headers and static origins are validated per plugin and
   assert.equal(validatePluginManifest({ ...pkg, requestHeaders: ['user-agent'], requiredHostCapabilities: ['rawHttpHeaders'] }).valid, true);
 });
 
+test('only explicitly declared signed GET resources may delegate delivery', () => {
+  const prefix = 'https://catalog.example/v1/comment/';
+  const headers = ['x-signature'];
+  const pkg = { ...manifest, requestHeaders: [...headers, 'x-token'], deliveryRedirects: [{ prefix, headers }] };
+  assert.ok(validatePluginManifest(pkg).valid);
+  const api = new URL(prefix + '31?withRelated=true');
+  const { authorize } = providerAccess(pkg, { address: 'https://other.example' });
+  assert.ok(authorize(api, new Headers({ accept: 'application/json', 'x-signature': 'signed' }), true));
+  assert.equal(providerAccess(manifest, {}).authorize(api, undefined, true), false);
+  for (const other of ['x-token', 'authorization', 'range', 'content-type']) {
+    assert.equal(authorize(api, new Headers({ [other]: 'private' }), true), false, other);
+  }
+  for (const address of ['31%2Fmore', '../search', '31/more', '', 'https://other.example/v1/comment/31']) {
+    assert.equal(authorize(new URL(address, prefix), undefined, true), false, address);
+  }
+  for (const rule of [null, { prefix }, { prefix, headers: ['x-other'] }, { prefix, headers: ['authorization'] },
+    ...['https://other.example/api/', 'https://catalog.example/', prefix + '?', prefix + '../', prefix + '*/',
+      prefix.slice(0, -1), prefix + '%2f/', prefix + 'a#b/'].map(prefix => ({ prefix, headers }))]) {
+    assert.equal(validatePluginManifest({ ...pkg, deliveryRedirects: [rule] }).valid, false, JSON.stringify(rule));
+  }
+});
+
 test('the endpoint exposes only SDK members, preserves optional arguments and bounds download pulls', async () => {
   const session = {
     serverId: 'test', serverName: 'Server', token: 'private', playable: true,

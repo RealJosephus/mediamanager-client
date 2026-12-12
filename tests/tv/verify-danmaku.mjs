@@ -5,6 +5,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
 import vm from 'node:vm';
+import { providerAccess } from '../../packages/host-core/src/source-runtime.ts';
 import { commentPort } from '../../apps/tv/danmaku-port.ts';
 import { commentServices } from '../../apps/tv/danmaku-services.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
@@ -51,12 +52,22 @@ const backend = createMemoryBackend(), storage = createScopedStorage(backend, 'd
 const calls = [];
 const fp = { title: 'Star archive', prefixMd5: 'a'.repeat(32), fileSizeBytes: 27000000, durationSeconds: 120 };
 const values = { service: 'official', appId: 'approved-app', appSecret: 'fixture-secret' };
+const manifest = JSON.parse(await readFile(new URL('../../packages/plugins/danmaku-dandanplay/manifest.json', import.meta.url)));
+const { authorize } = providerAccess(manifest, values);
 const { dispose, service } = commentServices(storage, async (url, init) => {
   const path = new URL(url).pathname;
   const headers = new Headers(init.headers);
-  assert.equal(headers.get('X-Signature'), createHash('sha256').update(values.appId + headers.get('X-Timestamp') + path + values.appSecret).digest('base64'));
+  assert.equal(init.redirect, 'manual');
   assert.equal(init.credentials, 'omit');
   calls.push(path);
+  if (path === '/download/7') {
+    assert.equal(url, 'https://delivery.example/download/7');
+    assert.deepEqual([...headers.keys()].filter(name => name !== 'accept'), []);
+    const bytes = new TextEncoder().encode(JSON.stringify({ comments: [{ p: '3,1,16711680,viewer', m: '夜空 🌙' }] }));
+    const split = bytes.indexOf(0xf0) + 2;
+    return new Response(new ReadableStream({ start(c) { c.enqueue(bytes.slice(0, split)); c.enqueue(bytes.slice(split)); c.close(); } }));
+  }
+  assert.equal(headers.get('X-Signature'), createHash('sha256').update(values.appId + headers.get('X-Timestamp') + path + values.appSecret).digest('base64'));
   if (path.endsWith('/match')) {
     const body = JSON.parse(init.body);
     assert.equal(body.fileHash, fp.prefixMd5);
@@ -65,10 +76,8 @@ const { dispose, service } = commentServices(storage, async (url, init) => {
   }
   if (path.endsWith('/search/episodes')) return Response.json({ animes: [{ animeTitle: fp.title, episodes: [{ episodeTitle: 'Episode 1', episodeId: 7 }] }] });
   assert.equal(path, '/api/v2/comment/7');
-  const bytes = new TextEncoder().encode(JSON.stringify({ comments: [{ p: '3,1,16711680,viewer', m: '夜空 🌙' }] }));
-  const split = bytes.indexOf(0xf0) + 2;
-  return new Response(new ReadableStream({ start(c) { c.enqueue(bytes.slice(0, split)); c.enqueue(bytes.slice(split)); c.close(); } }));
-}, async data => crypto.subtle.digest('SHA-256', data));
+  return new Response(null, { status: 302, headers: { location: 'https://delivery.example/download/7' } });
+}, async data => crypto.subtle.digest('SHA-256', data), authorize, true);
 const port = commentPort(runtime, service, dispose);
 try {
   await port.call('initialize', { appVersion: '1', deviceId: 'test', locale: 'en-US' });
@@ -79,7 +88,7 @@ try {
   const scroll = (await port.call('window', 3))[0];
   assert.deepEqual([scroll.text, scroll.start, scroll.moving, scroll.color], ['夜空 🌙', 3, true, '#ff0000']);
   await port.call('load', fp, values, matches[0], []);
-  assert.equal(calls.length, 3, 'A repeated lookup used the scoped reply cache');
+  assert.equal(calls.length, 4, 'A repeated lookup used the scoped reply cache');
   assert.ok((await storage.listKeys()).length >= 3);
   assert.deepEqual(await createScopedStorage(backend, 'danmaku-test', 'account-b').listKeys(), []);
 
@@ -93,7 +102,7 @@ try {
   assert.equal(await port.call('filter', [{ kind: 'source', pattern: 'tv', id: '1', enabled: true }]), 1);
   assert.deepEqual(await port.call('window', 0), []);
   assert.equal(await port.call('filter', []), 2);
-  assert.equal(calls.length, 3, 'XML, filtering and seeks perform no HTTP');
+  assert.equal(calls.length, 4, 'XML, filtering and seeks perform no HTTP');
   await assert.rejects(port.call('load', { ...fp, sidecarXmlText: '<!DOCTYPE i><i/>' }, {}, null, []), /xml/);
   assert.equal((await port.call('window', 0))[0].text, top.text, 'A failed replacement preserves the previous timeline');
   console.log('Verified signed match, search fallback, split UTF-8 reply, account cache, XML, filters and bidirectional seek.');

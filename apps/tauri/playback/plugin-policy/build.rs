@@ -43,10 +43,18 @@ fn main() {
     let mut code = String::from("&[\n");
     for (id, manifest) in entries {
         let origins = fields(&manifest, "networkOrigins");
+        let mut delivery = String::new();
+        if let Some(rules) = manifest.get("deliveryRedirects") {
+            for rule in rules.as_array().expect("delivery rules") {
+                let prefix = rule["prefix"].as_str().expect("delivery prefix");
+                let headers = fields(rule, "headers");
+                write!(delivery, "({prefix:?}, &{headers:?}),").unwrap();
+            }
+        }
         let request = fields(&manifest, "requestHeaders");
         let response = fields(&manifest, "responseHeaders");
         let raw = fields(&manifest, "requiredHostCapabilities").contains(&"rawHttpHeaders");
-        writeln!(code, "Policy {{ id: {id:?}, origins: &{origins:?}, request: &{request:?}, response: &{response:?}, raw: {raw} }},").unwrap();
+        writeln!(code, "Policy {{ id: {id:?}, origins: &{origins:?}, delivery: &[{delivery}], request: &{request:?}, response: &{response:?}, raw: {raw} }},").unwrap();
     }
     code.push(']');
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());

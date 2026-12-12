@@ -17,7 +17,7 @@ export interface SourceInstance {
 export interface SourceAccess {
   primary?: string;
   inSlot(url: URL): boolean;
-  authorize(url: URL, headers?: Headers): boolean;
+  authorize(url: URL, headers?: Headers, delivery?: boolean): boolean;
 }
 
 export function connectionAddress(manifest: PluginManifest, values: SourcePluginFieldValues, context: Pick<SourcePluginConnectContext, 'address'> = {}) {
@@ -41,10 +41,17 @@ export function providerAccess(manifest: PluginManifest, values: SourcePluginFie
   for (const name of manifest.requestHeaders ?? []) {
     if (isPluginHeader(name) && (name !== 'user-agent' || manifest.requiredHostCapabilities?.includes('rawHttpHeaders'))) allowed.add(name);
   }
-  const authorize = (url: URL, headers?: Headers) => {
+  const authorize = (url: URL, headers?: Headers, delivery = false) => {
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.hash
       || !(base?.origin === url.origin ? inSlot(url) : origins.has(url.origin))) return false;
     if (headers) for (const [name] of headers.entries()) if (!allowed.has(name.toLowerCase())) return false;
+    if (delivery) {
+      const resource = url.origin + url.pathname;
+      return url.protocol === 'https:' && origins.has(url.origin) && !!manifest.deliveryRedirects?.some(rule =>
+        resource.startsWith(rule.prefix) && /^[a-zA-Z0-9_-]+$/.test(resource.slice(rule.prefix.length))
+        && (!headers || Array.from(headers.keys()).every(name => name === 'accept' || name === 'accept-language'
+          || (name.startsWith('x-') && rule.headers.includes(name)))));
+    }
     return true;
   };
   return { primary, authorize, inSlot };
