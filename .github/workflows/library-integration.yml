@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/library-integration.yml'
       - 'tests/integration/mediamanager-library.mjs'
+      - 'tests/native/android-mvc.py'
+      - 'apps/tauri/playback/library-profiles.ts'
       - 'tests/integration/library-audio-fixture.mjs'
       - 'tests/integration/music-quality.mjs'
       - 'packages/libmedia-custom/src/media-range.ts'

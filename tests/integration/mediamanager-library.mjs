@@ -14,6 +14,7 @@ import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
 import { timelineFrame } from '../../packages/app-state/src/timeline.ts';
+import { nativeDirectVideoProfiles } from '../../apps/tauri/playback/library-profiles.ts';
 
 async function listen(t, server) {
   server.listen(0, '127.0.0.1');
@@ -46,6 +47,18 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   const media = join(root, 'media'), title = 'Library playback', dir = join(media, title + ' (2026)');
   await mkdir(dir, { recursive: true });
   const sidecars = await makeLibraryAudioFixture(media);
+  const stereo = [
+    { title: 'Mountain viewpoint', suffix: 'mk3d', extension: 'mkv' },
+    { title: 'River crossing', suffix: 'm2ts', extension: 'ts' },
+  ];
+  const stereoPaths = await Promise.all(stereo.map(async ({ title, suffix }) => {
+    const folder = join(media, title + ' (2026)');
+    await mkdir(folder);
+    await writeFile(join(folder, 'movie.nfo'), `<movie><title>${title}</title><year>2026</year></movie>`);
+    return join(folder, title + ' (2026).MVC.' + suffix);
+  }));
+  // The Android codec suite decodes the same two structures and compares every sample of both eyes.
+  execFileSync('python3', ['tests/native/android-mvc.py', ...stereoPaths]);
   const spoken = join(root, 'spoken'), spokenFile = await makeSpokenFixture(spoken);
   const music = join(root, 'music'), songFile = await makeMusicFixture(music);
   const filename = join(dir, title + ' (2026).mp4');
@@ -162,6 +175,32 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   }
   const catalog = await createViewer('Movie viewer', 'fra');
   try {
+    for (const [i, { title, suffix, extension }] of stereo.entries()) {
+      await t.test(`the headset receives every MVC byte from the scanned ${suffix} edition`, async () => {
+        const [item] = (await catalog.browse(title, 0)).entries;
+        assert.equal(item?.title, title);
+        const detail = await catalog.details(item.id);
+        const expected = { packing: 'multiview', fileName: title + ' (2026).MVC.' + suffix };
+        assert.deepEqual(detail.spatialVideo, expected);
+        const videoLimits = { maxWidth: 8192, maxHeight: 8192, maxFrameRate: 60, maxBitDepth: 10,
+          videoCodecs: ['hevc', 'av1', 'vp9', 'h264'] };
+        const stream = await catalog.prepare(item.id, 0, [], true, { directVideoProfiles: nativeDirectVideoProfiles, videoLimits });
+        try {
+          assert.equal(stream.playMethod, 'DirectPlay');
+          assert.equal(stream.extension, extension);
+          assert.deepEqual(stream.spatialVideo, expected);
+          const bytes = await readFile(stereoPaths[i]);
+          // Read the tail first, then split the earlier payload in the middle of a transport packet.
+          const split = Math.floor(bytes.length / 2) + 17;
+          for (const [start, end] of [[split, bytes.length - 1], [0, split - 1]]) {
+            const response = await fetch(stream.url, { headers: { Range: `bytes=${start}-${end}` }, redirect: 'error' });
+            assert.equal(response.status, 206);
+            assert.equal(response.headers.get('Content-Range'), `bytes ${start}-${end}/${bytes.length}`);
+            assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes.subarray(start, end + 1));
+          }
+        } finally { await catalog.update(stream.id, 'stop', 0, true); }
+      });
+    }
     await t.test('audiobook chapters and user progress survive a real M4B playback session', async child => {
       const observer = await createViewer('Book observer', 'eng');
       try { await verifySpoken(child, { catalog, observer, file: spokenFile, origin: new URL(address).origin, kind: 'mediamanager' }); }
