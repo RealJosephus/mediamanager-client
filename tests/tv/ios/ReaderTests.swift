@@ -30,6 +30,10 @@ extension FocusTests {
             try verify(second: true)
             var excerpt: String?
             if title == "EPUB chapters" {
+                remote.press(.left)
+                try verify(second: false)
+                remote.press(.right)
+                try verify(second: true)
                 remote.press(.right)
                 let page = app.buttons.matching(NSPredicate(format: "hasFocus == YES AND label CONTAINS 'Passage ' AND NOT (label CONTAINS 'The second chapter')")).firstMatch
                 XCTAssertTrue(page.waitForExistence(timeout: 10), app.debugDescription)

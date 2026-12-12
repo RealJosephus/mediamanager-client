@@ -3,3 +3,4 @@ packages:
   - apps/*
 patchedDependencies:
   '@journeyapps/wa-sqlite@2.0.11': patches/@journeyapps__wa-sqlite@2.0.11.patch
+  expo@58.1.1: patches/expo@58.1.1.patch

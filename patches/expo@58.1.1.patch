@@ -1,0 +1,19 @@
+diff --git a/ios/Expo/Fetch/NativeResponse.swift b/ios/Expo/Fetch/NativeResponse.swift
+--- a/ios/Expo/Fetch/NativeResponse.swift
++++ b/ios/Expo/Fetch/NativeResponse.swift
+@@ -13,11 +13,14 @@ internal final class NativeResponse: SharedObject, ExpoURLSessionTaskDelegate, @un
+   private(set) var state: ResponseState = .intialized {
+     didSet {
++      // A short range response can finish before the queued headers notification runs.
++      // Deliver each transition in order so the request promise always sees the headers.
++      let transition = state
+       dispatchQueue.async { [weak self] in
+         guard let self else {
+           return
+         }
+-        self.stateChangeOnceListeners.removeAll { $0(self.state) == true }
++        self.stateChangeOnceListeners.removeAll { $0(transition) == true }
+       }
+     }
+   }
+   private typealias StateChangeListener = (ResponseState) -> Bool
