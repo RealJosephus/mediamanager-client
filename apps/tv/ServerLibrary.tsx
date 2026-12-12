@@ -7,7 +7,7 @@ import type { LibraryEpisode, LibraryMovie, LibrarySeries, LibraryStream, Merged
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { defaultValuesForSchema, isUiFieldVisible, pluginInputValues, type SourceCatalogEntry, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { AppState, BackHandler, findNodeHandle, Image, Platform, Pressable, ScrollView, Text, TextInput, TVEventControl, TVFocusGuideView, View } from 'react-native';
+import { AppState, BackHandler, findNodeHandle, Image, Platform, Pressable, ScrollView, Text, TextInput, TVEventControl, TVFocusGuideView, View, type PressableInstance } from 'react-native';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
 import { Action } from './Action';
 import { closeLibrary, createLibraryDeviceId, openLibrary } from './library';
@@ -86,6 +86,24 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   const musicSlots = originSlots.filter(slot => slot.enabled && slot.capabilities.includes('music'));
   const readerSlots = originSlots.filter(slot => slot.enabled && slot.capabilities.includes('reader'));
   const adminSlot = slots.find(slot => slot.slotId === adminSlotId && slot.capabilities.includes('declarativeAdmin'));
+  const occupied = musicPriority.occupied || !!player;
+  const expanded = musicOpen && musicSlots.length > 0 && !occupied;
+  type FocusButton = PressableInstance & { requestTVFocus?(): void };
+  const cards = useRef(new Map<string, FocusButton>());
+  const musicButton = useRef<FocusButton>(null);
+  const wasExpanded = useRef(false);
+  useLayoutEffect(() => {
+    const returning = wasExpanded.current && !expanded;
+    wasExpanded.current = expanded;
+    if (!returning || occupied) return;
+    // The catalog stays mounted under the music player, so preferred focus won't run again.
+    const frame = requestAnimationFrame(() => {
+      const last = focus.current && cards.current.get(focus.current);
+      const fallback = cards.current.get(catalog?.entries[0]?.key ?? '') ?? musicButton.current;
+      (last || fallback)?.requestTVFocus?.();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [expanded, occupied]);
 
   async function load(target: Hub, kind: Shelf, slotId: string, term: string, offset: number): Promise<Catalog> {
     if (kind === 'next') {
@@ -139,14 +157,14 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   }, []);
 
   useEffect(() => {
-    if (!hub || !slots.length || movie || series || discovery || sources || photosOpen || liveOpen || musicOpen || booksOpen) return;
+    if (!hub || !slots.length || movie || series || discovery || sources || photosOpen || liveOpen || booksOpen) return;
     let active = true;
     const slot = shelf === 'next' || shelf === 'resume' ? sourceSlot?.slotId : scope;
     load(hub, shelf, slot ?? '', query, 0).then(page => { if (active) setCatalog(page); }, () => {
       if (active) setError(t('library:requestError'));
     });
     return () => { active = false; };
-  }, [hub, slots, shelf, scope, query, sources, movie, series, discovery, photosOpen, liveOpen, musicOpen, booksOpen, sourceSlot?.slotId, t]);
+  }, [hub, slots, shelf, scope, query, sources, movie, series, discovery, photosOpen, liveOpen, booksOpen, sourceSlot?.slotId, t]);
 
   function refreshSlots(target: Hub) {
     return Promise.all([target.listSlots(), target.listPlugins(), target.watchSyncDestinations()]);
@@ -298,8 +316,6 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   };
 
   function withMusic(page: ReactNode) {
-    const occupied = musicPriority.occupied || !!player;
-    const expanded = musicOpen && musicSlots.length > 0 && !occupied;
     return <View className="flex-1 bg-canvas">
       <ForegroundPlayback.Provider value={musicPriority.claim}>
         <View className="flex-1" style={expanded ? { display: 'none' } : undefined}
@@ -428,7 +444,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
         {groupSlots.map(slot => <Action key={slot.slotId} label={t('library:syncPlay') + (groupSlots.length > 1 ? ' · ' +
           [slot.serverName, slot.username].filter(Boolean).join(' · ') : '')} press={() => setGroupSlotId(slot.slotId)} />)}
         {liveSlots.length > 0 && <Action label={t('library:liveTv')} press={() => setLiveOpen(true)} />}
-        {musicSlots.length > 0 && <Action label={t('library:music')} press={() => setMusicOpen(true)} />}
+        {musicSlots.length > 0 && <Action ref={musicButton} label={t('library:music')} press={() => setMusicOpen(true)} />}
         {readerSlots.length > 0 && <Action label="Books" press={() => setBooksOpen(true)} />}
       </View>
       {(shelf === 'movie' || shelf === 'series') && <TextInput accessibilityLabel={t('library:search')} value={search} onChangeText={setSearch}
@@ -443,6 +459,11 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
             entries: [...new Map([...catalog.entries, ...page.entries].map(entry => [entry.key, entry])).values()] }));
         }} /> : undefined}
         renderItem={({ item, target, index }) => <Pressable focusable={target === 'Cell'} accessibilityRole="imagebutton" accessibilityLabel={item.title}
+          ref={target !== 'Cell' ? undefined : node => {
+            if (node) cards.current.set(item.key, node);
+            else cards.current.delete(item.key);
+          }}
+          onFocus={() => { focus.current = item.key; }}
           hasTVPreferredFocus={target === 'Cell' && (focus.current ? focus.current === item.key : index === 0)} onPress={() => open(item)}
           className="m-1 rounded-xl p-2 border-2 border-transparent focus:border-white">
           <View className="bg-stage rounded-lg aspect-[16/9] overflow-hidden">{item.poster && target === 'Cell'

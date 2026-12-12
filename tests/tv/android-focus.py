@@ -70,7 +70,10 @@ def select_button(pattern, activate=True, scroll=False):
             if scroll:
                 remote("DPAD_DOWN")
             continue
-        current = next((node for node in controls if node.get("focused") == "true"), None)
+        # A WebView can also report its internal document focus alongside the focused native control.
+        active = [node for node in controls if node.get("focused") == "true"]
+        current = next((node for node in active if node.get("class") != "android.webkit.WebView"),
+                       active[0] if active else None)
         if current is target:
             if activate:
                 remote("DPAD_CENTER")
