@@ -676,9 +676,10 @@ test('switches between movie versions with independent resume positions and chap
   await page.getByRole('button', { name: 'Sign in' }).waitFor();
 });
 
-test('switches server quality and locks a local HLS rendition without opening another encoding', { timeout: 90000 }, async t => {
+for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks a local ${protocol} rendition without opening another encoding`, { timeout: 90000 }, async t => {
+  const dash = protocol === 'DASH';
   const player = await listen(t, await createPlayerServer());
-  const directory = await mkdtemp(join(tmpdir(), 'mm-library-hls-'));
+  const directory = await mkdtemp(join(tmpdir(), 'mm-library-manifest-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const directFile = join(directory, 'original.webm');
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=8',
@@ -686,7 +687,16 @@ test('switches server quality and locks a local HLS rendition without opening an
     '-c:v', 'libvpx', '-c:a', 'libopus', '-threads', '1', '-g', '8', directFile]);
   const directBytes = await readFile(directFile);
   const renditions = new Map();
-  for (const [name, size] of [['main', '128x72'], ['low', '96x54']]) {
+  if (dash) {
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=8:duration=24',
+      '-f', 'lavfi', '-i', 'testsrc2=size=96x54:rate=8:duration=24',
+      '-f', 'lavfi', '-i', 'sine=frequency=960:sample_rate=48000:duration=24',
+      '-map', '0:v', '-map', '1:v', '-map', '2:a', '-c:v', 'libx264', '-profile:v', 'baseline', '-c:a', 'aac',
+      '-b:v:0', '720k', '-b:v:1', '200k', '-threads', '1', '-g', '8', '-keyint_min', '8', '-sc_threshold', '0', '-bf', '0',
+      '-f', 'dash', '-seg_duration', '3', '-adaptation_sets', 'id=0,streams=v id=1,streams=a',
+      '-init_seg_name', 'init-$RepresentationID$.mp4', '-media_seg_name', 'part-$RepresentationID$-$Number$.m4s',
+      'master.mpd'], { cwd: directory });
+  } else for (const [name, size] of [['main', '128x72'], ['low', '96x54']]) {
     execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=' + size + ':rate=8',
       '-f', 'lavfi', '-i', 'sine=frequency=960:sample_rate=48000', '-t', '24',
       '-c:v', 'libx264', '-profile:v', 'baseline', '-c:a', 'aac', '-threads', '1',
@@ -721,7 +731,19 @@ test('switches server quality and locks a local HLS rendition without opening an
         .end(req.method === 'HEAD' ? undefined : directBytes.subarray(start, end + 1));
       return;
     }
-    if (url.pathname === `/media/videos/${itemId}/master.m3u8` && url.searchParams.get('ApiKey') === token) {
+    if (dash && url.pathname === `/media/videos/${itemId}/master.mpd` && url.searchParams.get('ApiKey') === token) {
+      const xml = await readFile(join(directory, 'master.mpd'), 'utf8');
+      res.writeHead(200, { 'Content-Type': 'application/dash+xml' }).end(xml);
+      return;
+    }
+    const fragment = /^\/media\/videos\/[^/]+\/(init-[012]\.mp4|part-[012]-\d+\.m4s)$/.exec(url.pathname)?.[1];
+    if (dash && fragment) {
+      const data = await readFile(join(directory, fragment)).catch(() => undefined);
+      if (!data) { res.writeHead(404).end(); return; }
+      res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': data.length }).end(data);
+      return;
+    }
+    if (!dash && url.pathname === `/media/videos/${itemId}/master.m3u8` && url.searchParams.get('ApiKey') === token) {
       const playlist = ['#EXTM3U', '#EXT-X-VERSION:7',
         '#EXT-X-STREAM-INF:BANDWIDTH=720000,RESOLUTION=128x72,CODECS="avc1.42e01e,mp4a.40.2"',
         `main.m3u8?ApiKey=${token}`,
@@ -772,8 +794,8 @@ test('switches server quality and locks a local HLS rendition without opening an
         MediaSources: [{
           Id: itemId, Container: 'webm', Bitrate: 5000000,
           SupportsDirectPlay: allowDirect, SupportsTranscoding: true,
-          TranscodingSubProtocol: 'hls', TranscodingContainer: 'mp4',
-          TranscodingUrl: `/videos/${itemId}/master.m3u8?PlaySessionId=${sessionId}&TranscodeReasons=ContainerBitrateExceedsLimit&ApiKey=${token}`,
+          TranscodingSubProtocol: protocol.toLowerCase(), TranscodingContainer: 'mp4',
+          TranscodingUrl: `/videos/${itemId}/master.${dash ? 'mpd' : 'm3u8'}?PlaySessionId=${sessionId}&TranscodeReasons=ContainerBitrateExceedsLimit&ApiKey=${token}`,
           MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'vp8' }, { Type: 'Audio', Index: 1, Codec: 'opus', IsDefault: true }],
         }],
       });
@@ -800,11 +822,14 @@ test('switches server quality and locks a local HLS rendition without opening an
   await chooseTrack(quality, '360p · 720 kbps');
   await pause.waitFor();
   await outputTone(page, 960);
-  await page.waitForFunction(() => document.querySelector('.surface video')?.videoWidth === 128
-    || window.AVPlayer?.Instances.some(instance => Number(instance.getStats().videoFrameRenderCount) > 0));
+  const waitWidth = width => page.waitForFunction(expected => document.querySelector('.surface video')?.videoWidth === expected
+    || window.AVPlayer?.Instances.some(instance => !instance.isMSE() && instance.getStats().width === expected
+      && Number(instance.getStats().videoFrameRenderCount) > 0), width);
+  // The DASH loader orders representations by bandwidth. HLS keeps master playlist order.
+  await waitWidth(dash ? 96 : 128);
   const stats = page.locator('.playback-stats');
   await stats.locator('summary').click();
-  await stats.getByText('Tier 4 · Server HLS transcode', { exact: true }).waitFor();
+  await stats.getByText(`Tier 4 · Server ${protocol} transcode`, { exact: true }).waitFor();
   await stats.getByText(itemId, { exact: true }).waitFor();
   await stats.locator('summary').click();
 
@@ -814,23 +839,25 @@ test('switches server quality and locks a local HLS rendition without opening an
   assert.equal(await page.evaluate(() => window.AVPlayer?.Instances.length), 1, 'Expected one active manifest loader');
   const clock = () => page.evaluate(() => Number(window.AVPlayer.Instances[0].currentTime));
   const before = await clock();
-  emptyLow = true;
-  await chooseTrack(quality, /^54p · 200 kbps/);
-  await page.getByRole('alert').filter({ hasText: 'The selected track could not be updated.' }).waitFor();
-  assert.equal(await page.evaluate(async () => (await window.AVPlayer.Instances[0].getVideoList()).selectedIndex), 0);
-  assert.ok(Math.abs((await clock()) - before) < 400);
-  assert.equal(await play.isVisible(), true);
-  assert.ok(!requests.some(({ url }) => url.pathname.includes('/hls1/low/')));
-  emptyLow = false;
-  await chooseTrack(quality, /^54p · 200 kbps/);
-  await quality.getByRole('button', { name: /54p · 200 kbps/ }).waitFor();
+  const target = dash ? /\b72p(?:8)? · 720 kbps/ : /\b54p · 200 kbps/;
+  if (!dash) {
+    emptyLow = true;
+    await chooseTrack(quality, target);
+    await page.getByRole('alert').filter({ hasText: 'The selected track could not be updated.' }).waitFor();
+    assert.equal(await page.evaluate(async () => (await window.AVPlayer.Instances[0].getVideoList()).selectedIndex), 0);
+    assert.ok(Math.abs((await clock()) - before) < 400);
+    assert.equal(await play.isVisible(), true);
+    assert.ok(!requests.some(({ url }) => url.pathname.includes('/hls1/low/')));
+    emptyLow = false;
+  }
+  await chooseTrack(quality, target);
+  await quality.getByRole('button', { name: target }).waitFor();
   assert.ok(Math.abs((await clock()) - before) < 400);
   await play.click();
-  await page.waitForFunction(() => document.querySelector('.surface video')?.videoWidth === 96
-    || window.AVPlayer.Instances.some(instance => !instance.isMSE() && instance.getStats().width === 96));
+  await waitWidth(dash ? 128 : 96);
   await outputTone(page, 960);
-  assert.ok(requests.some(({ url }) => url.pathname.endsWith('/low/-1.mp4')));
-  assert.ok(requests.some(({ url }) => /\/low\/\d+\.mp4$/.test(url.pathname)));
+  assert.ok(requests.some(({ url }) => url.pathname.endsWith(dash ? '/init-0.mp4' : '/low/-1.mp4')));
+  assert.ok(requests.some(({ url }) => (dash ? /\/part-0-\d+\.m4s$/ : /\/low\/\d+\.mp4$/).test(url.pathname)));
   await chooseTrack(quality, 'Auto (ABR)');
   await quality.getByRole('button', { name: /Auto \(ABR\)/ }).waitFor();
   assert.equal(negotiations, 2);

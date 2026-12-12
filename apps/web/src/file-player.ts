@@ -361,8 +361,10 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
   const decoderInput = (Engine: EngineConstructor) => media.cluster && Engine.IOLoader?.CustomIOLoader
     ? media.cluster.createLoader(Engine.IOLoader.CustomIOLoader) : input;
   const file = typeof input === 'string' ? undefined : input;
-  const serverPipeline = media.playMethod === 'DirectStream' ? t('player:serverDirectStream')
-    : media.playMethod === 'Transcode' ? t('player:serverTranscode') : undefined;
+  const format = media.isHls || media.extension === 'm3u8' ? 'HLS' : media.extension === 'mpd' ? 'DASH'
+    : media.extension?.toUpperCase() ?? 'AV';
+  const serverPipeline = media.playMethod === 'DirectStream' ? t('player:serverDirectStream', { format })
+    : media.playMethod === 'Transcode' ? t('player:serverTranscode', { format }) : undefined;
   const loadOptions: MediaLoadOptions | undefined = typeof input === 'string'
     ? {
         ext: media.extension,

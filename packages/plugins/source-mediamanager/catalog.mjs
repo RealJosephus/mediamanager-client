@@ -1111,7 +1111,8 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         const transcodeUrl = resolveServerUrl(source.TranscodingUrl, root);
         const isHls = String(source.TranscodingSubProtocol ?? '').toLowerCase() === 'hls' || /\.m3u8$/i.test(transcodeUrl.pathname);
         const contentType = isHls && supported.includes(hlsMime) ? hlsMime : undefined;
-        const extension = isHls ? 'm3u8' : (typeof source.TranscodingContainer === 'string' && source.TranscodingContainer.trim()
+        const isDash = /\.mpd$/i.test(transcodeUrl.pathname) || String(source.TranscodingSubProtocol ?? '').toLowerCase() === 'dash';
+        const extension = isHls ? 'm3u8' : isDash ? 'mpd' : (typeof source.TranscodingContainer === 'string' && source.TranscodingContainer.trim()
           ? source.TranscodingContainer.trim().toLowerCase() : undefined);
         if (!contentType && (!useDecoder || !extension)) throw new Error('unsupported');
         const queryReasons = (transcodeUrl.searchParams.get('TranscodeReasons') ?? '').split(',').map(name => name.trim()).filter(Boolean);
@@ -2109,7 +2110,8 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
       const url = resolveUrl(transcode || direct);
       if (url.username || url.password || url.hash) throw new Error('response');
       const isHls = /\.m3u8$/i.test(url.pathname) || (transcode && source.TranscodingSubProtocol?.toLowerCase() === 'hls');
-      const extension = isHls ? 'm3u8' : (transcode ? source.TranscodingContainer : source.Container)?.toLowerCase();
+      const isDash = /\.mpd$/i.test(url.pathname) || (transcode && source.TranscodingSubProtocol?.toLowerCase() === 'dash');
+      const extension = isHls ? 'm3u8' : isDash ? 'mpd' : (transcode ? source.TranscodingContainer : source.Container)?.toLowerCase();
       if (!isHls && (!useDecoder || !extension)) throw new Error('unsupported');
       if (transcode || source.DirectStreamUrl) {
         if (![...url.searchParams.keys()].some(key => /^(api_?key|x-emby-token)$/i.test(key))) url.searchParams.set('api_key', token());

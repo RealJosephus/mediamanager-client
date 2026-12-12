@@ -43,6 +43,35 @@ async function fixture(profile: typeof profiles[number], handler: (input: WireRe
 }
 
 for (const profile of profiles) {
+  test(profile.name + ' distinguishes DASH manifests from their MP4 segments for movies and live channels', async () => {
+    let live = false;
+    const { session } = await fixture(profile, ({ path }) => {
+      if (path === 'Items/' + channelId + '/PlaybackInfo') {
+        return Response.json({ PlaySessionId: live ? '6'.repeat(32) : playId, MediaSources: [{
+          Id: channelId, SupportsDirectPlay: false, SupportsTranscoding: true, TranscodingContainer: 'mp4',
+          TranscodingSubProtocol: live ? 'DASH' : undefined,
+          TranscodingUrl: live ? '/Videos/channel/manifest' : '/Videos/movie/master.mpd?ApiKey=test-token',
+        }] });
+      }
+      if (path === 'Videos/ActiveEncodings' || path.startsWith('Sessions/')) return empty();
+      throw new Error('Unexpected request ' + path);
+    });
+    const supported = ['application/vnd.apple.mpegurl', 'video/mp4; codecs="avc1.42E01E"'];
+    try {
+      const movie = await session.prepare!(channelId, 0, supported, true);
+      assert.equal(movie.extension, 'mpd');
+      assert.equal(movie.contentType, undefined);
+      assert.equal(movie.isHls, false);
+      await session.update!(movie.id, 'stop', 0, true);
+      live = true;
+      const channel = await session.prepareLiveChannel!(channelId, supported, true);
+      assert.equal(channel.extension, 'mpd');
+      assert.equal(channel.isHls, false);
+      assert.equal(channel.isLive, true);
+      await session.update!(channel.id, 'stop', 0, true);
+    } finally { await session.signOut(); }
+  });
+
   test(profile.name + ' pages overlapping guide programs, reads recorder defaults and manages both timer types', async () => {
     const { session, requests } = await fixture(profile, ({ path, method, url }) => {
       if (path === 'LiveTv/Channels') {

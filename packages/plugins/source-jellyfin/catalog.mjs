@@ -1036,7 +1036,8 @@ export async function connectJellyfin({ address, username, password, deviceId, c
         const url = resolveServerUrl(source.TranscodingUrl, root);
         const isHls = /\.m3u8$/i.test(url.pathname) || String(source.TranscodingSubProtocol ?? '').toLowerCase() === 'hls';
         const contentType = isHls && supported.includes(hlsMime) ? hlsMime : undefined;
-        const extension = isHls ? 'm3u8' : (typeof source.TranscodingContainer === 'string' && source.TranscodingContainer.trim()
+        const isDash = /\.mpd$/i.test(url.pathname) || String(source.TranscodingSubProtocol ?? '').toLowerCase() === 'dash';
+        const extension = isHls ? 'm3u8' : isDash ? 'mpd' : (typeof source.TranscodingContainer === 'string' && source.TranscodingContainer.trim()
           ? source.TranscodingContainer.trim().toLowerCase() : undefined);
         if (!contentType && (!useDecoder || !extension)) throw new Error('unsupported');
         const queryReasons = (url.searchParams.get('TranscodeReasons') ?? '').split(',').map(r => r.trim()).filter(Boolean);
@@ -1541,7 +1542,8 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
       const url = resolveUrl(transcode || direct);
       if (url.username || url.password || url.hash) throw new Error('response');
       const isHls = /\.m3u8$/i.test(url.pathname) || (transcode && source.TranscodingSubProtocol?.toLowerCase() === 'hls');
-      const extension = isHls ? 'm3u8' : (transcode ? source.TranscodingContainer : source.Container)?.toLowerCase();
+      const isDash = /\.mpd$/i.test(url.pathname) || (transcode && source.TranscodingSubProtocol?.toLowerCase() === 'dash');
+      const extension = isHls ? 'm3u8' : isDash ? 'mpd' : (transcode ? source.TranscodingContainer : source.Container)?.toLowerCase();
       if (!isHls && (!useDecoder || !extension)) throw new Error('unsupported');
       if (transcode || source.DirectStreamUrl) {
         if (![...url.searchParams.keys()].some(key => /^(api_?key|x-emby-token)$/i.test(key))) url.searchParams.set('ApiKey', token());
