@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -6,11 +7,16 @@ import { chromium } from 'playwright';
 import { createServer } from 'vite';
 import { createMusicFixture } from '../integration/music-source.mjs';
 
-test('multi-disc playback survives library navigation, seeks to authorized lyrics and restores a paused queue', { timeout: 90_000 }, async t => {
+for (const quality of [false, true]) test(quality
+  ? 'the music quality menu preserves the paused lyric, releases the old encoding and restores the original edition'
+  : 'multi-disc playback survives library navigation, seeks to authorized lyrics and restores a paused queue', { timeout: 90_000 }, async t => {
   const user = '1'.repeat(32), token = 'music-test-token', fixture = createMusicFixture(user, token);
   const film = { Id: '9'.repeat(32), Type: 'Movie', Name: 'Listening room', RunTimeTicks: 600_000_000 };
   const { intro, main, reports, reads, opened, discReads, lyricReads } = fixture;
-  fixture.lyrics = 'forbidden';
+  if (quality) fixture.transcode = (wave, rate, ticks) => execFileSync('ffmpeg', [
+    '-v', 'error', '-i', 'pipe:0', '-ss', String(ticks / 1e7), '-vn', '-ar', '44100', '-c:a', 'libmp3lame',
+    '-b:a', String(rate), '-f', 'mp3', 'pipe:1'], { input: wave });
+  else fixture.lyrics = 'forbidden';
   const server = await createServer({ root: fileURLToPath(new URL('../../apps/web', import.meta.url)), logLevel: 'error',
     server: { host: '127.0.0.1', port: 0, hmr: false, watch: null }, plugins: [{
       name: 'music-source-fixture',
@@ -70,6 +76,47 @@ test('multi-disc playback survives library navigation, seeks to authorized lyric
   await page.waitForFunction(() => document.querySelector('.music-player strong')?.textContent === 'Finale'
     && document.querySelector('audio')?.currentTime > 0);
   const original = await page.locator('.music-player audio').elementHandle();
+  if (quality) {
+    await button('Pause').click();
+    await button('Lyrics').click();
+    await button('Last verse').click();
+    await page.waitForFunction(() => document.querySelector('audio')?.currentTime === 8.25);
+    async function choose(label) {
+      const field = page.getByRole('group', { name: 'Quality' });
+      await field.getByRole('button', { expanded: false }).click();
+      await field.getByRole('option', { name: label, exact: true }).click();
+    }
+    await choose('MP3 · 128 kbps');
+    await page.waitForFunction(() => {
+      const audio = document.querySelector('audio');
+      return audio?.currentSrc.includes('stream.mp3') && audio.readyState >= 1 && audio.paused && audio.currentTime === 0;
+    });
+    const locked = fixture.plans.at(-1);
+    assert.equal(locked.lastReport.path, '/Sessions/Playing/Stopped');
+    assert.equal(locked.lastReport.PositionTicks, 82_500_000);
+    assert.equal(locked.StartTimeTicks, locked.lastReport.PositionTicks);
+    assert.equal(locked.MaxStreamingBitrate, 128000);
+    assert.equal(locked.MediaSourceId, main);
+    assert.equal(await page.getByRole('slider', { name: 'Seek', exact: true }).inputValue(), '8.25');
+    await button('Play').click();
+    await page.locator('.music-lyrics [aria-current="time"]').filter({ hasText: 'Echo' }).waitFor();
+    await button('Pause').click();
+    await choose('Original');
+    await page.waitForFunction(() => {
+      const audio = document.querySelector('audio');
+      return audio?.currentSrc.includes('Static=true') && audio.currentTime >= 9.25 && audio.paused;
+    });
+    const originalPlan = fixture.plans.at(-1);
+    assert.equal(originalPlan.released, 1);
+    assert.equal(originalPlan.lastReport.PlaySessionId, locked.PlaySessionId);
+    assert.equal(originalPlan.StartTimeTicks, originalPlan.lastReport.PositionTicks);
+    assert.equal(originalPlan.MediaSourceId, main);
+    assert.ok(fixture.release[0].includes(locked.PlaySessionId));
+    await button('Stop playback').click();
+    await page.locator('.music-player').waitFor({ state: 'detached' });
+    assert.deepEqual(errors, []);
+    return;
+  }
   await button('Minimize player').click();
   await button('Photos').click();
   await page.getByRole('heading', { name: 'Photos' }).waitFor();

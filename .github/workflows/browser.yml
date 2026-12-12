@@ -18,6 +18,7 @@ on:
       - 'tools/portable-plugin.mjs'
       - 'tests/browser/**'
       - 'tests/integration/library-audio-fixture.mjs'
+      - 'tests/integration/music-source.mjs'
       - 'tools/quest-depth-plugins.mjs'
       - 'tests/native/quest-depth-fixture.mjs'
       - 'pnpm-lock.yaml'
@@ -69,7 +70,10 @@ jobs:
       - run: pnpm --filter @mediamanager/web build
       - run: node --test tests/browser/library-storage.test.mjs tests/browser/library-realtime.test.mjs tests/browser/photo-library.test.mjs
       - run: node --test tests/browser/isolation.test.mjs
-      - run: node --test tests/browser/music-library.test.mjs
+      - name: Exercise the music queue and server-trimmed MP3 quality changes
+        run: |
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          node --test tests/browser/music-library.test.mjs
       - run: node --test tests/browser/quest-library.test.mjs
       - run: |
           sudo apt-get install -y --no-install-recommends p7zip-full

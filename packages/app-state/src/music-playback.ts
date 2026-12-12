@@ -1,5 +1,5 @@
 import type { SourceDirectAudioProfile } from '@mediamanager/plugin-sdk';
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { watchStreamLease } from './stream-lease.ts';
 import type { LibraryStream } from './library.ts';
 import type { MusicLibraryApi, QueuedTrack, useMusicLibrary } from './music.ts';
@@ -25,7 +25,19 @@ export interface MusicClock {
   seekable?: boolean;
 }
 
+/** Map a trimmed stream's decoder clock onto the full track exactly once. */
+export function musicTrackClock<T extends MusicClock>(state: T, stream: LibraryStream, duration: number): T {
+  const offset = (stream.timelineStartMs ?? 0) / 1000;
+  if (!offset && stream.playMethod !== 'Transcode') return state;
+  return { ...state, time: state.time + offset,
+    duration: duration > 0 ? duration : state.duration > 0 ? state.duration + offset : state.duration };
+}
+
+type MusicSelection = { qualityId: string; mediaSourceId?: string };
+
 export interface MusicOutput {
+  selectQuality(id: string): void;
+  reposition?(position: number): void;
   stream: LibraryStream;
   startTime: number;
   paused?: boolean;
@@ -41,14 +53,14 @@ export function createMusicSessions(api: Pick<MusicLibraryApi, 'prepareTrack' | 
     lane = operation.then(() => undefined, () => undefined);
     return operation;
   }
-  return (entry: QueuedTrack, ended: (key: number) => void, reportError: () => void, startTime = 0) => {
+  return (entry: QueuedTrack, ended: (key: number) => void, reportError: () => void, startTime = 0, selection?: MusicSelection) => {
     let stream: LibraryStream | undefined;
     let closed = false, started = false, position = startTime, paused = true, lastReport = 0;
     let reportsInFlight = 0;
     let stopping: Promise<void> | undefined;
     const ready = run(async () => {
       if (closed) return;
-      stream = await api.prepareTrack(entry.track.id, profiles, entry.slotId);
+      stream = await api.prepareTrack(entry.track.id, profiles, entry.slotId, { ...selection, positionMs: position * 1000 });
       return closed ? undefined : stream;
     });
     function stop(completed = false) {
@@ -91,15 +103,18 @@ export function useMusicPlayback(api: Pick<MusicLibraryApi, 'prepareTrack' | 're
   const open = useMemo(() => createMusicSessions(api, profiles), [api, profiles]);
   const [revision, setRevision] = useState(0);
   const [attempt, setAttempt] = useState<Attempt>();
+  const requested = useRef<{ entry: QueuedTrack; time: number; paused: boolean; selection: MusicSelection } | undefined>(undefined);
   useLayoutEffect(() => {
-    if (!entry) { setAttempt(undefined); return; }
+    if (!entry) { requested.current = undefined; setAttempt(undefined); return; }
+    if (requested.current?.entry !== entry) requested.current = undefined;
+    const resume = requested.current;
     let active = true;
-    const startTime = controls?.resumePosition() ?? 0;
-    let currentTime = startTime, paused = false;
+    const startTime = resume?.time ?? controls?.resumePosition() ?? 0;
+    let currentTime = startTime, paused = resume?.paused ?? false;
     let cancelLease: (() => void) | undefined;
     const session = open(entry, ended, () => {
       if (active) setAttempt(previous => previous && { ...previous, reportError: true });
-    }, startTime);
+    }, startTime, resume?.selection);
     const failed = (reason?: unknown) => {
       if (!active) return;
       active = false;
@@ -113,13 +128,30 @@ export function useMusicPlayback(api: Pick<MusicLibraryApi, 'prepareTrack' | 're
       const token = ++generation;
       controls?.bindEdition(entry.key, stream.mediaSourceId);
       cancelLease = watchStreamLease(stream, api.refreshStream, play, failed);
-      setAttempt({ entry, revision, output: { stream, startTime: currentTime, paused,
+      const currentEntry = entry;
+      function reopen(qualityId: string, time: number) {
+        if (!active || generation !== token || !stream || !Number.isFinite(time) || time < 0
+          || !stream.qualities.some(option => option.id === qualityId)) return;
+        active = false;
+        cancelLease?.();
+        requested.current = { entry: currentEntry, time, paused, selection: { qualityId, mediaSourceId: stream.mediaSourceId } };
+        setRevision(value => value + 1);
+      }
+      const offset = (stream.timelineStartMs ?? 0) / 1000;
+      setAttempt({ entry, revision, output: { stream, startTime: Math.max(0, currentTime - offset), paused,
+        selectQuality(id) { if (id !== stream.selectedQualityId) reopen(id, currentTime); },
+        reposition: (offset > 0 || stream.playMethod === 'Transcode') && stream.qualities.some(option => option.id === stream.selectedQualityId)
+          ? time => reopen(stream.selectedQualityId, time) : undefined,
         failed: () => { if (token === generation) failed(); },
         observe(state, seeked = false) {
           if (!active || generation !== token) return;
           if (!state.ended) {
             if (Number.isFinite(state.time)) currentTime = Math.max(0, state.time);
             paused = state.paused;
+            if (requested.current?.entry === entry) {
+              requested.current.time = currentTime;
+              requested.current.paused = paused;
+            }
             controls?.observe(entry.key, state.time, state.paused, seeked);
           } else cancelLease?.();
           session.observe(state, seeked);

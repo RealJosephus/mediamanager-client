@@ -23,8 +23,11 @@ export function MusicLibrary({ hub, slots, currentSlot, insets, expanded, expand
   const { player, readingLyrics } = listening;
   const { output } = player;
   const network = useMemo<NetworkPlayback | undefined>(() => output && ({
-    stream: output.stream, position: output.startTime, paused: output.paused, audioOnly: true, failed: output.failed, observe: state => output.observe(state),
-  }), [output]);
+    stream: output.stream, position: output.startTime, paused: output.paused, audioOnly: true, failed: output.failed,
+    trackDuration: current?.track.duration, reposition: output.reposition,
+    async switchStream(change) { if (change.qualityId !== undefined) output.selectQuality(change.qualityId); },
+    observe: state => output.observe(state),
+  }), [output, current?.track.duration]);
   const back = readingLyrics ? listening.closeLyrics : library.nested ? library.back : listening.minimize;
   const backRef = useRef(back);
   backRef.current = back;

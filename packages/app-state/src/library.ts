@@ -544,6 +544,8 @@ export function createLibraryHub(
   }
 
   function currentStream(stream: SourcePreparedStream) {
+    if (stream.timelineStartMs !== undefined && (!Number.isFinite(stream.timelineStartMs)
+      || stream.timelineStartMs < 0 || stream.timelineStartMs > Number.MAX_SAFE_INTEGER / 10000)) return false;
     if (!sidecarsBelongToStream(stream) || !validVideoRepresentations(stream)) return false;
     if (stream.expiresAtMs === undefined) return true;
     if (!stream.id || !Number.isSafeInteger(stream.expiresAtMs) || stream.expiresAtMs <= Date.now()) return false;
@@ -955,10 +957,17 @@ export function createLibraryHub(
       return changeStoredQueue(() => writeQueue(readMusicQueue(queue, canQueue)));
     },
 
-    async prepareTrack(trackId: string, profiles: readonly SourceDirectAudioProfile[], slotId: string): Promise<LibraryStream> {
+    async prepareTrack(trackId: string, profiles: readonly SourceDirectAudioProfile[], slotId: string,
+      options: import('@mediamanager/plugin-sdk').SourceTrackOptions = { positionMs: 0 }): Promise<LibraryStream> {
       const session = musicSession(slotId);
       if (!session.prepareTrack || !session.update) throw new Error('unsupported');
-      return preparePlayback(slotId, session, 0, () => session.prepareTrack!(trackId, profiles));
+      const { positionMs, mediaSourceId, qualityId } = options;
+      if (!Number.isFinite(positionMs) || positionMs < 0 || positionMs > Number.MAX_SAFE_INTEGER / 10000 || qualityId === '')
+        throw new Error('request');
+      return preparePlayback(slotId, session, positionMs / 1000, () => qualityId && session.selectQuality
+        ? session.selectQuality(qualityId, positionMs, { itemId: trackId, audioProfiles: profiles,
+          supported: profiles.map(profile => profile.contentType), useDecoder: false, options: { mediaSourceId, qualityId } })
+        : session.prepareTrack!(trackId, profiles, options));
     },
 
     async reportBookProgress(itemId: string, progress: SourceBookProgressInput, slotId: string) {

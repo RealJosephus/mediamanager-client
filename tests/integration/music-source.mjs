@@ -17,9 +17,19 @@ export function createMusicFixture(user, token) {
   const reports = [], reads = [], opened = [], discReads = [], lyricReads = [];
   const events = new EventEmitter();
   let serial = 0;
-  const fixture = { intro, main, reports, reads, opened, discReads, lyricReads, events, lyrics: 'timed', respond };
+  const plans = [], release = [];
+  const fixture = { intro, main, reports, reads, opened, plans, release, discReads, lyricReads, events, lyrics: 'timed', respond };
   function respond(path, params, req, res, body) {
     const json = (data, status = 200) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (fixture.transcode && path === 'Audio/' + main + '/stream.mp3') {
+      if (params.get('ApiKey') !== token) return json({}, 401);
+      const encoded = fixture.transcode(files.get(main), Number(params.get('AudioBitrate')), Number(params.get('StartTimeTicks')));
+      return res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': encoded.length }).end(encoded);
+    }
+    if (fixture.transcode && path === 'Videos/ActiveEncodings' && req.method === 'DELETE') {
+      release.push([...params.values()]);
+      return res.writeHead(204).end();
+    }
     const song = /^Audio\/(\d+)\/stream$/.exec(path)?.[1];
     if (files.has(song)) {
       if (params.get('ApiKey') !== token || params.get('Static') !== 'true' || params.get('MediaSourceId') !== song) return json({}, 401);
@@ -59,8 +69,13 @@ export function createMusicFixture(user, token) {
     }
     if (files.has(prepare)) {
       opened.push(prepare);
-      return json({ PlaySessionId: String(++serial).padStart(32, 'f'), MediaSources: [{ Id: prepare, Container: 'wav',
-        SupportsDirectPlay: true, MediaStreams: [{ Type: 'Audio', Index: 0, Codec: 'pcm_s16le' }] }] });
+      const PlaySessionId = String(++serial).padStart(32, 'f');
+      plans.push({ ...body, PlaySessionId, released: release.length, lastReport: reports.at(-1) });
+      const rate = fixture.transcode && body?.DeviceProfile?.MusicStreamingTranscodingBitrate;
+      const transcode = rate ? { TranscodingContainer: 'mp3', TranscodingUrl: '/Audio/' + prepare + '/stream.mp3?'
+        + new URLSearchParams({ AudioBitrate: String(rate), StartTimeTicks: String(body.StartTimeTicks), PlaySessionId }) } : {};
+      return json({ PlaySessionId, MediaSources: [{ Id: prepare, Container: 'wav', ...transcode,
+        SupportsDirectPlay: !rate, SupportsTranscoding: !!fixture.transcode, MediaStreams: [{ Type: 'Audio', Index: 0, Codec: 'pcm_s16le' }] }] });
     }
     if (report) {
       reports.push({ path: '/' + path, ...body });

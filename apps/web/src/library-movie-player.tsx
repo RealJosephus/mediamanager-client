@@ -3,7 +3,7 @@ import { activeMediaSegment, skipSegmentLabel } from '@mediamanager/app-state/ti
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import type { QualityOption } from '@mediamanager/plugin-sdk';
-import { qualityMenu, retainVideoQuality } from '@mediamanager/app-state/renditions';
+import { retainVideoQuality } from '@mediamanager/app-state/renditions';
 import { attachGroupPlayer, groupTransport } from './library-sync-player';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
@@ -16,7 +16,7 @@ import type { SourceDirectVideoProfile, SourceSpatialVideo, SourceVideoLimits } 
 import type { openLibrarySource, LibraryMovie, LibraryStream } from './library-source';
 import { StatisticsPanel, type PlaybackStatistics } from './playback-statistics';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
-import { ChoiceMenu } from './selection-controls';
+import { PlaybackQuality, qualityLabel } from './playback-quality';
 import { DanmakuPanel } from './danmaku-panel';
 import { PlaybackFilterControls } from './playback-filter-controls';
 import { VideoShaderControls } from './video-shader-controls';
@@ -436,15 +436,10 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
     '--host-bottom': (insets.bottom / scale) + 'px', '--host-left': (insets.left / scale) + 'px',
   } as CSSProperties;
   const rendition = player?.renditions;
-  const qualityLabel = (entry: QualityOption) => entry.original ? t('library:originalQuality')
-    : entry.auto && entry.deliveryKind !== 'rendition' ? t('common:automatic') : entry.label;
   const negotiated = rendition?.videoQualityIds ? rendition.current() : stream?.qualities.find(entry => entry.id === stream.selectedQualityId);
-  const menu = qualityMenu(stream?.qualities ?? [], stream?.selectedQualityId ?? '', rendition);
-  const qualityChoices = menu.options.map(entry => ({ value: entry.id, label: qualityLabel(entry) }));
-  const qualityId = menu.selected;
   const statistics = phase === 'playing' && player && <StatisticsPanel read={player.statistics} source={t('library:library')}
     stream={{ slotId: stream?.slotId ?? movie.slotId, mediaSourceId: stream?.mediaSourceId,
-      quality: negotiated ? qualityLabel(negotiated) : undefined, rendition: rendition?.current().label }} />;
+      quality: negotiated ? qualityLabel(negotiated, t) : undefined, rendition: rendition?.current().label }} />;
   const danmaku = !live && phase === 'playing' && player && <DanmakuPanel stage={stage} host={source.host} scope={movie.slotId}
     maskSource={player.maskSource}
     fingerprint={{ title: movie.seriesName || movie.title, seasonNumber: movie.seasonNumber, episodeNumber: movie.episodeNumber,
@@ -461,20 +456,9 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
       <PlaybackFilterControls target={player.filterTarget} />
       <VideoShaderControls host={source.host} target={player.shaderTarget} scope={movie.slotId} />
       {!group && <PlaybackOutput player={player} onError={() => { if (active === attempt.current) setError('library:outputError'); }} />}
-      {qualityChoices.length > 0 && <fieldset className="audio-options" disabled={disabled}>
-        <legend>{t('library:quality')}</legend>
-        {qualityChoices.length === 1 ? <span>{qualityChoices[0]!.label}</span> :
-          <ChoiceMenu<string> label={t('library:quality')} hideLabel value={qualityId} disabled={disabled}
-          choices={qualityChoices} onChange={nextId => {
-            if (nextId === qualityId) return;
-            if (rendition && nextId.startsWith('local:')) {
-              changeTrack(() => rendition.select(nextId.slice('local:'.length)));
-              return;
-            }
-            const chosen = stream?.qualities.find(entry => 'source:' + entry.id === nextId);
-            if (chosen) void switchStream({ quality: chosen });
-          }} />}
-      </fieldset>}
+      {stream && <PlaybackQuality options={stream.qualities} selected={stream.selectedQualityId} renditions={rendition}
+        disabled={disabled} select={quality => void switchStream({ quality })}
+        selectLocal={id => { if (rendition) changeTrack(() => rendition.select(id)); }} />}
       {player.captions && <SubtitleTracks captions={player.captions} select={changeTrack} delay={subtitleDelay}
         onDelay={setSubtitleDelay} onError={trackError} />}
       <AudioTracks audio={serverAudio ?? player.audio} select={changeTrack} delay={audioDelay} onDelay={setAudioDelay} />

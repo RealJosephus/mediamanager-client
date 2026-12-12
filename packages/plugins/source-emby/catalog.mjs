@@ -1,5 +1,5 @@
 // @ts-check
-import { buildQualities, qualityBudget } from '../library-quality.mjs';
+import { buildQualities, qualityBudget, musicBudget, musicQualities, musicTimelineStart } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
 import { isManagementIdentity, authorizationHeader, clientName } from '../media-browser-auth.mjs';
@@ -171,7 +171,7 @@ function extractProviderIds(raw) {
   return ids;
 }
 
-/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, ServerId?: string, Policy?: { IsAdministrator?: boolean, EnableVideoPlaybackTranscoding?: boolean, EnableMediaPlayback?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean } }, SessionInfo?: { ServerId?: string }, ServerId?: string }} CatalogLogin */
+/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, ServerId?: string, Policy?: { IsAdministrator?: boolean, EnableAudioPlaybackTranscoding?: boolean, EnableVideoPlaybackTranscoding?: boolean, EnableMediaPlayback?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean } }, SessionInfo?: { ServerId?: string }, ServerId?: string }} CatalogLogin */
 
 const markers = /** @type {const} */ ({
   IntroStart: { kind: 'intro', end: 'IntroEnd' },
@@ -522,38 +522,44 @@ export async function connectEmby({ address, username, password, deviceId, clien
   }
 
   /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['prepareTrack']>} */
-  function prepareTrack(itemId, profiles) {
+  function prepareTrack(itemId, profiles, options = { positionMs: 0 }) {
     return serialized(async () => {
       if (!token) throw new Error('unauthorized');
       if (!isSafePathSegment(itemId)) throw new Error('response');
       if (!profiles.length) throw new Error('unsupported');
+      const position = options.positionMs / 1000;
+      if (!Number.isFinite(position) || position < 0 || position > Number.MAX_SAFE_INTEGER / 10000000)
+        throw new Error('request');
+      const canTranscodeAudio = policy?.EnableAudioPlaybackTranscoding !== false && profiles.some(profile => profile.contentType === 'audio/mpeg');
+      const rate = musicBudget(options.qualityId, canTranscodeAudio);
+      const plan = { StartTimeTicks: ticks(position), MediaSourceId: options.mediaSourceId,
+        MaxStreamingBitrate: rate ?? 2147483647, EnableDirectPlay: !rate, EnableDirectStream: false,
+        EnableTranscoding: canTranscodeAudio, AllowAudioStreamCopy: rate ? false : undefined };
       await finish().catch(() => undefined);
-      const canTranscode = profiles.some(profile => profile.contentType === 'audio/mpeg');
-      const info = await playbackInfo(itemId, {
-        StartTimeTicks: 0, MaxStreamingBitrate: 2147483647, EnableDirectPlay: true,
-        EnableDirectStream: false, EnableTranscoding: canTranscode,
-      }, {
+      const info = await playbackInfo(itemId, plan, {
+        MusicStreamingTranscodingBitrate: rate, MaxStreamingBitrate: rate,
         DirectPlayProfiles: profiles.map(profile => ({ Type: 'Audio', Container: profile.containers.join(','), AudioCodec: profile.audioCodecs.join(',') })),
-        TranscodingProfiles: canTranscode ? [{ Type: 'Audio', Context: 'Streaming', Protocol: 'http', Container: 'mp3', AudioCodec: 'mp3' }] : [],
+        TranscodingProfiles: canTranscodeAudio ? [{ Type: 'Audio', Context: 'Streaming', Protocol: 'http', Container: 'mp3', AudioCodec: 'mp3' }] : [],
       });
       if (typeof info?.PlaySessionId !== 'string' || !info.PlaySessionId.trim() || !Array.isArray(info.MediaSources)) throw new Error('response');
       for (const source of info.MediaSources) {
-        if (typeof source?.Id !== 'string' || !source.Id || source.RequiresOpening) continue;
-        /** @type {{ Type: string, Codec?: string, Index?: number, IsAttachedPic?: boolean, IsDefault?: boolean }[]} */
+        if (typeof source?.Id !== 'string' || !source.Id || source.RequiresOpening || options.mediaSourceId && options.mediaSourceId !== source.Id) continue;
+        /** @type {{ Type: string, Codec?: string, BitRate?: number, Index?: number, IsAttachedPic?: boolean, IsDefault?: boolean }[]} */
         const streams = Array.isArray(source.MediaStreams) ? source.MediaStreams : [];
         const audioStreams = streams.filter(stream => stream?.Type === 'Audio');
         const audio = audioStreams.find(stream => stream.Index === source.DefaultAudioStreamIndex)
           ?? audioStreams.find(stream => stream.IsDefault) ?? audioStreams[0];
         if (!audio || streams.some(stream => stream?.Type === 'Video' && !stream.IsAttachedPic)) continue;
         const containers = String(source.Container ?? '').toLowerCase().split(',');
-        const direct = source.SupportsDirectPlay === true ? profiles.find(profile =>
-          profile.containers.some(container => containers.includes(container)) && profile.audioCodecs.includes(String(audio.Codec).toLowerCase())) : undefined;
+        const compatible = profiles.find(profile =>
+          profile.containers.some(container => containers.includes(container)) && profile.audioCodecs.includes(String(audio.Codec).toLowerCase()));
+        const direct = !rate && source.SupportsDirectPlay === true ? compatible : undefined;
         let url;
         if (direct) {
           url = new URL('Audio/' + encodeURIComponent(itemId) + '/stream', root);
           url.search = new URLSearchParams({ Static: 'true', MediaSourceId: source.Id, DeviceId: deviceId,
             PlaySessionId: info.PlaySessionId, 'X-Emby-Token': token }).toString();
-        } else if (canTranscode && source.SupportsTranscoding && typeof source.TranscodingUrl === 'string' && source.TranscodingUrl) {
+        } else if (options.qualityId !== 'original' && canTranscodeAudio && source.SupportsTranscoding && typeof source.TranscodingUrl === 'string' && source.TranscodingUrl) {
           url = resolveEmbyUrl(source.TranscodingUrl, root);
           if (url.username || url.password || url.hash) throw new Error('response');
           const resource = url.pathname.slice(new URL(root).pathname.length);
@@ -565,13 +571,16 @@ export async function connectEmby({ address, username, password, deviceId, clien
         } else continue;
         const audioIndices = audioStreams.flatMap(stream => typeof stream.Index === 'number' && Number.isSafeInteger(stream.Index) && stream.Index >= 0 ? [stream.Index] : []);
         const audioIndex = audio.Index !== undefined && audioIndices.includes(audio.Index) ? audio.Index : undefined;
+        const timelineStartMs = direct ? undefined : musicTimelineStart(url, plan.StartTimeTicks);
+        const qualities = musicQualities(Boolean(direct || (rate && compatible)),
+          canTranscodeAudio && source.SupportsTranscoding === true, audio.Codec, audio.BitRate);
         playback = { id: info.PlaySessionId, itemId, sourceId: source.Id, playMethod: direct ? 'DirectPlay' : 'Transcode',
-          activeEncoding: !direct, started: false, position: 0, paused: true };
-        const quality = direct ? 'original' : 'auto';
+          activeEncoding: !direct, started: false, position, paused: true };
+        const quality = rate ? options.qualityId : direct && options.qualityId !== 'auto' ? 'original' : 'auto';
         return { id: playback.id, mediaSourceId: playback.sourceId, url: url.href, playMethod: playback.playMethod,
           contentType: direct ? direct.contentType : 'audio/mpeg', isHls: false, hasAudio: true,
           audioIndex, audioIndices, audioTracks: audioIndices.map(index => ({ index })),
-          externalSubtitles: [], subtitleIndices: [], selectedQualityId: quality, qualities: [{ id: quality, label: '', original: !!direct, auto: !direct }] };
+          externalSubtitles: [], subtitleIndices: [], selectedQualityId: quality ?? 'auto', qualities, timelineStartMs };
       }
       throw new Error('unsupported');
     });
@@ -586,6 +595,7 @@ export async function connectEmby({ address, username, password, deviceId, clien
       login: { AccessToken: token, ServerId: serverId, User: { Id: login.User.Id, Name: login.User.Name ?? username,
           Policy: { IsAdministrator: policy?.IsAdministrator, EnableLiveTvAccess: policy?.EnableLiveTvAccess,
             EnableLiveTvManagement: policy?.EnableLiveTvManagement, EnableMediaPlayback: policy?.EnableMediaPlayback,
+            EnableAudioPlaybackTranscoding: policy?.EnableAudioPlaybackTranscoding,
             EnableVideoPlaybackTranscoding: policy?.EnableVideoPlaybackTranscoding } } },
     })),
     liveTv: policy?.EnableLiveTvAccess === false && !policy.IsAdministrator ? undefined : {
@@ -1221,8 +1231,10 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     /** @param {string} itemId @param {number} position @param {readonly string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
     prepare: (itemId, position, supported, useDecoder, options) => client.prepare(itemId, position, [...supported], useDecoder, options),
     /** @param {string} id @param {number} positionMs @param {import('../../plugin-sdk/src/index.ts').SourceQualityRequest} selection */
-    selectQuality: (id, positionMs, selection) => client.prepare(selection.itemId, positionMs / 1000, [...selection.supported],
-      selection.useDecoder, { ...selection.options, qualityId: id }),
+    selectQuality: (id, positionMs, selection) => selection.audioProfiles
+      ? client.prepareTrack(selection.itemId, selection.audioProfiles, { qualityId: id, positionMs, mediaSourceId: selection.options.mediaSourceId })
+      : client.prepare(selection.itemId, positionMs / 1000, [...selection.supported], selection.useDecoder,
+        { ...selection.options, qualityId: id }),
     renewMatroskaWindows: client.renewMatroskaWindows,
     matroskaProxyBase: client.matroskaProxyBase,
     /** @param {string} sessionId @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {{ audio?: number, subtitle?: number }} [tracks] */

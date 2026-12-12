@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createLibraryHub, type LibraryStream } from '../../packages/app-state/src/library.ts';
 import { albumOrder, stepMusicQueue, type QueuedTrack } from '../../packages/app-state/src/music.ts';
-import { createMusicSessions, musicProfiles } from '../../packages/app-state/src/music-playback.ts';
+import { createMusicSessions, musicProfiles, musicTrackClock } from '../../packages/app-state/src/music-playback.ts';
 import type { SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
 
 const prepared: LibraryStream = { id: 'server-session', url: 'https://audio.example/audio', hasAudio: true,
@@ -64,6 +64,40 @@ test('music remains bound to its personal slot when item and server playback IDs
   await hub.release();
   assert.deepEqual(events, [['A', 'albums'], ['A', 'prepare'], ['B', 'prepare'],
     ['A', prepared.id, 'start'], ['B', prepared.id, 'start'], ['A', prepared.id, 'stop'], ['B', prepared.id, 'stop']]);
+});
+
+test('music quality retains edition, position and pause across an ordered stop and trimmed stream open', async () => {
+  const events: unknown[][] = [];
+  const hold = Promise.withResolvers<void>();
+  const open = createMusicSessions({
+    async prepareTrack(id, _, slot, options) {
+      events.push(['prepare', slot, id, options]);
+      return options?.qualityId ? { ...prepared, id: 'encoded', playMethod: 'Transcode', timelineStartMs: options.positionMs } : prepared;
+    },
+    async update(id, event, time, paused) {
+      events.push([id, event, time, paused]);
+      if (event === 'stop') await hold.promise;
+    },
+  }, musicProfiles);
+  const entry: QueuedTrack = { key: 1, slotId: 'one', track };
+  const first = open(entry, () => assert.fail(), assert.fail);
+  await first.ready;
+  first.observe({ time: 1, duration: 4, paused: false, ended: false });
+  first.observe({ time: 2.125, duration: 4, paused: true, ended: false });
+  const stopping = first.stop();
+  const next = open(entry, () => assert.fail(), assert.fail, 2.125, { qualityId: 'low', mediaSourceId: 'edition' });
+  assert.equal(events.filter(event => event[0] === 'prepare').length, 1);
+  hold.resolve();
+  await stopping;
+  const stream = (await next.ready)!;
+  assert.deepEqual(events.slice(-2), [[prepared.id, 'stop', 2.125, true],
+    ['prepare', 'one', track.id, { qualityId: 'low', mediaSourceId: 'edition', positionMs: 2125 }]]);
+  const position = musicTrackClock({ time: 0.5, paused: false, duration: 1.875, ended: false }, stream, 4);
+  assert.equal(position.time, 2.625);
+  assert.equal(position.duration, 4);
+  next.observe(position);
+  await next.stop();
+  assert.deepEqual(events.slice(-2), [['encoded', 'start', 2.625, false], ['encoded', 'stop', 2.625, false]]);
 });
 
 test('a skip during negotiation releases the unused stream before opening the next one', async () => {

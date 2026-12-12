@@ -68,3 +68,48 @@ export function buildQualities(sourceBitrate, original, transcode, requested, st
   }
   return list;
 }
+
+const musicRates = [320000, 256000, 192000, 128000, 96000, 64000];
+
+/**
+ * @param {string | undefined} qualityId
+ * @param {boolean} permitted
+ */
+export function musicBudget(qualityId, permitted) {
+  if (qualityId === undefined || qualityId === 'original') return;
+  if (!permitted) throw new Error('forbidden');
+  if (qualityId === 'auto') return;
+  const rate = musicRates.find(rate => qualityId === 'mp3:' + rate);
+  if (!rate) throw new Error('unsupported');
+  return rate;
+}
+
+/**
+ * @param {boolean} original
+ * @param {boolean} transcode
+ * @param {unknown} codec
+ * @param {unknown} bitrate
+ * @returns {QualityOption[]}
+ */
+export function musicQualities(original, transcode, codec, bitrate) {
+  /** @type {QualityOption[]} */
+  const result = [];
+  if (original) result.push({ id: 'original', tierHint: 'original', original: true, label: '',
+    deliveryKind: 'original', codec: typeof codec === 'string' ? codec : undefined, bitrate: positive(bitrate) });
+  if (transcode) {
+    result.push({ id: 'auto', tierHint: 'auto', original: false, auto: true, label: '', deliveryKind: 'transcode' });
+    for (const rate of musicRates) result.push({ id: 'mp3:' + rate, bitrate: rate, label: 'MP3 · ' + (rate / 1000) + ' kbps',
+      tierHint: 'audio', original: false, deliveryKind: 'transcode', codec: 'mp3' });
+  }
+  return result;
+}
+
+/** @param {URL} url @param {number} positionTicks */
+export function musicTimelineStart(url, positionTicks) {
+  const values = [...url.searchParams].filter(([key]) => key.toLowerCase() === 'starttimeticks');
+  if (!values.length) return;
+  const start = values[0]?.[1] ?? '';
+  if (values.length !== 1 || !/^\d+$/.test(start) || !Number.isSafeInteger(Number(start)) || Number(start) > positionTicks)
+    throw Error('response');
+  return Number(start) / 10000;
+}

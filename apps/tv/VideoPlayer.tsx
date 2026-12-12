@@ -1,4 +1,5 @@
 import type { LibraryStream } from '@mediamanager/app-state/library';
+import { musicTrackClock } from '@mediamanager/app-state/music-playback';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
 import { activeMediaSegment, skipSegmentLabel, timelineFrame } from '@mediamanager/app-state/timeline';
 import { nativeRenditions, qualityMenu, retainVideoQuality, separateVideoRenditions, type Renditions } from '@mediamanager/app-state/renditions';
@@ -79,6 +80,8 @@ export interface NetworkPlayback {
   restoreSubtitle?: number;
   switchStream?(change: { qualityId: string; audioIndex?: never } | { audioIndex: number; qualityId?: never }, delay: number): Promise<void>;
   audioOnly?: boolean;
+  trackDuration?: number;
+  reposition?(position: number): void;
   segments?: readonly SourceMediaSegment[];
   timelinePreview?: SourceTimelinePreview;
   observe(state: PlaybackState, tracks: () => Promise<{ audio?: number; subtitle?: number }>): void;
@@ -298,7 +301,8 @@ function PlayerSurface({ item, close, insets, network, compactAudio, audioConten
             remoteOpen.current ??= handle.openNetwork(network.stream.url, item.name, network.position, openPaused, !!network.stream.protectedContent);
             await remoteOpen.current;
           }
-          const value: PlaybackState = JSON.parse(await handle.playbackState(statistics));
+          const clock: PlaybackState = JSON.parse(await handle.playbackState(statistics));
+          const value = network?.audioOnly ? musicTrackClock(clock, network.stream, network.trackDuration ?? 0) : clock;
           if (active) {
             playbackClock.current = value;
             // Reopening the decoder temporarily clears the duration of the same cached file.
@@ -440,7 +444,7 @@ function PlayerSurface({ item, close, insets, network, compactAudio, audioConten
       .catch(reason => setCommandError(reason instanceof Error && reason.message ? reason.message : t('player:playbackFailed')));
   }, [t, wakeOsd]);
 
-  const canSeek = Boolean(!network?.stream.isLive && state && state.seekable !== false && Number.isFinite(state.duration) && state.duration > 0);
+  const canSeek = Boolean(!network?.stream.isLive && state && (network?.reposition || state.seekable !== false) && Number.isFinite(state.duration) && state.duration > 0);
   const dispatchFilter = useCallback(async (revision: number, request: string) => {
     if (!surface.current) throw new Error('Playback surface unavailable');
     return surface.current.playbackFilter(revision, request);
@@ -454,14 +458,16 @@ function PlayerSurface({ item, close, insets, network, compactAudio, audioConten
     const now = Date.now();
     const base = pendingSeek.current && now < pendingSeek.current.expiresAt ? pendingSeek.current.target : state.time;
     const target = Math.min(state.duration, Math.max(0, base + delta));
+    if (network?.reposition) return network.reposition(target);
     pendingSeek.current = { target, expiresAt: now + SEEK_ACCUMULATION_WINDOW_MS };
     command(handle => group ? group.request({ type: 'seek', position: target }) : handle.seek(target));
-  }, [canSeek, command, state, group]);
+  }, [canSeek, command, state, group, network]);
 
   const seekTo = useCallback((seconds: number) => {
+    if (network?.reposition) return network.reposition(seconds);
     pendingSeek.current = { target: seconds, expiresAt: Date.now() + SEEK_ACCUMULATION_WINDOW_MS };
     command(handle => group ? group.request({ type: 'seek', position: seconds }) : handle.seek(seconds));
-  }, [command, group]);
+  }, [command, group, network]);
 
   const setPaused = useCallback((paused: boolean | null) => {
     command(handle => group ? group.request({ type: (paused ?? !state?.paused) ? 'pause' : 'play' }) : handle.setPaused(paused));
@@ -517,6 +523,8 @@ function PlayerSurface({ item, close, insets, network, compactAudio, audioConten
   if (network?.audioOnly) return <View className={compactAudio ? 'flex-row items-center gap-2' : audioContent ? 'flex-1 gap-2' : 'gap-2'}>
     {Surface && <Surface ref={surface} onSurfaceAttached={onSurfaceAttached} style={styles.audioSurface} />}
     {filterControls}
+    {!compactAudio && quality && <PlaybackMenus revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
+      seek={seekTo} onOpenChange={setMenuOpen} onInteract={wakeOsd} quality={quality} />}
     {audioContent?.(rawTime, canSeek ? seconds => seekTo(Math.max(0, Math.min(duration, seconds))) : undefined)}
     <View className="flex-row items-center gap-3">
       <Action label={t(playLabel)} press={() => command(handle => handle.setPaused(null))} />

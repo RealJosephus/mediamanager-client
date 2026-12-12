@@ -255,6 +255,8 @@ export interface SourcePreparedStream {
   /** For split delivery, url is the continuous audio resource. Each video maps
    * to a preencoded quality. The player can swap these without a new session. */
   separateVideo?: readonly SourceVideoRepresentation[];
+  /** Track position represented by decoder time zero in a server-trimmed audio stream. */
+  timelineStartMs?: number;
   spatialVideo?: SourceSpatialVideo;
   /** Absolute deadline of this source-issued playback authorization, when limited. */
   expiresAtMs?: number;
@@ -284,7 +286,15 @@ export interface SourcePreparedStream {
   matroskaWindows?: SourceMatroskaWindows;
 }
 
+export interface SourceTrackOptions {
+  positionMs: number;
+  mediaSourceId?: string;
+  qualityId?: string;
+}
+
 export interface SourceQualityRequest {
+  /** Audio-only requests carry the negotiated music output profiles. */
+  audioProfiles?: readonly SourceDirectAudioProfile[];
   itemId: string;
   supported: readonly string[];
   useDecoder: boolean;
@@ -633,7 +643,7 @@ export interface SourceSession {
   browseAlbums?(search: string, offset: number, artistId?: string): Promise<SourceMusicPage<SourceAlbumEntry>>;
   browseTracks?(search: string, offset: number, artistId?: string): Promise<SourceMusicPage<SourceTrackEntry>>;
   albumTracks?(albumId: string): Promise<readonly SourceTrackEntry[]>;
-  prepareTrack?(trackId: string, profiles: readonly SourceDirectAudioProfile[]): Promise<SourcePreparedStream>;
+  prepareTrack?(trackId: string, profiles: readonly SourceDirectAudioProfile[], options?: SourceTrackOptions): Promise<SourcePreparedStream>;
   lyrics?(trackId: string, mediaSourceId?: string): Promise<readonly SourceLyricLine[]>;
   browseBooks?(search: string, offset: number): Promise<SourceCatalogPage>;
   bookManifest?(itemId: string): Promise<SourceBookManifest>;

@@ -25,6 +25,32 @@ test('the administrator API key session exposes no personal music operations', a
 });
 
 for (const { name, connect } of sources) {
+  test(name + ' forbids forcing a music transcode under a direct-only account policy', async () => {
+    const id = name === 'Emby' ? '42' : '4'.repeat(32);
+    let plans = 0;
+    const client = await connect({ address: 'https://music.example/base', username: 'Listener', password: '' }, {
+      locale: 'en-US', deviceId: 'player', appVersion: '1', storage: createScopedStorage(createMemoryBackend(), 'music', 'slot'),
+      fetch: async (input, init) => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith('/Users/AuthenticateByName')) return Response.json({ AccessToken: 'music',
+          User: { Id: id, Name: 'Listener', Policy: { EnableAudioPlaybackTranscoding: false } }, ServerId: 'music' });
+        if (init?.method === 'HEAD') return new Response(null);
+        assert.ok(url.pathname.endsWith('/PlaybackInfo'));
+        const body = JSON.parse(String(init?.body));
+        plans++;
+        assert.deepEqual(body.DeviceProfile.TranscodingProfiles, []);
+        assert.equal(String(body.EnableTranscoding ?? url.searchParams.get('EnableTranscoding')), 'false');
+        return Response.json({ PlaySessionId: 'listen', MediaSources: [{ Id: id, Container: 'flac',
+          SupportsDirectPlay: true, SupportsTranscoding: true, MediaStreams: [{ Type: 'Audio', Codec: 'flac', Index: 0 }] }] });
+      },
+    });
+    const direct = await client.prepareTrack!(id, musicProfiles);
+    assert.deepEqual(direct.qualities.map(option => option.id), ['original']);
+    await assert.rejects(client.selectQuality!('mp3:128000', 1000, { itemId: id, audioProfiles: musicProfiles,
+      useDecoder: false, supported: ['audio/mpeg'], options: { mediaSourceId: id } }), /forbidden/);
+    assert.equal(plans, 1);
+  });
+
   test(name + ' pages music on demand and negotiates authenticated audio for the selected track', async () => {
     const root = name === 'Emby' ? '/base/emby/' : '/base/';
     const [user, artist, album, song, alternate, last] = Array.from({ length: 6 }, (_, index) =>
@@ -77,13 +103,23 @@ for (const { name, connect } of sources) {
             assert.equal(params.get('UserId'), user);
             assert.deepEqual(Object.keys(body), ['DeviceProfile']);
           } else assert.equal(body.UserId, user);
+          const rate = profile.MusicStreamingTranscodingBitrate;
+          if (rate !== undefined) {
+            const plan = name === 'Emby' ? Object.fromEntries(params) : body;
+            assert.equal(rate, 128000);
+            assert.equal(Number(plan.MaxStreamingBitrate), rate);
+            assert.equal(Number(plan.StartTimeTicks), 33125678);
+            assert.equal(plan.MediaSourceId, alternate);
+            assert.equal(String(plan.EnableDirectPlay), 'false');
+            assert.equal(String(plan.AllowAudioStreamCopy), 'false');
+          }
           assert.ok(profile.DirectPlayProfiles.length && profile.DirectPlayProfiles.every((p: { Type: string }) => p.Type === 'Audio'));
           assert.equal(profile.TranscodingProfiles[0].Container, 'mp3');
           const source = { Id: alternate, Container: 'flac', MediaStreams: [{ Type: 'Audio', Codec: 'flac', Index: 1 },
             { Type: 'Video', Codec: 'mjpeg', Index: 0, IsAttachedPic: true }] };
           return Response.json({ PlaySessionId: sessionId, MediaSources: [{ ...source, SupportsDirectPlay: response === 'direct',
             SupportsTranscoding: true, TranscodingContainer: 'mp3', TranscodingUrl: response === 'foreign'
-              ? 'https://foreign.example/audio/' + song + '/stream.mp3' : '/Audio/' + song + '/stream.mp3?PlaySessionId=' + sessionId }] });
+              ? 'https://foreign.example/audio/' + song + '/stream.mp3' : '/Audio/' + song + '/stream.mp3?PlaySessionId=' + sessionId + (rate ? '&StartTimeTicks=33125678' : '') }] });
         }
         if (path.startsWith('Sessions/Playing') || path === 'Videos/ActiveEncodings') {
           reports.push({ path, body });
@@ -111,6 +147,8 @@ for (const { name, connect } of sources) {
     const url = new URL(stream.url);
     assert.equal(stream.playMethod, 'DirectPlay');
     assert.equal(stream.contentType, 'audio/flac');
+    assert.deepEqual(stream.qualities.map(option => option.id),
+      ['original', 'auto', 'mp3:320000', 'mp3:256000', 'mp3:192000', 'mp3:128000', 'mp3:96000', 'mp3:64000']);
     assert.deepEqual(stream.audioIndices, [1]);
     assert.equal(url.pathname, root + 'Audio/' + song + '/stream');
     assert.deepEqual([url.searchParams.get('Static'), url.searchParams.get('MediaSourceId'), url.searchParams.get('PlaySessionId')],
@@ -130,6 +168,16 @@ for (const { name, connect } of sources) {
     assert.equal(new URL(transcode.url).pathname, root + 'Audio/' + song + '/stream.mp3');
     await client.update!(transcode.id, 'stop', 0, true);
     assert.equal(reports.at(-1)?.path, 'Videos/ActiveEncodings');
+    const selection = { itemId: song, audioProfiles: musicProfiles, useDecoder: false, supported: ['audio/mpeg'],
+      options: { mediaSourceId: alternate } };
+    const locked = await client.selectQuality!('mp3:128000', 3312.5678, selection);
+    assert.equal(locked.selectedQualityId, 'mp3:128000');
+    assert.equal(locked.timelineStartMs, 3312.5678);
+    assert.equal(locked.qualities[0]?.id, 'original');
+    await client.update!(locked.id, 'stop', 3.3125678, true);
+    await assert.rejects(client.selectQuality!('mp3:42', 0, selection), /unsupported/);
+    await assert.rejects(client.selectQuality!('mp3:128000', 0, { ...selection,
+      audioProfiles: musicProfiles.filter(entry => entry.contentType !== 'audio/mpeg') }), /forbidden/);
     response = 'foreign';
     await assert.rejects(client.prepareTrack!(song, musicProfiles), /response/);
   });

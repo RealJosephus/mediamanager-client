@@ -1,10 +1,11 @@
 import type { QueuedTrack, useMusicLibrary } from '@mediamanager/app-state/music';
-import type { MusicClock, useMusicListening } from '@mediamanager/app-state/music-playback';
+import { musicTrackClock, type MusicClock, type useMusicListening } from '@mediamanager/app-state/music-playback';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { createPlaybackPresentation } from '@mediamanager/libmedia-custom/playback-presentation';
 import { useEffect, useRef, useState } from 'react';
 import type { LibraryPlaybackBackend } from './library-movie-player';
+import { PlaybackQuality } from './playback-quality';
 import { MusicLyrics } from './library-music-lyrics';
 import { PlaybackFilterControls } from './playback-filter-controls';
 import { browserPlaybackFilters } from './playback-filter-target';
@@ -43,8 +44,9 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
     const element = audio.current;
     function sample(state: MusicClock, seeked = false) {
       if (signal.aborted) return;
-      setClock(state);
-      observe(state, seeked);
+      const trackClock = musicTrackClock(state, stream, entry.track.duration);
+      setClock(trackClock);
+      observe(trackClock, seeked);
     }
 
     if (playback && surface.current && frame.current) {
@@ -104,10 +106,16 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
         if (!signal.aborted && requested === element.src && error?.name !== 'NotAllowedError' && error?.name !== 'AbortError') recover();
       });
     };
-    const transport: Controls = { play, async pause() { element.pause(); }, async seek(time) { element.currentTime = time; } };
+    const offset = (stream.timelineStartMs ?? 0) / 1000;
+    const transport: Controls = { play, async pause() { element.pause(); }, async seek(time) {
+      if (output?.reposition) output.reposition(time);
+      else element.currentTime = time;
+    } };
     controls.current = transport;
     const presentation = createPlaybackPresentation(frame.current, { ...transport,
-      position: () => element.currentTime, duration: () => element.duration, playbackRate: () => element.playbackRate,
+      position: () => element.currentTime + offset,
+      duration: () => stream.playMethod === 'Transcode' && entry.track.duration > 0 ? entry.track.duration : element.duration + offset,
+      playbackRate: () => element.playbackRate,
       previousTrack: () => actions.current.previous?.(), nextTrack: () => actions.current.next?.(), stop: () => actions.current.stop(),
     }, { title: entry.track.title, artist: entry.track.artist, album: entry.track.albumTitle });
     presentation.activate();
@@ -154,10 +162,11 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
   function command(run: (player: Controls) => Promise<void>) {
     if (controls.current && output) void run(controls.current).catch(output.failed);
   }
-  const canSeek = !library.attached || (ready && output && clock.seekable !== false);
+  const canSeek = !library.attached || (ready && output && (output.reposition || clock.seekable !== false));
   function seek(time: number) {
     const target = Math.max(0, duration > 0 ? Math.min(duration, time) : time);
     if (!library.attached) queue.seekWhileSuspended(target);
+    else if (output?.reposition) output.reposition(target);
     else command(player => player.seek(target));
   }
   const title = <><strong dir="auto">{entry.track.title}</strong>{entry.track.artist && <span dir="auto"> · {entry.track.artist}</span>}</>;
@@ -170,6 +179,8 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
       <button className="secondary" onClick={retry}>{t('common:retry')}</button></p>
       : library.attached && !output && <p role="status">{t('library:loading')}</p>}
     {filterTarget && <div hidden={compact}><PlaybackFilterControls target={filterTarget} /></div>}
+    {!compact && output && <PlaybackQuality options={output.stream.qualities} selected={output.stream.selectedQualityId}
+      disabled={!ready} select={quality => output.selectQuality(quality.id)} />}
     {listening.readingLyrics && <MusicLyrics lyrics={listening.lyrics} time={time} seek={canSeek ? seek : undefined} />}
     <div className="library-nav">
       <button className="secondary" disabled={!previous} onClick={previous} aria-label={t('library:previousTrack')}>
