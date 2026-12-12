@@ -36,10 +36,13 @@ meson compile -C "$work/build-placebo" -j "$jobs"
 meson install -C "$work/build-placebo"
 (
   cd "$work/build-ffmpeg"
+  xml=$(brew --prefix libxml2)
+  export PKG_CONFIG_PATH="$xml/lib/pkgconfig:$PKG_CONFIG_PATH"
   "$work/ffmpeg/configure" --prefix="$prefix" --disable-static --enable-shared --enable-gpl --enable-version3 \
     --enable-libass --enable-libdav1d --enable-libplacebo --enable-librubberband --enable-libx264 --enable-securetransport \
-    --disable-doc --disable-debug --disable-ffplay
+    --enable-libxml2 --extra-cflags="-I$xml/include" --disable-doc --disable-debug --disable-ffplay
   grep -Fx '#define CONFIG_HTTPS_PROTOCOL 1' config_components.h
+  grep -Fx '#define CONFIG_DASH_DEMUXER 1' config_components.h
   make -j"$jobs"
   make install
 )

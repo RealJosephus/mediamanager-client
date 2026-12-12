@@ -131,6 +131,14 @@ build_meson rubberband -Dauto_features=disabled -Dfft=builtin -Dresampler=builti
 apply_patch "$work/libplacebo" "$tools_dir/patches/libplacebo-moltenvk-image-copy.patch"
 build_meson libplacebo -Ddemos=false -Dauto_features=disabled -Dvulkan=enabled -Dvk-proc-addr=enabled \
   -Dshaderc=enabled -Ddovi=enabled -Dlibdovi=enabled
+cmake -S "$work/libxml2" -B "$build/libxml2" -G Ninja \
+  -DCMAKE_SYSTEM_NAME="$apple_system" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT="$sdkroot" \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET="$deployment" -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
+  -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+  -DBUILD_SHARED_LIBS=OFF -DLIBXML2_WITH_ICONV=OFF -DLIBXML2_WITH_MODULES=OFF -DLIBXML2_WITH_PROGRAMS=OFF \
+  -DLIBXML2_WITH_TESTS=OFF -DLIBXML2_WITH_ZLIB=OFF -DCMAKE_C_VISIBILITY_PRESET=hidden
+cmake --build "$build/libxml2" --parallel "$jobs"
+cmake --install "$build/libxml2"
 bash "$tools_dir/build-ios-ffmpeg.sh" "$work" "$sdk" --with-player-libraries
 bash "$tools_dir/patch-mpv-moltenvk.sh" "$work"
 apply_patch "$work/mpv" "$tools_dir/patches/mpv-ios-audio-session.patch"

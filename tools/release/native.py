@@ -53,7 +53,8 @@ def configuration(sources, work, variant, target):
         directories = {p.name.removeprefix("build-"): p for p in work.glob("build-*") if (p / "meson-info").is_dir()}
     if not {"mpv", "dav1d", "libass", "rubberband"}.issubset(directories) or not any(k in directories for k in ("placebo", "libplacebo")):
         raise ValueError(f"Missing codec configuration trees: {sorted(directories)}")
-    if (target in ANDROID and "mbedtls" not in directories) or (target in APPLE and "shaderc" not in directories):
+    if (target in ANDROID and "mbedtls" not in directories) or (target in APPLE and "shaderc" not in directories) or (
+            target in ANDROID | APPLE and "libxml2" not in directories):
         raise ValueError("Missing linked CMake codec configuration")
     options = {}
     for name, directory in sorted(directories.items()):
@@ -68,8 +69,11 @@ def configuration(sources, work, variant, target):
         options[name] = [sources.evidence("native/" + name, f.name, f.read_bytes()) for f in files]
     files = [ffmpeg / name for name in ("config.h", "config_components.h", "ffbuild/config.mak", "ffbuild/config.log")]
     flags = re.search(rb'^#define FFMPEG_CONFIGURATION "(.*)"', files[0].read_bytes(), re.M)[1].decode()
-    if not {"--enable-gpl", "--enable-version3"}.issubset(flags.split()):
+    if not {"--enable-gpl", "--enable-version3", "--enable-libxml2"}.issubset(flags.split()):
         raise ValueError(f"Unexpected FFmpeg configuration: {flags}")
+    for demuxer in ("DASH", "HLS"):
+        if f"#define CONFIG_{demuxer}_DEMUXER 1" not in files[1].read_text().splitlines():
+            raise ValueError(f"Missing FFmpeg {demuxer} demuxer")
     options["ffmpeg"] = {"configuration": flags, "files": [sources.evidence("native/ffmpeg", f.name, f.read_bytes()) for f in files]}
     return options
 
@@ -191,7 +195,7 @@ def native(sources, payload, work, variant, target, evidence):
             used = sum(1 for line in objects if member.search(line))
             if used:
                 item["linkedObjects"] = used
-        required = ["libmpv.a", "libavcodec.a", "libass.a", "libdav1d.a", "libplacebo.a"]
+        required = ["libmpv.a", "libavcodec.a", "libass.a", "libdav1d.a", "libplacebo.a", "libxml2.a"]
         if target == "apple-tv":
             required.append("libarchive-tvOS")
         for name in required:

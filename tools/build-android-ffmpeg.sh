@@ -14,7 +14,8 @@ done
 deps=()
 if [[ ${3:-} == --with-player-libraries ]]; then
   export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" PKG_CONFIG_PATH=
-  deps=(--pkg-config=pkg-config --pkg-config-flags=--static --enable-libass --enable-libdav1d --enable-libplacebo --enable-librubberband --enable-mbedtls)
+  deps=(--pkg-config=pkg-config --pkg-config-flags=--static --enable-libass --enable-libdav1d --enable-libplacebo --enable-librubberband --enable-mbedtls
+    --enable-libxml2 --extra-cflags="-I$prefix/include")
 fi
 build="$work/build-$abi"
 mkdir -p "$prefix" "$build"
@@ -25,7 +26,10 @@ cd "$build"
   --enable-gpl --enable-version3 --enable-shared --disable-static --disable-autodetect \
   --enable-jni --enable-mediacodec --enable-zlib --enable-pic --extra-ldflags="$page_flags -Wl,-rpath-link,$prefix/lib" "${deps[@]}" \
   --disable-debug --disable-doc --disable-ffplay --disable-ffprobe
-if [[ ${3:-} == --with-player-libraries ]]; then grep -Fx '#define CONFIG_HTTPS_PROTOCOL 1' config_components.h; fi
+if [[ ${3:-} == --with-player-libraries ]]; then
+  grep -Fx '#define CONFIG_HTTPS_PROTOCOL 1' config_components.h
+  grep -Fx '#define CONFIG_DASH_DEMUXER 1' config_components.h
+fi
 make -j"${BUILD_JOBS:-4}"
 make install
 grep -Fx '#define CONFIG_H264_MEDIACODEC_DECODER 1' config_components.h

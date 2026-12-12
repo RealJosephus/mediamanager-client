@@ -24,6 +24,7 @@ on:
       - 'tests/native/wayland-pointer.c'
       - 'tests/native/stereo-fixtures.py'
       - 'tests/native/track-fixture.py'
+      - 'tests/native/manifest-fixture.sh'
       - 'tests/native/hdr-fixtures.py'
       - 'tests/native/multiview-fixture.py'
       - 'tests/native/build-multiview-fixture.sh'
@@ -88,7 +89,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y meson ninja-build pkg-config nasm cargo-c python3-jinja2 libass-dev libdav1d-dev libgnutls28-dev \
-            librubberband-dev libx264-dev liblcms2-dev libvulkan-dev libshaderc-dev glslang-dev spirv-tools \
+            librubberband-dev libx264-dev libxml2-dev liblcms2-dev libvulkan-dev libshaderc-dev glslang-dev spirv-tools \
             libegl-dev libgl-dev libgles-dev libx11-dev libxext-dev libxrandr-dev libxpresent-dev libxss-dev \
             libxinerama-dev libxi-dev libxkbcommon-x11-dev libdrm-dev xvfb xauth mesa-vulkan-drivers libgl1-mesa-dri \
             libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev xdotool x11-utils openbox xcompmgr dbus-x11 python3-pil python3-xlib \
@@ -143,6 +144,7 @@ jobs:
           export LD_LIBRARY_PATH="$prefix/lib" LIBRARY_PATH="$prefix/lib"
           export NATIVE_MEDIA_FIXTURE="$PWD/.test-input/native/green video.mkv"
           export NATIVE_TRACK_FIXTURE="$PWD/.test-input/native/tracks.mkv"
+          export NATIVE_MANIFEST_FIXTURES="$PWD/.test-input/native/manifests"
           export NATIVE_UNINDEXED_TRACK_FIXTURE="$PWD/.test-input/native/tracks-without-cues.mkv"
           export NATIVE_STEREO_FIXTURES="$PWD/.test-input/native/stereo"
           export NATIVE_HDR_FIXTURES="$PWD/.test-input/hdr"
@@ -158,6 +160,7 @@ jobs:
           "$RUNNER_TEMP/stereo-pair"
           python3 tests/native/stereo-fixtures.py "$prefix/bin" "$NATIVE_STEREO_FIXTURES"
           python3 tests/native/track-fixture.py "$prefix/bin/ffmpeg" "$NATIVE_TRACK_FIXTURE" --without-cues "$NATIVE_UNINDEXED_TRACK_FIXTURE"
+          bash tests/native/manifest-fixture.sh "$prefix/bin/ffmpeg" "$NATIVE_MANIFEST_FIXTURES"
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=tracks rate=48000 channels=1
           export PULSE_SINK=tracks

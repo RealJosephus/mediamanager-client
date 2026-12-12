@@ -176,14 +176,14 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y meson ninja-build pkg-config nasm cargo-c python3-jinja2 libclang-dev \
-            libass-dev libdav1d-dev libgnutls28-dev librubberband-dev libx264-dev liblcms2-dev libvulkan-dev \
+            libass-dev libdav1d-dev libgnutls28-dev librubberband-dev libx264-dev libxml2-dev liblcms2-dev libvulkan-dev \
             libshaderc-dev glslang-dev spirv-tools libegl-dev libgl-dev libgles-dev libx11-dev libxext-dev libxrandr-dev \
             libxpresent-dev libxss-dev libxinerama-dev libxi-dev libxkbcommon-x11-dev libdrm-dev libgtk-3-dev \
             libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev libwayland-dev wayland-protocols libpulse-dev
       - name: Install macOS desktop build dependencies
         if: matrix.target == 'macos'
         run: |
-          brew install meson ninja nasm pkgconf cargo-c libass dav1d rubberband molten-vk \
+          brew install meson ninja nasm pkgconf cargo-c libass dav1d rubberband libxml2 molten-vk \
             vulkan-loader vulkan-headers little-cms2 shaderc glslang fast_float x264
       - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c
         if: matrix.target == 'windows'
@@ -193,7 +193,7 @@ jobs:
           install: >-
             make diffutils jq zstd mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-meson mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-nasm
-            mingw-w64-ucrt-x86_64-libass mingw-w64-ucrt-x86_64-dav1d mingw-w64-ucrt-x86_64-rubberband
+            mingw-w64-ucrt-x86_64-libass mingw-w64-ucrt-x86_64-dav1d mingw-w64-ucrt-x86_64-rubberband mingw-w64-ucrt-x86_64-libxml2
             mingw-w64-ucrt-x86_64-x264 mingw-w64-ucrt-x86_64-libplacebo mingw-w64-ucrt-x86_64-shaderc
             mingw-w64-ucrt-x86_64-spirv-cross mingw-w64-ucrt-x86_64-vulkan-headers
             mingw-w64-ucrt-x86_64-python-jinja

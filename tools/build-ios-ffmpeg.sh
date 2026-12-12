@@ -20,7 +20,8 @@ if [[ ${3:-} == --with-player-libraries ]]; then
     git -C "$work/ffmpeg" apply "$runtime_patch"
   fi
   export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" PKG_CONFIG_PATH=
-  deps=(--pkg-config=pkg-config --pkg-config-flags=--static --enable-libass --enable-libdav1d --enable-libplacebo --enable-librubberband)
+  deps=(--pkg-config=pkg-config --pkg-config-flags=--static --enable-libass --enable-libdav1d --enable-libplacebo --enable-librubberband
+    --enable-libxml2 --extra-cflags="-I$prefix/include")
 fi
 mkdir -p "$prefix/share/licenses/ffmpeg" "$work/build-$sdk"
 cd "$work/build-$sdk"
@@ -31,6 +32,7 @@ cd "$work/build-$sdk"
   --enable-static --disable-shared --enable-pic --enable-gpl --enable-version3 --disable-autodetect \
   --enable-videotoolbox --enable-audiotoolbox --enable-securetransport --enable-zlib --disable-debug --disable-doc --disable-programs \
   ${deps[@]+"${deps[@]}"}
+if [[ ${3:-} == --with-player-libraries ]]; then grep -Fx '#define CONFIG_DASH_DEMUXER 1' config_components.h; fi
 make -j"$(sysctl -n hw.logicalcpu)"
 make install
 for codec in H264 HEVC TRUEHD DCA FLAC ALAC; do grep -Fx "#define CONFIG_${codec}_DECODER 1" config_components.h; done

@@ -78,6 +78,13 @@ cmake -S "$work/mbedtls" -B "$build/mbedtls" -G Ninja \
   -DENABLE_PROGRAMS=OFF -DENABLE_TESTING=OFF -DUSE_STATIC_MBEDTLS_LIBRARY=ON -DUSE_SHARED_MBEDTLS_LIBRARY=OFF
 cmake --build "$build/mbedtls" --parallel "${BUILD_JOBS:-4}"
 cmake --install "$build/mbedtls"
+cmake -S "$work/libxml2" -B "$build/libxml2" -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" -DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-${ANDROID_API:-23}" \
+  -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+  -DBUILD_SHARED_LIBS=OFF -DLIBXML2_WITH_ICONV=OFF -DLIBXML2_WITH_MODULES=OFF -DLIBXML2_WITH_PROGRAMS=OFF \
+  -DLIBXML2_WITH_TESTS=OFF -DLIBXML2_WITH_ZLIB=OFF -DCMAKE_C_VISIBILITY_PRESET=hidden
+cmake --build "$build/libxml2" --parallel "${BUILD_JOBS:-4}"
+cmake --install "$build/libxml2"
 bash "$tools_dir/build-android-ffmpeg.sh" "$work" "$abi" --with-player-libraries
 apply_patch "$work/mpv" "$tools_dir/patches/mpv-android-resize.patch"
 apply_patch "$work/mpv" "$tools_dir/patches/mpv-android-subtitle-overlay.patch"

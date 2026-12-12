@@ -88,7 +88,7 @@ jobs:
           persist-credentials: false
       - name: Install native build dependencies
         run: |
-          brew install meson ninja nasm pkgconf cargo-c libass dav1d rubberband molten-vk \
+          brew install meson ninja nasm pkgconf cargo-c libass dav1d rubberband libxml2 molten-vk \
             vulkan-loader vulkan-headers little-cms2 shaderc glslang fast_float x264
       - id: system
         run: echo "digest=$({ brew list --versions; xcodebuild -version; sw_vers; } | shasum -a 256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
