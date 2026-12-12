@@ -22,6 +22,7 @@ int main() {
     assert(scene.maps.at(period, period).map == 1 && scene.maps.after(period, period).map == 2);
     assert(!scene.maps.at(4 * period + 1, 2 * period).map);
     assert(scene.observe(2 * period, period, bright));
+    assert(scene.cuts == 1 && scene.discontinuities == 0);
     bright[16 * 4] = 0; // Subsequent frames have the same colors.
     assert(scene.low == 0 && scene.high == 0);
     assert(!scene.maps.at(2 * period, period).map && !scene.maps.after(period, period).map);
@@ -34,6 +35,7 @@ int main() {
     assert(!scene.maps.current(shot) && !scene.maps.at(0, period).map);
     assert(scene.observe(1000000, period, bright)); // Forward discontinuity.
     assert(!scene.observe(1000000 + period, period, bright));
+    assert(scene.cuts == 1 && scene.discontinuities == 2);
     range.fill(0xff); // No finite positive samples.
     assert(!scene.normalize(range));
 }

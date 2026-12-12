@@ -15,24 +15,28 @@ class MovieScene {
 public:
     FrameHistory<unsigned> maps;
     float low{}, high{};
+    std::uint64_t cuts{}, discontinuities{};
 
     bool observe(std::int64_t pts, std::int64_t period, const SceneSummary& summary) {
         int histogramChange = 0;
         for (size_t i = 0; i < 16; ++i) histogramChange += std::abs(int(summary[i * 4]) - previous[i * 4]);
         constexpr int count = 16 * 9;
         const float meanDifference = summary[16 * 4];
-        const bool cut = lastPts && (pts <= *lastPts ||
-            std::uint64_t(pts) - std::uint64_t(*lastPts) > std::uint64_t(std::max<std::int64_t>(4 * period, 250000)) ||
-            meanDifference > 70 || (meanDifference > 22 && histogramChange > count) ||
+        const bool jump = lastPts && (pts <= *lastPts ||
+            std::uint64_t(pts) - std::uint64_t(*lastPts) > std::uint64_t(std::max<std::int64_t>(4 * period, 250000)));
+        const bool reset = lastPts && (jump || meanDifference > 70 || (meanDifference > 22 && histogramChange > count) ||
             (meanDifference > 32 && meanDifference > 3 * motion + 12));
-        if (cut) {
+        if (reset) {
+            // Seeking also invalidates the history, but does not exercise continuous shot detection.
+            if (jump) ++discontinuities;
+            else ++cuts;
             maps.reset();
             low = high = 0;
         }
-        motion = cut || !lastPts ? 0.0f : 0.5f * (motion + meanDifference);
+        motion = reset || !lastPts ? 0.0f : 0.5f * (motion + meanDifference);
         lastPts = pts;
         previous = summary;
-        return cut;
+        return reset;
     }
 
     // Sampled positive fp16 inverse depths, transported losslessly in RGBA8 pairs.

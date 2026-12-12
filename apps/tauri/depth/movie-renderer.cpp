@@ -229,7 +229,6 @@ void MovieRenderer::capture(Clock::time_point now) {
         for (auto& slot : pictures) slot.pts.reset();
         shownPts.reset();
         shownDepth.reset();
-        ++cuts;
     }
     picture.pts = pts;
     picture.due = now + std::chrono::microseconds(period);
@@ -243,6 +242,7 @@ void MovieRenderer::collect() {
     if (!ready) return;
     ++completed;
     inferenceMs += ready->milliseconds;
+    maxInferenceMs = std::max(maxInferenceMs, ready->milliseconds);
     const auto request = ready->request;
     if (!scene.maps.current(request) || (shownPts && request.ptsUs < *shownPts - 2 * period)) {
         ++discarded;
@@ -329,12 +329,16 @@ bool MovieRenderer::present(bool depthActive) {
 
 std::string MovieRenderer::diagnostics() const {
     std::ostringstream json;
+    json.precision(15);
     json << "{\"captured\":" << captured << ",\"submitted\":" << submitted << ",\"completed\":" << completed
-         << ",\"cuts\":" << cuts << ",\"lateResults\":" << discarded << ",\"eyePairs\":" << draws
+         << ",\"cuts\":" << scene.cuts << ",\"discontinuities\":" << scene.discontinuities
+         << ",\"depthActive\":" << (enabled && strength != 0.0f ? "true" : "false")
+         << ",\"lateResults\":" << discarded << ",\"eyePairs\":" << draws
          << ",\"monoPairs\":" << mono << ",\"periodUs\":" << period << ",\"maxDepthAgeUs\":" << maxMapAge
          << ",\"picturePtsUs\":" << (shownPts ? std::to_string(*shownPts) : "null")
          << ",\"depthPtsUs\":" << (shownDepth ? std::to_string(*shownDepth) : "null")
          << ",\"pictureQueuedNs\":" << pictureQueuedNs << ",\"totalInferenceMs\":" << inferenceMs
+         << ",\"maxInferenceMs\":" << maxInferenceMs << ",\"totalPresentationThreadMs\":" << renderMs
          << ",\"totalDeliveryMs\":" << deliveryMs << ",\"maxDeliveryMs\":" << maxDeliveryMs << '}';
     return json.str();
 }
@@ -363,7 +367,7 @@ MovieRenderer::~MovieRenderer() {
         "max map age %lld us, nominal delay %d us, mean/max capture-to-swap %.2f/%.2f ms, "
         "mean import/inference/transfer %.2f ms, presentation thread total %.2f ms",
         (unsigned long long)captured, (unsigned long long)submitted, (unsigned long long)completed,
-        (unsigned long long)cuts, (unsigned long long)discarded, (unsigned long long)draws, (unsigned long long)mono,
+        (unsigned long long)scene.cuts, (unsigned long long)discarded, (unsigned long long)draws, (unsigned long long)mono,
         (long long)maxMapAge, period, draws ? deliveryMs / draws : 0.0, maxDeliveryMs,
         completed ? inferenceMs / completed : 0.0, renderMs);
 }

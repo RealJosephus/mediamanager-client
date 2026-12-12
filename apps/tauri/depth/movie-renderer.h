@@ -53,8 +53,8 @@ private:
     size_t nextPicture{}, nextMap{};
     std::optional<std::int64_t> shownPts, shownDepth;
     bool mapsChanged{}, enabled = true;
-    uint64_t captured{}, submitted{}, completed{}, cuts{}, draws{}, mono{}, discarded{};
-    double inferenceMs{}, renderMs{};
+    uint64_t captured{}, submitted{}, completed{}, draws{}, mono{}, discarded{};
+    double inferenceMs{}, maxInferenceMs{}, renderMs{};
     double deliveryMs{}, maxDeliveryMs{};
     std::int64_t maxMapAge{};
     std::int64_t pictureQueuedNs{};
