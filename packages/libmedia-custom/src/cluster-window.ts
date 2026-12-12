@@ -138,7 +138,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
   function fetchMedia(url: URL, init: RequestInit) {
     return fetcher(url, { ...init, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
       ...(delegated ? { redirect: 'error' } : {}),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15000), ...(init.signal ? [init.signal] : [])]) });
   }
   async function raw(start: number, end: number, expected?: { size: number; etag: string | null }) {
     const headers = new Headers({ Range: 'bytes=' + start + '-' + end });
@@ -275,6 +275,28 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
   }
 
   return {
+    bufferedRange(start: number, end: number) {
+      if (!signal.aborted && Number.isSafeInteger(start) && Number.isSafeInteger(end) &&
+        start >= 0 && end >= start && end < prefix.bytes.length) return prefix.bytes.slice(start, end + 1);
+    },
+    async previewRange(start: number, end: number, hover: AbortSignal) {
+      signal.throwIfAborted();
+      hover.throwIfAborted();
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start
+        || end >= prefix.size || end - start >= 512 * 1024) throw Error('Invalid preview range');
+      // One speculative read per hover. Never renew a delegated ticket, retry a
+      // retired route or switch the movie's delivery mode for a thumbnail.
+      const url = delegated ? original : activeUrl;
+      if (!url) throw Error('No preview origin');
+      const headers = new Headers({ Range: 'bytes=' + start + '-' + end });
+      if (prefix.etag && !prefix.etag.startsWith('W/')) headers.set('If-Range', prefix.etag);
+      const response = await fetchMedia(url, { headers, signal: hover });
+      const { bytes } = await readMatroskaRange(response, start, end, prefix);
+      hover.throwIfAborted();
+      signal.throwIfAborted();
+      retainedBytes += bytes.length;
+      return { status: response.status, bytes };
+    },
     createLoader(Base: new () => object): SeekableMatroskaInput {
       return new class extends Base {
         #position = 0;

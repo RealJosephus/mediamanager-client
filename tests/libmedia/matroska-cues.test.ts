@@ -84,6 +84,13 @@ test('a failed origin read or mismatched compact edition switches to the validat
     assert.equal(stream.stats().strippedTracks, raw ? 0 : 1);
     assert.ok(stream.stats().fallbackReason);
     assert.ok(calls.includes('server-window'));
+    const hover = new AbortController();
+    const before = calls.length;
+    assert.deepEqual(stream.bufferedRange(0, 511), bytes.slice(0, 512));
+    await assert.rejects(stream.previewRange(66000, 66511, AbortSignal.abort()));
+    assert.equal(calls.length, before, 'Cached or cancelled previews must not fetch');
+    assert.deepEqual((await stream.previewRange(66000, 66511, hover.signal)).bytes, bytes.slice(66000, 66512));
+    assert.deepEqual(calls.slice(before), ['server-probe']);
     assert.ok(calls.slice(calls.findIndex(call => call.startsWith('server-'))).every(call => call.startsWith('server-')));
     await io.stop();
   }
@@ -137,7 +144,14 @@ test('renews a window lease, retires a refused endpoint and validates raw source
   assert.ok(proxyReads > 1 && originalReads === 1);
   assert.equal(stream.stats().deliveryMode, 'server');
   assert.ok(stream.stats().fallbackReason);
+  const before = approvalChecks;
+  const hover = new AbortController();
+  assert.deepEqual((await stream.previewRange(66000, 66511, hover.signal)).bytes, bytes.slice(66000, 66512));
+  assert.equal(approvalChecks, before);
+  assert.equal(originalReads, 2);
   etag = '"replaced"';
+  await assert.rejects(stream.previewRange(66000, 66511, hover.signal), /expected byte range/);
+  assert.equal(approvalChecks, before);
   await io.seek(66000n);
   assert.ok(await io.read(output) < 0, 'A changed source entity cannot be spliced into this edition');
   await io.stop();

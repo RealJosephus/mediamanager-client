@@ -287,9 +287,9 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
   async function open(input: string, filtered = cluster) {
     let opening = true;
     const playback = await openMedia(surface, stage, { input, title: movie.title, extension: movie.extension, protectedContent: movie.protectedContent,
-      cuePreviewUrl: !movie.isLive && !movie.hasTimelinePreview && !movie.isHls && movie.playMethod === 'DirectPlay' && movie.extension === 'mkv'
+      cuePreviewUrl: !movie.protectedContent && !movie.isLive && !movie.hasTimelinePreview && !movie.isHls && movie.playMethod === 'DirectPlay' && movie.extension === 'mkv'
         && typeof VideoDecoder === 'function' && typeof EncodedVideoChunk === 'function'
-        ? (filtered && !movie.matroskaWindows?.expiresAtMs ? movie.matroskaWindows?.endpoint : input) : undefined,
+        ? input : undefined,
       libraryAudio: files?.length ? [
         ...(movie.audioIndices.length ? [{ file: { directoryKey: '.', pathKey: 'video', input }, ext: movie.extension,
           tracks: movie.audioIndices.map(index => movie.audioTracks?.find(track => track.index === index) ?? { index }) }] : []),
@@ -356,7 +356,9 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     if (!media.cuePreviewUrl || !player) return;
     const selected = player.getSelectedVideoStreamId();
     const index = player.getStreams().find(stream => stream.id === selected)?.matroskaPreview;
-    if (index) return { url: media.cuePreviewUrl, index, signal, bufferedCue: player.bufferedCue.bind(player) };
+    if (index) return { url: media.cuePreviewUrl, index, signal,
+      bufferedRange: media.cluster?.bufferedRange, previewRange: media.cluster?.previewRange,
+      bufferedCue: player.bufferedCue.bind(player) };
   }
   const decoderInput = (Engine: EngineConstructor) => media.cluster && Engine.IOLoader?.CustomIOLoader
     ? media.cluster.createLoader(Engine.IOLoader.CustomIOLoader) : input;
