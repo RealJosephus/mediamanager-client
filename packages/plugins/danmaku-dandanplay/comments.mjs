@@ -115,9 +115,11 @@ function connection(values) {
   return { base: 'https://api.dandanplay.net/api/v2/', name: 'DandanPlay', appId, secret };
 }
 
-/** @param {string} input */
-async function digest(input) {
+/** @param {Context} context @param {string} input */
+async function digest(context, input) {
   const bytes = new TextEncoder().encode(input);
+  if (context.sha256) return context.sha256(bytes);
+  if (!globalThis.crypto?.subtle) throw new Error('unsupported');
   return new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
 }
 
@@ -151,7 +153,7 @@ async function request(context, service, path, body) {
   const url = new URL(path, service.base);
   const payload = body ? JSON.stringify(body) : undefined;
   // Direct-mapped, credential-scoped SQLite entries bound disk use without a shared eviction index.
-  const identity = path !== 'version' && globalThis.crypto?.subtle ? Array.from(await digest(JSON.stringify([
+  const identity = path !== 'version' && (context.sha256 || globalThis.crypto?.subtle) ? Array.from(await digest(context, JSON.stringify([
     url.href, service.appId, service.secret, payload,
   ])), b => b.toString(16).padStart(2, '0')).join('') : undefined;
   // Keep the search, match and comment replies for a single title from evicting each other.
@@ -168,10 +170,9 @@ async function request(context, service, path, body) {
   const headers = new Headers({ Accept: 'application/json' });
   if (payload) headers.set('Content-Type', 'application/json');
   if (service.appId && service.secret) {
-    if (!globalThis.crypto?.subtle) throw new Error('unsupported');
     // Signature mode for approved client applications: https://doc.dandanplay.com/open/
     const timestamp = String(Math.floor(Date.now() / 1000));
-    const sha = await digest(service.appId + timestamp + url.pathname + service.secret);
+    const sha = await digest(context, service.appId + timestamp + url.pathname + service.secret);
     headers.set('X-AppId', service.appId);
     headers.set('X-Timestamp', timestamp);
     headers.set('X-Signature', btoa(String.fromCharCode(...sha)));

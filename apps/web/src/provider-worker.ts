@@ -1,4 +1,5 @@
 import { requestBody } from './request-body';
+import { workerDigest } from './worker-digest';
 import { sourceEndpoint } from '@mediamanager/host-core/source-endpoint';
 import type { DownloadDescription } from '@mediamanager/host-core/source-runtime';
 import { providerStorage, restrictProvider } from './provider-environment';
@@ -60,11 +61,11 @@ self.onmessage = ({ data: { port, program } }: MessageEvent<ProviderStart>) => {
   const { storage, takeOriginalBody } = installServices(channel.call);
   const ready: Promise<(method: string, args: unknown[]) => Promise<unknown>> =
     import(/* @vite-ignore */ program).then(provider => {
-      const source = sourceEndpoint(provider, storage, takeOriginalBody, (bytes: Uint8Array) => bytes);
+      const source = sourceEndpoint(provider, storage, takeOriginalBody, (bytes: Uint8Array) => bytes, workerDigest);
       return async (method: string, args: unknown[]) => {
         if (method !== 'effect') return source(method, args);
         const [name, params, info] = args as [string, unknown[], object | undefined];
-        const context = info && { ...info, storage, fetch: globalThis.fetch };
+        const context = info && { ...info, storage, sha256: workerDigest, fetch: globalThis.fetch };
         switch (name) {
           case 'findDanmakuMatches': case 'fetchDanmakuComments':
             return provider[name](params[0], context, ...params.slice(1));

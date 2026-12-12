@@ -48,7 +48,7 @@ importers:
     dependencies:
       '@exodus/bytes':
         specifier: 1.16.0
-        version: 1.16.0
+        version: 1.16.0(@noble/hashes@2.0.1)
       '@mediamanager/app-state':
         specifier: workspace:*
         version: link:../../packages/app-state
@@ -146,6 +146,9 @@ importers:
       '@mediapipe/tasks-vision':
         specifier: 0.10.35
         version: 0.10.35
+      '@noble/hashes':
+        specifier: 2.0.1
+        version: 2.0.1
       '@tauri-apps/api':
         specifier: ^2.13.0
         version: 2.13.0
@@ -946,6 +949,10 @@ packages:
   '@napi-rs/canvas@0.1.100':
     resolution: {integrity: sha512-xglYA6q3XO5P3BNJYxVZ1IV7DLVjp1Py6nwag88YntrS+3vKHyYcMqXVS4ZztJmwz2uGvz1FWhI/4LgbR5uQDA==}
     engines: {node: '>= 10'}
+
+  '@noble/hashes@2.0.1':
+    resolution: {integrity: sha512-XlOlEbQcE9fmuXxrVTXCTlG2nlRXa9Rj3rr5Ue/+tX+nmkgbX720YHh0VR3hBF9xDvwnb8D2shVGOwNx+ulArw==}
+    engines: {node: '>= 20.19.0'}
 
   '@noxcturnal/noxcturnal-darwin-arm64@0.2.2':
     resolution: {integrity: sha512-GRR4jnJOYCr/H6GiLCmmAJl/fxmDoMcuQLY0YpWgXwHp9sxIekg1kEF7ilKVjrkuNUcdT1SSkZ0IMaoDIFaKKg==}
@@ -3732,7 +3739,9 @@ snapshots:
       '@babel/helper-string-parser': 7.29.17
       '@babel/helper-validator-identifier': 7.29.17
 
-  '@exodus/bytes@1.16.0': {}
+  '@exodus/bytes@1.16.0(@noble/hashes@2.0.1)':
+    optionalDependencies:
+      '@noble/hashes': 2.0.1
 
   '@expo/cli@58.1.23(@expo/dom-webview@58.0.2)(expo-constants@58.0.16(expo@58.1.1)(react-native-tvos@0.88.1-0)(typescript@5.9.3))(expo-font@58.0.12(expo@58.1.1)(react-native-tvos@0.88.1-0)(react@19.3.1))(expo@58.1.1)(react-dom@19.3.1(react@19.3.1))(react-native-tvos@0.88.1-0)(react@19.3.1)(typescript@5.9.3)':
     dependencies:
@@ -4202,6 +4211,8 @@ snapshots:
       '@napi-rs/canvas-win32-arm64-msvc': 0.1.100
       '@napi-rs/canvas-win32-x64-msvc': 0.1.100
     optional: true
+
+  '@noble/hashes@2.0.1': {}
 
   '@noxcturnal/noxcturnal-darwin-arm64@0.2.2':
     optional: true

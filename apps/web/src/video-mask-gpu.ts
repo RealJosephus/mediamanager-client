@@ -1,3 +1,4 @@
+import { workerDigest } from './worker-digest';
 import { ImageSegmenter } from '@mediapipe/tasks-vision';
 import wasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_module_internal.js?url&no-inline';
 import wasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_module_internal.wasm?url&no-inline';
@@ -24,7 +25,7 @@ async function verifiedWeights(plan: MaskPlan, base: URL, signal: AbortSignal) {
   const response = await localAsset(base, plan.modelAsset, signal);
   const buffer = await response.arrayBuffer();
   if (buffer.byteLength !== bytes) throw new Error('Incomplete mask weights');
-  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', buffer));
+  const hash = await workerDigest(new Uint8Array(buffer));
   if (Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('') !== sha256) throw new Error('Mask weights failed verification');
   return new Uint8Array(buffer);
 }

@@ -33,7 +33,7 @@ export function maskProgram(gl: WebGL2RenderingContext, fragment: string) {
 export function supportsMaskGpu(gl: WebGL2RenderingContext | null) {
   return !!gl && !gl.isContextLost() && !!gl.getExtension('EXT_color_buffer_float')
     && typeof OffscreenCanvas === 'function' && typeof OffscreenCanvas.prototype.transferToImageBitmap === 'function'
-    && !!globalThis.crypto?.subtle && typeof WebAssembly === 'object'
+    && typeof WebAssembly === 'object'
     // The pinned module-worker GPU delegate uses WebAssembly SIMD (v128.const).
     && WebAssembly.validate(Uint8Array.of(0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,22,1,20,
       0,253,12,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,11));

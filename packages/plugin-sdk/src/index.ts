@@ -63,7 +63,9 @@ export interface SourcePluginConnectContext {
   appVersion: string;
   locale: string;
   storage: ScopedStorage;
-  /** HTTP transport scoped by the host to the address of this connection slot. */
+  /** Optional SHA-256 service for workers without native SubtleCrypto. */
+  sha256?(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array>;
+  /** HTTP transport scoped to this connection and the package’s declared HTTPS origins. */
   fetch?: SourceFetch;
   webEngine?: WebEngineController;
 }

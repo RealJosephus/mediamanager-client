@@ -96,7 +96,7 @@ test('the packaged player masks only foreground glyphs with the local GPU model 
   t.after(() => { app.closeAllConnections(); return new Promise(resolve => app.close(resolve)); });
   const origin = 'http://127.0.0.1:' + app.address().port;
   const browser = await engine.launch(engine === chromium ? {
-    args: ['--enable-gpu', '--use-angle=' + (process.env.MASK_TEST_ANGLE || 'swiftshader'), '--enable-unsafe-swiftshader'],
+    args: ['--enable-gpu', '--use-angle=' + (process.env.MASK_TEST_ANGLE || 'swiftshader'), '--enable-unsafe-swiftshader', '--host-resolver-rules=MAP mediamanager-lan.test 127.0.0.1', '--no-proxy-server'],
   } : {});
   t.after(() => browser.close());
   const context = await browser.newContext({ viewport: { width: 1100, height: 800 }, serviceWorkers: 'block' });
@@ -177,7 +177,7 @@ test('the packaged player masks only foreground glyphs with the local GPU model 
   assert.ok(glyphs(await stage.screenshot()).foreground > before.foreground * 0.95);
 
   // Compare the entire worker result with the independently generated XNNPACK reference.
-  const result = await page.evaluate(async ({ workerUrl, portrait, plan }) => {
+  const infer = async ({ workerUrl, portrait, plan }) => {
     const worker = new Worker(workerUrl, { type: 'module' });
     const next = () => new Promise((resolve, reject) => {
       worker.onmessage = ({ data }) => data.type === 'failed' ? reject(new Error('GPU mask inference failed')) : resolve(data);
@@ -207,8 +207,10 @@ test('the packaged player masks only foreground glyphs with the local GPU model 
       probe.getExtension('WEBGL_lose_context')?.loseContext();
       return { mask: Array.from(pixels.filter((_, i) => i % 4 === 0)), elapsed, renderer };
     } finally { worker.terminate(); }
-  }, { workerUrl, portrait: (await readFile(fixture)).toString('base64'),
-    plan: { ...describeVideoMask({ featherRadiusPx: 0 }), pluginId: 'mask-mediapipe-selfie' } });
+  };
+  const input = { workerUrl, portrait: (await readFile(fixture)).toString('base64'),
+    plan: { ...describeVideoMask({ featherRadiusPx: 0 }), pluginId: 'mask-mediapipe-selfie' } };
+  const result = await page.evaluate(infer, input);
   let intersection = 0, union = 0;
   assert.equal(result.mask.length, confidence.width * confidence.height);
   result.mask.forEach((value, i) => {
@@ -243,4 +245,20 @@ test('the packaged player masks only foreground glyphs with the local GPU model 
   assert.ok(glyphs(await stage.screenshot()).foreground > before.foreground * 0.95);
   assert.deepEqual(errors, []);
   assert.ok(requests.every(([method, url]) => method === 'GET' && (!/^https?:/.test(url) || new URL(url).origin === origin)));
+  if (engine === chromium) {
+    const lan = await browser.newPage();
+    const address = origin.replace('127.0.0.1', 'mediamanager-lan.test');
+    await lan.goto(address);
+    assert.equal(await lan.evaluate(() => !isSecureContext && !crypto.subtle), true);
+    const options = { ...input, workerUrl: workerUrl.replace(origin, address) };
+    const second = await lan.evaluate(infer, options);
+    assert.deepEqual(second.mask, result.mask, 'LAN and loopback workers must use the same verified weights');
+    await lan.context().route('**/*.tflite', async route => {
+      const response = await route.fetch(), body = Buffer.from(await response.body());
+      body[body.length >> 1] ^= 0xff;
+      await route.fulfill({ response, body });
+    });
+    await assert.rejects(lan.evaluate(infer, options), /GPU mask inference failed/);
+    await lan.close();
+  }
 });
