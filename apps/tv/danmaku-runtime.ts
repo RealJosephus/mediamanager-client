@@ -1,3 +1,5 @@
+import { providerAccess, type SourceAccess } from '@mediamanager/host-core/source-runtime';
+import type { SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { commentServices } from './danmaku-services';
 import { checkHostCapabilities, validatePluginManifest, type DanmakuFingerprint } from '@mediamanager/plugin-sdk';
 import { danmaku } from '@mediamanager/tv-library-bundle';
@@ -25,11 +27,19 @@ export const providers = danmaku.flatMap(entry => {
 export type CommentProvider = typeof providers[number];
 export async function openComments(provider: CommentProvider, scope: string, locale: string) {
   const storage = (await openLibraryStore()).scopedPluginStorage(provider.manifest.id, scope);
-  const { service, dispose } = commentServices(storage, streamFetch as typeof fetch, bytes => digest(CryptoDigestAlgorithm.SHA256, bytes));
+  let access: SourceAccess | undefined;
+  const { service, dispose } = commentServices(storage, streamFetch as typeof fetch, bytes => digest(CryptoDigestAlgorithm.SHA256, bytes),
+    url => access?.authorize(url) === true, true);
   const port = commentPort(await native().Runtime.open(provider.bytecode()), service, dispose);
   try {
     await port.call('initialize', { appVersion: version, locale, deviceId: 'host-runtime' });
-    return { ...port, storage };
+    return { ...port, storage, async call<T>(method: string, ...args: unknown[]): Promise<T> {
+      if (method !== 'find' && method !== 'load') return port.call<T>(method, ...args);
+      if (access) throw Error('busy');
+      access = providerAccess(provider.manifest, args[1] as SourcePluginFieldValues);
+      try { return await port.call<T>(method, ...args); }
+      finally { access = undefined; }
+    } };
   } catch (error) { port.close(); throw error; }
 }
 export type CommentSession = Awaited<ReturnType<typeof openComments>>;

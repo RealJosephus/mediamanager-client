@@ -388,7 +388,7 @@ export function LibraryMoviePlayer({ movie, source, release, disabled, onStopped
         loading={player.nativeDisplay.layoutPending} enter={options => headsetAction(() => headset.enter(options))}
         save={layout => headsetAction(() => headset.save(layout))} />}
       <PlaybackFilterControls target={player.filterTarget} />
-      <VideoShaderControls target={player.shaderTarget} scope={movie.slotId} />
+      <VideoShaderControls host={source.host} target={player.shaderTarget} scope={movie.slotId} />
       {!group && <PlaybackOutput player={player} onError={() => { if (active === attempt.current) setError('library:outputError'); }} />}
       {qualityChoices.length > 0 && <fieldset className="audio-options" disabled={disabled}>
         <legend>{t('library:quality')}</legend>

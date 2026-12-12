@@ -51,7 +51,8 @@ async function execute(command: LibraryRequest) {
     case 'shaderProviders': return shaderCatalog(command.args[0]).providers;
     case 'shaderPasses': {
       const [backend, provider, tier, values, slotId] = command.args;
-      return shaderCatalog(backend).passes(provider, tier, values, slotId);
+      const services = await (servicesReady ??= openServices(false));
+      return shaderCatalog(backend, services.store).passes(provider, tier, values, slotId);
     }
     case 'listVideoMasks': return (await danmaku()).listVideoMasks(...command.args);
     case 'configureVideoMask': return (await danmaku()).configureVideoMask(...command.args);
@@ -156,8 +157,10 @@ async function execute(command: LibraryRequest) {
   }
 }
 
-function shaderCatalog(backend: ShaderBackend) {
-  return createVideoShaderCatalog(discoverPluginEntries(), backend, backend === 'webgpu' ? detectWebHostCapabilities() : new Set());
+function shaderCatalog(backend: ShaderBackend, store?: Awaited<ReturnType<typeof openServices>>['store']) {
+  return createVideoShaderCatalog(discoverPluginEntries(), backend, backend === 'webgpu' ? detectWebHostCapabilities() : new Set(), {
+    scopedStorage: store && ((plugin, slot) => store.scopedPluginStorage(plugin, slot)), appVersion: version, locale: initialLocale,
+  });
 }
 
 // H-40: Separate slot-lifecycle & playback control lanes from slow browse/search queries so a

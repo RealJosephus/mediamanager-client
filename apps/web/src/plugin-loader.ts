@@ -1,5 +1,8 @@
 import { buildDiscoveredSourcePlugins, type RawDiscoveredPlugin, type RawPluginModuleExports } from '@mediamanager/host-core';
-import type { HostCapability, SourcePlugin } from '@mediamanager/plugin-sdk';
+import { isolatedSourceModule, providerAccess, type SourceInstance } from '@mediamanager/host-core/source-runtime';
+import { openProvider } from './provider-instance';
+import { validatePluginManifest, type HostCapability, type PluginManifest, type SourcePlugin,
+  type SourcePluginConnectContext, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 
 const manifestModules = import.meta.glob<Record<string, unknown>>(
   '../../../packages/plugins/*/manifest.json',
@@ -21,13 +24,47 @@ export function discoverPluginEntries(): RawDiscoveredPlugin[] {
   for (const manifest of Object.values(manifestModules)) {
     const program = typeof manifest?.id === 'string' ? __MM_PROGRAMS__[manifest.id] : undefined;
     if (!program?.file) continue;
-    const url = new URL('../' + program.file, import.meta.url);
-    const loadModule = (): Promise<RawPluginModuleExports> => import(/* @vite-ignore */ url.href);
-    raw.push({ manifest, loadModule });
+    const checked = validatePluginManifest(manifest);
+    if (!checked.valid) continue;
+    if (checked.manifest.slot === 'source') {
+      const module = isolatedSourceModule(checked.manifest, (access, context) => openProvider(program.file, access, context));
+      raw.push({ manifest, loadModule: async () => module });
+      continue;
+    }
+    const module = effectModule(checked.manifest, program);
+    raw.push({ manifest, loadModule: async () => module });
   }
   return raw;
 }
 
 export function discoverSourcePlugins(availableHostCapabilities: ReadonlySet<HostCapability> = detectWebHostCapabilities()): SourcePlugin[] {
   return buildDiscoveredSourcePlugins(discoverPluginEntries(), { availableHostCapabilities });
+}
+
+function effectModule(manifest: PluginManifest, program: { file: string; exports: readonly string[] }): RawPluginModuleExports {
+  const local = { authorize: () => false, inSlot: () => false };
+  let filters: SourceInstance | undefined;
+  async function invoke<T>(name: string, args: unknown[], context?: SourcePluginConnectContext,
+    values: SourcePluginFieldValues = {}): Promise<T> {
+    const access = context ? providerAccess(manifest, values, context) : local;
+    // The crop detector retains its own small edge history for this playback. Descriptors
+    // and network lookups get a fresh heap with only the caller's storage and HTTP grants.
+    const retain = manifest.slot === 'playback-filter';
+    if (filters?.lifetime.aborted) filters = undefined;
+    const instance = filters ?? openProvider(program.file, access, context);
+    if (retain) filters = instance;
+    const info = context && { address: access.primary, locale: context.locale, deviceId: context.deviceId, appVersion: context.appVersion };
+    try { return await instance.call<T>('effect', name, args, info); }
+    finally { if (!retain) await instance.close(); }
+  }
+  const methods: RawPluginModuleExports = {
+    findDanmakuMatches: (fp, context, values, method) => invoke('findDanmakuMatches', [fp, values, method], context, values),
+    fetchDanmakuComments: (fp, context, values, match) => invoke('fetchDanmakuComments', [fp, values, match], context, values),
+    filterDanmakuComments: (comments, rules) => invoke('filterDanmakuComments', [comments, rules]),
+    listVideoShaderPasses: (values, context) => invoke('listVideoShaderPasses', [values], context, values),
+    describeVideoMask: (values, context) => invoke('describeVideoMask', [values], context, values),
+    listPlaybackFilters: () => invoke('listPlaybackFilters', []),
+    detectPlaybackCrop: (preset, profile) => invoke('detectPlaybackCrop', [preset, profile]),
+  };
+  return Object.fromEntries(Object.entries(methods).filter(([name]) => program.exports.includes(name)));
 }

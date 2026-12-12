@@ -1,5 +1,7 @@
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { SyncPlayRoom } from '@mediamanager/app-state/sync-play';
+import type { ProviderRequest } from './provider-channel';
+import { providerWorkers } from './provider-window';
 import { attachLibraryHost, type LibraryHost } from './library-host-port';
 import { openLibraryRealtime } from './library-realtime';
 import type { LibraryRealtimeNotice } from './library-realtime-sockets';
@@ -47,6 +49,7 @@ export type LibraryRequest = {
 
 export function openPluginWorker(host?: LibraryHost, onClosed?: () => void) {
   const worker = new Worker(new URL('./library-worker.ts', import.meta.url), { type: 'module' });
+  const providers = providerWorkers();
   let closeHost: (() => void) | undefined;
   if (host) {
     const channel = new MessageChannel();
@@ -58,6 +61,7 @@ export function openPluginWorker(host?: LibraryHost, onClosed?: () => void) {
   function terminate() {
     if (closed) return;
     closed = true;
+    providers.close();
     closeHost?.();
     for (const caller of pending.values()) caller.reject(new Error('request'));
     pending.clear();
@@ -65,7 +69,8 @@ export function openPluginWorker(host?: LibraryHost, onClosed?: () => void) {
     onClosed?.();
   }
   worker.onerror = worker.onmessageerror = terminate;
-  worker.onmessage = ({ data }: MessageEvent<{ id: number; error?: string; value?: unknown } | OfflinePlayerRequest>) => {
+  worker.onmessage = ({ data }: MessageEvent<{ id: number; error?: string; value?: unknown } | OfflinePlayerRequest | ProviderRequest>) => {
+    if ('providerPort' in data) { providers.start(data); return; }
     if ('offlinePlayerPort' in data) { void forwardOfflinePlayerRequest(data); return; }
     const caller = pending.get(data.id);
     if (!caller) return;

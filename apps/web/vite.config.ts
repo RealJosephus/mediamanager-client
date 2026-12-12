@@ -44,7 +44,7 @@ export default defineConfig({
     name: 'offline-library-worker-assets',
     generateBundle(_, bundle) {
       if (!Object.values(bundle).some(entry => entry.type === 'chunk' && entry.isEntry
-        && /(?:library-worker\.ts|bitmap-subtitle-worker\.[jt]s)$/.test(entry.facadeModuleId ?? ''))) return;
+        && /(?:library-worker\.ts|provider-worker\.ts|bitmap-subtitle-worker\.[jt]s)$/.test(entry.facadeModuleId ?? ''))) return;
       for (const entry of Object.values(bundle)) {
         offlineWorkerFiles.add(entry.fileName);
         if (entry.type === 'chunk') for (const asset of entry.viteMetadata?.importedAssets ?? []) offlineWorkerFiles.add(asset);

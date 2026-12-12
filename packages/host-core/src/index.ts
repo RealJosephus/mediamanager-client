@@ -499,7 +499,7 @@ export interface RawPluginModuleExports {
   beginDeviceSignIn?: SourcePlugin['beginDeviceSignIn'];
   fetchDanmakuComments?: DanmakuPlugin['fetchComments'];
   findDanmakuMatches?: DanmakuPlugin['findMatches'];
-  filterDanmakuComments?: DanmakuPlugin['filterComments'];
+  filterDanmakuComments?(comments: readonly DanmakuComment[], rules: readonly DanmakuFilterRule[]): readonly DanmakuComment[] | Promise<readonly DanmakuComment[]>;
   describeVideoMask?: VideoMaskPlugin['describeMask'];
   describeSpatialDepth?: SpatialDepthPlugin['describeDepth'];
   listPlaybackFilters?: PlaybackFilterPlugin['listPlaybackFilters'];

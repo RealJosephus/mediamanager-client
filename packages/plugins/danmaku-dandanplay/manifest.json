@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "slot": "danmaku",
   "entry": "comments.mjs",
+  "networkOrigins": ["https://api.dandanplay.net"],
   "defaultEnabled": false,
   "uiSchema": {
     "version": 1,

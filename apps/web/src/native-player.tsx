@@ -120,7 +120,7 @@ export function NativePlayerApp() {
         tracks={media?.tracks ?? []} onRead={setTrackList} /> : null}
       <StatisticsPanel read={readNativeStatistics} />
       <PlaybackFilterControls key={'filters-' + state.trackRevision} target={filterTarget} />
-      <VideoShaderControls key={'shader-' + state.trackRevision} target={shaderTarget} />
+      <VideoShaderControls host={nativeHost} key={'shader-' + state.trackRevision} target={shaderTarget} />
       {state.trackRevision ? <DanmakuPanel key={'comments-' + state.trackRevision} stage={stage} host={nativeHost}
         maskSource={maskSource}
         fingerprint={{ title: state.title.replace(/\.[^.]+$/, ''), fileName: state.title, durationSeconds: state.duration }}

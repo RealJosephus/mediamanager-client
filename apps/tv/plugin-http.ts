@@ -48,9 +48,9 @@ interface Transfer {
 }
 
 /** Transfer IDs are private to one VM. Only a read requested by the consumer pulls bytes. */
-export function pluginHttp(transport: SourceFetch, authorize?: (url: URL) => boolean) {
+export function pluginHttp(transport: SourceFetch, authorize?: (url: URL) => boolean, bounded = !authorize) {
   const transfers = new Map<number, Transfer>();
-  const limit = authorize ? Infinity : commentLimit;
+  const limit = bounded ? commentLimit : Infinity;
   function abort(id: number) {
     const item = transfers.get(id);
     if (!item) return;
@@ -100,7 +100,7 @@ export function pluginHttp(transport: SourceFetch, authorize?: (url: URL) => boo
     if (method !== 'fetch') throw new Error('unsupported');
     const url = new URL(String(address));
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error('address');
-    if (transfers.has(id) || transfers.size >= (authorize ? 32 : 4)) throw new Error('request');
+    if (transfers.has(id) || transfers.size >= (bounded ? 4 : 32)) throw new Error('request');
     const opts = options as FetchOptions;
     const item: Transfer = { controller: new AbortController(), bytes: 0,
       timeoutMs: Math.max(1, Math.min(Number(opts.timeoutMs) || 20000, 15 * 60_000)) };

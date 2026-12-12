@@ -1,6 +1,6 @@
 import { defaultValuesForSchema, pluginInputValues, type HostCapability, type SourcePluginFieldValues, type UiSchemaDocument,
   type VideoShaderPassDescriptor, type VideoShaderStage } from '@mediamanager/plugin-sdk';
-import { createPluginRuntimeRegistry, type RawDiscoveredPlugin } from './index.ts';
+import { createPluginRuntimeRegistry, type PluginRuntimeRegistryOptions, type RawDiscoveredPlugin } from './index.ts';
 
 export type ShaderTier = VideoShaderPassDescriptor['tier'];
 export type ShaderBackend = 'webgpu' | 'mpv';
@@ -26,10 +26,11 @@ const rank = { fast: 0, medium: 1, hq: 2 };
 export function supportsShaderTier(available: ShaderTier, required: ShaderTier) {
   return rank[available] >= rank[required];
 }
-export function createVideoShaderCatalog(entries: readonly RawDiscoveredPlugin[], backend: ShaderBackend, hostCaps: ReadonlySet<HostCapability>) {
+export function createVideoShaderCatalog(entries: readonly RawDiscoveredPlugin[], backend: ShaderBackend, hostCaps: ReadonlySet<HostCapability>,
+  options: Pick<PluginRuntimeRegistryOptions, 'scopedStorage' | 'appVersion' | 'locale'> = {}) {
   const capabilities = new Set(hostCaps);
   capabilities.add('videoShader');
-  const registry = createPluginRuntimeRegistry(entries.filter(e => !!e.loadModule), { availableHostCapabilities: capabilities });
+  const registry = createPluginRuntimeRegistry(entries.filter(e => !!e.loadModule), { ...options, availableHostCapabilities: capabilities });
   const providers = registry.listPlugins('video-shader').filter(p => p.eligible);
   return {
     providers: providers.map(({ id, name, manifest }): ShaderProvider => manifest.uiSchema ? { id, name, uiSchema: manifest.uiSchema } : { id, name }),

@@ -3,11 +3,12 @@ import type { ShaderPlan, ShaderProvider, ShaderTier } from '@mediamanager/host-
 import { i18n } from '@mediamanager/i18n';
 import { schemaInputError } from '@mediamanager/plugin-sdk';
 import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './plugin-fields';
+import type { LibraryHost } from './library-host-port';
 import { openPluginWorker } from './library-source';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import type { ShaderTarget } from './video-shader-target';
 
-export function VideoShaderControls({ target, scope = 'local' }: { target?: ShaderTarget; scope?: string }) {
+export function VideoShaderControls({ target, scope = 'local', host }: { target?: ShaderTarget; scope?: string; host?: LibraryHost }) {
   const [opened, setOpened] = useState<ShaderTarget>();
   const details = useRef<HTMLDetailsElement>(null);
   const [blocked, setBlocked] = useState(false);
@@ -22,11 +23,11 @@ export function VideoShaderControls({ target, scope = 'local' }: { target?: Shad
   if (!target || blocked || target.lifetime?.aborted) return null;
   return <details ref={details} className="audio-options" onToggle={e => { if (e.currentTarget.open) setOpened(target); }}>
     <summary>Video shaders</summary>
-    {opened === target && <ShaderSettings key={scope} target={target} scope={scope} />}
+    {opened === target && <ShaderSettings host={host} key={scope} target={target} scope={scope} />}
   </details>;
 }
 
-function ShaderSettings({ target, scope }: { target: ShaderTarget; scope: string }) {
+function ShaderSettings({ target, scope, host }: { target: ShaderTarget; scope: string; host?: LibraryHost }) {
   const [catalog, setCatalog] = useState<{ worker: ReturnType<typeof openPluginWorker>; tier: ShaderTier;
     providers: ShaderProvider[] }>();
   const [provider, setProvider] = useState(''), [plans, setPlans] = useState<ShaderPlan[]>([]);
@@ -36,12 +37,12 @@ function ShaderSettings({ target, scope }: { target: ShaderTarget; scope: string
   const schema = catalog?.providers.find(item => item.id === provider)?.uiSchema;
   useEffect(() => {
     let active = true;
-    const worker = openPluginWorker();
+    const worker = openPluginWorker(host);
     void Promise.all([worker.call('shaderProviders', target.backend), target.tier()]).then(([providers, tier]) => {
       if (active) setCatalog({ worker, providers, tier });
     }).catch(() => { if (active) setError(true); });
     return () => { active = false; worker.close(); };
-  }, [target]);
+  }, [host, target]);
   useEffect(() => {
     let active = true;
     if (provider && catalog && !schemaInputError(schema, applied)) void catalog.worker.call('shaderPasses', target.backend, provider, catalog.tier, applied, scope).then(next => {

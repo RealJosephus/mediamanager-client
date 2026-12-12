@@ -73,6 +73,21 @@ for (const [engine, secure, backend] of [[chromium, true, 'OPFS'], [chromium, fa
     await reopened.getByText(accounts.Bob.title, { exact: true }).waitFor();
     assert.equal(signIns.length, 2, 'Restoring saved tokens requires no new sign-in');
     assert.deepEqual(logouts, []);
+    const providers = () => reopened.workers().filter(worker => worker.url().includes('provider-worker'));
+    if (engine === chromium) {
+      const heaps = providers();
+      assert.equal(heaps.length, 2, 'Each restored account has its own source worker');
+      await heaps[0].evaluate(() => { self.accountMarker = 'first'; });
+      assert.equal(await heaps[1].evaluate(() => self.accountMarker), undefined);
+      for (const heap of heaps) {
+        assert.deepEqual(await heap.evaluate(async () => {
+          const exposed = [self.indexedDB, self.caches, self.WebSocket, self.XMLHttpRequest, self.Worker,
+            self.BroadcastChannel, self.navigator.storage, self.navigator.locks, self.postMessage, self.__TAURI_INTERNALS__];
+          const denied = await fetch(new URL('/other-account/Users/Me', self.location)).then(() => false, () => true);
+          return { isolated: exposed.every(value => value === undefined), denied };
+        }), { isolated: true, denied: true });
+      }
+    }
     assert.equal(await reopened.evaluate(async useOpfs => {
       if (useOpfs) {
         const root = await navigator.storage.getDirectory();
@@ -82,6 +97,11 @@ for (const [engine, secure, backend] of [[chromium, true, 'OPFS'], [chromium, fa
     }, backend === 'OPFS'), true);
     await reopened.getByRole('button', { name: 'Sign out', exact: true }).click();
     await reopened.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
+    if (engine === chromium) {
+      const deadline = Date.now() + 2000;
+      while (providers().length && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+      assert.equal(providers().length, 0, 'Signing out retires each provider heap');
+    }
     assert.deepEqual(logouts.sort(), [accounts.Alice.id, accounts.Bob.id]);
     await openLibrary(reopened);
     await reopened.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
