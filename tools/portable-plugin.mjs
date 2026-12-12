@@ -87,14 +87,16 @@ export async function portablePlugin(manifestPath) {
   }
   const exposed = contract.filter(name => names.has(name));
   if (exposed[0] !== contract[0]) throw Error('Missing plugin entry point: ' + contract[0]);
-  const facade = '\0portable-plugin-entry';
+  const facade = resolve(directory, '__portable_entry__.mjs');
+  const virtual = '\0portable-plugin-entry';
   const [bundle] = await build({
     root, configFile: false, publicDir: false, logLevel: 'error', envFile: false,
     plugins: [...releaseInputs(manifest.id), {
       name: 'portable-entry',
-      resolveId(id) { if (id === facade) return facade; },
+      enforce: 'pre',
+      resolveId(id) { if (isAbsolute(id) && resolve(id) === facade) return virtual; },
       load(id) {
-        if (id === facade) return 'export { ' + exposed.join(', ') + ' } from ' + JSON.stringify(entry.replaceAll('\\', '/')) + ';';
+        if (id === virtual) return 'export { ' + exposed.join(', ') + ' } from ' + JSON.stringify(entry.replaceAll('\\', '/')) + ';';
       },
     }],
     build: { write: false, target: 'es2020', minify: false, rolldownOptions: { platform: 'neutral' },

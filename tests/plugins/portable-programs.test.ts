@@ -45,7 +45,7 @@ test('the portable builder follows helper imports and rejects sibling code, host
   const plugin = join(dir, 'independent');
   await mkdir(join(plugin, 'src'), { recursive: true });
   const manifest = join(plugin, 'manifest.json');
-  await writeFile(manifest, JSON.stringify({ id: 'independent', version: '1', name: 'Independent', slot: 'source', entry: 'src/main.mjs' }));
+  await writeFile(manifest, JSON.stringify({ id: 'independent', version: '1.0.0', name: 'Independent', slot: 'source', entry: 'src/main.mjs' }));
   await writeFile(join(plugin, 'src/main.mjs'), "export { connectSource } from '../helper.mjs';");
   const helper = join(plugin, 'helper.mjs');
   await writeFile(helper, 'export function connectSource() { return {}; }');
