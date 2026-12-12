@@ -122,11 +122,12 @@ export function mp3Ceiling(channels) {
  * Negotiate their common window without rewriting a server-issued URL.
  * @param {number} requested
  * @param {number | undefined} durationMs
+ * @param {number} [windowMs]
  */
-export function musicStartTicks(requested, durationMs) {
+export function musicStartTicks(requested, durationMs, windowMs = 5000) {
   const ticks = Math.round(Number(durationMs) * 10000);
   if (!Number.isSafeInteger(ticks) || ticks <= 0) return requested;
-  return Math.min(requested, Math.max(0, ticks - 50000000));
+  return Math.min(requested, Math.max(0, ticks - windowMs * 10000));
 }
 
 /** @param {URL} url @param {number} positionTicks @param {unknown} [runtimeTicks] */

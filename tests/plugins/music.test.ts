@@ -176,7 +176,7 @@ for (const { name, connect } of sources) {
     assert.equal(locked.timelineStartMs, 3312.5678);
     assert.equal(locked.qualities[0]?.id, 'original');
     await client.update!(locked.id, 'stop', 3.3125678, true);
-    for (const [duration, start] of [[16000, 11000], [4750, 0]] as const) {
+    for (const [duration, start] of [[16000, name === 'Emby' ? 6000 : 11000], [4750, 0]] as const) {
       expectedEncoderStart = start * 10000;
       const at = duration - 1500;
       const tail = await client.selectQuality!('mp3:128000', at, { ...selection, trackDurationMs: duration });

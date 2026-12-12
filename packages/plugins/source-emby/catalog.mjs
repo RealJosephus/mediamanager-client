@@ -532,7 +532,11 @@ export async function connectEmby({ address, username, password, deviceId, clien
         throw new Error('request');
       const canTranscodeAudio = policy?.EnableAudioPlaybackTranscoding !== false && profiles.some(profile => profile.contentType === 'audio/mpeg');
       const rate = musicBudget(options.qualityId, canTranscodeAudio, options.preferredTier);
-      const start = options.qualityId === 'original' || !canTranscodeAudio ? ticks(position) : musicStartTicks(ticks(position), options.trackDurationMs);
+      // Emby 4.9 can reject short progressive outputs even after ffmpeg
+      // finishes successfully. Retain more input at the lowest bitrate.
+      const windowMs = rate && rate > 64000 ? 10000 : 15000;
+      const start = options.qualityId === 'original' || !canTranscodeAudio ? ticks(position)
+        : musicStartTicks(ticks(position), options.trackDurationMs, windowMs);
       const plan = { StartTimeTicks: start, MediaSourceId: options.mediaSourceId,
         MaxStreamingBitrate: rate ?? 2147483647, EnableDirectPlay: !rate || !options.qualityId, EnableDirectStream: false,
         EnableTranscoding: canTranscodeAudio, AllowAudioStreamCopy: rate ? false : undefined };
