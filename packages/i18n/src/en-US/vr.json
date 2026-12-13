@@ -44,5 +44,12 @@
   "degrees": "{value} degrees",
   "metres": "{value} metres",
   "shortDegrees": "{value}°",
-  "shortMetres": "{value} m"
+  "shortMetres": "{value} m",
+  "layoutContents": "Saved for this movie",
+  "standardEyes": "Standard",
+  "reversedEyes": "Reversed",
+  "eyeOrder": "Eye order",
+  "sessionSettings": "Screen size, distance, curvature, spatial subtitles, surroundings and depth conversion apply to this session only.",
+  "spatialSubtitlesHint": "This changes the headset subtitle layer only. Your subtitle selection in the panel stays the same.",
+  "saveFailed": "Could not save your headset layout. Try again."
 }

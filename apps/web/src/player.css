@@ -336,3 +336,20 @@ aside button[aria-current] { background: #1d1d1f; }
 .book-files { display: flex; flex-wrap: wrap; gap: 12px; }
 .book-files h2 { flex-basis: 100%; }
 .book-files button { max-width: 100%; overflow-wrap: anywhere; }
+
+.headset-review { padding-block: 16px; border-block: 1px solid #ffffff26; margin-block: 16px; }
+.headset-review h3 { font-size: 15px; margin: 0 0 12px; }
+.headset-review dl { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 12px; font-variant-numeric: tabular-nums; }
+.headset-review dd { margin: 0; overflow-wrap: anywhere; }
+.headset-review dt, .headset-review p { color: #c7c7cc; }
+.headset-review p { margin: 12px 0 0; line-height: 1.5; }
+:root[data-headset-panel] { --tap-target: 48px; }
+:root[data-headset-panel] :is(button, summary, input:not([type=hidden]), [role=button], [role=option], [role=tab], [role=switch], a[href]) {
+  min-width: 48px;
+  min-height: 48px;
+}
+:root[data-headset-panel] summary { align-content: center; }
+:root[data-headset-panel] :is(button, summary, [role=button], [role=option], [role=tab], [role=switch], a[href]):hover {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}

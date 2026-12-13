@@ -2,7 +2,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { i18n } from '@mediamanager/i18n';
 import { pluginInputValues, type SourceSpatialVideo } from '@mediamanager/plugin-sdk';
 import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './plugin-fields';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { LibraryHost } from './library-host-port';
 import { queryDepth, type DepthChoice } from './spatial-depth';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
@@ -54,20 +54,29 @@ export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, 
   const lensDegrees = Math.min(lensFields[lensModel], lensChoice ?? saved?.lensDegrees ?? circularLensDegrees(title) ?? 180);
   const [convergenceChoice, setConvergenceDegrees] = useState<number>();
   const convergenceDegrees = convergenceChoice ?? saved?.convergenceDegrees ?? 0;
-  const [saving, setSaving] = useState(false);
+  const [saving, setSaving] = useState(false), [saveError, setSaveError] = useState(false);
+  const review = useId();
+  const lenses = [
+    { value: 'equidistant', label: t('vr:equidistant') }, { value: 'mkx200', label: 'iZugar MKX200' },
+    { value: 'mkx22', label: 'iZugar MKX22 / MKX220' }, { value: 'vrca220', label: 'DZO VRCA220' },
+    { value: 'rf52', label: 'Canon RF 5.2 mm' },
+  ] as const;
   const layout: SavedHeadsetLayout | null = projection && packing ? {
     projection, packing, swapEyes, lensDegrees: projection === 'fisheye' ? lensDegrees : undefined,
     lensModel: projection === 'fisheye' ? lensModel : undefined,
     convergenceDegrees: packing === 'mono' ? 0 : convergenceDegrees,
   } : null;
   async function persist(value: SavedHeadsetLayout | null) {
-    setSaving(true);
+    if (entering || saving) return;
+    setSaving(true); setSaveError(false);
     try {
-      if (await save(value) && !value) {
+      if (!await save(value)) { setSaveError(true); return; }
+      if (!value) {
         setScreenChoice('auto'); setPackingChoice('auto'); setEyeChoice(undefined);
         selectLens(undefined); setLensDegrees(undefined); setConvergenceDegrees(undefined);
       }
-    } finally { setSaving(false); }
+    } catch { setSaveError(true); }
+    finally { setSaving(false); }
   }
   const [subtitles, setSubtitles] = useState(true);
   const [subtitleDistance, setSubtitleDistance] = useState(2);
@@ -113,25 +122,37 @@ export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, 
     {projection === 'fisheye' && <>
       <ChoiceMenu<LensModel> label={t('vr:lensModel')} value={lensModel} onChange={value => {
         selectLens(value); setLensDegrees(value === 'equidistant' ? lensDegrees : lensFields[value]);
-      }} choices={[
-        { value: 'equidistant', label: t('vr:equidistant') }, { value: 'mkx200', label: 'iZugar MKX200' },
-        { value: 'mkx22', label: 'iZugar MKX22 / MKX220' }, { value: 'vrca220', label: 'DZO VRCA220' },
-        { value: 'rf52', label: 'Canon RF 5.2 mm' },
-      ]} />
+      }} choices={lenses} />
       <label>{t('vr:lensField')} <input type="range" min="180" max={lensFields[lensModel]} step="1" value={lensDegrees}
         aria-valuetext={t('vr:degrees', { value: lensDegrees })} onChange={e => setLensDegrees(e.target.valueAsNumber)} />
         <output>{t('vr:shortDegrees', { value: lensDegrees })}</output></label>
     </>}
     {hasSubtitles && <>
       <SettingSwitch label={t('vr:showSubtitles')} checked={subtitles} onChange={setSubtitles} />
+      <p>{t('vr:spatialSubtitlesHint')}</p>
       {subtitles && <label>{t('vr:subtitleDistance')} <input type="range" min="0.5" max="6" step="0.1" value={subtitleDistance}
         aria-valuetext={t('vr:metres', { value: subtitleDistance.toFixed(1) })} onChange={e => setSubtitleDistance(e.target.valueAsNumber)} />
         <output>{t('vr:shortMetres', { value: subtitleDistance.toFixed(1) })}</output></label>}
     </>}
     <SettingSwitch label={t('vr:showSurroundings')} checked={surroundings} onChange={setSurroundings} />
-    <button className="secondary" disabled={!layout || loading || saving}
+    {layout && <section className="headset-review" id={review}>
+      <h3>{t('vr:layoutContents')}</h3>
+      <dl>
+        <dt>{t('vr:screen')}</dt><dd>{screens.find(entry => entry.value === layout.projection)?.label}</dd>
+        <dt>{t('vr:stereoLayout')}</dt><dd>{packingChoices.find(entry => entry.value === layout.packing)?.label}</dd>
+        <dt>{t('vr:eyeOrder')}</dt><dd>{t(layout.swapEyes ? 'vr:reversedEyes' : 'vr:standardEyes')}</dd>
+        <dt>{t('vr:stereoConvergence')}</dt><dd>{t('vr:shortDegrees', { value: layout.convergenceDegrees.toFixed(1) })}</dd>
+        {layout.lensDegrees !== undefined && <>
+          <dt>{t('vr:lensModel')}</dt><dd>{lenses.find(lens => lens.value === layout.lensModel)?.label}</dd>
+          <dt>{t('vr:lensField')}</dt><dd>{t('vr:shortDegrees', { value: layout.lensDegrees })}</dd>
+        </>}
+      </dl>
+      <p>{t('vr:sessionSettings')}</p>
+    </section>}
+    {saveError && <p role="alert">{t('vr:saveFailed')}</p>}
+    <button className="secondary" disabled={!layout || loading || saving || entering} aria-describedby={layout ? review : undefined}
       onClick={() => { if (layout) void persist(layout); }}>{t('vr:saveLayout')}</button>
-    {saved && <button className="secondary" disabled={loading || saving} onClick={() => void persist(null)}>{t('vr:forgetLayout')}</button>}
+    {saved && <button className="secondary" disabled={loading || saving || entering} onClick={() => void persist(null)}>{t('vr:forgetLayout')}</button>}
     <p>{t('vr:backgroundControls')}</p>
     <button className="secondary" disabled={!layout || loading || saving || entering} onClick={async () => {
       if (!layout) return;

@@ -14,12 +14,14 @@ spatial_caption = b"1\n00:00:00,050 --> 00:00:00,300\nRemote subtitle\n\n"
 reopened_caption = spatial_caption + b"2\n00:00:01,600 --> 00:00:02,600\nSecond picture\n\n"
 requests = []
 movie_agents = []
+movie_referrers = []
 
 
 class Stream(BaseHTTPRequestHandler):
     def do_GET(self):
         requests.append((self.command, self.path, self.headers.get("Range")))
         if self.path.startswith("/movie.ssif?grant="):
+            movie_referrers.append((self.path, self.headers.get_all("Referer", [])))
             movie_agents.append((self.path, self.headers.get_all("User-Agent", [])))
         if self.path in ("/movie.ssif?grant=2", "/movie.ssif?grant=4", "/movie.ssif?grant=5"):
             data, mime = movie, "video/mp2t"
@@ -93,6 +95,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Stream) as server:
 assert not any("grant=1" in path for _, path, _ in requests), requests
 emby = "Emby/3.5.82 (Linux;Android 13) AndroidXMedia3/1.11.1"
 jellyfin = "Jellyfin for Android/2.7.3 (Linux;Android 13) AndroidXMedia3/1.8.0"
+for path, headers in movie_referrers:
+    assert headers == (["https://media.example/"] if path == "/movie.ssif?grant=5" else []), (path, headers)
 for path, headers in movie_agents:
     if path == "/movie.ssif?grant=3":
         assert not any(value in (emby, jellyfin) for value in headers), (path, headers)

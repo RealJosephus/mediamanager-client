@@ -601,7 +601,7 @@ test('operates the headset panel with keyboard and touch and sends the selected 
     const saved = new Map();
     window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
       if (command === 'playback_status') return { ...window.nativeMovie, savedLayout: saved.get(window.nativeMovie.title),
-        time: 12, duration: 60, paused: true, ended: false, immersiveAvailable: true, safeAreaPixels: window.hostInsets };
+        time: 12, duration: 60, paused: true, ended: false, headsetPanel: true, immersiveAvailable: true, safeAreaPixels: window.hostInsets };
       if (command === 'playback_statistics') {
         window.statsReads++;
         return { output: 'gpu-next', headsetCompute: window.statsReads > 1 ? 'Example GPU, FP16 arithmetic yes' : undefined };
@@ -622,6 +622,7 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   await page.goto(`http://127.0.0.1:${server.address().port}/?native`);
   const openButton = page.getByRole('button', { name: 'Open file' });
   const openBounds = await openButton.boundingBox();
+  assert.ok(openBounds.height >= 48 && openBounds.width >= 48, JSON.stringify(openBounds));
   assert.ok(openBounds.y >= 54 && openBounds.x + openBounds.width <= 390 - 12, JSON.stringify(openBounds));
   // Older WebViews can omit an edge, while newer ones may already expose it through CSS.
   await page.evaluate(() => { window.hostInsets = { top: 108, left: 36, right: 12, bottom: 76 }; });
@@ -705,6 +706,7 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   // Tap the backdrop at the title, which is inert while the modal is open.
   await page.touchscreen.tap(titleBox.x + titleBox.width / 2, tapY);
   await list.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.locator('.headset-review dd').allTextContents(), ['Curved', 'Half side by side', 'Reversed', '-1.9°']);
   await page.getByRole('button', { name: 'Save layout for this movie' }).tap();
   await page.getByRole('button', { name: 'Forget saved layout' }).waitFor();
   await page.getByRole('button', { name: 'Enter headset view' }).tap();

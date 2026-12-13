@@ -32,6 +32,7 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         String base = "http://127.0.0.1:" + port;
         Bundle stream = new Bundle();
         stream.putString("url", base + "/movie.ssif?grant=" + test);
+        if (test == REOPEN) stream.putString("mediaReferrer", "https://media.example/");
         if (test == PLAY || test == REOPEN) stream.putString("sourcePluginId", "source-emby");
         if (test == SPATIAL) stream.putString("sourcePluginId", "source-jellyfin");
         // Even a grant containing a sidecar must not open it if the viewer
@@ -51,7 +52,7 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
             .putExtra("width", 256).putExtra("height", 72).putExtra("packing", 1)
             .putExtra("mvcStereo", true).putExtra("owner", Process.myPid());
         current.attachTo(request);
-        if (request.getStringExtra(QuestStreamLease.EXTRA) == null || request.hasExtra("url") || request.hasExtra("subtitleUrl"))
+        if (request.getStringExtra(QuestStreamLease.EXTRA) == null || request.hasExtra("url") || request.hasExtra("mediaReferrer") || request.hasExtra("subtitleUrl"))
             throw new AssertionError("Only a one-time service key may cross the activity boundary");
         if (test == SPATIAL || reopening) request.putExtra("subtitleTrack", 1).putExtra("subtitleDistanceMetres", 2f)
             .putExtra("reopen", reopening);
@@ -77,7 +78,7 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         super.onActivityResult(test, result, data);
         if (result != RESULT_OK || data == null || data.getData() != null || data.getStringExtra("error") != null ||
                 data.getIntExtra("flatSubtitleTrack", -1) != 3 ||
-                data.hasExtra(QuestStreamLease.EXTRA) || data.hasExtra("url") || data.hasExtra("subtitleUrl") || current.claimed())
+                data.hasExtra(QuestStreamLease.EXTRA) || data.hasExtra("url") || data.hasExtra("mediaReferrer") || data.hasExtra("subtitleUrl") || current.claimed())
             throw new AssertionError("Invalid decoder handoff");
         QuestStreamLease.Clock clock = current.clock();
         Log.i(TAG, "Case " + test + " outcome=" + outcome + " samples=" + samples + " time=" + clock.time + " paused=" + clock.paused);

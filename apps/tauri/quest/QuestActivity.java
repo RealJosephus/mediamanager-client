@@ -198,7 +198,8 @@ public class QuestActivity extends Activity {
             // Apply the user's offsets and the extra video latency together, including on the paused first picture.
             PlaybackSurface.loadSource(player, source, position, paused, request.getIntExtra("audioTrack", -1),
                 subtitle, depthModel != 0 ? request.getIntExtra("depthPeriodUs", 0) : 0,
-                userDelayMs("audioDelay"), userDelayMs("subtitleDelay"), false, "",
+                userDelayMs("audioDelay"), userDelayMs("subtitleDelay"), false,
+                stream == null ? "" : stream.getString("mediaReferrer", ""),
                 stream == null ? "" : stream.getString("sourcePluginId", ""));
             streamFailed = false;
             restoredTracks = false;

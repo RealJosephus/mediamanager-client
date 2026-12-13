@@ -26,6 +26,7 @@ import type { SavedHeadsetLayout } from './headset-layout';
 
 interface Status extends NativePlaybackStatus {
   immersiveActive?: boolean;
+  headsetPanel?: boolean;
   canReadLocalCompanion?: boolean;
   immersiveAvailable?: boolean; spatialDepthAvailable?: boolean; notice?: string; documentRevision?: number;
   stereoMode?: string; projectionMode?: string; displayAspect?: number; hasSubtitles?: boolean; savedLayout?: SavedHeadsetLayout; layoutPending?: boolean;
@@ -93,6 +94,7 @@ export function NativePlayerApp() {
       try {
         const next = await readPanelStatus<Status>();
         if (active && next) {
+          document.documentElement.toggleAttribute('data-headset-panel', !!next.headsetPanel);
           setState(previous => libraryOpen && !next.title && !next.notice &&
             JSON.stringify(next.safeAreaPixels) === JSON.stringify(previous.safeAreaPixels) ? previous : next);
           if (libraryOpen && next.title && !download) setLibraryOpen(false);

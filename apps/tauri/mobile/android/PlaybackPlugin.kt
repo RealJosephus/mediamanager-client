@@ -46,7 +46,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private var headsetNotice: String? = null
     private val quest3 by lazy { headTracking && (Build.MODEL.equals("Quest 3", true) || Build.DEVICE.equals("eureka", true)) }
     private class LibraryMovie(val sessionId: String, val url: String, val title: String, val layoutKey: String, val expiresAt: Long,
-                               val allowsDepth: Boolean, val sourcePluginId: String) {
+                               val allowsDepth: Boolean, val sourcePluginId: String, val referrer: String) {
         fun expired() = System.currentTimeMillis() >= expiresAt
         var audio = -1
         var subtitle = -1
@@ -470,6 +470,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         }
         val remoteClock = networkView?.clock() ?: movie?.clock
         JSObject(flat.toString()).apply {
+            if (headTracking) put("headsetPanel", true)
             if (quest3) put("videoLimits", JSONObject().apply {
                 put("videoCodecs", org.json.JSONArray(listOf("hevc", "av1", "vp9", "h264")))
                 put("maxWidth", 8192); put("maxHeight", 8192); put("maxFrameRate", 60); put("maxBitDepth", 10)
@@ -755,6 +756,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         val source = Bundle().apply {
             putString("url", movie.url)
             putString("sourcePluginId", movie.sourcePluginId)
+            putString("mediaReferrer", movie.referrer)
             if (request.getIntExtra("subtitleTrack", 0) > 0) {
                 movie.subtitleUrl?.let { putString("subtitleUrl", it) }
             }
@@ -807,7 +809,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 try {
                     movie.subtitleUrl = null // The library reattaches the selected external track to the new revision.
                     requireNotNull(video).openNetwork(movie.url, movie.title, clock.time, clock.paused, false,
-                        "", movie.sourcePluginId, movie.audio, movie.subtitle, movie.audioDelay, movie.subtitleDelay)
+                        movie.referrer, movie.sourcePluginId, movie.audio, movie.subtitle, movie.audioDelay, movie.subtitleDelay)
                     readLayout(movie.layoutKey)
                 } catch (_: Exception) { movie.failed = true }
             }
@@ -835,19 +837,20 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         val protectedContent = args.optBoolean("protectedContent")
         val grant = args.optJSONObject("headsetMovie")
         val sourcePluginId = args.optString("sourcePluginId", "")
+        val referrer = args.optString("mediaReferrer", "")
         val movie = if (quest3 && !protectedContent && grant != null) {
             val key = MessageDigest.getInstance("SHA-256").digest(grant.getString("layoutKey").toByteArray())
                 .joinToString("") { "%02x".format(it) }
             val sessionId = grant.getString("sessionId")
             require(sessionId.isNotBlank()) { "Missing playback session" }
-            LibraryMovie(sessionId, url, title, "library:$key", grant.optLong("expiresAtMs", Long.MAX_VALUE), grant.getBoolean("allowsDepth"), sourcePluginId)
+            LibraryMovie(sessionId, url, title, "library:$key", grant.optLong("expiresAtMs", Long.MAX_VALUE), grant.getBoolean("allowsDepth"), sourcePluginId, referrer)
                 .also { require(!it.expired()) { "Playback authorization ended" } }
         } else null
         clearNetwork()
         documentRevision++
         resetProbe()
         surface.openNetwork(url, title, args.getDouble("seconds"), args.getBoolean("paused"), protectedContent,
-            args.optString("mediaReferrer", ""), sourcePluginId)
+            referrer, sourcePluginId)
         network = movie
         if (movie != null) {
             readLayout(movie.layoutKey)
