@@ -175,16 +175,24 @@ export function controls(state, ui) {
       actions.push(button('reload', 'Reload'), button('find', 'Find in page'),
         button('close', 'Close tab', { tabId: tab.tabId }));
       const seen = new Set();
-      for (const [label, url] of [['Link', ui.contextMenu?.link], ['Image or media', ui.contextMenu?.media], ['Page', tab.url]]) {
+      const selected = [['Link', ui.contextMenu?.link], ['Image or media', ui.contextMenu?.media]];
+      if (!selected.some(([, url]) => url)) selected.push(['Page', tab.url]);
+      for (const [label, url] of selected) {
         if (!url || seen.has(url)) continue;
         seen.add(url);
         const bookmark = bookmarks.find(item => item.url === url);
+        const source = new URL(tab.url).origin, destination = new URL(url).origin;
+        const download = label !== 'Page' && (ui.downloadTargets === 'http' ||
+          ui.downloadTargets === 'same-origin' && source === destination) &&
+          !ui.permissions.some(rule => (rule.origin === source || rule.origin === destination) && !rule.downloads);
         rows.push({ key: label, title: label, detail: url, actions: [
           ...(url === tab.url ? [] : [button('go', 'Open here', { address: url })]),
           button('background', 'Open in background tab', { url }),
           ...(ui.privateProfiles ? [button('private', 'Open in private profile', { url })] : []),
           button('edit', bookmark ? 'Edit bookmark' : 'Bookmark', { id: bookmark?.id, url }),
           button('copy', 'Copy address', {}, { copyAddress: url }),
+          ...(download ? [button('panel', label === 'Link' ? 'Download link' : 'Download media',
+            { name: 'downloads' }, { pageDownload: { url, tabId: tab.tabId } })] : []),
         ] });
       }
       break;

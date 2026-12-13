@@ -1024,6 +1024,7 @@ export interface WebEngineController {
   readonly namedProfiles: boolean;
   readonly privateProfiles: boolean;
   readonly dataRemoval?: WebDataRemoval;
+  readonly downloadTargets?: 'http' | 'same-origin';
   setSitePermissions(profileId: string, rules: readonly WebSitePermissions[]): Promise<void>;
   listWebDataSites(profileId: string): Promise<readonly string[]>;
   clearWebData(profileId: string, selection: { kind: WebDataKind; site?: string; hours?: 1 | 24 | 168 }): Promise<void>;
@@ -1033,6 +1034,7 @@ export interface WebEngineController {
   getProfileValue(profileId: string, key: string): Promise<string | null>;
   setProfileValue(profileId: string, key: string, value: string | null): Promise<void>;
   listDownloads(profileId: string): Promise<readonly WorkspaceDownloadItem[]>;
+  downloadFiles?(profileId: string, ids: readonly string[]): Promise<readonly WorkspaceDownloadFile[]>;
   forgetDownload(profileId: string, id: string): Promise<void>;
   openTab(input: { profileId?: string; url: string }): Promise<WebEngineTabViewport>;
   navigateTab(tabId: string, url: string): Promise<WebEngineTabViewport>;
@@ -1069,16 +1071,20 @@ export interface WorkspaceHistoryItem {
   visitedAt: number;
 }
 
-export interface WorkspaceDownloadItem {
+export interface WorkspaceDownloadFile {
   id: string;
-  profileId: string;
   fileName: string;
+  receivedBytes: number;
+  playableInClient: boolean;
+  readableInClient?: boolean;
+}
+
+export interface WorkspaceDownloadItem extends WorkspaceDownloadFile {
+  profileId: string;
   url: string;
   mimeType?: string;
-  receivedBytes: number;
   totalBytes?: number;
-  status: 'downloading' | 'completed' | 'cancelled' | 'failed';
-  playableInClient: boolean;
+  status: 'downloading' | 'completed' | 'cancelled' | 'failed' | 'missing';
   startedAt?: number;
 }
 
@@ -1105,6 +1111,8 @@ export interface WorkspaceAction {
   confirmation?: string;
   /** The host writes the displayed address only after a direct user gesture. */
   copyAddress?: string;
+  /** A host-confirmed native download, restricted to the last hit in the current document. */
+  pageDownload?: { tabId: string; url: string };
   /** Resolved by the host on a user gesture, never by a worker RPC. */
   download?: { profileId: string; id: string; operation: 'play' | 'delete' };
 }

@@ -24,6 +24,8 @@ internal class WebTransfers(host: Activity, key: String, private val profile: St
     companion object {
         private val formats = setOf("mp4", "mkv", "mov", "m4v", "webm", "avi", "ts", "m2ts", "mpeg", "mpg",
             "flv", "mp3", "aac", "flac", "m4a", "ogg", "oga", "opus", "wav", "aiff", "alac", "wma")
+        private val books = setOf("epub", "pdf", "cbz", "cbr", "cb7", "cbt")
+        fun readable(file: File) = file.extension.lowercase() in books
         fun playable(file: File) = file.extension.lowercase() in formats
     }
 
@@ -51,6 +53,7 @@ internal class WebTransfers(host: Activity, key: String, private val profile: St
             put("receivedBytes", received)
             if (length >= 0) put("totalBytes", length)
             put("status", status)
+            put("readableInClient", status == "completed" && readable(File(name)))
             put("playableInClient", status == "completed" && playable(File(name)))
         }
 
@@ -212,9 +215,9 @@ internal class WebTransfers(host: Activity, key: String, private val profile: St
     fun resolve(id: String): File {
         require(WebStage.token.matches(id))
         val directory = File(root, id)
-        check(directory.canonicalFile.parentFile == root.canonicalFile)
+        check(directory.canonicalFile == File(root.canonicalFile, id))
         val file = requireNotNull(directory.listFiles()?.singleOrNull())
-        check(file.isFile && file.name != "incoming.part" && file.canonicalFile.parentFile == directory.canonicalFile)
+        check(file.isFile && file.name != "incoming.part" && file.canonicalFile == File(directory.canonicalFile, file.name))
         return file
     }
 

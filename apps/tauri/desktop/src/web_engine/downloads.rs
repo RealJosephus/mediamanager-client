@@ -93,6 +93,49 @@ fn playable(path: &Path) -> bool {
     )
 }
 
+pub(super) fn readable(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "epub" | "pdf" | "cbz" | "cbr" | "cb7" | "cbt"
+            )
+        })
+}
+
+pub(super) fn files(root: &Path, ids: Vec<String>) -> Reply {
+    if ids.len() > 128 {
+        return Err("Invalid download selection".into());
+    }
+    let items = ids
+        .into_iter()
+        .filter_map(|id| {
+            let path = resolve(root, &id, false).ok()?;
+            let file_name = path.file_name()?.to_str()?;
+            let bytes = path.symlink_metadata().ok()?.len();
+            Some(
+                serde_json::json!({"id": id, "fileName": file_name, "receivedBytes": bytes,
+            "playableInClient": playable(&path), "readableInClient": readable(&path)}),
+            )
+        })
+        .collect::<Vec<_>>();
+    Ok(serde_json::json!({"items":items}))
+}
+
+pub(super) fn target_support() -> Option<&'static str> {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        unsafe extern "C" {
+            fn mm_can_download_target() -> bool;
+        }
+        if !mm_can_download_target() {
+            return None;
+        }
+    }
+    Some(if cfg!(windows) { "same-origin" } else { "http" })
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Item {
@@ -103,6 +146,7 @@ struct Item {
     received_bytes: u64,
     status: &'static str,
     playable_in_client: bool,
+    readable_in_client: bool,
     #[serde(skip)]
     request: String,
     #[serde(skip)]
@@ -149,6 +193,7 @@ impl Transfers {
                 received_bytes: 0,
                 status: "downloading",
                 playable_in_client: false,
+                readable_in_client: false,
                 request,
                 path: path.clone(),
             },
@@ -174,6 +219,7 @@ impl Transfers {
             item.status = "completed";
             item.received_bytes = file.len();
             item.playable_in_client = playable(&final_path);
+            item.readable_in_client = readable(&final_path);
         } else {
             item.status = "failed";
             let _ = fs::remove_file(&item.path);
@@ -211,12 +257,156 @@ impl Transfers {
 
     pub(super) fn list(&self) -> Reply {
         let mut items = self.0.borrow_mut();
+        for item in items.values_mut().filter(|i| i.status == "completed") {
+            if item
+                .path
+                .with_file_name(&item.file_name)
+                .symlink_metadata()
+                .ok()
+                .is_none_or(|m| !m.is_file() || m.len() != item.received_bytes)
+            {
+                item.status = "missing";
+                item.playable_in_client = false;
+                item.readable_in_client = false;
+            }
+        }
         for item in items.values_mut().filter(|i| i.status == "downloading") {
             if let Ok(meta) = item.path.metadata() {
                 item.received_bytes = meta.len();
             }
         }
         serde_json::to_value(items.values().collect::<Vec<_>>()).map_err(error)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn start_webkit(
+        &self,
+        tab: &super::Tab,
+        root: &Path,
+        rules: &super::SiteRules,
+        address: &str,
+    ) -> Result<(), String> {
+        use std::ffi::{CStr, CString, c_char, c_void};
+        use wry::WebViewExtMacOS;
+        struct Task {
+            owner: Transfers,
+            rules: super::SiteRules,
+            address: String,
+        }
+        // The WebKit delegate is confined to the main thread and relinquishes the box
+        // exactly once on completion, rejection, or disposal of the owning viewport.
+        extern "C" fn check(context: *mut c_void, url: *const c_char) -> bool {
+            if url.is_null() {
+                return false;
+            }
+            let task = unsafe { &*context.cast::<Task>() };
+            let Ok(value) = unsafe { CStr::from_ptr(url) }.to_str() else {
+                return false;
+            };
+            permitted_url(value).is_some() && task.rules.allows(value, |rule| rule.downloads)
+        }
+        extern "C" fn done(context: *mut c_void, name: *const c_char, ok: bool) {
+            let task = unsafe { Box::from_raw(context.cast::<Task>()) };
+            if !name.is_null()
+                && let Ok(value) = unsafe { CStr::from_ptr(name) }.to_str()
+            {
+                let mut entries = task.owner.0.borrow_mut();
+                if let Some(item) = entries
+                    .values_mut()
+                    .find(|i| i.request == task.address && i.status == "downloading")
+                {
+                    item.file_name = safe_name(Path::new(value));
+                }
+            }
+            task.owner.finish(&task.address, ok);
+        }
+        unsafe extern "C" {
+            fn mm_download_target(
+                view: *const c_void,
+                address: *const c_char,
+                temporary: *const c_char,
+                context: *mut c_void,
+                check: extern "C" fn(*mut c_void, *const c_char) -> bool,
+                done: extern "C" fn(*mut c_void, *const c_char, bool),
+            );
+        }
+        let url = CString::new(address).map_err(error)?;
+        let mut path = PathBuf::from("download");
+        if !self.start(root, &tab.profile, address.into(), &mut path) {
+            return Err("Cannot start this download".into());
+        }
+        let file = CString::new(path.to_string_lossy().as_bytes()).map_err(error)?;
+        let context = Box::new(Task {
+            owner: self.clone(),
+            rules: rules.clone(),
+            address: address.into(),
+        });
+        let web = tab.view.webview();
+        unsafe {
+            mm_download_target(
+                std::ptr::from_ref(&*web).cast(),
+                url.as_ptr(),
+                file.as_ptr(),
+                Box::into_raw(context).cast(),
+                check,
+                done,
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn download_target(
+        &self,
+        tab: &super::Tab,
+        root: &Path,
+        rules: &super::SiteRules,
+        page: &str,
+        address: &str,
+    ) -> Result<(), String> {
+        if tab.events.borrow().crashed
+            || tab.events.borrow().loading
+            || tab.site_hosts.is_some()
+            || tab
+                .view
+                .url()
+                .ok()
+                .as_deref()
+                .and_then(permitted_url)
+                .as_deref()
+                != Some(page)
+            || permitted_url(address).is_none()
+            || !rules.allows(page, |r| r.downloads)
+            || !rules.allows(address, |r| r.downloads)
+        {
+            return Err("Download unavailable for this site".into());
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = root;
+        #[cfg(target_os = "linux")]
+        {
+            use webkit2gtk::WebViewExt;
+            use wry::WebViewExtUnix;
+            tab.view
+                .webview()
+                .download_uri(address)
+                .ok_or("Download unavailable")?;
+        }
+        #[cfg(windows)]
+        {
+            // WebView2 honors HTML downloads for same-origin links only. The existing
+            // DownloadStarting handler still enforces the final URL and private profile.
+            if Url::parse(page).map_err(error)?.origin()
+                != Url::parse(address).map_err(error)?.origin()
+            {
+                return Err("This download requires a same-origin link".into());
+            }
+            let url = serde_json::to_string(address).map_err(error)?;
+            let source = serde_json::to_string(page).map_err(error)?;
+            tab.view.evaluate_script(&format!("(()=>{{if(location.href!=={source})return;const a=document.createElement('a');a.href={url};a.download='';a.click()}})()")).map_err(error)?;
+        }
+        #[cfg(target_os = "macos")]
+        self.start_webkit(tab, root, rules, address)?;
+        Ok(())
     }
 
     pub(super) fn forget(&self, id: &str) -> Result<(), String> {

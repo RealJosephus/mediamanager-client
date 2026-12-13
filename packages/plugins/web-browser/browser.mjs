@@ -202,20 +202,23 @@ export async function openWorkspace(_values, context) {
       }
       if (changed || moved || tab.needsSave) { await save(); tab.needsSave = false; }
     } else if (changed) tab.needsSave = true;
+    if (panel === 'context' && (tab.loading || contextMenu && tab.url !== contextMenu.page)) show();
     if (hit && !panel && !popups.length) {
       show('context');
-      contextMenu = hit;
+      contextMenu = { ...hit, page: tab.url };
     }
     if (!permissions.some(rule => rule.origin === new URL(tab.url).origin && !rule.popups)) {
       for (const url of popups) await open(url, tab.tabId);
     }
   }
 
-  async function transfers() {
+  async function transfers(checkFiles = false) {
     const incoming = await engine.listDownloads(activeProfileId);
     let dirty = false;
     for (const item of incoming) {
+      if (item.profileId !== activeProfileId) continue;
       const previous = downloads.find(row => row.id === item.id);
+      if (previous?.status === 'missing' && item.status === 'completed') continue;
       if (!previous) {
         downloads.unshift({ ...item, startedAt: Date.now() });
         dirty = true;
@@ -228,6 +231,24 @@ export async function openWorkspace(_values, context) {
       if (item.status === 'downloading' && !incoming.some(row => row.id === item.id)) {
         item.status = 'failed';
         dirty = true;
+      }
+    }
+    if (checkFiles && engine.downloadFiles) {
+      const completed = downloads.filter(row => row.status === 'completed' || row.status === 'missing');
+      for (let offset = 0; offset < completed.length; offset += 128) {
+        const batch = completed.slice(offset, offset + 128);
+        const files = await engine.downloadFiles(activeProfileId, batch.map(row => row.id));
+        for (const item of batch) {
+          const file = files.find(row => row.id === item.id);
+          const intact = file && file.fileName === item.fileName && file.receivedBytes === item.receivedBytes;
+          const status = intact ? 'completed' : 'missing';
+          const playableInClient = !!(intact && file.playableInClient);
+          const readableInClient = !!(intact && file.readableInClient);
+          if (item.status !== status || item.playableInClient !== playableInClient || item.readableInClient !== readableInClient) {
+            Object.assign(item, { status, playableInClient, readableInClient });
+            dirty = true;
+          }
+        }
       }
     }
     if (dirty) await write('downloads', downloads);
@@ -253,6 +274,7 @@ export async function openWorkspace(_values, context) {
       }
       case 'panel':
         if (data.name === 'context' && !tab) throw Error('This tab has closed');
+        if (data.name === 'downloads') await transfers(true);
         show(data.name);
         if (panel === 'privacy' && engine.dataRemoval?.siteScope === 'record') sites = await engine.listWebDataSites(activeProfileId);
         break;
@@ -436,7 +458,7 @@ export async function openWorkspace(_values, context) {
         adblockPaused: t.adblockPaused, scriptsPaused: t.scriptsPaused, crashed: t.crashed, video: t.video })) };
     return { ...state, controls: controls(state, { panel, query, folder, editId, finding, findText, search,
       engines: Object.keys(engines), namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
-      removal: engine.dataRemoval, sites, cleared, contextMenu, bookmarkTarget, permissions, scripts, filters: filters?.snapshot(), locale: context.locale }) };
+      downloadTargets: engine.downloadTargets, removal: engine.dataRemoval, sites, cleared, contextMenu, bookmarkTarget, permissions, scripts, filters: filters?.snapshot(), locale: context.locale }) };
   }
 
   await switchProfile('default');

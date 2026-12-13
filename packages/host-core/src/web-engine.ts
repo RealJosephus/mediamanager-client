@@ -1,4 +1,4 @@
-import type { UiFieldValue, ScopedStorage, WebDataRemoval, WebEngineController, WebEngineProfile, WebEngineTabViewport, WorkspaceDownloadItem } from '@mediamanager/plugin-sdk';
+import type { UiFieldValue, ScopedStorage, WebDataRemoval, WebEngineController, WebEngineProfile, WebEngineTabViewport, WorkspaceDownloadItem, WorkspaceDownloadFile } from '@mediamanager/plugin-sdk';
 import type { ScriptProfile } from './web-scripts.ts';
 import type { ViewportPolicy } from './web-viewport.ts';
 
@@ -10,6 +10,7 @@ export interface WebEngineTransport {
   clear(slotId: string): Promise<void>;
   namedProfiles: boolean;
   privateProfiles?: boolean;
+  downloadTargets?: WebEngineController['downloadTargets'];
   dataRemoval?: WebDataRemoval;
   documentScripts?(profile: WebEngineProfile, store: ScopedStorage): Promise<ScriptProfile>;
   viewportPolicy?: ViewportPolicy;
@@ -73,7 +74,7 @@ export function bindWebEngine(engine: WebEngineController, signal: AbortSignal,
   }, { once: true });
   const granted: WebEngineController = {
     backend: engine.backend, namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
-    dataRemoval: engine.dataRemoval,
+    dataRemoval: engine.dataRemoval, downloadTargets: engine.downloadTargets,
     setSitePermissions: (...args) => grant(() => engine.setSitePermissions(...args)),
     listWebDataSites: id => grant(() => engine.listWebDataSites(id)),
     clearWebData: (...args) => grant(() => engine.clearWebData(...args)),
@@ -105,6 +106,7 @@ export function bindWebEngine(engine: WebEngineController, signal: AbortSignal,
       for (const [tab, profile] of views) if (profile !== id) views.delete(tab);
     }),
   };
+  if (engine.downloadFiles) granted.downloadFiles = (...args) => grant(() => engine.downloadFiles!(...args));
   if (engine.setDomainShields) granted.setDomainShields = (...args) => grant(() => engine.setDomainShields!(...args));
   if (engine.setFilterRules) granted.setFilterRules = text => grant(() => engine.setFilterRules!(text));
   if (engine.listUserscripts) granted.listUserscripts = id => grant(() => engine.listUserscripts!(id));
@@ -128,6 +130,8 @@ export async function createWebEngine(transport: WebEngineTransport) {
   const profiles = new Map<string, WebEngineProfile>();
   const stores = new Map<string, ScopedStorage>();
   const tabs = new Map<string, WebEngineTabViewport>();
+  const hits = new Map<string, { page: string; urls: Set<string> }>();
+  const deniedDownloads = new Map<string, Set<string>>();
   const scriptProfiles = new Map<string, ScriptProfile>();
   async function scripts(id: string) {
     const profile = profiles.get(id);
@@ -236,6 +240,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
     namedProfiles: transport.namedProfiles,
     privateProfiles: transport.privateProfiles === true,
     dataRemoval: removal,
+    downloadTargets: policy ? undefined : transport.downloadTargets,
     async setSitePermissions(profileId, rules) {
       if (!Array.isArray(rules)) throw Error('Invalid site permissions');
       const seen = new Set<string>();
@@ -246,6 +251,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
         return { origin, popups, downloads };
       });
       await transport.request({ operation: 'setSitePermissions', profile: partition(profileId), permissions });
+      deniedDownloads.set(profileId, new Set(permissions.filter(item => !item.downloads).map(item => item.origin)));
     },
     async listWebDataSites(profileId) {
       if (removal?.siteScope !== 'record') throw Error('Site records unavailable');
@@ -289,6 +295,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
         await transport.request({ operation: 'deleteProfile', profileId });
         for (const [id, view] of tabs) if (view.profileId === profileId) {
           transport.frames?.close(id);
+          hits.delete(id);
           tabs.delete(id);
         }
         scriptProfiles.get(profileId)?.shutdown();
@@ -302,6 +309,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
         exceptions.delete(profileId);
         profiles.delete(profileId);
         revoked.delete(profileId);
+        deniedDownloads.delete(profileId);
       } finally { removalPending.delete(profileId); }
     },
     async getProfileValue(profileId, name) { return store(profileId, name).get(name); },
@@ -370,6 +378,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
       return { ...view };
     },
     async navigateTab(tabId, url) {
+      hits.delete(tabId);
       const view = { ...tab(tabId), url: destination(url), title: '', loading: true, video: undefined };
       view.adblockPaused = paused(view.profileId, view.url);
       view.scriptsPaused = scriptProfiles.get(view.profileId)?.paused(view.url) ?? false;
@@ -401,10 +410,13 @@ export async function createWebEngine(transport: WebEngineTransport) {
         } else view.video = await transport.frames.inspect(tabId);
       }
       tabs.set(tabId, view);
+      const hit = !state.crashed && !state.loading && contextMenu ? {
+        link: hitAddress(contextMenu.link), media: hitAddress(contextMenu.media),
+      } : undefined;
+      if (state.crashed || state.loading || hits.get(tabId)?.page !== view.url) hits.delete(tabId);
+      if (hit) hits.set(tabId, { page: view.url, urls: new Set([hit.link, hit.media].filter((url): url is string => !!url)) });
       return { view: { ...view }, popups: state.crashed ? [] : popups.map(target).filter(url => !policy || policy.accepts(url)),
-        contextMenu: !state.crashed && contextMenu ? {
-          link: hitAddress(contextMenu.link), media: hitAddress(contextMenu.media),
-        } : undefined };
+        contextMenu: hit };
     },
     async controlTab(tabId, command, text = '', backwards = false) {
       tab(tabId);
@@ -420,6 +432,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
       scriptProfiles.get(tab(tabId).profileId)?.close(tabId);
       transport.frames?.close(tabId);
       await transport.request({ operation: 'close', tabId });
+      hits.delete(tabId);
       tabs.delete(tabId);
     },
     async hibernateInactiveProfiles(activeProfileId) {
@@ -428,10 +441,20 @@ export async function createWebEngine(transport: WebEngineTransport) {
       for (const [id, owner] of scriptProfiles) if (id !== activeProfileId) owner.shutdown();
       for (const [id, view] of tabs) if (view.profileId !== activeProfileId) {
         transport.frames?.close(id);
+        hits.delete(id);
         tabs.delete(id);
       }
     },
   };
+  if (transport.downloadTargets) {
+    controller.downloadFiles = async (profileId, ids) => {
+      if (!profiles.has(profileId) || !Array.isArray(ids) || ids.length > 128 || ids.some(id => !validId(id))) {
+        throw Error('Invalid download selection');
+      }
+      const result = await transport.request<{ items: WorkspaceDownloadFile[] }>({ operation: 'downloadFiles', profileId, ids });
+      return result.items.filter(item => ids.includes(item.id));
+    };
+  }
   if (transport.frames) {
     const frames = transport.frames;
     controller.setFrameCaptureTarget = async (id, target) => {
@@ -460,6 +483,18 @@ export async function createWebEngine(transport: WebEngineTransport) {
   return {
     controller: Object.freeze(controller),
     shaderPreferences,
+    async downloadTarget(tabId: string, url: string) {
+      const current = tab(tabId), hit = hits.get(tabId), address = target(url);
+      const permissions = deniedDownloads.get(current.profileId);
+      if (!controller.downloadTargets || visible !== tabId || current.crashed || current.loading ||
+          !hit?.urls.has(address) || current.url !== hit.page) throw Error('The selected item has changed');
+      const origin = new URL(address).origin, page = new URL(hit.page).origin;
+      if (permissions?.has(page) || permissions?.has(origin) || controller.downloadTargets === 'same-origin' && page !== origin) {
+        throw Error('Download unavailable for this site');
+      }
+      await transport.request({ operation: 'downloadTarget', tabId, url: address, page: hit.page });
+      if (hits.get(tabId) === hit) hits.delete(tabId);
+    },
     ownsTab: (tabId: string, profileId: string) => tabs.get(tabId)?.profileId === profileId,
     ownsProfile: (id: string) => profiles.has(id),
     async present(tabId?: string, bounds?: ViewportBounds, occluded = !tabId) {

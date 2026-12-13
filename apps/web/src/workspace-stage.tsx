@@ -186,6 +186,10 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, susp
         setConfirm({ action: { id: action.id, label: 'Copy address', copyAddress: url.href,
           confirmation: 'Copy this address to the clipboard? ' + url.href } });
       } catch { setError('Invalid address'); }
+    } else if (action.pageDownload) {
+      const transfer = action.pageDownload;
+      if (transfer.tabId !== tabId || !owner.current?.downloadTarget) return;
+      setConfirm({ action: { ...action, confirmation: 'Download this file to your device? ' + transfer.url }, data });
     } else if (action.download) {
       const confirmation = action.download.operation === 'delete'
         ? 'Permanently delete this downloaded file from the device?' : 'Pause this page and play the downloaded file?';
@@ -203,6 +207,13 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, susp
       try { await navigator.clipboard.writeText(action.copyAddress); setError(''); }
       catch { setError('Could not write to the clipboard'); }
       return;
+    }
+    if (action.pageDownload) {
+      if (!owner.current?.downloadTarget || action.pageDownload.tabId !== tabId) {
+        setError('Page changed. Choose the file again.'); return;
+      }
+      try { await owner.current.downloadTarget(tabId, action.pageDownload.url); }
+      catch (reason) { setError(String(reason)); return; }
     }
     if (file) {
       try {

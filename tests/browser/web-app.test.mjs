@@ -1614,7 +1614,8 @@ test('native workspace covers a playing tab and restores its downloads after an 
       if (method !== 'web_engine') throw Error('Unsupported ' + method);
       entries.push(r);
       switch (r.operation) {
-        case 'capabilities': return { namedProfiles: true, privateProfiles: false, documentScripts: true };
+        case 'capabilities': return { namedProfiles: true, privateProfiles: false, documentScripts: true, downloadTargets: 'http' };
+        case 'downloadFiles': return { items: r.ids.map(id => ({ id, fileName: 'Sample.mp4', receivedBytes: 1200, playableInClient: true })) };
         case 'scriptExchange': {
           if (!r.text.startsWith('typeof _video')) return {};
           const input = r.text.match(/\((\{.*\})\):null$/)?.[1];
@@ -1630,6 +1631,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
         case 'find': matches = r.backwards ? { query: r.text, found: true } : { query: r.text, total: 3, current: 1 }; return;
         case 'clearMatches': matches = undefined; return;
         case 'read': return { url: pages.get(r.tabId), title: 'The current page', loading: false, matches,
+          contextMenu: window.menu?.shift(),
           canGoBack: false, canGoForward: false, popups: [] };
         case 'close': pages.delete(r.tabId); return;
         case 'playDownload': title = 'Sample.mp4'; return;
@@ -1721,6 +1723,16 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.evaluate(() => document.querySelector('.workspace-surface').style.transform = 'translateY(12px)');
   await page.waitForFunction(y => window.operations.filter(call => call.operation === 'present').at(-1)?.bounds?.y === y, open.bounds.y + 18);
   await page.evaluate(() => document.querySelector('.workspace-surface').style.removeProperty('transform'));
+  await page.evaluate(() => { window.menu = [{ link: 'https://downloads.test/album', media: 'https://downloads.test/Sample.mp4' }]; });
+  await button('Download media').click();
+  await button('Cancel').click();
+  assert.equal(await page.evaluate(() => window.operations.some(call => call.operation === 'downloadTarget')), false);
+  await button('Download media').click();
+  await button('Confirm').click();
+  await page.getByRole('dialog', { name: 'Downloads' }).waitFor();
+  assert.equal(await page.evaluate(() => window.operations.find(call => call.operation === 'downloadTarget')?.url),
+    'https://downloads.test/Sample.mp4');
+  await page.keyboard.press('Escape');
   await button('More').click();
   await button('Downloads (1)').click();
   const play = button('Play in player');

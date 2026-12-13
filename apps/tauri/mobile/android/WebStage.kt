@@ -77,6 +77,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             return JSObject().apply {
                 put("namedProfiles", multipleProfiles)
                 put("privateProfiles", false)
+                put("downloadTargets", "http")
                 put("documentScripts", WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
                 // Legacy WebViews expose only the process default store. Never
                 // grant a workspace permission to erase that entire store.
@@ -620,6 +621,28 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 permissions.remove(profile)
                 filterExceptions.remove(profile)
                 closed.add(profile)
+            }
+            "downloadTarget" -> {
+                val source = tab()
+                val address = data.getString("url")
+                val page = data.getString("page")
+                check(visible == key && !source.loading && source.sites == null && source.view.url == page &&
+                    allowed(address) && allows(source.profile, page) && allows(source.profile, address))
+                val cookies = if (multipleProfiles) WebViewCompat.getProfile(source.view).cookieManager else CookieManager.getInstance()
+                files(source.profile).start(source.view, cookies, address, null, null, null, -1L)
+            }
+            "downloadFiles" -> {
+                val ids = data.getJSONArray("ids")
+                require(ids.length() <= 128)
+                val items = JSONArray()
+                val transfers = files(profile)
+                for (index in 0 until ids.length()) {
+                    val id = ids.getString(index)
+                    val file = runCatching { transfers.resolve(id) }.getOrNull() ?: continue
+                    items.put(JSONObject().put("id", id).put("fileName", file.name).put("receivedBytes", file.length())
+                        .put("playableInClient", WebTransfers.playable(file)).put("readableInClient", WebTransfers.readable(file)))
+                }
+                response.put("items", items)
             }
             "downloads" -> response.put("items", transfers[profile]?.items() ?: JSONArray())
             "forgetDownload" -> transfers[profile]?.forget(id)

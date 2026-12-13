@@ -320,7 +320,7 @@ test('a context menu uses the last trusted hit once and cannot promote privilege
   hit = { link: 'https://example.org/detail', media: 'https://tauri.localhost/private' };
   const menu = (await session.getSnapshot()).controls!.panel!;
   assert.equal(menu.title, 'Page actions');
-  assert.deepEqual(menu.rows.map(row => row.title), ['Link', 'Page']);
+  assert.deepEqual(menu.rows.map(row => row.title), ['Link']);
   const link = menu.rows[0]!;
   assert.equal(link.actions.find(action => action.copyAddress)?.copyAddress, 'https://example.org/detail');
   const edit = link.actions.find(action => action.id === 'edit')!;
@@ -667,5 +667,65 @@ test('a typed HTTP address on a non-default port retains its protocol and port',
   const page = await session.executeAction('go', { address });
   assert.equal(pages.get(page.activeTabId!)?.url, address);
   assert.equal(page.controls?.chrome?.omnibox?.security, 'http');
+  await session.dispose();
+});
+
+test('only the foreground hit can trigger a confirmed download and both origins must allow it', async () => {
+  const { transport, commands, pages } = environment();
+  transport.downloadTargets = 'http';
+  const send = transport.request;
+  const url = 'https://cdn.example/movie.mp4', page = 'https://watch.example/clip';
+  const other = 'https://watch.example/season';
+  transport.request = async <T>(command: Record<string, unknown>) => {
+    const reply = await send<T>(command);
+    return command.operation === 'read' ? { ...reply, contextMenu: { media: url, link: other } } : reply;
+  };
+  const host = await createWebEngine(transport);
+  const api = host.controller;
+  const { tabId } = await api.openTab({ url: page });
+  await host.present(tabId, { x: 0, y: 0, width: 400, height: 600 });
+  await assert.rejects(host.downloadTarget(tabId, url), /changed/);
+  await api.readTab(tabId);
+  await host.present(tabId, undefined, true);
+  await assert.rejects(host.downloadTarget(tabId, url + '?query=1'), /changed/);
+  for (const uri of [url, page]) {
+    await api.setSitePermissions('default', [{ origin: new URL(uri).origin, downloads: false, popups: true }]);
+    await assert.rejects(host.downloadTarget(tabId, url), /unavailable/);
+  }
+  await api.setSitePermissions('default', []);
+  await host.downloadTarget(tabId, url);
+  assert.deepEqual(commands.at(-1), { operation: 'downloadTarget', tabId, page, url });
+  await assert.rejects(host.downloadTarget(tabId, url), /changed/);
+  await api.readTab(tabId);
+  await api.navigateTab(tabId, other);
+  await assert.rejects(host.downloadTarget(tabId, other), /changed/);
+  assert.equal(pages.get(tabId)?.url, other);
+  await api.closeTab(tabId);
+  const { session } = await packaged({ ...transport, downloadTargets: 'same-origin' });
+  await session.executeAction('go', { address: page });
+  const panel = (await session.getSnapshot()).controls?.panel;
+  assert.equal(panel?.rows[0]?.actions.find(action => action.pageDownload)?.pageDownload?.url, other);
+  assert.equal(panel?.rows[1]?.actions.some(action => action.pageDownload), false);
+  await session.dispose();
+});
+
+test('completed transfers are reconciled by handle, name and byte length after a cold launch', async () => {
+  const { transport, storage } = environment();
+  transport.downloadTargets = 'http';
+  const send = transport.request;
+  const record = { profileId: 'default', fileName: 'movie.mp4', url: 'https://media.example/movie',
+    status: 'completed', receivedBytes: 1200, playableInClient: true };
+  const files = ['a', 'b', 'c', 'd'].map(token => ({ ...record, id: token.repeat(32) }));
+  await storage('web-default').set('downloads', JSON.stringify(files));
+  transport.request = async <T>(command: Record<string, unknown>) => {
+    if (command.operation === 'downloadFiles') return { items: [
+      files[0], { ...files[1], fileName: 'other.mp4' }, { ...files[2], receivedBytes: 1 },
+    ] } as T;
+    return send<T>(command);
+  };
+  const { session } = await packaged(transport);
+  const menu = await session.executeAction('panel', { name: 'downloads' });
+  assert.deepEqual(menu.downloads.map(row => row.status), ['completed', 'missing', 'missing', 'missing']);
+  assert.deepEqual(menu.controls?.panel?.rows.map(row => row.actions.some(action => action.download)), [true, false, false, false]);
   await session.dispose();
 });

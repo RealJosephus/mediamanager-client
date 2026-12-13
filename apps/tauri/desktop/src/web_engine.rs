@@ -156,6 +156,15 @@ pub(super) enum Request {
         #[serde(flatten)]
         selection: data::Selection,
     },
+    DownloadTarget {
+        tab_id: String,
+        url: String,
+        page: String,
+    },
+    DownloadFiles {
+        profile_id: String,
+        ids: Vec<String>,
+    },
     Downloads {
         profile_id: String,
     },
@@ -797,12 +806,12 @@ impl SystemWebViewBackend {
         match request {
             Capabilities if !named_stores() => {
                 return Ok(
-                    json!({"privateProfiles": true, "namedProfiles": false, "documentScripts": true}),
+                    json!({"downloadTargets": downloads::target_support(), "privateProfiles": true, "namedProfiles": false, "documentScripts": true}),
                 );
             }
             Capabilities => {
                 return Ok(
-                    json!({"privateProfiles": true, "namedProfiles": named_stores(), "documentScripts": true, "dataRemoval": data::capabilities()}),
+                    json!({"downloadTargets": downloads::target_support(), "privateProfiles": true, "namedProfiles": named_stores(), "documentScripts": true, "dataRemoval": data::capabilities()}),
                 );
             }
             WebDataSites { profile } => self.manage_data(window, profile, None, tx)?,
@@ -972,6 +981,22 @@ impl SystemWebViewBackend {
                 }
                 #[cfg(windows)]
                 let _ = key;
+            }
+            DownloadTarget { tab_id, url, page } => {
+                let tab = self.tab(&tab_id)?;
+                if self.visible.as_ref() != Some(&tab_id) {
+                    return Err("The selected tab has changed".into());
+                }
+                let root = downloads::directory(window, &self.key(&tab.profile)?)?;
+                let rules = self.rules.get(&tab.profile).ok_or("Profile closed")?;
+                self.transfers
+                    .get(&tab.profile)
+                    .ok_or("Profile closed")?
+                    .download_target(tab, &root, rules, &page, &url)?;
+            }
+            DownloadFiles { profile_id, ids } => {
+                let root = downloads::directory(window, &self.key(&profile_id)?)?;
+                return downloads::files(&root, ids);
             }
             Downloads { profile_id } => {
                 self.key(&profile_id)?;

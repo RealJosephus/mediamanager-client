@@ -62,7 +62,7 @@ function load(file: string): WorkspacePlugin['openWorkspace'] {
       worker.postMessage({ port: port2, program: new URL(file, document.baseURI).href, metadata: { deviceId, locale, appVersion }, values,
         canFetch: !!context.fetch,
         engine: engine && { backend: engine.backend, namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
-          dataRemoval: engine.dataRemoval,
+          dataRemoval: engine.dataRemoval, downloadTargets: engine.downloadTargets,
           methods: [...methods.keys()] },
       } satisfies WorkspaceStart, [port2]);
     } catch (reason) { close(); throw reason; }
@@ -92,7 +92,7 @@ function scopedStorage(host: LibraryHost, pluginId: string, slotId: string): Sco
 export async function nativeWorkspaces(host: LibraryHost) {
   const entries = discoverWorkspaces(load);
   if (!entries.length) return;
-  const capabilities = await invoke<{ namedProfiles: boolean; privateProfiles?: boolean; dataRemoval?: WebDataRemoval; documentScripts?: boolean }>('web_engine', { request: { operation: 'capabilities' } })
+  const capabilities = await invoke<{ namedProfiles: boolean; privateProfiles?: boolean; downloadTargets?: 'same-origin' | 'http'; dataRemoval?: WebDataRemoval; documentScripts?: boolean }>('web_engine', { request: { operation: 'capabilities' } })
     .catch(() => undefined);
   const options = { availableHostCapabilities: new Set<'webEngine'>(capabilities ? ['webEngine'] : []),
     fetchSource: (base: string, pluginId: string): SourceFetch => async input => {
@@ -152,6 +152,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
           request: stage.request,
           namedProfiles: capabilities.namedProfiles,
           privateProfiles: capabilities.privateProfiles,
+          downloadTargets: capabilities.downloadTargets,
           dataRemoval: capabilities.dataRemoval,
           documentScripts: capabilities.documentScripts ? async (profile, store) => {
             const { createScriptProfile } = await import('@mediamanager/host-core/web-scripts');
@@ -177,6 +178,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
             else await update();
           },
           mediaBlocked: media?.blocked,
+          downloadTarget: engine?.downloadTarget,
           async resume() {
             if (!stage) throw Error('This stage has closed');
             await stage.resume();

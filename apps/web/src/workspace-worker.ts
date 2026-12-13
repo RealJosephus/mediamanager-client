@@ -7,7 +7,7 @@ export interface WorkspaceStart {
   program: string;
   canFetch: boolean;
   metadata: { deviceId: string; locale: string; appVersion: string };
-  engine?: { backend: string; namedProfiles: boolean; privateProfiles: boolean; dataRemoval?: WebDataRemoval; methods: string[] };
+  engine?: { backend: string; namedProfiles: boolean; privateProfiles: boolean; downloadTargets?: 'same-origin' | 'http'; dataRemoval?: WebDataRemoval; methods: string[] };
   values: SourcePluginFieldValues;
 }
 
@@ -26,7 +26,7 @@ self.onmessage = ({ data: { port, program, metadata, engine, values, canFetch } 
   }, stop);
   const webEngine = engine && Object.freeze({
     backend: engine.backend, namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
-    dataRemoval: engine.dataRemoval,
+    dataRemoval: engine.dataRemoval, downloadTargets: engine.downloadTargets,
     ...Object.fromEntries(engine.methods.map(name => [name, (...args: unknown[]) => channel.call('engine', name, ...args)])),
   });
   const fetchText: SourceFetch | undefined = canFetch ? async (input, init) => {
