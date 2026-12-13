@@ -1002,7 +1002,9 @@ test('positions bitmap and styled subtitles inside an anamorphic software pictur
       const deadline = Date.now() + 7000;
       let geometry;
       do {
-        const { data, width, height } = PNG.sync.read(await page.locator('.surface').screenshot({ style: '.player-drawer { visibility: hidden !important }' }));
+        const { data, width, height } = PNG.sync.read(await page.locator('.surface').screenshot({
+          style: '.stage > :is(.player-strip, .player-drawer, .controls) { visibility: hidden !important }',
+        }));
         const blue = [], white = [];
         for (let y = 0; y < height; y++) {
           const edge = (y * width + 2) * 4;
@@ -1020,6 +1022,7 @@ test('positions bitmap and styled subtitles inside an anamorphic software pictur
       t.diagnostic(JSON.stringify(geometry));
     }
   }
+  await closePanel(page);
   await page.getByRole('button', { name: 'Stop playback' }).click();
 });
 
@@ -1271,7 +1274,6 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
       await delay.fill('0');
     }
     await chooseTrack(group, 'Film.en.ass'); await pixels(true);
-    await closePanel(page);
     const stop = page.getByRole('button', { name: 'Stop playback' });
     if (route === 'direct') {
       await chooseTrack(group, 'Film.ja.mks');
@@ -1279,9 +1281,10 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
       await pixels(true);
       const workers = page.workers().filter(bitmapWorker);
       assert.equal(workers.length, 1);
+      await closePanel(page);
       await Promise.all([workers[0].waitForEvent('close'), stop.click()]);
       await page.locator('.bitmap-subtitles').waitFor({ state: 'detached' });
-    } else await stop.click();
+    } else { await closePanel(page); await stop.click(); }
     await page.locator('canvas.JASSUB').waitFor({ state: 'detached' });
     if (subtitleUrl) assert.equal(await page.evaluate(url => fetch(url).then(() => true, () => false), subtitleUrl), false);
     if (route === 'offline') await context.setOffline(false);

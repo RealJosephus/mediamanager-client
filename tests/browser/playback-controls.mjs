@@ -49,8 +49,14 @@ export async function outputTone(page, frequency) {
 
 export async function closePanel(page) {
   const panel = page.locator('[data-player-drawer="open"]');
-  if (await panel.count()) await panel.getByRole('button', { name: 'Close playback panel' }).click();
-  await panel.waitFor({ state: 'detached' });
+  if (!await panel.count()) return;
+  const drawer = await panel.elementHandle();
+  try {
+    await panel.getByRole('button', { name: 'Close playback panel' }).click();
+    await panel.waitFor({ state: 'detached' });
+    // The drawer can still cover video pixels during its exit transition.
+    await drawer.waitForElementState('hidden');
+  } finally { await drawer.dispose(); }
 }
 
 export async function openPanel(page, group) {
