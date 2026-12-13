@@ -228,5 +228,6 @@
   "expired": "Your session has expired. Sign in again.",
   "forbidden": "This account does not have access.",
   "responseError": "The server returned an unexpected response.",
-  "requestError": "The request failed. Check the server address and connection."
+  "requestError": "The request failed. Check the server address and connection.",
+  "differentIdentity": "That sign-in belongs to a different server or account. Your saved connection is unchanged."
 }

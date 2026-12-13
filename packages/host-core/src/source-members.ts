@@ -7,6 +7,7 @@ type SessionContract = {
 export const sourceMembers = {
   serverId: 'value', serverName: 'value', address: 'value', userId: 'value', username: 'value', playable: 'value',
   accountKind: 'value', isApiKeyAdmin: 'value', deliveryModes: 'value', websocketUrl: 'value', realtime: 'value', seriesTimeBasis: 'value',
+  searchCatalog: 'method', recordSearch: 'method',
   presentation: 'method', fetchPage: 'method', libraryPage: 'method', homeEditor: 'method',
   editHome: 'method', updatePresentation: 'method', setPlayed: 'method', hideFromResume: 'method',
   approveDeviceSignIn: 'method', browseMovies: 'method', browseSeries: 'method', catalogDetails: 'method', seriesSeasons: 'method',

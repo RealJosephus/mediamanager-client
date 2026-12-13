@@ -174,3 +174,22 @@ test('late row responses cannot cross a layout revision even when the row ID is 
   delayed.resolve(Response.json({ Items: [showCard] }));
   await assert.rejects(first, /configuration-changed/);
 });
+
+test('search suggestions and recent selections are scoped to a confirmed revision', async () => {
+  const local = await fixture(mediaManager), server = await fixture(emby, { version: '4.10.0.5', sections: [] });
+  const a = await local.session.presentation!({ television: false });
+  await local.session.searchCatalog!(a.revision, { text: '', offset: 0, limit: 48 });
+  assert.equal(local.calls.at(-1)?.query.get('Limit'), '20');
+  assert.equal(local.calls.at(-1)?.query.get('SortBy'), 'IsFavoriteOrLiked,Random');
+  await assert.rejects(local.session.recordSearch!(a.revision, [episode], true), /forbidden/);
+  const b = await server.session.presentation!({ television: false });
+  assert.equal(b.search?.empty, 'recent');
+  await server.session.searchCatalog!(b.revision, { text: '', offset: 0, limit: 48 });
+  assert.equal(server.calls.at(-1)?.query.get('WasSearched'), 'true');
+  await server.session.recordSearch!(b.revision, [episode], false);
+  assert.deepEqual(server.calls.at(-1)?.body, { Ids: [episode], WasSearched: false });
+  await assert.rejects(server.session.recordSearch!(b.revision, [show], true), /forbidden/);
+  const before = server.calls.length;
+  await assert.rejects(server.session.searchCatalog!(b.revision, { text: 'https://private.invalid/?key=secret', offset: 0, limit: 48 }), /request/);
+  assert.equal(server.calls.length, before);
+});

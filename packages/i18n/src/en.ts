@@ -1,16 +1,22 @@
 import admin from './en-US/admin.json' with { type: 'json' };
 import errors from './en-US/errors.json' with { type: 'json' };
+import catalog from './en-US/catalog.json' with { type: 'json' };
 import common from './en-US/common.json' with { type: 'json' };
 import danmaku from './en-US/danmaku.json' with { type: 'json' };
+import home from './en-US/home.json' with { type: 'json' };
 import library from './en-US/library.json' with { type: 'json' };
 import player from './en-US/player.json' with { type: 'json' };
 import vr from './en-US/vr.json' with { type: 'json' };
 
-export const english = { common, danmaku, library, player, vr, admin, errors };
+export const english = { common, catalog, danmaku, home, library, player, vr, admin, errors };
 type Namespace = keyof typeof english;
 export type MessageKey = { [N in Namespace]: `${N}:${keyof typeof english[N] & string}` }[Namespace];
 
 export const messageFields = {
+  'catalog:shown': ["count"],
+  'home:moreActions': ["name"],
+  'home:preferredChanged': ["name"],
+  'home:fromSource': ["name"],
   'admin:back': ["name"],
   'admin:plugin': ["origin"],
   'admin:increase': ["name"],

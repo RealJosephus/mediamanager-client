@@ -61,3 +61,24 @@ test('resume wins over next up only for the same slot, item and version, even if
   pages.set(rows[1]!.sources[1]!.key, { next: 0, entries: [], failed: 'network' });
   assert.equal(populateRows(rows, pages, true)[1]?.failed[0]?.slot.slotId, 'b');
 });
+
+test('moving default home blocks preserves their effective contents and unidentified slots stay in place', async () => {
+  const { fixedReorder } = await import('../../packages/app-state/src/home-editor.ts');
+  const blocks = fixedReorder([
+    { id: '0', value: 'default', defaultValue: 'libraries' }, { id: '1', value: 'default', defaultValue: 'resume-video' },
+    { id: '2', value: 'unknown' },
+  ], 0, 1);
+  assert.deepEqual(blocks.map(row => [row.id, row.value]), [['0', 'resume-video'], ['1', 'libraries'], ['2', 'unknown']]);
+});
+
+test('paging uses provider cursors after deduplication, and repeated nonadvancing pages stop auto paging', async () => {
+  const { acceptPage } = await import('../../packages/app-state/src/catalog.ts');
+  const first = acceptPage(undefined, { entries: [card('one')], next: 40 }, 0, false);
+  const second = acceptPage(first, { entries: [card('one'), card('two')], next: 80 }, 40, false);
+  assert.equal(second.entries.length, 2);
+  assert.equal(second.next, 80);
+  const stuck = { entries: [card('two')], next: 80 };
+  const again = acceptPage(second, stuck, 80, false);
+  assert.equal(again.failed, undefined);
+  assert.equal(acceptPage(again, stuck, 80, false).failed, 'stalled');
+});

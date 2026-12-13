@@ -108,6 +108,7 @@ export function libraryView(row, config, prefs, variant, root) {
     posterUrl: image(root, id, 'Primary', row.ImageTags?.Primary, 720),
     thumbUrl: image(root, id, 'Thumb', row.ImageTags?.Thumb, 720) ?? image(root, id, 'Backdrop', row.BackdropImageTags?.[0], 720),
     excludeFromHome: included(row, config.LatestItemsExcludes),
+    canSetLanding: variant || kind !== 'music-videos', canFilterHdr: variant,
     canHide: variant || row.Type === 'Channel' || ['collections', 'playlists'].includes(kind),
     canGroup: !variant && ['movies', 'series', 'mixed'].includes(kind), grouped: included(row, config.GroupedFolders),
     hidden: included(row, config.MyMediaExcludes) };

@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { createLibraryHub } from './library.ts';
 
 type Hub = ReturnType<typeof createLibraryHub>;
-export type HomeClient = Pick<Hub, 'presentation' | 'fetchPage' | 'homeStructure' | 'libraryPage' | 'homeEditor'
+export type HomeClient = Pick<Hub, 'presentation' | 'fetchPage' | 'homeStructure' | 'searchCatalog' | 'recordSearch' | 'libraryPage' | 'homeEditor'
   | 'editHome' | 'updatePresentation' | 'setPlayed' | 'hideFromResume' | 'setFavorite'>;
 export type ConnectionOverview = Awaited<ReturnType<Hub['connectionOverview']>>;
 

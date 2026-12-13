@@ -57,6 +57,8 @@ export interface SourceLibraryView {
   posterUrl?: string;
   thumbUrl?: string;
   excludeFromHome: boolean;
+  canSetLanding?: boolean;
+  canFilterHdr?: boolean;
   canHide?: boolean;
   canGroup?: boolean;
   hidden?: boolean;
@@ -141,7 +143,16 @@ export interface SourceDisplaySettings {
   rememberSubtitles?: boolean;
   seriesDisplay?: SourceLibraryViewConfig['seriesDisplay'];
 }
+export type SourceSearchGroup = 'movies' | 'series' | 'episodes' | 'persons' | 'studios' | 'artists' | 'albums'
+  | 'songs' | 'books' | 'videos' | 'channels' | 'programs';
+export interface SourceSearchRequest {
+  group?: SourceSearchGroup;
+  text: string;
+  offset: number;
+  limit: number;
+}
 export interface SourcePresentation {
+  search?: { groups: readonly SourceSearchGroup[]; empty: 'recent' | 'suggestions' | 'none'; shortTermHint: boolean };
   revision: string;
   home: SourceHomeLayout;
   library: SourceLibraryViewConfig;
@@ -184,6 +195,8 @@ export interface SourcePresentationContract {
   presentation(request: SourcePresentationRequest): Promise<SourcePresentation>;
   fetchPage(revision: string, sectionId: string, offset: number): Promise<SourceCardPage>;
   libraryPage(revision: string, query: SourceLibraryRequest): Promise<SourceCardPage>;
+  searchCatalog(revision: string, query: SourceSearchRequest): Promise<SourceCardPage>;
+  recordSearch(revision: string, ids: readonly string[], selected: boolean): Promise<void>;
   homeEditor(revision: string): Promise<SourceHomeEditor>;
   editHome(revision: string, change: SourceHomeEdit): Promise<SourcePresentation>;
   updatePresentation(revision: string, patch: SourcePresentationPatch): Promise<SourcePresentation>;

@@ -2,6 +2,7 @@
 import { checkedId, included, key, libraryView, mediaCard, record, validId } from './presentation-cards.mjs';
 import { fetchSection, fixedBlocks, homeChoices, homePlan, serverBlock, storedType } from './home-layout.mjs';
 import { changes, completeSlots, readSettings } from './presentation-settings.mjs';
+import { searchable, searchItems } from './search-query.mjs';
 import { fetchLibrary } from './library-query.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePresentationContract} Contract */
@@ -94,6 +95,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const settings = readSettings(config, prefs, variant);
     /** @type {Presentation} */
     const model = {
+      search: searchable(views, live, variant, variant && atLeast(version, '4.10.0.5')),
       revision: String(epoch), administrator: policy.IsAdministrator === true,
       home: { format: server ? 'dynamic' : 'fixed', sections: plan.sections, allDisabled: plan.allDisabled },
       library: { views, inlineSpecials: config.DisplaySpecialsWithinSeasons === true,
@@ -110,7 +112,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       if (policy.EnableMediaPlayback === false) card.playable = false;
       return card;
     }
-    return { model, dictionary, config, prefs, sources, views, settings, server, options, supportsNextUpOptions, plan, map };
+    return { model, searchableItems: new Set(), dictionary, config, prefs, sources, views, settings, server, options, supportsNextUpOptions, plan, map };
   }
   /** @param {string} revision */
   function check(revision) {
@@ -149,6 +151,25 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       hideMissing: state.model.library.hideMissingEpisodes, hidePlayed: state.config.HidePlayedInSuggestions === true });
     check(revision);
     return page;
+  };
+
+  /** @type {Contract['searchCatalog']} */
+  const searchCatalog = async (revision, query) => {
+    const state = check(revision), search = state.model.search;
+    if (!search) throw new Error('unsupported');
+    const page = await searchItems({ variant, userId, query, search, hideMissing: state.model.library.hideMissingEpisodes, get, map: state.map });
+    check(revision);
+    if (search.empty === 'recent') for (const entry of page.entries) state.searchableItems.add(entry.id);
+    return page;
+  };
+
+  /** @type {Contract['recordSearch']} */
+  const recordSearch = async (revision, ids, selected) => {
+    const state = check(revision);
+    if (state.model.search?.empty !== 'recent' || !ids.length || typeof selected !== 'boolean' ||
+        ids.some(id => !state.searchableItems.has(id))) throw new Error('forbidden');
+    await post(accountPath + '/SearchedItems', { Ids: ids, WasSearched: selected });
+    check(revision);
   };
 
   /** @type {Contract['homeEditor']} */
@@ -251,5 +272,5 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   const hideFromResume = async (itemId, hide) => {
     await request(accountPath + '/Items/' + encodeURIComponent(checkedId(itemId)) + '/HideFromResume?Hide=' + String(hide), { method: 'POST' });
   };
-  return { presentation, fetchPage, libraryPage, homeEditor, editHome, updatePresentation, setPlayed, ...variant ? { hideFromResume } : {} };
+  return { presentation, fetchPage, libraryPage, searchCatalog, recordSearch, homeEditor, editHome, updatePresentation, setPlayed, ...variant ? { hideFromResume } : {} };
 }

@@ -20,7 +20,7 @@ import {
   type SourceSeriesDetail, type SourceSession, type SourceVideoDetail, type UiSchemaDocument, type SourceRealtimeConnection,
 } from '@mediamanager/plugin-sdk';
 import { checkPreference, type LibraryPersistence, type PreferenceName } from '@mediamanager/sqlite-engine';
-import type { SourcePresentationRequest, SourceHomeView, SourcePresentationPatch, SourceHomeEdit, SourceLibraryRequest } from '@mediamanager/plugin-sdk';
+import type { SourcePresentationRequest, SourceHomeView, SourceSearchRequest, SourcePresentationPatch, SourceHomeEdit, SourceLibraryRequest } from '@mediamanager/plugin-sdk';
 import type { SourceRecordingEdit, SourceRecordingScheduleRequest } from '@mediamanager/plugin-sdk';
 
 export interface RealtimeSlot extends SourceRealtimeConnection { slotId: string }
@@ -791,6 +791,16 @@ export function createLibraryHub(
       const session = requirePlayable(slotId).session;
       if (!session.libraryPage) throw new Error('unsupported');
       return session.libraryPage(revision, query);
+    },
+    async searchCatalog(slotId: string, revision: string, query: SourceSearchRequest) {
+      const session = requirePlayable(slotId).session;
+      if (!session.searchCatalog || /(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(query.text)) throw new Error('unsupported');
+      return session.searchCatalog(revision, query);
+    },
+    async recordSearch(slotId: string, revision: string, ids: readonly string[], selected: boolean) {
+      const session = requirePlayable(slotId).session;
+      if (!session.recordSearch) throw new Error('unsupported');
+      return session.recordSearch(revision, ids, selected);
     },
     async homeEditor(slotId: string, revision: string) {
       const session = requirePlayable(slotId).session;
