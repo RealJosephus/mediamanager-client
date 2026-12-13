@@ -28,7 +28,7 @@ type Props = {
   open(entry: CatalogCard, action: 'open' | 'play' | 'series'): void;
   shelf(section: 'movie' | 'series' | 'resume' | 'next'): void;
   live?(): void; music?(): void; photos?(): void; books?(): void;
-  groups: ConnectionSlot[]; group(slotId: string): void;
+  groups: readonly ConnectionSlot[]; group(slotId: string): void;
 };
 function rowShape(view: SourceHomeView): SourceCardShape {
   return view === 'poster-cards' ? 'poster' : view === 'square-cards' ? 'square' : view === 'list' ? 'list' : 'landscape';
