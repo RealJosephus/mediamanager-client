@@ -705,6 +705,9 @@ impl SystemWebViewBackend {
                 self.tab(&id)?.hide(false)?;
                 self.detach_viewport();
                 self.visible = Some(id);
+                // focus_parent() targets the platform container. The sibling panel owns the
+                // dialog, keyboard shortcuts and accessibility focus while the page is covered.
+                let _ = AsRef::<tauri::Webview>::as_ref(window).set_focus();
                 return Ok(Value::Null);
             }
             let bounds = bounds.ok_or("Missing viewport bounds")?;

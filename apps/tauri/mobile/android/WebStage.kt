@@ -529,6 +529,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         val tab = tabs.getValue(key)
         if (occluded) {
             tab.cover()
+            panel.requestFocus()
             visible = key
             return
         }
