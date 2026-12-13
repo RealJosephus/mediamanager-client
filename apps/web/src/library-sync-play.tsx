@@ -16,7 +16,7 @@ type Props = { source: ReturnType<typeof openLibrarySource>; slot: ConnectionSlo
 export default function LibrarySyncPlay({ source, slot, seed, playback, close, api, room, visible, occupied }: Props) {
   const t = useMessages(), release = useRef<(() => Promise<boolean>) | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
-  useModal(dialog, undefined, visible);
+  useModal(dialog, undefined, visible, 'drawer');
   const view = useSyncPlayView(room, api, visible, seed);
   const { state, movie } = view;
   useEffect(() => {

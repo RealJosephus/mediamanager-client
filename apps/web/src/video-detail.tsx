@@ -15,9 +15,9 @@ type Source = ReturnType<typeof openLibrarySource>;
 type Item = LibraryMovie | LibrarySeries;
 type Open = (card: SourceMediaCard, button: HTMLButtonElement) => void;
 
-export function DetailSheet({ children, name, tools, busy }: { children: ReactNode; name: string; tools: ReactNode; busy: boolean }) {
+export function DetailSheet({ children, name, tools, busy, depth }: { depth: number; children: ReactNode; name: string; tools: ReactNode; busy: boolean }) {
   const panel = useRef<HTMLDialogElement>(null);
-  useModal(panel);
+  useModal(panel, undefined, true, 'detail', depth);
   function back() {
     const node = panel.current;
     if (!node || busy) return;

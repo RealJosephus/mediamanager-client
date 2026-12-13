@@ -110,7 +110,7 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
   const [active, focus] = useState(() => enabled.find(item => selected(item.value))?.value
     ?? (opening.fromEnd ? enabled.at(-1) : enabled[0])!.value);
   const current = enabled.some(item => item.value === active) ? active : enabled[0]!.value;
-  useModal(dialog, trigger);
+  useModal(dialog, trigger, true, 'selection');
   usePanelPlacement(dialog, trigger, opening.touch);
   useLayoutEffect(() => {
     const row = list.current?.querySelector<HTMLButtonElement>('button[tabindex="0"]');

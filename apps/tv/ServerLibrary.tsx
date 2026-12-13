@@ -1,3 +1,4 @@
+import { backStack } from '@mediamanager/app-state/back-stack';
 import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { openTvGroup } from './group-connection';
 import { useListNavigation } from '@mediamanager/app-state/playlists';
@@ -453,12 +454,16 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
     else if (movie || series) closeDetail();
     else if (legacy && overview?.landing === 'home') setLegacy(false);
     else if (location.path.length) navigate({ path: location.path.slice(0, -1) });
-    else close();
+    else return false;
+    return true;
   };
   const backRef = useRef(backAction);
   backRef.current = backAction;
   useEffect(() => {
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => { backRef.current(); return true; });
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (backStack.consume('remote')) return true;
+      return backRef.current();
+    });
     if (Platform.OS === 'ios') TVEventControl.enableTVMenuKey();
     return () => { subscription.remove(); if (Platform.OS === 'ios') TVEventControl.disableTVMenuKey(); };
   }, []);
@@ -629,7 +634,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
       <Text accessibilityRole="header" className="flex-1 text-ink text-4xl font-semibold" numberOfLines={1}>{heading}</Text>
       {hub && !sources && !movie && !series && !discovery && <Action label={t('library:sources')} press={() => setSources(true)} />}
       <Action label={t('common:close')} preferred={!!discovery || !!login && !challenge}
-        nextFocusDown={login && !challenge ? formEntry : undefined} press={backAction} />
+        nextFocusDown={login && !challenge ? formEntry : undefined} press={() => { if (!backAction()) close(); }} />
     </TVFocusGuideView>
     {visibleError}
     {busy && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}

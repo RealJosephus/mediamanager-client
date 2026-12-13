@@ -1,3 +1,4 @@
+import { connectBackNavigation } from './back-navigation';
 import { renderDesignTokenStylesheet } from '@mediamanager/design-tokens';
 import { i18n, textDirection } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -270,6 +271,8 @@ i18n.on('languageChanged', updateDocumentLanguage);
 
 const root = createRoot(document.getElementById('root')!);
 const native = '__TAURI_INTERNALS__' in window && new URLSearchParams(location.search).has('native');
+const disconnectBack = connectBackNavigation(native);
+if (import.meta.hot) import.meta.hot.dispose(disconnectBack);
 if (native) {
   void import('./native-player').then(({ NativePlayerApp }) => root.render(<NativePlayerApp />));
 } else {

@@ -1078,7 +1078,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
         {section === 'nextUp' && nextUpPage?.next != null && <button className="secondary" disabled={busy}
           onClick={() => browseNextUp(nextUpPage.next!)}>{t('library:loadMoreNextUp')}</button>}
       </div>
-      {detail && <DetailSheet name={movie?.title ?? series?.title ?? metadataOnlyItem?.title ?? ''} busy={busy}
+      {detail && <DetailSheet depth={1 + trail.length + Number(!!series && !!movie)} name={movie?.title ?? series?.title ?? metadataOnlyItem?.title ?? ''} busy={busy}
         tools={<>{roomStatus}<button className="secondary profile-pill" aria-haspopup="dialog"
           aria-label={t('library:sources') + ' (' + slots.length + ')'}
           onClick={() => { setSourcesOpen(true); setAddingSource(false); resetForm(); }}>

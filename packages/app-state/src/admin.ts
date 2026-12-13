@@ -122,7 +122,8 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
 
   async function save(section: UiSchemaSection) {
     const changed = changes(section);
-    if (Object.keys(changed).length) await run(async snapshot => {
+    if (!Object.keys(changed).length) return false;
+    return run(async snapshot => {
       await checkDirectories(snapshot, changed);
       const next = await host.saveAdminView(slotId, snapshot.revision, changed);
       refresh(snapshot, draft, next, false, changed);
@@ -214,4 +215,50 @@ export function adminErrorKey(code: string) {
     case 'directory-unavailable': return 'errors:directory';
     default: return 'errors:request';
   }
+}
+
+/** Providers save one section at a time. Every step uses the revision returned by the preceding write. */
+export function useAdminExit(admin: ReturnType<typeof useLibraryAdmin>, close: () => void, resetSection: () => void) {
+  type Destination = 'parent' | 'library' | UiSchemaOption;
+  const [leaving, setLeaving] = useState<{ to: Destination; action: 'review' | 'apply' | 'discard' }>();
+  const saving = useRef(false);
+  const sections = admin.view?.schema.sections.filter(section => admin.modified(section).length) ?? [];
+  const canApply = !admin.conflict && sections.length > 0 && sections.every(section =>
+    admin.modified(section).every(field => Object.hasOwn(admin.changes(section), field.id)));
+  function go(to: Destination) {
+    resetSection();
+    if (to === 'library') close();
+    else if (to === 'parent') admin.parentPage();
+    else admin.openPage(to);
+  }
+  function request(to: Destination) {
+    if (admin.busy || leaving) return;
+    if (admin.dirty) setLeaving({ to, action: 'review' });
+    else go(to);
+  }
+  useEffect(() => {
+    if (!leaving || admin.busy || saving.current) return;
+    if (!admin.dirty) { setLeaving(undefined); go(leaving.to); return; }
+    if (leaving.action !== 'apply') return;
+    if (!canApply || !sections[0]) { setLeaving(undefined); return; }
+    saving.current = true;
+    void admin.save(sections[0]).then(saved => {
+      saving.current = false;
+      setLeaving(saved ? { ...leaving } : undefined);
+    });
+  });
+  const deciding = leaving?.action === 'review';
+  return {
+    active: !!leaving, canApply: deciding && !admin.busy && canApply, deciding,
+    stay: () => { if (deciding) setLeaving(undefined); },
+    discard: () => {
+      if (!leaving || admin.busy || !deciding) return;
+      admin.discard();
+      setLeaving({ ...leaving, action: 'discard' });
+    },
+    apply: () => { if (leaving && deciding && canApply && !admin.busy) setLeaving({ ...leaving, action: 'apply' }); },
+    back: () => request(admin.trail.length ? 'parent' : 'library'),
+    library: () => request('library'),
+    open: (option: UiSchemaOption) => request(option),
+  };
 }

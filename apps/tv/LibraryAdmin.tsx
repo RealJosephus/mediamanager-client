@@ -1,4 +1,5 @@
-import { adminErrorKey, useLibraryAdmin } from '@mediamanager/app-state/admin';
+import { useBackAction } from '@mediamanager/app-state/back-stack';
+import { adminErrorKey, useLibraryAdmin, useAdminExit } from '@mediamanager/app-state/admin';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { createRealtimeSockets } from '@mediamanager/app-state/realtime-sockets';
 import { usePreference } from '@mediamanager/app-state/preferences';
@@ -6,7 +7,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { i18n } from '@mediamanager/i18n';
 import { resolveSchemaText, type UiSchemaField } from '@mediamanager/plugin-sdk';
 import { useEffect, useState } from 'react';
-import { AppState, BackHandler, ScrollView, Text, TVFocusGuideView, useColorScheme, View } from 'react-native';
+import { AppState, Modal, ScrollView, Text, TVFocusGuideView, useColorScheme, View } from 'react-native';
 import { ScopedTheme } from 'uniwind';
 import { PluginFields } from './PluginFields';
 import { Action } from './Action';
@@ -41,21 +42,14 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
   const privateValue = (field: UiSchemaField, value: unknown) =>
     ['secret', 'key-value-table', 'rule-io'].includes(field.kind) ? t('admin:private') : String(JSON.stringify(value) ?? '—');
   const label = (field: UiSchemaField) => resolveSchemaText(schema, field.labelKey, field.label, locale);
-  useEffect(() => {
-    const listener = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!admin.busy && !admin.dirty) {
-        if (admin.trail.length) { selectSection(undefined); admin.parentPage(); } else close();
-      }
-      return true;
-    });
-    return () => listener.remove();
-  }, [admin.busy, admin.dirty, admin.trail, admin.parentPage, close]);
+  const exit = useAdminExit(admin, close, () => selectSection(undefined));
+  useBackAction('administration', exit.back, admin.trail.length + 1);
   return <ScopedTheme theme={light ? 'light' : 'dark'}><View className="flex-1 gap-4 bg-admin-canvas" style={insets}>
     <TVFocusGuideView autoFocus style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
       <Text accessibilityRole="header" className="flex-1 text-admin-ink text-4xl font-semibold" numberOfLines={1}>
         {admin.trail.at(-1)?.label ?? t('admin:title')}</Text>
       <Action light={light} label={t('admin:light')} checked={light} toggle press={() => appearance.update(light ? 'dark' : 'light')} />
-      <Action light={light} label={t('admin:library')} disabled={admin.busy || admin.dirty} press={close} />
+      <Action light={light} label={t('admin:library')} disabled={admin.busy} press={exit.library} />
     </TVFocusGuideView>
     <Text className="text-admin-secondary text-xl">{slot.serverName}</Text>
     {appearance.failed && <Text accessibilityRole="alert" className="text-admin-ink">{t('common:preferenceError')}</Text>}
@@ -65,11 +59,9 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, padding: 3 }}>
       {admin.error && (!admin.view || admin.conflict?.unavailable) && <Action light={light} label={t('common:retry')} press={admin.retryLoad} />}
       {admin.trail.length > 0 && <Action light={light} label={t('admin:back', { name: admin.trail.at(-2)?.label ?? t('admin:root') })}
-        disabled={admin.busy || admin.dirty} press={() => { selectSection(undefined); admin.parentPage(); }} />}
-      <View className="flex-row flex-wrap gap-2">{admin.pages?.map(page => <Action light={light} key={page.value} disabled={admin.busy || admin.dirty}
-        label={resolveSchemaText(schema, page.labelKey, page.label, locale)} press={() => {
-          selectSection(undefined); admin.openPage(page);
-        }} />)}</View>
+        disabled={admin.busy} press={exit.back} />}
+      <View className="flex-row flex-wrap gap-2">{admin.pages?.map(page => <Action light={light} key={page.value} disabled={admin.busy}
+        label={resolveSchemaText(schema, page.labelKey, page.label, locale)} press={() => exit.open(page)} />)}</View>
       {section && <>
       <View className="flex-row flex-wrap gap-2">{schema && schema.sections.length > 1 && schema.sections.map(group => <Action light={light} key={group.id}
         label={resolveSchemaText(schema, group.titleKey, group.title, locale)} checked={group.id === section.id}
@@ -102,5 +94,18 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
           <Action light={light} disabled={admin.busy} label={t('admin:discard')} press={admin.discard} />
         </View>
       </View>}
+    {exit.active && <Modal transparent onRequestClose={exit.stay} visible>
+      <View className="flex-1 items-center justify-center" style={{ backgroundColor: 'rgba(0,0,0,0.72)' }}>
+        <TVFocusGuideView autoFocus trapFocusDown trapFocusUp trapFocusLeft trapFocusRight
+          style={{ padding: 32, gap: 20, width: '66%', borderRadius: 24, backgroundColor: light ? '#fff' : '#141416' }}>
+          <Text accessibilityRole="header" className="text-3xl" style={{ color: light ? '#0a0a0a' : 'white' }}>{t('admin:leave')}</Text>
+          <Text className="text-xl" style={{ color: light ? '#0a0a0a' : 'white' }}>
+            {t(!exit.deciding || admin.busy ? 'admin:loading' : exit.canApply ? 'admin:leaveBody' : 'admin:checkDraft')}</Text>
+          <Action preferred light={light} label={t('admin:stay')} disabled={!exit.deciding} press={exit.stay} />
+          <Action primary light={light} label={t('admin:apply')} disabled={!exit.canApply} press={exit.apply} />
+          <Action light={light} label={t('admin:discard')} disabled={!exit.deciding || admin.busy} press={exit.discard} />
+        </TVFocusGuideView>
+      </View>
+    </Modal>}
   </View></ScopedTheme>;
 }

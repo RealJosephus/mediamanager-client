@@ -23,5 +23,9 @@
   "pluginReview": "Review plugin changes",
   "nativeBridge": "This system view exposes a native bridge. Use the plugin configuration form.",
   "increase": "Increase {name}",
-  "decrease": "Decrease {name}"
+  "decrease": "Decrease {name}",
+  "leave": "Save changes before leaving?",
+  "leaveBody": "Apply the edited sections in order or discard your unsaved changes.",
+  "stay": "Continue editing",
+  "checkDraft": "Review conflicting, hidden or locked fields before applying all changes."
 }

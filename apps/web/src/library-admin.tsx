@@ -1,8 +1,10 @@
-import { adminErrorKey, useLibraryAdmin } from '@mediamanager/app-state/admin';
+import { useBackAction } from '@mediamanager/app-state/back-stack';
+import { Modal } from './modal';
+import { adminErrorKey, useLibraryAdmin, useAdminExit } from '@mediamanager/app-state/admin';
 import { resolveSchemaText, type UiSchemaField } from '@mediamanager/plugin-sdk';
 import { usePreference } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import { PluginFields } from './plugin-fields';
@@ -28,6 +30,14 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
   const theme = usePreference(source, 'admin_theme', matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
   const light = theme.value === 'light';
   const [selectedSection, setSelectedSection] = useState<string>();
+  const exit = useAdminExit(admin, close, () => setSelectedSection(undefined));
+  useBackAction('administration', exit.back, admin.trail.length + 1);
+  useEffect(() => {
+    if (!admin.dirty) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [admin.dirty]);
   const schema = admin.view?.schema;
   const section = schema?.sections.find(group => group.id === selectedSection) ?? schema?.sections[0];
   const changes = section ? admin.changes(section) : {};
@@ -47,7 +57,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
       <div><h1>{title}</h1><p dir="auto">{slot.serverName}</p></div>
       <div className="library-detail-actions">
         <SettingSwitch label={t('admin:light')} checked={light} onChange={next => theme.update(next ? 'light' : 'dark')} />
-        <button type="button" className="secondary" disabled={admin.busy || admin.dirty} onClick={close}>{t('admin:library')}</button>
+        <button type="button" className="secondary" disabled={admin.busy} onClick={exit.library}>{t('admin:library')}</button>
       </div>
     </header>
     {theme.failed && <p role="alert">{t('common:preferenceError')}</p>}
@@ -60,8 +70,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
     {admin.busy && <p role="status">{t('admin:loading')}</p>}
     <div className="admin-columns">
       <nav aria-label={t('admin:pages')} className="admin-tree">
-        {admin.trail.length > 0 && <button className="secondary" type="button" disabled={admin.busy || admin.dirty}
-          onClick={() => { setSelectedSection(undefined); admin.parentPage(); }}>
+        {admin.trail.length > 0 && <button className="secondary" type="button" disabled={admin.busy} onClick={exit.back}>
           {t('admin:back', { name: admin.trail.at(-2)?.label ?? t('admin:root') })}</button>}
         {schema && section && schema.sections.length > 1 && <>
           <div className="admin-sections">
@@ -75,8 +84,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
             value: group.id, label: resolveSchemaText(schema, group.titleKey, group.title, locale),
           }))} value={section.id} disabled={admin.busy} onChange={setSelectedSection} /></div>
         </>}
-        {admin.pages?.map(page => <button key={page.value} type="button" disabled={admin.busy || admin.dirty}
-          onClick={() => { setSelectedSection(undefined); admin.openPage(page); }}>
+        {admin.pages?.map(page => <button key={page.value} type="button" disabled={admin.busy} onClick={() => exit.open(page)}>
           {resolveSchemaText(schema, page.labelKey, page.label, locale)}</button>)}
       </nav>
       <div className="admin-body">
@@ -113,5 +121,15 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
         </div>}
       </div>
     </div>
+    {exit.active && <Modal alert title={t('admin:leave')} onCancel={exit.stay}>
+      <p>{t('admin:leaveBody')}</p>
+      {!exit.deciding || admin.busy ? <p role="status">{t('admin:loading')}</p>
+        : !exit.canApply && <p>{t('admin:checkDraft')}</p>}
+      <div className="library-detail-actions">
+        <button className="secondary" disabled={!exit.deciding} onClick={exit.stay}>{t('admin:stay')}</button>
+        <button className="primary" disabled={!exit.canApply} onClick={exit.apply}>{t('admin:apply')}</button>
+        <button className="secondary" disabled={!exit.deciding || admin.busy} onClick={exit.discard}>{t('admin:discard')}</button>
+      </div>
+    </Modal>}
   </section>;
 }
