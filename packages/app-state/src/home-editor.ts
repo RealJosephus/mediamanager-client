@@ -65,7 +65,7 @@ export function useHomeEditor(client: HomeClient, home: LibraryHome, account: Ac
     dirty() { setSaved(false); }, retry() { setAttempt(i => i + 1); } };
 }
 
-export const displayToggles = ['autoplayNext', 'hidePlayedInLatest', 'useEpisodeImages', 'hideSpoilers', 'enableFocusPreviews',
+export const displayToggles = ['autoplayNext', 'hidePlayedInLatest', 'useEpisodeImages', 'hideSpoilers', 'logoAsTitle', 'enableFocusPreviews',
   'showSubtitlesOnSkipBack', 'playDefaultAudio', 'rememberAudio', 'rememberSubtitles', 'showGuideChannelNumber'] as const;
 export const displayMenus = {
   seriesDisplay: ['episodes', 'single-season', 'seasons'], guideChannelStyle: ['image', 'name', 'both'],

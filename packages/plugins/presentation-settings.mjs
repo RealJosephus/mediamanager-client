@@ -20,8 +20,8 @@ export const orders = { default: 'DefaultChannelOrder', number: 'ChannelNumber,S
 const seriesModes = { episodes: 'episodes', 'single-season': 'episodessingleseason', seasons: 'seasons' };
 const subtitleModes = ['Default', 'Always', 'OnlyForced', 'None', 'Smart'];
 const rewind = [0, 5, 10, 15, 20];
-/** @param {Row} config @param {Row} prefs @param {boolean} variant @returns {Settings} */
-export function readSettings(config, prefs, variant) {
+/** @param {Row} config @param {Row} prefs @param {boolean} variant @param {string} [locale] @returns {Settings} */
+export function readSettings(config, prefs, variant, locale = 'en-US') {
   /** @type {Settings} */
   const result = {
     skipBackSeconds: seconds(prefs.skipBackLength, 10), skipForwardSeconds: seconds(prefs.skipForwardLength, variant ? 10 : 30),
@@ -34,6 +34,7 @@ export function readSettings(config, prefs, variant) {
   };
   if (variant) {
     result.seriesDisplay = prefs.seriesDisplay === 'seasons' ? 'seasons' : prefs.seriesDisplay === 'episodessingleseason' ? 'single-season' : 'episodes';
+    result.logoAsTitle = flag(prefs.enableLogoAsTitle, locale.toLowerCase().startsWith('en'));
     result.hideSpoilers = flag(prefs.hideEpisodeSpoilerInfo, false);
     result.showSubtitlesOnSkipBack = flag(config.ShowSubtitlesOnSkipBack, false);
     result.resumeRewindSeconds = rewind.includes(config.ResumeRewindSeconds) ? config.ResumeRewindSeconds : 0;
@@ -49,7 +50,7 @@ const accountKeys = { autoplayNext: 'EnableNextEpisodeAutoPlay', hidePlayedInLat
   audioLanguage: 'AudioLanguagePreference', subtitleLanguage: 'SubtitleLanguagePreference', subtitleMode: 'SubtitleMode',
   playDefaultAudio: 'PlayDefaultAudioTrack', rememberAudio: 'RememberAudioSelections', rememberSubtitles: 'RememberSubtitleSelections',
   showSubtitlesOnSkipBack: 'ShowSubtitlesOnSkipBack', resumeRewindSeconds: 'ResumeRewindSeconds' };
-const displayKeys = { useEpisodeImages: 'useEpisodeImagesInNextUpAndResume', hideSpoilers: 'hideEpisodeSpoilerInfo',
+const displayKeys = { logoAsTitle: 'enableLogoAsTitle', useEpisodeImages: 'useEpisodeImagesInNextUpAndResume', hideSpoilers: 'hideEpisodeSpoilerInfo',
   enableFocusPreviews: 'enableHomescreenFocusPreviews', skipBackSeconds: 'skipBackLength', skipForwardSeconds: 'skipForwardLength',
   seriesDisplay: 'seriesDisplay', guideChannelStyle: 'guideChannelStyle', guideOrder: 'livetv-channelorder', showGuideChannelNumber: 'showChannelNumberInGuide' };
 const lists = { orderedViews: 'OrderedViews', hiddenViews: 'MyMediaExcludes', excludedViews: 'LatestItemsExcludes', groupedViews: 'GroupedFolders' };

@@ -129,6 +129,7 @@ export interface SourceDisplaySettings {
   hidePlayedInLatest: boolean;
   useEpisodeImages?: boolean;
   hideSpoilers?: boolean;
+  logoAsTitle?: boolean;
   showSubtitlesOnSkipBack?: boolean;
   resumeRewindSeconds?: number;
   enableFocusPreviews?: boolean;

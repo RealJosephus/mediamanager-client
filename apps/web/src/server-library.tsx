@@ -18,7 +18,10 @@ import {
 } from './library-source';
 import { LibraryWatchHistory } from './library-watch-history';
 import { downloadableEdition, LibraryDownloads } from './library-downloads';
-import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
+import type { LibraryPlaybackBackend } from './library-movie-player';
+import { firstSeasonId, editionFor, type Preselection } from '@mediamanager/app-state/video';
+import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
+import { DetailSheet, EditionPlayer, Episode, Related, Summary, Synopsis, TechnicalInfo, TrackPicker } from './video-detail';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 
 type Source = ReturnType<typeof openLibrarySource>;
@@ -121,6 +124,10 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   const [seasonId, setSeasonId] = useState<string>();
   const [episodes, setEpisodes] = useState<readonly LibraryEpisode[]>();
   const [movie, setMovie] = useState<LibraryMovie>();
+  const [playing, setPlaying] = useState(false);
+  const [preselection, chooseTrack] = useState<{ key: string; selected: Preselection }>();
+  const [trail, setTrail] = useState<{ movie?: LibraryMovie; series?: LibrarySeries; seasonId?: string;
+    episodes?: readonly LibraryEpisode[]; merged?: MergedCatalogEntry }[]>([]);
   const [busy, setBusy] = useState(true), [error, setError] = useState<LibraryMessage>();
   const [visible, setVisible] = useState(() => document.visibilityState === 'visible');
   const [invalidated, setInvalidated] = useState<ReadonlyMap<string, number>>(() => new Map());
@@ -152,7 +159,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
     setMergedMode(saved.merged);
   }
   function returnHome() {
-    setSection('home'); setMovie(undefined); setSeries(undefined); setBook(undefined);
+    setTrail([]); setSection('home'); setMovie(undefined); setSeries(undefined); setBook(undefined);
     setActiveMergedEntry(undefined); setMetadataOnlyItem(undefined);
     setPage(undefined); setMergedPage(undefined); setBookPage(undefined); setSeriesPage(undefined); setNextUpPage(undefined);
     setSeasonId(undefined); setEpisodes(undefined); setAutoplay(false);
@@ -344,7 +351,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
       else seriesTitle.current?.focus();
     } else if (selectedSeries.current) (selectedSeries.current.isConnected ? selectedSeries.current : listHeading.current)?.focus();
     else if (selected.current) (selected.current.isConnected ? selected.current : listHeading.current)?.focus();
-  }, [movie, metadataOnlyItem, showId, book]);
+  }, [movie?.id, movie?.slotId, metadataOnlyItem, showId, book]);
 
   function selectPlugin(nextId: string) {
     setFieldError(undefined);
@@ -561,7 +568,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   function openSeries(id: string, slotId = activeSlotId) {
     void run(async active => {
       const show = await active.call('seriesSeasons', id, slotId);
-      const firstSeason = show.seasons[0]?.id;
+      const firstSeason = firstSeasonId(show);
       const list = await active.call('seasonEpisodes', id, firstSeason, slotId);
       return { show, firstSeason, list };
     }, ({ show, firstSeason, list }) => {
@@ -578,7 +585,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
         if (!primary) return { entry: updatedEntry, resolved: undefined };
         if (entry.domain === 'series') {
           const show = await active.call('seriesSeasons', primary.itemId, primary.slotId);
-          const firstSeason = show.seasons[0]?.id;
+          const firstSeason = firstSeasonId(show);
           const list = await active.call('seasonEpisodes', primary.itemId, firstSeason, primary.slotId);
           return { entry: updatedEntry, resolved: { kind: 'series' as const, show, firstSeason, list } };
         }
@@ -680,10 +687,55 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   }
 
   const currentEpisodeIndex = movie && episodes ? episodes.findIndex(entry => entry.id === movie.id) : -1;
-  const followingEpisode = currentEpisodeIndex >= 0 && episodes ? episodes[currentEpisodeIndex + 1] : undefined;
+  const followingEpisode = currentEpisodeIndex >= 0 && episodes
+    ? episodes.slice(currentEpisodeIndex + 1).find(entry => !entry.missing) : undefined;
+  const detailSlot = slots.find(slot => slot.slotId === (movie?.slotId ?? series?.slotId));
+  const display = home.accounts.find(item => item.slot.slotId === detailSlot?.slotId)?.model.settings;
+  const editionKey = JSON.stringify([movie?.slotId, movie?.id, movie?.versionId]);
+  const tracks = preselection?.key === editionKey ? preselection.selected : {};
+  function popRelated() {
+    const previous = trail.at(-1);
+    if (!previous) return false;
+    void run(async () => { await release.current?.(); }, () => {
+      setMovie(previous.movie); setSeries(previous.series); setEpisodes(previous.episodes); setSeasonId(previous.seasonId);
+      setAutoplay(false); setActiveMergedEntry(previous.merged); setTrail(stack => stack.slice(0, -1));
+    });
+    return true;
+  }
+  function related(card: SourceMediaCard, trigger: HTMLButtonElement) {
+    if (!detailSlot || busy) return;
+    if (card.kind === 'track') {
+      void run(async () => { await release.current?.(); }, () => {
+        setMusicTarget({ slot: detailSlot, card }); setMusicOpen(true);
+      });
+      return;
+    }
+    const slot = detailSlot.slotId;
+    void run(async active => {
+      await release.current?.();
+      if (card.kind === 'series') {
+        const show = await active.call('seriesSeasons', card.id, slot);
+        const season = firstSeasonId(show);
+        return { show, season, list: await active.call('seasonEpisodes', card.id, season, slot) };
+      }
+      return { next: await active.call('details', card.id, card.versionId, slot) };
+    }, result => {
+      setTrail(stack => [...stack, { movie, series, episodes, seasonId, merged: activeMergedEntry }]);
+      setSeries(result.show); setSeasonId(result.season); setEpisodes(result.list);
+      setMovie(result.next); setActiveMergedEntry(undefined); setAutoplay(card.kind === 'trailer' || card.kind === 'video');
+      selected.current = trigger;
+    });
+  }
+  function advance() {
+    if (!movie || !followingEpisode) return;
+    void run(async active => {
+      await release.current?.();
+      return active.call('details', followingEpisode.id, undefined, series?.slotId ?? movie.slotId);
+    }, value => { setAutoplay(true); setMovie(value); });
+  }
   const headingKey: LibraryMessage = section === 'books' ? 'library:books' : section === 'resume' ? 'library:continueWatching'
     : section === 'shows' ? 'library:shows' : section === 'nextUp' ? 'library:nextUp' : 'library:movies';
-  const backKey: LibraryMessage = series ? 'library:backToEpisodes'
+  const backKey: LibraryMessage = (trail.at(-1)?.movie && !series || section === 'home' && !series) ? 'library:musicBack' : series ? 'library:backToEpisodes'
     : section === 'nextUp' ? 'library:backToNextUp' : 'library:back';
   const detailEpisodeCode = movie && movie.type === 'episode' ? formatEpisodeTag(t, movie) : '';
   const hasPlayableSlot = slots.some(slot => slot.playable);
@@ -828,11 +880,6 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
           manage={id => setAdminSlotId(id)} profile={accountLabel ?? ''} count={slots.length} onHome={returnHome}
           sources={() => { setSourcesOpen(open => !open); setAddingSource(false); resetForm(); }} />
       </div>}
-      {detail && <button className="secondary profile-pill" aria-haspopup="dialog"
-        aria-label={t('library:sources') + ' (' + slots.length + ')'}
-        onClick={() => { setSourcesOpen(true); setAddingSource(false); resetForm(); }}>
-        <Icon name="user" /><bdi>{mergedMode ? t('library:allSources') : accountLabel}</bdi><Icon name="down" size={16} />
-      </button>}
       {notice && <p role="status">{notice}</p>}
       {sourcesOpen && <Modal title={t('library:sources')} className="profile-modal"
         onCancel={() => { if (!busy) { setSourcesOpen(false); setAddingSource(false); resetForm(); } }}>
@@ -992,8 +1039,14 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
         {section === 'nextUp' && nextUpPage?.next != null && <button className="secondary" disabled={busy}
           onClick={() => browseNextUp(nextUpPage.next!)}>{t('library:loadMoreNextUp')}</button>}
       </div>
+      {detail && <DetailSheet name={movie?.title ?? series?.title ?? metadataOnlyItem?.title ?? ''} busy={busy}
+        tools={<button className="secondary profile-pill" aria-haspopup="dialog"
+          aria-label={t('library:sources') + ' (' + slots.length + ')'}
+          onClick={() => { setSourcesOpen(true); setAddingSource(false); resetForm(); }}>
+          <Icon name="user" /><bdi>{mergedMode ? t('library:allSources') : accountLabel}</bdi><Icon name="down" size={16} />
+        </button>}>
       {metadataOnlyItem && !movie && <article className="library-detail">
-        <button className="secondary" disabled={busy} onClick={() => {
+        <button className="secondary detail-back" disabled={busy} onClick={() => {
           setError(undefined); setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
         }}>{t(section === 'shows' ? 'library:backToShows' : 'library:back')}</button>
         <h1 ref={title} tabIndex={-1} dir="auto">{metadataOnlyItem.title}</h1>
@@ -1002,33 +1055,34 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
         <p className="metadata-only-notice">{t('library:metadataOnlyNotice')}</p>
         {metadataOnlyItem.overview && <p dir="auto">{metadataOnlyItem.overview}</p>}
       </article>}
-      {series && !movie && <article className="library-detail">
-        <button className="secondary" disabled={busy} onClick={() => {
-          setError(undefined); setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined); setActiveMergedEntry(undefined);
-        }}>{t('library:backToShows')}</button>
-        <h1 ref={seriesTitle} tabIndex={-1} dir="auto">{series.title}</h1>
-        {series.year && <p>{series.year}</p>}
-        {series.overview && <p dir="auto">{series.overview}</p>}
-        {series.seasons.length > 1 && <fieldset className="audio-options library-version" disabled={busy}>
+      {series && !movie && source.current && <article className="library-detail" key={series.id}>
+        <div className="library-detail-actions">
+          <button className="secondary detail-back" disabled={busy} onClick={() => {
+            if (popRelated()) return;
+            setError(undefined); setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined); setActiveMergedEntry(undefined);
+          }}><Icon name="back" />{t(trail.length || section === 'home' ? 'library:musicBack' : 'library:backToShows')}</button>
+        </div>
+        <Summary item={series} source={source.current} locale={locale} heading={seriesTitle} settings={display} />
+        <Synopsis text={series.overview} />
+        {series.display !== 'episodes' && series.seasons.length > 1 && <fieldset className="audio-options library-version" disabled={busy}>
           <legend>{t('library:season')}</legend>
           <ChoiceMenu<string> label={t('library:season')} hideLabel value={seasonId} disabled={busy}
             choices={series.seasons.map(entry => ({ value: entry.id, label: entry.name }))}
             onChange={selectSeason} />
         </fieldset>}
-        {episodes && (episodes.length ? <ul className="library-movies">{episodes.map(entry => {
-          const code = formatEpisodeTag(t, entry);
-          return <li key={entry.id}>
-            <button disabled={busy} onClick={event => {
-              selected.current = event.currentTarget;
-              void run(active => active.call('details', entry.id, undefined, series.slotId), setMovie);
-            }}><span dir="auto">{code ? code + ' · ' + entry.title : entry.title}</span>
-              <span>{entry.position > 0 ? formatPlaybackTime(entry.position) : entry.duration > 0 ? formatPlaybackTime(entry.duration) : ''}</span></button>
-          </li>;
-        })}</ul> : <p>{t('library:noEpisodes')}</p>)}
+        {episodes && (episodes.length ? <ul className="episode-list">{episodes.map(entry => <Episode
+          key={entry.id} entry={entry} code={formatEpisodeTag(t, entry)} busy={busy}
+          reveal={() => source.current!.call('details', entry.id, undefined, series.slotId, true)}
+          open={trigger => {
+            selected.current = trigger;
+            void run(active => active.call('details', entry.id, undefined, series.slotId), value => { setMovie(value); setAutoplay(false); });
+          }} />)}</ul> : <p>{t('library:noEpisodes')}</p>)}
+        <Related source={source.current} item={series} open={related} enabled={!!display} />
       </article>}
-      {movie && <article className="library-detail">
+      {movie && source.current && <article className="library-detail" key={movie.slotId + ':' + movie.id}>
         <div className="library-detail-actions">
-          <button className="secondary" disabled={busy} onClick={() => {
+          <button className="secondary detail-back" disabled={busy} onClick={() => {
+            if (!series && popRelated()) return;
             setAutoplay(false);
             if (section === 'resume') {
               void run(async active => {
@@ -1044,7 +1098,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
               }, result => { setNextUpPage(result); setMovie(undefined); });
               return;
             }
-            if (section === 'shows' && series) {
+            if (series) {
               void run(async active => {
                 await release.current?.();
                 return active.call('seasonEpisodes', series.id, seasonId, series.slotId);
@@ -1056,20 +1110,30 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
             }, () => {
               setError(undefined); setMovie(undefined); setActiveMergedEntry(undefined);
             });
-          }}>{t(backKey)}</button>
+          }}><Icon name="back" />{t(backKey)}</button>
           {followingEpisode && <button className="secondary" disabled={busy} onClick={() => {
             void run(async active => {
               await release.current?.();
               return active.call('details', followingEpisode.id, undefined, series?.slotId ?? movie.slotId);
-            }, setMovie);
+            }, value => { setAutoplay(false); setMovie(value); });
           }}>{t('library:nextEpisode')}</button>}
         </div>
-        {movie.type === 'episode' && (movie.seriesName || detailEpisodeCode) && <p className="library-context" dir="auto">
-          {[movie.seriesName, detailEpisodeCode].filter(Boolean).join(' · ')}
-        </p>}
-        <h1 ref={title} tabIndex={-1} dir="auto">{movie.title}</h1>
+        <Summary item={movie} source={source.current} locale={locale} heading={title} settings={display}
+          context={movie.type === 'episode' ? [movie.seriesName, detailEpisodeCode].filter(Boolean).join(' · ') : undefined} />
+        <div className="detail-controls">
+        <EditionPlayer key={editionKey} source={source.current} movie={movie} selection={tracks} settings={display}
+          release={release} disabled={busy} playback={playback} autoplay={autoplay} active={setPlaying} stopped={complete => {
+            setAutoplay(false);
+            if (complete && display?.autoplayNext && followingEpisode) { advance(); return; }
+            void run(active => active.call('details', movie.id, movie.versionId, movie.slotId), value => {
+              setMovie(value); home.refresh();
+            });
+          }} />
         {groupSlots.some(slot => slot.slotId === movie.slotId) && <button className="secondary" disabled={busy}
           onClick={() => void run(async () => { await release.current?.(); return movie.slotId; }, setGroupSlotId)}>{t('library:syncPlay')}</button>}
+        <div className="detail-options">
+        {detailSlot && !(activeMergedEntry && activeMergedEntry.playableSources.length > 1) &&
+          <bdi className="edition-label">{detailSlot.serverName}</bdi>}
         {activeMergedEntry && activeMergedEntry.playableSources.length > 1 && <fieldset className="audio-options library-version" disabled={busy}>
           <legend>{t('library:playableSource')}</legend>
           <ChoiceMenu<string> label={t('library:playableSource')} hideLabel value={movie.slotId} disabled={busy}
@@ -1109,26 +1173,25 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
               }, setMovie);
             }} />
         </fieldset>}
+        {movie.versions.length === 1 && editionFor(movie)?.name !== movie.title && <bdi className="edition-label">{editionFor(movie)?.name}</bdi>}
         {movie.versions.length > 1 && <fieldset className="audio-options library-version" disabled={busy}>
           <legend>{t('library:version')}</legend>
           <ChoiceMenu<string> label={t('library:version')} hideLabel value={movie.versionId} disabled={busy}
             choices={movie.versions.map(entry => ({
               value: entry.id,
-              label: entry.position > 0 ? t('library:versionResume', { name: entry.name, position: formatPlaybackTime(entry.position) }) : entry.name,
+              label: entry.positionKnown === false ? t('library:versionUnknown', { name: entry.name })
+                : entry.position > 0 ? t('library:versionResume', { name: entry.name, position: formatPlaybackTime(entry.position) }) : entry.name,
             }))}
             onChange={nextVersionId => {
               if (nextVersionId === movie.versionId) return;
               void run(async active => {
-                const stopped = await release.current?.();
-                if (stopped) return active.call('details', movie.id, nextVersionId, movie.slotId);
-                const selectedVersion = movie.versions.find(entry => entry.id === nextVersionId);
-                return selectedVersion ? { ...movie, versionId: selectedVersion.id, duration: selectedVersion.duration,
-                  position: selectedVersion.position, chapters: selectedVersion.chapters } : movie;
-              }, setMovie);
+                await release.current?.();
+                return active.call('details', movie.id, nextVersionId, movie.slotId);
+              }, value => { setAutoplay(false); setMovie(value); });
             }} />
         </fieldset>}
-        {source.current && <LibraryMoviePlayer autoplay={autoplay} key={(movie.slotId ?? '') + ':' + movie.id + ':' + movie.versionId} movie={movie} source={source.current} release={release} disabled={busy} playback={playback}
-          onStopped={() => void run(active => active.call('details', movie.id, movie.versionId, movie.slotId), setMovie)} />}
+        {!playing && <TrackPicker movie={movie} value={tracks} change={selected => chooseTrack({ key: editionKey, selected })} disabled={busy} />}
+        </div>
         {download && <button className="secondary" type="button" disabled={busy} onClick={() => {
           const worker = source.current!;
           void navigator.storage.persist?.().catch(() => undefined);
@@ -1137,21 +1200,35 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
           void worker.call('startDownload', download).catch(() => {
             if (worker === source.current) setFailedDownloadSlot(download.slotId);
           });
-        }}>{t('library:saveOffline')}</button>}
+        }}><Icon name="download" />{t('library:saveOffline')}</button>}
         {movie.favorite !== undefined && <button className="secondary" type="button" aria-pressed={movie.favorite} disabled={busy}
-          onClick={() => void run(active => active.call('setFavorite', movie, !movie.favorite), setMovie)}>Favorite</button>}
-        {movie.year && <p>{movie.year}</p>}
-        {movie.overview && <p dir="auto">{movie.overview}</p>}
+          onClick={() => void run(active => active.call('setFavorite', movie, !movie.favorite), setMovie)}>
+          <Icon name="heart" />{t('library:favorite')}</button>}
+        {movie.slotId && !movie.missing && !playing && <button className="secondary" disabled={busy} onClick={() => void run(async active => {
+          await active.call('setPlayed', movie.slotId!, movie.id, !movie.played);
+          return active.call('details', movie.id, movie.versionId, movie.slotId);
+        }, value => { setMovie(value); home.refresh(); })}>
+          <Icon name="check" />{t(movie.played ? 'home:markUnplayed' : 'home:markPlayed')}</button>}
+        </div>
+        {movie.spoilerHidden && <button className="secondary" disabled={busy} onClick={() => void run(active =>
+          active.call('details', movie.id, movie.versionId, movie.slotId, true), setMovie)}>{t('library:showSpoiler')}</button>}
+        <Synopsis text={movie.overview} />
+        {movie.positionKnown === false && <p>{t('library:progressUnknown')}</p>}
         <dl>{movie.duration > 0 && <><dt>{t('library:duration')}</dt><dd>{formatPlaybackTime(movie.duration)}</dd></>}
           {movie.position > 0 && <><dt>{t('library:resumePosition')}</dt><dd>{formatPlaybackTime(movie.position)}</dd></>}</dl>
+        <Related source={source.current} item={movie} open={related} enabled={!!display && !movie.spoilerHidden} />
+        <TechnicalInfo movie={movie} source={source.current} />
         {source.current && Object.keys(movie.providerIds ?? {}).length > 0
           && (slots.some(slot => slot.slotId === movie.slotId && slot.capabilities.includes('crossSourceSyncHub'))
             || watchDestinations.some(destination => destination.originSlotId === movie.slotId && destination.targetSlotId))
           && <LibraryWatchHistory key={(movie.slotId ?? '') + ':' + movie.id + ':' + movie.versionId} movie={movie} source={source.current} />}
       </article>}
+      {busy && <p role="status">{t('library:loading')}</p>}
+      {error && !sourcesOpen && <p role="alert" className="error">{t(error)}</p>}
+      </DetailSheet>}
     </>}
-    {busy && <p role="status">{t('library:loading')}</p>}
-    {error && !sourcesOpen && <p role="alert" className="error">{t(error)}</p>}
+    {busy && !detail && <p role="status">{t('library:loading')}</p>}
+    {error && !detail && !sourcesOpen && <p role="alert" className="error">{t(error)}</p>}
   </section>);
 }
 

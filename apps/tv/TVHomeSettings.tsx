@@ -1,3 +1,4 @@
+import { useVideoPreferences, deviceVideoOptions } from '@mediamanager/app-state/video';
 import type { AccountHome, HomeClient, LibraryHome } from '@mediamanager/app-state/home';
 import { displayMenus, displayToggles, durationFields, durationOptions, fixedReorder, moved,
   useHomeEditor, viewChanges } from '@mediamanager/app-state/home-editor';
@@ -14,11 +15,12 @@ type Editor = ReturnType<typeof useHomeEditor>;
 type Confirmation = { text: string; label: string; confirm(): void };
 
 export function TVHomeSettings({ hub, home, hero, close }: {
-  hub: HomeClient; home: LibraryHome; hero: ReturnType<typeof usePreference<'hero_enabled'>>; close(): void;
+  hub: HomeClient & import('@mediamanager/app-state/preferences').PreferenceStore; home: LibraryHome; hero: ReturnType<typeof usePreference<'hero_enabled'>>; close(): void;
 }) {
   const t = useMessages(), [selected, select] = useState(home.template!.slot.slotId);
   const account = home.accounts.find(row => row.slot.slotId === selected) ?? home.template!;
   const [panel, setPanel] = useState<Panel>('sections'), [dirty, setDirty] = useState(false);
+  const local = useVideoPreferences(hub, true);
   const [confirmation, ask] = useState<Confirmation>();
   const controller = useHomeEditor(hub, home, account);
   const { editor, error, saving, saved } = controller;
@@ -41,8 +43,10 @@ export function TVHomeSettings({ hub, home, hero, close }: {
         choices={home.accounts.map(({ slot }) => ({ value: slot.slotId, label: [slot.serverName, slot.username].filter(Boolean).join(' · ') }))}
         choose={id => change(() => select(id))} />
       <Action toggle label={t('home:hero')} checked={hero.value === 'true'} press={() => hero.update(hero.value === 'true' ? 'false' : 'true')} />
+      {deviceVideoOptions.map(name => <Action key={name} toggle label={t(`library:${name}` as const)} checked={local[name].value === 'true'}
+        press={() => local[name].update(local[name].value === 'true' ? 'false' : 'true')} />)}
     </View>
-    {hero.failed && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('common:preferenceError')}</Text>}
+    {(hero.failed || deviceVideoOptions.some(name => local[name].failed)) && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('common:preferenceError')}</Text>}
     <View className="flex-row flex-wrap gap-3">
       {(['sections', 'libraries', 'display'] as const).map(key => <Action key={key} checked={panel === key} disabled={saving}
         label={t(key === 'sections' ? 'catalog:sections' : key === 'libraries' ? 'home:libraries' : 'home:display')}

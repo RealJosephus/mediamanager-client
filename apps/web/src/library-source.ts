@@ -1,3 +1,4 @@
+import type { VideoClient } from '@mediamanager/app-state/video';
 import type { HomeClient } from '@mediamanager/app-state/home';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { SyncPlayRoom } from '@mediamanager/app-state/sync-play';
@@ -132,6 +133,10 @@ export function openLibrarySource(host?: LibraryHost) {
   updateRealtime();
   return {
     call,
+    video: {
+      details: (...args) => call('details', ...args),
+      videoExtras: (...args) => call('videoExtras', ...args),
+    } satisfies VideoClient,
     home: {
       presentation: (...args) => call('presentation', ...args),
       homeStructure: (...args) => call('homeStructure', ...args),

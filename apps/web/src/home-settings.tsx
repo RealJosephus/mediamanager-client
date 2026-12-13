@@ -1,3 +1,4 @@
+import { useVideoPreferences, deviceVideoOptions } from '@mediamanager/app-state/video';
 import type { AccountHome, LibraryHome } from '@mediamanager/app-state/home';
 import { displayMenus, displayToggles, durationFields, durationOptions, fixedReorder, moved, useHomeEditor, viewChanges } from '@mediamanager/app-state/home-editor';
 import type { usePreference } from '@mediamanager/app-state/preferences';
@@ -15,6 +16,7 @@ type Panel = 'sections' | 'libraries' | 'display';
 
 export function HomeSettings(props: Props) {
   const { home, source, hero, close } = props, t = useMessages();
+  const local = useVideoPreferences(source, false);
   const [selected, select] = useState(home.template!.slot.slotId);
   const account = home.accounts.find(item => item.slot.slotId === selected) ?? home.template!;
   const [panel, setPanel] = useState<Panel>('sections');
@@ -34,7 +36,9 @@ export function HomeSettings(props: Props) {
       <button className="secondary" disabled={saving} onClick={() => change(close)}>{t('common:close')}</button>
     </div>
     <SettingSwitch label={t('home:hero')} checked={hero.value === 'true'} onChange={value => hero.update(value ? 'true' : 'false')} />
-    {hero.failed && <p role="alert">{t('common:preferenceError')}</p>}
+    {panel === 'display' && deviceVideoOptions.map(name => <SettingSwitch key={name} label={t(`library:${name}` as const)}
+      checked={local[name].value === 'true'} onChange={value => local[name].update(value ? 'true' : 'false')} />)}
+    {(hero.failed || deviceVideoOptions.some(name => local[name].failed)) && <p role="alert">{t('common:preferenceError')}</p>}
     <nav className="catalog-tabs">
       {(['sections', 'libraries', 'display'] as const).map(key => <button key={key} aria-pressed={key === panel} disabled={saving}
         onClick={() => { if (key !== panel) change(() => setPanel(key)); }}>

@@ -13,6 +13,10 @@ type Namespace = keyof typeof english;
 export type MessageKey = { [N in Namespace]: `${N}:${keyof typeof english[N] & string}` }[Namespace];
 
 export const messageFields = {
+  'library:versionUnknown': ["name"],
+  'library:endsAt': ["time"],
+  'library:remaining': ["time"],
+  'library:jumpTo': ["time"],
   'catalog:shown': ["count"],
   'home:moreActions': ["name"],
   'home:preferredChanged': ["name"],

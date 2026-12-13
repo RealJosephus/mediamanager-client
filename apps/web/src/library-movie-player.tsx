@@ -97,13 +97,14 @@ async function restoreTracks(player: LibraryPlayer, stream: LibraryStream, track
   if (!signal.aborted && delays.subtitle) await player.captions?.delay(delays.subtitle);
 }
 
-export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled, onStopped, playback = browserPlayback, group, groupControls }: {
+export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled, onStopped, playback = browserPlayback, group, groupControls, selection }: {
   movie: LibraryMovie | (Omit<LibraryMovie, 'type'> & { type: 'recording' }) | { type: 'channel'; id: string; title: string; slotId: string };
   source: ReturnType<typeof openLibrarySource>;
   release: RefObject<(() => Promise<boolean>) | null>;
   disabled: boolean;
   autoplay?: boolean;
-  onStopped(): void;
+  onStopped(completed: boolean): void;
+  selection?: import('@mediamanager/app-state/video').Preselection;
   playback?: LibraryPlaybackBackend;
   group?: GroupPlayback;
   groupControls?: ReactNode;
@@ -180,7 +181,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
 
   async function finish(completedAt?: number) {
     setPhase('stopping'); setImmersive(false);
-    try { await stop(completedAt, completedAt !== undefined); if (mounted.current) onStopped(); }
+    try { await stop(completedAt, completedAt !== undefined); if (mounted.current) onStopped(completedAt !== undefined); }
     catch { if (mounted.current) setError('library:reportError'); }
     finally { if (mounted.current) setPhase('idle'); }
   }
@@ -207,7 +208,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
           ? await source.call('prepareLiveChannel', movie.slotId, movie.id, playback.supportedTypes(), playback.decoderAvailable())
           : await source.call('prepare', movie.id, startPosition, playback.supportedTypes(),
           playback.decoderAvailable(), {
-            mediaSourceId: movie.versionId, quality: options.quality, audioStreamIndex: options.audioStreamIndex,
+            mediaSourceId: movie.versionId, quality: options.quality, audioStreamIndex: options.audioStreamIndex ?? selection?.audio,
             supportsExternalAudio: !movie.protectedContent && (playback.nativeSurface === true ||
               typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function' && (typeof MediaSource === 'function' || 'ManagedMediaSource' in window)),
             supportsMatroskaWindows: playback.supportsMatroskaWindows && !movie.protectedContent,
@@ -290,6 +291,10 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         const match = matchingTier(player.renditions.options, stream.preferredTier);
         if (match) await player.renditions.select(match.id).catch(() => {});
         if (signal.aborted) return;
+      }
+      if (!active.resume && selection && (selection.audio !== undefined || selection.subtitle !== undefined)) {
+        await restoreTracks(player, stream, { audio: selection.audio, subtitle: selection.subtitle }, delays.current, signal)
+          .catch(() => { if (!signal.aborted) setError('library:trackError'); });
       }
       if (active.resume) {
         await restoreTracks(player, stream, active.resume.tracks, delays.current, signal)

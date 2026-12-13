@@ -29,6 +29,7 @@
     "./stream-lease": "./src/stream-lease.ts",
     "./sync-play": "./src/sync-play.ts",
     "./sync-play-view": "./src/sync-play-view.ts",
+    "./video": "./src/video.ts",
     "./timeline": "./src/timeline.ts"
   },
   "peerDependencies": {

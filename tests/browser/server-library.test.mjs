@@ -1414,7 +1414,7 @@ async function playFromLibrary(t, engine, format) {
     allowOriginal = false;
     await last.click();
     await resume.click();
-    await page.getByRole('alert').filter({ hasText: 'no version' }).waitFor();
+    await page.getByRole('alert').filter({ hasText: 'no supported playback method' }).waitFor();
     assert.equal(byPath('/stream').length, reads);
     assert.equal(byPath('/Sessions/Playing').length, 2);
     await page.getByRole('button', { name: 'Back to movies' }).click();

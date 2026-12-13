@@ -92,7 +92,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const views = mapViews(sources, config, prefs, false);
     const live = policy.EnableLiveTvAccess !== false || policy.IsAdministrator === true;
     const plan = homePlan({ server, sources, views, variant, options, dynamicRows, prefs, live });
-    const settings = readSettings(config, prefs, variant);
+    const settings = readSettings(config, prefs, variant, options.locale);
     /** @type {Presentation} */
     const model = {
       search: searchable(views, live, variant, variant && atLeast(version, '4.10.0.5')),

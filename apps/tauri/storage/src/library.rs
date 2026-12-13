@@ -190,7 +190,8 @@ fn check_preference(name: &str, value: Option<&str>) -> Result<()> {
     let allowed: &[&str] = match name {
         "preferred_slot" => &[],
         "view_scope" => &["all", "single"],
-        "drawer_pinned" | "hero_enabled" => &["true", "false"],
+        "drawer_pinned" | "hero_enabled" | "cinema_mode" | "detail_poster" | "detail_poster_tv"
+        | "detail_end_time" | "detail_media_info" => &["true", "false"],
         "admin_theme" => &["light", "dark"],
         "reader_theme" => &["light", "sepia", "dark"],
         "reader_spread" => &["single", "paired"],

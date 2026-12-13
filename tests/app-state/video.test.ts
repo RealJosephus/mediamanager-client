@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { firstSeasonId, finishTime, mediaBadges, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
+import type { LibraryMovie } from '../../packages/app-state/src/library.ts';
+
+const feature: LibraryMovie = { id: 'film', slotId: 'owner', versionId: 'edition', type: 'movie', title: 'Feature',
+  overview: '', position: 0, duration: 300, chapters: [], versions: [{ id: 'edition', name: 'Festival', position: 0, duration: 300,
+    chapters: [], partCount: 3, width: 3840, height: 2160, dynamicRange: 'HDR10' }] };
+const part = (id: string) => ({ id, kind: 'video' as const, playable: true, title: id, overview: '', position: 0, duration: 30 });
+test('cinema planning requests only continuation metadata and resolves each step on its own turn', async () => {
+  const calls: string[] = [];
+  const client: VideoClient = {
+    videoExtras: async (slot, id, kind) => {
+      calls.push([slot, id, kind].join('/'));
+      return { entries: kind === 'intros' ? [part('bumper')] : [part('second'), part('third')], next: null };
+    },
+    details: async (id, _, slotId) => { calls.push(id); return { ...feature, slotId, id }; },
+  };
+  const plan = await videoPlan(client, feature, 0, true);
+  assert.deepEqual(calls, ['owner/edition/parts', 'owner/film/intros']);
+  assert.deepEqual(plan.map(step => step.id), ['bumper', 'film', 'second', 'third']);
+  assert.equal((await resolveVideoStep(client, feature, plan[0]!)).id, 'bumper');
+  assert.equal((await resolveVideoStep(client, feature, plan[1]!)).versionId, 'edition');
+  assert.deepEqual(calls.slice(2), ['bumper']);
+  const resume = await videoPlan(client, feature, 38, true);
+  assert.deepEqual(resume.map(step => step.position), [38, 0, 0]);
+  assert.deepEqual(calls.slice(3), ['owner/edition/parts']);
+  assert.deepEqual(mediaBadges(feature.versions[0]), ['4K', 'HDR10']);
+});
+
+test('missing parts require a decision and a fallback plays exactly the selected edition', async () => {
+  const client: VideoClient = { videoExtras: async () => ({ entries: [part('only')], next: null }), details: async () => feature };
+  await assert.rejects(videoPlan(client, feature, 30, true), /parts/);
+  assert.deepEqual(await videoPlan(client, feature, 30, true, true), [{ role: 'main', id: 'film', version: 'edition', position: 30 }]);
+  assert.equal(finishTime(0, 0, 'en-US', 0), undefined);
+  assert.equal(finishTime(50, 50, 'en-US', 0), undefined);
+  const show = { id: 'show', title: 'A', overview: '', seasons: [{ id: 'specials', name: 'Extras', number: 0 }, { id: 'first', name: 'One', number: 1 }] };
+  assert.equal(firstSeasonId(show), 'first');
+  assert.equal(firstSeasonId({ ...show, display: 'episodes' }), undefined);
+});

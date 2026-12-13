@@ -143,5 +143,6 @@
   "noPermission": "This account does not have permission to change these settings.",
   "programs": "Programs",
   "searchHistory": "Remember selected search results",
-  "clearHistory": "Clear recent items"
+  "clearHistory": "Clear recent items",
+  "logoAsTitle": "Use artwork for titles"
 }

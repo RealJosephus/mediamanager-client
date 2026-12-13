@@ -58,6 +58,8 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
     if (path === '/sub/DisplayPreferences/usersettings') return json({
       CustomPrefs: Object.fromEntries(Array.from({ length: 10 }, (_, index) => ['homesection' + index, 'none'])),
     });
+    if (path === '/sub/Items/' + movie + '/ThemeMedia') return json({ ThemeVideosResult: { Items: [] }, ThemeSongsResult: { Items: [] } });
+    if (path === '/sub/Items/' + movie + '/Similar') return json({ Items: [], TotalRecordCount: 0 });
     if (path === '/sub/Users/' + user + '/Items') return json({ Items: [item], TotalRecordCount: 1 });
     if (path === '/sub/Users/' + user + '/Items/' + movie) return json({ ...item, CanDownload: false,
       MediaSources: [{ Id: edition, Name: 'Extended', Container: extension }, { Id: movie, Name: 'Original', Container: extension }] });

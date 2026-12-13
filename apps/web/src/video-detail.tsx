@@ -1,0 +1,292 @@
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useMessages } from '@mediamanager/i18n/react';
+import { formatPlaybackTime } from '@mediamanager/i18n';
+import { displayTrack, editionFor, finishTime, mediaBadges, resolveVideoStep, resumeAt, useExtra,
+  useVideoPreferences, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
+import type { SourceDisplaySettings, SourceMediaCard, SourceVideoExtra } from '@mediamanager/plugin-sdk';
+import type { LibraryEpisode, LibraryMovie, LibrarySeries, openLibrarySource } from './library-source';
+import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
+import { ChoiceMenu } from './selection-controls';
+import { Modal, useModal } from './modal';
+import { Icon } from './icon';
+import './video-detail.css';
+
+type Source = ReturnType<typeof openLibrarySource>;
+type Item = LibraryMovie | LibrarySeries;
+type Open = (card: SourceMediaCard, button: HTMLButtonElement) => void;
+
+export function DetailSheet({ children, name, tools, busy }: { children: ReactNode; name: string; tools: ReactNode; busy: boolean }) {
+  const panel = useRef<HTMLDialogElement>(null);
+  useModal(panel);
+  function back() {
+    const node = panel.current;
+    if (!node || busy) return;
+    const stop = node.querySelector<HTMLButtonElement>('.controls [aria-keyshortcuts="MediaStop"]');
+    if (stop) { stop.click(); return; }
+    node.querySelector<HTMLButtonElement>('.detail-back')?.click();
+  }
+  return <dialog ref={panel} className="detail-sheet" aria-label={name} onCancel={event => {
+    event.preventDefault();
+    if (!document.fullscreenElement) back();
+  }} onClick={event => { if (event.target === panel.current) back(); }}>
+    <div className="detail-scroll">
+      <div className="detail-tools">{tools}</div>
+      {children}
+    </div>
+  </dialog>;
+}
+
+function Artwork({ url, alt = '', className, fallback }: { url?: string; alt?: string; className?: string; fallback?: ReactNode }) {
+  const [failed, fail] = useState<string>();
+  return url && failed !== url ? <img className={className} alt={alt} src={url} referrerPolicy="no-referrer" decoding="async"
+    onError={() => fail(url)} /> : <>{fallback}</>;
+}
+
+export function Summary({ item, locale, heading, settings, source, context }: {
+  item: Item; locale: string; heading: RefObject<HTMLHeadingElement | null>; source: Source; settings?: SourceDisplaySettings; context?: string;
+}) {
+  const prefs = useVideoPreferences(source, false), t = useMessages();
+  const [now, refresh] = useState(Date.now);
+  useEffect(() => { const timer = setInterval(() => refresh(Date.now()), 30000); return () => clearInterval(timer); }, []);
+  const movie = 'versionId' in item ? item : undefined;
+  const ends = movie && prefs.showFinish.value === 'true' ? finishTime(movie.duration, movie.position, locale, now) : undefined;
+  const info = [item.year, 'seasons' in item && item.seasons.length ? t('library:seasonCount') + ' ' + item.seasons.length : undefined,
+    'episodeCount' in item && item.episodeCount ? t('library:episodeCount') + ' ' + item.episodeCount : undefined,
+    item.contentRating, item.communityRating ? '★ ' + item.communityRating.toFixed(1) : undefined, ...(item.genres ?? []).slice(0, 3),
+    ends && t('library:endsAt', { time: ends })].filter(Boolean).join(' · ');
+  return <header className="detail-summary">
+    <Artwork url={item.backdropUrl ?? item.thumbUrl} className="detail-backdrop" />
+    {prefs.poster.value === 'true' && <Artwork url={item.posterUrl} className="detail-poster" />}
+    <div className="detail-title">
+      {context && <p className="library-context" dir="auto">{context}</p>}
+      <h1 ref={heading} tabIndex={-1} dir="auto">
+        <Artwork url={settings?.logoAsTitle ? item.logoUrl : undefined} alt={item.title} fallback={item.title} />
+      </h1>
+      {info && <p dir="auto">{info}</p>}
+      {movie && <div className="technical-badges">{mediaBadges(editionFor(movie)).map(badge => <span key={badge}>{badge}</span>)}</div>}
+    </div>
+  </header>;
+}
+
+export function Synopsis({ text }: { text: string }) {
+  const t = useMessages(), paragraph = useRef<HTMLParagraphElement>(null);
+  const [expanded, expand] = useState(false), [long, overflow] = useState(false);
+  useLayoutEffect(() => {
+    const node = paragraph.current;
+    if (!node || expanded) return;
+    const observer = new ResizeObserver(() => overflow(node.scrollHeight > node.clientHeight + 1));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [text, expanded]);
+  return text ? <div className="detail-synopsis"><p ref={paragraph} className={expanded ? '' : 'clamped'} dir="auto">{text}</p>
+    {long && <button aria-expanded={expanded} onClick={event => {
+      const button = event.currentTarget;
+      expand(!expanded);
+      if (expanded) requestAnimationFrame(() => button.scrollIntoView({ block: 'nearest' }));
+    }}>{t(expanded ? 'library:lessText' : 'library:moreText')}</button>}
+  </div> : null;
+}
+
+export function Episode({ entry, code, busy, open, reveal }: {
+  entry: LibraryEpisode; code: string; busy: boolean; open(trigger: HTMLButtonElement): void; reveal(): Promise<LibraryMovie>;
+}) {
+  const t = useMessages(), [visible, show] = useState<LibraryMovie>();
+  const [error, fail] = useState(false), [pending, load] = useState(false);
+  const name = (entry.seasonNumber === 0 ? t('library:special') + ' · ' : '') + (code ? code + ' · ' : '') + entry.title;
+  const time = entry.position > 0 ? formatPlaybackTime(entry.position) : entry.duration > 0 ? formatPlaybackTime(entry.duration) : '';
+  const row = visible ?? entry;
+  return <li className="detail-episode">
+    <button className="episode-link" disabled={busy || entry.missing} aria-label={[name, time].filter(Boolean).join(' ')}
+      onClick={event => open(event.currentTarget)}>
+      <span className="episode-image"><Artwork url={row.thumbUrl ?? row.posterUrl} fallback={<Icon name="film" />} />
+        {entry.duration > 0 && entry.position > 0 && <span className="card-progress"
+          style={{ width: Math.min(100, 100 * entry.position / entry.duration) + '%' }} />}</span>
+      <span><strong dir="auto">{name}</strong> {entry.played && <Icon name="check" size={16} />}
+        <small>{entry.missing ? t('library:missing') : time}</small>
+        {row.overview && <span className="clamped" dir="auto">{row.overview}</span>}</span>
+    </button>
+    {entry.spoilerHidden && <button className="secondary" disabled={busy || pending} onClick={() => {
+      if (visible) { show(undefined); return; }
+      load(true); fail(false);
+      void reveal().then(show, () => fail(true)).finally(() => load(false));
+    }}>{t(visible ? 'library:hideSpoiler' : 'library:showSpoiler')}</button>}
+    {error && <p role="alert">{t('library:requestError')}</p>}
+  </li>;
+}
+
+export function TrackPicker({ movie, value, change, disabled }: {
+  movie: LibraryMovie; value: Preselection; change(selection: Preselection): void; disabled: boolean;
+}) {
+  const edition = editionFor(movie), t = useMessages();
+  const audio = edition?.tracks?.filter(track => track.kind === 'audio') ?? [];
+  const subtitles = edition?.tracks?.filter(track => track.kind === 'subtitle') ?? [];
+  if (!audio.length && !subtitles.length) return <small>{t('library:trackAtPlayback')}</small>;
+  return <>
+    {audio.length === 1 ? <span className="edition-label">{displayTrack(audio[0]!)}</span> : audio.length > 1 &&
+      <ChoiceMenu<number> label={t('library:audioChoices')} value={value.audio ?? -2} disabled={disabled}
+        choices={[{ value: -2, label: t('common:automatic') }, ...audio.map(track => ({ value: track.index, label: displayTrack(track) }))]}
+        onChange={audio => change({ ...value, audio: audio === -2 ? undefined : audio })} />}
+    {subtitles.length > 0 && <ChoiceMenu<number> label={t('library:subtitleChoices')} value={value.subtitle ?? -2} disabled={disabled}
+      choices={[{ value: -2, label: t('common:automatic') }, { value: -1, label: t('common:off') },
+        ...subtitles.map(track => ({ value: track.index, label: displayTrack(track) }))]}
+      onChange={subtitle => change({ ...value, subtitle: subtitle === -2 ? undefined : subtitle })} />}
+  </>;
+}
+
+function MoreVideos({ source, slotId, id, kind, open, title, optional }: {
+  source: Source; slotId: string; id: string; kind: SourceVideoExtra; open: Open; title: string; optional?: boolean;
+}) {
+  const t = useMessages(), page = useExtra(source.video, slotId, id, kind);
+  if (!page.entries.length && (optional || !page.failed && !page.busy)) return null;
+  return <section className="extra-row">
+    <h2>{title}</h2>
+    <div>{page.entries.map((entry, i) => <button key={entry.id + i} disabled={entry.missing} onClick={event => open(entry, event.currentTarget)}>
+      <Artwork url={entry.thumbUrl ?? entry.posterUrl} fallback={<Icon name={entry.kind === 'track' ? 'music' : 'film'} />} />
+      <bdi>{entry.title}</bdi>
+    </button>)}</div>
+    {page.busy && <p role="status">{t('library:loading')}</p>}
+    {page.more && <button className="secondary" onClick={page.load}>{t(page.failed ? 'common:retry' : 'home:more')}</button>}
+  </section>;
+}
+
+export function Related({ source, item, open, enabled }: { source: Source; item: Item; open: Open; enabled: boolean }) {
+  const [person, select] = useState<{ id: string; name: string }>();
+  const slotId = item.slotId, t = useMessages();
+  if (!slotId) return null;
+  const props = { source, slotId, id: item.id, open };
+  const edition = 'versionId' in item ? editionFor(item) : undefined;
+  return <>
+    {edition && (edition.partCount ?? 0) > 1 && <MoreVideos {...props} id={edition.id} kind="parts" title={t('library:parts')} />}
+    {!!item.trailerCount && <MoreVideos {...props} kind="trailers" title={t('library:trailers')} />}
+    {!item.trailerCount && item.remoteTrailers?.map((entry, index) => <a className="secondary" key={index}
+      target="_blank" rel="noopener noreferrer" href={entry.url}><Icon name="external" />{entry.title ?? t('library:externalTrailer')}</a>)}
+    {!!item.featureCount && <MoreVideos {...props} kind="features" title={t('library:extras')} />}
+    {enabled && <MoreVideos {...props} kind="themes" optional title={t('library:themes')} />}
+    {!!item.people?.length && <section className="extra-row cast"><h2>{t('library:people')}</h2><div>
+      {item.people.map((entry, index) => <button onClick={() => select(entry)} key={index}>
+        <Artwork url={entry.imageUrl} fallback={<Icon name="user" />} />
+        <bdi>{entry.name}</bdi>{entry.role && <small dir="auto">{entry.role}</small>}
+      </button>)}
+    </div></section>}
+    {person && <Modal title={person.name} onCancel={() => select(undefined)}>
+      <MoreVideos {...props} id={person.id} kind="filmography" title={t('library:filmography')} open={(entry, button) => {
+        select(undefined); open(entry, button);
+      }} />
+      <button className="secondary" onClick={() => select(undefined)}>{t('common:close')}</button>
+    </Modal>}
+    {enabled && <MoreVideos {...props} kind="similar" optional title={t('library:similar')} />}
+  </>;
+}
+
+export function TechnicalInfo({ movie, source }: { movie: LibraryMovie; source: Source }) {
+  const t = useMessages(), [dialog, show] = useState(false);
+  const preference = useVideoPreferences(source, false).showMedia;
+  const edition = editionFor(movie);
+  if (!edition) return null;
+  const info = [edition.container?.toUpperCase(), edition.videoCodec?.toUpperCase(),
+    edition.width && edition.height && edition.width + ' × ' + edition.height, edition.dynamicRange,
+    edition.bitrate && (edition.bitrate / 1000000).toFixed(1) + ' Mbps'].filter(Boolean).join(' · ');
+  if (!info && !edition.tracks?.length) return null;
+  const content = <div className="media-info">
+    <p>{info}</p>
+    {edition.tracks?.map(track => <p key={track.kind + track.index}>
+      {t(track.kind === 'audio' ? 'library:techAudio' : 'library:techSubtitle')} · <bdi>{displayTrack(track)}</bdi>
+    </p>)}
+  </div>;
+  return preference.value === 'true' ? <section className="extra-row"><h2>{t('library:mediaInfo')}</h2>{content}</section>
+    : <><button className="secondary" onClick={() => show(true)}>{t('library:mediaInfo')}</button>
+      {dialog && <Modal title={t('library:mediaInfo')} onCancel={() => show(false)}>
+        {content}<button className="secondary" onClick={() => show(false)}>{t('common:close')}</button>
+      </Modal>}</>;
+}
+
+type Sequence = { playing: LibraryMovie; steps: VideoStep[]; index: number; serial: number };
+export function EditionPlayer({ movie, settings, source, release, disabled, playback, autoplay, selection, stopped, active }: {
+  movie: LibraryMovie; source: Source; settings?: SourceDisplaySettings; selection: Preselection;
+  release: RefObject<(() => Promise<boolean>) | null>; disabled: boolean; playback?: LibraryPlaybackBackend;
+  autoplay: boolean; stopped(completed: boolean): void; active(playing: boolean): void;
+}) {
+  const cinema = useVideoPreferences(source, false).cinema;
+  const [sequence, play] = useState<Sequence>(), [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<{ stage: string; retry(): void; position: number }>();
+  const t = useMessages(), request = useRef(0), once = useRef(false);
+  const position = resumeAt(movie, settings);
+  const pending = useRef<(() => Promise<boolean>) | null>(null);
+  const generation = useRef(0);
+  useEffect(() => {
+    const stop = async () => {
+      ++request.current;
+      const result = pending.current ? await pending.current() : false;
+      setBusy(false); play(undefined); setProblem(undefined); active(false);
+      return result;
+    };
+    release.current = stop;
+    return () => { ++request.current; if (release.current === stop) release.current = null; active(false); };
+  }, [release, active]);
+
+  async function begin(at: number, mode: 'all' | 'main' | 'skip' = 'all', next?: { steps: VideoStep[]; index: number }) {
+    const serial = ++request.current;
+    setBusy(true); setProblem(undefined);
+    try {
+      const steps = next?.steps ?? await videoPlan(source.video, movie, at, cinema.value === 'true' && mode === 'all', mode === 'main');
+      if (serial !== request.current) return;
+      const index = next?.index ?? 0;
+      const playing = await resolveVideoStep(source.video, movie, steps[index]!);
+      if (serial !== request.current) return;
+      active(true);
+      play({ playing, steps, index, serial: ++generation.current });
+    } catch (reason) {
+      if (serial === request.current) {
+        const stage = next ? next.steps[next.index]?.role === 'intro' ? 'intros' : 'parts' : reason instanceof Error ? reason.message : '';
+        setProblem({ stage, retry: () => void begin(at, mode, next), position: at });
+      }
+    } finally { if (serial === request.current) setBusy(false); }
+  }
+  useEffect(() => {
+    if (!autoplay || once.current || !cinema.loaded || movie.missing) return;
+    let live = true;
+    queueMicrotask(() => { if (live) { once.current = true; void begin(position); } });
+    return () => { live = false; };
+  }, [autoplay, cinema.loaded, position, movie.missing]);
+
+  if (movie.missing) return <p>{t('library:missing')}</p>;
+  if (sequence) {
+    const { playing, steps, index, serial } = sequence;
+    const main = steps[index]?.role === 'main';
+    return <div className="detail-playing">
+      {!main && <h2 dir="auto">{playing.title}</h2>}
+      <LibraryMoviePlayer key={serial} movie={playing} autoplay source={source} release={pending} disabled={disabled}
+        playback={playback} selection={main ? selection : undefined} onStopped={complete => {
+          play(undefined); active(false);
+          if (complete && index < steps.length - 1) void begin(position, 'all', { steps, index: index + 1 });
+          else stopped(complete);
+        }} />
+    </div>;
+  }
+  return <>
+    <div className="detail-start">
+      <button className="start primary" type="button" disabled={busy || disabled || !cinema.loaded} onClick={() => void begin(position)}
+        aria-label={t(movie.position > 0 ? 'library:resume' : 'player:start')}>
+        <Icon name="play" />{t(movie.position > 0 ? 'library:resume' : 'player:start')}
+        {movie.position > 0 && movie.duration > movie.position && <small>{t('library:remaining',
+          { time: formatPlaybackTime(movie.duration - movie.position) })}</small>}
+      </button>
+      {movie.position > 0 && <button className="secondary" disabled={busy || disabled || !cinema.loaded} onClick={() => void begin(0)}>
+        {t('library:startOver')}</button>}
+      {busy && <p role="status">{t('library:loading')}</p>}
+    </div>
+    {problem && <Modal alert title={t(problem.stage === 'parts' ? 'library:partsUnavailable' :
+      problem.stage === 'intros' ? 'library:introsUnavailable' : 'library:requestError')} onCancel={() => setProblem(undefined)}>
+      <button className="primary" onClick={problem.retry}>{t('common:retry')}</button>
+      {problem.stage === 'parts' && <button className="secondary" onClick={() => void begin(problem.position, 'main')}>{t('library:playHere')}</button>}
+      {problem.stage === 'intros' && <button className="secondary" onClick={() => void begin(problem.position, 'skip')}>{t('library:noIntro')}</button>}
+      <button className="secondary" onClick={() => setProblem(undefined)}>{t('common:cancel')}</button>
+    </Modal>}
+    {!movie.spoilerHidden && movie.chapters.length > 0 && <section className="extra-row chapter-row">
+      <h2>{t('library:showChapters')}</h2>
+      <div>{movie.chapters.map((chapter, i) => <button key={i} disabled={busy || disabled}
+        aria-label={t('library:jumpTo', { time: formatPlaybackTime(chapter.start) })} onClick={() => void begin(chapter.start, 'skip')}>
+        <span dir="auto">{chapter.title || String(i + 1)}</span><time>{formatPlaybackTime(chapter.start)}</time></button>)}</div>
+    </section>}
+  </>;
+}
