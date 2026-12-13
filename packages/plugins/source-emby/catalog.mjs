@@ -1,4 +1,5 @@
 // @ts-check
+import { editTimerLimits, timerLimits, programBadges } from '../recording.mjs';
 import { buildQualities, qualityBudget, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
@@ -1331,12 +1332,6 @@ function instant(value) {
   return new Date(value).toISOString();
 }
 
-/** @param {unknown} value */
-function padding(value) {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > 2147483647) throw new Error('response');
-  return value;
-}
-
 /** @param {boolean} series */
 const timerPath = series => series ? 'LiveTv/SeriesTimers' : 'LiveTv/Timers';
 
@@ -1356,7 +1351,7 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
   const listChannels = async (offset = 0, limit = 40) => {
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1) throw new Error('response');
     const page = await read('LiveTv/Channels', new URLSearchParams({ UserId: userId, AddCurrentProgram: 'true',
-      StartIndex: String(offset), Limit: String(limit) }));
+      StartIndex: String(offset), Limit: String(limit), EnableFavoriteSorting: 'true' }));
     return page.Items.map(/** @param {Record<string, any>} channel */ channel => {
       if (typeof channel.Name !== 'string') throw new Error('response');
       return { id: identifier(channel.Id), name: channel.Name, number: channel.ChannelNumber ?? channel.Number,
@@ -1389,12 +1384,12 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
         if (typeof row.Name !== 'string') throw new Error('response');
         programs.set(id, { id, channelId, title: row.Name, overview: row.Overview ?? undefined,
           startIso: first, endIso: last, isSeries: row.IsSeries === true, timerId: row.TimerId || undefined,
-          seriesTimerId: row.SeriesTimerId || undefined });
+          seriesTimerId: row.SeriesTimerId || undefined, ...programBadges(row, true) });
       }
       offset += page.Items.length;
       if (Number.isSafeInteger(page.TotalRecordCount) ? offset >= page.TotalRecordCount : page.Items.length < 100) break;
     }
-    return [...programs.values()].sort((a, b) => a.startIso.localeCompare(b.startIso) || a.title.localeCompare(b.title));
+    return [...programs.values()].sort((a, b) => a.startIso.localeCompare(b.startIso) || a.endIso.localeCompare(b.endIso) || a.id.localeCompare(b.id));
   };
 
   /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['listRecordingTimers']>} */
@@ -1407,7 +1402,7 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
         startIso: row.StartDate ? instant(row.StartDate) : undefined, endIso: row.EndDate ? instant(row.EndDate) : undefined,
         status: row.Status ?? undefined, recordAnyTime: series ? row.RecordAnyTime === true : undefined,
         days: series && Array.isArray(row.Days) ? row.Days.filter(/** @param {string} day */ day => weekdays.includes(day)) : undefined,
-        prePaddingSeconds: padding(row.PrePaddingSeconds ?? 0), postPaddingSeconds: padding(row.PostPaddingSeconds ?? 0),
+        ...timerLimits(row, series, -900),
       }));
     }));
     return groups.flat();
@@ -1437,8 +1432,7 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
     const path = timerPath(series) + '/' + encodeURIComponent(identifier(id));
     const current = await (await request(path)).json();
     if (current?.Id !== id) throw new Error('response');
-    current.PrePaddingSeconds = padding(edit.prePaddingSeconds);
-    current.PostPaddingSeconds = padding(edit.postPaddingSeconds);
+    editTimerLimits(current, series, -900, edit);
     if (series && edit.recordAnyTime !== undefined && current.RecordAnyTime !== edit.recordAnyTime) {
       current.RecordAnyTime = edit.recordAnyTime;
     }

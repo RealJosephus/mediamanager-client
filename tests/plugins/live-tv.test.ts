@@ -79,13 +79,14 @@ for (const profile of profiles) {
       if (path === 'LiveTv/Channels') {
         assert.equal(url.searchParams.get('UserId'), userId);
         assert.equal(url.searchParams.get('Limit'), '13');
+        assert.equal(url.searchParams.get('EnableFavoriteSorting'), 'true');
         return Response.json({ Items: [{ Id: channelId, Number: '7.2', Name: 'News', CurrentProgram: { Name: 'Night Edition' } }] });
       }
       if (path === 'LiveTv/Programs') {
         assert.equal(url.searchParams.get('MinEndDate'), guideStart);
         assert.equal(url.searchParams.get('MaxStartDate'), guideEnd);
         assert.equal(url.searchParams.get('ChannelIds'), channelId);
-        const row = { Id: programId, ChannelId: channelId, Name: 'Night Edition', IsSeries: true,
+        const row = { Id: programId, ChannelId: channelId, Name: 'Night Edition', IsSeries: true, IsSports: true, IsNews: true, IsPremiere: true, IsLive: true,
           StartDate: '2027-03-27T22:30:00Z', EndDate: '2027-03-28T00:30:00Z' };
         return Response.json({ TotalRecordCount: 3, Items: url.searchParams.get('StartIndex') === '0' ? [row] : [
           { ...row, Id: 'overlapping', StartDate: beforeDst }, { ...row, Id: 'ended', EndDate: guideStart },
@@ -106,6 +107,8 @@ for (const profile of profiles) {
     assert.deepEqual(await session.listChannels!(0, 13), [{ id: channelId, name: 'News', number: '7.2', currentProgramTitle: 'Night Edition' }]);
     const entries = await session.epgGrid!(guideStart, guideEnd, [channelId]);
     assert.deepEqual(entries.map(row => row.id), [programId, 'overlapping']);
+    assert.equal(entries[0]?.category, 'sports');
+    assert.deepEqual(entries[0]?.indicators, { live: true, premiere: true, new: profile.name !== 'Emby', repeat: false });
     assert.deepEqual(positionPrograms(entries, guideStart, guideEnd).map(row => row.lane), [0, 1]);
     assert.equal(positionPrograms(entries, guideStart, guideEnd)[0]?.left, 0);
     assert.deepEqual(await session.epgGrid!(guideStart, guideEnd, []), []);
@@ -135,6 +138,40 @@ for (const profile of profiles) {
     await session.cancelRecordingTimer!('timer', false);
     assert.deepEqual(requests.slice(-2).map(row => [row.method, row.path]),
       ['LiveTv/SeriesTimers/timer', 'LiveTv/Timers/timer'].map(path => profile.name === 'Emby' ? ['POST', path + '/Delete'] : ['DELETE', path]));
+  });
+
+  test(profile.name + ' preserves signed recorder padding and bounds edits by the current timer and provider', async () => {
+    const saved = { ...defaultTimer, Id: 'timer', PrePaddingSeconds: -1200, PostPaddingSeconds: -90 };
+    const { session, requests } = await fixture(profile, ({ path, method }) => {
+      if (path === 'LiveTv/Timers' || path === 'LiveTv/SeriesTimers') return Response.json({ Items: [saved] });
+      if (path.endsWith('/timer')) return method === 'POST' ? empty() : Response.json(saved);
+      throw new Error('Unexpected request ' + path);
+    });
+    const [single, series] = await session.listRecordingTimers!();
+    assert.equal(single?.prePaddingSeconds, -1200);
+    assert.equal(single?.keepUpTo, undefined);
+    assert.equal(series?.postPaddingSeconds, -90);
+    assert.equal(series?.keepUpTo, 4);
+    const minimum = profile.name === 'Emby' ? -900 : 0;
+    assert.equal(series?.minimumPaddingSeconds, minimum);
+    const save = (prePaddingSeconds: number, postPaddingSeconds: number, keepUpTo = 6) =>
+      session.editRecordingTimer!('timer', true, { prePaddingSeconds, postPaddingSeconds, keepUpTo });
+    await save(-1200, -90);
+    assert.equal(requests.at(-1)?.body.KeepUpTo, 6);
+    assert.equal(requests.at(-1)?.body.PrePaddingSeconds, -1200);
+    await save(minimum, 2147483647, 0);
+    assert.equal(requests.at(-1)?.body.PrePaddingSeconds, minimum);
+    assert.equal(requests.at(-1)?.body.PostPaddingSeconds, 2147483647);
+    await assert.rejects(save(minimum - 1, 0), /response/);
+    await assert.rejects(save(0, -1200), /response/);
+    await assert.rejects(save(0, 2147483648), /response/);
+    await assert.rejects(save(0, 0, -1), /response/);
+    await assert.rejects(save(0.5, 1), /response/);
+    saved.PrePaddingSeconds = 0;
+    await assert.rejects(save(-1200, -90), /response/);
+    assert.equal(requests.filter(row => row.method === 'POST').length, 2);
+    saved.PostPaddingSeconds = -2147483649;
+    await assert.rejects(session.listRecordingTimers!(), /response/);
   });
 
   test(profile.name + ' binds a channel to its opened source and releases exactly one tuner lease', async () => {

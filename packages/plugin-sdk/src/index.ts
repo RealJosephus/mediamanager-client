@@ -478,6 +478,9 @@ export interface SourceEpgProgram {
   startIso: string;
   endIso: string;
   isSeries?: boolean;
+  category?: 'kids' | 'sports' | 'news' | 'movie' | 'series';
+  indicators?: Partial<Record<'live' | 'premiere' | 'new' | 'repeat', boolean>>;
+  recording?: boolean;
   timerId?: string;
   seriesTimerId?: string;
 }
@@ -500,11 +503,14 @@ export interface SourceRecordingTimer {
   status?: string;
   days?: readonly string[];
   recordAnyTime?: boolean;
+  minimumPaddingSeconds?: number;
+  keepUpTo?: number;
   prePaddingSeconds: number;
   postPaddingSeconds: number;
 }
 
 export interface SourceRecordingEdit {
+  keepUpTo?: number;
   prePaddingSeconds: number;
   postPaddingSeconds: number;
   recordAnyTime?: boolean;
