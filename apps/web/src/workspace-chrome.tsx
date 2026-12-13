@@ -109,6 +109,10 @@ function AddressEditor({ chrome, snapshot, form, run, done, start }: {
   const history = folder ? [] : snapshot.history.filter(matches);
   const label = meta ? 'Search or enter an address' : field.label;
   useLayoutEffect(() => { input.current?.focus(); input.current?.select(); }, []);
+  const replace = (text: string) => {
+    if (input.current) input.current.value = text;
+    set(text); setFailed(false);
+  };
   async function submit(text: string) {
     if (busy || !text.trim()) return;
     setBusy(true);
@@ -118,12 +122,15 @@ function AddressEditor({ chrome, snapshot, form, run, done, start }: {
     } finally { setBusy(false); }
   }
   return <div className="address-editor">
-    <form onSubmit={event => { event.preventDefault(); void submit(value); }} autoComplete="off">
-      <input ref={input} autoFocus inputMode={meta ? 'url' : 'search'} type="text" enterKeyHint="go" dir={meta ? 'ltr' : 'auto'}
-        value={value} aria-label={label} placeholder={label} disabled={busy} data-address={!!meta}
+    <form onSubmit={event => {
+      event.preventDefault();
+      void submit(String(new FormData(event.currentTarget).get(field.name) ?? ''));
+    }} autoComplete="off">
+      <input ref={input} name={field.name} autoFocus inputMode={matchMedia('(pointer: coarse)').matches ? meta ? 'url' : 'search' : undefined} type="text" enterKeyHint="go" dir={meta ? 'ltr' : 'auto'}
+        defaultValue={meta?.fullUrl ?? field.value ?? ''} aria-label={label} placeholder={label} disabled={busy} data-address={!!meta}
         autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} required
-        onChange={event => { set(event.currentTarget.value); setFailed(false); }} />
-      <button type="button" aria-label="Clear" onClick={() => { set(''); input.current?.focus(); }}><Icon name="close" /></button>
+        onInput={event => { set(event.currentTarget.value); setFailed(false); }} />
+      <button type="button" aria-label="Clear" onClick={() => { replace(''); input.current?.focus(); }}><Icon name="close" /></button>
       <button className="workspace-submit" type="submit" disabled={busy}>{form.submit.label}</button>
     </form>
     <div className="address-options">
@@ -131,7 +138,7 @@ function AddressEditor({ chrome, snapshot, form, run, done, start }: {
       <button type="button" disabled={busy} onClick={async () => {
         try {
           const text = await navigator.clipboard.readText();
-          set(text); setFailed(false); await submit(text);
+          replace(text); await submit(text);
         } catch { setFailed(true); }
       }}>Paste and go</button>
     </div>
@@ -145,7 +152,7 @@ function AddressEditor({ chrome, snapshot, form, run, done, start }: {
     </div>}
     {([['Bookmarks', bookmarks, 'bookmark'], ['History', history, 'history']] as const).map(([title, items, icon]) =>
       items.length ? <div key={title} className="address-matches"><h3>{title}</h3>
-        {items.map(row => <button key={row.id} type="button" onClick={() => { set(row.url); void submit(row.url); }}>
+        {items.map(row => <button key={row.id} type="button" onClick={() => { replace(row.url); void submit(row.url); }}>
           <Icon name={icon} /><span><bdi>{row.title}</bdi><small dir="ltr">{row.url}</small></span>
         </button>)}
       </div> : null)}
@@ -200,8 +207,10 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
   const manage = ui.panel && !start && !recovery;
   const address = () => {
     if (!ui.primary || manage) return;
-    if (start || overlay === 'address') document.querySelector<HTMLInputElement>('.address-editor input')?.select();
-    else show('address');
+    if (start || overlay === 'address') {
+      const field = document.querySelector<HTMLInputElement>('.address-editor input');
+      field?.focus(); field?.select();
+    } else show('address');
   };
   useLayoutEffect(() => {
     const node = bar.current!;
