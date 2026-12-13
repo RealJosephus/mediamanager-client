@@ -160,15 +160,20 @@ class Page(BaseHTTPRequestHandler):
                 blob.href = URL.createObjectURL(new Blob(['first', new Uint8Array(131072), 'last']));
                 document.body.appendChild(blob);
             } else {
+                // A fullscreen body propagates its background to the root canvas, behind
+                // WebKit's black backdrop. Paint the actual fullscreen element instead.
+                const picture = document.createElement('div');
+                picture.style.cssText = 'position:fixed;bottom:0;left:0;width:120px;height:60px;background:#00ff00';
+                document.body.appendChild(picture);
                 const full = document.createElement('button');
                 full.textContent = 'Fullscreen';
                 full.style.cssText = 'position:fixed;bottom:0;left:0;width:120px;height:60px';
                 full.onclick = () => {
                     if (document.fullscreenElement || document.webkitFullscreenElement)
                         (document.exitFullscreen || document.webkitExitFullscreen).call(document);
-                    else (document.body.requestFullscreen || document.body.webkitRequestFullscreen).call(document.body);
+                    else (picture.requestFullscreen || picture.webkitRequestFullscreen).call(picture);
                 };
-                document.body.appendChild(full);
+                picture.appendChild(full);
                 localStorage.marker = 'shared';
                 document.cookie = 'login=local; SameSite=Strict; Path=/';
                 history.pushState({}, '', '/spa');
