@@ -397,8 +397,9 @@ export function createCuesThumbnailScheduler<TFrame>(options: CuesThumbnailSched
   function hover(targetSeconds: number): TFrame | undefined {
     cancelPending();
     if (closed) return;
-    const range = lookupCueByteRange(cues, targetSeconds, options.fileSize);
-    if (!range) return;
+    const candidate = lookupCueByteRange(cues, targetSeconds, options.fileSize);
+    if (!candidate) return;
+    const range = candidate;
     // Several video cues may share the same Cluster offset.
     const key = range.timeSeconds, cached = cache.get(key);
     if (cached != null) {
