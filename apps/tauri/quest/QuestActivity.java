@@ -26,6 +26,10 @@ public class QuestActivity extends Activity {
     private static final Object SESSION_LOCK = new Object();
     private final CancellationSignal opening = new CancellationSignal();
     private final AtomicBoolean toggle = new AtomicBoolean();
+    private final AtomicBoolean dismissMenu = new AtomicBoolean();
+    private volatile boolean menuOpen;
+    private QuestControls controls;
+    private boolean seekable;
     private volatile boolean closing, finished;
     private boolean started;
     // The following fields belong to the OpenXR worker until its result reaches the UI thread.
@@ -155,6 +159,24 @@ public class QuestActivity extends Activity {
     }
 
     // JNI calls these methods on the thread that owns the EGL context and the libmpv handle.
+    final void prepareControls(boolean sharedCaptions) {
+        controls = new QuestControls(sharedCaptions);
+        dismissMenu.set(false);
+        menuOpen = false;
+        seekable = false;
+    }
+
+    final int drawControls(Surface panel, float x, float y, int flags) {
+        if (dismissMenu.getAndSet(false)) flags |= QuestControls.BACK;
+        int result = controls.frame(panel, x, y, flags, player, position, duration, paused, seekable);
+        menuOpen = (result & QuestControls.SUBMENU) != 0;
+        if ((result & QuestControls.TOGGLE) != 0) toggle.set(true);
+        if ((result & QuestControls.EXIT) != 0) closing = true;
+        double target = controls.takeSeek();
+        if (Double.isFinite(target)) position = target;
+        return result;
+    }
+
     final boolean startVideo(Surface surface, Surface subtitles, int subtitleWidth, int subtitleHeight) {
         try {
             Intent request = getIntent();
@@ -174,6 +196,9 @@ public class QuestActivity extends Activity {
                     request.getIntExtra("packing", 0), projection, request.getFloatExtra("lensDegrees", 180), request.getIntExtra("cubePadding", 0),
                     request.getStringExtra("lensModel"));
                 input = panorama.input();
+            }
+            if (controls != null && subtitles == null && subtitleWidth > 0) {
+                subtitles = controls.captureCaptions(subtitleWidth, subtitleHeight);
             }
             player = PlaybackSurface.attach(input, subtitles, false);
             audioRoute = new AndroidAudioRoute(this);
@@ -285,6 +310,8 @@ public class QuestActivity extends Activity {
             if (audioRoute != null) { audioRoute.close(); audioRoute = null; }
             try { if (player != 0) { PlaybackSurface.release(player); player = 0; } }
             finally {
+                if (controls != null) { controls.close(); controls = null; }
+                menuOpen = false;
                 if (depthSurface != null) { depthSurface.release(); depthSurface = null; }
                 if (depthRenderer != 0) { QuestDepth.closeRenderer(depthRenderer); depthRenderer = 0; }
                 if (panorama != null) { panorama.close(); panorama = null; }
@@ -304,15 +331,17 @@ public class QuestActivity extends Activity {
             if (player != 0 && now - lastPoll >= 250) {
                 audioRoute.apply(player);
                 JSONObject state = new JSONObject(PlaybackSurface.snapshot(player));
-                if (stream != null && state.optLong("trackRevision") > 0) {
+                if (state.optLong("trackRevision") > 0) {
                     boolean buffering = state.optBoolean("buffering");
                     if (!buffering) position = state.optDouble("time", position);
                     duration = state.optDouble("duration", duration);
                     paused = state.optBoolean("paused", paused);
-                    if (!restoredTracks && !buffering) {
-                        restoreStreamSubtitle(state.getLong("trackRevision"), state.optBoolean("seekable"));
+                    seekable = duration > 0 && Double.isFinite(duration) && state.optBoolean("seekable");
+                    if (stream != null && !restoredTracks && !buffering) {
+                        restoreStreamSubtitle(state.getLong("trackRevision"), seekable);
                         restoredTracks = true;
                     }
+                    if (controls != null && !buffering) controls.tracks(player, state.getLong("trackRevision"));
                 }
                 ended = state.optBoolean("ended");
                 if (ended && depthRenderer != 0 && depthEndTime == 0) {
@@ -344,13 +373,17 @@ public class QuestActivity extends Activity {
             return true;
         }
         if (keyCode == KeyEvent.KEYCODE_BACK) {
-            closing = true;
+            onBackPressed();
             return true;
         }
         return super.onKeyUp(keyCode, event);
     }
 
-    @Override public void onBackPressed() { closing = true; opening.cancel(); }
+    @Override public void onBackPressed() {
+        if (menuOpen) { dismissMenu.set(true); return; }
+        closing = true;
+        opening.cancel();
+    }
     @Override public void onStop() { closing = true; opening.cancel(); super.onStop(); }
 
     static String computeCapabilities() {

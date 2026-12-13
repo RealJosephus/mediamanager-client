@@ -36,3 +36,9 @@ bool mm_subtitle_layer(XrCompositionLayerQuad *out, XrSpace space, XrSwapchain c
                        int width, int height, float distance);
 uint32_t mm_frame_layers(const struct mm_movie_layers *movie, const XrCompositionLayerPassthroughFB *room,
                          const XrCompositionLayerQuad *subtitles, bool visible, const XrCompositionLayerBaseHeader *out[4]);
+
+enum { MM_PANEL_WIDTH = 1152, MM_PANEL_HEIGHT = 240, MM_PANEL_CAPTIONS = 648 };
+bool mm_combine_panel(uint32_t limit, uint32_t movie_layers, bool subtitles, bool room);
+bool mm_control_layer(XrCompositionLayerQuad *out, XrSpace space, XrSwapchain chain, int scale,
+                      float movie_distance, float shared_subtitle_distance);
+bool mm_panel_hit(const XrCompositionLayerQuad *panel, XrPosef aim, XrVector2f *point);

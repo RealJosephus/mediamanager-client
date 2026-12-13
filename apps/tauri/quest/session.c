@@ -7,6 +7,7 @@
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
 #include <jni.h>
+#include <math.h>
 #include <openxr/openxr_platform.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,7 +23,13 @@
 
 struct movie {
     JNIEnv *env;
-    jobject activity, surface, subtitle_surface;
+    jobject activity, surface, subtitle_surface, panel_surface;
+    jmethodID prepare_panel, draw_panel;
+    XrSwapchain panel_chain;
+    XrCompositionLayerQuad panel_layer;
+    int panel_scale, capture;
+    bool shared_captions, panel_menu, cancel_capture;
+    enum mm_movie_command panel_command;
     jmethodID start_video, stop_video, present_video, should_exit;
     jmethodID record_depth;
     XrTime last_report;
@@ -189,6 +196,10 @@ static bool open_movie(struct movie *m, JavaVM *vm)
     if (props.graphicsProperties.maxLayerCount < needed_layers)
         return fail(m, "This headset has too few composition layers for this movie");
     m->room_supported = (room.capabilities & required) == required && props.graphicsProperties.maxLayerCount > needed_layers;
+    m->shared_captions = mm_combine_panel(props.graphicsProperties.maxLayerCount,
+        m->layout.packing == MM_MONO ? 1u : 2u, m->subtitle_distance > 0, m->room_supported);
+    if (props.graphicsProperties.maxLayerCount < needed_layers + (m->shared_captions ? 0u : 1u) + m->room_supported)
+        return fail(m, "This headset has too few layers for the playback controls");
     if (m->room_requested && !m->room_supported) return fail(m, "This headset cannot show color passthrough with this movie");
     if (width <= 0 || height <= 0 || (uint32_t)width > props.graphicsProperties.maxSwapchainImageWidth ||
         (uint32_t)height > props.graphicsProperties.maxSwapchainImageHeight)
@@ -232,10 +243,23 @@ static bool open_movie(struct movie *m, JavaVM *vm)
         chain.height = 9 * scale;
         m->subtitle_width = chain.width;
         m->subtitle_height = chain.height;
-        if (!checked(m, create_surface(m->session, &chain, &m->subtitle_chain, &m->subtitle_surface), "Subtitle surface swapchain")) return false;
-        if (!mm_subtitle_layer(&m->subtitle_layer, m->local, m->subtitle_chain, m->subtitle_width, m->subtitle_height, m->subtitle_distance))
+        if (!m->shared_captions && !checked(m, create_surface(m->session, &chain, &m->subtitle_chain, &m->subtitle_surface), "Subtitle surface swapchain")) return false;
+        if (!m->shared_captions && !mm_subtitle_layer(&m->subtitle_layer, m->local, m->subtitle_chain, m->subtitle_width, m->subtitle_height, m->subtitle_distance))
             return fail(m, "Cannot create the spatial subtitle layer");
     }
+    uint32_t rows = MM_PANEL_HEIGHT + (m->shared_captions ? MM_PANEL_CAPTIONS : 0);
+    uint32_t scale = props.graphicsProperties.maxSwapchainImageWidth / MM_PANEL_WIDTH;
+    if (scale > props.graphicsProperties.maxSwapchainImageHeight / rows) scale = props.graphicsProperties.maxSwapchainImageHeight / rows;
+    if (!scale) return fail(m, "The headset cannot fit the playback controls");
+    m->panel_scale = scale > 2 ? 2 : (int)scale;
+    chain.width = MM_PANEL_WIDTH * m->panel_scale;
+    chain.height = rows * m->panel_scale;
+    if (!checked(m, create_surface(m->session, &chain, &m->panel_chain, &m->panel_surface), "Playback control surface")) return false;
+    ANativeWindow *panel = ANativeWindow_fromSurface(m->env, m->panel_surface);
+    if (!panel) return fail(m, "Cannot open the playback control canvas");
+    int configured = ANativeWindow_setBuffersGeometry(panel, chain.width, chain.height, WINDOW_FORMAT_RGBA_8888);
+    ANativeWindow_release(panel);
+    if (configured != 0) return fail(m, "Cannot enable playback control transparency");
     __android_log_print(ANDROID_LOG_INFO, "MMOpenXR", "%s: %dx%d, %u composition layers", props.systemName, width, height, m->layers.count);
     return true;
 }
@@ -246,6 +270,9 @@ static void stop_feeding(struct movie *m)
     (*m->env)->CallVoidMethod(m->env, m->activity, m->stop_video);
     check_jni(m, "Video stop");
     m->feeding = false;
+    m->panel_menu = false;
+    m->capture = 0;
+    m->panel_command = MM_MOVIE_NONE;
 }
 
 static bool clear_subtitles(struct movie *m)
@@ -272,6 +299,7 @@ static bool center_screen(struct movie *m, XrTime time)
     if (next) {
         if (m->screen) xrDestroySpace(m->screen);
         m->screen = next;
+        m->cancel_capture = true;
         m->recenter = false;
         if (!update_movie_layers(m, next)) return false;
         m->subtitle_layer.space = next;
@@ -283,7 +311,11 @@ static bool session_state(struct movie *m, XrSessionState state, bool *exit)
 {
     m->visible = state == XR_SESSION_STATE_VISIBLE || state == XR_SESSION_STATE_FOCUSED;
     m->focused = state == XR_SESSION_STATE_FOCUSED;
-    if (!m->focused) m->actions.synchronized = false;
+    if (!m->focused) {
+        m->actions.synchronized = false;
+        m->panel_command = MM_MOVIE_NONE;
+        m->cancel_capture = true;
+    }
     if (!m->visible) {
         stop_feeding(m);
         mm_stop_passthrough(&m->room);
@@ -300,6 +332,69 @@ static bool session_state(struct movie *m, XrSessionState state, bool *exit)
         return checked(m, xrEndSession(m->session), "Session stop");
     }
     if (state == XR_SESSION_STATE_EXITING || state == XR_SESSION_STATE_LOSS_PENDING) *exit = true;
+    return true;
+}
+
+// Keep these input bits in sync with QuestControls. A single hand owns an active drag.
+enum panel_event { HIT = 1, DOWN = 2, HELD = 4, UP = 8, WAKE = 16, BACK = 32, CANCEL = 64,
+                   SUPPORTS_ROOM = 128, ROOM = 256, SUPPORTS_DEPTH = 512, DEPTH = 1024, SPATIAL = 2048 };
+enum panel_result { DISPLAY = 1, SUBMENU = 2, CENTER = 4, BACKGROUND = 8, CONVERT = 16 };
+
+static bool draw_panel(struct movie *m, XrTime time, bool wake, bool back, bool *display)
+{
+    float distance = m->layout.projection <= MM_CYLINDER ? m->layout.distance_metres : 2.0f;
+    if (!mm_control_layer(&m->panel_layer, m->screen, m->panel_chain, m->panel_scale, distance,
+                          m->shared_captions ? m->subtitle_distance : 0))
+        return fail(m, "Invalid control panel geometry");
+    int flags = (wake ? WAKE : 0) | (back ? BACK : 0) | (m->room_supported ? SUPPORTS_ROOM : 0) |
+        (m->room_requested ? ROOM : 0) | (m->depth ? SUPPORTS_DEPTH : 0) | (m->depth_active ? DEPTH : 0) |
+        (m->subtitle_distance > 0 ? SPATIAL : 0);
+    XrVector2f point = {0};
+    if (m->cancel_capture || !m->focused || !m->actions.synchronized) {
+        m->capture = 0;
+        m->cancel_capture = false;
+        flags |= CANCEL;
+    } else {
+        struct mm_pointer rays[2];
+        XrVector2f coords[2] = {0};
+        bool hit[2];
+        for (int i = 0; i < 2; ++i) {
+            XrResult result = mm_pointer_input(m->session, &m->actions, i, m->screen, time, &rays[i]);
+            if (result != XR_SUCCESS) {
+                if (!checked(m, result, "Playback pointer")) return false;
+                m->actions.synchronized = false;
+                m->cancel_capture = true;
+                flags |= CANCEL;
+                break;
+            }
+            hit[i] = rays[i].tracked && mm_panel_hit(&m->panel_layer, rays[i].pose, &coords[i]);
+        }
+        if (!(flags & CANCEL)) {
+            int hand = m->capture - 1;
+            if (hand < 0) {
+                hand = rays[1].pressed ? 1 : rays[0].pressed ? 0 : hit[1] ? 1 : 0;
+                if (rays[hand].pressed) m->capture = hand + 1;
+            }
+            point = coords[hand];
+            if (hit[hand]) flags |= HIT;
+            if (rays[hand].pressed) flags |= DOWN;
+            if (rays[hand].held) flags |= HELD;
+            if (rays[hand].released && m->capture) flags |= UP;
+            if (m->capture && !rays[hand].held) {
+                if (!rays[hand].released) flags |= CANCEL;
+                m->capture = 0;
+            }
+        }
+        XrVector2f l = m->actions.left, r = m->actions.right;
+        if (fabsf(l.x) > 0.2f || fabsf(l.y) > 0.2f || fabsf(r.x) > 0.2f || fabsf(r.y) > 0.2f) flags |= WAKE;
+    }
+    jint result = (*m->env)->CallIntMethod(m->env, m->activity, m->draw_panel, m->panel_surface, point.x, point.y, flags);
+    if (!check_jni(m, "Drawing playback controls")) return false;
+    *display = (result & DISPLAY) != 0;
+    m->panel_menu = (result & SUBMENU) != 0;
+    if (result & CENTER) m->panel_command = MM_MOVIE_CENTER;
+    if (result & BACKGROUND) m->panel_command = MM_MOVIE_BACKGROUND;
+    if (result & CONVERT) m->panel_command = MM_MOVIE_DEPTH;
     return true;
 }
 
@@ -331,6 +426,10 @@ static bool play(struct movie *m)
         enum mm_movie_command command;
         if (!checked(m, mm_read_movie_actions(m->session, &m->actions, m->focused && !m->requested_exit, &command),
                      "Controller input")) return false;
+        if (command == MM_MOVIE_NONE && m->focused) command = m->panel_command;
+        m->panel_command = MM_MOVIE_NONE;
+        bool back = command == MM_MOVIE_LEAVE && m->panel_menu;
+        if (back) command = MM_MOVIE_NONE;
         if (command == MM_MOVIE_CENTER) m->recenter = true;
         if (command == MM_MOVIE_DEPTH) {
             m->depth_active = !m->depth_active;
@@ -381,6 +480,10 @@ static bool play(struct movie *m)
         if (position_ok && m->screen && m->visible && frame.shouldRender && !m->feeding && !m->requested_exit) {
             position_ok = clear_subtitles(m);
             if (position_ok) {
+                (*m->env)->CallVoidMethod(m->env, m->activity, m->prepare_panel, (jboolean)m->shared_captions);
+                position_ok = check_jni(m, "Playback controls setup");
+            }
+            if (position_ok) {
                 jboolean started = (*m->env)->CallBooleanMethod(m->env, m->activity, m->start_video,
                     m->surface, m->subtitle_surface, (jint)m->subtitle_width, (jint)m->subtitle_height);
                 if (!check_jni(m, "Video start")) position_ok = false;
@@ -397,9 +500,13 @@ static bool play(struct movie *m)
                 show = presented != JNI_FALSE;
             }
         }
-        const XrCompositionLayerBaseHeader *layers[4];
+        bool panel_visible = false;
+        if (show && !draw_panel(m, frame.predictedDisplayTime, command != MM_MOVIE_NONE, back, &panel_visible))
+            position_ok = show = false;
+        const XrCompositionLayerBaseHeader *layers[5];
         uint32_t layer_count = mm_frame_layers(&m->layers, m->room_interrupted ? NULL : &m->room.layer,
             m->subtitle_chain ? &m->subtitle_layer : NULL, show, layers);
+        if (show && panel_visible) layers[layer_count++] = (const XrCompositionLayerBaseHeader *)&m->panel_layer;
         XrFrameEndInfo end = {.type = XR_TYPE_FRAME_END_INFO, .displayTime = frame.predictedDisplayTime,
             .environmentBlendMode = m->blend, .layerCount = layer_count, .layers = layer_count ? layers : NULL};
         if (!checked(m, xrEndFrame(m->session, &end), "Frame presentation")) return false;
@@ -495,6 +602,10 @@ JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_runMovie(
         .projection_yaw = projection_yaw, .projection_pitch = projection_pitch, .projection_roll = projection_roll, .lens_degrees = lens_degrees}};
     jclass type = (*env)->GetObjectClass(env, activity);
     if (!type) return NULL;
+    m.prepare_panel = (*env)->GetMethodID(env, type, "prepareControls", "(Z)V");
+    if (!m.prepare_panel) return NULL;
+    m.draw_panel = (*env)->GetMethodID(env, type, "drawControls", "(Landroid/view/Surface;FFI)I");
+    if (!m.draw_panel) return NULL;
     m.start_video = (*env)->GetMethodID(env, type, "startVideo", "(Landroid/view/Surface;Landroid/view/Surface;II)Z");
     if (!m.start_video) return NULL;
     m.stop_video = (*env)->GetMethodID(env, type, "stopVideo", "()V");
@@ -512,6 +623,8 @@ JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_runMovie(
     if (open_movie(&m, vm)) play(&m);
     stop_feeding(&m);
     mm_stop_passthrough(&m.room);
+    if (m.panel_chain) xrDestroySwapchain(m.panel_chain);
+    for (int i = 0; i < 2; i++) if (m.actions.hands[i].aim) xrDestroySpace(m.actions.hands[i].aim);
     if (m.subtitle_chain) xrDestroySwapchain(m.subtitle_chain);
     if (m.chain) xrDestroySwapchain(m.chain);
     if (m.screen) xrDestroySpace(m.screen);

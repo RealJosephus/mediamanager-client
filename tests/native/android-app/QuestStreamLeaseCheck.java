@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 /** Uses the same Binder/Parcel calls as the private decoder Activity. */
 final class QuestStreamLeaseCheck {
     static void run() throws Exception {
+        QuestControlsCheck.run();
         Bundle stream = new Bundle();
         stream.putString("url", "https://owner.example/issued?session=fixture");
         stream.putString("subtitleUrl", "https://owner.example/sub?session=fixture");

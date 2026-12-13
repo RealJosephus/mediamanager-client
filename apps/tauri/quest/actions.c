@@ -5,7 +5,7 @@ static XrResult bind_controller(XrInstance instance, const struct mm_movie_actio
                                 const char *profile, const char *toggle, const char *leave, const char *center,
                                 const char *background, const char *depth)
 {
-    XrActionSuggestedBinding bindings[] = {{.action = actions->toggle}, {.action = actions->leave},
+    XrActionSuggestedBinding bindings[13] = {{.action = actions->toggle}, {.action = actions->leave},
         {.action = actions->center}, {.action = actions->background}, {.action = actions->swap},
         {.action = actions->optics}, {.action = actions->screen}, {.action = actions->captions}, {.action = actions->depth}};
     XrInteractionProfileSuggestedBinding info = {.type = XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING,
@@ -28,6 +28,14 @@ static XrResult bind_controller(XrInstance instance, const struct mm_movie_actio
             if (XR_FAILED(result)) return result;
             ++info.countSuggestedBindings;
         }
+    }
+    const char *pointing[] = {"/user/hand/left/input/aim/pose", "/user/hand/right/input/aim/pose",
+        "/user/hand/left/input/trigger/value", "/user/hand/right/input/trigger/value"};
+    for (unsigned int i = 0; i < (depth ? 4u : 2u); ++i) {
+        XrActionSuggestedBinding *binding = &bindings[info.countSuggestedBindings++];
+        binding->action = i < 2 ? actions->aim : actions->trigger;
+        result = xrStringToPath(instance, pointing[i], &binding->binding);
+        if (XR_FAILED(result)) return result;
     }
     result = xrSuggestInteractionProfileBindings(instance, &info);
     // Runtimes can omit a controller profile and still support the other profile.
@@ -78,6 +86,22 @@ XrResult mm_attach_movie_actions(XrInstance instance, XrSession session, bool al
         result = xrCreateAction(actions->set, &depth, &actions->depth);
         if (XR_FAILED(result)) return result;
     }
+    XrPath hands[2];
+    for (int i = 0; i < 2; i++) {
+        result = xrStringToPath(instance, i ? "/user/hand/right" : "/user/hand/left", &hands[i]);
+        if (XR_FAILED(result)) return result;
+        actions->hands[i].path = hands[i];
+    }
+    XrActionCreateInfo aim = {.type = XR_TYPE_ACTION_CREATE_INFO, .actionType = XR_ACTION_TYPE_POSE_INPUT,
+        .actionName = "point_at_controls", .localizedActionName = "Point at playback controls",
+        .countSubactionPaths = 2, .subactionPaths = hands};
+    XrActionCreateInfo trigger = {.type = XR_TYPE_ACTION_CREATE_INFO, .actionType = XR_ACTION_TYPE_FLOAT_INPUT,
+        .actionName = "select_control", .localizedActionName = "Select or drag a playback control",
+        .countSubactionPaths = 2, .subactionPaths = hands};
+    result = xrCreateAction(actions->set, &aim, &actions->aim);
+    if (XR_FAILED(result)) return result;
+    result = xrCreateAction(actions->set, &trigger, &actions->trigger);
+    if (XR_FAILED(result)) return result;
     result = bind_controller(instance, actions, "/interaction_profiles/khr/simple_controller",
         "/user/hand/right/input/select/click", "/user/hand/left/input/menu/click", "/user/hand/left/input/select/click",
         "/user/hand/right/input/menu/click", NULL);
@@ -88,7 +112,15 @@ XrResult mm_attach_movie_actions(XrInstance instance, XrSession session, bool al
     if (XR_FAILED(result)) return result;
     XrSessionActionSetsAttachInfo attach = {.type = XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO,
         .countActionSets = 1, .actionSets = &actions->set};
-    return xrAttachSessionActionSets(session, &attach);
+    result = xrAttachSessionActionSets(session, &attach);
+    if (XR_FAILED(result)) return result;
+    for (int i = 0; i < 2; ++i) {
+        XrActionSpaceCreateInfo space = {.type = XR_TYPE_ACTION_SPACE_CREATE_INFO, .action = actions->aim,
+            .subactionPath = hands[i], .poseInActionSpace.orientation.w = 1};
+        result = xrCreateActionSpace(session, &space, &actions->hands[i].aim);
+        if (XR_FAILED(result)) return result;
+    }
+    return result;
 }
 
 static XrResult read_stick(XrSession session, XrAction action, bool *ready, XrVector2f *axes)
@@ -124,6 +156,7 @@ XrResult mm_read_movie_actions(XrSession session, struct mm_movie_actions *actio
     // Input held across a system overlay belongs to the previous focus period.
     if (!actions->synchronized) {
         actions->synchronized = true;
+        for (int i = 0; i < 2; ++i) actions->hands[i].armed = actions->hands[i].held = false;
         actions->left_ready = actions->right_ready = false;
         XrVector2f ignored = {0};
         result = read_stick(session, actions->optics, &actions->left_ready, &ignored);
@@ -155,5 +188,46 @@ XrResult mm_read_movie_actions(XrSession session, struct mm_movie_actions *actio
     actions->left = left;
     actions->right = right;
     actions->moving_captions = pressure.isActive && pressure.currentState >= 0.5f;
+    return XR_SUCCESS;
+}
+
+XrResult mm_pointer_input(XrSession session, struct mm_movie_actions *actions, int hand,
+                          XrSpace reference, XrTime time, struct mm_pointer *pointer)
+{
+    *pointer = (struct mm_pointer){0};
+    struct mm_hand *input = &actions->hands[hand];
+    if (!actions->synchronized) {
+        input->armed = input->held = false;
+        return XR_SUCCESS;
+    }
+    XrActionStateGetInfo get = {.type = XR_TYPE_ACTION_STATE_GET_INFO, .action = actions->aim, .subactionPath = input->path};
+    XrActionStatePose pose = {.type = XR_TYPE_ACTION_STATE_POSE};
+    XrResult result = xrGetActionStatePose(session, &get, &pose);
+    if (result != XR_SUCCESS) return result;
+    if (pose.isActive) {
+        XrSpaceLocation location = {.type = XR_TYPE_SPACE_LOCATION};
+        result = xrLocateSpace(input->aim, reference, time, &location);
+        if (result != XR_SUCCESS) return result;
+        const XrSpaceLocationFlags required = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+        pointer->tracked = (location.locationFlags & required) == required;
+        if (pointer->tracked) pointer->pose = location.pose;
+    }
+    get.action = actions->trigger;
+    XrActionStateFloat pressure = {.type = XR_TYPE_ACTION_STATE_FLOAT};
+    result = xrGetActionStateFloat(session, &get, &pressure);
+    if (result != XR_SUCCESS) return result;
+    if (!pointer->tracked || !pressure.isActive || !isfinite(pressure.currentState)) {
+        input->armed = input->held = false;
+        return XR_SUCCESS;
+    }
+    if (pressure.currentState <= 0.25f) {
+        pointer->released = input->held;
+        input->armed = true;
+        input->held = false;
+    } else if (input->armed && pressure.currentState >= 0.55f) {
+        pointer->pressed = !input->held;
+        input->held = true;
+    }
+    pointer->held = input->held;
     return XR_SUCCESS;
 }

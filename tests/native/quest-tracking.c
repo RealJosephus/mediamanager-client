@@ -13,7 +13,7 @@ static const XrSpace head = (XrSpace)(uintptr_t)2, local = (XrSpace)(uintptr_t)3
 static XrActionStateVector2f left = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
 static XrActionStateVector2f right = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
 static XrResult sync_result = XR_SUCCESS;
-static float grip;
+static float grip, trigger;
 static XrSpaceLocation tracked = {.type = XR_TYPE_SPACE_LOCATION};
 static int centers;
 
@@ -44,9 +44,25 @@ XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateVector2f(XrSession s, const XrAct
 XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateFloat(XrSession s, const XrActionStateGetInfo *info,
                                                     XrActionStateFloat *out)
 {
-    assert(s == session && info->action == controls.captions && out->type == XR_TYPE_ACTION_STATE_FLOAT);
+    assert(s == session && out->type == XR_TYPE_ACTION_STATE_FLOAT);
+    if (info->action == controls.trigger) {
+        assert(info->subactionPath == controls.hands[0].path);
+        out->currentState = trigger;
+        out->isActive = XR_TRUE;
+        return XR_SUCCESS;
+    }
+    assert(info->action == controls.captions);
     out->currentState = grip;
     out->isActive = left.isActive;
+    return XR_SUCCESS;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStatePose(XrSession s, const XrActionStateGetInfo *info,
+                                                   XrActionStatePose *out)
+{
+    assert(s == session && info->action == controls.aim && out->type == XR_TYPE_ACTION_STATE_POSE);
+    assert(info->subactionPath == controls.hands[0].path);
+    out->isActive = XR_TRUE;
     return XR_SUCCESS;
 }
 
@@ -129,9 +145,55 @@ XRAPI_ATTR XrResult XRAPI_CALL xrCreateReferenceSpace(XrSession s, const XrRefer
     return XR_SUCCESS;
 }
 
+static struct mm_pointer point(float pressure)
+{
+    trigger = pressure;
+    struct mm_pointer pointer;
+    assert(mm_pointer_input(session, &controls, 0, local, 123, &pointer) == XR_SUCCESS);
+    return pointer;
+}
+
+static void check_pointer(void)
+{
+    controls.hands[0].path = (XrPath)100;
+    controls.hands[0].aim = head;
+    controls.trigger = (XrAction)(uintptr_t)20;
+    controls.aim = (XrAction)(uintptr_t)21;
+    const XrSpaceLocationFlags valid = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    tracked.locationFlags = valid;
+    tracked.pose.orientation.w = 1;
+    sample(true);
+    struct mm_pointer pointer = point(1);
+    assert(pointer.tracked && pointer.pose.orientation.w == 1 && !pointer.held);
+    assert(!point(0).released);
+    pointer = point(0.6f);
+    assert(pointer.pressed && pointer.held);
+    pointer = point(0.4f);
+    assert(!pointer.pressed && pointer.held);
+    pointer = point(0.1f);
+    assert(pointer.released && !pointer.held);
+    assert(!point(0).released);
+    assert(point(1).pressed);
+    tracked.locationFlags = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    pointer = point(1);
+    assert(!pointer.tracked && !pointer.held && !pointer.released);
+    tracked.locationFlags = valid;
+    assert(!point(1).pressed);
+    assert(!point(0).released);
+    assert(point(1).pressed);
+    sample(false);
+    assert(!point(1).tracked);
+    sample(true);
+    assert(!point(1).held);
+    assert(!point(0).released);
+    assert(point(1).pressed);
+    assert(!point(NAN).held && !point(1).pressed);
+}
+
 int main(void)
 {
     check_controllers();
+    check_pointer();
     tracked.pose = (XrPosef){.orientation = {0, 0, 0.5f, sqrtf(0.75f)}, .position = {0.25f, -0.5f, 0.75f}};
     const XrSpaceLocationFlags flags[] = {0, XR_SPACE_LOCATION_POSITION_VALID_BIT, XR_SPACE_LOCATION_ORIENTATION_VALID_BIT,
         XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT};

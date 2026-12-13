@@ -49,9 +49,51 @@ static void check_live_controls(void)
     assert(distance == 0);
 }
 
+static void check_panel(void)
+{
+    assert(mm_combine_panel(4, 2, true, true));
+    assert(!mm_combine_panel(5, 2, true, true));
+    assert(!mm_combine_panel(4, 1, true, true));
+    assert(!mm_combine_panel(4, 2, false, true));
+    assert(!mm_combine_panel(4, 2, true, false));
+    XrCompositionLayerQuad panel;
+    XrSpace space = (XrSpace)(uintptr_t)1;
+    XrSwapchain chain = (XrSwapchain)(uintptr_t)2;
+    assert(!mm_control_layer(&panel, space, chain, 2, NAN, 0));
+    assert(!mm_control_layer(&panel, space, chain, 2, 1, -1));
+    for (int i = 0; i <= 12; ++i) {
+        float depth = i * 0.5f;
+        float d = depth > 0 ? depth : 1.35f;
+        assert(mm_control_layer(&panel, space, chain, 2, 2.0f, depth));
+        assert(panel.eyeVisibility == XR_EYE_VISIBILITY_BOTH);
+        assert(panel.layerFlags == XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT);
+        assert(panel.subImage.imageRect.extent.width == 2304);
+        assert(panel.subImage.imageRect.extent.height == (depth > 0 ? 1776 : 480));
+        assert(fabsf(panel.pose.position.z + d) < 0.0001f);
+        assert(fabsf(panel.pose.position.y + panel.size.height / 2 - (depth > 0 ? 0.3375f : -0.3375f) * d) < 0.0001f);
+        XrVector2f point;
+        XrPosef aim = {.orientation.w = 1, .position.y = -0.4625f * d};
+        assert(mm_panel_hit(&panel, aim, &point));
+        assert(fabsf(point.x - 576) < 0.001f && fabsf(point.y - 120) < 0.001f);
+        aim.position.x = d;
+        assert(!mm_panel_hit(&panel, aim, &point));
+        aim.position.x = aim.position.y = 0;
+        assert(!mm_panel_hit(&panel, aim, &point)); // The caption area never consumes input.
+        float angle = -atanf(0.4625f) / 2;
+        aim.orientation = (XrQuaternionf){sinf(angle), 0, 0, cosf(angle)};
+        assert(mm_panel_hit(&panel, aim, &point));
+        assert(fabsf(point.x - 576) < 0.001f && fabsf(point.y - 120) < 0.001f);
+        aim.position.z = -d - 1;
+        assert(!mm_panel_hit(&panel, aim, &point));
+        aim = (XrPosef){.orientation.y = 1, .position.y = -0.4625f * d};
+        assert(!mm_panel_hit(&panel, aim, &point));
+    }
+}
+
 int main(void)
 {
     check_live_controls();
+    check_panel();
     struct mm_movie_layers view;
     XrSpace space = (XrSpace)(uintptr_t)1;
     XrSwapchain chain = (XrSwapchain)(uintptr_t)2;

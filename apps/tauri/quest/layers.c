@@ -143,3 +143,46 @@ bool mm_movie_layers(struct mm_movie_layers *out, XrSpace space, XrSwapchain cha
     }
     return true;
 }
+
+// Reserve a slot for each eye and for passthrough. When only one slot is left,
+// the upper 16:9 region carries the transparent captions, at their own depth.
+bool mm_combine_panel(uint32_t limit, uint32_t movie_layers, bool subtitles, bool room)
+{
+    return subtitles && movie_layers + (room ? 1u : 0u) + 2u > limit;
+}
+
+bool mm_control_layer(XrCompositionLayerQuad *out, XrSpace space, XrSwapchain chain, int scale,
+                      float movie_distance, float shared_subtitle_distance)
+{
+    if (!space || !chain || scale < 1 || scale > 2 || !(movie_distance >= 0.5f && movie_distance <= 6.0f) ||
+        (shared_subtitle_distance != 0 && !(shared_subtitle_distance >= 0.5f && shared_subtitle_distance <= 6.0f))) return false;
+    bool shared = shared_subtitle_distance > 0;
+    float distance = shared ? shared_subtitle_distance : fminf(1.35f, movie_distance * 0.94f);
+    int height = MM_PANEL_HEIGHT + (shared ? MM_PANEL_CAPTIONS : 0);
+    float unit = distance * 1.2f / MM_PANEL_WIDTH;
+    // The top edge of the controls stays at the bottom of the nominal 16:9 subtitle canvas.
+    float center = -0.5f * unit * (MM_PANEL_HEIGHT + (shared ? 0 : MM_PANEL_CAPTIONS));
+    *out = (XrCompositionLayerQuad){.type = XR_TYPE_COMPOSITION_LAYER_QUAD,
+        .layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT, .space = space,
+        .eyeVisibility = XR_EYE_VISIBILITY_BOTH,
+        .subImage = {.swapchain = chain, .imageRect.extent = {MM_PANEL_WIDTH * scale, height * scale}},
+        .pose = {.orientation.w = 1, .position = {.y = center, .z = -distance}},
+        .size = {unit * MM_PANEL_WIDTH, unit * height}};
+    return true;
+}
+
+bool mm_panel_hit(const XrCompositionLayerQuad *panel, XrPosef aim, XrVector2f *point)
+{
+    // Both poses are in the recentered movie space. Aim points along local -Z.
+    XrQuaternionf q = aim.orientation;
+    float dz = 2 * (q.x * q.x + q.y * q.y) - 1;
+    if (!(dz < -0.0001f) || !(panel->size.width > 0)) return false;
+    float length = (panel->pose.position.z - aim.position.z) / dz;
+    if (!(length > 0)) return false;
+    float x = aim.position.x - 2 * length * (q.x * q.z + q.w * q.y);
+    float y = aim.position.y - 2 * length * (q.y * q.z - q.w * q.x);
+    float scale = MM_PANEL_WIDTH / panel->size.width;
+    point->x = (x - panel->pose.position.x) * scale + MM_PANEL_WIDTH * 0.5f;
+    point->y = (panel->pose.position.y - panel->size.height * 0.5f - y) * scale + MM_PANEL_HEIGHT;
+    return point->x >= 0 && point->x <= MM_PANEL_WIDTH && point->y >= 0 && point->y <= MM_PANEL_HEIGHT;
+}

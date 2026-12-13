@@ -153,8 +153,10 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
 
         private String readSurfaces(int width, int height, boolean spatial, boolean reopen, boolean restored) {
             try (ImageReader captions = spatial ? ImageReader.newInstance(SUB_WIDTH, SUB_HEIGHT, PixelFormat.RGBA_8888, 3) : null;
+                 ImageReader panel = ImageReader.newInstance(QuestControls.WIDTH, QuestControls.HEIGHT, PixelFormat.RGBA_8888, 3);
                  ImageReader output = ImageReader.newInstance(width, height, PixelFormat.RGBX_8888, 3,
                      HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_CPU_READ_OFTEN)) {
+                prepareControls(false);
                 if (!startVideo(output.getSurface(), spatial ? captions.getSurface() : null,
                         spatial ? SUB_WIDTH : 0, spatial ? SUB_HEIGHT : 0)) return "Decoder setup failed";
                 try {
@@ -193,7 +195,15 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
                             if (spatial) Log.i(TAG, "Remote subtitle pixels at phase " + phase + " = " + ink);
                             eyesReady = false;
                             phase++;
-                            if (shouldExit(true)) return null; // Resume on red/blue, pause on magenta/cyan.
+                            // Resume on red/blue and pause on magenta/cyan with the actual immersive controls.
+                            drawControls(panel.getSurface(), 576, 120, QuestControls.HIT | QuestControls.WAKE);
+                            drawControls(panel.getSurface(), 576, 120, QuestControls.HIT | QuestControls.DOWN | QuestControls.HELD);
+                            int action = drawControls(panel.getSurface(), 576, 120, QuestControls.HIT | QuestControls.UP);
+                            if ((action & QuestControls.TOGGLE) == 0) throw new AssertionError("Missed playback control");
+                            try (Image rendered = panel.acquireLatestImage()) {
+                                if (rendered == null) throw new AssertionError("Missing playback controls");
+                            }
+                            if (shouldExit(false)) return null;
                             if (reopen && phase == 2) return null;
                         }
                         SystemClock.sleep(10);
