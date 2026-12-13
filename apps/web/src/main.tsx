@@ -37,6 +37,7 @@ function PlayerApp() {
   const folder = useRef<HTMLInputElement>(null);
   const session = useRef<FilePlayback | null>(null), operation = useRef<AbortController | null>(null);
   const selection = useRef(0);
+  const [connectOnEntry, setConnectOnEntry] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(true);
   const [titles, setTitles] = useState<ReturnType<typeof groupLocalMedia>>([]), [index, setIndex] = useState(0);
   const [audioIndex, setAudioIndex] = useState(0), [delay, setDelay] = useState(0);
@@ -192,7 +193,7 @@ function PlayerApp() {
     onDrop={e => { e.preventDefault(); setDragging(false); choose(e.dataTransfer.files); }}>
     <header className="top" data-shell={libraryOpen}><Brand />
       <div className="file-actions"><button className="secondary" onClick={() => {
-        if (!libraryOpen) void stop();
+        if (!libraryOpen) { setConnectOnEntry(true); void stop(); }
         setLibraryOpen(!libraryOpen);
       }}>{t(libraryOpen ? 'player:localPlayback' : 'library:library')}</button>
         {file && !libraryOpen && <><button className="secondary" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
@@ -202,7 +203,7 @@ function PlayerApp() {
     <input type="file" ref={folder} multiple {...{ webkitdirectory: '' }} className="hidden" aria-label={t('player:mediaFolder')}
       onChange={e => { if (e.target.files) choose(e.target.files, true); e.target.value = ''; }} />
     <main>
-      {libraryOpen && <ServerLibrary files={() => setLibraryOpen(false)} quickStart={<section>
+      {libraryOpen && <ServerLibrary connectOnEntry={connectOnEntry} files={() => setLibraryOpen(false)} quickStart={<section>
         <Icon name="folder" size={40} /><h2>{t('home:quick')}</h2><p>{t('player:dropMedia')}</p>
         <button className="primary" onClick={() => picker.current?.click()}>{t('player:chooseFiles')}</button>
         <button className="secondary" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>

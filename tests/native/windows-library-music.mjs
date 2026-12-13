@@ -21,6 +21,7 @@ async function untilClock(page, predicate) {
 export async function playNativeMusic(page, fixture) {
   await button(page, 'Local playback').click();
   await button(page, 'Media library').click();
+  await button(page, 'Library').click();
   await button(page, 'Music').click();
   await button(page, 'The Quartet').click();
   await page.getByRole('button', { name: /Two Sides/ }).click();
@@ -36,6 +37,7 @@ export async function playNativeMusic(page, fixture) {
   const revision = (await status(page)).trackRevision;
   assert.ok(revision > 0);
   await button(page, 'Minimize player').click();
+  await button(page, 'Library').click();
   await button(page, 'Photos').click();
   await page.locator('.music-player.compact').getByRole('button', { name: 'Pause' }).click();
   await button(page, 'Lyrics').click();

@@ -59,6 +59,13 @@ const api = createServer(async (req, res) => {
   }
   if (!req.headers.authorization?.includes(`Token="${token}"`)) return json(401, {});
   switch (path) {
+    case 'Users/' + userId: return json(200, { Id: userId, Configuration: {}, Policy: { IsAdministrator: true } });
+    case 'UserViews': return json(200, { Items: [] });
+    case 'DisplayPreferences/usersettings': return json(200, { CustomPrefs: Object.fromEntries(
+      Array.from({ length: 10 }, (_, index) => ['homesection' + index, index ? 'none' : 'resume'])) });
+    case 'Users/' + userId + '/Items/Resume':
+      assert.equal(url.searchParams.get('MediaTypes'), 'Video');
+      return json(200, { Items: [{ ...info, UserData: { PlaybackPositionTicks: savedPosition } }], TotalRecordCount: 1 });
     case 'System/Configuration': return json(200, { ServerName: 'Native fixture' });
     case 'Storage/Status': return json(200, { instances: [] });
     case 'Storage/Configuration': return json(200, { instances: [], mounts: [] });
@@ -248,8 +255,8 @@ async function launch(localFile) {
     console.log('The packaged WebView2 player selected the native mask, sent timed comments after a seek and restored its canvas.');
     await toggle.click();
     await page.locator('.danmaku-overlay').waitFor({ state: 'detached' });
-  }
-  await page.getByRole('button', { name: 'Media library', exact: true }).click();
+    await page.getByRole('button', { name: 'Media library', exact: true }).click();
+  } else await page.getByRole('button', { name: /^Sources \(1\)$/ }).waitFor();
   return page;
 }
 
@@ -267,7 +274,7 @@ try {
   await page.getByLabel('Username').fill('Native tester');
   await page.getByLabel('Password').fill('test-passphrase');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await page.getByRole('button', { name: `${title} 2020`, exact: true }).click();
+  await page.locator('.card-link').filter({ hasText: title }).click();
   const resume = page.getByRole('button', { name: /Resume playback/i });
   await resume.click();
   const pause = page.getByRole('button', { name: 'Pause', exact: true });
@@ -297,7 +304,7 @@ try {
   finally { database.close(); }
   const reopened = await launch();
   await restoreNativeMusic(reopened, music);
-  await reopened.getByRole('button', { name: `${title} 2020`, exact: true }).waitFor();
+  await reopened.locator('.card-link').filter({ hasText: title }).waitFor();
   assert.equal(requests.filter(entry => entry.path === 'Users/AuthenticateByName').length, 1);
   await reopened.getByRole('button', { name: /^Sources \(/ }).click();
   await reopened.getByRole('button', { name: 'Manage server' }).click();

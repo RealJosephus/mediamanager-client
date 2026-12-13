@@ -59,7 +59,8 @@ async function refreshVisiblePages<T>(
   }
 }
 
-export function ServerLibrary({ openSource = openLibrarySource, playback, quickStart, files, spaces }: {
+export function ServerLibrary({ openSource = openLibrarySource, playback, quickStart, files, spaces, connectOnEntry }: {
+  connectOnEntry?: boolean;
   quickStart?: ReactNode;
   files?(): void;
   spaces?: ReactNode;
@@ -88,7 +89,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   const [unavailable, setUnavailable] = useState<string[]>([]);
   const [renewing, setRenewing] = useState<ConnectionSlot>();
   const [notice, setNotice] = useState('');
-  const [showForm, setShowForm] = useState(!quickStart);
+  const [showForm, setShowForm] = useState(!!connectOnEntry || !quickStart);
   const [revision, setRevision] = useState(0);
   const [autoplay, setAutoplay] = useState(false);
   const [addingSource, setAddingSource] = useState(false);

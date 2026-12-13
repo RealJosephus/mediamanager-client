@@ -53,6 +53,7 @@ function openNativeLibrary() { return openLibrarySource(nativeHost); }
 
 export function NativePlayerApp() {
   const t = useMessages();
+  const [connectOnEntry, setConnectOnEntry] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState<boolean>(), [switching, setSwitching] = useState(false);
   const [state, setState] = useState<Status>({ title: null, time: 0, duration: 0, paused: true, ended: false });
   const [trackList, setTrackList] = useState<PlaybackTracks>();
@@ -78,18 +79,22 @@ export function NativePlayerApp() {
   useEffect(() => { if (!state.title) setSettingsOpen(false); }, [state.title]);
   const { stage, inactive, wake } = useIdleControls(!state.paused && !state.ended && !state.keepControlsVisible ? state.title : null);
   useEffect(() => {
-    if (libraryOpen || workspace) return;
+    if (workspace) return;
     let active = true;
     let timer: number;
     const poll = async () => {
       try {
         const next = await readPanelStatus<Status>();
-        if (active && next) setState(next);
+        if (active && next) {
+          setState(previous => libraryOpen && !next.title && !next.notice &&
+            JSON.stringify(next.safeAreaPixels) === JSON.stringify(previous.safeAreaPixels) ? previous : next);
+          if (libraryOpen && next.title) setLibraryOpen(false);
+        }
         if (active && libraryOpen === undefined) setLibraryOpen(!next?.title);
       } catch (reason) {
         if (active) { setError(String(reason)); if (libraryOpen === undefined) setLibraryOpen(true); }
       }
-      if (active) timer = window.setTimeout(poll, 200);
+      if (active) timer = window.setTimeout(poll, libraryOpen ? 750 : 200);
     };
     void poll();
     return () => { active = false; clearTimeout(timer); };
@@ -127,6 +132,7 @@ export function NativePlayerApp() {
       if (immersive) await full(false);
       await leaveLocalStage();
       setState(previous => ({ title: null, time: 0, duration: 0, paused: true, ended: false, safeAreaPixels: previous.safeAreaPixels }));
+      setConnectOnEntry(true);
       setLibraryOpen(true);
     } catch (reason) { setError(String(reason)); }
     finally { setSwitching(false); }
@@ -138,8 +144,8 @@ export function NativePlayerApp() {
     <header className="top" data-shell="true"><Brand />
       <button className="secondary" onClick={() => setLibraryOpen(false)}>{t('player:localPlayback')}</button>
     </header>
-    <ServerLibrary openSource={openNativeLibrary} playback={nativeLibraryPlayback} files={() => setLibraryOpen(false)}
-      spaces={catalog && entries.some(entry => entry.enabled) ? <WorkspaceMenu catalog={catalog} disabled={switching} entries={entries}
+    <ServerLibrary connectOnEntry={connectOnEntry} openSource={openNativeLibrary} playback={nativeLibraryPlayback} files={() => setLibraryOpen(false)}
+      spaces={catalog && entries.length ? <WorkspaceMenu catalog={catalog} disabled={switching} entries={entries}
         open={setWorkspace} onChange={setEntries} onError={setError} /> : undefined}
       quickStart={<section><Icon name="folder" size={40} /><h2>{t('home:quick')}</h2><p>{t('home:local')}</p>
         <button className="primary" disabled={switching} onClick={async () => {
