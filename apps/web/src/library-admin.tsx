@@ -71,7 +71,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
               {admin.modified(group).length > 0 && <span className="admin-dot" aria-hidden="true" />}
             </button>)}
           </div>
-          <div className="admin-picker"><ChoiceMenu label={t('admin:section')} choices={schema.sections.map(group => ({
+          <div className="admin-picker"><ChoiceMenu<string> label={t('admin:section')} choices={schema.sections.map(group => ({
             value: group.id, label: resolveSchemaText(schema, group.titleKey, group.title, locale),
           }))} value={section.id} disabled={admin.busy} onChange={setSelectedSection} /></div>
         </>}
