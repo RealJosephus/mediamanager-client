@@ -151,7 +151,7 @@ dialog.modal.profile-modal, dialog.modal.home-settings { width: min(780px, 96vw)
   .home-bar .brand { width: 124px; }
 }
 @media (max-width: 1023px) {
-  .app:has(.catalog-shell) { --gutter: 32px; --grid-gap: 16px; --bar-height: 56px; padding-bottom: calc(var(--bar-bottom) + 80px); }
+  .app:has(.catalog-shell) { --bottom-nav: 56px; --gutter: 32px; --grid-gap: 16px; --bar-height: 56px; padding-bottom: calc(var(--bar-bottom) + 80px); }
   .home-bar .brand { width: 180px; }
   .home-bar > nav { position: fixed; left: 0; right: 0; bottom: 0; height: calc(56px + var(--bar-bottom));
     padding: 0 var(--side-right) var(--bar-bottom) var(--side-left); border-top: 1px solid var(--color-line); background: #121212; z-index: 21; gap: 0; }

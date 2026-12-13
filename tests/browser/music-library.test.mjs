@@ -293,8 +293,10 @@ for (const quality of [false, true]) test(quality
   await button('All movies').click();
   await page.getByRole('button', { name: /Listening room/ }).click();
   const mini = page.locator('.music-player.compact');
-  await mini.getByRole('button', { name: 'Pause' }).waitFor();
-  await Promise.all([stopped(), page.locator('.stage button.start').click()]);
+  await page.waitForFunction(() => document.querySelector('.music-player.compact audio')?.paused === false);
+  await Promise.all([stopped(), page.locator('.detail-start button.start').click()]);
+  await page.locator('.detail-sheet [role=alert]').first().waitFor();
+  await button('Back to movies').click();
   await mini.getByRole('button', { name: 'Play' }).waitFor();
   assert.equal(await mini.locator('audio').getAttribute('src'), null, 'Foreground playback must release the music decoder');
   await mini.getByRole('button', { name: 'Play' }).click();

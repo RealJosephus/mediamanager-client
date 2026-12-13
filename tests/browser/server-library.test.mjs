@@ -1559,6 +1559,10 @@ test('restores a filtered home, browses the selected library and renews an expir
       return json(200, { CustomPrefs: prefs, Client: 'emby' });
     }
     if (path.endsWith('/Latest')) return json(200, []);
+    if (path === '/Users/' + user + '/Items/' + movie) return json(200, { ...item, PartCount: 2,
+      Overview: 'The cinema on the hill overlooks the town. '.repeat(11),
+      MediaStreams: [{ Type: 'Audio', Index: 3, DisplayTitle: 'French' }, { Type: 'Audio', Index: 6, DisplayTitle: 'English' }] });
+    if (path.endsWith('/AdditionalParts')) return json(200, { Items: [] });
     if (path.endsWith('/Items/Resume')) return json(200, { Items: [item], TotalRecordCount: 1 });
     if (path.endsWith('/Items')) return json(200, { Items: [item], TotalRecordCount: 1 });
     return json(404, {});
@@ -1597,6 +1601,28 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.equal(login, 1);
   await page.setViewportSize({ width: 360, height: 760 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  const card = page.locator('.card-link').filter({ hasText: item.Name });
+  await card.click();
+  const sheet = page.getByRole('dialog', { name: item.Name });
+  await sheet.waitFor();
+  assert.equal(await sheet.evaluate(node => node.offsetWidth === innerWidth && node.scrollWidth <= node.clientWidth), true);
+  await button('Source, version and tracks').click();
+  await sheet.getByRole('button', { name: /Preferred audio/ }).click();
+  await page.getByRole('option', { name: 'English' }).click();
+  assert.match(await button('Source, version and tracks').innerText(), /English/);
+  await button('Read more').click();
+  await button('Show less').click();
+  await button('Resume playback').click();
+  const unavailable = page.getByRole('alertdialog');
+  await unavailable.getByRole('button', { name: 'Play this part only' }).waitFor();
+  const before = reads.filter(url => url.pathname.endsWith('/AdditionalParts')).length;
+  await unavailable.getByRole('button', { name: 'Retry' }).click();
+  await unavailable.getByRole('button', { name: 'Cancel' }).click();
+  assert.ok(reads.filter(url => url.pathname.endsWith('/AdditionalParts')).length > before);
+  assert.equal(reads.some(url => url.pathname.endsWith('/PlaybackInfo')), false);
+  await page.keyboard.press('Escape');
+  await sheet.waitFor({ state: 'detached' });
+  assert.equal(await card.evaluate(node => document.activeElement === node), true);
   expired = true;
   await page.reload();
   await button('Sign in again').click();

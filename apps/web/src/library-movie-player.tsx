@@ -7,7 +7,7 @@ import { matchingTier } from '@mediamanager/app-state/quality-preferences';
 import { retainVideoQuality } from '@mediamanager/app-state/renditions';
 import { attachGroupPlayer, groupTransport } from './library-sync-player';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { probeBrowserPlaybackTypes } from './playback-probe';
 import { playNetworkMovie, type FilePlayback, type NetworkMovie } from './file-player';
 import type { NativePlaybackStatus } from './native-library-playback';
@@ -153,17 +153,21 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     source.retainPlaybackStop(done);
     return done.then(() => true);
   }
+  const escape = useEffectEvent((event: KeyboardEvent) => {
+    const node = stage.current;
+    if (!node || !immersive || event.key !== 'Escape' || event.defaultPrevented || event.isComposing ||
+      [...document.querySelectorAll('dialog[open], [role="listbox"], [aria-modal="true"], [data-player-drawer="open"]')]
+        .some(layer => !layer.contains(node))) return;
+    event.preventDefault();
+    attempt.current?.player?.setImmersive(false);
+    setImmersive(false);
+  });
   useLayoutEffect(() => {
     mounted.current = true;
     release.current = () => { setPhase('idle'); setImmersive(false); return stop(); };
     const leaving = () => {
       void stop().catch(() => {});
       setPhase('idle'); setImmersive(false);
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
-      attempt.current?.player?.setImmersive(false);
-      setImmersive(false);
     };
     window.addEventListener('pagehide', leaving);
     window.addEventListener('keydown', escape);
@@ -193,6 +197,10 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     const signal = active.controller.signal;
     const startPosition = options.position ?? group?.position ?? position;
     setPhase('opening'); setError(undefined);
+    if (!group && !allowBusy && frame.closest('.detail-sheet')) {
+      frame.focus({ preventScroll: true });
+      frame.scrollIntoView({ block: 'nearest' });
+    }
     if (!active.resume) { setAudioDelay(0); setSubtitleDelay(0); }
     try {
       if (active.retiring) {
@@ -481,7 +489,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const alert = message && <p role="alert" className={nativeActive ? 'native-error' : 'error'}>{t(message)}</p>;
   return <>
     <section className={(nativeActive ? 'native-stage native-library-playback' : 'stage') + (inactive ? ' inactive' : '')}
-      ref={stage} style={safeArea} aria-label={t('player:mediaPlayer')} aria-busy={phase === 'opening' || phase === 'stopping'}>
+      ref={stage} data-immersive={immersive || undefined} tabIndex={-1} style={safeArea} aria-label={t('player:mediaPlayer')} aria-busy={phase === 'opening' || phase === 'stopping'}>
       <div className="surface" ref={surface} />
       {nativeActive && <header className="native-header">
         <h1 title={movie.title} dir="auto">{movie.title}</h1>

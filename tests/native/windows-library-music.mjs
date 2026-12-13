@@ -19,7 +19,8 @@ async function untilClock(page, predicate) {
 }
 
 export async function playNativeMusic(page, fixture) {
-  await button(page, 'Local playback').click();
+  await button(page, 'Back').click();
+  await button(page, 'Files').click();
   await button(page, 'Media library').click();
   await button(page, 'Library').click();
   await button(page, 'Music').click();

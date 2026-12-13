@@ -107,7 +107,7 @@ test('releases pending screen locks on hide, reacquires on return and handles la
 test('Escape dismisses a child dialog before the immersive presentation', () => {
   const h = harness(), session = h.create();
   let childOpen = true;
-  Object.assign(h.document, { querySelector: () => childOpen ? {} : null });
+  Object.assign(h.document, { querySelectorAll: () => [{ contains: () => true }, ...(childOpen ? [{ contains: () => false }] : [])] });
   session.activate(); session.setImmersive(true);
   function escape(handled = false) {
     const event = Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' });

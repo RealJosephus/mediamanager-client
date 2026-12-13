@@ -151,7 +151,7 @@ for (const renewal of [false, true]) test(renewal
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await page.getByRole('button', { name: 'Gallery', exact: true }).click();
-  const play = page.locator('.stage button.start'), panel = page.getByText('Headset playback', { exact: true });
+  const play = page.locator('.detail-start button.start'), panel = page.getByText('Headset playback', { exact: true });
   await play.click();
   await page.getByRole('button', { name: /^Subtitle track/ }).click();
   await page.getByRole('option', { name: 'Gallery captions' }).click();

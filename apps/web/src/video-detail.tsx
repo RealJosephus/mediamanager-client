@@ -114,6 +114,27 @@ export function Episode({ entry, code, busy, open, reveal }: {
   </li>;
 }
 
+export function Preplay({ movie, sourceLabel, selection, children }: {
+  movie: LibraryMovie; sourceLabel?: string; selection: Preselection; children: ReactNode;
+}) {
+  const t = useMessages(), [expanded, setExpanded] = useState(false), version = editionFor(movie);
+  const label = (kind: 'audio' | 'subtitle', index?: number) => {
+    if (index === -1) return t('common:off');
+    const tracks = version?.tracks?.filter(track => track.kind === kind);
+    if (!tracks?.length) return;
+    const track = index == null ? tracks.find(track => track.default) : tracks.find(track => track.index === index);
+    return track ? displayTrack(track) : t('common:automatic');
+  };
+  const names = [sourceLabel, version?.name, label('audio', selection.audio), label('subtitle', selection.subtitle)];
+  return <div className="detail-options">
+    <button className="preplay-summary secondary" type="button" aria-expanded={expanded} aria-label={t('library:preplay')}
+      onClick={() => setExpanded(!expanded)}>
+      <bdi>{names.filter(Boolean).join(' · ') || t('library:preplay')}</bdi><Icon name="down" />
+    </button>
+    {children}
+  </div>;
+}
+
 export function TrackPicker({ movie, value, change, disabled }: {
   movie: LibraryMovie; value: Preselection; change(selection: Preselection): void; disabled: boolean;
 }) {

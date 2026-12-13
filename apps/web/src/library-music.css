@@ -15,7 +15,7 @@
 .music-player .library-nav { margin-block: .5rem; }
 .music-player input[type="range"] { accent-color: white; }
 .music-player.compact {
-  position: fixed; z-index: 3; inset-block-end: max(12px, env(safe-area-inset-bottom), var(--host-bottom, 0px));
+  position: fixed; z-index: 22; inset-block-end: calc(var(--bottom-nav, 0px) + 12px + max(env(safe-area-inset-bottom), var(--host-bottom, 0px)));
   left: max(env(safe-area-inset-left), var(--host-left, 0px)); right: max(env(safe-area-inset-right), var(--host-right, 0px));
   display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .5rem; width: fit-content;
   max-width: calc(100% - 2rem); min-height: 58px; margin: 0 auto; border-radius: 9999px; padding: 6px 16px; background: var(--mm-surface-2);
@@ -26,7 +26,7 @@
 .music-player.compact button { min-width: 44px; min-height: 44px; padding: .3rem .6rem; }
 .music-playing-title { overflow-wrap: anywhere; }
 .compact .music-playing-title { max-width: min(18rem, 80vw); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.app:has(.music-player.compact) { padding-block-end: max(7rem, env(safe-area-inset-bottom)); }
+.app:has(.music-player.compact) { padding-block-end: calc(var(--bottom-nav, 0px) + 7rem + max(env(safe-area-inset-bottom), var(--host-bottom, 0px))); }
 .music-lyrics { max-height: 48dvh; overflow-y: auto; overscroll-behavior: contain; margin-block: 1rem; }
 .music-lyrics > * { display: block; width: 100%; margin: 0; padding: .35rem .65rem; min-height: 1em;
   font-size: 1.25rem; line-height: 1.35; color: var(--color-secondary-ink); white-space: pre-wrap; overflow-wrap: anywhere; text-align: start; }

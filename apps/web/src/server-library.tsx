@@ -21,7 +21,7 @@ import { downloadableEdition, LibraryDownloads } from './library-downloads';
 import type { LibraryPlaybackBackend } from './library-movie-player';
 import { firstSeasonId, editionFor, type Preselection } from '@mediamanager/app-state/video';
 import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
-import { DetailSheet, EditionPlayer, Episode, Related, Summary, Synopsis, TechnicalInfo, TrackPicker } from './video-detail';
+import { DetailSheet, EditionPlayer, Episode, Preplay, Related, Summary, Synopsis, TechnicalInfo, TrackPicker } from './video-detail';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 
 type Source = ReturnType<typeof openLibrarySource>;
@@ -1131,7 +1131,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
           }} />
         {groupSlots.some(slot => slot.slotId === movie.slotId) && <button className="secondary" disabled={busy}
           onClick={() => void run(async () => { await release.current?.(); return movie.slotId; }, setGroupSlotId)}>{t('library:syncPlay')}</button>}
-        <div className="detail-options">
+        <Preplay movie={movie} sourceLabel={detailSlot?.serverName} selection={tracks}>
         {detailSlot && !(activeMergedEntry && activeMergedEntry.playableSources.length > 1) &&
           <bdi className="edition-label">{detailSlot.serverName}</bdi>}
         {activeMergedEntry && activeMergedEntry.playableSources.length > 1 && <fieldset className="audio-options library-version" disabled={busy}>
@@ -1191,7 +1191,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
             }} />
         </fieldset>}
         {!playing && <TrackPicker movie={movie} value={tracks} change={selected => chooseTrack({ key: editionKey, selected })} disabled={busy} />}
-        </div>
+        </Preplay>
         {download && <button className="secondary" type="button" disabled={busy} onClick={() => {
           const worker = source.current!;
           void navigator.storage.persist?.().catch(() => undefined);

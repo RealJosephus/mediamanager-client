@@ -183,7 +183,8 @@ function useTransportKeys({ state, mediaId, video, chapters, onToggle, onSeek, o
     const controls = toolbar.current, stage = controls?.parentElement;
     if (!controls || !stage || stage.closest('[inert], [hidden]') || document.hidden ||
       event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
-      document.querySelector('dialog[open], [role="dialog"][aria-modal="true"], [role="listbox"]')) return;
+      [...document.querySelectorAll('dialog[open], [aria-modal="true"], [role="listbox"], [data-player-drawer="open"]')]
+        .some(layer => !layer.contains(stage))) return;
     const target = event.target;
     if (target instanceof Element && target !== document.body && target !== document.documentElement) {
       if (!stage.contains(target) || target.closest('input, textarea, select, [contenteditable], [role="textbox"], [role="slider"], summary, a')) return;
