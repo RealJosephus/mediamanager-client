@@ -23,16 +23,21 @@ export async function outputTone(page, frequency) {
     try {
       output.connect(analyser);
       const until = performance.now() + 5000;
-      let matches = 0;
+      let matches = 0, loudest = -Infinity, observed = 0;
       while (performance.now() < until) {
         analyser.getFloatFrequencyData(bins);
         const peak = bins.indexOf(Math.max(...bins));
         const hz = peak * output.context.sampleRate / analyser.fftSize;
+        if (bins[peak] > loudest) { loudest = bins[peak]; observed = hz; }
         matches = bins[peak] > -75 && Math.abs(hz - wanted) < 20 ? matches + 1 : 0;
         if (matches >= 4) return hz;
         await new Promise(resolve => setTimeout(resolve, 25));
       }
-      throw Error('The selected output did not reach ' + wanted + ' Hz');
+      const video = document.querySelector('.surface video');
+      throw Error('The selected output did not reach ' + wanted + ' Hz ' + JSON.stringify({
+        observed, loudest, state: output.context.state, time: video?.currentTime, paused: video?.paused,
+        seeking: video?.seeking, enabled: Array.from(video?.audioTracks ?? [], track => track.enabled),
+      }));
     } finally { output.disconnect(analyser); analyser.disconnect(); }
   }, frequency);
 }

@@ -35,10 +35,20 @@ interface SystemVideo extends HTMLVideoElement {
 }
 
 function enableNativeAudio(list: readonly NativeAudioTrack[], selected: NativeAudioTrack) {
-  if (!selected.enabled) selected.enabled = true;
-  if (!selected.enabled) return false;
-  for (const track of list) if (track !== selected && track.enabled) track.enabled = false;
-  return true;
+  // Native players can evaluate the full enabled set synchronously on each setter.
+  // Never publish two active tracks while switching an exclusive menu.
+  const previous = list.filter(track => track.enabled);
+  if (previous.length === 1 && previous[0] === selected) return true;
+  try {
+    for (const track of previous) if (track !== selected) track.enabled = false;
+    if (!selected.enabled) selected.enabled = true;
+    if (selected.enabled && list.every(track => track === selected || !track.enabled)) return true;
+  } catch { /* Restore the audible selection when the platform rejects a track. */ }
+  for (const track of list) {
+    const enabled = previous.includes(track);
+    try { if (track.enabled !== enabled) track.enabled = enabled; } catch { /* Read-only system track. */ }
+  }
+  return false;
 }
 
 function nativeAudioTracks(video: SystemVideo) {

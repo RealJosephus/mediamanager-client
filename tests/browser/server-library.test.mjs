@@ -1364,6 +1364,13 @@ async function playFromLibrary(t, engine, format) {
     assert.equal(await tracks.nth(1).getAttribute('aria-selected'), 'true');
     await tracks.first().click();
     await outputTone(page, 480);
+    await audio.getByRole('button', { expanded: false }).click();
+    assert.equal(await tracks.first().getAttribute('aria-selected'), 'true');
+    await tracks.nth(1).click();
+    await outputTone(page, 960);
+    await audio.getByRole('button', { expanded: false }).click();
+    await tracks.first().click();
+    await outputTone(page, 480);
     await page.getByRole('button', { name: 'Back to movies' }).click();
     await last.waitFor();
     await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
