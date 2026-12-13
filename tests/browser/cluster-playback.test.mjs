@@ -10,7 +10,7 @@ import test from 'node:test';
 import { chromium } from 'playwright';
 import { matroskaElementHeader, parseMatroskaCues, parseMatroskaHeaderIndex } from '../../packages/libmedia-custom/src/matroska-cues.ts';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
-import { chooseTrack, outputTone } from './playback-controls.mjs';
+import { chooseTrack, outputTone, openPanel, closePanel, toggleStats } from './playback-controls.mjs';
 
 for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' plays filtered Clusters, seeks and replaces retained audio', { timeout: 90000 }, async t => {
   const external = provider !== 'MediaManager';
@@ -184,7 +184,9 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   await outputTone(page, 480);
   assert.ok(reads.some(entry => entry.sparse && entry.keep === '1,2,4' && entry.size < (entry.end + 1 - entry.start) * 0.6));
   assert.ok(reads.some(entry => entry.sparse && entry.start === unknownStart && entry.size > 0));
+  await openPanel(page, 'tracks');
   await chooseTrack(page.getByRole('group', { name: 'Subtitles' }), 'Dialogue');
+  await closePanel(page);
   const caption = text => page.locator('.ASS-dialogue').filter({ hasText: text }).first().waitFor({ timeout: 5000 });
   await caption('Opening line');
   const seek = page.getByRole('slider', { name: 'Seek', exact: true });
@@ -233,6 +235,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
       undefined, { polling: 50, timeout: 12000 }).catch(reportSeek);
     await caption(target === 6 ? 'Opening line' : target === 12 ? 'Middle line' : 'Closing line').catch(reportSeek);
   }
+  await openPanel(page, 'tracks');
   await chooseTrack(page.getByRole('group', { name: 'Audio tracks' }), 'Commentary soundtrack');
   await page.getByRole('button', { name: 'Pause', exact: true }).waitFor({ timeout: 15000 }).catch(async error => {
     t.diagnostic(JSON.stringify({ playbackDecisions, hits: [...new Set(reads.map(read => read.keep))],
@@ -251,7 +254,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   assert.ok(reads.some(entry => entry.sparse && entry.keep === '1,3,4'));
   assert.equal(playbackDecisions - profileChecks.length, 2, JSON.stringify({ issuerRequests, profileChecks: profileChecks.length,
     reports: reports.map(({ path, body }) => [path, body.PlaySessionId, body.AudioStreamIndex]) }));
-  await page.locator('.playback-stats summary').click();
+  await toggleStats(page);
   const metric = page.locator('.playback-stats dt').filter({ hasText: 'Bytes saved by track stripping' }).locator('+ dd');
   await metric.waitFor();
   assert.ok(Number(await metric.textContent()) > 0);
@@ -269,7 +272,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     await page.getByRole('button', { name: 'Start playback', exact: true }).click();
     await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
     await outputTone(page, 480);
-    await page.locator('.playback-stats summary').click();
+    await toggleStats(page);
     assert.equal(await page.locator('.playback-stats dt').filter({ hasText: 'Stream fallback' }).locator('+ dd').textContent(), 'External proxy authorization unavailable');
     assert.equal(await page.locator('.playback-stats dt').filter({ hasText: 'Stream delivery' }).locator('+ dd').textContent(), 'server');
     assert.equal(issuerRequests, 3);

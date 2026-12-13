@@ -67,6 +67,8 @@ export const icons = {
   library: line('M4 4v16M9 4v16m5-15 6 14'),
   volume: line('M3 9h4l5-4v14l-5-4H3Zm13 0q3 3 0 6m3-9q6 6 0 12'),
   mute: line('M3 9h4l5-4v14l-5-4H3Zm13 0 6 6m0-6-6 6'),
+  comments: line('M3 4h18v13H9l-5 4v-4H3ZM7 9h6m3 0h1M7 12.5h2m3 0h5'),
+  quality: line('M3 5h18v14H3Zm4 4v6m4-6v6m-4-3h4m3-3v6h1a3 3 0 0 0 0-6Z'),
   subtitles: line('M2 5h20v14H2ZM5 11h3m3 0h8M5 15h8m3 0h3'),
   music: line('M9 17V6l11-3v12M9 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM20 15a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z'),
   heart: line('M12 21 4 13C-2 7 6 0 12 6c6-6 14 1 8 7Z'),

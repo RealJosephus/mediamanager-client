@@ -46,3 +46,37 @@ export async function outputTone(page, frequency) {
     } finally { output.disconnect(analyser); analyser.disconnect(); }
   }, frequency);
 }
+
+export async function closePanel(page) {
+  const panel = page.locator('[data-player-drawer="open"]');
+  if (await panel.count()) await panel.getByRole('button', { name: 'Close playback panel' }).click();
+  await panel.waitFor({ state: 'detached' });
+}
+
+export async function openPanel(page, group) {
+  const current = page.locator('[data-player-drawer="open"]');
+  const target = current.locator('[data-group="' + group + '"]:not([hidden])');
+  if (await target.isVisible()) return;
+  if (await current.isVisible()) {
+    if (!await current.locator('.player-directory').isVisible()) {
+      await current.getByRole('button', { name: 'All playback controls' }).click();
+    }
+  } else {
+    const strip = page.locator('.player-strip');
+    const control = key => strip.locator('[data-panel="' + key + '"]');
+    await control(group).waitFor({ state: 'attached' });
+    const direct = await control(group).isVisible();
+    const button = control(direct ? group : 'settings');
+    await button.focus();
+    await button.click();
+    if (direct) { await target.waitFor(); return; }
+  }
+  if (group !== 'settings') await current.locator('[data-go="' + group + '"]').click();
+  await target.waitFor();
+}
+
+export async function toggleStats(page) {
+  await openPanel(page, 'settings');
+  await page.getByRole('switch', { name: 'Playback statistics' }).click();
+  await closePanel(page);
+}

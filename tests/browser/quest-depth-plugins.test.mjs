@@ -1,3 +1,4 @@
+import { openPanel } from './playback-controls.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -34,8 +35,7 @@ test('a second packaged model can be selected from the headset panel and runs on
     } };
   });
   await page.goto('http://127.0.0.1:' + server.address().port + '/?native');
-  const panel = page.getByText('Headset playback', { exact: true });
-  await panel.click();
+  await openPanel(page, 'headset');
   const first = page.getByRole('switch', { name: /ZipDepth/ });
   const studio = page.getByRole('switch', { name: /Studio Depth/ });
   assert.equal(await first.getAttribute('aria-checked'), 'false');
@@ -57,7 +57,7 @@ test('a second packaged model can be selected from the headset panel and runs on
   assert.deepEqual(scripts, ['spatial-depth/' + fixtureId + '/code/describe.js']);
   await page.evaluate(() => { window.movie = { title: 'Academy.mkv', documentRevision: 2, displayAspect: 4 / 3 }; });
   await page.getByRole('heading', { name: 'Academy.mkv' }).waitFor();
-  await panel.click();
+  await openPanel(page, 'headset');
   assert.equal(await studio.getAttribute('aria-checked'), 'false');
   assert.equal(await first.count(), 0);
 });

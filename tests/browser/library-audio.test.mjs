@@ -1,3 +1,4 @@
+import { openPanel, closePanel } from './playback-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -141,6 +142,7 @@ for (const split of [false, true]) test(split
     await tone(page, 880);
     const menu = page.getByRole('group', { name: 'Quality' });
     async function choose(label) {
+      await openPanel(page, 'quality');
       await menu.getByRole('button', { expanded: false }).click();
       await menu.getByRole('option', { name: label, exact: true }).click();
     }
@@ -199,6 +201,7 @@ for (const split of [false, true]) test(split
   await tone(page, 960);
   const menu = page.getByRole('group', { name: 'Audio tracks' });
   async function select(label, hz) {
+    await openPanel(page, 'tracks');
     await menu.getByRole('button', { expanded: false }).click();
     await menu.getByRole('option', { name: label, exact: true }).click();
     await tone(page, hz);
@@ -207,6 +210,7 @@ for (const split of [false, true]) test(split
   await select('Concert', 480);
   assert.equal(requests.length, initialReads, 'Switching within MKA must reuse the demuxer');
   await menu.getByLabel('Audio delay (ms)').fill('125');
+  await closePanel(page);
   const seek = page.getByRole('slider', { name: 'Seek', exact: true });
   const bounds = await seek.boundingBox();
   await seek.click({ position: { x: bounds.width / 2, y: bounds.height / 2 } });
@@ -214,9 +218,11 @@ for (const split of [false, true]) test(split
   await tone(page, 480);
   await select('French mix', 660);
   await select('DTS mix', 1200);
+  await openPanel(page, 'tracks');
   await menu.getByLabel('Audio delay (ms)').fill('-80');
   await select('Embedded', 330);
   await select('Commentary', 960);
+  await closePanel(page);
   await page.getByRole('button', { name: 'Stop playback', exact: true }).click();
   await page.waitForSelector('button.start:enabled');
   assert.equal(preparations, 1);

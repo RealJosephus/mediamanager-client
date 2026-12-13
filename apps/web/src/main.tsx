@@ -1,3 +1,4 @@
+import { PlayerPanels } from './player-panels';
 import { connectWindowAppearance, useWindowAppearance } from './window-appearance';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { connectBackNavigation } from './back-navigation';
@@ -54,7 +55,7 @@ function PlayerApp() {
   const [phase, setPhase] = useState<'idle' | 'opening' | 'playing'>('idle'), [error, setError] = useState('');
   const [dragging, setDragging] = useState(false), [immersive, setImmersive] = useState(false);
   const title = titles[index], file = title?.file, companion = title?.companions[audioIndex];
-  const { stage, inactive, wake, hide } = useIdleControls(phase === 'playing' && !state.paused && !state.ended ? file?.name : null);
+  const { stage, inactive, wake, hide } = useIdleControls(phase === 'playing' && !error && !state.paused && !state.ended ? file?.name : null);
   const audio = session.current?.audio;
   const hasUnlistedAudio = session.current?.hasUnlistedAudioTracks?.();
   const captions = session.current?.captions;
@@ -245,13 +246,39 @@ function PlayerApp() {
         <button className="secondary folder-action" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
         {error && <p role="alert" className="error">{error}</p>}
       </section>}
-      {!libraryOpen && !reading && file && <div className="content"><section className="now"><h1>{file.name}</h1>
+      {!libraryOpen && !reading && file && <div className="content"><section className="now">
         <section className={'stage' + (inactive ? ' inactive' : '')} ref={stage} aria-label={t('player:mediaPlayer')}>
           <div className="surface" ref={surface} />
-          {phase === 'playing' && <DanmakuPanel stage={stage} media={file} sidecars={title.commentFiles}
+          <PlayerPanels stage={stage} wake={wake} title={file.name} chapters={session.current?.chapters}
+            time={state.time} seek={phase === 'playing' && state.duration > 0 ? seconds => {
+              void session.current?.seek(seconds).catch(reason => setError(String(reason)));
+            } : undefined}
+            comments={phase === 'playing' && <DanmakuPanel stage={stage} media={file} sidecars={title.commentFiles}
             maskSource={session.current?.maskSource}
             fingerprint={{ title: file.name.replace(/\.[^.]+$/, ''), fileName: file.name, durationSeconds: state.duration }}
             clock={() => session.current?.state().time ?? 0} />}
+            settings={session.current && <>
+              <StatisticsPanel read={session.current.statistics} />
+              <PlaybackOutput player={session.current} onError={reason => setError(String(reason))} />
+            </>}
+            effects={phase === 'playing' && <>
+              <PlaybackFilterControls target={session.current?.filterTarget} />
+              <VideoShaderControls target={session.current?.shaderTarget} />
+            </>}
+            tracks={<>
+              {!!title.companions.length && <fieldset className="audio-options" disabled={phase === 'opening' || loadingAudioTracks}
+                aria-busy={loadingAudioTracks}><legend>{t('player:audioSource')}</legend>
+                <ChoiceMenu<number> label={t('player:audioSource')} hideLabel value={audioIndex}
+                  choices={[{ value: -1, label: t('player:originalAudio') }, ...title.companions.map((item, i) => ({ value: i, label: item.input.name }))]}
+                  onChange={next => void changeSource(next)} /></fieldset>}
+              {captions && <SubtitleTracks captions={captions} select={changeTrack} delay={subtitleDelay} onDelay={setSubtitleDelay} />}
+              <AudioTracks audio={audio} select={changeTrack} delay={delay} onDelay={setDelay} disabled={phase === 'opening'}
+                more={hasUnlistedAudio ? { loading: loadingAudioTracks, open: () => void reopen(audioIndex, true) } : undefined} />
+            </>}
+            queue={<aside aria-label={t('player:queue')}><h2>{t('player:queue')}</h2><ol>{titles.map(({ file: item }, i) => <li key={i}>
+              <button aria-current={i === index ? 'true' : undefined} onClick={() => select(i)}>
+                <Icon name={i === index ? 'play' : 'film'} /><span>{item.name}</span></button>
+            </li>)}</ol></aside>} />
           {phase !== 'playing' && <button className="start" disabled={phase === 'opening' || prepared?.file !== file}
             aria-label={phase === 'opening' ? t('player:opening') : t('player:start')} onClick={() => void toggle()}><Icon name="play" /></button>}
           {phase === 'playing' && <Transport wake={wake} hide={hide} state={state} levels={session.current?.levels} video={session.current?.video} chapters={session.current?.chapters}
@@ -260,24 +287,8 @@ function PlayerApp() {
               setState(previous => ({ ...previous, time }));
               void session.current?.seek(time).catch(reason => setError(String(reason)));
             }} />}
-          {session.current && <StatisticsPanel read={session.current.statistics} />}
         </section>
-        {session.current && <PlaybackOutput player={session.current} onError={reason => setError(String(reason))} />}
-        {phase === 'playing' && <PlaybackFilterControls target={session.current?.filterTarget} />}
-        {phase === 'playing' && <VideoShaderControls target={session.current?.shaderTarget} />}
-        {!!title.companions.length && <fieldset className="audio-options" disabled={phase === 'opening' || loadingAudioTracks}
-          aria-busy={loadingAudioTracks}><legend>{t('player:audioSource')}</legend>
-          <ChoiceMenu<number> label={t('player:audioSource')} hideLabel value={audioIndex}
-            choices={[{ value: -1, label: t('player:originalAudio') }, ...title.companions.map((item, i) => ({ value: i, label: item.input.name }))]}
-            onChange={next => void changeSource(next)} /></fieldset>}
-        {captions && <SubtitleTracks captions={captions} select={changeTrack} delay={subtitleDelay} onDelay={setSubtitleDelay} />}
-        <AudioTracks audio={audio} select={changeTrack} delay={delay} onDelay={setDelay} disabled={phase === 'opening'}
-          more={hasUnlistedAudio ? { loading: loadingAudioTracks, open: () => void reopen(audioIndex, true) } : undefined} />
-        {error && <p role="alert" className="error">{error}</p>}</section>
-        <aside aria-label={t('player:queue')}><h2>{t('player:queue')}</h2><ol>{titles.map(({ file: item }, i) => <li key={i}>
-          <button aria-current={i === index ? 'true' : undefined} onClick={() => select(i)}>
-            <Icon name={i === index ? 'play' : 'film'} /><span>{item.name}</span></button>
-        </li>)}</ol></aside></div>}
+        {error && <p role="alert" className="error">{error}</p>}</section></div>}
     </main>
   </div>;
 }

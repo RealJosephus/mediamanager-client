@@ -1,3 +1,4 @@
+import { openPanel } from './playback-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -80,6 +81,7 @@ test('packaged player measures hard bars and filters captured PCM independently,
       v.currentTime = s; await seeked; await v.play();
     }, seconds);
   };
+  await openPanel(page, 'effects');
   await page.getByText('Playback filters', { exact: true }).click();
   await choose('Filter provider', 'Standard playback filters');
   await page.getByRole('button', { name: 'Letterbox crop Off', exact: true }).waitFor();
@@ -144,6 +146,7 @@ test('packaged player measures hard bars and filters captured PCM independently,
   if (await page.evaluate(() => document.pictureInPictureEnabled)) {
     await choose('Letterbox crop', 'Detect hard black bars');
     await page.waitForFunction(() => getComputedStyle(document.querySelector('.surface video')).getPropertyValue('object-view-box').includes('inset'));
+    await openPanel(page, 'settings');
     await page.getByRole('button', { name: 'Picture in picture', exact: true }).click();
     await page.waitForFunction(() => document.pictureInPictureElement === document.querySelector('.surface video'));
     await page.waitForFunction(() => window.testFilterMeters.every(m => m.context.state === 'closed'));
@@ -151,6 +154,7 @@ test('packaged player measures hard bars and filters captured PCM independently,
     assert.deepEqual(await video.evaluate(v => [v.muted, v.volume, v.paused]), [false, 0.7, false]);
     assert.equal(await page.getByText('Playback filters', { exact: true }).count(), 0);
     await page.evaluate(() => document.exitPictureInPicture());
+    await openPanel(page, 'effects');
     await page.getByText('Playback filters', { exact: true }).click();
     await choose('Filter provider', 'Standard playback filters');
     await choose('Dialogue enhancement', 'Dialogue presence');

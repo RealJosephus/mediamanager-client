@@ -109,7 +109,7 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
       last = { x, y, time: now, zone };
       tapTimer = window.setTimeout(() => {
         last = undefined;
-        if (visible && !down && !stage!.querySelector('details[open], dialog[open]')) latest.current.hide();
+        if (visible && !down && !stage!.querySelector('[data-player-drawer=open], dialog[open]')) latest.current.hide();
       }, 260);
     }
     function edge(x: number, y: number) {
@@ -200,8 +200,10 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
         event.stopImmediatePropagation();
       }
     }, { capture: true, signal });
+    let mousePress = false;
+    stage.addEventListener('pointerdown', event => { mousePress = event.pointerType === 'mouse'; }, { signal });
     stage.addEventListener('dblclick', event => {
-      if (event.button || !picture(stage, event) || performance.now() < suppressUntil) return;
+      if (!mousePress || event.button || !picture(stage, event) || performance.now() < suppressUntil) return;
       event.preventDefault();
       latest.current.onFull();
     }, { signal });

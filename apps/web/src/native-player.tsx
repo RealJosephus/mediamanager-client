@@ -1,3 +1,4 @@
+import { PlayerPanels } from './player-panels';
 import { playbackLevels } from '@mediamanager/app-state/playback-levels';
 import { hostSafeArea, useWindowAppearance, videoOrientation } from './window-appearance';
 import { BackScope, useBackAction } from '@mediamanager/app-state/back-stack';
@@ -93,9 +94,8 @@ export function NativePlayerApp() {
     }, reason => { if (active) setError(String(reason)); });
     return () => { active = false; };
   }, []);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  useEffect(() => { if (!state.title) { setSettingsOpen(false); setImmersive(false); } }, [state.title]);
-  const { stage, inactive, wake, hide } = useIdleControls(!state.paused && !state.ended && !state.keepControlsVisible ? state.title : null);
+  useEffect(() => { if (!state.title) setImmersive(false); }, [state.title]);
+  const { stage, inactive, wake, hide } = useIdleControls(!state.paused && !state.ended && !error && !state.notice && !state.buffering && !state.keepControlsVisible ? state.title : null);
   useEffect(() => {
     if (workspaceVisible || reading) return;
     let active = true;
@@ -147,7 +147,6 @@ export function NativePlayerApp() {
   }
   useBackAction('stage', download || !libraryOpen && state.title && !workspace ? stopOrReturn : undefined);
   useBackAction('immersive', immersive ? () => full(false) : undefined);
-  useBackAction('drawer', settingsOpen ? () => setSettingsOpen(false) : undefined);
   const safeArea = hostSafeArea(state.safeAreaPixels);
   useWindowAppearance(download || !libraryOpen && !workspace && state.title ? 'video' : undefined, immersive, videoOrientation(state.displayAspect));
   async function enterLibrary(connect = true) {
@@ -163,6 +162,13 @@ export function NativePlayerApp() {
   }
   if (libraryOpen === undefined) return <main className="native-stage" aria-busy="true"><Brand /></main>;
   const libraryActive = libraryOpen && !workspace && !reading;
+  const files = <>{download ? <button className="secondary" disabled={switching} onClick={() => void stopOrReturn()}>
+        <Icon name="back" /><span>{error ? t('home:retry') : t('library:backToDownloads')}</span></button> : <>
+      <button className="secondary" aria-label={t('library:library')} disabled={switching} onClick={() => void enterLibrary()}>
+        <Icon name="film" /><span>{t('library:library')}</span></button>
+      <button className="secondary" aria-label={t('player:openFile')} disabled={switching} onClick={() => void command('choose_file')}>
+        <Icon name="folder" /><span>{t('player:openFile')}</span></button>
+      {!state.title && <BookPicker select={setReading} disabled={switching} />}</>}</>;
   return <>
   <main className="app native-library" hidden={!libraryActive} inert={!libraryActive} style={libraryActive ? safeArea : { display: 'none' }}>
     <header className="top" data-shell="true"><Brand />
@@ -190,45 +196,34 @@ export function NativePlayerApp() {
   {reading && <LocalReader host={nativeHost} file={reading} back={() => setReading(undefined)} />}
   {!reading && (download || !libraryOpen && !workspace) && <main className={'native-stage' + (inactive ? ' inactive' : '')} style={safeArea} ref={stage}
     inert={state.immersiveActive} aria-label={t('player:mediaPlayer')}>
-    <header className="native-header">
-      {state.title ? <h1 title={state.title}>{state.title}</h1> : <Brand />}
-      {!download && !state.title && catalog && <WorkspaceMenu direct catalog={catalog} disabled={switching} entries={entries}
-        open={setWorkspace} onChange={setEntries} onError={setError} />}
-      {download ? <button className="secondary" disabled={switching} onClick={() => void stopOrReturn()}>
-        <Icon name="back" /><span>{error ? t('home:retry') : t('library:backToDownloads')}</span></button> : <>
-      <button className="secondary" aria-label={t('library:library')} disabled={switching} onClick={() => void enterLibrary()}>
-        <Icon name="film" /><span>{t('library:library')}</span></button>
-      <button className="secondary" aria-label={t('player:openFile')} disabled={switching} onClick={() => void command('choose_file')}>
-        <Icon name="folder" /><span>{t('player:openFile')}</span></button>
-      {!state.title && <BookPicker select={setReading} disabled={switching} />}</>}
-      {state.title && <button className="secondary native-settings-toggle" id="native-settings-toggle" aria-controls="native-settings"
-        aria-label={t('player:playbackSettings')} aria-expanded={settingsOpen} onClick={() => setSettingsOpen(open => !open)}>
-        <Icon name="settings" /></button>}
-    </header>
-    {(error || state.notice) && <p className="native-error" role="alert">{error || state.notice}</p>}
-    {state.title && <div className="native-statistics" id="native-settings" data-expanded={settingsOpen} onKeyDown={event => {
-      if (event.key === 'Escape' && !event.defaultPrevented && settingsOpen) {
-        event.preventDefault(); setSettingsOpen(false); document.getElementById('native-settings-toggle')?.focus();
-      }
-    }}>
-      {state.trackRevision ? <NativeTrackMenus key={state.trackRevision} revision={state.trackRevision}
+    {state.title ? <PlayerPanels stage={stage} wake={wake} title={state.title} files={files} chapters={media?.chapters}
+      time={state.time} seek={state.seekable !== false && state.duration > 0 ? seconds => void command('seek', { seconds }) : undefined}
+      tracks={state.trackRevision ? <NativeTrackMenus key={state.trackRevision} revision={state.trackRevision}
         media={media} onRead={setTrackList} /> : null}
-      <StatisticsPanel read={readNativeStatistics} />
-      <PlaybackFilterControls key={'filters-' + state.trackRevision} target={filterTarget} />
-      <VideoShaderControls host={nativeHost} key={'shader-' + state.trackRevision} target={shaderTarget} />
-      {state.trackRevision ? <DanmakuPanel key={'comments-' + state.trackRevision} stage={stage} host={nativeHost}
+      comments={state.trackRevision ? <DanmakuPanel key={'comments-' + state.trackRevision} stage={stage} host={nativeHost}
         maskSource={maskSource}
         fingerprint={{ title: state.title.replace(/\.[^.]+$/, ''), fileName: state.title, durationSeconds: state.duration }}
         clock={state} readFingerprint={() => invoke('playback_fingerprint', { revision: state.trackRevision })}
         readLocalSidecar={state.canReadLocalCompanion ? () => invoke('playback_comment_sidecar', { revision: state.trackRevision }) : undefined} /> : null}
-      {state.pictureInPictureAvailable && <button className="secondary" onClick={() => void command('picture_in_picture')}>
-        {t('player:pictureInPicture')}</button>}
-      {state.immersiveAvailable && <HeadsetOptions host={nativeHost} key={state.documentRevision ?? state.title}
+      effects={<>
+        <PlaybackFilterControls key={'filters-' + state.trackRevision} target={filterTarget} />
+        <VideoShaderControls host={nativeHost} key={'shader-' + state.trackRevision} target={shaderTarget} />
+      </>}
+      headset={state.immersiveAvailable && <HeadsetOptions host={nativeHost} key={state.documentRevision ?? state.title}
         title={state.title} stereoMode={state.stereoMode} projectionMode={state.projectionMode} displayAspect={state.displayAspect} hasSubtitles={state.hasSubtitles}
         saved={state.savedLayout} loading={state.layoutPending} spatialDepthAvailable={state.spatialDepthAvailable}
         save={layout => command('save_headset_layout', { documentRevision: state.documentRevision, layout })}
         enter={args => command('enter_immersive', { ...args, documentRevision: state.documentRevision })} />}
-    </div>}
+      settings={<>
+        <StatisticsPanel read={readNativeStatistics} />
+        {state.pictureInPictureAvailable && <button className="secondary" onClick={() => void command('picture_in_picture')}>
+          {t('player:pictureInPicture')}</button>}
+      </>} /> : <header className="native-header"><Brand />
+      {!download && catalog && <WorkspaceMenu direct catalog={catalog} disabled={switching} entries={entries}
+        open={setWorkspace} onChange={setEntries} onError={setError} />}
+      {files}
+    </header>}
+    {(error || state.notice) && <p className="native-error" role="alert">{error || state.notice}</p>}
     {state.title && <Transport wake={wake} hide={state.keepControlsVisible ? wake : hide} levels={levels} state={state} mediaId={state.trackRevision || state.documentRevision || state.title}
       chapters={media?.chapters} immersive={immersive} onToggle={() => void toggle()}
       onSeek={seconds => void command('seek', { seconds })} onFull={() => void full(!immersive)} onStop={() => void stopOrReturn()} />}

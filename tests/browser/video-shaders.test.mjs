@@ -1,3 +1,4 @@
+import { openPanel } from './playback-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -73,6 +74,7 @@ test('packaged player applies selected WebGPU passes to decoded frames and resto
     await page.getByRole('button', { name: new RegExp('^' + label + ' ') }).click();
     await page.getByRole('option', { name, exact: true }).click();
   }
+  await openPanel(page, 'effects');
   await page.locator('summary').filter({ hasText: /^Video shaders$/ }).click();
   await choose('Shader pack', 'Standard video shaders');
   const allow = page.getByRole('switch', { name: 'Allow SDR output' });

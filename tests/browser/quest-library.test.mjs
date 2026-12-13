@@ -1,3 +1,4 @@
+import { openPanel, closePanel } from './playback-controls.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { chromium } from 'playwright';
@@ -151,10 +152,12 @@ for (const renewal of [false, true]) test(renewal
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await page.getByRole('button', { name: 'Gallery', exact: true }).click();
-  const play = page.locator('.detail-start button.start'), panel = page.getByText('Headset playback', { exact: true });
+  const play = page.locator('.detail-start button.start'), panel = page.locator('[data-panel="headset"]');
   await play.click();
+  await openPanel(page, 'tracks');
   await page.getByRole('button', { name: /^Subtitle track/ }).click();
   await page.getByRole('option', { name: 'Gallery captions' }).click();
+  await closePanel(page);
   if (renewal) {
     await page.waitForFunction(() => window.fixture.captions.length === 1);
     await page.evaluate(() => {
@@ -179,7 +182,7 @@ for (const renewal of [false, true]) test(renewal
     assert.deepEqual(errors, []);
     return;
   }
-  await panel.click();
+  await openPanel(page, 'headset');
   assert.equal(await page.getByRole('switch', { name: /ZipDepth/ }).count(), 0);
   const enter = page.getByRole('button', { name: 'Enter headset view' });
   await enter.click();
@@ -194,7 +197,7 @@ for (const renewal of [false, true]) test(renewal
     dispatchEvent(new Event('quest-playback-clock'));
   });
   await page.waitForFunction(() => window.fixture.captions.length === 2);
-  await panel.click();
+  await openPanel(page, 'headset');
   await page.getByRole('button', { name: /^Screen / }).click();
   await page.getByRole('option', { name: 'Curved', exact: true }).click();
   await page.getByRole('button', { name: 'Save layout for this movie' }).click();
@@ -231,7 +234,7 @@ for (const renewal of [false, true]) test(renewal
 
   await page.evaluate(() => { window.fixture.mode = 'mono'; });
   await play.click();
-  await panel.click();
+  await openPanel(page, 'headset');
   const depth = page.getByRole('switch', { name: /ZipDepth/ });
   assert.equal(await depth.getAttribute('aria-checked'), 'false');
   await depth.click();
@@ -246,11 +249,12 @@ for (const renewal of [false, true]) test(renewal
 
   await page.evaluate(() => { window.fixture.holdEntry = true; });
   await play.click();
-  await panel.click();
+  await openPanel(page, 'headset');
   assert.equal(await depth.getAttribute('aria-checked'), 'false');
   await depth.click();
   await enter.click();
   await page.waitForFunction(() => !!window.fixture.finishInstall);
+  await closePanel(page);
   await page.getByRole('button', { name: 'Stop playback' }).click();
   await play.waitFor();
   await page.evaluate(() => { window.fixture.mode = 'secure'; });

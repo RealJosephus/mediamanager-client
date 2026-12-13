@@ -10,7 +10,8 @@ import type { FilePlayback } from './file-player';
 
 export function useIdleControls(playingTitle: string | null | undefined) {
   const stage = useRef<HTMLElement>(null);
-  const { inactive, wake } = useIdleOverlay(playingTitle);
+  const [holding, setHolding] = useState(false);
+  const { inactive, wake } = useIdleOverlay(holding ? null : playingTitle);
   const [hidden, setHidden] = useState(false);
   const show = useCallback(() => { setHidden(false); wake(); }, [wake]);
   const hide = useCallback(() => {
@@ -25,11 +26,24 @@ export function useIdleControls(playingTitle: string | null | undefined) {
     node.style.setProperty('--overlay-fade', overlayFadeMs + 'ms');
     // Keep the tap's original hit target until the browser has dispatched its click.
     const pointer = (event: PointerEvent) => { if (event.pointerType !== 'touch') show(); };
+    const update = () => setHolding(!!node.querySelector(
+      '[data-player-drawer="open"], dialog[open], [data-dragging=true], :focus-visible, :scope > [role=alert]'));
+    const observer = new MutationObserver(changes => {
+      if (changes.some(change => change.type === 'attributes' || change.target === node)) update();
+    });
+    observer.observe(node, { childList: true, subtree: true, attributes: true,
+      attributeFilter: ['data-player-drawer', 'open', 'data-dragging'] });
+    update();
+    node.addEventListener('focusin', update);
+    node.addEventListener('focusout', update);
     const events = ['click', 'keydown', 'focusin', 'wheel', 'input'];
     node.addEventListener('pointermove', pointer);
     node.addEventListener('pointerdown', pointer);
     for (const event of events) node.addEventListener(event, show);
     return () => {
+      observer.disconnect();
+      node.removeEventListener('focusin', update);
+      node.removeEventListener('focusout', update);
       node.removeEventListener('pointermove', pointer);
       node.removeEventListener('pointerdown', pointer);
       for (const event of events) node.removeEventListener(event, show);
@@ -123,13 +137,18 @@ function useTransportKeys({ state, levels, mediaId, video, chapters, onToggle, o
     const target = event.target;
     if (target instanceof Element && target !== document.body && target !== document.documentElement) {
       if (!stage.contains(target) || target.closest('input, textarea, select, [contenteditable], [role="textbox"], [role="slider"], summary, a')) return;
-      if (target.closest('button, [role="button"], [role="switch"]') && (!controls.contains(target) || event.key === ' ')) return;
+      if (target.closest('button, [role="button"], [role="switch"]') && (event.key === ' ' || !controls.contains(target) && !target.closest('.player-tools'))) return;
     }
     const key = event.key.toLowerCase();
     const source = mediaId ?? video;
     const { duration, time, paused, ended } = state;
     const consume = () => { event.preventDefault(); wake(); };
     switch (key) {
+      case 'c':
+      case 'd':
+      case 'i':
+        if (!event.repeat && !stage.dispatchEvent(new CustomEvent('player-action', { detail: key, cancelable: true }))) consume();
+        return;
       case 'arrowup':
       case 'arrowdown': {
         const value = levels?.read();

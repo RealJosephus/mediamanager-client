@@ -1,3 +1,4 @@
+import { usePlayerAction } from './player-panels';
 import { danmakuError as errorKey } from '@mediamanager/app-state/danmaku';
 import { i18n, type MessageKey } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -195,9 +196,9 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, host, scope = '
 export function DanmakuPanel(props: PlaybackComments) {
   const t = useMessages(), [enabled, setEnabled] = useState(false);
   const selection = useRef<CurrentSelection>({ settings: initialDanmakuSettings });
-  return <details className="danmaku-panel">
-    <summary>{t('danmaku:title')}</summary>
+  usePlayerAction('d', () => setEnabled(value => !value));
+  return <div className="danmaku-panel">
     <SettingSwitch label={t('danmaku:enable')} checked={enabled} onChange={setEnabled} />
     {enabled && <DanmakuSession {...props} selection={selection} />}
-  </details>;
+  </div>;
 }

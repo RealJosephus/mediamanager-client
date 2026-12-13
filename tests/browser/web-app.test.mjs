@@ -11,7 +11,7 @@ import { createPlayerServer } from '../../apps/web/serve.mjs';
 import enginePin from '../../packages/libmedia-custom/engine.json' with { type: 'json' };
 import { inspectLocalMedia } from '../../packages/libmedia-custom/src/local-media.ts';
 import { dvdPalette, presentationGraphics, writeBilingualVobSub } from '../subtitles/bitmap-fixture.mjs';
-import { chooseTrack, outputTone } from './playback-controls.mjs';
+import { chooseTrack, outputTone, openPanel, closePanel, toggleStats } from './playback-controls.mjs';
 
 test('previews played video frames without seeking or opening another media source', async t => {
   const work = await mkdtemp(join(tmpdir(), 'mediamanager-preview-'));
@@ -420,14 +420,17 @@ test('disambiguates touch playback, lock, immersion and window gestures on a pho
   assert.deepEqual(await page.evaluate(() => window.seeks), [180, 110, 100]);
   await tap(200); await tap(200);
   await control('Play').waitFor();
+  assert.equal(await page.evaluate(() => window.full), true, 'Touch double tap must only toggle playback');
   await tap(210);
   await page.locator('.native-stage.inactive').waitFor();
   await tap(220);
   await page.locator('.native-stage:not(.inactive)').waitFor();
   await control('Lock controls').tap();
   await control('Unlock controls').waitFor();
+  assert.equal(await page.evaluate(() => window.full), true, 'Lock should preserve immersion');
   assert.equal(await page.locator('.native-stage button:visible').count(), 2);
   await tap(200); await tap(200);
+  assert.equal(await page.evaluate(() => window.full), true, 'Locked touches should leave window geometry unchanged');
   await page.evaluate(() => window.dispatchEvent(new Event('host-back')));
   await control('Play').waitFor();
   assert.equal(await page.evaluate(() => window.full), true);
@@ -480,14 +483,12 @@ test('switches native tracks by kind and discards late results after reopening t
     } };
   });
   await page.goto(`http://127.0.0.1:${server.address().port}/?native`);
-  const panel = page.getByText('Audio and subtitles', { exact: true });
-  await page.getByRole('button', { name: 'Playback settings' }).click();
-  await panel.click();
   const slider = page.getByRole('slider', { name: 'Seek' });
   const bounds = await slider.boundingBox();
   await page.mouse.move(bounds.x + bounds.width * 0.9, bounds.y + bounds.height / 2);
   await page.locator('.seek-preview .chapter').filter({ hasText: 'Finale' }).waitFor();
   assert.equal(await slider.getAttribute('aria-valuetext'), '0:04 of 0:12, Opening');
+  await openPanel(page, 'tracks');
   const audio = page.getByRole('button', { name: /Audio track Main · English/ });
   await audio.press('ArrowDown');
   await page.getByRole('option', { name: 'Commentary · French' }).press('Enter');
@@ -527,16 +528,18 @@ test('switches native tracks by kind and discards late results after reopening t
   assert.equal(await pending.getAttribute('aria-disabled'), 'true');
   await page.keyboard.press('ArrowDown');
   assert.equal(await page.getByRole('listbox').count(), 0);
+  await closePanel(page);
   await page.mouse.move(bounds.x + bounds.width * 0.9, bounds.y + bounds.height / 2);
   await page.locator('.seek-preview .chapter').filter({ hasText: 'Finale' }).waitFor();
   await page.evaluate(() => { window.trackRevision = 2; });
   await page.waitForFunction(() => window.trackReads === 5);
   await page.locator('.seek-preview').waitFor({ state: 'detached' });
-  await panel.click();
+  await openPanel(page, 'tracks');
   await page.getByRole('button', { name: 'Subtitle track Replacement' }).waitFor();
   await page.evaluate(() => window.releaseTracks());
   assert.equal(await page.getByRole('button', { name: /Audio track/ }).count(), 0);
   assert.equal(await slider.getAttribute('aria-valuetext'), '0:04 of 0:12, New chapter');
+  await closePanel(page);
   await page.evaluate(() => { window.trackRevision = 3; });
   await page.waitForFunction(() => window.trackReads === 6);
   await page.mouse.move(bounds.x + bounds.width * 0.9, bounds.y + bounds.height / 2);
@@ -585,29 +588,34 @@ test('keeps native controls reachable with a long title and a track list on a na
   await page.waitForFunction(() => window.navigationState?.enabled);
   const heading = page.getByRole('heading', { name: title, exact: true });
   await heading.waitFor();
-  assert.equal(await page.locator('.native-statistics').isVisible(), false);
+  assert.equal(await page.locator('[data-player-drawer="open"]').count(), 0);
   assert.equal(await page.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.tagName), 'MAIN');
-  for (const control of await page.locator('.native-header button').all()) {
+  for (const control of await page.locator('.native-header button:visible').all()) {
     const box = await control.boundingBox();
     assert.ok(box.width >= 44 && box.x >= 0 && box.x + box.width <= 274);
   }
   await page.getByRole('button', { name: 'Playback settings' }).tap();
-  const panel = page.getByText('Audio and subtitles', { exact: true });
-  await panel.tap();
+  const drawer = page.locator('[data-player-drawer="open"]');
+  assert.equal((await drawer.boundingBox()).height, 244);
+  await page.getByRole('button', { name: 'Audio and subtitles' }).tap();
+  await page.getByRole('button', { name: 'Expand panel' }).tap();
+  assert.ok(Math.abs((await drawer.boundingBox()).height - 488 * .8) < 1);
   assert.equal(await page.getByRole('button', { name: 'Subtitle track Off' }).evaluate(element => {
     const { x, y, width, height } = element.getBoundingClientRect();
     return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
   }), true);
+  await closePanel(page);
   await page.getByRole('button', { name: 'Open file' }).tap();
   await page.getByRole('alert').waitFor();
   for (const dir of ['ltr', 'rtl']) {
     await page.evaluate(dir => { document.documentElement.dir = dir; }, dir);
-    const [header, alert, settings, transport] = await Promise.all(['.native-header', '.native-error', '.native-statistics', '.controls']
+    const [header, alert, transport] = await Promise.all(['.native-header', '.native-error', '.controls']
       .map(selector => page.locator(selector).boundingBox()));
     assert.equal(header.y, 36);
     assert.equal(header.x, 20);
-    assert.ok(header.y + header.height <= alert.y && alert.y + alert.height <= settings.y);
-    assert.ok(settings.y + settings.height <= transport.y);
+    assert.ok(header.y + header.height <= alert.y && alert.y + alert.height <= transport.y);
+    await openPanel(page, 'tracks');
+    assert.equal(await page.locator('[data-player-drawer=open]').count(), 1);
     const track = page.getByRole('button', { name: 'Audio track Commentary recording 1', exact: true });
     await track.press('ArrowDown');
     await page.keyboard.press('End');
@@ -625,7 +633,9 @@ test('keeps native controls reachable with a long title and a track list on a na
     await page.evaluate(() => window.dispatchEvent(new Event('host-back')));
     await sheet.waitFor({ state: 'detached' });
     assert.equal(await track.evaluate(element => document.activeElement === element), true);
+    assert.equal(await drawer.count(), 1);
   }
+  await page.getByRole('button', { name: 'Expand panel' }).tap();
   await page.setViewportSize({ width: 820, height: 900 });
   const button = page.getByRole('button', { name: 'Subtitle track Off' });
   await button.evaluate(node => { node.style.cssText = 'position:fixed;bottom:4px;left:40px'; });
@@ -647,6 +657,9 @@ test('keeps native controls reachable with a long title and a track list on a na
   // Use the physical hit point without Playwright scrolling the option first.
   await page.touchscreen.tap(x + width / 2, y + height / 2);
   await page.getByRole('button', { name: 'Subtitle track Right' }).waitFor();
+  await page.evaluate(() => window.dispatchEvent(new Event('host-back')));
+  await drawer.waitFor({ state: 'detached' });
+  assert.equal(await page.getByRole('button', { name: 'Playback settings' }).evaluate(node => node === document.activeElement), true);
 });
 
 test('offers system Picture in Picture only when the current native movie supports it', async t => {
@@ -668,6 +681,7 @@ test('offers system Picture in Picture only when the current native movie suppor
   });
   await page.goto(`http://127.0.0.1:${server.address().port}/?native`);
   await page.getByText('Movie.mkv', { exact: true }).waitFor();
+  await openPanel(page, 'settings');
   const pip = page.getByRole('button', { name: 'Picture in Picture' });
   assert.equal(await pip.count(), 0);
   await page.evaluate(() => { window.pipAvailable = true; });
@@ -728,14 +742,14 @@ test('operates the headset panel with keyboard and touch and sends the selected 
       return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
     }), true);
   }
-  const statistics = page.getByText('Playback statistics', { exact: true });
+  const statistics = page.getByRole('switch', { name: 'Playback statistics' });
   assert.equal(await page.evaluate(() => window.statsReads), 0);
   await page.getByRole('button', { name: 'Playback settings' }).tap();
   await statistics.tap();
   await page.getByText('Headset compute', { exact: true }).waitFor();
   await page.getByText('Example GPU, FP16 arithmetic yes', { exact: true }).waitFor();
   await statistics.tap();
-  await page.getByText('Headset playback', { exact: true }).tap();
+  await openPanel(page, 'headset');
   const conversion = page.getByRole('switch', { name: 'Convert 2D to 3D with ZipDepth Spatial Depth' });
   assert.equal(await conversion.getAttribute('aria-checked'), 'false');
   await page.getByRole('button', { name: 'Enter headset view' }).tap();
@@ -810,7 +824,7 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   assert.equal(args.widthMetres, 2.4); assert.equal(args.arcDegrees, 70);
   await page.evaluate(() => { window.nativeMovie = { title: 'Ocean.VR180.HSBS.mkv', documentRevision: 2, stereoMode: 'ab2r', projectionMode: 'equirectangular' }; });
   await page.getByRole('heading', { name: 'Ocean.VR180.HSBS.mkv' }).waitFor();
-  await page.getByText('Headset playback', { exact: true }).tap();
+  await openPanel(page, 'headset');
   assert.equal(await screen.textContent(), 'Automatic · 360° panorama');
   assert.equal(await stereo.textContent(), 'Automatic · Full top and bottom');
   assert.equal(await swap.getAttribute('aria-checked'), 'true');
@@ -821,7 +835,7 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   assert.equal(automatic.subtitleDistanceMetres, null); assert.equal(await captions.count(), 0);
   await page.evaluate(() => { window.nativeMovie = { title: 'Lens.VR180.mp4', documentRevision: 3, projectionMode: 'fisheye' }; });
   await page.getByRole('heading', { name: 'Lens.VR180.mp4' }).waitFor();
-  await page.getByText('Headset playback', { exact: true }).tap();
+  await openPanel(page, 'headset');
   assert.equal(await screen.textContent(), 'Automatic · Circular fisheye');
   const field = page.getByRole('slider', { name: /Lens field of view/ });
   assert.equal(await field.getAttribute('aria-valuetext'), '180 degrees');
@@ -832,7 +846,7 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   assert.equal(lens.lensModel, 'equidistant');
   await page.evaluate(() => { window.nativeMovie = { title: 'Reef.MKX220.mp4', documentRevision: 103, displayAspect: 2 }; });
   await page.getByRole('heading', { name: 'Reef.MKX220.mp4' }).waitFor();
-  await page.getByText('Headset playback', { exact: true }).tap();
+  await openPanel(page, 'headset');
   const model = page.getByRole('button', { name: /^Lens model / });
   assert.equal(await model.textContent(), 'iZugar MKX22 / MKX220');
   assert.equal(await field.getAttribute('aria-valuetext'), '220 degrees');
@@ -847,7 +861,7 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   assert.equal(await field.getAttribute('aria-valuetext'), '190 degrees');
   await page.evaluate(() => { window.nativeMovie = { title: 'Faces.mp4', documentRevision: 4, projectionMode: 'cubemap' }; });
   await page.getByRole('heading', { name: 'Faces.mp4' }).waitFor();
-  await page.getByText('Headset playback', { exact: true }).tap();
+  await openPanel(page, 'headset');
   assert.equal(await screen.textContent(), 'Automatic · Cubemap (3 × 2)');
   await page.getByRole('button', { name: 'Enter headset view' }).tap();
   assert.equal(await page.evaluate(() => window.headsetRequest.projection), 'cubemap');
@@ -859,7 +873,7 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   assert.equal(await page.evaluate(() => window.headsetRequest.projection), 'cubemap-1x6');
   await page.evaluate(() => { window.nativeMovie = { title: 'Faces.EAC360.BT.mp4', documentRevision: 5, displayAspect: 1.5 }; });
   await page.getByRole('heading', { name: 'Faces.EAC360.BT.mp4' }).waitFor();
-  await page.getByText('Headset playback', { exact: true }).tap();
+  await openPanel(page, 'headset');
   assert.equal(await screen.textContent(), 'Automatic · Equi-angular cubemap');
   await page.getByRole('button', { name: 'Enter headset view' }).tap();
   assert.equal(await stereo.textContent(), 'Automatic · Half top and bottom');
@@ -867,7 +881,7 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   assert.deepEqual([cube.projection, cube.packing, cube.swapEyes], ['eac', 'half-tab', true]);
   await page.evaluate(() => { window.nativeMovie = { title: 'Custom.mp4', documentRevision: 6, projectionMode: 'mesh' }; });
   await page.getByRole('heading', { name: 'Custom.mp4' }).waitFor();
-  await page.getByText('Headset playback', { exact: true }).tap();
+  await openPanel(page, 'headset');
   assert.equal(await screen.textContent(), 'Automatic · Unsupported mesh');
   assert.equal(await page.getByRole('button', { name: 'Enter headset view' }).isDisabled(), true);
   await screen.tap();
@@ -875,7 +889,7 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   assert.equal(await page.getByRole('button', { name: 'Enter headset view' }).isEnabled(), true);
   await page.evaluate(() => { window.nativeMovie = { title: 'Movie.mkv', documentRevision: 7 }; });
   await page.getByRole('heading', { name: 'Movie.mkv' }).waitFor();
-  await page.getByText('Headset playback', { exact: true }).tap();
+  await openPanel(page, 'headset');
   assert.equal(await screen.textContent(), 'Automatic · Curved');
   assert.equal(await stereo.textContent(), 'Automatic · Half side by side');
   assert.equal(await swap.getAttribute('aria-checked'), 'true');
@@ -886,7 +900,7 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   assert.equal(await stereo.textContent(), 'Automatic · Mono');
   await page.evaluate(() => { window.nativeMovie = { title: 'Spatial holiday.mov', documentRevision: 8, stereoMode: 'mv-hevc-right-left' }; });
   await page.getByRole('heading', { name: 'Spatial holiday.mov' }).waitFor();
-  await page.getByText('Headset playback', { exact: true }).tap();
+  await openPanel(page, 'headset');
   assert.equal(await stereo.textContent(), 'Automatic · MV-HEVC');
   assert.equal(await swap.getAttribute('aria-checked'), 'true');
   await page.getByRole('button', { name: 'Enter headset view' }).tap();
@@ -945,7 +959,7 @@ test('probes real Main 10, VP9 and AV1 files and plays 10-bit HDR MP4 through th
       try { return frame.colorSpace.toJSON(); } finally { frame.close(); }
     });
     assert.deepEqual([color.primaries, color.transfer, color.matrix, color.fullRange], ['bt2020', 'pq', 'bt2020-ncl', false]);
-    await page.getByText('Playback statistics', { exact: true }).click();
+    await toggleStats(page);
     await page.getByText('Tier 1 · Browser media element', { exact: true }).waitFor();
     await page.getByText(probe.contentType, { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Stop playback' }).click();
@@ -979,6 +993,7 @@ test('positions bitmap and styled subtitles inside an anamorphic software pictur
   await page.getByRole('button', { name: 'Start playback' }).click();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   assert.equal(await page.evaluate(() => AVPlayer.Instances[0].isMSE()), false);
+  await openPanel(page, 'tracks');
   const group = page.getByRole('group', { name: 'Subtitles' });
   for (const track of ['Film.en.sup', 'Film.en.ass']) {
     await chooseTrack(group, track);
@@ -1114,14 +1129,17 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
       for (const extension of ['.srt', '.vtt', '.ass', '.ssa', '.sup', '.mks', '.idx', '.sub']) assert.ok(accepted.includes(extension));
       const names = ['Film.mp4', 'Film.it.SRT', 'Film.fr.vtt', 'Film.en.ass', 'Film.de.srt', 'Film.en.sup', 'Film.ja.mks', 'Film.bad.sup', 'Film.bad.mks'];
       await chooser.setFiles([...names, 'Film.dvd.idx', 'Film.dvd.sub', 'Film.bad.idx', 'Film.bad.sub'].map(name => join(root, 'direct', name)));
+      await openPanel(page, 'queue');
       const queue = page.getByRole('complementary', { name: 'Play queue' });
       await queue.getByRole('button', { name: 'Film.mp4' }).waitFor();
       assert.equal(await queue.getByRole('button').count(), 1);
+      await closePanel(page);
     } else {
       await page.getByLabel('Media folder').setInputFiles(join(root, route === 'offline' ? 'direct' : route));
     }
     await page.getByRole('button', { name: 'Start playback' }).click();
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    await openPanel(page, 'tracks');
     const group = page.getByRole('group', { name: 'Subtitles' });
     await chooseTrack(group, 'Off');
     const bitmapWorker = worker => worker.url().includes('bitmap-subtitle-worker');
@@ -1163,6 +1181,7 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
       await delay.fill('20000'); await pixels(false);
       await delay.fill('0'); await pixels(true);
       // Seek into the authored 6–9 s gap, then into the second cue, while playback is paused.
+      await closePanel(page);
       await seek.click({ position: { x: seekBox.width * 0.375, y: seekBox.height / 2 } });
       await pixels(false);
       await seek.click({ position: { x: seekBox.width * 0.55, y: seekBox.height / 2 } });
@@ -1170,6 +1189,7 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
       await seek.press('Home');
       const workers = page.workers().filter(bitmapWorker);
       assert.equal(workers.length, 1);
+      await openPanel(page, 'tracks');
       await Promise.all([workers[0].waitForEvent('close'), chooseTrack(group, 'Off')]);
       await page.locator('.bitmap-subtitles').waitFor({ state: 'detached' });
       await pixels(false);
@@ -1178,6 +1198,7 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
     await chooseTrack(group, frenchDvd);
     await group.getByRole('button', { name: 'Subtitle track ' + frenchDvd, exact: true }).waitFor();
     await pixels(false);
+    await closePanel(page);
     await seek.click({ position: { x: seekBox.width * 0.2, y: seekBox.height / 2 } });
     await pixels(true);
     const frenchLeft = await page.locator('.bitmap-subtitles canvas').evaluate(canvas => parseFloat(canvas.style.left));
@@ -1190,6 +1211,7 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
       return (video?.currentTime ?? Number(AVPlayer.Instances[0].currentTime) / 1000) < 0.25;
     });
     await pixels(false);
+    await openPanel(page, 'tracks');
     await chooseTrack(group, 'Off');
     if (route === 'direct') {
       const assets = await cached();
@@ -1249,6 +1271,7 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
       await delay.fill('0');
     }
     await chooseTrack(group, 'Film.en.ass'); await pixels(true);
+    await closePanel(page);
     const stop = page.getByRole('button', { name: 'Stop playback' });
     if (route === 'direct') {
       await chooseTrack(group, 'Film.ja.mks');
@@ -1287,24 +1310,30 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
     await page.getByLabel('Media folder').setInputFiles(folder);
     await page.getByRole('button', { name: 'Start playback' }).click();
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    await openPanel(page, 'tracks');
     const group = page.getByRole('group', { name: 'Subtitles' });
     await group.getByRole('button', { name: 'Subtitle track ' + subtitleName, exact: true }).waitFor();
     await page.locator('canvas.JASSUB').waitFor();
     const white = await pixels(true);
     assert.equal(await page.locator('.ASS-dialogue').count(), 0);
     assert.equal(await page.evaluate(() => AVPlayer.Instances.length), software ? 1 : 2);
+    await closePanel(page);
     const seek = page.getByRole('slider', { name: 'Seek' }), bounds = await seek.boundingBox();
     assert.ok(Math.abs(Number(await seek.getAttribute('max')) - 20) < 0.1);
     await seek.click({ position: { x: bounds.width * 0.6, y: bounds.height / 2 } });
     await pixels(false);
     await seek.press('End');
     await seek.press('Home'); await pixels(true);
+    await openPanel(page, 'tracks');
     await chooseTrack(group, 'Off'); await pixels(false);
+    await closePanel(page);
     await seek.click({ position: { x: bounds.width * 0.1, y: bounds.height / 2 } });
     await page.waitForFunction(() => Number(AVPlayer.Instances[0].currentTime) > 1000 && Number(AVPlayer.Instances[0].currentTime) < 3000);
     await pixels(false);
     assert.equal(await page.locator('.ASS-dialogue').count(), 0);
+    await openPanel(page, 'tracks');
     await chooseTrack(group, subtitleName); await pixels(true);
+    await closePanel(page);
     await page.getByRole('button', { name: 'Stop playback' }).click();
     await page.waitForFunction(() => !AVPlayer.Instances.length && !document.querySelector('canvas.JASSUB'));
     assert.equal(await page.evaluate(() => [...document.fonts].filter(f => f.family.includes('Caption')).length), 0);
@@ -1341,9 +1370,12 @@ test('preserves direct playback while opening companion audio and unlisted track
   page.on('request', request => { if (new URL(request.url()).pathname.startsWith('/engine/')) requests.push(request.url()); });
   await page.goto('http://127.0.0.1:' + server.address().port);
   await page.getByLabel('Media folder').setInputFiles(work);
+  await openPanel(page, 'tracks');
   const source = page.getByRole('group', { name: 'Audio source' });
   await chooseTrack(source, 'Original audio');
+  await closePanel(page);
   await page.getByRole('button', { name: 'Start playback' }).click();
+  await openPanel(page, 'tracks');
   const allTracks = page.getByRole('button', { name: 'Show all audio tracks' });
   await allTracks.waitFor();
   const captions = page.getByRole('group', { name: 'Subtitles' });
@@ -1361,9 +1393,11 @@ test('preserves direct playback while opening companion audio and unlisted track
   await page.getByRole('alert').filter({ hasText: 'The decoder package could not be loaded.' }).waitFor();
   await source.getByRole('button', { name: 'Audio source Original audio', exact: true }).waitFor();
   assert.equal(await originalVideo.evaluate(video => video.isConnected && !video.paused && video.textTracks[0].mode === 'showing'), true);
+  await closePanel(page);
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   const at = await page.locator('.surface > video').evaluate(video => video.currentTime);
   await page.route('**/avplayer/avplayer.js', route => route.abort(), { times: 1 });
+  await openPanel(page, 'tracks');
   await allTracks.click();
   await page.getByRole('alert').filter({ hasText: 'The decoder package could not be loaded.' }).waitFor();
   assert.equal(await originalVideo.evaluate(video => video === document.querySelector('.surface > video')), true);
@@ -1384,6 +1418,7 @@ test('preserves direct playback while opening companion audio and unlisted track
   await audio.getByRole('button', { name: /Japanese/ }).waitFor();
   await captions.getByRole('button', { name: /Languages\.en\.vtt/ }).waitFor();
   await page.waitForFunction(at => AVPlayer.Instances.length === 1 && Math.abs(Number(AVPlayer.Instances[0].currentTime) / 1000 - at) < 0.2, at);
+  await closePanel(page);
   await page.getByRole('button', { name: 'Play', exact: true }).click();
   await outputTone(page, 960);
   await page.getByRole('button', { name: 'Stop playback' }).click();
@@ -1400,12 +1435,14 @@ test('preserves direct playback while opening companion audio and unlisted track
   await page.waitForFunction(() => document.querySelector('.surface > video')?.currentTime > 0.3);
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   const retryAt = await page.locator('.surface > video').evaluate(video => video.currentTime);
+  await openPanel(page, 'tracks');
   await allTracks.click();
   await page.getByRole('alert').filter({ hasText: 'Simulated decoder failure opening the file' }).waitFor();
   await page.waitForFunction(at => {
     const video = document.querySelector('.surface > video');
     return video?.paused && Math.abs(video.currentTime - at) < 0.15 && AVPlayer.Instances.length === 0;
   }, retryAt);
+  await closePanel(page);
   await page.getByRole('button', { name: 'Stop playback' }).click();
 });
 
@@ -1449,13 +1486,14 @@ test('opens local media online and offline and loads the pinned engine only for 
   assert.ok(receipt.cached.includes('/index.html') && receipt.cached.some(path => path.endsWith('.js')));
   assert.ok(receipt.cached.every(path => !path.includes('native-player')));
   const select = (...files) => page.getByLabel('Media files').setInputFiles(files);
-  const start = () => page.getByRole('button', { name: 'Start playback' }).click();
-  const stop = () => page.getByRole('button', { name: 'Stop playback' }).click();
+  const start = async () => { await closePanel(page); await page.getByRole('button', { name: 'Start playback' }).click(); };
+  const stop = async () => { await closePanel(page); await page.getByRole('button', { name: 'Stop playback' }).click(); };
   async function checkStats(pipeline, audioTrack) {
-    const panel = page.locator('details.playback-stats');
-    const summary = panel.locator('summary');
-    assert.equal(await panel.evaluate(element => element.open), false);
-    await summary.focus(); await page.keyboard.press('Enter');
+    await closePanel(page);
+    const panel = page.locator('.playback-stats');
+    assert.equal(await panel.count(), 0);
+    await page.getByRole('button', { name: 'Playback settings' }).focus();
+    await page.keyboard.press('i');
     await panel.getByText(pipeline, { exact: true }).waitFor();
     await panel.getByText('128 × 72', { exact: true }).waitFor();
     assert.equal(await panel.getByText('Local file', { exact: true }).count(), 1);
@@ -1466,7 +1504,7 @@ test('opens local media online and offline and loads the pinned engine only for 
       if (pipeline === 'Tier 2 · Media source and AudioWorklet') await syncError.waitFor();
       else assert.equal(await syncError.count(), 0);
     }
-    await summary.press('Enter');
+    await page.keyboard.press('i');
     await panel.locator('dl').waitFor({ state: 'detached' });
   }
   async function checkDirect() {
@@ -1502,10 +1540,12 @@ test('opens local media online and offline and loads the pinned engine only for 
     const bounds = await page.locator('.stage').boundingBox();
     assert.equal(bounds.width, page.viewportSize().width); assert.equal(bounds.height, page.viewportSize().height);
     await page.keyboard.press('Escape');
+    await openPanel(page, 'settings');
     await page.getByRole('button', { name: 'System fullscreen' }).click();
     await page.waitForFunction(() => document.fullscreenElement === document.querySelector('video'));
     await page.evaluate(() => document.exitFullscreen());
     assert.equal(await page.evaluate(() => window.heapCount), 0);
+    await closePanel(page);
     await stop();
     assert.equal(await page.locator('video').count(), 0);
   }
@@ -1528,8 +1568,10 @@ test('opens local media online and offline and loads the pinned engine only for 
     await start();
     await page.waitForFunction(() => document.querySelector('.surface > video')?.currentTime > 0.1);
     await outputTone(page, tone);
+    await openPanel(page, 'settings');
     assert.equal(await page.getByRole('button', { name: 'Picture in picture' }).count(), 0);
     assert.equal(await page.getByRole('button', { name: 'System fullscreen' }).count(), 0);
+    await closePanel(page);
     if (name === 'Recording.wav') {
       await page.getByRole('button', { name: 'Pause', exact: true }).click();
       const video = page.locator('.surface > video');
@@ -1569,13 +1611,14 @@ test('opens local media online and offline and loads the pinned engine only for 
   await start();
   await page.waitForFunction(() => window.AVPlayer?.Instances.some(p => Number(p.getStats().videoFrameRenderCount) > 0));
   await checkStats('Tier 3 · libmedia decoder');
-  const statistics = page.locator('details.playback-stats');
-  await statistics.locator('summary').click();
+  const statistics = page.locator('.playback-stats');
+  await toggleStats(page);
   await statistics.getByText('The browser did not display the first video frame in time.').waitFor();
   assert.ok(await page.evaluate(() => performance.now() - startupWatch.started >= 1500 && startupWatch.cancelled === 1
     && !stalledVideo.isConnected && !stalledVideo.hasAttribute('src') && AVPlayer.Instances.length === 1));
   await stop();
   await page.waitForFunction(() => !AVPlayer.Instances.length);
+  await openPanel(page, 'queue');
   await page.getByRole('button', { name: 'Closing.mkv' }).click(); await start();
   await page.waitForFunction(() => window.AVPlayer?.Instances.some(p => Number(p.getStats().videoFrameRenderCount) > 0), null, { timeout: 24000 });
   await checkStats('Tier 3 · libmedia decoder');
@@ -1609,13 +1652,18 @@ test('opens local media online and offline and loads the pinned engine only for 
     '-metadata:s:a:1', 'language=jpn', '-c:a', 'flac', '-t', '18', audio]);
   await page.getByLabel('Media folder').setInputFiles(folder);
   assert.equal(await page.getByRole('region', { name: 'Media player' }).count(), 1);
+  await openPanel(page, 'queue');
   assert.equal(await page.getByRole('complementary', { name: 'Play queue' }).getByRole('button').count(), 1);
+  await closePanel(page);
   await start();
+  await openPanel(page, 'tracks');
   const tracks = page.getByRole('group', { name: 'Audio tracks' });
   await tracks.getByRole('button', { name: 'Audio track Main · English', exact: true }).waitFor();
+  await openPanel(page, 'settings');
   assert.equal(await page.getByRole('button', { name: 'System fullscreen' }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Picture in picture' }).count(), 0);
   async function checkCaption() {
+    await openPanel(page, 'tracks');
     const group = page.getByRole('group', { name: 'Subtitles' });
     await chooseTrack(group, 'Movie.en.vtt');
     await page.waitForFunction(() => document.querySelector('video').textTracks[0]?.activeCues?.[0]?.text === 'Opening caption');
@@ -1640,6 +1688,7 @@ test('opens local media online and offline and loads the pinned engine only for 
     return blob;
   }
   const captionBlob = await checkCaption();
+  await closePanel(page);
   const firstTone = await outputTone(page, 480);
   const hybridSpeed = page.getByRole('button', { name: /^Playback speed / });
   await hybridSpeed.click();
@@ -1654,17 +1703,20 @@ test('opens local media online and offline and loads the pinned engine only for 
   await hybridSpeed.click();
   await page.getByRole('option', { name: '1×', exact: true }).click();
   await page.waitForFunction(() => AVPlayer.Instances.every(player => player.getPlaybackRate() === 1));
+  await openPanel(page, 'tracks');
   await chooseTrack(tracks, 'Commentary · Japanese');
   const secondTone = await outputTone(page, 960);
   await tracks.getByRole('button', { name: 'Audio track Commentary · Japanese', exact: true }).waitFor();
   await page.getByRole('spinbutton', { name: 'Audio delay (ms)' }).fill('125');
   assert.equal(await page.evaluate(() => AVPlayer.Instances.length), 2);
+  await closePanel(page);
   await page.getByRole('button', { name: 'Enter immersive view' }).click();
   assert.equal((await page.locator('.stage').boundingBox()).height, page.viewportSize().height);
   await page.keyboard.press('Escape');
   await stop();
   await page.waitForFunction(() => !window.AVPlayer.Instances.length);
   assert.equal(await page.evaluate(url => fetch(url).then(() => true, () => false), captionBlob), false);
+  await openPanel(page, 'tracks');
   await chooseTrack(page.getByRole('group', { name: 'Audio source' }), 'Original audio');
   await start(); await checkCaption(); await stop();
   const secondFolder = join(work, 'Software folder');
@@ -1673,6 +1725,7 @@ test('opens local media online and offline and loads the pinned engine only for 
   await writeFile(join(secondFolder, 'Closing.en.vtt'), cue.trimEnd());
   await page.getByLabel('Media folder').setInputFiles(secondFolder);
   await start();
+  await openPanel(page, 'tracks');
   const options = page.getByRole('group', { name: 'Subtitles' });
   try {
     await options.or(page.getByRole('alert')).first().waitFor({ timeout: 15000 });
@@ -1686,7 +1739,9 @@ test('opens local media online and offline and loads the pinned engine only for 
   }
   const visibleCaption = page.locator('.ASS-dialogue').filter({ hasText: 'Opening caption' }).first();
   await visibleCaption.waitFor({ timeout: 5000 });
+  await closePanel(page);
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await openPanel(page, 'tracks');
   await options.getByRole('button', { expanded: false }).click();
   const off = options.getByRole('option', { name: 'Off', exact: true });
   await off.scrollIntoViewIfNeeded();
@@ -1709,11 +1764,12 @@ test('opens local media online and offline and loads the pinned engine only for 
   execFileSync('ffmpeg', ['-loglevel', 'error', '-i', movie, '-i', audio, '-map', '0:v:0', '-map', '1:a',
     '-c', 'copy', '-disposition:a:0', '0', '-disposition:a:1', 'default', '-fflags', '+bitexact', embedded]);
   await select(embedded); await start();
+  await openPanel(page, 'tracks');
   const embeddedTracks = page.getByRole('group', { name: 'Audio tracks' });
   try { await embeddedTracks.or(page.getByRole('alert')).first().waitFor({ timeout: 15000 }); }
   catch (error) {
-    const stats = page.locator('details.playback-stats summary');
-    if (await stats.count()) { await stats.click(); await stats.locator('..').locator('dl').waitFor({ timeout: 1500 }).catch(() => {}); }
+    await toggleStats(page);
+    await page.locator('.playback-stats dl').waitFor({ timeout: 1500 }).catch(() => {});
     const snapshot = await page.evaluate(() => ({ screen: document.querySelector('main').innerText,
       players: AVPlayer.Instances.map(p => ({ hybrid: p.getHybridAudioStreamId(), mse: p.isMSE(), status: p.status,
         video: p.getSelectedVideoStreamId(), audio: p.getSelectedAudioStreamId(), streams: p.getStreams().map(s => ({
@@ -1740,6 +1796,7 @@ test('opens local media online and offline and loads the pinned engine only for 
   assert.equal(embeddedVideo.selectedIndex, embeddedVideo.preferredIndex);
   const embeddedCommentary = await outputTone(page, 960);
   await checkStats('Tier 2 · Media source and AudioWorklet', 'Commentary · Japanese');
+  await openPanel(page, 'tracks');
   await chooseTrack(embeddedTracks, 'Main · English');
   const embeddedMain = await outputTone(page, 480);
   await stop(); await page.waitForFunction(() => !window.AVPlayer.Instances.length);
@@ -1757,9 +1814,12 @@ test('opens local media online and offline and loads the pinned engine only for 
   await page.waitForFunction(() => AVPlayer.Instances.length === 1 && !AVPlayer.Instances[0].isMSE()
     && Number(AVPlayer.Instances[0].getStats().videoFrameRenderCount) > 0);
   await outputTone(page, 960);
+  await openPanel(page, 'tracks');
   await embeddedTracks.getByRole('button', { name: 'Audio track Commentary · Japanese', exact: true }).waitFor();
   assert.equal(await embeddedTracks.getByRole('spinbutton').count(), 0);
+  await closePanel(page);
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await openPanel(page, 'tracks');
   await chooseTrack(embeddedTracks, 'Main · English');
   await embeddedTracks.getByRole('button', { name: 'Audio track Main · English', exact: true }).waitFor();
   await page.getByRole('button', { name: 'Play', exact: true }).click();

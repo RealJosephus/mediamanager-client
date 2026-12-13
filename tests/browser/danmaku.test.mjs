@@ -1,3 +1,4 @@
+import { openPanel, closePanel } from './playback-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -65,19 +66,19 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await page.getByRole('button', { name: 'Start playback' }).click();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   const stage = page.locator('.stage'), video = stage.locator('video').first();
-  const panel = stage.locator('.danmaku-panel'), summary = panel.locator(':scope > summary');
+  const panel = stage.locator('.danmaku-panel');
   const toggle = panel.getByRole('switch', { name: 'Show danmaku' });
   const startupWorkers = page.workers().filter(worker => worker.url().includes('library-worker'));
   await Promise.all(startupWorkers.map(worker => once(worker, 'close', { signal: AbortSignal.timeout(5000) })));
   const workerCount = page.workers().length;
   assert.equal(await stage.locator('.danmaku-overlay').count(), 0);
   assert.deepEqual(requests, []);
-  await summary.click();
+  await openPanel(page, 'comments');
   assert.equal(await toggle.getAttribute('aria-checked'), 'false');
   await toggle.click();
   await panel.getByText('2 comments', { exact: true }).waitFor();
   assert.deepEqual(requests, []);
-  await summary.click();
+  await closePanel(page);
   async function seek(time) {
     await video.evaluate((v, t) => new Promise(resolve => {
       v.addEventListener('seeked', resolve, { once: true });
@@ -100,14 +101,14 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   assert.ok(page.workers().some(worker => worker.url().includes('danmaku-render-worker')));
   await seek(8.5); await colorFrame(1);
   await seek(2); await colorFrame(0);
-  await summary.click();
+  await openPanel(page, 'comments');
   const filters = panel.getByText('Comment filters', { exact: true });
   await filters.click();
   const offset = panel.getByLabel('Comment delay (seconds)');
   await offset.fill('-6.5');
-  await summary.click();
+  await closePanel(page);
   await colorFrame(1);
-  await summary.click();
+  await openPanel(page, 'comments');
   await offset.fill('0');
   await filters.click();
   await panel.getByText('Find comments online', { exact: true }).click();
@@ -153,7 +154,7 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await page.evaluate(() => { HTMLCanvasElement.prototype.transferControlToOffscreen = undefined; });
   await toggle.click();
   await panel.getByText('1 comment', { exact: true }).waitFor();
-  await summary.click();
+  await closePanel(page);
   await colorFrame(0);
   assert.ok(!page.workers().some(worker => worker.url().includes('danmaku-render-worker')));
   assert.equal(requests.length, 3);
@@ -163,7 +164,7 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await page.getByLabel('Media files').setInputFiles({ name: title + '.webm', mimeType: 'video/webm', buffer: media });
   await page.getByRole('button', { name: 'Start playback' }).click();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
-  await summary.click();
+  await openPanel(page, 'comments');
   assert.equal(await toggle.getAttribute('aria-checked'), 'false');
   await toggle.click();
   await panel.getByText('Find comments online', { exact: true }).click();
@@ -213,7 +214,7 @@ test('real playback renders XML at the media clock, matches a file, selects an e
         await lan.getByRole('button', { name: 'Start playback' }).click();
         await lan.getByRole('button', { name: 'Pause', exact: true }).click();
         const controls = lan.locator('.danmaku-panel');
-        await controls.locator(':scope > summary').click();
+        await openPanel(lan, 'comments');
         await controls.getByRole('switch', { name: 'Show danmaku' }).click();
         await controls.getByText('Find comments online', { exact: true }).click();
         if (!run) {

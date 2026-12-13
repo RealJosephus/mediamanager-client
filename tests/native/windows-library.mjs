@@ -1,3 +1,4 @@
+import { openPanel, closePanel } from '../browser/playback-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -224,14 +225,13 @@ async function launch(localFile) {
     assert.deepEqual(fingerprint, { fileSizeBytes: movie.length,
       prefixMd5: createHash('md5').update(movie.subarray(0, 16 * 1024 * 1024)).digest('hex') });
     assert.equal(await page.locator('.danmaku-overlay').count(), 0);
-    const summary = panel.locator(':scope > summary');
-    await summary.click();
+    await openPanel(page, 'comments');
     const toggle = panel.getByRole('switch', { name: 'Show danmaku' });
     await toggle.click();
     await panel.getByText('1 comment', { exact: true }).waitFor();
     const canvas = page.locator('.native-stage .danmaku-overlay canvas');
     await canvas.waitFor();
-    await summary.click();
+    await closePanel(page);
     // The local fixture has one red top comment from 0 to 4 s. libmpv remains paused during both seeks.
     for (const [seconds, visible] of [[1, true], [8, false]]) {
       await page.evaluate(seconds => window.__TAURI_INTERNALS__.invoke('seek', { seconds }), seconds);
@@ -248,7 +248,7 @@ async function launch(localFile) {
       }
       assert.equal(drawn, visible, 'Native overlay at ' + seconds + ' seconds');
     }
-    await summary.click();
+    await openPanel(page, 'comments');
     const mask = panel.getByRole('switch', { name: 'Keep comments off people' });
     const accepted = (type, check = () => true) => page.waitForResponse(response => {
       if (!response.url().endsWith('/update_foreground_mask') || response.request().method() !== 'POST') return false;
@@ -272,6 +272,7 @@ async function launch(localFile) {
     console.log('The packaged WebView2 player selected the native mask, sent timed comments after a seek and restored its canvas.');
     await toggle.click();
     await page.locator('.danmaku-overlay').waitFor({ state: 'detached' });
+    await closePanel(page);
     await page.getByRole('button', { name: 'Media library', exact: true }).click();
   } else await page.getByRole('button', { name: /^Sources \(1\)$/ }).waitFor();
   return page;
@@ -303,15 +304,18 @@ try {
     const status = await window.__TAURI_INTERNALS__.invoke('playback_status');
     return status.paused && status.levels?.rate === 1.5;
   });
-  const statistics = page.getByText('Playback statistics', { exact: true });
+  await openPanel(page, 'settings');
+  const statistics = page.getByRole('switch', { name: 'Playback statistics' });
   const statsBounds = await statistics.boundingBox();
   assert.ok(statsBounds, 'The statistics control has layout bounds');
   await page.mouse.move(statsBounds.x + statsBounds.width / 2, statsBounds.y + statsBounds.height / 2, { steps: 2 });
   await statistics.click();
   await page.getByText(/libmpv.*gpu-next/).waitFor();
+  await openPanel(page, 'tracks');
   await page.getByRole('button', { name: /^Subtitle track/ }).click();
   await page.getByRole('option', { name: 'Network captions', exact: true }).click();
   await page.getByRole('button', { name: 'Subtitle track Network captions', exact: true }).waitFor();
+  await closePanel(page);
   await page.getByRole('button', { name: 'Stop playback', exact: true }).click();
   await resume.waitFor();
   const started = playing.find(entry => entry.path === 'Sessions/Playing');

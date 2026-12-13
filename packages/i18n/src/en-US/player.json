@@ -148,5 +148,13 @@
   "lockControls": "Lock controls",
   "unlockControls": "Unlock controls",
   "brightness": "Window brightness",
-  "rewoundSubtitle": "{track} (Skip Back)"
+  "rewoundSubtitle": "{track} (Skip Back)",
+  "closePanel": "Close playback panel",
+  "allControls": "All playback controls",
+  "expandPanel": "Expand panel",
+  "reducePanel": "Reduce panel",
+  "effects": "Picture and sound",
+  "chaptersAndQueue": "Chapters and queue",
+  "rewind": "Skip back",
+  "skipForward": "Skip forward"
 }

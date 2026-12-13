@@ -81,8 +81,7 @@ export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, 
   const [subtitles, setSubtitles] = useState(true);
   const [subtitleDistance, setSubtitleDistance] = useState(2);
   const [surroundings, setSurroundings] = useState(false);
-  return <details className="headset-options">
-    <summary>{t('vr:headsetPlayback')}</summary>
+  return <div className="headset-options">
     <ChoiceMenu<Screen | 'auto'> label={t('vr:screen')} value={screenChoice} onChange={setScreenChoice} choices={[
       { value: 'auto', label: t('vr:automaticLayout', { layout: screens.find(item => item.value === detected.projection)?.label ?? (t('vr:unsupportedProjection', { projection: projectionMode ?? '' })) }) }, ...screens]} />
     <ChoiceMenu<Packing | 'auto'> label={t('vr:stereoLayout')} value={packingChoice} onChange={setPackingChoice} choices={[
@@ -173,5 +172,5 @@ export function HeadsetOptions({ host, scope, title, sourcePacking, stereoMode, 
       finally { setEntering(false); }
     }}>{t(entering && depth ? 'vr:preparingDepth' : 'vr:enterView')}</button>
     {depthError && <p role="alert">{t('vr:depthPluginError')}</p>}
-  </details>;
+  </div>;
 }

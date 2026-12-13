@@ -9,7 +9,7 @@ import { chromium, firefox, webkit } from 'playwright';
 import { PNG } from 'pngjs';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { parseMatroskaCues, parseMatroskaHeaderIndex } from '../../packages/libmedia-custom/src/matroska-cues.ts';
-import { chooseTrack, outputTone } from './playback-controls.mjs';
+import { chooseTrack, outputTone, openPanel, closePanel, toggleStats } from './playback-controls.mjs';
 
 async function listen(t, server) {
   // These fixtures serve HTTP only. Keep WebSocket handshakes out of the HTTP request assertions.
@@ -876,6 +876,7 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   await pause.waitFor();
   await outputTone(page, 480);
 
+  await openPanel(page, 'quality');
   const quality = page.getByRole('group', { name: 'Quality' });
   await chooseTrack(quality, '360p · 720 kbps');
   await pause.waitFor();
@@ -886,10 +887,10 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   // The DASH loader orders representations by bandwidth. HLS keeps master playlist order.
   await waitWidth(dash ? 96 : 128);
   const stats = page.locator('.playback-stats');
-  await stats.locator('summary').click();
+  await toggleStats(page);
   await stats.getByText(`Tier 4 · Server ${protocol} transcode`, { exact: true }).waitFor();
   await stats.getByText(itemId, { exact: true }).waitFor();
-  await stats.locator('summary').click();
+  await toggleStats(page);
 
   await pause.click();
   const play = page.getByRole('button', { name: 'Play', exact: true });
@@ -900,6 +901,7 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   const target = dash ? /\b72p(?:8)? · 720 kbps/ : /\b54p · 200 kbps/;
   if (!dash) {
     emptyLow = true;
+    await openPanel(page, 'quality');
     await chooseTrack(quality, target);
     await page.getByRole('alert').filter({ hasText: 'The selected track could not be updated.' }).waitFor();
     assert.equal(await page.evaluate(async () => (await window.AVPlayer.Instances[0].getVideoList()).selectedIndex), 0);
@@ -908,6 +910,7 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
     assert.ok(!requests.some(({ url }) => url.pathname.includes('/hls1/low/')));
     emptyLow = false;
   }
+  await openPanel(page, 'quality');
   await chooseTrack(quality, target);
   await quality.getByRole('button', { name: target }).waitFor();
   assert.ok(Math.abs((await clock()) - before) < 400);
@@ -916,11 +919,13 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   await outputTone(page, 960);
   assert.ok(requests.some(({ url }) => url.pathname.endsWith(dash ? '/init-0.mp4' : '/low/-1.mp4')));
   assert.ok(requests.some(({ url }) => (dash ? /\/part-0-\d+\.m4s$/ : /\/low\/\d+\.mp4$/).test(url.pathname)));
+  await openPanel(page, 'quality');
   await chooseTrack(quality, 'Auto (ABR)');
   await quality.getByRole('button', { name: /Auto \(ABR\)/ }).waitFor();
   assert.equal(negotiations, 2);
   assert.equal(requests.filter(({ url }) => url.pathname.endsWith('/Stopped')).length, 1);
 
+  await closePanel(page);
   await page.getByRole('button', { name: 'Stop playback' }).click();
   await page.getByRole('button', { name: 'Start playback', exact: true }).or(page.getByRole('button', { name: 'Resume playback' })).first().waitFor();
   await page.waitForFunction(() => !window.AVPlayer || window.AVPlayer.Instances.length === 0);
@@ -1039,6 +1044,7 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
   await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
   assert.deepEqual(subtitleFetches, []);
 
+  await openPanel(page, 'tracks');
   const subtitles = page.getByRole('group', { name: 'Subtitles' });
   await chooseTrack(subtitles, 'Plain · English');
   await page.waitForFunction(() => Array.from(document.querySelector('.surface video')?.textTracks ?? [])
@@ -1060,6 +1066,7 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
   assert.deepEqual(subtitleFetches, ['srt', 'ass']);
 
   await chooseTrack(subtitles, 'Off');
+  await closePanel(page);
   await page.getByRole('button', { name: 'Stop playback' }).click();
   const restart = page.getByRole('button', { name: /^(Start|Resume) playback$/ });
   try {
@@ -1355,6 +1362,7 @@ async function playFromLibrary(t, engine, format) {
   await resumeMovie();
   const byPath = suffix => requests.filter(({ url }) => url.pathname.endsWith(suffix));
   if (format === multiMp4) {
+    await openPanel(page, 'tracks');
     const audio = page.getByRole('group', { name: 'Audio tracks' });
     await audio.waitFor();
     await outputTone(page, 960);
@@ -1371,6 +1379,7 @@ async function playFromLibrary(t, engine, format) {
     await audio.getByRole('button', { expanded: false }).click();
     await tracks.first().click();
     await outputTone(page, 480);
+    await closePanel(page);
     await page.getByRole('button', { name: 'Back to movies' }).click();
     await last.waitFor();
     await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
@@ -1382,13 +1391,16 @@ async function playFromLibrary(t, engine, format) {
     return;
   }
   if (format === mkv) {
+    await openPanel(page, 'settings');
     assert.equal(await page.getByRole('button', { name: 'System fullscreen' }).count(), 0);
     assert.equal(await page.getByRole('button', { name: 'Picture in picture' }).count(), 0);
     await page.waitForFunction(() => window.AVPlayer?.Instances.some(player => Number(player.currentTime) >= 12500 &&
       (Number(player.getStats().videoFrameRenderCount) > 0 || document.querySelector('.surface video')?.videoWidth === 128)));
     const slider = page.getByRole('slider', { name: 'Seek' });
+    await closePanel(page);
     await slider.press('Home');
     await page.waitForFunction(() => AVPlayer.Instances.some(player => Number(player.currentTime) < 2000));
+    await openPanel(page, 'tracks');
     const audio = page.getByRole('group', { name: 'Audio tracks' });
     const subtitles = page.getByRole('group', { name: 'Subtitles' });
     await subtitles.getByRole('button', { name: 'Subtitle track Off' }).waitFor();
@@ -1403,12 +1415,12 @@ async function playFromLibrary(t, engine, format) {
     await pause.click();
     await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
     const stats = page.locator('.playback-stats');
-    await stats.locator('summary').click();
+    await toggleStats(page);
     await stats.getByText('Media library', { exact: true }).waitFor();
     await stats.getByText('Commentary · French', { exact: true }).waitFor();
     await stats.getByText('128 × 72', { exact: true }).waitFor();
     assert.ok(!(await stats.innerText()).includes(token));
-    await stats.locator('summary').click();
+    await toggleStats(page);
     await slider.press('Home');
     await slider.press('PageUp');
     await page.waitForFunction(() => AVPlayer.Instances.some(player => Math.abs(Number(player.currentTime) - 20000) < 300));
@@ -1471,6 +1483,7 @@ async function playFromLibrary(t, engine, format) {
     return video?.paused && video.videoWidth === 128 && video.currentTime >= 12.5;
   });
   if (engine === chromium && format === webm) {
+    await openPanel(page, 'settings');
     await page.getByRole('button', { name: 'System fullscreen' }).click();
     await page.waitForFunction(() => document.fullscreenElement === document.querySelector('.surface video'));
     await page.evaluate(() => document.exitFullscreen());
@@ -1480,6 +1493,7 @@ async function playFromLibrary(t, engine, format) {
       await page.waitForFunction(() => document.pictureInPictureElement === document.querySelector('.surface video'));
       await page.evaluate(() => document.exitPictureInPicture());
     } else assert.equal(await pip.count(), 0);
+    await closePanel(page);
     assert.equal(negotiations, 1);
   }
   const slider = page.getByRole('slider', { name: 'Seek' });

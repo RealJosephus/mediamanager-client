@@ -1,3 +1,4 @@
+import { PlayerPanels } from './player-panels';
 import { rewindSubtitles, useRewindTrack, type RewindSubtitles } from '@mediamanager/app-state/rewind-subtitles';
 import type { PlaybackLevels } from '@mediamanager/app-state/playback-levels';
 import { hostSafeArea, useWindowAppearance, videoOrientation } from './window-appearance';
@@ -152,7 +153,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const live = movie.type === 'channel';
   const position = live ? 0 : movie.position;
   const version = live ? undefined : movie.versionId;
-  const { stage, inactive, wake, hide } = useIdleControls(phase === 'playing' && !state.paused && !attempt.current?.player?.nativeDisplay?.keepControlsVisible ? movie.title : null);
+  const { stage, inactive, wake, hide } = useIdleControls(phase === 'playing' && !error && !state.paused && !state.ended && !attempt.current?.player?.nativeDisplay?.buffering && !attempt.current?.player?.nativeDisplay?.keepControlsVisible ? movie.title : null);
 
   function stop(finalPosition?: number, completed = false) {
     const active = attempt.current;
@@ -514,32 +515,45 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     fingerprint={{ title: movie.seriesName || movie.title, seasonNumber: movie.seasonNumber, episodeNumber: movie.episodeNumber,
       durationSeconds: state.duration || movie.duration }} clock={nativeActive ? state : () => player.state().time}
     readSidecar={movie.canReadDanmakuSidecar && movie.slotId ? () => source.call('readDanmakuSidecar', movie.slotId!, movie.id) : undefined} />;
-  const trackOptions = phase === 'playing' && player && <>
-      {headset && player.nativeDisplay?.immersiveAvailable && <HeadsetOptions host={source.host} scope={movie.slotId} key={player.nativeDisplay.documentRevision}
+  const chapters = live || movie.spoilerHidden ? undefined : matchingVersion && movie.chapters.length ? movie.chapters : player?.chapters;
+  const panels = phase === 'playing' && player && !inHeadset && <PlayerPanels stage={stage} wake={wake}
+    back={stopFromControls} title={movie.title} chapters={chapters} time={state.time}
+    seek={!live && state.seekable !== false && state.duration > 0
+      ? seconds => control(Promise.resolve((controls ?? player).seek(seconds))) : undefined}
+    headset={headset && player.nativeDisplay?.immersiveAvailable && <HeadsetOptions host={source.host} scope={movie.slotId} key={player.nativeDisplay.documentRevision}
         title={headset.title} sourcePacking={headset.packing}
         stereoMode={player.nativeDisplay.stereoMode} projectionMode={player.nativeDisplay.projectionMode}
         displayAspect={player.nativeDisplay.displayAspect} hasSubtitles={player.nativeDisplay.hasSubtitles}
         spatialDepthAvailable={player.nativeDisplay.spatialDepthAvailable} saved={player.nativeDisplay.savedLayout}
         loading={player.nativeDisplay.layoutPending} enter={options => headsetAction(() => headset.enter(options))}
         save={layout => headsetAction(() => headset.save(layout))} />}
+    comments={danmaku}
+    effects={<>
       <PlaybackFilterControls target={player.filterTarget} />
       <VideoShaderControls host={source.host} target={player.shaderTarget} scope={movie.slotId} />
+    </>}
+    settings={<>
+      {statistics}
       {!group && <PlaybackOutput player={player} onError={() => { if (active === attempt.current) setError('library:outputError'); }} />}
-      {stream && <PlaybackQuality options={stream.qualities} selected={stream.selectedQualityId} renditions={rendition}
+    </>}
+    queue={nativeActive && groupControls && <section><h3>{t('library:syncPlay')}</h3>{groupControls}</section>}
+    quality={stream && <PlaybackQuality options={stream.qualities} selected={stream.selectedQualityId} renditions={rendition}
         disabled={disabled} select={quality => void switchStream({ quality })}
         selectLocal={id => { if (rendition) changeTrack(() => rendition.select(id)); }} />}
+    tracks={<>
       {player.captions && <SubtitleTracks captions={player.captions} temporary={temporary !== undefined}
         select={change => { active?.rewind?.cancel(); changeTrack(change); }} delay={subtitleDelay}
         onDelay={setSubtitleDelay} />}
       <AudioTracks audio={serverAudio ?? player.audio} select={changeTrack} delay={audioDelay} onDelay={setAudioDelay} />
-    </>;
+    </>} />;
   const message = error ?? (player?.nativeDisplay?.headsetViewFailed ? 'library:playError' : undefined);
   const alert = message && <p role="alert" className={nativeActive ? 'native-error' : 'error'}>{t(message)}</p>;
   return <>
     <section className={(nativeActive ? 'native-stage native-library-playback' : 'stage') + (inactive ? ' inactive' : '')}
       ref={stage} data-immersive={immersive || undefined} tabIndex={-1} style={safeArea} aria-label={t('player:mediaPlayer')} aria-busy={phase === 'opening' || phase === 'stopping'}>
       <div className="surface" ref={surface} />
-      {nativeActive && <header className="native-header">
+      {panels}
+      {nativeActive && !panels && <header className="native-header">
         <h1 title={movie.title} dir="auto">{movie.title}</h1>
         {(phase === 'opening' || inHeadset) && <button className="secondary" onClick={stopFromControls}>{t('player:stop')}</button>}
       </header>}
@@ -548,15 +562,13 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       {captionName && !inactive && <output className="rewind-caption" dir="auto">{t('player:rewoundSubtitle', { track: captionName })}</output>}
       {prompt && <SkipSegment prompt={prompt} />}
       {phase === 'playing' && !inHeadset && player && <Transport wake={wake} hide={player.nativeDisplay?.keepControlsVisible ? wake : hide} settings={live ? undefined : movie.playbackSettings} levels={player.levels} state={live ? { ...state, seekable: false } : state} video={player.video}
-        onSkipBack={active?.rewind?.skip} cuePreview={player.cuePreview} hidePreviews={!live && movie.spoilerHidden} chapters={matchingVersion && movie.chapters.length ? movie.chapters : player.chapters}
+        onSkipBack={active?.rewind?.skip} cuePreview={player.cuePreview} hidePreviews={!live && movie.spoilerHidden} chapters={chapters}
         mediaId={stream?.id} timelinePreview={matchingVersion ? movie.timelinePreview : undefined} immersive={immersive}
         onToggle={() => control(Promise.resolve(player.state().paused ? (controls ?? player).play() : (controls ?? player).pause()))}
         onSeek={seconds => control(Promise.resolve((controls ?? player).seek(seconds)))}
         onFull={() => { player.setImmersive(!immersive); setImmersive(!immersive); }} onStop={stopFromControls} />}
-      {nativeActive ? <>{!inHeadset && <div className="native-statistics">
-        {groupControls && <details className="native-tracks"><summary>{t('library:syncPlay')}</summary>{groupControls}</details>}
-        {statistics}{danmaku}{trackOptions}</div>}{alert}</> : <>{statistics}{danmaku}</>}
+      {nativeActive && alert}
     </section>
-    {!nativeActive && <>{groupControls}{trackOptions}{alert}</>}
+    {!nativeActive && <>{groupControls}{alert}</>}
   </>;
 }

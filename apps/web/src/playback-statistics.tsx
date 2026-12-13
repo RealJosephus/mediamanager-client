@@ -1,3 +1,6 @@
+import { createPortal } from 'react-dom';
+import { usePanelStage, usePlayerAction } from './player-panels';
+import { SettingSwitch } from './selection-controls';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useState } from 'react';
 import type { SourceStreamStripStats } from '@mediamanager/plugin-sdk';
@@ -32,6 +35,8 @@ interface StreamSummary {
 export function StatisticsPanel({ read, source, stream }: { read: () => PlaybackStatistics | Promise<PlaybackStatistics>; source?: string; stream?: StreamSummary }) {
   const t = useMessages();
   const [open, setOpen] = useState(false);
+  const stage = usePanelStage();
+  usePlayerAction('i', () => setOpen(value => !value));
   const [stats, setStats] = useState<PlaybackStatistics>();
   const [error, setError] = useState('');
   useEffect(() => {
@@ -66,9 +71,11 @@ export function StatisticsPanel({ read, source, stream }: { read: () => Playback
     ['Media bandwidth saved', stats.streamStripStats?.retainedBytes && stats.streamStripStats.strippedBytes !== undefined
       ? (100 * stats.streamStripStats.strippedBytes / (stats.streamStripStats.retainedBytes + stats.streamStripStats.strippedBytes)).toFixed(1) + '%' : undefined],
   ] : [];
-  return <details className="playback-stats" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>{t('player:statistics')}</summary>
-    {open && (error ? <p role="status">{error}</p> : <dl>{rows.filter(([, value]) => value != null && value !== '').map(([name, value]) =>
-      <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>)}
-  </details>;
+  return <>
+    <SettingSwitch label={t('player:statistics')} checked={open} onChange={setOpen} />
+    {open && stage?.current && createPortal(<div className="player-diagnostics playback-stats" aria-label={t('player:statistics')}>
+      {error ? <p role="status">{t('player:stateUnavailable')}</p> : <dl>{rows.filter(([, value]) => value != null && value !== '').map(([name, value]) =>
+        <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>}
+    </div>, stage.current)}
+  </>;
 }

@@ -1,3 +1,4 @@
+import { openPanel, closePanel } from './playback-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
@@ -113,8 +114,8 @@ test('the packaged player masks only foreground glyphs with the local GPU model 
   await page.getByRole('button', { name: 'Start playback' }).click();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   const stage = page.locator('.stage'), panel = stage.locator('.danmaku-panel');
-  const summary = panel.locator(':scope > summary'), toggle = panel.getByRole('switch', { name: 'Keep comments off people' });
-  await summary.click();
+  const toggle = panel.getByRole('switch', { name: 'Keep comments off people' });
+  await openPanel(page, 'comments');
   await panel.getByRole('switch', { name: 'Show danmaku' }).click();
   await stage.locator('.danmaku-overlay canvas').waitFor();
   const assets = await readdir(join(dir, 'dist/assets'));
@@ -134,7 +135,7 @@ test('the packaged player masks only foreground glyphs with the local GPU model 
     }, workerAsset('danmaku-render-worker'));
     if (!supported) {
       assert.equal(await toggle.count(), 0);
-      await summary.click();
+      await closePanel(page);
       assert.ok(glyphs(await stage.screenshot()).foreground > 250);
       assert.ok(!requests.some(([, url]) => url.endsWith('.tflite')));
       assert.deepEqual(errors, []);
@@ -143,12 +144,12 @@ test('the packaged player masks only foreground glyphs with the local GPU model 
     }
   }
   await toggle.waitFor();
-  await summary.click();
+  await closePanel(page);
   const baseline = await stage.screenshot(), before = glyphs(baseline);
   assert.ok(before.foreground > 250 && before.background > 250, JSON.stringify(before));
   assert.ok(!requests.some(([, url]) => url.endsWith('.tflite') || url.includes('vision_wasm')));
   const count = page.workers().length;
-  await summary.click(); await toggle.click(); await summary.click();
+  await openPanel(page, 'comments'); await toggle.click(); await closePanel(page);
   async function checkSilhouette(mirrored) {
     const original = glyphs(baseline, mirrored);
     let after;
@@ -171,7 +172,7 @@ test('the packaged player masks only foreground glyphs with the local GPU model 
   const inferenceWorker = page.workers().find(worker => worker.url().includes('video-mask-worker'));
   if (engine === chromium) assert.ok(inferenceWorker);
   const workerUrl = inferenceWorker?.url() ?? workerAsset('video-mask-worker');
-  await summary.click(); await toggle.click(); await summary.click();
+  await openPanel(page, 'comments'); await toggle.click(); await closePanel(page);
   for (let i = 0; i < 30 && page.workers().length > count; i++) await delay(50);
   assert.equal(page.workers().length, count);
   assert.ok(glyphs(await stage.screenshot()).foreground > before.foreground * 0.95);
@@ -229,17 +230,17 @@ test('the packaged player masks only foreground glyphs with the local GPU model 
     body[body.length >> 1] ^= 0xff;
     await route.fulfill({ response, body });
   });
-  await summary.click(); await toggle.click();
+  await openPanel(page, 'comments'); await toggle.click();
   await panel.getByText('Foreground masking is unavailable for this video. Comments are still visible.').waitFor();
   assert.equal(await toggle.getAttribute('aria-checked'), 'false');
   assert.ok(await stage.locator('.danmaku-overlay canvas').count());
   await context.unroute('**/*.tflite');
-  await toggle.click(); await summary.click();
+  await toggle.click(); await closePanel(page);
   await checkSilhouette(false);
   await stage.locator('video').first().evaluate(video => video.dispatchEvent(new Event('encrypted')));
-  await summary.click();
+  await openPanel(page, 'comments');
   await toggle.waitFor({ state: 'detached' });
-  await summary.click();
+  await closePanel(page);
   for (let i = 0; i < 30 && page.workers().length > count; i++) await delay(50);
   assert.equal(page.workers().length, count);
   assert.ok(glyphs(await stage.screenshot()).foreground > before.foreground * 0.95);
