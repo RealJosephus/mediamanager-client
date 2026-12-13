@@ -13,7 +13,7 @@ import { ServerLibrary } from "./ServerLibrary";
 import { CachedFileExists, cacheMedia, listMedia } from "./media-cache";
 import type { CachedMedia, MediaKind } from "./media-files";
 
-type Screen = { kind: "library" } | { kind: "server-library" } | { kind: "add" } | { kind: "detail"; item: CachedMedia } | { kind: "notices"; text: string };
+type Screen = { kind: "library" } | { kind: "server-library" } | { kind: "add" } | { kind: "detail"; item: CachedMedia } | { kind: "stream"; item: CachedMedia } | { kind: "notices"; text: string };
 const keyForItem = (item: CachedMedia) => item.uri;
 const AndroidThumbnail = Platform.OS === "android" ? requireNativeView<ViewProps & { source?: string }>("TVThumbnail") : null;
 const nativeNotices = requireOptionalNativeModule<{ thirdPartyNotices?(): string }>("TVPlayback");
@@ -103,6 +103,7 @@ export function App() {
     if (screen.kind === "server-library") return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       if (screen.kind === 'library') setScreen({ kind: 'server-library' });
+      else if (screen.kind === 'stream') setScreen({ kind: 'add' });
       else back();
       return true;
     });
@@ -143,7 +144,20 @@ export function App() {
     }
   };
 
+  const playStream = () => {
+    const trimmed = address.trim();
+    if (!trimmed) { setError(t('player:invalidAddress')); return; }
+    let parsed: URL;
+    try { parsed = new URL(trimmed); } catch { setError(t('player:invalidAddress')); return; }
+    if (parsed.protocol !== 'https:' || !parsed.hostname) { setError(t('player:requireHttps')); return; }
+    const lastSegment = parsed.pathname.split('/').filter(Boolean).at(-1);
+    const name = (lastSegment && decodeURIComponent(lastSegment).trim()) || parsed.hostname;
+    setError("");
+    setScreen({ kind: "stream", item: { uri: parsed.href, name } });
+  };
+
   if (screen.kind === "server-library") return <ServerLibrary insets={insets} close={back} notices={() => notices('server-library')} />;
+  if (screen.kind === "stream") return <VideoPlayer key={screen.item.uri} item={screen.item} close={() => setScreen({ kind: "add" })} insets={insets} />;
   if (screen.kind === "detail" && kind === "video") return <VideoPlayer key={screen.item.uri} item={screen.item} close={back} insets={insets} />;
   if (screen.kind === "detail") {
     const slides = items.map(({ uri, name }) => ({ key: uri, id: uri, title: name,
@@ -168,9 +182,12 @@ export function App() {
       autoCapitalize="none" autoCorrect={false} keyboardType="url" editable={!saving} onSubmitEditing={save}
       className="text-ink text-xl rounded-lg px-4 py-3 bg-stage" placeholderTextColor="#a1a1a6" />
     {error ? <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{error}</Text> : null}
-    <View className="flex-row gap-4">
+    <View className="flex-row flex-wrap gap-4">
       {duplicate && <Action label={t('player:openExisting')} preferred press={() => { open(duplicate); showDuplicate(undefined); }} />}
-      {saving ? <Text className="text-secondary text-lg">{t('player:downloading')}</Text> : <Action label={t(kind === 'photo' ? 'player:savePhoto' : 'player:saveVideo')} press={save} />}
+      {saving ? <Text className="text-secondary text-lg">{t('player:downloading')}</Text> : <>
+        <Action label={t(kind === 'photo' ? 'player:savePhoto' : 'player:saveVideo')} press={save} />
+        {kind === "video" && supportsVideo && <Action label={t('home:playStream')} icon="play" press={playStream} />}
+      </>}
       <Action label={t('common:cancel')} preferred={saving} press={back} />
     </View>
   </View>;

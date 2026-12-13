@@ -89,9 +89,9 @@ function Summary({ item, context, poster, end, formatLocale, hourCycle = 'auto' 
           style={{ width: 340, height: 112 }} />
         : <Text accessibilityRole="header" style={{ fontSize: 44, fontWeight: '700', color: '#f5f5f7', letterSpacing: -1 }}>{item.title}</Text>}
       {!!parts.some(Boolean) && <Text className="text-ink text-xl">{parts.filter(Boolean).join(' · ')}</Text>}
-      {badges.length > 0 && <View className="flex-row gap-3">{badges.map(badge => <Text key={badge}
-        style={{ fontSize: 16, fontWeight: '600', borderColor: '#86868b', color: '#eee', paddingHorizontal: 10,
-          paddingVertical: 2, borderWidth: 1, borderRadius: 6 }}>{badge}</Text>)}</View>}
+      {badges.length > 0 && <View className="flex-row flex-wrap gap-3">{badges.map(badge => <Text key={badge}
+        style={{ fontSize: 16, fontWeight: '600', backgroundColor: '#1a1a1c', borderColor: '#3a3a3c', color: '#e5e5ea', paddingHorizontal: 10,
+          paddingVertical: 3, borderWidth: 1, borderRadius: 6 }}>{badge}</Text>)}</View>}
     </View>
   </View>;
 }
@@ -269,16 +269,18 @@ function Controls({ props, inline }: { props: Common & MovieProps; inline: boole
   </View>;
 }
 
-function Episode({ entry, props, preferred }: { entry: LibraryEpisode; props: Common & ShowProps; preferred: boolean }) {
+function Episode({ entry, props, preferred, spoilerBlur }: { entry: LibraryEpisode; props: Common & ShowProps; preferred: boolean; spoilerBlur: boolean }) {
   const t = useMessages(), [visible, show] = useState<LibraryMovie>(), [failed, fail] = useState(false), [pending, load] = useState(false);
+  const [revealed, setRevealed] = useState(false);
   const name = [entry.seasonNumber === 0 && t('library:special'), code(t, entry), entry.title].filter(Boolean).join(' · ');
   const item = visible ?? entry, url = item.thumbUrl ?? item.posterUrl;
+  const shouldMaskOverview = spoilerBlur && !entry.played && entry.position === 0 && !entry.spoilerHidden && !!item.overview && !revealed;
   const subtitle = [entry.played && t('library:watched'), entry.missing && t('library:missing'),
     entry.duration > 0 && formatPlaybackTime(entry.duration)].filter(Boolean).join(' · ');
   return <View className="flex-row items-center gap-5 p-3">
     <Pressable disabled={props.busy || entry.missing} focusable={!entry.missing} accessibilityRole="button"
       accessibilityLabel={name} onPress={() => props.episode(entry.id)} hasTVPreferredFocus={preferred}
-      style={({ focused }) => [{ flex: 1, flexDirection: 'row', gap: 20, alignItems: 'center', padding: 8 }, focused && styles.focused]}>
+      style={({ focused }) => [{ flex: 1, flexDirection: 'row', gap: 20, alignItems: 'center', padding: 10, borderRadius: 14, backgroundColor: '#1a1a1c', borderWidth: 1, borderColor: '#262628' }, focused && styles.focused]}>
       <View style={[styles.frame, { width: '24%', aspectRatio: 16 / 9 }]}>
         {url ? <Image source={{ uri: url }} style={StyleSheet.absoluteFill} /> : <Icon name="film" color="#a1a1a6" />}
         {entry.duration > 0 && entry.position > 0 && <View style={{ position: 'absolute', bottom: 0, start: 0,
@@ -287,9 +289,10 @@ function Episode({ entry, props, preferred }: { entry: LibraryEpisode; props: Co
       <View className="flex-1 gap-2">
         <Text className="text-ink text-xl font-semibold">{name}</Text>
         {!!subtitle && <Text className="text-secondary text-lg">{subtitle}</Text>}
-        {!!item.overview && <Text className="text-secondary text-lg" numberOfLines={3}>{item.overview}</Text>}
+        {!!item.overview && <Text className="text-secondary text-lg" style={shouldMaskOverview ? { opacity: 0.14 } : undefined} numberOfLines={3}>{item.overview}</Text>}
       </View>
     </Pressable>
+    {shouldMaskOverview && <Action label={t('home:clickToReveal')} disabled={props.busy} press={() => setRevealed(true)} />}
     {entry.spoilerHidden && <Action label={t(visible ? 'library:hideSpoiler' : 'library:showSpoiler')}
       disabled={props.busy || pending} press={() => {
         if (visible) { show(undefined); return; }
@@ -351,6 +354,6 @@ export function TVVideoDetail(props: Common & (MovieProps | ShowProps)) {
     {'movie' in props ? <ScrollView>{header}{footer}</ScrollView> :
       <FlashList data={props.show.episodes} keyExtractor={row => row.id} ListHeaderComponent={header} ListFooterComponent={footer}
         initialScrollIndex={props.selected && preferred?.id === props.selected ? props.show.episodes.indexOf(preferred) : undefined}
-        renderItem={({ item: entry }) => <Episode key={entry.id} props={props} entry={entry} preferred={preferred?.id === entry.id} />} />}
+        renderItem={({ item: entry }) => <Episode key={entry.id} props={props} entry={entry} preferred={preferred?.id === entry.id} spoilerBlur={prefs.spoilerBlur.value === 'true'} />} />}
   </View>;
 }

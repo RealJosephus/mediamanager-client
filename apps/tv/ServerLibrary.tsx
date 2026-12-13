@@ -3,13 +3,13 @@ import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sy
 import { openTvGroup } from './group-connection';
 import { useListNavigation } from '@mediamanager/app-state/playlists';
 import { TVPlaylists } from './TVPlaylists';
-import { firstSeasonId, followingEpisode, hasWatchHistory, resolveEpisodeSource, resolveVideoStep, resumeAt,
-  videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
+import { deviceVideoOptions, firstSeasonId, followingEpisode, hasWatchHistory, resolveEpisodeSource, resolveVideoStep, resumeAt,
+  useVideoPreferences, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import { TVVideoDetail, VideoFailure, type VideoIssue } from './TVVideoDetail';
 import { cardKey, useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
 import { TVHome, type HomeLocation } from './TVHome';
 import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@mediamanager/app-state/quality-preferences';
-import { useLocalePreferences } from '@mediamanager/app-state/preferences';
+import { useLocalePreferences, usePreference } from '@mediamanager/app-state/preferences';
 import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
 import { toBase64 } from '@exodus/bytes/base64.js';
 import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state/music-playback';
@@ -23,6 +23,7 @@ import type { TrackDelays } from '@mediamanager/app-state/track-delay';
 import { AppState, BackHandler, findNodeHandle, Image, Platform, Pressable, ScrollView, Text, TextInput, TVEventControl, TVFocusGuideView, View, type PressableInstance } from 'react-native';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
 import { Action } from './Action';
+import { TVFolioAppIcon } from './Brand';
 import { closeLibrary, createLibraryDeviceId, openLibrary } from './library';
 import { VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
 import { libraryCommentMedia } from './danmaku-media';
@@ -30,9 +31,10 @@ import { PhotoLibrary } from './PhotoLibrary';
 import { LiveTv } from './LiveTv';
 import { MusicLibrary } from './MusicLibrary';
 import { BookLibrary } from './reader/BookLibrary';
-import { PluginFields } from './PluginFields';
+import { PluginFields, TVChoices } from './PluginFields';
 import { LibraryAdmin } from './LibraryAdmin';
 import { SyncPlay } from './SyncPlay';
+import { TVLocaleSettings } from './TVLocaleSettings';
 
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
 type TextInputHandle = ComponentRef<typeof TextInput>;
@@ -50,7 +52,7 @@ function card(entry: SourceCatalogEntry, kind: Card['kind'], slotId?: string): C
   return { key: `${slotId ?? ''}:${entry.id}`, id: entry.id, title: entry.title, kind, slotId, poster: entry.posterUrl };
 }
 
-function QualitySettings({ hub }: { hub: Hub }) {
+function QualitySettings({ hub, autoLoad = false }: { hub: Hub; autoLoad?: boolean }) {
   const t = useMessages();
   const [values, setValues] = useState<QualityDefaults>();
   const [pending, setPending] = useState(false);
@@ -63,17 +65,25 @@ function QualitySettings({ hub }: { hub: Hub }) {
     catch { setError(true); }
     finally { setPending(false); }
   }
-  return <View className="gap-2">
-    <Action label={t('library:qualityDefaults')} checked={!!values} press={() => {
+  useEffect(() => {
+    if (autoLoad && !values && !pending) void update();
+  }, [autoLoad]);
+  return <View className="gap-3">
+    {!autoLoad && <Action label={t('library:qualityDefaults')} checked={!!values} press={() => {
       if (!pending) values ? setValues(undefined) : void update();
-    }} />
-    {values && qualitySettings.map(field => <View key={field.key} className="gap-2">
-      <Text className="text-ink text-lg">{t(field.labelKey)}</Text>
-      <View className="flex-row flex-wrap gap-2">{field.choices.map(({ labelKey, value }) =>
-        <Action key={value} label={t(labelKey)} checked={values[field.key] === value}
-          press={() => void update(parseQualityDefaults({ ...values, [field.key]: value }))} />)}</View>
+    }} />}
+    {autoLoad && <Text className="text-secondary text-lg">{t('library:qualityDefaultsNote')}</Text>}
+    {values && qualitySettings.map(field => <View key={field.key} className="gap-2 rounded-xl bg-stage p-4">
+      <Text className="text-ink text-xl font-semibold">{t(field.labelKey)}</Text>
+      <TVChoices
+        label={t(field.labelKey)}
+        disabled={pending}
+        selected={[values[field.key]]}
+        choices={field.choices.map(({ labelKey, value }) => ({ value, label: t(labelKey) }))}
+        choose={value => void update(parseQualityDefaults({ ...values, [field.key]: value }))}
+      />
     </View>)}
-    {error && <Text accessibilityRole="alert" className="text-ink">{t('library:qualityError')}</Text>}
+    {error && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('library:qualityError')}</Text>}
   </View>;
 }
 
@@ -82,6 +92,9 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
   const [hub, setHub] = useState<Hub>();
   const localePrefs = useLocalePreferences(hub);
   const locales = useAppliedLocales(localePrefs.values);
+  const videoPrefs = useVideoPreferences(hub, true);
+  const heroPref = usePreference(hub, 'hero_enabled', 'false');
+  const [settingsTab, setSettingsTab] = useState<'sources' | 'display' | 'language' | 'quality'>('sources');
   const [plugins, setPlugins] = useState<RegisteredSourcePluginInfo[]>([]);
   const [slots, setSlots] = useState<ConnectionSlot[]>([]);
   const [overview, setOverview] = useState<ConnectionOverview>();
@@ -617,26 +630,33 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
   const challenge = deviceSignIn.challenge;
   if (!sources && !login && !movie && !series && !discovery && !legacy) {
     if (!hub || !slots.length) return <View style={insets} className="flex-1 bg-canvas justify-center gap-6">
-      <Text accessibilityRole="header" className="text-ink text-4xl font-semibold">{t('home:welcome')}</Text>
+      <View className="flex-row items-center gap-4">
+        <TVFolioAppIcon size={52} />
+        <Text accessibilityRole="header" className="text-ink text-4xl font-semibold">{t('home:welcome')}</Text>
+      </View>
       {visibleError}
       {busy && <Text accessibilityLiveRegion="polite" className="text-secondary text-xl">{t('library:loading')}</Text>}
       <View className="flex-row gap-5">
-        {hub && <View className="flex-1 rounded-xl p-6 bg-stage gap-4">
-          <Text className="text-ink text-2xl">{t('library:connect')}</Text>
+        {hub && <View className="flex-1 rounded-2xl p-6 bg-stage gap-4 border border-[#262628]">
+          <Text className="text-ink text-2xl font-semibold">{t('library:connect')}</Text>
           <Text className="text-secondary text-lg">{t('home:loginHint')}</Text>
-          <Action label={t('library:library')} icon="library" primary preferred press={() => setSources(true)} />
+          <Action label={t('library:library')} icon="library" primary preferred press={() => { setSettingsTab('sources'); setSources(true); }} />
         </View>}
-        <View className="flex-1 rounded-xl p-6 bg-stage gap-4">
-          <Text className="text-ink text-2xl">{t(Platform.OS === 'ios' ? 'home:temporary' : 'home:cache')}</Text>
+        <View className="flex-1 rounded-2xl p-6 bg-stage gap-4 border border-[#262628]">
+          <Text className="text-ink text-2xl font-semibold">{t(Platform.OS === 'ios' ? 'home:temporary' : 'home:cache')}</Text>
           <Text className="text-secondary text-lg">{t('home:cacheHint')}</Text>
           <Action label={t('home:files')} icon="folder" press={close} />
         </View>
       </View>
       {Platform.OS === 'ios' && <Text className="text-secondary text-lg">{t('home:deviceStorage')}</Text>}
-      <View className="items-start"><Action label={t('player:thirdPartyNotices')} press={notices} /></View>
+      <View className="flex-row flex-wrap gap-3 items-start">
+        {hub && <Action label={t('home:languageAndRegion')} icon="globe" press={() => { setSettingsTab('language'); setSources(true); }} />}
+        {hub && <Action label={t('home:display')} icon="sliders" press={() => { setSettingsTab('display'); setSources(true); }} />}
+        <Action label={t('player:thirdPartyNotices')} press={notices} />
+      </View>
     </View>;
     return withMusic(<TVHome preferredRef={homeCard} lists={lists} hub={hub} home={home} insets={insets} merged={!!overview?.merged} busy={busy} message={error || notice}
-      location={location} navigate={navigate} open={openCard} files={close} sources={() => setSources(true)}
+      location={location} navigate={navigate} open={openCard} files={close} sources={() => { setSettingsTab('sources'); setSources(true); }}
       retry={() => void run(async () => { await hub.restorePersistedState(); return refreshSlots(hub); }, result => {
         applySlots(result); setRevision(value => value + 1);
       })} reconnect={reauthenticate}
@@ -680,41 +700,71 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
         <Action label={t(renewing ? 'home:reconnect' : 'library:signIn')} disabled={busy} press={() => signIn()} />
       </View>
     </ScrollView> : hub && sources ? <ScrollView contentContainerStyle={{ gap: 14, padding: 3 }}>
-      {Platform.OS === 'ios' && <Text className="text-secondary text-lg">{t('library:tvStorageWarning')}</Text>}
-      {slots.map((slot, index) => <View key={slot.slotId} className="gap-2 rounded-lg bg-stage p-3">
-        <Text className="text-ink text-xl">{slot.serverName}{slot.username ? ` · ${slot.username}` : ''}</Text>
-        <View className="flex-row flex-wrap gap-2">
-          {slot.playable && <Action label={t('library:activeSource')} checked={scope === slot.slotId}
-            press={() => changeScope(slot.slotId)} />}
-          {slot.playable && <Action label={t('home:preferred')} checked={overview?.preferredSlotId === slot.slotId}
-            disabled={overview?.unavailable.includes(slot.slotId)}
-            press={() => void run(async () => { await hub.writePreference('preferred_slot', slot.slotId); return refreshSlots(hub); }, applySlots)} />}
-          <Action label={t('home:reconnect')} press={() => reauthenticate(slot)} />
-          {index > 0 && <Action label={t('library:moveUp')} press={() => void run(async () => { await hub.moveSlot(slot.slotId, -1); return refreshSlots(hub); }, applySlots)} />}
-          {index < slots.length - 1 && <Action label={t('library:moveDown')} press={() => void run(async () => { await hub.moveSlot(slot.slotId, 1); return refreshSlots(hub); }, applySlots)} />}
-          {!overview?.unavailable.includes(slot.slotId) && slot.capabilities.includes('declarativeAdmin') && <Action label={t('home:manage')} press={() => setAdminSlotId(slot.slotId)} />}
-          <Action label={t('library:removeSource')} press={() => void run(async () => { await hub.removeSlot(slot.slotId); return refreshSlots(hub); }, result => {
-            const [next] = result, selected = next.slots.find(item => item.slotId === next.preferredSlotId);
-            if (overview?.preferredSlotId === slot.slotId && selected) setNotice(t('home:preferredChanged', { name: selected.serverName }));
-            applySlots(result);
-          })} />
-        </View>
-        {slot.playable && slot.capabilities.includes('approveDeviceSignIn')
-          && <ApproveDeviceCode approve={code => hub.approveDeviceSignIn(slot.slotId, code)} />}
-        {destinations.filter(item => item.originSlotId === slot.slotId).map(item => <View className="gap-2" key={item.originSlotId}>
-          <Text className="text-ink text-lg">{t('library:watchSyncTo')}</Text>
-          <View className="flex-row flex-wrap gap-2">{[{ slotId: null, label: t('common:off') }, ...item.candidates].map(candidate =>
-            <Action key={candidate.slotId ?? ''} label={candidate.label} checked={item.targetSlotId === candidate.slotId}
-              press={() => void run(() => hub.setWatchSyncDestination(slot.slotId, candidate.slotId), setDestinations)} />)}</View>
+      <View className="flex-row flex-wrap gap-3 pb-1">
+        {([
+          ['sources', 'home:sourcesAndPlugins'],
+          ['display', 'home:display'],
+          ['language', 'home:languageAndRegion'],
+          ['quality', 'library:qualityDefaults'],
+        ] as const).map(([tabKey, labelKey]) => (
+          <Action key={tabKey} label={t(labelKey)} checked={settingsTab === tabKey} press={() => setSettingsTab(tabKey)} />
+        ))}
+      </View>
+      {settingsTab === 'sources' ? <>
+        {Platform.OS === 'ios' && <Text className="text-secondary text-lg">{t('library:tvStorageWarning')}</Text>}
+        {slots.map((slot, index) => <View key={slot.slotId} className="gap-2 rounded-xl bg-stage p-4 border border-[#262628]">
+          <Text className="text-ink text-xl font-semibold">{slot.serverName}{slot.username ? ` · ${slot.username}` : ''}</Text>
+          <View className="flex-row flex-wrap gap-2">
+            {slot.playable && <Action label={t('library:activeSource')} checked={scope === slot.slotId}
+              press={() => changeScope(slot.slotId)} />}
+            {slot.playable && <Action label={t('home:preferred')} checked={overview?.preferredSlotId === slot.slotId}
+              disabled={overview?.unavailable.includes(slot.slotId)}
+              press={() => void run(async () => { await hub.writePreference('preferred_slot', slot.slotId); return refreshSlots(hub); }, applySlots)} />}
+            <Action label={t('home:reconnect')} press={() => reauthenticate(slot)} />
+            {index > 0 && <Action label={t('library:moveUp')} press={() => void run(async () => { await hub.moveSlot(slot.slotId, -1); return refreshSlots(hub); }, applySlots)} />}
+            {index < slots.length - 1 && <Action label={t('library:moveDown')} press={() => void run(async () => { await hub.moveSlot(slot.slotId, 1); return refreshSlots(hub); }, applySlots)} />}
+            {!overview?.unavailable.includes(slot.slotId) && slot.capabilities.includes('declarativeAdmin') && <Action label={t('home:manage')} press={() => setAdminSlotId(slot.slotId)} />}
+            <Action label={t('library:removeSource')} press={() => void run(async () => { await hub.removeSlot(slot.slotId); return refreshSlots(hub); }, result => {
+              const [next] = result, selected = next.slots.find(item => item.slotId === next.preferredSlotId);
+              if (overview?.preferredSlotId === slot.slotId && selected) setNotice(t('home:preferredChanged', { name: selected.serverName }));
+              applySlots(result);
+            })} />
+          </View>
+          {slot.playable && slot.capabilities.includes('approveDeviceSignIn')
+            && <ApproveDeviceCode approve={code => hub.approveDeviceSignIn(slot.slotId, code)} />}
+          {destinations.filter(item => item.originSlotId === slot.slotId).map(item => <View className="gap-2" key={item.originSlotId}>
+            <Text className="text-ink text-lg">{t('library:watchSyncTo')}</Text>
+            <View className="flex-row flex-wrap gap-2">{[{ slotId: null, label: t('common:off') }, ...item.candidates].map(candidate =>
+              <Action key={candidate.slotId ?? ''} label={candidate.label} checked={item.targetSlotId === candidate.slotId}
+                press={() => void run(() => hub.setWatchSyncDestination(slot.slotId, candidate.slotId), setDestinations)} />)}</View>
+          </View>)}
         </View>)}
-      </View>)}
-      {originSlots.length > 1 && <Action label={t('library:allSources')} checked={!scope} press={() => changeScope('')} />}
-      <Text className="text-ink text-xl">{t('library:addSource')}</Text>
-      {plugins.map(plugin => <View key={plugin.id} className="flex-row gap-3">
-        <Action label={plugin.name} checked={plugin.enabled} press={() => void run(async () => { await hub.setPluginEnabled(plugin.id, !plugin.enabled); return refreshSlots(hub); }, applySlots)} />
-        {plugin.enabled && <Action label={t('home:connectTo', { name: plugin.name })} press={() => startLogin(plugin)} />}
-      </View>)}
-      <QualitySettings hub={hub} />
+        {originSlots.length > 1 && <Action label={t('library:allSources')} checked={!scope} press={() => changeScope('')} />}
+        <Text className="text-ink text-xl font-semibold">{t('library:addSource')}</Text>
+        {plugins.map(plugin => <View key={plugin.id} className="flex-row gap-3">
+          <Action label={plugin.name} checked={plugin.enabled} press={() => void run(async () => { await hub.setPluginEnabled(plugin.id, !plugin.enabled); return refreshSlots(hub); }, applySlots)} />
+          {plugin.enabled && <Action label={t('home:connectTo', { name: plugin.name })} press={() => startLogin(plugin)} />}
+        </View>)}
+      </> : settingsTab === 'display' ? <View className="gap-3 rounded-xl bg-stage p-4 border border-[#262628]">
+        <Action toggle label={t('home:hero')} checked={heroPref.value === 'true'}
+          press={() => heroPref.update(heroPref.value === 'true' ? 'false' : 'true')} />
+        {deviceVideoOptions.map(name => <Action key={name} toggle label={t(`library:${name}` as const)} checked={videoPrefs[name].value === 'true'}
+          press={() => videoPrefs[name].update(videoPrefs[name].value === 'true' ? 'false' : 'true')} />)}
+        <Action toggle label={t('home:spoilerBlur')} description={t('home:spoilerBlurHint')} checked={videoPrefs.spoilerBlur.value === 'true'}
+          press={() => videoPrefs.spoilerBlur.update(videoPrefs.spoilerBlur.value === 'true' ? 'false' : 'true')} />
+        {(heroPref.failed || videoPrefs.spoilerBlur.failed || deviceVideoOptions.some(name => videoPrefs[name].failed)) && (
+          <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('common:preferenceError')}</Text>
+        )}
+      </View> : settingsTab === 'language' ? (
+        <TVLocaleSettings
+          localePrefs={localePrefs}
+          preferredAccount={home.accounts.find(row => row.slot.slotId === (overview?.preferredSlotId ?? sourceSlot?.slotId)) ?? home.accounts[0]}
+          homeClient={hub}
+          home={home}
+        />
+      ) : (
+        <QualitySettings hub={hub} autoLoad />
+      )}
     </ScrollView> : discovery ? <View className="flex-1 flex-row gap-5">
       {discovery.posterUrl && <Image source={{ uri: discovery.posterUrl }} resizeMode="contain" accessible={false}
         style={{ width: '26%', height: '100%' }} />}

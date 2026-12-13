@@ -5,17 +5,18 @@ import { findNodeHandle, I18nManager, Pressable, ScrollView, StyleSheet, Text, u
 
 const laneHeight = 94, channelWidth = 240;
 const styles = StyleSheet.create({
+  frame: { flex: 1, backgroundColor: '#121212', borderWidth: 1, borderColor: '#262628', borderRadius: 16, padding: 8, gap: 6 },
   row: { flexDirection: 'row', alignItems: 'stretch' },
   track: { overflow: 'hidden', flex: 1 },
-  channel: { width: channelWidth, backgroundColor: '#0A0A0A', justifyContent: 'center', paddingHorizontal: 12, borderRadius: 6 },
-  cell: { position: 'absolute', justifyContent: 'center', overflow: 'hidden', borderRadius: 6, height: laneHeight - 4,
-    borderWidth: 1, borderColor: '#0A0A0A', backgroundColor: '#1A1A1C' },
-  selected: { backgroundColor: '#FFFFFF' },
-  title: { fontSize: 24, color: '#FFFFFF', fontWeight: '600' },
-  axis: { color: '#C8C8CA', fontSize: 20, fontVariant: ['tabular-nums'], padding: 6 },
+  channel: { width: channelWidth, backgroundColor: '#121212', justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, borderRightWidth: 1, borderColor: '#262628' },
+  cell: { position: 'absolute', justifyContent: 'center', overflow: 'hidden', borderRadius: 10, height: laneHeight - 6,
+    borderWidth: 1, borderColor: '#262628', backgroundColor: '#1A1A1C' },
+  selected: { backgroundColor: '#FFFFFF', borderColor: '#FFFFFF' },
+  title: { fontSize: 24, color: '#F5F5F7', fontWeight: '600' },
+  axis: { color: '#A1A1A6', fontSize: 20, fontVariant: ['tabular-nums'], padding: 6 },
   ink: { color: '#0A0A0A' },
   badges: { flexDirection: 'row', gap: 6, marginTop: 6 },
-  badge: { color: '#FFFFFF', fontSize: 18, borderRadius: 4, paddingHorizontal: 6, borderWidth: 1, borderColor: '#FFFFFF40' },
+  badge: { color: '#A1A1A6', fontSize: 17, borderRadius: 5, paddingHorizontal: 7, borderWidth: 1, borderColor: 'rgba(255, 255, 255, 0.22)' },
   now: { position: 'absolute', top: 0, bottom: 0, width: 3, backgroundColor: '#FFF', borderColor: '#0A0A0A', borderWidth: 0.5 },
 });
 
@@ -72,7 +73,7 @@ export function ProgramGrid({ guide }: { guide: LiveGuide }) {
 
   if (!rows.length) return <Text className="text-secondary text-lg">{t('library:noLiveChannels')}</Text>;
   const selected = focus?.item?.program;
-  return <View style={{ flex: 1 }}>
+  return <View style={styles.frame}>
     <Text numberOfLines={1} accessibilityLiveRegion="polite" style={styles.title}>
       {selected && [programTime(guide, selected), ...programTags(selected).map(k => t(k)), selected.title].join(' · ')}
     </Text>

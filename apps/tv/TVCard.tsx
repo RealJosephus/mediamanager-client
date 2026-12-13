@@ -20,10 +20,11 @@ export const styles = StyleSheet.create({
   label: { fontSize: tv.typography.caption.fontSizePx, color: tv.colors.inkSecondary },
   flag: { backgroundColor: '#000b', position: 'absolute', top: 8, end: 8, maxWidth: '80%', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 16 },
   rail: { width: 72, zIndex: 2, position: 'relative' },
-  railButton: { width: 72, height: 68, alignItems: 'center', justifyContent: 'center', borderRadius: 12, marginVertical: 4 },
+  railBrand: { width: 72, height: 58, alignItems: 'center', justifyContent: 'center', marginBottom: 6 },
+  railButton: { width: 72, height: 64, alignItems: 'center', justifyContent: 'center', borderRadius: 12, marginVertical: 3 },
   railLabel: { position: 'absolute', start: 72, width: 164, color: '#fff', fontSize: 20, fontWeight: '600' },
-  backdrop: { position: 'absolute', top: 0, bottom: 0, start: 0, width: 240, backgroundColor: '#18181a', borderRadius: 14 },
-  modal: { width: '48%', padding: 28, gap: 16, borderRadius: 24, backgroundColor: '#141416' },
+  backdrop: { position: 'absolute', top: 0, bottom: 0, start: 0, width: 240, backgroundColor: 'rgba(18, 18, 18, 0.96)', borderRightWidth: 1, borderColor: '#262628', borderRadius: 16 },
+  modal: { width: '48%', padding: 28, gap: 16, borderRadius: 24, backgroundColor: '#141416', borderWidth: 1, borderColor: '#262628' },
   hero: { height: 560, justifyContent: 'flex-end', alignItems: 'flex-start', overflow: 'hidden' },
 });
 
@@ -45,7 +46,7 @@ export function TVCard({ entry, shape, actions, first, adjust, tileWidth }: { en
     onFocus={() => actions.preview(entry)} onBlur={() => actions.preview()} onPress={() => actions.select(entry, 'open')}
     onLongPress={() => actions.menu(entry)}
     style={({ focused }) => [{ width: tileWidth ?? layout.size, flexDirection: shape === 'list' || tileWidth ? 'row' : 'column', gap: shape === 'list' || tileWidth ? 16 : 0 },
-      !!tileWidth && { padding: 16, minHeight: 72, alignItems: 'center', backgroundColor: '#1d1d1f', borderRadius: 12 },
+      !!tileWidth && { padding: 16, minHeight: 72, alignItems: 'center', backgroundColor: '#1a1a1c', borderWidth: 1, borderColor: '#262628', borderRadius: 12 },
       focused && styles.focused, focused && !actions.reduced && { transform: [{ scale: 1.035 }] }]}>
     {tileWidth ? <Icon name={card.kind === 'library' ? 'library' : 'folder'} size={24} color={tv.colors.inkSecondary} /> : <View style={[styles.frame, { width: shape === 'list' ? 140 : layout.size, aspectRatio: layout.ratio }]}>
       {url && broken !== url ? <Image source={{ uri: url }} resizeMode="cover" accessible={false} onError={() => setBroken(url)}

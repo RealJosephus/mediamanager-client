@@ -12,6 +12,7 @@ import type { SourceCardShape, SourceHomeView } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TVFocusGuideView, View, useWindowDimensions } from 'react-native';
 import { Action } from './Action';
+import { TVFolioSymbol } from './Brand';
 import { Icon } from './Icon';
 import { TVCatalog } from './TVCatalog';
 import { TVHomeSettings } from './TVHomeSettings';
@@ -51,10 +52,14 @@ function Rail({ items, reduced }: { items: Destination[]; reduced: boolean }) {
   const style = { opacity, transform: [{ translateX: movement }] };
   return <TVFocusGuideView autoFocus style={styles.rail}>
     <Animated.View pointerEvents="none" style={[styles.backdrop, style]} />
+    <View pointerEvents="none" accessible={false} style={styles.railBrand}>
+      <TVFolioSymbol size={26} />
+      <Animated.Text style={[styles.railLabel, style]} numberOfLines={1}>MediaManager</Animated.Text>
+    </View>
     {items.map(item => <Pressable key={item.label} accessibilityRole="button" accessibilityLabel={item.label}
       onFocus={() => { if (leaving.current !== undefined) cancelAnimationFrame(leaving.current); setExpanded(true); }}
       onBlur={() => { leaving.current = requestAnimationFrame(() => setExpanded(false)); }}
-      style={({ focused }) => [styles.railButton, focused && { backgroundColor: '#333336' }, focused && styles.focused]}
+      style={({ focused }) => [styles.railButton, focused && { backgroundColor: '#242426' }, focused && styles.focused]}
       onPress={item.press}>
       <Icon name={item.icon} color="#f5f5f7" />
       <Animated.Text style={[styles.railLabel, style]} numberOfLines={1}>{item.label}</Animated.Text>
@@ -173,7 +178,7 @@ export function TVHome(props: Props) {
   ];
   nav.push({ label: t('library:search'), icon: 'search',
     press: () => navigate({ path: [{ type: 'search' }] }) });
-  if (live) nav.push({ label: t('library:liveTv'), icon: 'desktop', press: live });
+  if (live) nav.push({ label: t('library:liveTv'), icon: 'tv', press: live });
   nav.push({ label: t('home:files'), icon: 'folder', press: props.files }, { label: t('library:sources'), icon: 'user', press: props.sources });
   if (home.template) nav.push({ label: t('home:customize'), icon: 'settings', press: () => navigate({ path: ['settings'] }) });
   const visible = home.rows.filter(row => row.section.kind !== 'downloads');
