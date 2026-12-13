@@ -17,7 +17,7 @@ import {
   type SourceBookManifest, type SourceBookProgressInput, type SourceDeviceSignIn, type SourceFetch, type SourcePhotoPage,
   type SourceCatalogPage, type SourceDomainCapability, type SourceEpisodeEntry, type SourceNextUpPage,
   type SourcePlugin, type SourcePluginFieldValues, type SourcePreparedStream, type SourcePrepareOptions,
-  type SourceSeriesDetail, type SourceSession, type SourceVideoDetail, type UiSchemaDocument, type SourceRealtimeConnection,
+  type SourceSeriesDetail, type SourceSession, type SourceVideoDetail, type SourceVideoExtra, type UiSchemaDocument, type SourceRealtimeConnection,
 } from '@mediamanager/plugin-sdk';
 import { checkPreference, type LibraryPersistence, type PreferenceName } from '@mediamanager/sqlite-engine';
 import type { SourcePresentationRequest, SourceHomeView, SourceSearchRequest, SourcePresentationPatch, SourceHomeEdit, SourceLibraryRequest } from '@mediamanager/plugin-sdk';
@@ -1287,18 +1287,27 @@ export function createLibraryHub(
       return runtime.session.nextUp(offset);
     },
 
-    async details(id: string, selectedVersionId?: string, slotId?: string): Promise<LibraryMovie> {
+    async videoExtras(slotId: string, id: string, kind: SourceVideoExtra, offset = 0) {
+      const runtime = requirePlayable(slotId);
+      if (!runtime.session.videoExtras) throw new Error('unsupported');
+      const result = await runtime.session.videoExtras(id, kind, offset);
+      if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
+      return result;
+    },
+
+    async details(id: string, selectedVersionId?: string, slotId?: string, revealSpoilers = false): Promise<LibraryMovie> {
       const runtime = requirePlayable(slotId);
       if (!runtime.session.details) throw new Error('unsupported');
-      const detail = await runtime.session.details(id, selectedVersionId);
+      const detail = await runtime.session.details(id, selectedVersionId, revealSpoilers);
       const versions = await Promise.all(detail.versions.map(async version => {
         const saved = await mediaStore?.getWatchProgress(runtime.slot.slotId, id, version.id);
         if (!saved || saved.synced) return version;
         const finished = saved.played && saved.durationSeconds > 0 && saved.positionSeconds >= saved.durationSeconds - 0.1;
-        return { ...version, position: finished ? 0 : saved.positionSeconds };
+        return { ...version, positionKnown: true, position: finished ? 0 : saved.positionSeconds };
       }));
       const active = versions.find(version => version.id === detail.versionId);
-      return { ...detail, versions, position: active?.position ?? detail.position, slotId: runtime.slot.slotId,
+      if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
+      return { ...detail, versions, positionKnown: active?.positionKnown, position: active?.position ?? detail.position, slotId: runtime.slot.slotId,
         ...(runtime.session.readDanmakuSidecar && { canReadDanmakuSidecar: true }) };
     },
 

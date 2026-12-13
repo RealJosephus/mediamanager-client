@@ -1,0 +1,296 @@
+// @ts-check
+import { cardPage, checkedId, image, key, mediaCard, record, validId } from './presentation-cards.mjs';
+import { presentationMethods } from './presentation.mjs';
+
+/** @typedef {Record<string, any>} Row */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceMediaCard} Card */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceVideoDetail} Detail */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceMediaVersion} Edition */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceEpisodeEntry} Episode */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceSession} Session */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceMediaSegment} Segment */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceTimelinePreview} Preview */
+
+const images = { EnableImages: 'true', EnableImageTypes: 'Primary,Thumb,Backdrop,Logo', ImageTypeLimit: '1', EnableUserData: 'true' };
+const pageSize = 40;
+
+/** @param {unknown} value @returns {Row[]} */
+function list(value) {
+  if (!Array.isArray(value)) throw new Error('response');
+  return value.map(record);
+}
+/** @param {unknown} value */
+function label(value) { return typeof value === 'string' && value.trim() ? value.trim() : undefined; }
+/** @param {unknown} value */
+function count(value) { return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined; }
+/** @param {unknown} value */
+function ticks(value) { return count(typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value); }
+
+/** @param {Row} row @returns {Pick<Edition, 'tracks' | 'videoCodec' | 'width' | 'height' | 'dynamicRange'>} */
+function summary(row) {
+  if (!Array.isArray(row.MediaStreams)) return {};
+  const streams = list(row.MediaStreams), video = streams.find(stream => stream.Type === 'Video');
+  /** @type {import('../plugin-sdk/src/index.ts').SourceTrackSummary[]} */
+  const tracks = [];
+  for (const stream of streams) {
+    const index = count(stream.Index);
+    if (index === undefined || !['Audio', 'Subtitle'].includes(stream.Type)) continue;
+    const kind = /** @type {'audio' | 'subtitle'} */ (stream.Type === 'Audio' ? 'audio' : 'subtitle');
+    if (tracks.some(track => track.kind === kind && track.index === index)) continue;
+    tracks.push({ index, kind, title: label(stream.DisplayTitle) ?? label(stream.Title), language: label(stream.Language),
+      codec: label(stream.Codec), channels: count(stream.Channels), default: stream.IsDefault === true ||
+        index === (kind === 'audio' ? row.DefaultAudioStreamIndex : row.DefaultSubtitleStreamIndex),
+      forced: stream.IsForced === true, external: stream.IsExternal === true });
+  }
+  return { tracks, videoCodec: label(video?.Codec), width: count(video?.Width), height: count(video?.Height),
+    dynamicRange: label(video?.VideoRangeType) ?? label(video?.VideoRange) };
+}
+
+/** @param {Row} row @param {Card} card @param {URL | string} root @returns {import('../plugin-sdk/src/index.ts').SourceVideoMetadata} */
+function metadata(row, card, root) {
+  const people = Array.isArray(row.People) && !card.spoilerHidden ? list(row.People).flatMap(person =>
+    validId(person.Id) && label(person.Name) ? [{ id: person.Id, name: String(person.Name), role: label(person.Role) ?? label(person.Type),
+      imageUrl: image(root, person.Id, 'Primary', person.PrimaryImageTag ?? person.ImageTags?.Primary, 320) }] : []) : [];
+  const remoteTrailers = !card.spoilerHidden && Array.isArray(row.RemoteTrailers) ? list(row.RemoteTrailers).flatMap(entry => {
+    try {
+      const url = new URL(entry.Url);
+      if (url.protocol === 'https:' && !url.username && !url.password) return [{ url: url.href, title: label(entry.Name) }];
+    } catch { /* Invalid external trailer. */ }
+    return [];
+  }) : [];
+  return { posterUrl: card.posterUrl, thumbUrl: card.thumbUrl, backdropUrl: card.backdropUrl, logoUrl: card.logoUrl,
+    spoilerHidden: card.spoilerHidden, missing: card.missing, contentRating: label(row.OfficialRating),
+    communityRating: Number.isFinite(row.CommunityRating) ? row.CommunityRating : undefined,
+    genres: Array.isArray(row.Genres) ? row.Genres.filter((/** @type {unknown} */ name) => !!label(name)) : [],
+    featureCount: count(row.SpecialFeatureCount), trailerCount: count(row.LocalTrailerCount), people, remoteTrailers };
+}
+
+/** Preserve a server's existing placement and add only absent, explicitly scheduled specials.
+ * @param {Row[]} episodes @param {Row[]} specials @param {number} season */
+export function insertSpecials(episodes, specials, season) {
+  const ids = new Set(episodes.map(row => key(row.Id)));
+  const ordered = [...episodes];
+  if (season <= 0) return ordered;
+  for (const row of specials) {
+    if (row.ParentIndexNumber !== 0 || ids.has(key(row.Id))) continue;
+    if (row.AirsBeforeSeasonNumber === season) {
+      const before = count(row.AirsBeforeEpisodeNumber);
+      const index = ordered.findIndex(ep => ep.ParentIndexNumber !== 0 && (before === undefined || ep.IndexNumber >= before));
+      ordered.splice(index < 0 ? ordered.length : index, 0, row);
+    } else if (row.AirsAfterSeasonNumber === season || row.AiredDuringSeason === season) ordered.push(row);
+    else continue;
+    ids.add(key(row.Id));
+  }
+  return ordered;
+}
+
+/**
+ * Keep the selected account's presentation and the old library entry points on one mapping path.
+ * @param {Parameters<typeof presentationMethods>[0] & {
+ *   token(): string;
+ *   isId(id: string): boolean;
+ *   chapters(entries: unknown, duration: number): import('../plugin-sdk/src/index.ts').SourceChapter[];
+ *   spatial(source?: Row, item?: Row): Pick<Detail, 'spatialVideo' | 'protectedContent'>;
+ *   segments(entries: unknown, duration: number): Segment[] | undefined;
+ *   preview(data: unknown, id: string, version: string, root: string, token: string): Preview | undefined;
+ * }} options
+ */
+export function videoLibrary(options) {
+  const { root, userId, variant, native, request, providerIds, isId } = options;
+  const items = 'Users/' + encodeURIComponent(userId) + '/Items';
+  /** @type {import('../plugin-sdk/src/index.ts').SourcePresentation | undefined} */
+  let model;
+  /** @type {Row} */
+  let config = {}, policy = {};
+  /** @type {Map<string, Row[]>} */
+  const seasons = new Map();
+  const presentation = presentationMethods({ ...options, onModel(next, settings, access) {
+    model = next; config = settings; policy = access; seasons.clear();
+  } });
+  /** @param {string} path */
+  async function get(path) {
+    const session = model;
+    const value = await (await request(path)).json();
+    if (model !== session) throw new Error('configuration-changed');
+    return value;
+  }
+  /** @param {string} id */
+  function pathId(id) {
+    if (!isId(checkedId(id))) throw new Error('response');
+    return encodeURIComponent(id);
+  }
+  /** @param {Row} row @param {boolean} [reveal] @param {boolean} [inResume] */
+  function card(row, reveal = false, inResume = false) {
+    const value = mediaCard(row, { root, providerIds, canDownload: native && policy.EnableContentDownloading !== false,
+      hideSpoilers: !reveal && model?.settings.hideSpoilers, episodeImages: !inResume || model?.settings.useEpisodeImages === true });
+    if (!value || value.missing && model?.library.hideMissingEpisodes) return;
+    if (policy.EnableMediaPlayback === false) value.playable = false;
+    return value;
+  }
+  /** @param {Card} value @param {string} [seriesId] @param {string} [seasonId] @returns {Episode} */
+  function episode(value, seriesId, seasonId) {
+    return { ...value, seriesName: value.seriesName ?? '', seriesId: value.seriesId ?? seriesId, seasonId: value.seasonId ?? seasonId };
+  }
+  /** @param {number} offset */
+  async function resume(offset) {
+    const query = new URLSearchParams({ UserId: userId, MediaTypes: 'Video', Fields: 'ProviderIds,Overview', ...images,
+      EnableTotalRecordCount: 'true', StartIndex: String(offset), Limit: String(pageSize) });
+    return cardPage(await get(items + '/Resume?' + query), offset, pageSize, row => card(row, false, true));
+  }
+  /** @type {NonNullable<Session['nextUp']>} */
+  async function nextUp(offset) {
+    const query = new URLSearchParams({ UserId: userId, ...images, Fields: 'Overview,ProviderIds',
+      EnableTotalRecordCount: 'true', StartIndex: String(offset), Limit: String(pageSize) });
+    const page = cardPage(await get('Shows/NextUp?' + query), offset, pageSize, row => card(row, false, true));
+    return { ...page, entries: page.entries.map(entry => episode(entry)) };
+  }
+  /** @type {NonNullable<Session['seriesSeasons']>} */
+  async function seriesSeasons(seriesId) {
+    const id = pathId(seriesId), query = new URLSearchParams({ UserId: userId, ...images });
+    const [show, result] = await Promise.all([get(items + '/' + id), get('Shows/' + id + '/Seasons?' + query)]);
+    const value = card(show);
+    if (!value || value.kind !== 'series' || key(value.id) !== key(seriesId)) throw new Error('response');
+    const all = list(result.Items);
+    seasons.set(seriesId, all);
+    return { ...value, ...metadata(show, value, root), display: model?.library.seriesDisplay,
+      episodeCount: count(show.RecursiveItemCount), seasons: all.flatMap(row => {
+        const item = card({ ...row, Type: 'Season' });
+        return item ? [{ ...item, name: item.title, number: count(row.IndexNumber) }] : [];
+      }) };
+  }
+  /** @type {NonNullable<Session['seasonEpisodes']>} */
+  async function seasonEpisodes(seriesId, seasonId) {
+    const id = pathId(seriesId), query = new URLSearchParams({ UserId: userId, ...images, Fields: 'Overview,ProviderIds' });
+    if (seasonId) { pathId(seasonId); query.set('SeasonId', seasonId); }
+    if (model?.library.hideMissingEpisodes) query.set('IsMissing', 'false');
+    const url = 'Shows/' + id + '/Episodes?';
+    let rows = list((await get(url + query)).Items);
+    const all = seasons.get(seriesId) ?? [];
+    const number = count(all.find(row => key(row.Id) === key(seasonId))?.IndexNumber) ??
+      count(rows.find(row => row.ParentIndexNumber !== 0)?.ParentIndexNumber);
+    if (seasonId && number === 0) rows.sort((a, b) => String(a.Name).localeCompare(String(b.Name)));
+    const extras = all.find(row => row.IndexNumber === 0);
+    if (model?.library.inlineSpecials && seasonId && number && extras && !rows.some(row => row.ParentIndexNumber === 0)) {
+      query.set('SeasonId', checkedId(extras.Id));
+      rows = insertSpecials(rows, list((await get(url + query)).Items), number);
+    }
+    return rows.flatMap(row => {
+      const item = card({ ...row, Type: 'Episode' });
+      return item ? [episode(item, seriesId, seasonId)] : [];
+    });
+  }
+
+  /** @type {NonNullable<Session['details']>} */
+  async function details(itemId, selectedVersionId, revealSpoilers = false) {
+    const item = record(await get(items + '/' + pathId(itemId)));
+    const value = card(item, revealSpoilers);
+    if (!value || key(value.id) !== key(itemId) || !['movie', 'episode', 'recording', 'video', 'trailer'].includes(value.kind))
+      throw new Error(item.PlayAccess === 'None' ? 'forbidden' : 'response');
+    const raw = Array.isArray(item.MediaSources) ? list(item.MediaSources) : [];
+    const seen = new Set();
+    const sources = raw.filter(source => {
+      if (!validId(source.Id) || !isId(source.Id) || seen.has(key(source.Id)) || source.IsPlaceHolder || source.Type === 'Placeholder') return false;
+      seen.add(key(source.Id));
+      return true;
+    });
+    if (!sources.length) sources.push({ Id: item.Id, Name: item.Name, Container: item.Container });
+    const main = sources.find(source => key(source.Id) === key(item.Id) || key(source.ItemId) === key(item.Id))
+      ?? (variant && sources.length === 1 ? sources[0] : undefined);
+    const candidates = await Promise.all(sources.map(async source => {
+      const own = source === main, id = checkedId(source.Id);
+      const backing = variant && validId(source.ItemId) ? source.ItemId : id;
+      /** @type {Row | undefined} */
+      let row = own ? item : undefined;
+      if (!own && key(backing) !== key(item.Id) && isId(backing)) {
+        try {
+          const result = record(await get(items + '/' + pathId(backing)));
+          if (key(result.Id) === key(backing) && result.PlayAccess !== 'None') row = result;
+        } catch (reason) {
+          if (reason instanceof Error && ['unauthorized', 'configuration-changed'].includes(reason.message)) throw reason;
+          // A stream may have no independent item. Never copy the main item's playback position.
+        }
+      }
+      const position = ticks(source.UserData?.PlaybackPositionTicks ?? row?.UserData?.PlaybackPositionTicks);
+      const duration = (ticks(row?.RunTimeTicks) || ticks(source.RunTimeTicks) || ticks(item.RunTimeTicks) || 0) / 10000000;
+      const streams = Array.isArray(source.MediaStreams) && source.MediaStreams.length ? source : row ?? source;
+      /** @type {Edition} */
+      const version = { id, name: label(source.Name) ?? value.title, duration, position: (position ?? 0) / 10000000,
+        positionKnown: position !== undefined, downloadable: native && row?.CanDownload === true && policy.EnableContentDownloading !== false,
+        chapters: options.chapters(source.Chapters ?? row?.Chapters, duration), container: label(source.Container ?? row?.Container),
+        bitrate: count(source.Bitrate), partCount: count(source.PartCount ?? row?.PartCount ?? item.PartCount), ...summary(streams) };
+      return { source, row, version };
+    }));
+    const wanted = selectedVersionId ?? item.UserData?.MediaSourceId ?? item.MediaSourceId;
+    const selected = candidates.find(entry => key(entry.version.id) === key(wanted));
+    if (selectedVersionId && !selected) throw new Error('version-unavailable');
+    const active = selected ?? candidates[0];
+    if (!active) throw new Error('unsupported');
+    const { source, row, version } = active;
+    const { id, position, positionKnown, duration, chapters } = version;
+    let segments, timelinePreview;
+    if (variant) segments = options.segments(source.Chapters ?? row?.Chapters, duration);
+    else if (source.HasSegments === true || source.HasSegments === undefined && row?.HasSegments === true) {
+      try { segments = options.segments(await get('MediaSegments/' + pathId(id)), duration); }
+      catch (reason) { optional(reason); }
+    }
+    if (variant && (source.HasThumbnailSet || row?.HasThumbnailSet)) {
+      try {
+        const query = new URLSearchParams({ MediaSourceId: id, Width: '320' });
+        const data = await get('Items/' + pathId(value.id) + '/ThumbnailSet?' + query);
+        timelinePreview = options.preview(data, value.id, id, String(root), options.token());
+      } catch (reason) { optional(reason); }
+    } else if (!variant) timelinePreview = options.preview(row?.Trickplay ?? item.Trickplay, value.id, id, String(root), options.token());
+    return { ...value, ...metadata(item, value, root), ...options.spatial(source, row ?? (sources.length === 1 ? item : undefined)),
+      type: value.kind === 'episode' ? 'episode' : 'movie', versionId: id, duration, position, positionKnown,
+      chapters, segments, timelinePreview, versions: candidates.map(entry => entry.version) };
+  }
+
+  /** @type {NonNullable<Session['videoExtras']>} */
+  async function videoExtras(itemId, kind, offset = 0) {
+    const id = pathId(itemId);
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('response');
+    const params = new URLSearchParams({ UserId: userId, ...images });
+    const accountItem = items + '/' + id, path = 'Items/' + id;
+    let data;
+    switch (kind) {
+      case 'parts': data = list((await get('Videos/' + id + '/AdditionalParts?' + params)).Items); break;
+      case 'intros': data = list((await get(accountItem + '/Intros?' + params)).Items); break;
+      case 'features': data = list(await get(accountItem + '/SpecialFeatures?' + params)); break;
+      case 'trailers': data = list(await get(accountItem + '/LocalTrailers?' + params)); break;
+      case 'themes': {
+        params.set('InheritFromParent', 'true');
+        const result = await get(path + '/ThemeMedia?' + params);
+        data = [...list(result.ThemeVideosResult?.Items ?? []), ...list(result.ThemeSongsResult?.Items ?? [])];
+        break;
+      }
+      case 'filmography':
+      case 'similar': {
+        params.set('Fields', 'ProviderIds,Overview');
+        params.set('Limit', String(pageSize));
+        if (kind === 'filmography') {
+          params.set('Recursive', 'true'); params.set('PersonIds', itemId); params.set('StartIndex', String(offset));
+          params.set('IncludeItemTypes', 'Movie,Series,Episode,MusicVideo,Video');
+          return cardPage(await get(items + '?' + params), offset, pageSize, row => card(row));
+        }
+        if (config.HidePlayedInSuggestions) params.set('IsPlayed', 'false');
+        data = list((await get(path + '/Similar?' + params)).Items)
+          .filter(row => !(config.HidePlayedInSuggestions && row.UserData?.Played === true));
+        break;
+      }
+      default: throw new Error('unsupported');
+    }
+    if (offset > 0) throw new Error('unsupported');
+    const entries = data.flatMap(row => {
+      const value = card(row);
+      return value && (kind === 'similar' || value.playable) ? [value] : [];
+    });
+    if (kind === 'parts' && (entries.length !== data.length || !entries.length)) throw new Error('parts-incomplete');
+    return { entries, next: null, total: entries.length };
+  }
+  return { presentation, resume, seriesSeasons, seasonEpisodes, nextUp, details, videoExtras };
+}
+
+/** @param {unknown} reason */
+function optional(reason) {
+  if (reason instanceof Error && ['unauthorized', 'configuration-changed'].includes(reason.message)) throw reason;
+}

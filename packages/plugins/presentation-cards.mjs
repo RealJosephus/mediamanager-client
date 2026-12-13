@@ -79,7 +79,7 @@ function enabledTabs(row, variant) {
 }
 
 /** @param {URL | string} root @param {unknown} id @param {string} type @param {unknown} tag @param {number} width */
-function image(root, id, type, tag, width) {
+export function image(root, id, type, tag, width) {
   if (!validId(id) || typeof tag !== 'string' || !tag.trim()) return;
   const path = 'Items/' + encodeURIComponent(id) + '/Images/' + type + (type === 'Backdrop' ? '/0' : '');
   const url = new URL(path, root);

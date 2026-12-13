@@ -193,3 +193,77 @@ test('search suggestions and recent selections are scoped to a confirmed revisio
   await assert.rejects(server.session.searchCatalog!(b.revision, { text: 'https://private.invalid/?key=secret', offset: 0, limit: 48 }), /request/);
   assert.equal(server.calls.length, before);
 });
+
+for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jellyfin], ['Emby', emby]] as const) {
+  test(label + ' exposes edition tracks and extras without playback and distinguishes unavailable progress', async () => {
+    const item = { Type: 'Movie', Id: a, Name: 'Film', PartCount: 2, SpecialFeatureCount: 1, LocalTrailerCount: 1,
+      People: [{ Id: show, Name: 'Director', Type: 'Director', PrimaryImageTag: 'portrait' }],
+      UserData: { PlaybackPositionTicks: 0, MediaSourceId: b },
+      MediaSources: [{ Id: a, Name: 'Main' }, { Id: b, Name: 'Alt', MediaStreams: [
+        { Index: 0, Type: 'Video', Width: 3840, Height: 2160, VideoRangeType: 'DOVI', Codec: 'hevc' },
+        { Index: 2, Type: 'Audio', Language: 'jpn', Codec: 'ac3', Channels: 6 },
+        { Index: 4, Type: 'Subtitle', Language: 'chi', Codec: 'ass', IsExternal: true },
+      ] }, { Id: set, Name: 'Archive' }] };
+    const { session, calls } = await fixture(connect, { pager(path, query) {
+      if (path.endsWith('/' + a)) return Response.json(item);
+      if (path.endsWith('/' + b)) return Response.json({ ...item, Id: b, UserData: { PlaybackPositionTicks: 150_000_000 } });
+      if (path.endsWith('/' + set)) return new Response(null, { status: 404 });
+      const video = { Type: 'Video', Id: song, Name: 'Second' };
+      if (path === 'Videos/' + b + '/AdditionalParts' || path.endsWith('/Intros')) return Response.json({ Items: [video] });
+      if (path.endsWith('/SpecialFeatures') || path.endsWith('/LocalTrailers')) return Response.json([video]);
+      if (path.endsWith('/ThemeMedia')) {
+        assert.equal(query.get('InheritFromParent'), 'true');
+        return Response.json({ ThemeVideosResult: { Items: [video] } });
+      }
+      throw Error('Unexpected request');
+    } });
+    const detail = await session.details!(a);
+    assert.equal(detail.versionId, b);
+    assert.equal(detail.people?.[0]?.role, 'Director');
+    assert.equal(detail.versions[1]?.dynamicRange, 'DOVI');
+    assert.equal(detail.versions[1]?.partCount, 2);
+    assert.deepEqual(detail.versions[1]?.tracks?.map(track => [track.index, track.kind]), [[2, 'audio'], [4, 'subtitle']]);
+    assert.deepEqual(detail.versions.map(v => [v.position, v.positionKnown]), [[0, true], [15, true], [0, false]]);
+    for (const kind of ['parts', 'intros', 'features', 'trailers', 'themes'] as const) {
+      assert.equal((await session.videoExtras!(b, kind)).entries[0]?.id, song);
+    }
+    assert.equal(calls.some(call => call.path.includes('PlaybackInfo')), false);
+    await assert.rejects(session.details!(a, episode), /version-unavailable/);
+  });
+}
+
+test('specials and multi-episode files retain their order and spoilers require explicit per-request consent', async () => {
+  const special = { ...showCard, Id: song, ParentIndexNumber: 0, IndexNumber: 4, AirsBeforeSeasonNumber: 1, AirsBeforeEpisodeNumber: 1 };
+  const entry = { ...showCard, ParentIndexNumber: 1, IndexNumber: 1, IndexNumberEnd: 2 };
+  let preordered = false;
+  const { session } = await fixture(emby, { prefs: { hideEpisodeSpoilerInfo: 'true' },
+    config: { DisplaySpecialsWithinSeasons: true }, pager(path, query) {
+      if (path.endsWith('/' + episode)) return Response.json(entry);
+      if (path.endsWith('/' + show)) return Response.json({ Id: show, Type: 'Series', Name: 'Show' });
+      assert.match(query.get('EnableImageTypes')!, /Thumb/);
+      assert.equal(query.get('EnableImages'), 'true');
+      if (path.endsWith('/Seasons')) return Response.json({ Items: [
+        { Id: a, Name: 'First', IndexNumber: 1 }, { Id: b, Name: 'Specials', IndexNumber: 0 },
+      ] });
+      if (path.endsWith('/Episodes')) return Response.json({ Items: query.get('SeasonId') === b ? [special]
+        : preordered ? [entry, special] : [entry] });
+      if (path.endsWith('/Resume')) {
+        assert.equal(query.get('MediaTypes'), 'Video');
+        assert.equal(query.has('IncludeItemTypes'), false);
+      }
+      return Response.json({ Items: [entry], TotalRecordCount: 1 });
+    } });
+  await session.presentation!({ locale: 'en-US', television: false });
+  await session.seriesSeasons!(show);
+  const first = await session.seasonEpisodes!(show, a);
+  assert.deepEqual(first.map(row => row.id), [song, episode]);
+  assert.equal(first[1]?.episodeNumberEnd, 2);
+  preordered = true;
+  assert.deepEqual((await session.seasonEpisodes!(show, a)).map(row => row.id), [episode, song]);
+  for (const result of [first, await session.nextUp!(0), await session.browseMovies!('', 0, true), await session.details!(episode)]) {
+    assert.doesNotMatch(JSON.stringify(result), /secret ending|ending-frame/);
+    assert.match(JSON.stringify(result), /safe-show/);
+  }
+  assert.equal((await session.details!(episode, undefined, true)).overview, entry.Overview);
+  assert.equal((await session.details!(episode)).overview, '');
+});

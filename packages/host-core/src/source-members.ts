@@ -11,7 +11,7 @@ export const sourceMembers = {
   presentation: 'method', fetchPage: 'method', libraryPage: 'method', homeEditor: 'method',
   editHome: 'method', updatePresentation: 'method', setPlayed: 'method', hideFromResume: 'method',
   approveDeviceSignIn: 'method', browseMovies: 'method', browseSeries: 'method', catalogDetails: 'method', seriesSeasons: 'method',
-  seasonEpisodes: 'method', nextUp: 'method', details: 'method', prepare: 'method', selectQuality: 'method', refreshStream: 'method', renewMatroskaWindows: 'method',
+  seasonEpisodes: 'method', nextUp: 'method', details: 'method', videoExtras: 'method', prepare: 'method', selectQuality: 'method', refreshStream: 'method', renewMatroskaWindows: 'method',
   matroskaProxyBase: 'method',
   listDirectory: 'method', browseArtists: 'method', browseAlbums: 'method', browseTracks: 'method', browseAudiobooks: 'method', albumTracks: 'method',
   prepareTrack: 'method', prepareNextTrack: 'method', lyrics: 'method', browseBooks: 'method', bookManifest: 'method', openDownload: 'method',

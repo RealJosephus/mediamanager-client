@@ -1487,7 +1487,8 @@ async function playFromLibrary(t, engine, format) {
   assert.equal(await page.getByRole('heading', { name: 'Continue watching' }).evaluate(node => node === document.activeElement), true);
   assert.equal(byPath('/Items/Resume').length, 2);
   assert.ok(byPath('/Items/Resume').every(({ url }) =>
-    url.searchParams.get('IncludeItemTypes') === 'Movie' && !url.searchParams.has('SearchTerm')));
+    url.searchParams.get('MediaTypes') === 'Video' && !url.searchParams.has('IncludeItemTypes') &&
+    url.searchParams.get('EnableImageTypes').includes('Thumb') && !url.searchParams.has('SearchTerm')));
   await page.getByRole('button', { name: 'All movies' }).click();
   await page.getByText('No movies found.').waitFor();
   assert.equal(await page.getByRole('searchbox').inputValue(), 'no match & more');

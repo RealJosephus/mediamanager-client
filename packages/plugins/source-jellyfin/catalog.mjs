@@ -1,5 +1,5 @@
 // @ts-check
-import { presentationMethods } from '../presentation.mjs';
+import { videoLibrary } from '../video-library.mjs';
 import { recordingList, editTimerLimits, timerLimits, programBadges } from '../recording.mjs';
 import { buildQualities, qualityBudget, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
@@ -603,6 +603,10 @@ export async function connectJellyfin({ address, username, password, deviceId, c
     });
   }
 
+  const videos = videoLibrary({ request, userId: String(login.User.Id), root, providerIds: extractProviderIds,
+      variant: false, native: false, token: () => token,
+    isId: id => guid.test(id), chapters: extractChapters, spatial: videoMetadata,
+    segments: readMediaSegments, preview: readTrickplay });
   return {
     matroskaProxyBase: proxy?.proxyBase,
     renewMatroskaWindows: proxy?.renew,
@@ -616,8 +620,7 @@ export async function connectJellyfin({ address, username, password, deviceId, c
             EnableAudioPlaybackTranscoding: policy?.EnableAudioPlaybackTranscoding,
             EnableVideoPlaybackTranscoding: policy?.EnableVideoPlaybackTranscoding } } },
     })),
-    presentation: presentationMethods({ request, userId: String(login.User.Id), root, providerIds: extractProviderIds,
-      variant: false, native: false }),
+    ...videos,
     liveTv: policy?.EnableLiveTvAccess === false && !policy.IsAdministrator ? undefined : {
       ...liveTv.guide,
       /** @param {string} id */
@@ -720,18 +723,17 @@ export async function connectJellyfin({ address, username, password, deviceId, c
     },
     /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
     async browseMovies(search, offset, resumeOnly = false) {
+      if (resumeOnly) return videos.resume(offset);
       const query = new URLSearchParams({
         IncludeItemTypes: 'Movie', Fields: 'ProviderIds,Overview',
         EnableUserData: 'true', EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1', EnableTotalRecordCount: 'true',
         StartIndex: String(offset), Limit: String(pageSize),
       });
-      if (!resumeOnly) {
-        query.set('Recursive', 'true');
-        query.set('SortBy', 'PremiereDate,SortName');
-        query.set('SortOrder', 'Descending,Ascending');
-        if (search.trim()) query.set('SearchTerm', search.trim());
-      }
-      const result = await (await request(itemsPath + (resumeOnly ? '/Resume?' : '?') + query)).json();
+      query.set('Recursive', 'true');
+      query.set('SortBy', 'PremiereDate,SortName');
+      query.set('SortOrder', 'Descending,Ascending');
+      if (search.trim()) query.set('SearchTerm', search.trim());
+      const result = await (await request(itemsPath + '?' + query)).json();
       if (!Array.isArray(result.Items) || !Number.isSafeInteger(result.TotalRecordCount)) throw new Error('response');
       const entries = result.Items.map(mapEntry);
       const next = offset + entries.length;
@@ -740,70 +742,6 @@ export async function connectJellyfin({ address, username, password, deviceId, c
     /** @param {string} search @param {number} offset */
     async browseSeries(search, offset) {
       return this.browse('Series', search, offset);
-    },
-    /** @param {string} seriesId */
-    async seriesSeasons(seriesId) {
-      if (!guid.test(seriesId)) throw new Error('response');
-      const query = new URLSearchParams({ UserId: userId, EnableUserData: 'true', EnableImages: 'false' });
-      const [item, result] = await Promise.all([
-        request(itemsPath + '/' + seriesId).then(r => r.json()),
-        request('Shows/' + seriesId + '/Seasons?' + query).then(r => r.json()),
-      ]);
-      const show = mapEntry(item);
-      if (!Array.isArray(result.Items)) throw new Error('response');
-      const seasons = result.Items.map(/** @param {Record<string, unknown>} s */ s => ({
-        id: String(s.Id), name: String(s.Name ?? ''),
-        number: Number.isInteger(s.IndexNumber) ? /** @type {number} */ (s.IndexNumber) : undefined,
-        unplayedCount: undefined,
-      }));
-      return { ...show, unplayedCount: undefined, seasons };
-    },
-    /** @param {string} seriesId @param {string} [seasonId] */
-    async seasonEpisodes(seriesId, seasonId) {
-      if (!guid.test(seriesId) || (seasonId !== undefined && !guid.test(seasonId))) throw new Error('response');
-      const query = new URLSearchParams({ UserId: userId, Fields: 'Overview', EnableUserData: 'true', EnableImages: 'false' });
-      if (seasonId) query.set('SeasonId', seasonId);
-      const result = await (await request('Shows/' + seriesId + '/Episodes?' + query)).json();
-      if (!Array.isArray(result.Items)) throw new Error('response');
-      return result.Items.map(/** @param {Record<string, unknown>} ep */ ep => {
-        const mapped = mapEntry(ep);
-        const userData = /** @type {Record<string, unknown> | undefined} */ (ep.UserData);
-        return {
-          ...mapped,
-          seriesId: typeof ep.SeriesId === 'string' ? ep.SeriesId : seriesId,
-          seriesName: typeof ep.SeriesName === 'string' ? ep.SeriesName : '',
-          seasonId: typeof ep.SeasonId === 'string' ? ep.SeasonId : seasonId,
-          seasonNumber: Number.isInteger(ep.ParentIndexNumber) ? /** @type {number} */ (ep.ParentIndexNumber) : undefined,
-          episodeNumber: Number.isInteger(ep.IndexNumber) ? /** @type {number} */ (ep.IndexNumber) : undefined,
-          episodeNumberEnd: Number.isInteger(ep.IndexNumberEnd) ? /** @type {number} */ (ep.IndexNumberEnd) : undefined,
-          played: userData?.Played === true,
-        };
-      });
-    },
-    /** @param {number} offset */
-    async nextUp(offset) {
-      const query = new URLSearchParams({
-        UserId: userId, EnableUserData: 'true', EnableImages: 'false', EnableTotalRecordCount: 'true',
-        StartIndex: String(offset), Limit: String(pageSize),
-      });
-      const result = await (await request('Shows/NextUp?' + query)).json();
-      if (!Array.isArray(result.Items) || !Number.isSafeInteger(result.TotalRecordCount)) throw new Error('response');
-      const entries = result.Items.map(/** @param {Record<string, unknown>} ep */ ep => {
-        const mapped = mapEntry(ep);
-        const userData = /** @type {Record<string, unknown> | undefined} */ (ep.UserData);
-        return {
-          ...mapped,
-          seriesId: typeof ep.SeriesId === 'string' ? ep.SeriesId : undefined,
-          seriesName: typeof ep.SeriesName === 'string' ? ep.SeriesName : '',
-          seasonId: typeof ep.SeasonId === 'string' ? ep.SeasonId : undefined,
-          seasonNumber: Number.isInteger(ep.ParentIndexNumber) ? /** @type {number} */ (ep.ParentIndexNumber) : undefined,
-          episodeNumber: Number.isInteger(ep.IndexNumber) ? /** @type {number} */ (ep.IndexNumber) : undefined,
-          episodeNumberEnd: Number.isInteger(ep.IndexNumberEnd) ? /** @type {number} */ (ep.IndexNumberEnd) : undefined,
-          played: userData?.Played === true,
-        };
-      });
-      const next = offset + entries.length;
-      return { entries, next: entries.length && next < result.TotalRecordCount ? next : null };
     },
     /** @param {string} search @param {number} offset @param {string} [albumId]
      * @returns {Promise<import('../../plugin-sdk/src/index.ts').SourcePhotoPage>} */
@@ -857,50 +795,6 @@ export async function connectJellyfin({ address, username, password, deviceId, c
     async setFavorite(itemId, favorite) {
       if (!guid.test(itemId)) throw new Error('response');
       await request('UserFavoriteItems/' + itemId, { method: favorite ? 'POST' : 'DELETE' });
-    },
-    /** @param {string} itemId @param {string} [selectedVersionId] */
-    async details(itemId, selectedVersionId) {
-      if (!guid.test(itemId)) throw new Error('response');
-      const item = await (await request(itemsPath + '/' + itemId)).json();
-      const mapped = mapEntry(item);
-      const baseChapters = extractChapters(item.Chapters, mapped.duration);
-      const rawSources = Array.isArray(item.MediaSources) ? item.MediaSources.filter(/** @param {{ Id?: string }} s */ s => typeof s?.Id === 'string' && guid.test(s.Id)) : [];
-      const fallback = { id: mapped.id, name: mapped.title, duration: mapped.duration, position: mapped.position, chapters: baseChapters };
-      const versions = rawSources.length ? rawSources.map(/** @param {Record<string, unknown>} s */ s => ({
-        id: String(s.Id),
-        name: typeof s.Name === 'string' && s.Name.trim() ? s.Name.trim() : mapped.title,
-        duration: seconds(s.RunTimeTicks) || mapped.duration,
-        position: sameId(String(s.Id), mapped.id) ? mapped.position : 0,
-        chapters: sameId(String(s.Id), mapped.id) ? baseChapters : [],
-        container: typeof s.Container === 'string' ? s.Container : undefined,
-        bitrate: typeof s.Bitrate === 'number' && s.Bitrate > 0 ? s.Bitrate : undefined,
-      })) : [fallback];
-      const active = (selectedVersionId ? versions.find(/** @param {{ id: string }} v */ v => sameId(v.id, selectedVersionId)) : undefined) ?? versions[0] ?? fallback;
-      const activeSource = rawSources.find(/** @param {{ Id: string }} source */ source => sameId(source.Id, active.id));
-      const hasSegments = activeSource?.HasSegments === true || (!activeSource && sameId(active.id, mapped.id) && item.HasSegments === true);
-      let segments;
-      if (hasSegments) {
-        try {
-          const result = await (await request('MediaSegments/' + encodeURIComponent(active.id))).json();
-          segments = readMediaSegments(result, active.duration);
-        } catch (reason) {
-          if (reason instanceof Error && reason.message === 'unauthorized') throw reason;
-        }
-      }
-      const timelinePreview = readTrickplay(item.Trickplay, mapped.id, active.id, root, token);
-      return {
-        id: mapped.id,
-        type: /** @type {'movie' | 'episode'} */ (mapped.type === 'episode' ? 'episode' : 'movie'),
-        title: mapped.title, year: mapped.year, overview: mapped.overview,
-        duration: active.duration, position: active.position,
-        providerIds: mapped.providerIds, played: item.UserData?.Played, favorite: item.UserData?.IsFavorite,
-        seriesId: typeof item.SeriesId === 'string' ? item.SeriesId : undefined,
-        seriesName: typeof item.SeriesName === 'string' ? item.SeriesName : undefined,
-        seasonNumber: Number.isInteger(item.ParentIndexNumber) ? /** @type {number} */ (item.ParentIndexNumber) : undefined,
-        episodeNumber: Number.isInteger(item.IndexNumber) ? /** @type {number} */ (item.IndexNumber) : undefined,
-        episodeNumberEnd: Number.isInteger(item.IndexNumberEnd) ? /** @type {number} */ (item.IndexNumberEnd) : undefined,
-        ...videoMetadata(activeSource, sameId(active.id, mapped.id) || rawSources.length <= 1 ? item : undefined), versionId: active.id, chapters: active.chapters, segments, timelinePreview, versions,
-      };
     },
     /** @param {string} itemId @param {number} position @param {string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
     async prepare(itemId, position, supported, useDecoder = false, options = {}) {
@@ -1261,8 +1155,8 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     seasonEpisodes: (seriesId, seasonId) => client.seasonEpisodes(seriesId, seasonId),
     /** @param {number} offset */
     nextUp: offset => client.nextUp(offset),
-    /** @param {string} itemId @param {string} [selectedVersionId] */
-    details: (itemId, selectedVersionId) => client.details(itemId, selectedVersionId),
+    details: client.details,
+    videoExtras: client.videoExtras,
     setFavorite: client.setFavorite,
     readDanmakuSidecar: danmuProbe ? client.readDanmakuSidecar : undefined,
     approveDeviceSignIn: client.approveDeviceSignIn,

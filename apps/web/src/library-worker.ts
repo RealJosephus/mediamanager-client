@@ -162,6 +162,7 @@ async function execute(command: LibraryRequest) {
     case 'seriesSeasons': return hub.seriesSeasons(...command.args);
     case 'seasonEpisodes': return hub.seasonEpisodes(...command.args);
     case 'nextUp': return hub.nextUp(...command.args);
+    case 'videoExtras': return hub.videoExtras(...command.args);
     case 'details': return hub.details(...command.args);
     case 'readDanmakuSidecar': return hub.readDanmakuSidecar(...command.args);
     case 'watchSyncDestinations': return hub.watchSyncDestinations();

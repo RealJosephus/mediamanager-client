@@ -1,5 +1,5 @@
 // @ts-check
-import { presentationMethods } from '../presentation.mjs';
+import { videoLibrary } from '../video-library.mjs';
 import { recordingList, editTimerLimits, timerLimits, programBadges } from '../recording.mjs';
 import { buildQualities, qualityBudget, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { isManagementIdentity } from '../media-browser-auth.mjs';
@@ -177,8 +177,6 @@ function extractProviderIds(raw) {
  *   SeriesId?: string, SeriesName?: string, SeasonId?: string,
  *   ParentIndexNumber?: number, IndexNumber?: number, IndexNumberEnd?: number,
  *   MediaSources?: MediaSourceDto[], UserData?: UserDataDto }} ItemDto
- * @typedef {{ spatialVideo?: import('../../plugin-sdk/src/index.ts').SourceSpatialVideo, protectedContent?: boolean, id: string, name: string, duration: number, position: number,
- *   chapters: { start: number, title: string }[], container?: string, bitrate?: number, downloadable?: boolean }} MediaVersion
  * @param {ItemDto} item
  * @param {string} [root]
  */
@@ -219,57 +217,6 @@ function seriesEntry(item, root) {
     posterUrl: primaryPosterUrl(item, root),
     unplayedCount: Number.isInteger(item.UserData?.UnplayedItemCount) ? item.UserData?.UnplayedItemCount : undefined,
     providerIds: extractProviderIds(item.ProviderIds),
-  };
-}
-
-/** @param {ItemDto} item */
-function seasonEntry(item) {
-  if (!item || !guid.test(item.Id ?? '') || typeof item.Name !== 'string') {
-    throw new Error('response');
-  }
-  return {
-    id: String(item.Id), name: item.Name,
-    number: Number.isInteger(item.IndexNumber) ? item.IndexNumber : undefined,
-    unplayedCount: Number.isInteger(item.UserData?.UnplayedItemCount) ? item.UserData?.UnplayedItemCount : undefined,
-  };
-}
-
-/** @param {ItemDto} item */
-function episodeEntry(item) {
-  if (!item || !guid.test(item.Id ?? '') || typeof item.Name !== 'string' || item.Type !== 'Episode') {
-    throw new Error('response');
-  }
-  return {
-    id: String(item.Id), title: item.Name,
-    seriesId: typeof item.SeriesId === 'string' && guid.test(item.SeriesId) ? item.SeriesId : undefined,
-    seriesName: typeof item.SeriesName === 'string' ? item.SeriesName : '',
-    seasonId: typeof item.SeasonId === 'string' && guid.test(item.SeasonId) ? item.SeasonId : undefined,
-    seasonNumber: Number.isInteger(item.ParentIndexNumber) ? item.ParentIndexNumber : undefined,
-    episodeNumber: Number.isInteger(item.IndexNumber) ? item.IndexNumber : undefined,
-    episodeNumberEnd: Number.isInteger(item.IndexNumberEnd) ? item.IndexNumberEnd : undefined,
-    overview: typeof item.Overview === 'string' ? item.Overview : '',
-    duration: seconds(item.RunTimeTicks), position: seconds(item.UserData?.PlaybackPositionTicks),
-    played: item.UserData?.Played === true,
-  };
-}
-
-/** @param {ItemDto} item */
-function videoItem(item) {
-  if (!item || !guid.test(item.Id ?? '') || typeof item.Name !== 'string' || (item.Type !== 'Movie' && item.Type !== 'Episode')) {
-    throw new Error('response');
-  }
-  return {
-    id: String(item.Id),
-    type: /** @type {'movie' | 'episode'} */ (item.Type === 'Episode' ? 'episode' : 'movie'),
-    title: item.Name, year: Number.isInteger(item.ProductionYear) ? item.ProductionYear : undefined,
-    overview: typeof item.Overview === 'string' ? item.Overview : '',
-    duration: seconds(item.RunTimeTicks), position: seconds(item.UserData?.PlaybackPositionTicks),
-    providerIds: extractProviderIds(item.ProviderIds), played: item.UserData?.Played, favorite: item.UserData?.IsFavorite,
-    seriesId: typeof item.SeriesId === 'string' && guid.test(item.SeriesId) ? item.SeriesId : undefined,
-    seriesName: typeof item.SeriesName === 'string' ? item.SeriesName : undefined,
-    seasonNumber: Number.isInteger(item.ParentIndexNumber) ? item.ParentIndexNumber : undefined,
-    episodeNumber: Number.isInteger(item.IndexNumber) ? item.IndexNumber : undefined,
-    episodeNumberEnd: Number.isInteger(item.IndexNumberEnd) ? item.IndexNumberEnd : undefined,
   };
 }
 
@@ -605,6 +552,10 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     });
   }
 
+  const videos = videoLibrary({ request, userId: String(login.User.Id), root, providerIds: extractProviderIds,
+      variant: false, native: true, token: () => token,
+    isId: id => guid.test(id), chapters: movieChapters, spatial: videoMetadata,
+    segments: readMediaSegments, preview: readTrickplay });
   return {
     /** @param {{ set(k: string, v: string): Promise<void> }} storage */
     persistSession: storage => storage.set('session', JSON.stringify({
@@ -617,8 +568,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
             EnableAudioPlaybackTranscoding: policy?.EnableAudioPlaybackTranscoding,
             EnableVideoPlaybackTranscoding: policy?.EnableVideoPlaybackTranscoding } } },
     })),
-    presentation: presentationMethods({ request, userId: String(login.User.Id), root, providerIds: extractProviderIds,
-      variant: false, native: true }),
+    ...videos,
     liveTv: policy?.EnableLiveTvAccess === false && !policy.IsAdministrator ? undefined : {
       ...liveTv.guide,
       /** @param {string} id */
@@ -706,18 +656,17 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     admin: login.User.Policy?.IsAdministrator === true ? adminOperations(request, root) : undefined,
     /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
     async browse(search, offset, resumeOnly = false) {
+      if (resumeOnly) return videos.resume(offset);
       const query = new URLSearchParams({
         IncludeItemTypes: 'Movie', Fields: 'ProviderIds,Overview', EnableUserData: 'true',
         EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1',
         EnableTotalRecordCount: 'true', StartIndex: String(offset), Limit: String(pageSize),
       });
-      if (!resumeOnly) {
-        query.set('Recursive', 'true');
-        query.set('SortBy', 'PremiereDate,SortName');
-        query.set('SortOrder', 'Descending,Ascending');
-        if (search.trim()) query.set('SearchTerm', search.trim());
-      }
-      const result = await (await request(items + (resumeOnly ? '/Resume?' : '?') + query)).json();
+      query.set('Recursive', 'true');
+      query.set('SortBy', 'PremiereDate,SortName');
+      query.set('SortOrder', 'Descending,Ascending');
+      if (search.trim()) query.set('SearchTerm', search.trim());
+      const result = await (await request(items + '?' + query)).json();
       if (!Array.isArray(result.Items) || !Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0) {
         throw new Error('response');
       }
@@ -829,42 +778,6 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       const next = offset + entries.length;
       return { entries, next: entries.length && next < result.TotalRecordCount ? next : null };
     },
-    /** @param {string} seriesId */
-    async seriesSeasons(seriesId) {
-      if (!guid.test(seriesId)) throw new Error('response');
-      const query = new URLSearchParams({ UserId: login.User.Id, EnableUserData: 'true', EnableImages: 'false' });
-      const [item, result] = await Promise.all([
-        request(items + '/' + seriesId).then(response => response.json()),
-        request('Shows/' + seriesId + '/Seasons?' + query).then(response => response.json()),
-      ]);
-      const show = seriesEntry(item);
-      if (!Array.isArray(result.Items)) throw new Error('response');
-      const seasons = /** @type {ItemDto[]} */ (result.Items).map(seasonEntry);
-      return { ...show, seasons };
-    },
-    /** @param {string} seriesId @param {string} [seasonId] */
-    async seasonEpisodes(seriesId, seasonId) {
-      if (!guid.test(seriesId) || (seasonId !== undefined && !guid.test(seasonId))) throw new Error('response');
-      const query = new URLSearchParams({ UserId: login.User.Id, Fields: 'Overview', EnableUserData: 'true', EnableImages: 'false' });
-      if (seasonId) query.set('SeasonId', seasonId);
-      const result = await (await request('Shows/' + seriesId + '/Episodes?' + query)).json();
-      if (!Array.isArray(result.Items)) throw new Error('response');
-      return /** @type {ItemDto[]} */ (result.Items).map(episodeEntry);
-    },
-    /** @param {number} offset */
-    async nextUp(offset) {
-      const query = new URLSearchParams({
-        UserId: login.User.Id, EnableUserData: 'true', EnableImages: 'false', EnableTotalRecordCount: 'true',
-        StartIndex: String(offset), Limit: String(pageSize),
-      });
-      const result = await (await request('Shows/NextUp?' + query)).json();
-      if (!Array.isArray(result.Items) || !Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0) {
-        throw new Error('response');
-      }
-      const entries = /** @type {ItemDto[]} */ (result.Items).map(episodeEntry);
-      const next = offset + entries.length;
-      return { entries, next: entries.length && next < result.TotalRecordCount ? next : null };
-    },
     /** @param {string} itemId @param {boolean} favorite */
     async setFavorite(itemId, favorite) {
       if (!guid.test(itemId)) throw new Error('response');
@@ -889,68 +802,6 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         throw new Error('response');
       }
       return { entries: /** @type {import('../../plugin-sdk/src/index.ts').CrossSourceWatchState[]} */ (Items), next: NextStartIndex };
-    },
-    /** @param {string} id @param {string} [selectedVersionId] */
-    async details(id, selectedVersionId) {
-      if (!guid.test(id)) throw new Error('response');
-      /** @type {ItemDto} */
-      const item = await (await request(items + '/' + id)).json();
-      const detail = videoItem(item);
-      const baseChapters = movieChapters(item.Chapters, detail.duration);
-      /** @type {MediaSourceDto[]} */
-      const rawSources = [];
-      for (const candidate of Array.isArray(item.MediaSources) ? item.MediaSources : []) {
-        if (typeof candidate?.Id !== 'string' || !guid.test(candidate.Id)) continue;
-        if (rawSources.some(existing => sameId(String(existing.Id), String(candidate.Id)))) continue;
-        rawSources.push(candidate);
-      }
-      const fallbackVersion = { ...videoMetadata(undefined, item), id: detail.id, name: detail.title, duration: detail.duration, position: detail.position,
-        chapters: baseChapters, downloadable: item.CanDownload === true, container: item.Container };
-      /** @type {MediaVersion[]} */
-      const versions = rawSources.length ? await Promise.all(rawSources.map(async source => {
-        const sourceId = String(source.Id);
-        const name = typeof source.Name === 'string' && source.Name.trim() ? source.Name.trim() : detail.title;
-        const container = typeof source.Container === 'string' && source.Container.trim() ? source.Container.trim() : undefined;
-        const bitrate = typeof source.Bitrate === 'number' && Number.isFinite(source.Bitrate) && source.Bitrate > 0 ? source.Bitrate : undefined;
-        let duration = seconds(source.RunTimeTicks) || detail.duration;
-        if (sameId(sourceId, detail.id)) {
-          return { ...videoMetadata(source, item), id: sourceId, name, duration, position: detail.position, chapters: baseChapters, container, bitrate,
-            downloadable: item.CanDownload === true };
-        }
-        let position = 0, chapters = /** @type {{ start: number, title: string }[]} */ ([]);
-        let downloadable = false;
-        let metadata = videoMetadata(source, rawSources.length === 1 ? item : undefined);
-        try {
-          /** @type {ItemDto} */
-          const versionItem = await (await request(items + '/' + sourceId)).json();
-          if (sameId(String(versionItem.Id), sourceId)) {
-            downloadable = versionItem.CanDownload === true;
-            metadata = videoMetadata(source, versionItem);
-          }
-          const versionDuration = seconds(versionItem?.RunTimeTicks);
-          if (versionDuration > 0) duration = versionDuration;
-          position = seconds(versionItem?.UserData?.PlaybackPositionTicks);
-          chapters = movieChapters(versionItem?.Chapters, duration);
-        } catch (reason) {
-          if (reason instanceof Error && reason.message === 'unauthorized') throw reason;
-        }
-        return { ...metadata, id: sourceId, name, duration, position, chapters, container, bitrate, downloadable };
-      })) : [fallbackVersion];
-      const active = (selectedVersionId ? versions.find(entry => sameId(entry.id, selectedVersionId)) : undefined) ?? versions[0] ?? fallbackVersion;
-      const activeSource = rawSources.find(source => sameId(String(source.Id), active.id));
-      const hasSegments = activeSource?.HasSegments === true || (!activeSource && sameId(active.id, detail.id) && item.HasSegments === true);
-      let segments;
-      if (hasSegments) {
-        try {
-          const result = await (await request('MediaSegments/' + encodeURIComponent(active.id))).json();
-          segments = readMediaSegments(result, active.duration);
-        } catch (reason) {
-          if (reason instanceof Error && reason.message === 'unauthorized') throw reason;
-        }
-      }
-      const timelinePreview = readTrickplay(item.Trickplay, detail.id, active.id, root, token);
-      return { ...detail, spatialVideo: active.spatialVideo, protectedContent: active.protectedContent, versionId: active.id, duration: active.duration, position: active.position, chapters: active.chapters,
-        segments, timelinePreview, versions };
     },
     /**
      * @param {string} itemId
@@ -1796,8 +1647,8 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     seasonEpisodes: (seriesId, seasonId) => client.seasonEpisodes(seriesId, seasonId),
     /** @param {number} offset */
     nextUp: offset => client.nextUp(offset),
-    /** @param {string} itemId @param {string} [selectedVersionId] */
-    details: (itemId, selectedVersionId) => client.details(itemId, selectedVersionId),
+    details: client.details,
+    videoExtras: client.videoExtras,
     setFavorite: client.setFavorite,
     approveDeviceSignIn: client.approveDeviceSignIn,
     ingestCrossSourceWatchEvents: client.ingestCrossSourceWatchEvents,

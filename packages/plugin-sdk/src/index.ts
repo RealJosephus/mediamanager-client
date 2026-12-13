@@ -110,7 +110,45 @@ export type SourceTimelinePreview =
       intervalSeconds: number; frameCount: number }
   | { kind: 'images'; aspectRatio: number; frames: readonly { time: number; url: string }[] };
 
+export interface SourceTrackSummary {
+  index: number;
+  kind: 'audio' | 'subtitle';
+  title?: string;
+  language?: string;
+  codec?: string;
+  channels?: number;
+  default?: boolean;
+  forced?: boolean;
+  external?: boolean;
+}
+
+export type SourceVideoExtra = 'parts' | 'intros' | 'features' | 'trailers' | 'similar' | 'themes' | 'filmography';
+export interface SourceVideoArtwork {
+  posterUrl?: string;
+  thumbUrl?: string;
+  backdropUrl?: string;
+  logoUrl?: string;
+  spoilerHidden?: boolean;
+  missing?: boolean;
+}
+export interface SourceVideoMetadata extends SourceVideoArtwork {
+  contentRating?: string;
+  communityRating?: number;
+  genres?: readonly string[];
+  people?: readonly { id: string; name: string; imageUrl?: string; role?: string }[];
+  featureCount?: number;
+  trailerCount?: number;
+  remoteTrailers?: readonly { url: string; title?: string }[];
+}
+
 export interface SourceMediaVersion {
+  positionKnown?: boolean;
+  tracks?: readonly SourceTrackSummary[];
+  videoCodec?: string;
+  width?: number;
+  height?: number;
+  dynamicRange?: string;
+  partCount?: number;
   id: string;
   name: string;
   /** Explicit account and item permission for the backing original of this edition. */
@@ -142,14 +180,18 @@ export interface SourceCatalogPage {
   next: number | null;
 }
 
-export interface SourceSeasonEntry {
+export interface SourceSeasonEntry extends SourceVideoArtwork {
   id: string;
   name: string;
   number?: number;
   unplayedCount?: number;
 }
 
-export interface SourceSeriesDetail {
+export interface SourceSeriesDetail extends SourceVideoMetadata {
+  display?: import('./presentation.ts').SourceLibraryViewConfig['seriesDisplay'];
+  episodeCount?: number;
+  favorite?: boolean;
+  played?: boolean;
   id: string;
   title: string;
   year?: number;
@@ -160,7 +202,8 @@ export interface SourceSeriesDetail {
   seasons: readonly SourceSeasonEntry[];
 }
 
-export interface SourceEpisodeEntry {
+export interface SourceEpisodeEntry extends SourceVideoArtwork {
+  favorite?: boolean;
   id: string;
   title: string;
   seriesId?: string;
@@ -172,7 +215,7 @@ export interface SourceEpisodeEntry {
   overview: string;
   duration: number;
   position: number;
-  played: boolean;
+  played?: boolean;
 }
 
 export interface SourceNextUpPage {
@@ -186,7 +229,8 @@ export interface SourceSpatialVideo {
   fileName?: string;
 }
 
-export interface SourceVideoDetail {
+export interface SourceVideoDetail extends SourceVideoMetadata {
+  positionKnown?: boolean;
   spatialVideo?: SourceSpatialVideo;
   protectedContent?: boolean;
   id: string;
@@ -659,7 +703,8 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   seriesSeasons?(seriesId: string): Promise<SourceSeriesDetail>;
   seasonEpisodes?(seriesId: string, seasonId?: string): Promise<readonly SourceEpisodeEntry[]>;
   nextUp?(offset: number): Promise<SourceNextUpPage>;
-  details?(itemId: string, selectedVersionId?: string): Promise<SourceVideoDetail>;
+  details?(itemId: string, selectedVersionId?: string, revealSpoilers?: boolean): Promise<SourceVideoDetail>;
+  videoExtras?(itemId: string, kind: SourceVideoExtra, offset?: number): Promise<import('./presentation.ts').SourceCardPage>;
   prepare?(
     itemId: string,
     position: number,

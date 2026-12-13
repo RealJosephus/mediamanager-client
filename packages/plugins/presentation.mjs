@@ -34,10 +34,10 @@ function list(input) {
 /**
  * All provider DTOs, including policy, PIN and unknown preference fields, stay inside this instance.
  * @param {{request(path: string, options?: RequestInit): Promise<Response>; root: URL | string;
- *   userId: string; variant: boolean; native: boolean; providerIds(raw: Row | undefined): Card['providerIds']}} input
+ *   onModel?(model: Presentation, config: Row, policy: Row): void; userId: string; variant: boolean; native: boolean; providerIds(raw: Row | undefined): Card['providerIds']}} input
  * @returns {Omit<Contract, 'hideFromResume'> & Partial<Pick<Contract, 'hideFromResume'>>}
  */
-export function presentationMethods({ request, userId, root, variant, native, providerIds }) {
+export function presentationMethods({ request, userId, root, variant, native, providerIds, onModel }) {
   const accountPath = 'Users/' + encodeURIComponent(checkedId(userId));
   const homePath = accountPath + '/HomeSections';
   const displayPath = 'DisplayPreferences/usersettings?' + new URLSearchParams({ UserId: userId, Client: 'emby' });
@@ -112,7 +112,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       if (policy.EnableMediaPlayback === false) card.playable = false;
       return card;
     }
-    return { model, searchableItems: new Set(), dictionary, config, prefs, sources, views, settings, server, options, supportsNextUpOptions, plan, map };
+    return { model, policy, searchableItems: new Set(), dictionary, config, prefs, sources, views, settings, server, options, supportsNextUpOptions, plan, map };
   }
   /** @param {string} revision */
   function check(revision) {
@@ -126,6 +126,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const result = await load(options, epoch);
     if (epoch !== generation) throw new Error('configuration-changed');
     active = result;
+    onModel?.(result.model, result.config, result.policy);
     return result.model;
   }
 
