@@ -3,6 +3,7 @@ import { isIconName } from '@mediamanager/design-tokens';
 import { workspaceIconIds, type WorkspaceAction, type WorkspaceChrome, type WorkspaceForm,
   type WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { FolioSymbol } from './brand';
 import { Icon } from './icon';
 import { Modal, useModal, usePullDown } from './modal';
 import { visibleHeight } from './window-appearance';
@@ -257,8 +258,12 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
   const primary = buttons.filter(item => !collapsed.includes(item));
   const tabButton = primary.find(item => item.icon === 'tabs');
   const secondary = desktop && available > 780;
-  const openHome = <button className="space-home" type="button" aria-label="Return to media center" title="Return to media center"
-    onClick={leave}><Icon name="home" /></button>;
+  const showCapsuleLabel = !mobile && (Boolean(tabs) || available >= 520);
+  const openHome = <button className={'space-home' + (showCapsuleLabel ? ' space-home--capsule' : '')} type="button"
+    aria-label="Return to media center" title="Return to media center" onClick={leave}>
+    <FolioSymbol size={18} />
+    {showCapsuleLabel && <span className="space-home-scope" aria-hidden="true"><bdi>{chrome.title}</bdi></span>}
+  </button>;
   useEffect(() => {
     if (suspended) return;
     const keys = (event: KeyboardEvent) => {
@@ -337,7 +342,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
     {start ? <div className="space-start"><h1>{ui.panel?.title}</h1>{editor}</div> :
       recovery ? <div className="space-start recovery"><h2>{ui.panel?.title}</h2>{panelBody}</div> :
         <div className="workspace-surface" aria-label={page?.title || page?.url} aria-busy={!!page?.loading} ref={viewport} />}
-    {overlay === 'address' && !start && <Sheet title={meta ? 'Address and search' : chrome.title} full close={() => show(undefined)}
+    {overlay === 'address' && !start && <Sheet title={meta ? 'Address and search' : chrome.title} close={() => show(undefined)}
       suspended={suspended} error={error}>{editor}</Sheet>}
     {overlay === 'more' && <Sheet title={meta?.displayHost || chrome.title} anchor={more} close={() => show(undefined)} suspended={suspended}>
       {chrome.siteActions?.length ? <div className="space-options">
