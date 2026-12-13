@@ -462,6 +462,8 @@ export interface SourceLyricLine {
 }
 
 export interface SourceBookManifest {
+  /** Publication direction, independent of the language of the controls. */
+  readingDirection?: 'ltr' | 'rtl';
   id: string;
   title: string;
   format: 'epub' | 'cbz' | 'cbr' | 'cb7' | 'cbt' | 'pdf';

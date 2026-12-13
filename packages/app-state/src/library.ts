@@ -1,3 +1,4 @@
+import { readDirection, type BookState, type ReadingDirection } from './reading.ts';
 import { connectionAddress } from '@mediamanager/host-core/source-runtime';
 import { WatchSyncEngine, type WatchProgressMutation } from './index.ts';
 import { defaultQualitySettings, parseQualityDefaults, playbackTier, preferredSeparateVideo,
@@ -79,7 +80,7 @@ export type LibraryNextUpPage = SourceNextUpPage;
 export type LibraryMovie = SourceVideoDetail & { slotId?: string; canReadDanmakuSidecar?: boolean };
 export type LibraryStream = SourcePreparedStream & { slotId?: string; renewable?: boolean; mediaReferrer?: string; sourcePluginId?: string;
   preferredTier?: SourcePrepareOptions['preferredTier'] };
-export type LibraryBook = SourceBookManifest & { slotId: string };
+export type LibraryBook = SourceBookManifest & BookState & { slotId: string };
 type WatchItem = Pick<SourceVideoDetail, 'type' | 'providerIds' | 'duration' | 'played'>;
 type WatchOptions = SourcePrepareOptions & { slotId?: string; watchItem?: WatchItem; quality?: QualityOption };
 
@@ -743,7 +744,54 @@ export function createLibraryHub(
     return { storage, key: 'layout.' + (television ? 'tv' : 'standard') + (merged ? '.all' : '.single'),
       account: JSON.stringify([slot.serverId, slot.userId, slot.capabilities]) };
   }
+  function bookStore(item: string, slotId?: string) {
+    if (!item || item.length > 512 || slotId === undefined && !/^[0-9a-f]{64}$/.test(item)) throw Error('Invalid book');
+    const plugin = slotId === undefined ? 'local-reader' : requirePlayable(slotId).slot.pluginId;
+    const store = mediaStore?.scopedPluginStorage(plugin, slotId ?? 'files', slotId !== undefined)
+      ?? createScopedStorage(storageBackend, plugin, slotId ?? 'files');
+    const key = 'reader:' + encodeURIComponent(item);
+    const direction = key + ':direction';
+    return {
+      async read(format: SourceBookManifest['format']): Promise<BookState> {
+        const [position, override] = await Promise.all([store.get(key), store.get(direction)]);
+        const state: BookState = { directionOverride: readDirection(override) };
+        if (position) {
+          const value = JSON.parse(position) as SourceBookProgressInput;
+          const saved = format === 'epub' ? value?.fraction : value?.page;
+          if (typeof saved === 'number' && saved >= 0 && (format === 'epub' ? saved <= 1 : Number.isSafeInteger(saved))) {
+            state.position = saved;
+            state.pendingSync = slotId !== undefined;
+            if (value.finished === true) state.finished = true;
+          }
+        }
+        return state;
+      },
+      direction(value: ReadingDirection | undefined) {
+        if (value === undefined) return store.delete(direction);
+        if (!readDirection(value)) throw Error('Invalid reading direction');
+        return store.set(direction, value);
+      },
+      write(progress: SourceBookProgressInput) {
+        if (progress.fraction !== undefined ? (progress.page !== undefined || !Number.isFinite(progress.fraction) ||
+            progress.fraction < 0 || progress.fraction > 1) :
+            !Number.isSafeInteger(progress.page) || progress.page! < 0) throw Error('Invalid reading position');
+        return store.set(key, JSON.stringify({ page: progress.page, fraction: progress.fraction,
+          finished: !slotId && progress.finished === true }));
+      },
+      clear: () => store.delete(key),
+    };
+  }
   const hub = {
+    localBookState(item: string, format: SourceBookManifest['format']) {
+      return bookStore(item).read(format);
+    },
+    saveLocalBook(item: string, progress: SourceBookProgressInput) {
+      return bookStore(item).write(progress);
+    },
+    setReadingDirection(item: string, value: ReadingDirection | undefined, slotId?: string) {
+      if (slotId !== undefined) readerSession(slotId);
+      return bookStore(item, slotId).direction(value);
+    },
     async readPreference(name: PreferenceName) {
       checkPreference(name);
       const value = mediaStore ? await mediaStore.readPreference(name) : await storageBackend.get('library.' + name);
@@ -1161,7 +1209,9 @@ export function createLibraryHub(
       if (!session.bookManifest) throw new Error('unsupported');
       const book = await session.bookManifest(itemId);
       if (readerSession(slotId) !== session) throw new Error('forbidden');
-      return { ...book, slotId };
+      const local = await bookStore(book.id, slotId).read(book.format).catch(() => ({}));
+      if (readerSession(slotId) !== session) throw new Error('forbidden');
+      return { ...book, ...local, slotId };
     },
 
     async downloadSource(slotId: string, itemId: string, versionId: string) {
@@ -1263,7 +1313,17 @@ export function createLibraryHub(
     async reportBookProgress(itemId: string, progress: SourceBookProgressInput, slotId: string) {
       const session = readerSession(slotId);
       if (!session.reportBookProgress) throw new Error('forbidden');
-      await session.reportBookProgress(itemId, progress);
+      const store = bookStore(itemId, slotId);
+      try {
+        await session.reportBookProgress(itemId, progress);
+      } catch (reason) {
+        if (readerSession(slotId) !== session) throw reason;
+        // A failed remote completion must leave the mark-as-read action available.
+        await store.write({ ...progress, finished: false });
+        if (readerSession(slotId) !== session) throw reason;
+        throw new Error('reader-local');
+      }
+      if (readerSession(slotId) === session) await store.clear();
     },
 
     async selectSlot(slotId: string): Promise<{ slots: ConnectionSlot[]; activeSlotId?: string }> {

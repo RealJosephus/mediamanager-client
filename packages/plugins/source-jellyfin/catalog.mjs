@@ -415,7 +415,9 @@ export async function connectJellyfin({ address, username, password, deviceId, c
           opened.set(id, { format, localKey });
           const url = new URL('Items/' + encodeURIComponent(card.id) + '/File', root);
           url.searchParams.set('ApiKey', token);
+          const direction = String(item.ReadingDirection ?? item.readingDirection ?? '').toLowerCase();
           return { id: card.id, title: card.title, posterUrl: card.posterUrl, format, url: url.href,
+            readingDirection: direction === 'rtl' || direction === 'ltr' ? direction : undefined,
             durationKnown, position, finished: item.UserData?.Played === true || localFinished };
         });
       },

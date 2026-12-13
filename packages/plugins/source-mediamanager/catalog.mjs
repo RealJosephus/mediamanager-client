@@ -707,7 +707,9 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       const ticks = Math.max(0, Number(data.UserData?.PlaybackPositionTicks) || 0);
       const position = format === 'epub' ? Math.min(1, ticks / 10000000) : Math.floor(ticks / 10000);
       books.set(itemId, { format, runtime: durationKnown ? runtime : 0 });
+      const direction = String(data.ReadingDirection ?? data.readingDirection ?? '').toLowerCase();
       return { id: itemId, title: data.Name, format, durationKnown, position,
+        readingDirection: direction === 'rtl' || direction === 'ltr' ? direction : undefined,
         finished: data.UserData?.Played === true, url: authorizedFile('Items/' + encodeURIComponent(itemId) + '/File') };
     },
     /** @param {string} itemId @param {string} versionId @param {import('../../plugin-sdk/src/index.ts').SourceDownloadRequest} input */

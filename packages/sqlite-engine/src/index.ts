@@ -13,7 +13,7 @@ const preferenceChoices = {
   detail_media_info: ['true', 'false'],
   admin_theme: ['light', 'dark'],
   reader_theme: ['light', 'sepia', 'dark'],
-  reader_spread: ['single', 'paired'],
+  reader_spread: ['auto', 'single', 'paired'],
 } as const;
 
 export type PreferenceName = keyof typeof preferenceChoices;

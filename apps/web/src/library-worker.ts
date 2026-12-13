@@ -133,6 +133,9 @@ async function execute(command: LibraryRequest) {
     case 'scheduleRecording': return hub.scheduleRecording(...command.args);
     case 'editRecordingTimer': return hub.editRecordingTimer(...command.args);
     case 'cancelRecordingTimer': return hub.cancelRecordingTimer(...command.args);
+    case 'localBookState': return hub.localBookState(...command.args);
+    case 'saveLocalBook': return hub.saveLocalBook(...command.args);
+    case 'setReadingDirection': return hub.setReadingDirection(...command.args);
     case 'browseBooks': return hub.browseBooks(...command.args);
     case 'photo': return hub.photo(...command.args);
     case 'browsePhotos': return hub.browsePhotos(...command.args);
@@ -241,7 +244,7 @@ self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePor
     return;
   }
   if (data.method === 'prepareTrack' || data.method === 'prepareLiveChannel' || data.method === 'prepare' || data.method === 'update'
-    || data.method === 'reportBookProgress' || data.method === 'saveOfflinePosition' || data.method === 'release') {
+    || data.method === 'setReadingDirection' || data.method === 'saveLocalBook' || data.method === 'reportBookProgress' || data.method === 'saveOfflinePosition' || data.method === 'release') {
     // Playback negotiation and stop/progress updates serialize on their own priority lane.
     const next = playbackLane.then(() => execute(data));
     playbackLane = next.then(() => undefined, () => undefined);

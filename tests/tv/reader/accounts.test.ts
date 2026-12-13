@@ -12,6 +12,7 @@ import { ClientMediaStore, type SqlRow } from '../../../packages/sqlite-engine/s
 test('TV book catalog, manifests, server ticks and SQLite resume use the originating account even for identical item IDs', async t => {
   const epub = '1'.repeat(32), comic = '2'.repeat(32), local = '3'.repeat(32);
   const user = (name: string) => name[0]!.repeat(32);
+  let offline = false;
   const calls: string[] = [], saves: unknown[] = [];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://localhost'), parts = [];
@@ -32,9 +33,10 @@ test('TV book catalog, manifests, server ticks and SQLite resume use the origina
     if (url.pathname.startsWith(base + '/')) {
       const id = url.pathname.slice(base.length + 1);
       return json(200, { Id: id, Type: 'Book', Name: account + ' book', Path: id === epub ? 'title.epub' : 'pages.cbz',
-        RunTimeTicks: id === local ? null : id === epub ? 10000000 : 40000, UserData: { PlaybackPositionTicks: 0 } });
+        ReadingDirection: id === comic ? 'RTL' : 'unspecified', RunTimeTicks: id === local ? null : id === epub ? 10000000 : 40000, UserData: { PlaybackPositionTicks: 0 } });
     }
     if (req.method === 'POST' && url.pathname.startsWith('/UserItems/')) {
+      if (offline) return json(503, {});
       saves.push([account, url.pathname, data.PlaybackPositionTicks, data.Played]); return json(200, {});
     }
     return json(404, {});
@@ -63,11 +65,30 @@ test('TV book catalog, manifests, server ticks and SQLite resume use the origina
   await hub.reportBookProgress(comic, { page: 2, finished: true }, b.slotId);
   await hub.bookManifest(local, a.slotId);
   await hub.reportBookProgress(local, { page: 1, finished: true }, a.slotId);
+  assert.equal((await hub.bookManifest(comic, a.slotId)).readingDirection, 'rtl');
+  await hub.setReadingDirection(comic, 'ltr', a.slotId);
+  offline = true;
+  await assert.rejects(hub.reportBookProgress(comic, { page: 3, finished: true }, a.slotId), /reader-local/);
+  const localFile = '4'.repeat(64);
+  await hub.saveLocalBook(localFile, { page: 8, finished: true });
+  await hub.setReadingDirection(localFile, 'rtl');
   await hub.release();
   const restored = start(); await restored.restorePersistedState();
   const mine = await restored.bookManifest(local, a.slotId), theirs = await restored.bookManifest(local, b.slotId);
   assert.deepEqual([mine.position, mine.finished, theirs.position, theirs.finished], [1, true, 0, false]);
   assert.deepEqual(saves, [['alice', '/UserItems/' + epub + '/UserData', 3750000, undefined],
     ['bob', '/UserItems/' + comic + '/UserData', 20000, true]]);
+  const restoredComic = await restored.bookManifest(comic, a.slotId);
+  assert.deepEqual([restoredComic.position, restoredComic.directionOverride, restoredComic.finished, restoredComic.pendingSync],
+    [3, 'ltr', false, true]);
+  assert.equal((await restored.bookManifest(comic, b.slotId)).directionOverride, undefined);
+  assert.deepEqual(await restored.localBookState(localFile, 'cbz'), { position: 8, directionOverride: 'rtl', finished: true, pendingSync: false });
+  offline = false;
+  await restored.setReadingDirection(comic, undefined, a.slotId);
+  await restored.reportBookProgress(comic, { page: 3 }, a.slotId);
+  const synced = await restored.bookManifest(comic, a.slotId);
+  assert.equal(synced.pendingSync, undefined);
+  assert.equal(synced.directionOverride, undefined);
+  assert.deepEqual(saves.at(-1), ['alice', '/UserItems/' + comic + '/UserData', 30000, undefined]);
   await restored.release();
 });

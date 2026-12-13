@@ -194,7 +194,7 @@ fn check_preference(name: &str, value: Option<&str>) -> Result<()> {
         | "detail_end_time" | "detail_media_info" => &["true", "false"],
         "admin_theme" => &["light", "dark"],
         "reader_theme" => &["light", "sepia", "dark"],
-        "reader_spread" => &["single", "paired"],
+        "reader_spread" => &["auto", "single", "paired"],
         _ => return Err(Error::InvalidParameterName("preference".into())),
     };
     if let Some(value) = value {

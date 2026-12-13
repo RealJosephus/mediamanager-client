@@ -1,3 +1,4 @@
+import type { SourceBookProgressInput } from '@mediamanager/plugin-sdk';
 import { colors, type ThemePolarity } from '@mediamanager/design-tokens';
 
 export const readingThemes = ['light', 'sepia', 'dark'] as const;
@@ -23,4 +24,56 @@ export function epubPagePosition(start: number, end: number, page: number, count
   const middle = (page + 0.5) / count;
   const anchor = count === 1 ? 0.01 : (middle + page / (count - 1)) / 2;
   return Math.min(1, start + (end - start) * anchor);
+}
+
+export type ReadingDirection = 'ltr' | 'rtl';
+export type ReadingLayout = 'auto' | 'single' | 'paired';
+export interface BookState {
+  directionOverride?: ReadingDirection;
+  pendingSync?: boolean;
+  position?: number;
+  finished?: boolean;
+}
+export function readDirection(value: unknown): ReadingDirection | undefined {
+  return value === 'ltr' || value === 'rtl' ? value : undefined;
+}
+
+export function spreadsEnabled(layout: ReadingLayout, width: number, height: number, available: number) {
+  return layout !== 'single' && width >= 640 && width > height && available >= 480;
+}
+
+export function pageTurn(direction: ReadingDirection, action: 'ArrowLeft' | 'ArrowRight' | 'PageDown' | 'PageUp') {
+  return action === 'PageDown' || action === (direction === 'rtl' ? 'ArrowLeft' : 'ArrowRight');
+}
+
+export function pageTap(physicalFraction: number, direction: ReadingDirection) {
+  if (physicalFraction < 0 || physicalFraction > 1 || !Number.isFinite(physicalFraction)) return;
+  if (physicalFraction < .3) return pageTurn(direction, 'ArrowLeft');
+  if (physicalFraction > .7) return pageTurn(direction, 'ArrowRight');
+}
+
+// Keep at most one write in flight, including while Back is draining it. A failed
+// write remains retryable unless the reader has already reached a newer position.
+export function bookProgress(save: (position: SourceBookProgressInput) => Promise<void>) {
+  let pending: SourceBookProgressInput | undefined;
+  let writing: Promise<void> | undefined;
+  async function drain() {
+    while (pending) {
+      const position = pending;
+      pending = undefined;
+      try { await save(position); }
+      catch (error) { pending ??= position; throw error; }
+    }
+  }
+  function flush() {
+    if (!writing && pending) writing = drain().finally(() => { writing = undefined; });
+    return writing ?? Promise.resolve();
+  }
+  return {
+    remember(location: SourceBookProgressInput & { count?: number; previous?: boolean; next?: boolean }, finished: boolean) {
+      pending = 'fraction' in location ? { fraction: location.fraction, finished } : { page: location.page, finished };
+    },
+    discard() { pending = undefined; },
+    flush,
+  };
 }

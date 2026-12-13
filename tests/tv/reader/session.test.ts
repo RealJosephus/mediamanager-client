@@ -1,8 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { pageSpread } from '../../../packages/app-state/src/reading.ts';
+import { pageSpread, pageTap, pageTurn, spreadsEnabled } from '../../../packages/app-state/src/reading.ts';
 import { bookProgress, epubPagePosition } from '../../../apps/tv/reader/session.ts';
 import { epubRuns, epubSpine, memberPath, resumeSection, sectionPage } from '../../../apps/tv/reader/epub.ts';
+
+test('a publication mirrors side taps and arrows independently of UI language and logical page keys', () => {
+  assert.deepEqual([0, .299, .3, .7, .701, 1].map(x => pageTap(x, 'rtl')), [true, true, undefined, undefined, false, false]);
+  assert.deepEqual([0, .5, 1].map(x => pageTap(x, 'ltr')), [false, undefined, true]);
+  assert.equal(pageTurn('rtl', 'ArrowLeft'), true);
+  assert.equal(pageTurn('rtl', 'PageDown'), true);
+  assert.equal(pageTurn('ltr', 'PageUp'), false);
+  assert.ok(spreadsEnabled('auto', 640, 639, 480));
+  assert.ok(!spreadsEnabled('auto', 639, 638, 480));
+  assert.ok(!spreadsEnabled('paired', 640, 700, 480));
+  assert.ok(!spreadsEnabled('paired', 640, 600, 479));
+  assert.ok(!spreadsEnabled('single', 1920, 1080, 1440));
+});
 
 test('spreads retain the current leaf across rotation and never skip an odd final page', () => {
   assert.deepEqual(pageSpread(1, 5, true), { pages: [0, 1], previous: undefined, next: 2 });

@@ -436,7 +436,9 @@ export async function connectEmby({ address, username, password, deviceId, clien
           opened.set(id, { format, localKey });
           const url = new URL('Items/' + encodeURIComponent(card.id) + '/File', root);
           url.searchParams.set('api_key', token);
+          const direction = String(item.ReadingDirection ?? item.readingDirection ?? '').toLowerCase();
           return { id: card.id, title: card.title, posterUrl: card.posterUrl, format, url: url.href,
+            readingDirection: direction === 'rtl' || direction === 'ltr' ? direction : undefined,
             durationKnown: false, position, finished: item.UserData?.Played === true || finished === 'true' };
         });
       },
