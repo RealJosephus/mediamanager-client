@@ -144,7 +144,7 @@ export function BrandScopeCapsule({
             className="mm-scope-item"
             onClick={() => act(() => shell.onOpenWorkspace?.(entry.id))}
           >
-            <Icon name={entry.slot === 'workspace' ? 'globe' : 'online-video'} size={18} />
+            <Icon name={entry.manifest.webMatches ? 'online-video' : 'globe'} size={18} />
             <span className="mm-scope-item-text">
               <span className="mm-scope-item-title"><bdi>{entry.name}</bdi></span>
             </span>
@@ -404,8 +404,8 @@ export function StartHubView({
   for (const workspace of enabledWorkspaces) {
     featureTiles.push({
       key: 'ws-' + workspace.id,
-      icon: workspace.slot === 'workspace' ? 'globe' : 'online-video',
-      title: workspace.slot === 'workspace' ? t('home:bentoBrowser') : workspace.name,
+      icon: workspace.manifest.webMatches ? 'online-video' : 'globe',
+      title: workspace.name,
       onClick: () => shell.onOpenWorkspace?.(workspace.id),
     });
   }

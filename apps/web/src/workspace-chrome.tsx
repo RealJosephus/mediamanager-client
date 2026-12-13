@@ -29,16 +29,6 @@ function Action({ item, run, text, label }: {
   </button>;
 }
 
-function useScreen() {
-  const [width, set] = useState(window.innerWidth);
-  useEffect(() => {
-    const update = () => set(window.innerWidth);
-    window.addEventListener('resize', update);
-    return () => window.removeEventListener('resize', update);
-  }, []);
-  return width;
-}
-
 export function Sheet({ title, children, close, full, suspended, error, guard, anchor }: {
   title: string; children: ReactNode; close(): void; full?: boolean; suspended: boolean; error?: string; guard?: boolean;
   anchor?: RefObject<HTMLElement | null>;
@@ -202,10 +192,10 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
 }) {
   const ui = snapshot.controls!, meta = chrome.omnibox;
   const [overlay, show] = useState<'more' | 'address'>();
-  const width = useScreen();
   const bar = useRef<HTMLDivElement>(null);
-  const [available, setAvailable] = useState(width);
-  const desktop = width >= 1024, mobile = width < 640;
+  // Change the tab strip and its overflow actions together, including after safe-area changes.
+  const [available, setAvailable] = useState(() => window.innerWidth);
+  const desktop = available >= 1024, mobile = available < 640;
   const tabs = desktop && chrome.tabs;
   const tabList = useRef<HTMLDivElement>(null), more = useRef<HTMLButtonElement>(null);
   const editButton = useRef<HTMLButtonElement>(null), [inline, setInline] = useState(false);
@@ -249,16 +239,18 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
   };
   const buttons = chrome.primaryActions;
   const forward = buttons.find(item => item.icon === 'forward');
+  // Reserve the address, both gutters and the back and overflow targets before adding tools.
+  const toolBudget = available - 120 - 8 - 2 * 48;
   const collapsed = buttons.filter(item => {
-    if (item.icon === 'tabs') return available < 264;
-    if (item.icon === 'forward') return available < 360;
-    if (item.icon === 'reload' || item.icon === 'stop') return available < 312;
+    if (item.icon === 'tabs') return toolBudget < 48;
+    if (item.icon === 'forward') return toolBudget < 3 * 48;
+    if (item.icon === 'reload' || item.icon === 'stop') return toolBudget < 2 * 48;
     return false;
   });
   const primary = buttons.filter(item => !collapsed.includes(item));
   const tabButton = primary.find(item => item.icon === 'tabs');
-  const secondary = desktop && available > 780;
-  const showCapsuleLabel = !mobile && (Boolean(tabs) || available >= 520);
+  const secondary = desktop;
+  const showCapsuleLabel = !mobile;
   const openHome = <button className={'space-home' + (showCapsuleLabel ? ' space-home--capsule' : '')} type="button"
     aria-label="Return to media center" title="Return to media center" onClick={leave}>
     <FolioSymbol size={18} />

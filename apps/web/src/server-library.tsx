@@ -998,7 +998,6 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
             busy={busy}
             slots={slots}
             preferredSlotId={preferredSlotId}
-            spaces={spaces}
             onConnect={() => { setStartHubOpen(false); resetForm(); setAddingSource(true); setSourcesOpen(true); }}
             onOpenSettings={() => { setStartHubOpen(false); setSourcesOpen(true); setAddingSource(false); resetForm(); }}
             onSelectScope={selectCapsuleScope}

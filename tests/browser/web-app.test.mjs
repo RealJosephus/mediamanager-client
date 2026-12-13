@@ -1115,7 +1115,9 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
     const deadline = Date.now() + 7000;
     let white = 0;
     do {
-      const { data } = PNG.sync.read(await page.screenshot({ clip, style: '.player-drawer { visibility: hidden !important }' }));
+      // The paused transport is centered over the authored bitmap. Sample the composed video and captions alone.
+      const { data } = PNG.sync.read(await page.screenshot({ clip,
+        style: '.stage > :is(.player-drawer, .center-transport, .controls) { visibility: hidden !important }' }));
       white = 0;
       for (let i = 0; i < data.length; i += 4) if (Math.min(data[i], data[i + 1], data[i + 2]) > 220) white++;
       if (visible ? white > 80 : white === 0) return white;
@@ -1202,6 +1204,7 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
       // Seek into the authored 6–9 s gap, then into the second cue, while playback is paused.
       await closePanel(page);
       await seek.click({ position: { x: seekBox.width * 0.375, y: seekBox.height / 2 } });
+      await page.locator('.center-transport .picture-play').waitFor();
       await pixels(false);
       await seek.click({ position: { x: seekBox.width * 0.55, y: seekBox.height / 2 } });
       await pixels(true);
@@ -1923,7 +1926,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.goto('http://127.0.0.1:' + server.address().port + '/?native');
   const button = name => page.getByRole('button', { name, exact: true });
   await button('Spaces').click();
-  await button('Browser').click();
+  await page.getByRole('dialog', { name: 'Spaces' }).getByRole('button', { name: 'Browser', exact: true }).click();
   const address = page.getByRole('textbox', { name: 'Search or enter an address' });
   await address.fill('https://video.example/watch');
   await address.press('Enter');
@@ -1999,8 +2002,11 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.equal(await button('Protected video').isDisabled(), true);
   await page.waitForFunction(() => document.querySelector('.workspace-surface').getBoundingClientRect().y === 92);
   await page.setViewportSize({ width: 250, height: 800 });
+  await page.getByRole('tablist', { name: 'Open tabs' }).waitFor({ state: 'detached' });
   await button('Tabs (1)').waitFor({ state: 'detached' });
-  assert.ok((await button('Edit address').boundingBox()).width >= 120);
+  const addressBox = await button('Edit address').boundingBox();
+  assert.ok(addressBox.width >= 120 && addressBox.x >= 0 && addressBox.x + addressBox.width <= 250, JSON.stringify(addressBox));
+  assert.ok(await page.locator('.space-bar').evaluate(bar => bar.scrollWidth <= bar.clientWidth));
   await button('More').click();
   assert.equal(await button('New private profile').count(), 0);
   await page.getByRole('dialog').getByRole('button', { name: 'Tabs (1)', exact: true }).click();
@@ -2126,10 +2132,22 @@ test('phone site toolbar hosts a single account-aware page without an address ba
   const manager = page.getByRole('dialog', { name: 'Workspace plugins', exact: true });
   const enable = manager.getByRole('switch', { name: /YouTube/ });
   assert.equal(await enable.getAttribute('aria-checked'), 'false');
+  const browserToggle = manager.getByRole('switch', { name: /Browser/ });
+  await browserToggle.click();
+  await manager.getByRole('switch', { name: /Browser/, checked: false }).waitFor();
   await enable.click();
   await page.locator('[role="switch"][aria-checked=true]').filter({ hasText: 'YouTube' }).waitFor();
   await manager.getByRole('button', { name: 'Done' }).click();
-  await spaces.getByRole('button', { name: 'YouTube' }).click();
+  assert.equal(await spaces.getByRole('button', { name: 'Browser' }).count(), 0);
+  await spaces.getByRole('button', { name: 'Close', exact: true }).click();
+  const tiles = page.locator('.mm-start-hub .mm-bento-tile');
+  assert.equal(await tiles.filter({ hasText: /browser/i }).count(), 0);
+  await button('Switch source or workspace').click();
+  const menu = page.locator('.mm-scope-menu');
+  await menu.getByRole('button', { name: 'YouTube' }).waitFor();
+  assert.equal(await menu.getByRole('button', { name: /browser/i }).count(), 0);
+  await page.keyboard.press('Escape');
+  await tiles.filter({ hasText: 'YouTube' }).click();
   const bar = page.getByRole('toolbar', { name: 'YouTube' });
   const failure = page.locator('.workspace > [role=alert]');
   await bar.or(failure).first().waitFor();

@@ -136,6 +136,8 @@
 }
 @media (max-width: 639px) {
   .workspace .space-bar { padding: 0 4px; }
+  .workspace .space-bar button:not(.address-capsule) { width: 44px; height: 44px; }
+  .workspace .space-bar button.address-capsule::after { content: ''; position: absolute; inset: -6px 0; }
   .workspace .space-bar[data-mode=site-workspace] { height: 48px; }
   .space-bar[data-loading=true]::after { inset-block: 0 auto; }
   .workspace .space-sheet > [data-scroll] { padding-inline: 16px; }
