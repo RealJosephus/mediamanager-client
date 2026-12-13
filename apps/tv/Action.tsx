@@ -21,24 +21,24 @@ const styles = StyleSheet.create({
   tabular: { fontVariant: ["tabular-nums"] },
 });
 
-export function Action({ ref, icon, label, press, onFocus, onBlur, nextFocusDown, preferred = false, focusable = true, overlay = false, primary = false, checked, multiple, tabularNums = false, light = false, toggle = false, disabled = false }: {
-  ref?: Ref<PressableInstance>; icon?: IconName; label: string; press: () => void; preferred?: boolean; overlay?: boolean; checked?: boolean;
+export function Action({ ref, icon, label, description, option, press, onFocus, onBlur, nextFocusDown, preferred = false, focusable = true, overlay = false, primary = false, checked, multiple, tabularNums = false, light = false, toggle = false, disabled = false }: {
+  ref?: Ref<PressableInstance>; icon?: IconName; label: string; description?: string; option?: boolean; press: () => void; preferred?: boolean; overlay?: boolean; checked?: boolean;
   tabularNums?: boolean; onFocus?: () => void; onBlur?: () => void; primary?: boolean; nextFocusDown?: number;
   light?: boolean; toggle?: boolean; multiple?: boolean; disabled?: boolean; focusable?: boolean;
 }) {
   const glyph = checked && !toggle ? "check" : icon;
   const ink = light ? (primary ? colors.primary : colors.light.ink) : primary ? colors.onPrimary : overlay ? colors.dark.inkOsd : colors.dark.ink;
-  return <Pressable ref={ref} accessibilityRole={toggle ? "switch" : checked === undefined ? "button" : multiple ? "checkbox" : "radio"} accessibilityLabel={label}
+  return <Pressable ref={ref} accessibilityRole={toggle ? "switch" : checked === undefined ? "button" : multiple ? "checkbox" : "radio"} accessibilityLabel={label} accessibilityHint={description}
     focusable={focusable && !disabled} disabled={disabled} accessibilityState={{ checked, disabled }} hasTVPreferredFocus={preferred}
     nextFocusDown={nextFocusDown} onFocus={onFocus} onBlur={onBlur} onPress={press}
     style={({ focused }) => [styles.button, light && styles.light, primary && (light ? styles.lightPrimary : styles.primary),
       focused && (light ? (primary ? styles.lightPrimaryFocus : styles.lightFocus) : (primary ? styles.primaryFocused : styles.focused)),
-      toggle && styles.toggleRow, disabled && { opacity: 0.4 }]}>
+      toggle && styles.toggleRow, option && { minHeight: 64, justifyContent: "flex-start" }, disabled && { opacity: 0.4 }]}>
     {glyph && <Icon name={glyph} color={ink} size={glyph === "check" ? 24 : 32} />}
     <Text numberOfLines={checked === undefined ? undefined : 1} style={[styles.label, tabularNums && styles.tabular]}
       className={light ? (primary ? "text-white text-lg font-semibold" : "text-black text-lg font-semibold")
         : primary ? "text-black text-lg font-semibold" : overlay ? "text-osd text-lg font-semibold" : "text-ink text-lg font-semibold"}>
-      {label}
+      {label}{description ? <Text style={{ fontWeight: "400", color: light ? colors.light.inkSecondary : tv.colors.inkSecondary }}>{"\n" + description}</Text> : null}
     </Text>
     {toggle && <View accessible={false} style={[styles.track, checked && styles.trackOn, light && checked && styles.lightPrimary]}>
       <View style={[styles.thumb, !light && checked && styles.darkThumb, light && !checked && styles.darkThumb]} />

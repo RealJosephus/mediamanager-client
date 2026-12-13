@@ -131,7 +131,11 @@ export function createPlaybackPresentation(container: HTMLElement, controls: Con
     }
   }
   document.addEventListener('visibilitychange', updateLock, { signal: listeners.signal });
-  document.addEventListener('keydown', event => { if (event.key === 'Escape') setImmersive(false); }, { signal: listeners.signal });
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || !styles.size ||
+      document.querySelector('dialog[open], [role="listbox"], [aria-modal="true"], [data-player-drawer="open"]')) return;
+    setImmersive(false);
+  }, { signal: listeners.signal });
   return {
     activate, setImmersive, updatePosition,
     setPlaying(value: boolean) {

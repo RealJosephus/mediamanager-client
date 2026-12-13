@@ -5,6 +5,7 @@ import { CryptoDigestAlgorithm, digestStringAsync, randomUUID } from 'expo-crypt
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
 import { createContext, useContext, useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
 import { Modal, Platform, ScrollView, Text, TextInput, TVFocusGuideView, View, type PressableInstance } from 'react-native';
+import { useMessages } from '@mediamanager/i18n/react';
 import { Action } from './Action';
 
 type NativeForm = {
@@ -65,14 +66,45 @@ const controls: FieldControls = {
     }} />;
   },
   Switch: function Switch(props) { return <Action light={useContext(FormContext).light} toggle {...props} />; },
-  Choices: function Choices({ label, choices, selected, multiple, disabled, choose }) {
-    const { light } = useContext(FormContext);
+  Choices: function Choices(props) {
+    const { label, selected, choices, disabled } = props;
+    const { light } = useContext(FormContext), t = useMessages();
+    const [draft, setDraft] = useState<readonly string[]>();
+    const trigger = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
+    const enabled = choices.filter(item => !item.disabled);
+    const initial = enabled.find(item => selected.includes(item.value)) ?? enabled[0];
+    const summary = choices.filter(item => selected.includes(item.value)).map(item => item.label).join(', ');
+    function close() {
+      setDraft(undefined);
+      requestAnimationFrame(() => trigger.current?.requestTVFocus?.());
+    }
+    useEffect(() => { if (disabled) setDraft(undefined); }, [disabled]);
+    function toggle(value: string) {
+      if (!props.multiple) { close(); props.choose(value); return; }
+      setDraft(current => current?.includes(value) ? current.filter(item => item !== value) : [...current ?? [], value]);
+    }
     return <View className="gap-2">
-      <Text className={ink(light)}>{label}</Text>
-      <TVFocusGuideView autoFocus style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {choices.map(option => <Action key={option.value} label={option.label} light={light} multiple={multiple}
-          checked={selected.includes(option.value)} disabled={disabled || option.disabled} press={() => choose(option.value)} />)}
-      </TVFocusGuideView>
+      <Action ref={trigger} label={label + ' · ' + (summary || t('common:choose'))} light={light}
+        disabled={disabled || !initial} press={() => setDraft(selected)} />
+      {draft && !disabled && <Modal transparent onRequestClose={close}>
+        <View className="flex-1 justify-center items-center bg-black/70">
+          <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
+            style={{ maxHeight: '80%', width: '50%', backgroundColor: light ? '#fff' : '#141416', padding: 24, borderRadius: 16, gap: 12 }}>
+            <Text accessibilityRole="header" className={light ? 'text-black text-2xl' : 'text-white text-2xl'}>{label}</Text>
+            <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ gap: 12, padding: 8 }}>
+              {choices.map(option => <Action key={option.value} option label={option.label} light={light} multiple={props.multiple}
+                preferred={option.value === initial?.value} checked={draft.includes(option.value)} disabled={option.disabled}
+                press={() => toggle(option.value)} />)}
+            </ScrollView>
+            <View className="flex-row gap-4">
+              <Action label={t('common:cancel')} light={light} press={close} />
+              {props.multiple && <Action label={t('common:apply')} light={light} primary press={() => {
+                if (props.multiple) { close(); props.choose(draft.filter(value => choices.some(item => item.value === value))); }
+              }} />}
+            </View>
+          </TVFocusGuideView>
+        </View>
+      </Modal>}
     </View>;
   },
   Input: function Input({ field, label, value, disabled, change, multiline }) {

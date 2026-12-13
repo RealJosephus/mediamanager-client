@@ -104,3 +104,22 @@ test('releases pending screen locks on hide, reacquires on return and handles la
   assert.equal(releases, 3);
   assert.deepEqual([...h.style], [['position', 'relative']]);
 });
+test('Escape dismisses a child dialog before the immersive presentation', () => {
+  const h = harness(), session = h.create();
+  let childOpen = true;
+  Object.assign(h.document, { querySelector: () => childOpen ? {} : null });
+  session.activate(); session.setImmersive(true);
+  function escape(handled = false) {
+    const event = Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' });
+    if (handled) event.preventDefault();
+    h.document.dispatchEvent(event);
+  }
+  escape();
+  assert.equal(h.style.get('position'), 'fixed');
+  childOpen = false;
+  escape(true);
+  assert.equal(h.style.get('position'), 'fixed');
+  escape();
+  assert.equal(h.style.get('position'), 'relative');
+  session.destroy();
+});

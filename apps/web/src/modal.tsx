@@ -1,0 +1,105 @@
+import { useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+
+// Native modal dialogs participate in the top layer even inside a clipped or full-screen player.
+export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    const doc = dialog.ownerDocument;
+    const opener = trigger?.current ?? doc.activeElement;
+    dialog.showModal();
+    const tab = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab' || event.defaultPrevented || (event.target as Element).closest('dialog') !== dialog) return;
+      const stops = [...dialog.querySelectorAll<HTMLElement>('button, [href], textarea, input, summary, [tabindex], [contenteditable]')]
+        .filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && !el.closest('[inert]') && el.getClientRects().length);
+      const first = stops[0], last = stops.at(-1);
+      if (!first || !last) { event.preventDefault(); return; }
+      if (event.shiftKey ? doc.activeElement === first : doc.activeElement === last) {
+        event.preventDefault(); (event.shiftKey ? last : first).focus();
+      }
+    };
+    dialog.addEventListener('keydown', tab);
+    return () => {
+      dialog.removeEventListener('keydown', tab);
+      dialog.close();
+      if (!(opener instanceof HTMLElement) || !opener.isConnected) return;
+      const restore = () => {
+        if (opener.isConnected && (doc.activeElement === doc.body || doc.activeElement === dialog)) {
+          opener.focus({ preventScroll: true });
+        }
+      };
+      restore();
+      doc.defaultView?.requestAnimationFrame(restore);
+    };
+  }, [ref, trigger]);
+}
+
+export function usePullDown(dismiss: () => void) {
+  const drag = useRef<{ id: number; top: number; distance: number } | null>(null);
+  function reset(node: HTMLElement) {
+    drag.current = null;
+    node.style.removeProperty('transform');
+  }
+  return {
+    onPointerDown(event: React.PointerEvent<HTMLElement>) {
+      const node = event.currentTarget;
+      if (!event.isPrimary || event.button || node.dataset.sheet !== 'true') return;
+      const target = event.target as Element;
+      const handle = target.closest('[data-handle]');
+      const scroller = target.closest('[data-scroll]');
+      if (!handle && (!scroller || scroller.scrollTop > 0 || event.pointerType === 'mouse')) return;
+      drag.current = { id: event.pointerId, top: event.clientY, distance: 0 };
+    },
+    onPointerMove(event: React.PointerEvent<HTMLElement>) {
+      const start = drag.current, node = event.currentTarget;
+      if (!start || start.id !== event.pointerId) return;
+      const dy = event.clientY - start.top;
+      if (!start.distance && dy < -4) { reset(node); return; }
+      if (!start.distance && dy < 6) return;
+      if (!node.hasPointerCapture(event.pointerId)) node.setPointerCapture(event.pointerId);
+      start.distance = Math.max(0, dy);
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) node.style.transform = 'translateY(' + start.distance + 'px)';
+    },
+    onPointerCancel(event: React.PointerEvent<HTMLElement>) { reset(event.currentTarget); },
+    onPointerUp(event: React.PointerEvent<HTMLElement>) {
+      const start = drag.current, node = event.currentTarget;
+      if (!start || start.id !== event.pointerId) return;
+      reset(node);
+      if (start.distance >= node.offsetHeight * .3) dismiss();
+    },
+  };
+}
+
+export function Modal({ title, alert, children, onCancel, className = '' }: {
+  title: string; alert?: boolean; children: ReactNode; onCancel(): void; className?: string;
+}) {
+  const id = useId(), ref = useRef<HTMLDialogElement>(null);
+  useModal(ref);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    const viewport = window.visualViewport;
+    function resize() {
+      const height = viewport?.height ?? window.innerHeight;
+      dialog.style.setProperty('--visible-height', height + 'px');
+      dialog.style.top = (viewport?.offsetTop ?? 0) + 'px';
+      dialog.style.bottom = Math.max(0, window.innerHeight - (viewport?.offsetTop ?? 0) - height) + 'px';
+    }
+    resize();
+    viewport?.addEventListener('resize', resize);
+    viewport?.addEventListener('scroll', resize);
+    return () => {
+      viewport?.removeEventListener('resize', resize);
+      viewport?.removeEventListener('scroll', resize);
+    };
+  }, []);
+  return <dialog ref={ref} role={alert ? 'alertdialog' : 'dialog'} aria-modal="true" aria-labelledby={id}
+    className={'modal ' + className}
+    onKeyDown={event => {
+      if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+        event.preventDefault(); event.stopPropagation(); onCancel();
+      }
+    }}
+    onCancel={event => { event.preventDefault(); event.stopPropagation(); onCancel(); }}>
+    <h2 id={id}>{title}</h2>
+    {children}
+  </dialog>;
+}

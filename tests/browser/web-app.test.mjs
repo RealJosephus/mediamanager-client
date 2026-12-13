@@ -443,7 +443,12 @@ test('keeps native controls reachable with a long title and a track list on a na
     const track = page.getByRole('button', { name: 'Audio track Commentary recording 1', exact: true });
     await track.press('ArrowDown');
     await page.keyboard.press('End');
+    const sheet = page.getByRole('dialog', { name: 'Audio track' });
+    assert.equal(await sheet.getAttribute('data-side'), 'sheet');
+    assert.ok((await sheet.boundingBox()).height <= 488 * .8);
     const last = page.getByRole('option', { name: 'Commentary recording 20', exact: true });
+    assert.equal(await last.getAttribute('aria-selected'), 'false');
+    assert.ok((await last.boundingBox()).height >= 48);
     assert.equal(await last.evaluate(element => {
       const { x, y, width, height } = element.getBoundingClientRect();
       return document.activeElement === element && element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
@@ -451,7 +456,22 @@ test('keeps native controls reachable with a long title and a track list on a na
     await page.keyboard.press('Escape');
     assert.equal(await track.evaluate(element => document.activeElement === element), true);
   }
-  await page.getByRole('button', { name: 'Subtitle track Off' }).tap();
+  await page.setViewportSize({ width: 820, height: 900 });
+  const button = page.getByRole('button', { name: 'Subtitle track Off' });
+  await button.evaluate(node => { node.style.cssText = 'position:fixed;bottom:4px;left:40px'; });
+  const anchor = await button.boundingBox();
+  await button.press('ArrowDown');
+  const popup = page.getByRole('dialog', { name: 'Subtitle track' });
+  assert.equal(await popup.getAttribute('data-side'), 'above');
+  const box = await popup.boundingBox();
+  assert.ok(box.y + box.height <= anchor.y);
+  await page.keyboard.press('Escape');
+  await button.tap();
+  assert.equal(await popup.getAttribute('data-side'), 'sheet');
+  await page.keyboard.press('Escape');
+  await button.evaluate(node => node.removeAttribute('style'));
+  await page.setViewportSize({ width: 274, height: 488 });
+  await button.tap();
   const right = page.getByRole('option', { name: 'Right', exact: true });
   const { x, y, width, height } = await right.boundingBox();
   // Use the physical hit point without Playwright scrolling the option first.

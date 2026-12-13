@@ -10,11 +10,11 @@ export interface FieldControls {
   Group: ComponentType<{ label?: string; children: ReactNode }>;
   Notice: ComponentType<{ label?: string; text: string; error?: boolean }>;
   Button: ComponentType<ButtonProps>;
-  Switch: ComponentType<ButtonProps & { checked: boolean }>;
+  Switch: ComponentType<ButtonProps & { checked: boolean; description?: string }>;
   Input: ComponentType<{ label: string; value: string; change(text: string): void; disabled: boolean;
     field?: UiSchemaField; multiline?: boolean }>;
   Choices: ComponentType<{ label: string; choices: readonly UiSchemaOption[]; selected: readonly string[];
-    choose(value: string): void; multiple?: boolean; disabled: boolean }>;
+    disabled: boolean } & ({ multiple?: false; choose(value: string): void } | { multiple: true; choose(values: string[]): void })>;
   Dialog: ComponentType<{ label: string; alert?: boolean; cancel(): void; children: ReactNode }>;
   importLabel?: string;
   exportLabel?: string;
@@ -179,12 +179,11 @@ function SchemaField(props: FieldProps) {
     case 'text': case 'secret': case 'number':
       return <Input label={label} field={field} multiline={field.kind === 'text' && field.multiline} value={typeof value === 'number' || typeof value === 'string' ? String(value) : ''}
         disabled={disabled} change={text => set(field.kind === 'number' && text.trim() && Number.isFinite(Number(text)) ? Number(text) : text)} />;
-    case 'switch': return <Switch label={label} checked={value === true} disabled={disabled} press={() => set(value !== true)} />;
+    case 'switch': return <Switch label={label} description={description} checked={value === true} disabled={disabled} press={() => set(value !== true)} />;
     case 'select': return <Choices label={label} choices={choices} disabled={disabled} selected={typeof value === 'string' ? [value] : []} choose={set} />;
     case 'multiselect': {
       const selected: string[] = Array.isArray(value) ? value.filter(id => choices.some(option => option.value === id)) : [];
-      return <Choices label={label} choices={choices} disabled={disabled} selected={selected} multiple
-        choose={id => set(selected.includes(id) ? selected.filter(value => value !== id) : [...selected, id])} />;
+      return <Choices label={label} choices={choices} disabled={disabled} selected={selected} multiple choose={set} />;
     }
     case 'key-value-table': return <MapField {...props} />;
     case 'path-rules': return <PathRules {...props} />;
@@ -231,7 +230,7 @@ export function SchemaFields({ controls, schema, sectionId, locale, scope, busy,
             confirmation={text(field.confirmMessageKey, field.confirmMessage ?? label)} disabled={disabled}
             choices={(field.options ?? []).map(option => ({ ...option, label: text(option.labelKey, option.label) }))}
             set={next => { if (!disabled) change(field.id, next); }} />
-          {!!description && field.kind !== 'status-card' && <Notice text={description} />}
+          {!!description && field.kind !== 'status-card' && field.kind !== 'switch' && <Notice text={description} />}
           {!!issue && <Notice text={issue} error />}
         </Group>;
       })}

@@ -1,7 +1,7 @@
 import { SchemaFields, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
 import { ruleFileLimit, type UiFieldValue } from '@mediamanager/plugin-sdk';
-import { useLayoutEffect, useRef } from 'react';
-import { ChoiceMenu, SettingSwitch } from './selection-controls';
+import { Modal } from './modal';
+import { ChoiceMenu, MultiChoiceMenu, SettingSwitch } from './selection-controls';
 
 export { defaultValuesForSchema } from '@mediamanager/plugin-sdk';
 export type PluginFieldValues = Record<string, UiFieldValue>;
@@ -11,9 +11,10 @@ const controls: FieldControls = {
     ? <fieldset className="schema-section"><legend>{label}</legend>{children}</fieldset>
     : <div className="schema-section">{children}</div>,
   Button: ({ label, press, disabled, preferred }) => <button type="button" className="secondary" autoFocus={preferred} disabled={disabled} onClick={press}>{label}</button>,
-  Switch: ({ label, checked, press, disabled }) => <SettingSwitch label={label} checked={checked} disabled={disabled} onChange={press} />,
-  Choices: ({ label, choices, selected, multiple, disabled, choose }) => <ChoiceMenu label={label} choices={choices} value={selected[0]}
-    selectedValues={multiple ? selected : undefined} disabled={disabled} onChange={choose} />,
+  Switch: ({ label, checked, press, disabled, description }) => <SettingSwitch label={label} description={description} checked={checked} disabled={disabled} onChange={press} />,
+  Choices: ({ label, choices, selected, multiple, disabled, choose }) => multiple
+    ? <MultiChoiceMenu label={label} choices={choices} value={selected} disabled={disabled} onChange={choose} />
+    : <ChoiceMenu label={label} choices={choices} value={selected[0]} disabled={disabled} onChange={choose} />,
   Notice: ({ label, text, error }) => label
     ? <div className="schema-status-card" role="status"><strong>{label}</strong><span className="admin-note">{text}</span></div>
     : <span role={error ? 'alert' : 'status'}>{text}</span>,
@@ -24,19 +25,11 @@ const controls: FieldControls = {
       min={field?.min} max={field?.max} step={field?.kind === 'number' ? field.step ?? 'any' : undefined}
       required={field?.required} disabled={disabled} autoComplete={field?.autocomplete} autoCapitalize="none" spellCheck={false}
       value={value} onChange={event => change(event.currentTarget.value)} />}</label>,
-  Dialog: function FieldDialog({ label, alert, cancel, children }) {
-    const ref = useRef<HTMLDialogElement>(null);
-    useLayoutEffect(() => {
-      const dialog = ref.current!;
-      dialog.showModal();
-      return () => dialog.close();
-    }, []);
-    return <dialog ref={ref} role={alert ? 'alertdialog' : 'dialog'} aria-label={label} className="schema-dialog"
-      onCancel={event => { event.preventDefault(); cancel(); }}
-      onKeyDown={event => { if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault(); }}>
-      <div className="schema-section">{children}</div>
-    </dialog>;
-  },
+  Dialog: ({ label, alert, cancel, children }) => <Modal title={label} alert={alert} className="schema-dialog" onCancel={cancel}>
+    <div className="schema-section" onKeyDown={event => {
+      if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault();
+    }}>{children}</div>
+  </Modal>,
   async importRules(_scope, field) {
     const input = document.createElement('input');
     input.type = 'file';
