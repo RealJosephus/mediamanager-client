@@ -282,6 +282,6 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, susp
         </div>)}
         {!panel.rows.length && panel.empty && <p>{panel.empty}</p>}
       </section> : <div className="workspace-surface" aria-label={tab?.title || tab?.url} aria-busy={!!tab?.loading} ref={viewport} />}
-    </>}
+    </>
   </main>;
 }
