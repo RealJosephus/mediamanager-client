@@ -10,6 +10,18 @@ impl LibraryDatabase {
         webview: Webview<R>,
         request: LibraryStorageRequest,
     ) -> Result<serde_json::Value, String> {
+        Self::with_store(webview, move |store| {
+            store
+                .library_storage(request)
+                .map_err(|error| error.to_string())
+        })
+        .await
+    }
+
+    pub async fn with_store<R: Runtime, T: Send + 'static>(
+        webview: Webview<R>,
+        operation: impl FnOnce(&mut MediaStore) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
         if webview.label() != "player" {
             return Err("The library database is available in the player window".into());
         }
@@ -31,11 +43,7 @@ impl LibraryDatabase {
                         .map_err(|error| error.to_string())?,
                 );
             }
-            store
-                .as_mut()
-                .expect("the library database is open")
-                .library_storage(request)
-                .map_err(|error| error.to_string())
+            operation(store.as_mut().expect("the library database is open"))
         })
         .await
         .map_err(|error| error.to_string())?

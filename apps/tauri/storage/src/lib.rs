@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 mod library;
+pub mod offline;
 pub use library::{ConnectionSlot, LibraryStorageRequest};
 #[cfg(feature = "tauri-ipc")]
 mod ipc;
@@ -61,12 +62,15 @@ impl MediaStore {
             "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
         )?;
         connection.execute_batch(SCHEMA)?;
-        Ok(Self(connection))
+        let store = Self(connection);
+        let _ = store.clean_downloads();
+        Ok(store)
     }
 
     pub fn delete_connection_slot(&mut self, slot_id: &str) -> Result<()> {
         self.0
             .execute("DELETE FROM connection_slot WHERE slot_id = ?1", [slot_id])?;
+        let _ = self.clean_downloads();
         Ok(())
     }
 
