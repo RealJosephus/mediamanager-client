@@ -101,7 +101,9 @@ export function videoLibrary(options) {
   /** @type {import('../plugin-sdk/src/index.ts').SourcePresentation | undefined} */
   let model;
   /** @type {Row} */
-  let config = {}, policy = {};
+  let config = {};
+  /** @type {Row} */
+  let policy = {};
   /** @type {Map<string, Row[]>} */
   const seasons = new Map();
   const presentation = presentationMethods({ ...options, onModel(next, settings, access) {
