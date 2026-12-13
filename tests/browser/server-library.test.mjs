@@ -1608,10 +1608,10 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.equal(reads.at(-1).searchParams.get('ParentId'), library);
   const loaded = reads.filter(url => url.pathname.endsWith('/Items')).length;
   await gridCard.click();
-  const sheet = page.getByRole('dialog', { name: item.Name, exact: true });
-  await sheet.waitFor();
+  const gridDetails = page.getByRole('dialog', { name: item.Name, exact: true });
+  await gridDetails.waitFor();
   await page.goBack();
-  await sheet.waitFor({ state: 'hidden' });
+  await gridDetails.waitFor({ state: 'hidden' });
   assert.equal(await gridCard.evaluate(node => document.activeElement === node), true);
   await button('Files').click();
   await button('Media library').waitFor();
