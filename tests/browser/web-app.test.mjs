@@ -1002,7 +1002,7 @@ test('positions bitmap and styled subtitles inside an anamorphic software pictur
       const deadline = Date.now() + 7000;
       let geometry;
       do {
-        const { data, width, height } = PNG.sync.read(await page.locator('.surface').screenshot());
+        const { data, width, height } = PNG.sync.read(await page.locator('.surface').screenshot({ style: '.player-drawer { visibility: hidden !important }' }));
         const blue = [], white = [];
         for (let y = 0; y < height; y++) {
           const edge = (y * width + 2) * 4;
@@ -1096,7 +1096,7 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
     const deadline = Date.now() + 7000;
     let white = 0;
     do {
-      const { data } = PNG.sync.read(await page.screenshot({ clip }));
+      const { data } = PNG.sync.read(await page.screenshot({ clip, style: '.player-drawer { visibility: hidden !important }' }));
       white = 0;
       for (let i = 0; i < data.length; i += 4) if (Math.min(data[i], data[i + 1], data[i + 2]) > 220) white++;
       if (visible ? white > 80 : white === 0) return white;

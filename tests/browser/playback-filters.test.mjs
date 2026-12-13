@@ -63,10 +63,10 @@ test('packaged player measures hard bars and filters captured PCM independently,
   const video = page.locator('.surface video');
   await video.waitFor();
   // A wider viewport makes the change to the actual presented crop visible on all CI screen sizes.
-  await page.addStyleTag({ content: '.stage {width:720px!important;height:304px!important;aspect-ratio:auto!important} .stage > :not(.surface) {visibility:hidden!important}' });
+  await page.addStyleTag({ content: '.stage {width:720px!important;height:304px!important;aspect-ratio:auto!important} ' });
   await video.evaluate(v => { v.volume = 0.7; });
   async function redPixels() {
-    const p = PNG.sync.read(await video.screenshot());
+    const p = PNG.sync.read(await video.screenshot({ style: '.stage > :not(.surface) {visibility:hidden!important}' }));
     let red = 0;
     for (let i = 0; i < p.data.length; i += 4) if (p.data[i] > 170 && p.data[i + 1] < 65 && p.data[i + 2] < 65) red++;
     return red;
