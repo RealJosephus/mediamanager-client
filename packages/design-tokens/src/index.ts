@@ -41,6 +41,7 @@ export const colors = {
   errorContainer: '#291416',
   dangerSolid: '#C92A2A',
   onDangerSolid: '#FFFFFF',
+  brand: { ink: '#F5F5F5', frame: '#141414' },
   dark: {
     canvas: '#0A0A0A',
     stageSurface: '#121212',

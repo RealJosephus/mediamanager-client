@@ -19,8 +19,9 @@ export async function serveMobileFixture(engine, port = 0, tls) {
   modules.set('/scenario.mjs', await readFile(new URL('./playback-page.mjs', import.meta.url)));
   modules.set('/safari-managed-playback.mjs', await readFile(new URL('./safari-managed-playback.mjs', import.meta.url)));
   const manifest = JSON.parse(await readFile(new URL('../../apps/web/public/manifest.webmanifest', import.meta.url), 'utf8'));
-  const icons = new Map(await Promise.all([180, 192, 512].map(async size => {
-    const name = '/app-icon-' + size + '.png';
+  const appIcons = manifest.icons.map(({ src }) => src.slice(2));
+  const icons = new Map(await Promise.all(['app-icon-180.png', ...appIcons].map(async file => {
+    const name = '/' + file;
     return [name, await readFile(new URL('../../apps/web/public' + name, import.meta.url))];
   })));
   const worker = await readFile(new URL('../../apps/web/src/offline-worker.js', import.meta.url), 'utf8');
@@ -50,7 +51,7 @@ export async function serveMobileFixture(engine, port = 0, tls) {
         start_url: '/scenario?device=' + family, id: '/scenario?device=' + family, scope: '/' }));
     } else if (icons.has(path)) res.writeHead(200, { 'Content-Type': 'image/png' }).end(icons.get(path));
     else if (path === '/sw.js') res.writeHead(200, { 'Content-Type': 'text/javascript' })
-      .end("const files=['app-icon-192.png','app-icon-512.png'],lazyFiles=[],revision='mobile',enginePath='engine/';\n" + worker);
+      .end("const files=" + JSON.stringify(appIcons) + ",lazyFiles=[],revision='mobile',enginePath='engine/';\n" + worker);
     else if (modules.has(path)) res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(modules.get(path));
     else if (path === '/receiver/movie.m3u8') {
       res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' })

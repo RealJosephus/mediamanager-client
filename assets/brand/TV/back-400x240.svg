@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240" viewBox="0 0 400 240">
+<title>MediaManager</title>
+<rect x="0" y="0" width="400" height="240" fill="#0A0A0A"/><!--background-lines-->
+<defs>
+<clipPath id="sweep-inside" clipPathUnits="userSpaceOnUse"><rect x="0" y="0" width="400" height="240"/></clipPath>
+<radialGradient id="sweep-ink" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(200 120) rotate(0) scale(290.4 140.64)">
+<stop offset="0" stop-color="#1D1D1D" stop-opacity="0"/>
+<stop offset="0.4" stop-color="#1D1D1D" stop-opacity="0"/>
+<stop offset="0.436" stop-color="#1D1D1D" stop-opacity="0.29"/>
+<stop offset="0.512" stop-color="#1D1D1D" stop-opacity="0.91"/>
+<stop offset="0.593" stop-color="#1D1D1D"/>
+<stop offset="0.738" stop-color="#1D1D1D" stop-opacity="0.81"/>
+<stop offset="0.908" stop-color="#1D1D1D" stop-opacity="0.5"/>
+<stop offset="1" stop-color="#1D1D1D" stop-opacity="0.075"/>
+</radialGradient>
+</defs>
+<g id="sweep-lines" clip-path="url(#sweep-inside)" stroke="url(#sweep-ink)" fill="none">
+<path d="M-8.837 -66.415C166.926 -3.6 96.322 216.96 220.69 247.2" stroke-width="0.764" stroke-opacity="0.018"/>
+<path d="M-8.837 -54.003C156.037 -3.6 90.348 216.96 214.716 247.2" stroke-width="0.839" stroke-opacity="0.136"/>
+<path d="M-8.837 -41.592C145.149 -3.6 84.374 216.96 208.742 247.2" stroke-width="0.914" stroke-opacity="0.321"/>
+<path d="M-8.837 -29.181C134.261 -3.6 78.4 216.96 202.768 247.2" stroke-width="0.989" stroke-opacity="0.535"/>
+<path d="M-8.837 -16.769C123.373 -3.6 72.426 216.96 196.794 247.2" stroke-width="1.064" stroke-opacity="0.738"/>
+<path d="M-8.837 -4.358C112.485 -3.6 66.452 216.96 190.82 247.2" stroke-width="1.14" stroke-opacity="0.898"/>
+<path d="M-8.837 8.054C101.596 -3.6 60.479 216.96 184.847 247.2" stroke-width="1.215" stroke-opacity="0.987"/>
+<path d="M-8.837 20.465C90.708 -3.6 54.505 216.96 178.873 247.2" stroke-width="1.29" stroke-opacity="0.991"/>
+<path d="M-8.837 32.877C79.82 -3.6 48.531 216.96 172.899 247.2" stroke-width="1.365" stroke-opacity="0.91"/>
+<path d="M-8.837 45.288C68.932 -3.6 42.557 216.96 166.925 247.2" stroke-width="1.44" stroke-opacity="0.757"/>
+<path d="M-8.837 57.699C58.044 -3.6 36.583 216.96 160.951 247.2" stroke-width="1.516" stroke-opacity="0.556"/>
+<path d="M-8.837 70.111C47.155 -3.6 30.609 216.96 154.977 247.2" stroke-width="1.591" stroke-opacity="0.342"/>
+<path d="M-8.837 82.522C36.267 -3.6 24.635 216.96 149.003 247.2" stroke-width="1.666" stroke-opacity="0.152"/>
+<path d="M-8.837 94.934C25.379 -3.6 18.662 216.96 143.03 247.2" stroke-width="1.741" stroke-opacity="0.026"/>
+<g transform="translate(400 240) rotate(180)">
+<path d="M-8.837 -66.415C166.926 -3.6 96.322 216.96 220.69 247.2" stroke-width="0.764" stroke-opacity="0.018"/>
+<path d="M-8.837 -54.003C156.037 -3.6 90.348 216.96 214.716 247.2" stroke-width="0.839" stroke-opacity="0.136"/>
+<path d="M-8.837 -41.592C145.149 -3.6 84.374 216.96 208.742 247.2" stroke-width="0.914" stroke-opacity="0.321"/>
+<path d="M-8.837 -29.181C134.261 -3.6 78.4 216.96 202.768 247.2" stroke-width="0.989" stroke-opacity="0.535"/>
+<path d="M-8.837 -16.769C123.373 -3.6 72.426 216.96 196.794 247.2" stroke-width="1.064" stroke-opacity="0.738"/>
+<path d="M-8.837 -4.358C112.485 -3.6 66.452 216.96 190.82 247.2" stroke-width="1.14" stroke-opacity="0.898"/>
+<path d="M-8.837 8.054C101.596 -3.6 60.479 216.96 184.847 247.2" stroke-width="1.215" stroke-opacity="0.987"/>
+<path d="M-8.837 20.465C90.708 -3.6 54.505 216.96 178.873 247.2" stroke-width="1.29" stroke-opacity="0.991"/>
+<path d="M-8.837 32.877C79.82 -3.6 48.531 216.96 172.899 247.2" stroke-width="1.365" stroke-opacity="0.91"/>
+<path d="M-8.837 45.288C68.932 -3.6 42.557 216.96 166.925 247.2" stroke-width="1.44" stroke-opacity="0.757"/>
+<path d="M-8.837 57.699C58.044 -3.6 36.583 216.96 160.951 247.2" stroke-width="1.516" stroke-opacity="0.556"/>
+<path d="M-8.837 70.111C47.155 -3.6 30.609 216.96 154.977 247.2" stroke-width="1.591" stroke-opacity="0.342"/>
+<path d="M-8.837 82.522C36.267 -3.6 24.635 216.96 149.003 247.2" stroke-width="1.666" stroke-opacity="0.152"/>
+<path d="M-8.837 94.934C25.379 -3.6 18.662 216.96 143.03 247.2" stroke-width="1.741" stroke-opacity="0.026"/>
+</g>
+</g>
+<!--end-background-lines-->
+</svg>

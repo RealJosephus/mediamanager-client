@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=MediaManager
+Exec=mediamanager-desktop
+Icon=dev.mediamanager.client
+Terminal=false
+Categories=AudioVideo;Player;

@@ -1,0 +1,7 @@
+{
+  "default": "../../../../assets/brand/MediaManager.svg",
+  "android_bg": "../../../../assets/brand/Mobile/android-background.svg",
+  "android_fg": "../../../../assets/brand/Mobile/android-foreground.svg",
+  "android_fg_scale": 100,
+  "android_monochrome": "../../../../assets/brand/Mobile/android-monochrome.svg"
+}

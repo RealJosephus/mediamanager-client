@@ -60,10 +60,9 @@ info['UIBackgroundModes'] = Array(info['UIBackgroundModes']) | ['audio']
 File.write(path, YAML.dump(project))
 RUBY
 xcodegen generate --spec gen/apple/project.yml
-"${cli[@]}" icon "$root/apps/web/public/app-icon-512.png" --output gen/icons
 catalog=$(find gen/apple/Assets.xcassets -type d -name '*.appiconset' -print -quit)
 test -n "$catalog"
-cp -R gen/icons/ios/. "$catalog/"
+cp -R ios/AppIcon.appiconset/. "$catalog/"
 "${cli[@]}" ios build --ci --target "$target" --archive-only --no-sign ${flags[@]+"${flags[@]}"}
 app=$(find gen/apple -type d -path '*.xcarchive/Products/Applications/*.app' -print -quit)
 test -n "$app"

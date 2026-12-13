@@ -16,7 +16,33 @@
       }
     },
     "plugins": [
-      ["@react-native-tvos/config-tv", { "isTV": true, "tvosDeploymentTarget": "16.4" }],
+      ["@react-native-tvos/config-tv", {
+        "isTV": true,
+        "tvosDeploymentTarget": "16.4",
+        "androidTVIcon": "../web/public/app-icon-512.png",
+        "androidTVBanner": "./assets/AndroidTV-Banner.png",
+        "appleTVImages": {
+          "iconLayers": {
+            "front": "./assets/front-1280x768.png",
+            "middle": "./assets/middle-1280x768.png",
+            "back": "./assets/back-1280x768.png"
+          },
+          "iconSmallLayers": {
+            "front": "./assets/front-400x240.png",
+            "middle": "./assets/middle-400x240.png",
+            "back": "./assets/back-400x240.png"
+          },
+          "iconSmall2xLayers": {
+            "front": "./assets/front-800x480.png",
+            "middle": "./assets/middle-800x480.png",
+            "back": "./assets/back-800x480.png"
+          },
+          "topShelf": "./assets/Top-Shelf.png",
+          "topShelf2x": "./assets/Top-Shelf-3840x1440.png",
+          "topShelfWide": "./assets/Top-Shelf-Wide.png",
+          "topShelfWide2x": "./assets/Top-Shelf-4640x1440.png"
+        }
+      }],
       "./plugins/licenses.cjs"
     ]
   }

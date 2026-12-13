@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="480" viewBox="0 0 800 480">
+<title>MediaManager</title>
+<rect x="0" y="0" width="800" height="480" fill="#0A0A0A"/><!--background-lines-->
+<defs>
+<clipPath id="sweep-inside" clipPathUnits="userSpaceOnUse"><rect x="0" y="0" width="800" height="480"/></clipPath>
+<radialGradient id="sweep-ink" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(400 240) rotate(0) scale(580.8 281.28)">
+<stop offset="0" stop-color="#1D1D1D" stop-opacity="0"/>
+<stop offset="0.4" stop-color="#1D1D1D" stop-opacity="0"/>
+<stop offset="0.436" stop-color="#1D1D1D" stop-opacity="0.29"/>
+<stop offset="0.512" stop-color="#1D1D1D" stop-opacity="0.91"/>
+<stop offset="0.593" stop-color="#1D1D1D"/>
+<stop offset="0.738" stop-color="#1D1D1D" stop-opacity="0.81"/>
+<stop offset="0.908" stop-color="#1D1D1D" stop-opacity="0.5"/>
+<stop offset="1" stop-color="#1D1D1D" stop-opacity="0.075"/>
+</radialGradient>
+</defs>
+<g id="sweep-lines" clip-path="url(#sweep-inside)" stroke="url(#sweep-ink)" fill="none">
+<path d="M-17.674 -136.892C337.414 -7.2 194.599 433.92 443.335 494.4" stroke-width="0.751" stroke-opacity="0.008"/>
+<path d="M-17.674 -121.095C323.557 -7.2 186.996 433.92 435.732 494.4" stroke-width="0.799" stroke-opacity="0.063"/>
+<path d="M-17.674 -105.299C309.699 -7.2 179.392 433.92 428.128 494.4" stroke-width="0.847" stroke-opacity="0.154"/>
+<path d="M-17.674 -89.503C295.841 -7.2 171.789 433.92 420.525 494.4" stroke-width="0.895" stroke-opacity="0.27"/>
+<path d="M-17.674 -73.706C281.984 -7.2 164.186 433.92 412.922 494.4" stroke-width="0.943" stroke-opacity="0.401"/>
+<path d="M-17.674 -57.91C268.126 -7.2 156.583 433.92 405.319 494.4" stroke-width="0.991" stroke-opacity="0.538"/>
+<path d="M-17.674 -42.113C254.268 -7.2 148.98 433.92 397.716 494.4" stroke-width="1.038" stroke-opacity="0.671"/>
+<path d="M-17.674 -26.317C240.41 -7.2 141.377 433.92 390.113 494.4" stroke-width="1.086" stroke-opacity="0.79"/>
+<path d="M-17.674 -10.521C226.553 -7.2 133.774 433.92 382.51 494.4" stroke-width="1.134" stroke-opacity="0.888"/>
+<path d="M-17.674 5.276C212.695 -7.2 126.171 433.92 374.907 494.4" stroke-width="1.182" stroke-opacity="0.958"/>
+<path d="M-17.674 21.072C198.837 -7.2 118.568 433.92 367.304 494.4" stroke-width="1.23" stroke-opacity="0.995"/>
+<path d="M-17.674 36.868C184.98 -7.2 110.965 433.92 359.701 494.4" stroke-width="1.278" stroke-opacity="0.996"/>
+<path d="M-17.674 52.665C171.122 -7.2 103.362 433.92 352.098 494.4" stroke-width="1.326" stroke-opacity="0.963"/>
+<path d="M-17.674 68.461C157.264 -7.2 95.758 433.92 344.494 494.4" stroke-width="1.373" stroke-opacity="0.896"/>
+<path d="M-17.674 84.257C143.407 -7.2 88.155 433.92 336.891 494.4" stroke-width="1.421" stroke-opacity="0.801"/>
+<path d="M-17.674 100.054C129.549 -7.2 80.552 433.92 329.288 494.4" stroke-width="1.469" stroke-opacity="0.684"/>
+<path d="M-17.674 115.85C115.691 -7.2 72.949 433.92 321.685 494.4" stroke-width="1.517" stroke-opacity="0.552"/>
+<path d="M-17.674 131.647C101.833 -7.2 65.346 433.92 314.082 494.4" stroke-width="1.565" stroke-opacity="0.415"/>
+<path d="M-17.674 147.443C87.976 -7.2 57.743 433.92 306.479 494.4" stroke-width="1.613" stroke-opacity="0.282"/>
+<path d="M-17.674 163.239C74.118 -7.2 50.14 433.92 298.876 494.4" stroke-width="1.66" stroke-opacity="0.164"/>
+<path d="M-17.674 179.036C60.26 -7.2 42.537 433.92 291.273 494.4" stroke-width="1.708" stroke-opacity="0.07"/>
+<path d="M-17.674 194.832C46.403 -7.2 34.934 433.92 283.67 494.4" stroke-width="1.756" stroke-opacity="0.012"/>
+<g transform="translate(800 480) rotate(180)">
+<path d="M-17.674 -136.892C337.414 -7.2 194.599 433.92 443.335 494.4" stroke-width="0.751" stroke-opacity="0.008"/>
+<path d="M-17.674 -121.095C323.557 -7.2 186.996 433.92 435.732 494.4" stroke-width="0.799" stroke-opacity="0.063"/>
+<path d="M-17.674 -105.299C309.699 -7.2 179.392 433.92 428.128 494.4" stroke-width="0.847" stroke-opacity="0.154"/>
+<path d="M-17.674 -89.503C295.841 -7.2 171.789 433.92 420.525 494.4" stroke-width="0.895" stroke-opacity="0.27"/>
+<path d="M-17.674 -73.706C281.984 -7.2 164.186 433.92 412.922 494.4" stroke-width="0.943" stroke-opacity="0.401"/>
+<path d="M-17.674 -57.91C268.126 -7.2 156.583 433.92 405.319 494.4" stroke-width="0.991" stroke-opacity="0.538"/>
+<path d="M-17.674 -42.113C254.268 -7.2 148.98 433.92 397.716 494.4" stroke-width="1.038" stroke-opacity="0.671"/>
+<path d="M-17.674 -26.317C240.41 -7.2 141.377 433.92 390.113 494.4" stroke-width="1.086" stroke-opacity="0.79"/>
+<path d="M-17.674 -10.521C226.553 -7.2 133.774 433.92 382.51 494.4" stroke-width="1.134" stroke-opacity="0.888"/>
+<path d="M-17.674 5.276C212.695 -7.2 126.171 433.92 374.907 494.4" stroke-width="1.182" stroke-opacity="0.958"/>
+<path d="M-17.674 21.072C198.837 -7.2 118.568 433.92 367.304 494.4" stroke-width="1.23" stroke-opacity="0.995"/>
+<path d="M-17.674 36.868C184.98 -7.2 110.965 433.92 359.701 494.4" stroke-width="1.278" stroke-opacity="0.996"/>
+<path d="M-17.674 52.665C171.122 -7.2 103.362 433.92 352.098 494.4" stroke-width="1.326" stroke-opacity="0.963"/>
+<path d="M-17.674 68.461C157.264 -7.2 95.758 433.92 344.494 494.4" stroke-width="1.373" stroke-opacity="0.896"/>
+<path d="M-17.674 84.257C143.407 -7.2 88.155 433.92 336.891 494.4" stroke-width="1.421" stroke-opacity="0.801"/>
+<path d="M-17.674 100.054C129.549 -7.2 80.552 433.92 329.288 494.4" stroke-width="1.469" stroke-opacity="0.684"/>
+<path d="M-17.674 115.85C115.691 -7.2 72.949 433.92 321.685 494.4" stroke-width="1.517" stroke-opacity="0.552"/>
+<path d="M-17.674 131.647C101.833 -7.2 65.346 433.92 314.082 494.4" stroke-width="1.565" stroke-opacity="0.415"/>
+<path d="M-17.674 147.443C87.976 -7.2 57.743 433.92 306.479 494.4" stroke-width="1.613" stroke-opacity="0.282"/>
+<path d="M-17.674 163.239C74.118 -7.2 50.14 433.92 298.876 494.4" stroke-width="1.66" stroke-opacity="0.164"/>
+<path d="M-17.674 179.036C60.26 -7.2 42.537 433.92 291.273 494.4" stroke-width="1.708" stroke-opacity="0.07"/>
+<path d="M-17.674 194.832C46.403 -7.2 34.934 433.92 283.67 494.4" stroke-width="1.756" stroke-opacity="0.012"/>
+</g>
+</g>
+<!--end-background-lines-->
+</svg>

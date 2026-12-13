@@ -9,6 +9,7 @@
   },
   "packageManager": "pnpm@10.34.9",
   "scripts": {
+    "brand:generate": "node tools/brand/generate.mjs",
     "web:engine": "node tools/prepare-web-engine.mjs",
     "web:serve": "node apps/web/serve.mjs",
     "depth:model": "node tools/fetch-depth-model.mjs",
@@ -17,9 +18,12 @@
     "inspect:decoders": "node tools/inspect-decoders.ts"
   },
   "devDependencies": {
+    "@fontsource-variable/inter": "5.3.2",
+    "@resvg/resvg-js": "2.6.2",
     "@tauri-apps/cli": "2.13.0",
     "@types/node": "24.12.0",
     "@webgpu/types": "0.1.74",
+    "fontkit": "3.0.0",
     "playwright": "1.64.0",
     "pngjs": "7.0.0",
     "typescript": "5.9.3",

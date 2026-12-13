@@ -63,6 +63,7 @@ cp -R "$prefix/share/licenses/." "$main/assets/licenses/"
 cp "$root/LICENSE" "$main/assets/licenses/MediaManager"
 cp "$root/apps/web/dist/THIRD-PARTY-NOTICES.md" "$main/assets/licenses/"
 cp "$prefix/share/android-sources.json" "$main/assets/licenses/"
-"${cli[@]}" icon "$root/apps/web/public/app-icon-512.png" --output gen/icons
+"${cli[@]}" icon android/icons.json --output gen/icons
 cp -R gen/icons/android/. "$main/res/"
+cp "$main/res/mipmap-anydpi-v26/ic_launcher.xml" "$main/res/mipmap-anydpi-v26/ic_launcher_round.xml"
 "${cli[@]}" android build --ci --apk --target "$target" "${flags[@]}"

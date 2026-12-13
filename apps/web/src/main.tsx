@@ -7,6 +7,7 @@ import { groupLocalMedia } from '@mediamanager/libmedia-custom/local-library';
 import type { AssociatedAudioFile } from '@mediamanager/libmedia-custom/companion-audio';
 import { loadPlaybackDecoder, playFile, type FilePlayback } from './file-player';
 import { Icon, PlaybackOutput, Transport, useIdleControls } from './transport';
+import { Brand } from './brand';
 import { StatisticsPanel } from './playback-statistics';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
 import { ChoiceMenu } from './selection-controls';
@@ -188,7 +189,7 @@ function PlayerApp() {
   return <div className={'app' + (dragging ? ' dragging' : '')} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
     onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
     onDrop={e => { e.preventDefault(); setDragging(false); choose(e.dataTransfer.files); }}>
-    <header className="top"><div className="brand"><img src="./app-icon.svg" alt="" />MediaManager</div>
+    <header className="top"><Brand />
       <div className="file-actions"><button className="secondary" onClick={() => {
         if (!libraryOpen) void stop();
         setLibraryOpen(!libraryOpen);

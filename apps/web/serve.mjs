@@ -4,13 +4,14 @@ import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sendFile, serveEngine } from './engine-assets.mjs';
 import { setIsolationHeaders } from './isolation-headers.mjs';
+import { publicAssets } from './public-assets.mjs';
 
 const defaultDist = fileURLToPath(new URL('./dist/', import.meta.url));
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
   '.wasm': 'application/wasm', '.woff2': 'font/woff2', '.md': 'text/plain; charset=utf-8', '.json': 'application/json',
   '.glsl': 'text/plain; charset=utf-8', '.wgsl': 'text/plain; charset=utf-8',
   '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml' };
-const shell = new Set(['/index.html', '/sw.js', '/manifest.webmanifest', '/LICENSE', '/THIRD-PARTY-NOTICES.md', '/app-icon.svg', '/app-icon-180.png', '/app-icon-192.png', '/app-icon-512.png']);
+const shell = new Set(['/index.html', '/sw.js', '/LICENSE', '/THIRD-PARTY-NOTICES.md', ...publicAssets.map(name => '/' + name)]);
 
 export async function createPlayerServer(dist = defaultDist) {
   await access(join(dist, 'index.html'));

@@ -2,6 +2,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Icon, Transport, useIdleControls } from './transport';
+import { Brand } from './brand';
 import { StatisticsPanel } from './playback-statistics';
 import { browserQualityNetwork } from '@mediamanager/app-state/quality-preferences';
 import { nativeLibraryPlayback, nativeMaskSource, readNativeStatistics, type NativePlaybackStatus } from './native-library-playback';
@@ -128,13 +129,15 @@ export function NativePlayerApp() {
   if (workspace && catalog) return <WorkspaceStage catalog={catalog} pluginId={workspace} style={safeArea}
     onLeave={() => setWorkspace(undefined)} />;
   if (libraryOpen) return <main className="app native-library" style={safeArea}>
-    <header className="top"><button className="secondary" onClick={() => setLibraryOpen(false)}>{t('player:localPlayback')}</button></header>
+    <header className="top"><Brand />
+      <button className="secondary" onClick={() => setLibraryOpen(false)}>{t('player:localPlayback')}</button>
+    </header>
     <ServerLibrary openSource={openNativeLibrary} playback={nativeLibraryPlayback} />
   </main>;
   return <main className={'native-stage' + (inactive ? ' inactive' : '')} style={safeArea} ref={stage}
     inert={state.immersiveActive} aria-label={t('player:mediaPlayer')}>
     <header className="native-header">
-      {state.title && <h1 title={state.title}>{state.title}</h1>}
+      {state.title ? <h1 title={state.title}>{state.title}</h1> : <Brand />}
       {!state.title && catalog && <WorkspaceMenu catalog={catalog} disabled={switching} entries={entries}
         open={setWorkspace} onChange={setEntries} onError={setError} />}
       <button className="secondary" aria-label={t('library:library')} disabled={switching} onClick={() => void enterLibrary()}>

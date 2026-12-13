@@ -21,10 +21,13 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 button svg { width: 20px; height: 20px; flex: none; }
 .app { min-height: 100dvh; padding: 0 max(env(safe-area-inset-right), 5vw) max(env(safe-area-inset-bottom), 24px) max(env(safe-area-inset-left), 5vw); }
 .app.dragging { outline: 2px solid #e5e5ea; outline-offset: -6px; }
-.top { min-height: 72px; padding-top: env(safe-area-inset-top); display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--color-line); }
-.brand, .primary, .secondary { display: inline-flex; align-items: center; gap: .65rem; }
-.brand { font-size: 19px; font-weight: 600; letter-spacing: -.05em; }
-.brand img { width: 30px; height: 30px; border-radius: 7px; }
+.top { min-height: 72px; padding-top: env(safe-area-inset-top); display: flex; gap: 12px; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--color-line); }
+.brand { display: block; flex: none; width: 180px; }
+.brand img { display: block; width: 100%; height: 32px; }
+@media (max-width: 639px) {
+  .brand { width: 32px; }
+}
+.primary, .secondary { display: inline-flex; align-items: center; gap: .65rem; }
 .primary, .secondary { border-radius: 999px; padding: .8rem 1.25rem; font-size: 14px; font-weight: 600; }
 .primary { background: white; color: #0a0a0a; }
 .primary:hover { background: #e5e5ea; }
@@ -168,12 +171,14 @@ aside button[aria-current] { background: #1d1d1f; }
   padding: calc(var(--safe-top) + 12px) calc(var(--safe-right) + 12px) calc(var(--safe-bottom) + 68px) calc(var(--safe-left) + 12px);
 }
 .native-header { align-self: stretch; display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; }
+.native-header:has(.brand) { flex-wrap: wrap; }
 .native-header h1, .native-error { padding: .5rem .85rem; background: #0a0a0ad9; font-size: 15px; }
 .native-header h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .native-header button { flex: none; }
 .native-header button:first-of-type { margin-inline-start: auto; }
 .native-settings-toggle { display: none; }
 @media (max-width: 600px) {
+  .native-header:has(.brand) { column-gap: 6px; }
   .native-header button { padding: 0; width: 44px; height: 44px; justify-content: center; }
   .native-header button > span { display: none; }
   .native-stage > .native-settings-toggle { display: inline-flex; flex: none; }

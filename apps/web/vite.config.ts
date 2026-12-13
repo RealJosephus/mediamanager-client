@@ -7,11 +7,11 @@ import tailwind from '@tailwindcss/vite';
 import { build, defineConfig } from 'vite';
 import { attachEngine, enginePath, offlineEngineFiles } from './engine-assets.mjs';
 import { videoPluginAssets } from './mask-assets.mjs';
+import { publicAssets } from './public-assets.mjs';
 import { depthWorkerAssets } from '../../tools/quest-depth-plugins.mjs';
 import { webPrograms } from '../../tools/portable-plugin.mjs';
 import { releaseInputs } from '../../tools/release/vite-inputs.mjs';
 
-const publicAssets = ['manifest.webmanifest', 'app-icon.svg', 'app-icon-180.png', 'app-icon-192.png', 'app-icon-512.png'];
 const resolve = createRequire(import.meta.url).resolve;
 const pdfDist = dirname(resolve('pdfjs-dist/package.json'));
 const archiveDist = dirname(resolve('libarchive.js'));

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="108" height="108" viewBox="0 0 108 108">
+<title>MediaManager</title>
+<rect x="0" y="0" width="108" height="108" fill="#0A0A0A"/><!--background-lines-->
+<defs>
+<clipPath id="sweep-inside" clipPathUnits="userSpaceOnUse"><rect x="0" y="0" width="108" height="108"/></clipPath>
+<radialGradient id="sweep-ink" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(54 54) rotate(0) scale(63.504 68.256)">
+<stop offset="0" stop-color="#1A1A1A" stop-opacity="0"/>
+<stop offset="0.54" stop-color="#1A1A1A" stop-opacity="0"/>
+<stop offset="0.594" stop-color="#1A1A1A" stop-opacity="0.103"/>
+<stop offset="0.692" stop-color="#1A1A1A" stop-opacity="0.661"/>
+<stop offset="0.799" stop-color="#1A1A1A"/>
+<stop offset="0.89" stop-color="#1A1A1A" stop-opacity="0.81"/>
+<stop offset="1" stop-color="#1A1A1A" stop-opacity="0.155"/>
+</radialGradient>
+</defs>
+<g id="sweep-lines" clip-path="url(#sweep-inside)" stroke="url(#sweep-ink)" fill="none">
+<path d="M-5.94 -8.655C29.654 24.909 -0.208 91.206 75.924 113.4" stroke-width="0.736" stroke-opacity="0.087"/>
+<path d="M-5.94 0.91C25.951 25.064 -0.671 92.286 69.444 113.4" stroke-width="0.829" stroke-opacity="0.467"/>
+<path d="M-5.94 10.476C22.248 25.218 -1.134 93.366 62.964 113.4" stroke-width="0.922" stroke-opacity="0.839"/>
+<path d="M-5.94 20.042C18.545 25.372 -1.597 94.446 56.484 113.4" stroke-width="1.015" stroke-opacity="1"/>
+<path d="M-5.94 29.607C14.842 25.527 -2.06 95.526 50.004 113.4" stroke-width="1.107" stroke-opacity="0.867"/>
+<path d="M-5.94 39.173C11.139 25.681 -2.523 96.606 43.524 113.4" stroke-width="1.2" stroke-opacity="0.509"/>
+<path d="M-5.94 48.739C7.437 25.835 -2.985 97.686 37.044 113.4" stroke-width="1.293" stroke-opacity="0.117"/>
+<g transform="translate(108 108) rotate(180)">
+<path d="M-5.94 -8.655C29.654 24.909 -0.208 91.206 75.924 113.4" stroke-width="0.736" stroke-opacity="0.087"/>
+<path d="M-5.94 0.91C25.951 25.064 -0.671 92.286 69.444 113.4" stroke-width="0.829" stroke-opacity="0.467"/>
+<path d="M-5.94 10.476C22.248 25.218 -1.134 93.366 62.964 113.4" stroke-width="0.922" stroke-opacity="0.839"/>
+<path d="M-5.94 20.042C18.545 25.372 -1.597 94.446 56.484 113.4" stroke-width="1.015" stroke-opacity="1"/>
+<path d="M-5.94 29.607C14.842 25.527 -2.06 95.526 50.004 113.4" stroke-width="1.107" stroke-opacity="0.867"/>
+<path d="M-5.94 39.173C11.139 25.681 -2.523 96.606 43.524 113.4" stroke-width="1.2" stroke-opacity="0.509"/>
+<path d="M-5.94 48.739C7.437 25.835 -2.985 97.686 37.044 113.4" stroke-width="1.293" stroke-opacity="0.117"/>
+</g>
+</g>
+<!--end-background-lines-->
+</svg>

@@ -269,6 +269,22 @@ def macos(app, prefix, evidence):
     (evidence / "brew.lock").write_text(run("brew", "list", "--versions"), encoding="utf-8")
 
 
+def linux_desktop_files(share):
+    desktop = ROOT / "apps/tauri/desktop"
+    app_id = "dev.mediamanager.client"
+    applications = share / "applications"
+    applications.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(desktop / f"{app_id}.desktop", applications)
+    icons = share / "icons/hicolor"
+    for image in sorted((desktop / "icons").glob("*x*.png")):
+        target = icons / image.stem / "apps"
+        target.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(image, target / f"{app_id}.png")
+    scalable = icons / "scalable/apps"
+    scalable.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / "assets/brand/Icon.svg", scalable / f"{app_id}.svg")
+
+
 def main():
     target, exe, prefix, out, evidence = sys.argv[1:]
     exe, prefix, out, evidence = (Path(arg).resolve() for arg in (exe, prefix, out, evidence))
@@ -282,6 +298,7 @@ def main():
         shutil.copytree(exe, out, symlinks=True, dirs_exist_ok=True)
         macos(out, prefix, evidence)
     elif target == "linux":
+        linux_desktop_files(out / "usr/share")
         binary = out / "usr/bin" / exe.name
         binary.parent.mkdir(parents=True)
         shutil.copy2(exe, binary)
@@ -293,6 +310,7 @@ def main():
             shutil.copy2(lib, libs / lib.name, follow_symlinks=False)
         launcher = out / "MediaManager"
         launcher.write_text('#!/bin/sh\nset -eu\nhere=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\n'
+                            'export XDG_DATA_DIRS="$here/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"\n'
                             'export LD_LIBRARY_PATH="$here/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\n'
                             'exec "$here/usr/bin/mediamanager-desktop" "$@"\n')
         launcher.chmod(0o755)
