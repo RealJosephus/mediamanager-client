@@ -1188,7 +1188,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await outputTone(page, 960);
   await page.getByRole('button', { name: 'Back to episodes' }).click();
   await page.getByRole('button', { name: 'Back to TV shows' }).click();
-  await page.getByRole('button', { name: 'Next up' }).click();
+  await page.locator('.library-heading').getByRole('button', { name: 'Next up' }).click();
   await page.getByRole('button', { name: /^Starlight · S1E3 · Drift 0:/ }).waitFor();
   const stops = requests.filter(({ url }) => url.pathname.endsWith('/Stopped'));
   assert.deepEqual(stops.map(({ body }) => body.ItemId), [ep1Id, ep2Id]);
@@ -1483,7 +1483,7 @@ async function playFromLibrary(t, engine, format) {
   await page.getByRole('button', { name: 'Start playback', exact: true }).waitFor();
   assert.deepEqual(await page.getByRole('alert').allTextContents(), []);
   await page.getByRole('button', { name: 'Back to movies' }).click();
-  await page.getByText('No movies to resume.').waitFor();
+  await page.getByText('No videos to resume.').waitFor();
   assert.equal(await page.getByRole('heading', { name: 'Continue watching' }).evaluate(node => node === document.activeElement), true);
   assert.equal(byPath('/Items/Resume').length, 2);
   assert.ok(byPath('/Items/Resume').every(({ url }) =>

@@ -1,34 +1,24 @@
+import { useWatchHistory } from '@mediamanager/app-state/video';
 import { formatPlaybackTime } from '@mediamanager/i18n';
-import { useState } from 'react';
-import type { LibraryMovie, LibraryWatchStates, openLibrarySource } from './library-source';
+import { useMessages } from '@mediamanager/i18n/react';
+import type { LibraryMovie, openLibrarySource } from './library-source';
 
 export function LibraryWatchHistory({ movie, source }: { movie: LibraryMovie; source: ReturnType<typeof openLibrarySource> }) {
-  const [page, setPage] = useState<LibraryWatchStates>();
-  const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState(false);
-
-  async function load(offset = 0) {
-    setLoading(true);
-    setFailed(false);
-    try {
-      const result = await source.call('listWatchStates', movie, offset);
-      setPage(previous => ({ next: result.next, entries: offset ? [...(previous?.entries ?? []), ...result.entries] : result.entries }));
-    } catch { setFailed(true); }
-    finally { setLoading(false); }
-  }
-
-  return <section aria-label="Cross-source watch history">
-    <button className="secondary" type="button" disabled={loading} onClick={() => void load()}>Cross-source watch history</button>
-    {failed && <p role="alert">Could not load watch history.</p>}
-    {loading && <p role="status">Loading watch history…</p>}
-    {page && (page.entries.length ? <ul>{page.entries.map(entry => <li
-      key={JSON.stringify([entry.originServerId, entry.originProfileId, entry.originItemId, entry.editionKey])}>
-      <strong dir="auto">{entry.sourceLabel}</strong>
-      <span dir="auto"> · {entry.editionLabel}</span>
-      {entry.playback && <span> · {entry.playback.played ? 'Watched' : formatPlaybackTime(entry.playback.positionSeconds)}</span>}
-      {entry.favorite?.value && <span> · Favorite</span>}
-    </li>)}</ul> : <p>No cross-source watch history.</p>)}
-    {page?.next != null && <button className="secondary" type="button" disabled={loading}
-      onClick={() => void load(page.next!)}>Load more watch history</button>}
+  const t = useMessages();
+  const { page, loading, failed, expanded, toggle, load } = useWatchHistory(offset => source.call('listWatchStates', movie, offset));
+  return <section aria-label={t('library:history')}>
+    <button className="secondary" type="button" aria-expanded={expanded} onClick={toggle}>{t('library:history')}</button>
+    {expanded && <>
+      {page && (page.entries.length ? <ul>{page.entries.map((entry, index) => <li key={index}>
+        <strong dir="auto">{entry.sourceLabel || t('library:historyOriginUnavailable')}</strong>
+        <span> · <bdi>{entry.editionLabel || t('library:historyEditionUnavailable')}</bdi></span>
+        {entry.playback && <span> · {entry.playback.played ? t('library:watched') : formatPlaybackTime(entry.playback.positionSeconds)}</span>}
+        {entry.favorite?.value && <span> · {t('library:favorite')}</span>}
+      </li>)}</ul> : <p>{t('library:noHistory')}</p>)}
+      {failed && <p role="alert">{t('library:historyError')}</p>}
+      {loading && <p role="status">{t('library:loading')}</p>}
+      {(failed || page?.next != null) && <button className="secondary" type="button" disabled={loading}
+        onClick={() => void load()}>{t(failed ? 'common:retry' : 'library:historyMore')}</button>}
+    </>}
   </section>;
 }

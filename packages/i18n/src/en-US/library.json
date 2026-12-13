@@ -272,5 +272,14 @@
   "showTheme": "Show themes",
   "showSimilar": "Show similar titles",
   "seasonCount": "Seasons",
-  "episodeCount": "Episodes"
+  "episodeCount": "Episodes",
+  "history": "Cross-source watch history",
+  "historyMore": "Load more watch history",
+  "historyError": "Could not load watch history.",
+  "historyOriginUnavailable": "Original source unavailable",
+  "historyEditionUnavailable": "Unknown version",
+  "watched": "Watched",
+  "unavailableExternal": "No app could open this link.",
+  "previousPart": "Previous part",
+  "nextSeason": "Next season"
 }

@@ -90,7 +90,7 @@ export interface WatchSyncDestination {
 }
 
 export interface LibraryWatchStates {
-  entries: readonly (CrossSourceWatchState & { sourceLabel: string; editionLabel: string })[];
+  entries: readonly (CrossSourceWatchState & { sourceLabel?: string; editionLabel?: string })[];
   next: number | null;
 }
 
@@ -1344,20 +1344,39 @@ export function createLibraryHub(
     async listWatchStates(movie: LibraryMovie, offset = 0): Promise<LibraryWatchStates> {
       const { slot, session } = requirePlayable(movie.slotId);
       const providerIds = normalizeProviderIds(movie.providerIds);
-      if (!isPersonalMediaSlot(slot) || !Object.keys(providerIds).length) throw new Error('forbidden');
+      if (!isPersonalMediaSlot(slot) || !(providerIds.tmdb || providerIds.imdb || providerIds.tvdb)) throw new Error('forbidden');
+      if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('response');
       const target = session.listCrossSourceWatchStates && slot.capabilities.includes('crossSourceSyncHub')
         ? slot : (await watchTargets(slot))[0];
       const list = target && runtimes.get(target.slotId)?.session.listCrossSourceWatchStates;
-      if (!list) throw new Error('unsupported');
+      if (!target || !list) throw new Error('unsupported');
       const page = await list(movie.type, providerIds, offset);
-      const slots = orderedSlots();
-      return { next: page.next, entries: page.entries.map(entry => {
+      if (page.next != null && (!Number.isSafeInteger(page.next) || page.next <= offset)) throw new Error('response');
+      const slots = orderedSlots().filter(isPersonalMediaSlot);
+      const cache = new Map<string, readonly SourceVideoDetail['versions'][number][]>();
+      const entries: LibraryWatchStates['entries'][number][] = [];
+      for (const entry of page.entries) {
+        if (entry.domain !== movie.type || !providerIdsCompatible(providerIds, normalizeProviderIds(entry.providerIds))) continue;
         const origin = slots.find(slot => slot.serverId === entry.originServerId && slot.userId === entry.originProfileId);
-        const version = origin?.slotId === movie.slotId && entry.originItemId === movie.id
-          ? movie.versions.find(version => version.id === entry.editionKey) : undefined;
-        return { ...entry, sourceLabel: origin ? slotLabel(origin) : `${entry.originServerId} · ${entry.originProfileId}`,
-          editionLabel: version?.name || entry.editionKey };
-      }) };
+        const key = JSON.stringify([origin?.slotId, entry.originItemId]);
+        let versions = cache.get(key);
+        if (!versions && origin) {
+          if (origin.slotId === movie.slotId && entry.originItemId === movie.id) versions = movie.versions;
+          else {
+            const read = runtimes.get(origin.slotId)?.session.details;
+            const item = await read?.(entry.originItemId).catch(() => undefined);
+            versions = item && item.type === movie.type && providerIdsCompatible(providerIds, normalizeProviderIds(item.providerIds))
+              ? item.versions : [];
+          }
+          cache.set(key, versions);
+        }
+        const edition = versions?.find(version => version.id === entry.editionKey);
+        entries.push({ ...entry, sourceLabel: origin && runtimes.has(origin.slotId) ? slotLabel(origin) : undefined,
+          editionLabel: edition?.name && edition.name !== entry.editionKey ? edition.name : undefined });
+      }
+      if (runtimes.get(slot.slotId)?.session !== session || runtimes.get(target.slotId)?.session.listCrossSourceWatchStates !== list)
+        throw new Error('configuration-changed');
+      return { next: page.next, entries };
     },
 
     async setFavorite(movie: LibraryMovie, favorite: boolean): Promise<LibraryMovie> {

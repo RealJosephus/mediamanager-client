@@ -407,6 +407,13 @@ test('playback and favorites reach only the originating service and the selected
       return json(res, 200, { ServerId: 'watch-hub', User: { Id: id, Name: username }, AccessToken: id });
     }
     const token = req.headers.authorization?.match(/Token="([^"]+)"/)?.[1] ?? '';
+    if (url.pathname === '/Users/Me/ExternalWatchHistory' && req.method === 'GET' && token === alice) {
+      const current = { domain: 'movie', originServerId: 'watch-origin', originProfileId: sourceUser, originItemId: movie,
+        editionKey: cut, providerIds: { tmdb: '221' }, updatedAt: 123 };
+      if (url.searchParams.get('StartIndex') === '0') return json(res, 200, { Items: [current], NextStartIndex: 1 });
+      return json(res, 200, { Items: [{ ...current, originServerId: 'detached', editionKey: 'secret-id' },
+        { ...current, providerIds: { tmdb: '222' } }], NextStartIndex: null });
+    }
     if (url.pathname === '/Users/Me/ExternalWatchHistory' && Array.isArray(body) && [alice, bob].includes(token)) {
       if (!online) return json(res, 503, {});
       for (const event of body as CrossSourceWatchEvent[]) uploads.push({ token, event });
@@ -469,6 +476,15 @@ test('playback and favorites reach only the originating service and the selected
     ['POST /Sessions/Playing', 'POST /Sessions/Playing/Progress', 'POST /Sessions/Playing/Stopped']);
   assert.deepEqual(originRequests.filter(request => request.includes('FavoriteItems')),
     [`POST /UserFavoriteItems/${movie}`, `DELETE /UserFavoriteItems/${movie}`]);
+  const first = await reopened.listWatchStates(detail);
+  assert.equal(first.next, 1);
+  assert.equal(first.entries[0]?.editionLabel, 'Watch');
+  assert.match(first.entries[0]?.sourceLabel ?? '', /Origin/);
+  const last = await reopened.listWatchStates(detail, first.next!);
+  assert.equal(last.entries.length, 1);
+  assert.equal(last.entries[0]?.editionLabel, undefined);
+  assert.equal(last.entries[0]?.sourceLabel, undefined);
+  await assert.rejects(reopened.listWatchStates({ ...detail, providerIds: { musicbrainz: 'id' } }), /forbidden/);
   assert.ok(!originRequests.some(request => request.includes('ExternalWatchHistory')));
 });
 

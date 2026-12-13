@@ -19,7 +19,7 @@ import {
 import { LibraryWatchHistory } from './library-watch-history';
 import { downloadableEdition, LibraryDownloads } from './library-downloads';
 import type { LibraryPlaybackBackend } from './library-movie-player';
-import { firstSeasonId, editionFor, type Preselection } from '@mediamanager/app-state/video';
+import { firstSeasonId, editionFor, hasWatchHistory, resolveEpisodeSource, followingEpisode as nextPlayable, type Preselection } from '@mediamanager/app-state/video';
 import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
 import { DetailSheet, EditionPlayer, Episode, Preplay, Related, Summary, Synopsis, TechnicalInfo, TrackPicker } from './video-detail';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
@@ -293,7 +293,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
       if (!worker) return;
       if (showId) {
         const detail = await worker.call('seriesSeasons', showId, scopedSlotId);
-        const season = detail.seasons.find(entry => entry.id === seasonId)?.id ?? detail.seasons[0]?.id;
+        const season = detail.display === 'episodes' ? undefined : detail.seasons.find(entry => entry.id === seasonId)?.id ?? firstSeasonId(detail);
         const refreshed = await worker.call('seasonEpisodes', showId, season, scopedSlotId);
         if (active) { setSeries(detail); setSeasonId(season); setEpisodes(refreshed); }
       } else if (mergedView) {
@@ -727,11 +727,18 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
     });
   }
   function advance() {
-    if (!movie || !followingEpisode) return;
+    if (!movie) return;
     void run(async active => {
       await release.current?.();
-      return active.call('details', followingEpisode.id, undefined, series?.slotId ?? movie.slotId);
-    }, value => { setAutoplay(true); setMovie(value); });
+      const next = await nextPlayable(active.episodes, movie, series && episodes ? { detail: series, seasonId, episodes } : undefined);
+      const detail = next ? await active.call('details', next.next.id, undefined, movie.slotId)
+        : await active.call('details', movie.id, movie.versionId, movie.slotId);
+      return { next, detail };
+    }, ({ next, detail }) => {
+      if (series && next) { setEpisodes(next.episodes); setSeasonId(next.seasonId); }
+      setAutoplay(!!next); setMovie(detail);
+      if (!next) home.refresh();
+    });
   }
   const headingKey: LibraryMessage = section === 'books' ? 'library:books' : section === 'resume' ? 'library:continueWatching'
     : section === 'shows' ? 'library:shows' : section === 'nextUp' ? 'library:nextUp' : 'library:movies';
@@ -1124,7 +1131,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
         <EditionPlayer key={editionKey} source={source.current} movie={movie} selection={tracks} settings={display}
           release={release} disabled={busy} playback={playback} autoplay={autoplay} active={setPlaying} stopped={complete => {
             setAutoplay(false);
-            if (complete && display?.autoplayNext && followingEpisode) { advance(); return; }
+            if (complete && display?.autoplayNext && movie.type === 'episode' && (series || movie.seriesId)) { advance(); return; }
             void run(active => active.call('details', movie.id, movie.versionId, movie.slotId), value => {
               setMovie(value); home.refresh();
             });
@@ -1147,23 +1154,10 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
               if (movie.type === 'episode' && activeMergedEntry.domain === 'series') {
                 void run(async active => {
                   await release.current?.();
-                  const targetShow = await active.call('seriesSeasons', target.itemId, target.slotId);
-                  const matchedSeason = movie.seasonNumber !== undefined
-                    ? targetShow.seasons.find(s => s.number === movie.seasonNumber)
-                    : targetShow.seasons[0];
-                  const targetEpisodes = await active.call('seasonEpisodes', target.itemId, matchedSeason?.id, target.slotId);
-                  const matchedEpisode = targetEpisodes.find(ep =>
-                    (movie.seasonNumber === undefined || ep.seasonNumber === movie.seasonNumber)
-                    && movie.episodeNumber !== undefined && ep.episodeNumber === movie.episodeNumber)
-                    ?? targetEpisodes.find(ep => ep.title.trim().toLowerCase() === movie.title.trim().toLowerCase());
-                  if (!matchedEpisode) throw new Error('response');
-                  const nextDetail = await active.call('details', matchedEpisode.id, undefined, target.slotId);
-                  return { targetShow, matchedSeasonId: matchedSeason?.id, targetEpisodes, nextDetail };
-                }, ({ targetShow, matchedSeasonId, targetEpisodes, nextDetail }) => {
-                  setSeries(targetShow);
-                  setSeasonId(matchedSeasonId);
-                  setEpisodes(targetEpisodes);
-                  setMovie(nextDetail);
+                  return resolveEpisodeSource(active.episodes, movie, target);
+                }, result => {
+                  setSeries(result.detail); setSeasonId(result.seasonId); setEpisodes(result.episodes);
+                  setAutoplay(false); setMovie(result.movie);
                 });
                 return;
               }
@@ -1218,9 +1212,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
           {movie.position > 0 && <><dt>{t('library:resumePosition')}</dt><dd>{formatPlaybackTime(movie.position)}</dd></>}</dl>
         <Related source={source.current} item={movie} open={related} enabled={!!display && !movie.spoilerHidden} />
         <TechnicalInfo movie={movie} source={source.current} />
-        {source.current && Object.keys(movie.providerIds ?? {}).length > 0
-          && (slots.some(slot => slot.slotId === movie.slotId && slot.capabilities.includes('crossSourceSyncHub'))
-            || watchDestinations.some(destination => destination.originSlotId === movie.slotId && destination.targetSlotId))
+        {hasWatchHistory(movie, slots, watchDestinations)
           && <LibraryWatchHistory key={(movie.slotId ?? '') + ':' + movie.id + ':' + movie.versionId} movie={movie} source={source.current} />}
       </article>}
       {busy && <p role="status">{t('library:loading')}</p>}

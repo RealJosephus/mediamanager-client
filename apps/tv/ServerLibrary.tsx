@@ -1,3 +1,6 @@
+import { firstSeasonId, followingEpisode, hasWatchHistory, resolveEpisodeSource, resolveVideoStep, resumeAt,
+  videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
+import { TVVideoDetail, VideoFailure, type VideoIssue } from './TVVideoDetail';
 import { cardKey, useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
 import { TVHome, type HomeLocation } from './TVHome';
 import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@mediamanager/app-state/quality-preferences';
@@ -5,11 +8,11 @@ import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
 import { toBase64 } from '@exodus/bytes/base64.js';
 import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state/music-playback';
 import { FlashList } from '@shopify/flash-list';
-import { formatPlaybackTime, i18n } from '@mediamanager/i18n';
+import { i18n } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import type { LibraryEpisode, LibraryMovie, LibrarySeries, LibraryStream, MergedCatalogEntry, RegisteredSourcePluginInfo } from '@mediamanager/app-state/library';
+import type { LibraryEpisode, LibraryMovie, LibrarySeries, LibraryStream, MergedCatalogEntry, MergedSourceRef, RegisteredSourcePluginInfo } from '@mediamanager/app-state/library';
 import type { ConnectionSlot } from '@mediamanager/host-core';
-import { defaultValuesForSchema, isUiFieldVisible, pluginInputValues, type QualityOption, type SourceCatalogEntry, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
+import { defaultValuesForSchema, isUiFieldVisible, pluginInputValues, type QualityOption, type SourceCatalogEntry, type SourceMediaCard, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { AppState, BackHandler, findNodeHandle, Image, Platform, Pressable, ScrollView, Text, TextInput, TVEventControl, TVFocusGuideView, View, type PressableInstance } from 'react-native';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
@@ -32,7 +35,8 @@ type Shelf = 'movie' | 'series' | 'resume' | 'next';
 type Card = { key: string; id: string; title: string; kind: 'movie' | 'series' | 'episode'; slotId?: string; poster?: string; merged?: MergedCatalogEntry };
 type Catalog = { entries: Card[]; next: number | null };
 type Series = { detail: LibrarySeries; episodes: readonly LibraryEpisode[]; seasonId?: string; alternatives?: MergedCatalogEntry };
-type Run = { movie: LibraryMovie; stream: LibraryStream; network: NetworkPlayback; seen?: PlaybackState;
+type Sequence = { main: LibraryMovie; steps: VideoStep[]; index: number; tracks: Preselection };
+type Run = { queue: Sequence; movie: LibraryMovie; stream: LibraryStream; network: NetworkPlayback; seen?: PlaybackState;
   readTracks?: Parameters<NetworkPlayback['observe']>[1]; reportedAt: number; running: Promise<unknown>; stopped: boolean; started: boolean };
 type ResumeOptions = { audioStreamIndex?: number; subtitleStreamIndex?: number; paused?: boolean; audioDelay?: number; quality?: QualityOption };
 
@@ -92,6 +96,10 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
   const [series, setSeries] = useState<Series>();
   const [movie, setMovie] = useState<LibraryMovie>();
   const [alternatives, setAlternatives] = useState<MergedCatalogEntry>();
+  const [issue, setIssue] = useState<VideoIssue>();
+  const [trail, setTrail] = useState<{ movie?: LibraryMovie; series?: Series; alternatives?: MergedCatalogEntry; selected?: string }[]>([]);
+  const [lastEpisode, selectEpisode] = useState<string>();
+  const changed = useRef(false);
   const [discovery, setDiscovery] = useState<MergedCatalogEntry>();
   const [player, setPlayer] = useState<Run>();
   const [photosOpen, setPhotosOpen] = useState(false);
@@ -240,7 +248,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
         target = { ...entry, id: merged.targetItemId, slotId: merged.targetSlotId, merged };
       }
       if (target.kind !== 'series') return { movie: await hub.details(target.id, undefined, target.slotId), alternatives: target.merged };
-      const detail = await hub.seriesSeasons(target.id, target.slotId), seasonId = detail.seasons[0]?.id;
+      const detail = await hub.seriesSeasons(target.id, target.slotId), seasonId = firstSeasonId(detail);
       return { series: { detail, seasonId, episodes: await hub.seasonEpisodes(detail.id, seasonId, target.slotId), alternatives: target.merged } };
     }, result => {
       if (result.discovery) setDiscovery(result.discovery);
@@ -260,20 +268,76 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
     return session.running;
   }
 
-  function stopPlayback() {
+  function displayFor(target: LibraryMovie | LibrarySeries) {
+    return home.accounts.find(row => row.slot.slotId === target.slotId)?.model.settings;
+  }
+  function begin(main: LibraryMovie, position: number, tracks: Preselection = {}, mode: 'all' | 'main' | 'skip' = 'all', next?: Sequence) {
+    if (!hub || operation.current) return;
+    setIssue(undefined);
+    void run(async () => {
+      try {
+        const queue = next ?? { main, tracks, index: 0, steps: await videoPlan(hub, main, position,
+          mode === 'all' && (await hub.readPreference('cinema_mode').catch(() => null)) === 'true', mode === 'main') };
+        const step = queue.steps[queue.index]!;
+        const target = await resolveVideoStep(hub, main, step);
+        return { queue, target, preference: step.role === 'main' ? tracks : {} };
+      } catch (reason) {
+        const code = reason instanceof Error ? reason.message : '';
+        if (['unauthorized', 'configuration-changed', 'forbidden'].includes(code)) throw reason;
+        const stage = next ? next.steps[next.index]?.role === 'intro' ? 'intros' : 'parts' : code;
+        const failure: VideoIssue = { stage, retry: () => begin(main, position, tracks, mode, next),
+          skip: ['parts', 'intros'].includes(stage) ? () => begin(main, position, tracks, stage === 'parts' ? 'main' : 'skip') : undefined };
+        return { failure };
+      }
+    }, result => {
+      if (result.failure) { setIssue(result.failure); return; }
+      const { queue, target, preference } = result;
+      queueMicrotask(() => {
+        if (mounted.current) void play(queue, target, target.position, { audioStreamIndex: preference.audio, subtitleStreamIndex: preference.subtitle });
+      });
+    });
+  }
+
+  function advance(main: LibraryMovie, autoplay: boolean) {
+    if (!hub) return;
+    void run(async () => {
+      const result = await followingEpisode(hub, main, series);
+      const detail = result ? await hub.details(result.next.id, undefined, main.slotId)
+        : await hub.details(main.id, main.versionId, main.slotId);
+      return { result, detail };
+    }, ({ result, detail }) => {
+      setMovie(detail);
+      if (!result) return;
+      if (series) { setSeries({ ...series, ...result }); selectEpisode(detail.id); }
+      if (autoplay) queueMicrotask(() => { if (mounted.current) begin(detail, resumeAt(detail, displayFor(detail))); });
+    });
+  }
+
+  function stopPlayback(completed = false) {
     if (!hub) return;
     const session = playerRef.current;
     if (!session || session.stopped) return;
+    const { queue } = session;
     session.stopped = true;
+    const next = completed && queue.index + 1 < queue.steps.length;
+    const autoplay = completed && !next && queue.main.type === 'episode' && !!displayFor(queue.main)?.autoplayNext;
     void run(async () => {
       const state = session.seen ?? { time: session.network.position, duration: session.movie.duration, paused: true, ended: false };
       try { await report(hub, session, 'stop', state); }
       finally { playerRef.current = null; if (mounted.current) setPlayer(undefined); }
-      return hub.details(session.movie.id, session.movie.versionId, session.movie.slotId);
-    }, setMovie);
+      if (!next && !autoplay) return hub.details(queue.main.id, queue.main.versionId, queue.main.slotId);
+    }, detail => {
+      changed.current = true;
+      if (detail) setMovie(detail);
+      else queueMicrotask(() => {
+        if (!mounted.current) return;
+        if (next) begin(queue.main, queue.steps.find(row => row.role === 'main')!.position, queue.tracks, 'all', { ...queue, index: queue.index + 1 });
+        else if (autoplay) advance(queue.main, true);
+      });
+    });
   }
 
-  async function play(target: LibraryMovie, position: number, resume: ResumeOptions = {}) {
+  async function play(queue: Sequence, target: LibraryMovie, position: number, resume: ResumeOptions = {}) {
     if (!hub) return;
     await run(async () => {
       const release = musicPriority.claim();
@@ -281,7 +345,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
         mediaSourceId: target.versionId, slotId: target.slotId, audioStreamIndex: resume.audioStreamIndex, quality: resume.quality,
         supportsExternalAudio: !target.protectedContent, directVideoProfiles: nativeDirectVideoProfiles, watchItem: target,
       }).finally(release);
-      const session: Run = { movie: target, stream, reportedAt: 0, running: Promise.resolve(), started: false, stopped: false,
+      const session: Run = { queue, movie: target, stream, reportedAt: 0, running: Promise.resolve(), started: false, stopped: false,
         network: { stream, position, refreshStream: hub.refreshStream, paused: resume.paused, audioDelay: resume.audioDelay, comments: libraryCommentMedia(hub, target),
           restoreAudio: resume.audioStreamIndex, restoreSubtitle: resume.subtitleStreamIndex,
           async switchStream(change, delay) {
@@ -294,7 +358,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
             try { await report(hub, session, 'stop', state, selected ? async () => selected : undefined); }
             catch { return; }
             finally { playerRef.current = null; if (mounted.current) setPlayer(undefined); }
-            if (mounted.current) await play(target, state.time, {
+            if (mounted.current) await play(queue, target, state.time, {
               audioStreamIndex: change.audioIndex ?? selected?.audio ?? stream.audioIndex,
               subtitleStreamIndex: selected?.subtitle, paused: state.paused, audioDelay: delay, quality,
             });
@@ -310,11 +374,56 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
               void report(hub, session, session.started ? 'progress' : 'start', state);
               session.started = true; session.reportedAt = now;
             }
-            if (state.ended) stopPlayback();
+            if (state.ended) stopPlayback(true);
           } } };
       if (!mounted.current) await hub.update(stream.id, 'stop', position, true);
       return session;
     }, session => { playerRef.current = session; setPlayer(session); });
+  }
+
+  function switchSource(target: MergedSourceRef) {
+    if (!hub || operation.current) return;
+    if (movie && movie.type === 'episode' && series?.alternatives) {
+      void run(() => resolveEpisodeSource(hub, movie, target), result => {
+        setSeries({ ...series, detail: result.detail, seasonId: result.seasonId, episodes: result.episodes });
+        setMovie(result.movie); selectEpisode(result.movie.id);
+      });
+    } else if (movie) void run(() => hub.details(target.itemId, undefined, target.slotId), setMovie);
+    else if (series) open({ key: series.alternatives?.key ?? target.itemId, id: target.itemId,
+      slotId: target.slotId, kind: 'series', title: series.detail.title, merged: series.alternatives });
+  }
+
+  function related(item: SourceMediaCard) {
+    const slot = slots.find(row => row.slotId === (movie?.slotId ?? series?.detail.slotId));
+    if (!hub || !slot || operation.current) return;
+    if (item.kind === 'track') { setTargetCard({ slot, card: item }); setMusicOpen(true); return; }
+    void run(async () => {
+      if (item.kind !== 'series') return { movie: await hub.details(item.id, item.versionId, slot.slotId) };
+      const detail = await hub.seriesSeasons(item.id, slot.slotId), seasonId = firstSeasonId(detail);
+      return { series: { detail, seasonId, episodes: await hub.seasonEpisodes(detail.id, seasonId, slot.slotId) } };
+    }, result => {
+      setTrail(rows => [...rows, { movie, series, alternatives, selected: lastEpisode }]);
+      setMovie(result.movie); setSeries(result.series); selectEpisode(undefined); setAlternatives(undefined);
+      const target = result.movie;
+      if (target && (item.kind === 'trailer' || item.kind === 'video')) queueMicrotask(() => {
+        if (mounted.current) begin(target, 0, {}, 'skip');
+      });
+    });
+  }
+
+  function closeDetail() {
+    if (operation.current) return;
+    setIssue(undefined); setError('');
+    if (movie && series && hub) {
+      setMovie(undefined);
+      if (changed.current) void run(() => hub.seasonEpisodes(series.detail.id, series.seasonId, series.detail.slotId),
+        episodes => setSeries({ ...series, episodes }));
+      return;
+    }
+    const previous = trail.at(-1);
+    setMovie(previous?.movie); setSeries(previous?.series); setAlternatives(previous?.alternatives);
+    selectEpisode(previous?.selected); setTrail(stack => stack.slice(0, -1));
+    if (!previous && changed.current) { changed.current = false; home.refresh(); }
   }
 
   const backAction = () => {
@@ -327,8 +436,8 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
     }
     else if (sources) { if (overview?.landing === 'administration') close(); else setSources(false); }
     else if (discovery) setDiscovery(undefined);
-    else if (movie) { setMovie(undefined); setAlternatives(undefined); }
-    else if (series) setSeries(undefined);
+    else if (issue) setIssue(undefined);
+    else if (movie || series) closeDetail();
     else if (legacy && overview?.landing === 'home') setLegacy(false);
     else if (location.path.length) navigate({ path: location.path.slice(0, -1) });
     else close();
@@ -391,7 +500,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
       setTargetCard(entry); setLiveOpen(true);
     } else void run(() => hub.details(item.id, item.versionId, slot.slotId), detail => {
       setMovie(detail);
-      if (action === 'play') queueMicrotask(() => { if (mounted.current) void play(detail, detail.position); });
+      if (action === 'play') queueMicrotask(() => { if (mounted.current) begin(detail, resumeAt(detail, displayFor(detail))); });
     });
   }
 
@@ -410,7 +519,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
   if (adminSlot && hub) return withMusic(<LibraryAdmin key={adminSlot.slotId} slot={adminSlot} hub={hub} insets={insets}
     close={() => setAdminSlotId(undefined)} />);
   if (player) return withMusic(<VideoPlayer key={player.stream.id} item={{ uri: player.stream.url, name: player.movie.title }}
-    insets={insets} close={stopPlayback} network={player.network} />);
+    insets={insets} close={() => stopPlayback()} network={player.network} />);
   if (liveOpen && hub && liveSlots.length) return withMusic(<LiveTv hub={hub} slots={liveSlots} insets={insets}
     target={targetCard?.card} currentSlot={targetCard?.slot.slotId ?? sourceSlot?.slotId} close={() => { setLiveOpen(false); setTargetCard(undefined); }} />);
   if (photosOpen && hub && photoSlots.length) return withMusic(<PhotoLibrary hub={hub} slots={photoSlots} insets={insets}
@@ -418,6 +527,36 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
   if (booksOpen && hub && readerSlots.length) return withMusic(<BookLibrary hub={hub} slots={readerSlots} insets={insets}
     initialBook={targetCard?.card.id} currentSlot={targetCard?.slot.slotId ?? sourceSlot?.slotId} close={() => { setBooksOpen(false); setTargetCard(undefined); }} />);
 
+  if (hub && !sources && !login && (movie || series)) {
+    const item = movie ?? series!.detail;
+    const slot = slots.find(row => row.slotId === item.slotId);
+    const choices = alternatives ?? series?.alternatives;
+    const shared = { hub, busy, error, insets, context: displayFor(item), name: [slot?.serverName, slot?.username].filter(Boolean).join(' · '),
+      alternatives: choices?.playableSources, switchSource, related, close: closeDetail };
+    const next = series && movie ? series.episodes.findIndex(row => row.id === movie.id) : -1;
+    return withMusic(<>
+      {movie ? <TVVideoDetail {...shared} key={JSON.stringify([movie.slotId, movie.id, movie.versionId])} movie={movie}
+        history={hasWatchHistory(movie, slots, destinations)} play={(at, tracks) => begin(movie, at, tracks)}
+        favorite={() => void run(() => hub.setFavorite(movie, !movie.favorite), detail => { changed.current = true; setMovie(detail); })}
+        played={() => void run(async () => {
+          await hub.setPlayed(movie.slotId!, movie.id, !movie.played);
+          return hub.details(movie.id, movie.versionId, movie.slotId);
+        }, detail => { changed.current = true; setMovie(detail); })}
+        next={next >= 0 && series?.episodes.slice(next + 1).some(row => !row.missing) ? () => advance(movie, false) : undefined}
+        watchTogether={groupSlots.some(row => row.slotId === movie.slotId) ? () => setGroupSlotId(movie.slotId) : undefined}
+        changeVersion={id => void run(() => hub.details(movie.id, id, movie.slotId), setMovie)}
+        showSpoiler={() => void run(() => hub.details(movie.id, movie.versionId, movie.slotId, true), setMovie)} />
+        : series && <TVVideoDetail {...shared} key={JSON.stringify([series.detail.slotId, series.detail.id, series.seasonId])}
+          show={series} selected={lastEpisode} season={id => {
+            if (id !== series.seasonId) void run(() => hub.seasonEpisodes(series.detail.id, id, series.detail.slotId), episodes => {
+              setSeries({ ...series, episodes, seasonId: id }); selectEpisode(undefined);
+            });
+          }} episode={id => void run(() => hub.details(id, undefined, series.detail.slotId), detail => {
+            selectEpisode(id); setMovie(detail);
+          })} />}
+      {issue && <VideoFailure issue={issue} close={() => setIssue(undefined)} />}
+    </>);
+  }
   const heading = login?.name ?? (sources ? t('library:sources') : discovery?.title ?? movie?.title ?? series?.detail.title ?? t('library:library'));
   const visibleError = error && <Text accessibilityRole="alert" className="text-lg text-red-200">{error}</Text>;
   const challenge = deviceSignIn.challenge;
@@ -529,35 +668,6 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
         <Text className="text-secondary text-lg">{t('library:metadataOnlyNotice')}</Text>
         {!!discovery.overview && <Text className="text-ink text-xl">{discovery.overview}</Text>}
       </ScrollView>
-    </View> : hub && movie ? <ScrollView contentContainerStyle={{ gap: 12, padding: 3 }}>
-      <View className="flex-row flex-wrap gap-3">
-        <Action label={movie.position ? `Resume playback · ${formatPlaybackTime(movie.position)}` : t('common:play')} preferred press={() => play(movie, movie.position)} />
-        {movie.position > 0 && <Action label="Play from beginning" press={() => play(movie, 0)} />}
-        {groupSlots.some(slot => slot.slotId === movie.slotId) && <Action label={t('library:syncPlay')} press={() => setGroupSlotId(movie.slotId)} />}
-        {movie.favorite !== undefined && <Action label="Favorite" checked={movie.favorite}
-          press={() => void run(() => hub.setFavorite(movie, !movie.favorite), setMovie)} />}
-      </View>
-      {movie.overview && <Text className="text-secondary text-lg">{movie.overview}</Text>}
-      {movie.versions.length > 1 && <><Text className="text-ink text-xl">{t('library:version')}</Text>
-        <View className="flex-row flex-wrap gap-2">{movie.versions.map(version => <Action key={version.id}
-          label={version.position > 0 ? `${version.name} · ${formatPlaybackTime(version.position)}` : version.name} checked={version.id === movie.versionId}
-          press={() => void run(() => hub.details(movie.id, version.id, movie.slotId), setMovie)} />)}</View></>}
-      {!!alternatives && alternatives.playableSources.length > 1 && <View className="flex-row flex-wrap gap-2">{alternatives.playableSources.map(source => <Action
-        key={`${source.slotId}:${source.itemId}`} label={source.serverName} checked={source.slotId === movie.slotId}
-        press={() => void run(() => hub.details(source.itemId, undefined, source.slotId), setMovie)} />)}</View>}
-    </ScrollView> : hub && series ? <View className="flex-1 gap-3">
-      {series.alternatives && series.alternatives.playableSources.length > 1 && <View className="flex-row flex-wrap gap-2">
-        {series.alternatives.playableSources.map(source => <Action key={`${source.slotId}:${source.itemId}`} label={source.serverName}
-          checked={source.slotId === series.detail.slotId} press={() => open({ key: series.alternatives!.key, id: source.itemId,
-            slotId: source.slotId, kind: 'series', title: series.detail.title, merged: series.alternatives })} />)}
-      </View>}
-      <ScrollView horizontal contentContainerStyle={{ gap: 10, padding: 2 }} style={{ maxHeight: 55 }}>
-        {series.detail.seasons.map(season => <Action key={season.id} label={season.name} checked={season.id === series.seasonId}
-          press={() => void run(() => hub.seasonEpisodes(series.detail.id, season.id, series.detail.slotId), episodes => setSeries({ ...series, seasonId: season.id, episodes }))} />)}
-      </ScrollView>
-      <FlashList data={series.episodes} keyExtractor={entry => entry.id} renderItem={({ item }) => <View className="p-1"><Action
-        label={`${item.episodeNumber ? `${item.episodeNumber}. ` : ''}${item.title}`} press={() => open({ key: item.id, id: item.id,
-          kind: 'episode', title: item.title, slotId: series.detail.slotId })} /></View>} />
     </View> : hub && <>
       <View className="flex-row flex-wrap gap-3">
         <Action label={t('library:allMovies')} checked={shelf === 'movie'} press={() => changeShelf('movie')} />

@@ -48,7 +48,7 @@ export function Summary({ item, locale, heading, settings, source, context }: {
   const prefs = useVideoPreferences(source, false), t = useMessages();
   const [now, refresh] = useState(Date.now);
   useEffect(() => { const timer = setInterval(() => refresh(Date.now()), 30000); return () => clearInterval(timer); }, []);
-  const movie = 'versionId' in item ? item : undefined;
+  const movie = 'versions' in item ? item : undefined;
   const ends = movie && prefs.showFinish.value === 'true' ? finishTime(movie.duration, movie.position, locale, now) : undefined;
   const info = [item.year, 'seasons' in item && item.seasons.length ? t('library:seasonCount') + ' ' + item.seasons.length : undefined,
     'episodeCount' in item && item.episodeCount ? t('library:episodeCount') + ' ' + item.episodeCount : undefined,
@@ -175,7 +175,7 @@ export function Related({ source, item, open, enabled }: { source: Source; item:
   const slotId = item.slotId, t = useMessages();
   if (!slotId) return null;
   const props = { source, slotId, id: item.id, open };
-  const edition = 'versionId' in item ? editionFor(item) : undefined;
+  const edition = 'versions' in item ? editionFor(item) : undefined;
   return <>
     {edition && (edition.partCount ?? 0) > 1 && <MoreVideos {...props} id={edition.id} kind="parts" title={t('library:parts')} />}
     {!!item.trailerCount && <MoreVideos {...props} kind="trailers" title={t('library:trailers')} />}

@@ -172,9 +172,10 @@ export function videoLibrary(options) {
       count(rows.find(row => row.ParentIndexNumber !== 0)?.ParentIndexNumber);
     if (seasonId && number === 0) rows.sort((a, b) => String(a.Name).localeCompare(String(b.Name)));
     const extras = all.find(row => row.IndexNumber === 0);
-    if (model?.library.inlineSpecials && seasonId && number && extras && !rows.some(row => row.ParentIndexNumber === 0)) {
+    if (model?.library.inlineSpecials && seasonId && number && extras) {
       query.set('SeasonId', checkedId(extras.Id));
-      rows = insertSpecials(rows, list((await get(url + query)).Items), number);
+      try { rows = insertSpecials(rows, list((await get(url + query)).Items), number); }
+      catch (reason) { optional(reason); }
     }
     return rows.flatMap(row => {
       const item = card({ ...row, Type: 'Episode' });

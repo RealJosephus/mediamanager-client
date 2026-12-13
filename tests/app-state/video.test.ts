@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { firstSeasonId, finishTime, mediaBadges, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
+import { firstSeasonId, finishTime, followingEpisode, hasWatchHistory, mediaBadges, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
 import type { LibraryMovie } from '../../packages/app-state/src/library.ts';
 
 const feature: LibraryMovie = { id: 'film', slotId: 'owner', versionId: 'edition', type: 'movie', title: 'Feature',
@@ -37,4 +37,32 @@ test('missing parts require a decision and a fallback plays exactly the selected
   const show = { id: 'show', title: 'A', overview: '', seasons: [{ id: 'specials', name: 'Extras', number: 0 }, { id: 'first', name: 'One', number: 1 }] };
   assert.equal(firstSeasonId(show), 'first');
   assert.equal(firstSeasonId({ ...show, display: 'episodes' }), undefined);
+});
+
+test('episode transitions skip unavailable files and resolve the target season before changing provider', async () => {
+  const movie: LibraryMovie = { ...feature, id: 'one', type: 'episode', seriesId: 'home', seasonNumber: 1, episodeNumber: 1 };
+  const entry = { ...movie, seriesName: 'Show' };
+  const show = { id: 'away', title: 'Show', overview: '', seasons: [
+    { id: 'first', name: 'One', number: 1 }, { id: 'second', name: 'Two', number: 2 },
+  ] };
+  const client = {
+    seriesSeasons: async () => show,
+    seasonEpisodes: async (_: string, season?: string) => season === 'second'
+      ? [{ ...entry, seasonNumber: 2, id: 'next' }] : [{ ...entry, id: 'copy' }],
+    details: async (id: string, _: string | undefined, slotId?: string) => ({ ...movie, id, slotId }),
+  };
+  const target = { itemId: show.id, slotId: 'other', pluginId: 'test', serverName: 'Two', playable: true };
+  const resolved = await resolveEpisodeSource(client, movie, target);
+  assert.equal(resolved.movie.id, 'copy');
+  assert.equal(resolved.movie.slotId, target.slotId);
+  await assert.rejects(resolveEpisodeSource(client, { ...movie, episodeNumber: 3 }, target), /response/);
+  const result = await followingEpisode(client, movie, {
+    detail: show, seasonId: 'first', episodes: [entry, { ...entry, id: 'unavailable', missing: true, episodeNumber: 2 }],
+  });
+  assert.equal(result?.next.id, 'next');
+  assert.equal(result?.seasonId, 'second');
+  const hubs = [{ slotId: 'owner', capabilities: ['crossSourceSyncHub'] }];
+  assert.equal(hasWatchHistory({ ...movie, providerIds: { tmdb: '1' } }, hubs, []), true);
+  assert.equal(hasWatchHistory({ ...movie, providerIds: { anilist: '1' } }, hubs, []), false);
+  assert.equal(hasWatchHistory({ ...movie, providerIds: { imdb: 'tt221' } }, [], []), false);
 });

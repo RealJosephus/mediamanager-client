@@ -145,6 +145,8 @@ const server = createServer(async (req, res) => {
     record({ type: query.get('MediaTypes') });
     return list([movie]);
   }
+  if (path === 'Items/' + movieId + '/ThemeMedia') return json(200, {});
+  if (path === 'Items/' + movieId + '/Similar') return list([]);
   if (path === 'Artists' && req.method === 'GET') { record(); return list([artist]); }
   if (path === `Users/${userId}/Items`) {
     const type = query.get('IncludeItemTypes');

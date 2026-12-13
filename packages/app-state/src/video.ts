@@ -1,6 +1,6 @@
 import type { SourceDisplaySettings, SourceMediaCard, SourceMediaVersion, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState } from 'react';
-import type { createLibraryHub, LibraryMovie, LibrarySeries } from './library.ts';
+import type { createLibraryHub, LibraryMovie, LibrarySeries, LibraryWatchStates, WatchSyncDestination, LibraryEpisode, MergedSourceRef } from './library.ts';
 import { usePreference, type PreferenceStore } from './preferences.ts';
 
 export type VideoClient = Pick<ReturnType<typeof createLibraryHub>, 'details' | 'videoExtras'>;
@@ -102,4 +102,77 @@ export async function resolveVideoStep(client: VideoClient, main: LibraryMovie, 
   const movie = step.role === 'main' ? main : await client.details(step.id, step.version, main.slotId);
   if (movie.missing || movie.slotId !== main.slotId || movie.id !== step.id) throw new Error('unsupported');
   return { ...movie, position: step.position };
+}
+
+export function hasWatchHistory(movie: LibraryMovie, slots: readonly { slotId: string; capabilities: readonly string[] }[],
+  destinations: readonly WatchSyncDestination[]) {
+  const ids = movie.providerIds;
+  return !!(ids?.imdb?.trim() || ids?.tmdb?.trim() || ids?.tvdb?.trim()) &&
+    (slots.some(slot => slot.slotId === movie.slotId && slot.capabilities.includes('crossSourceSyncHub')) ||
+      destinations.some(destination => destination.originSlotId === movie.slotId && destination.targetSlotId));
+}
+
+export function useWatchHistory(read: (offset: number) => Promise<LibraryWatchStates>) {
+  const [page, setPage] = useState<LibraryWatchStates>();
+  const [loading, pending] = useState(false), [failed, fail] = useState(false), [expanded, expand] = useState(false);
+  const token = useRef(0);
+  useEffect(() => () => { ++token.current; }, []);
+  async function load() {
+    const current = ++token.current, offset = page?.next ?? 0;
+    pending(true); fail(false);
+    try {
+      const result = await read(offset);
+      if (current !== token.current) return;
+      const entries = [...(page?.entries ?? []), ...result.entries];
+      const unique = new Map(entries.map(row => [JSON.stringify([row.originServerId, row.originProfileId, row.originItemId, row.editionKey]), row]));
+      setPage({ next: result.next, entries: [...unique.values()] });
+    } catch { if (current === token.current) fail(true); }
+    finally { if (current === token.current) pending(false); }
+  }
+  function toggle() {
+    if (!expanded && !page && !loading) void load();
+    expand(!expanded);
+  }
+  return { page, loading, failed, expanded, toggle, load };
+}
+
+export interface EpisodeContext {
+  detail: LibrarySeries;
+  episodes: readonly LibraryEpisode[];
+  seasonId?: string;
+}
+export async function resolveEpisodeSource(client: Pick<ReturnType<typeof createLibraryHub>, 'seriesSeasons' | 'seasonEpisodes' | 'details'>,
+  movie: LibraryMovie, target: MergedSourceRef) {
+  const detail = await client.seriesSeasons(target.itemId, target.slotId);
+  const season = movie.seasonNumber === undefined ? undefined : detail.seasons.find(item => item.number === movie.seasonNumber);
+  const seasonId = detail.display === 'episodes' ? undefined : season?.id;
+  const episodes = await client.seasonEpisodes(target.itemId, seasonId, target.slotId);
+  const candidates = episodes.filter(ep => !ep.missing && (movie.seasonNumber === undefined || ep.seasonNumber === movie.seasonNumber));
+  const matched = movie.episodeNumber === undefined ? candidates.filter(ep => ep.title.trim().toLowerCase() === movie.title.trim().toLowerCase())
+    : candidates.filter(ep => ep.episodeNumber === movie.episodeNumber && ep.episodeNumberEnd === movie.episodeNumberEnd);
+  if (matched.length !== 1) throw new Error('response');
+  const next = await client.details(matched[0]!.id, undefined, target.slotId);
+  return { detail, episodes, seasonId, movie: next };
+}
+
+export async function followingEpisode(client: Pick<ReturnType<typeof createLibraryHub>, 'seriesSeasons' | 'seasonEpisodes'>,
+  current: LibraryMovie, context?: EpisodeContext) {
+  if (current.type !== 'episode' || !current.slotId || !current.seriesId && !context) return;
+  const detail = context?.detail ?? await client.seriesSeasons(current.seriesId!, current.slotId);
+  const seasonId = context ? context.seasonId : detail.display === 'episodes' ? undefined :
+    detail.seasons.find(season => season.number === current.seasonNumber)?.id;
+  const episodes = context?.episodes ?? await client.seasonEpisodes(detail.id, seasonId, current.slotId);
+  const index = episodes.findIndex(ep => ep.id === current.id);
+  if (index < 0) return;
+  const next = episodes.slice(index + 1).find(ep => !ep.missing);
+  if (next) return { detail, episodes, seasonId, next };
+  if (!seasonId || current.seasonNumber === 0) return;
+  const seasonIndex = detail.seasons.findIndex(season => season.id === seasonId);
+  if (seasonIndex < 0) return;
+  for (const season of detail.seasons.slice(seasonIndex + 1)) {
+    if (season.number === 0) continue;
+    const entries = await client.seasonEpisodes(detail.id, season.id, current.slotId);
+    const first = entries.find(ep => !ep.missing && ep.id !== current.id);
+    if (first) return { detail, episodes: entries, seasonId: season.id, next: first };
+  }
 }

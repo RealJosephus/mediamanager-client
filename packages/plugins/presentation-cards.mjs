@@ -137,7 +137,7 @@ function integer(value) { return typeof value === 'number' && Number.isSafeInteg
  * @returns {Card | undefined}
  */
 export function mediaCard(row, options) {
-  if (!row || row.PlayAccess === 'None' || row.IsPlaceHolder && !row.IsMissing) return;
+  if (!row || (row.PlayAccess === 'None' || row.IsPlaceHolder) && !row.IsMissing && row.LocationType !== 'Virtual') return;
   const id = checkedId(row.Id), { root } = options;
   const kind = options.kind ?? (Object.hasOwn(cardKinds, row.Type) ? cardKinds[row.Type] : row.IsFolder ? 'folder' : undefined);
   if (!kind) return;
@@ -161,7 +161,7 @@ export function mediaCard(row, options) {
     position: seconds(row.UserData?.PlaybackPositionTicks), duration: seconds(row.RunTimeTicks),
     activityAt: typeof activity === 'string' && Number.isFinite(Date.parse(activity)) ? new Date(activity).toISOString() : undefined,
     year: integer(row.ProductionYear), premiereDate: typeof row.PremiereDate === 'string' ? row.PremiereDate : undefined,
-    versionId: optionalId(row.MediaSourceId ?? row.UserData?.MediaSourceId ?? row.MediaSources?.[0]?.Id),
+    versionId: optionalId(row.UserData?.MediaSourceId ?? row.MediaSourceId ?? (!video ? row.MediaSources?.[0]?.Id : undefined)),
     parentId: optionalId(row.ParentId), seriesId, seasonId: optionalId(row.SeasonId), channelId: optionalId(row.ChannelId),
     seriesName: typeof row.SeriesName === 'string' ? row.SeriesName : undefined,
     seasonNumber, episodeNumber, episodeNumberEnd: integer(row.IndexNumberEnd),
