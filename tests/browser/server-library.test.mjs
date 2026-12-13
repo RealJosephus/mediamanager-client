@@ -1232,6 +1232,7 @@ async function playFromLibrary(t, engine, format) {
   }));
   const requests = [];
   let saved = 125000000, negotiations = 0, allowOriginal = true, stalledRead;
+  const resumedStop = Promise.withResolvers();
   const itemId = movies[40].Id;
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
@@ -1293,7 +1294,10 @@ async function playFromLibrary(t, engine, format) {
         ] : format.audio ? [{ Type: 'Audio', Index: 1, Codec: format.audio }] : [])],
       }] });
     } else if (url.pathname.startsWith('/media/Sessions/Playing')) {
-      if (url.pathname.endsWith('/Stopped')) saved = body.PositionTicks >= 290000000 ? 0 : body.PositionTicks;
+      if (url.pathname.endsWith('/Stopped')) {
+        saved = body.PositionTicks >= 290000000 ? 0 : body.PositionTicks;
+        if (negotiations === 2) resumedStop.resolve();
+      }
       res.writeHead(204).end();
     } else if (url.pathname === '/media/Sessions/Logout') res.writeHead(204).end();
     else json(404, {});
@@ -1418,6 +1422,9 @@ async function playFromLibrary(t, engine, format) {
     assert.ok(byPath('/stream').some(request => request.range?.startsWith('bytes=')));
     assert.deepEqual(byPath('/Sessions/Playing').map(request => request.body.PlayMethod), ['DirectPlay', 'DirectPlay']);
     assert.equal(byPath('/Sessions/Playing')[1].body.AudioStreamIndex, 2);
+    // Decoder teardown and the final HTTP report complete independently.
+    await Promise.race([resumedStop.promise, new Promise((_, reject) =>
+      setTimeout(() => reject(Error('Missing stop report for the resumed session')), 5000).unref())]);
     assert.equal(byPath('/Stopped').length, 2);
     const reads = byPath('/stream').length;
     allowOriginal = false;
