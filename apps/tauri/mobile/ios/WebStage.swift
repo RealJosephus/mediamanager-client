@@ -16,6 +16,9 @@ struct WebStageRequest: Decodable {
     let compiled: String?
     let initialization: String?
     let siteHosts: [String]?
+    struct AuthProbe: Decodable { let origin: String; let cookieNames: [String] }
+    let authProbe: AuthProbe?
+    let contentMode: String?
     let ruleCount: Int?
     let hours: Int?
     let backwards: Bool?
@@ -213,6 +216,7 @@ private func siteOrigin(_ url: URL?) -> String? {
     }
     var crashed = false
     let sites: [String]?
+    let probe: WebStageRequest.AuthProbe?
 
     func permits(_ address: URL?) -> Bool {
         guard let url = webURL(address), let name = url.host?.lowercased() else { return false }
@@ -224,7 +228,9 @@ private func siteOrigin(_ url: URL?) -> String? {
         }
     }
 
-    init(profile: String, partition: Partition, stage: WebStage, url: URL, initialization: String?, sites: [String]?) throws {
+    init(profile: String, partition: Partition, stage: WebStage, url: URL, initialization: String?,
+         sites: [String]?, contentMode: String?, probe: WebStageRequest.AuthProbe?) throws {
+        self.probe = probe
         self.profile = profile
         self.sites = sites
         self.stage = stage
@@ -232,7 +238,12 @@ private func siteOrigin(_ url: URL?) -> String? {
         let configuration = partition.configuration()
         let target = PageTarget()
         target.install(configuration.userContentController)
-        if sites != nil { configuration.defaultWebpagePreferences.preferredContentMode = .desktop }
+        switch contentMode ?? "auto" {
+        case "desktop", "hybrid-watch": configuration.defaultWebpagePreferences.preferredContentMode = .desktop
+        case "mobile": configuration.defaultWebpagePreferences.preferredContentMode = .mobile
+        case "auto": break
+        default: throw NativePlaybackError("Unknown web layout")
+        }
         if let source = initialization {
             guard source.utf8.count <= 16 * 1024 * 1024 else { throw NativePlaybackError("Script installation too large") }
             configuration.userContentController.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart,
@@ -308,7 +319,10 @@ private func siteOrigin(_ url: URL?) -> String? {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let url = webURL(navigationAction.request.url), permits(url), popups.count < 8,
-           stage?.allows(profile, webView.url ?? requested, popups: true) == true { popups.append(url.absoluteString) }
+           stage?.allows(profile, webView.url ?? requested, popups: true) == true {
+            if sites == nil { popups.append(url.absoluteString) }
+            else if !crashed && !webView.isHidden { webView.load(navigationAction.request) }
+        }
         return nil
     }
 
@@ -539,7 +553,7 @@ private func siteOrigin(_ url: URL?) -> String? {
             guard partition.ephemeral == info.ephemeral else { throw NativePlaybackError("Profile mode mismatch") }
             partitions[profile] = partition
             let item = try WebTab(profile: profile, partition: partition, stage: self, url: url, initialization: request.initialization,
-                                  sites: request.siteHosts)
+                                  sites: request.siteHosts, contentMode: request.contentMode, probe: request.authProbe)
             tabs[key] = item
             item.hide()
             applyFilter(item, url: url)
@@ -548,6 +562,24 @@ private func siteOrigin(_ url: URL?) -> String? {
             try present(request.pauseMedia == true ? "" : key, bounds: request.bounds, occluded: request.occluded == true)
         case "read":
             completion(.success(try tab(key).snapshot()))
+            return
+        case "authentication":
+            let item = try tab(key)
+            guard !item.crashed, item.sites != nil, let probe = item.probe, let url = URL(string: probe.origin),
+                  siteOrigin(url) == probe.origin, item.permits(url), let host = url.host?.lowercased(),
+                  (1...8).contains(probe.cookieNames.count) else { completion(.success([:])); return }
+            let names = Set(probe.cookieNames)
+            item.view.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak item] cookies in
+                guard let item, !item.crashed else { completion(.success([:])); return }
+                let present = cookies.contains { cookie in
+                    let domain = cookie.domain.lowercased()
+                    let matches = domain == host || (domain.hasPrefix(".") &&
+                        (host == String(domain.dropFirst()) || host.hasSuffix(domain)))
+                    return matches && names.contains(cookie.name) && cookie.path == "/" &&
+                        (cookie.expiresDate.map { $0 > Date() } ?? true)
+                }
+                completion(.success(["authenticated": present]))
+            }
             return
         case "scriptExchange":
             let item = try tab(key)

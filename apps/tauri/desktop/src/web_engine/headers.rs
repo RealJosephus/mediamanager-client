@@ -36,20 +36,52 @@ fn user_agent(native: &str) -> Option<String> {
     (removed && !clean.is_empty()).then_some(clean)
 }
 
+#[cfg(any(windows, target_os = "linux", test))]
+fn layout_agent(native: &str, mobile: bool) -> Option<String> {
+    let clean = user_agent(native);
+    if !mobile {
+        return clean;
+    }
+    let base = clean.as_deref().unwrap_or(native);
+    let agent = match base.find('(').zip(base.find(')')) {
+        Some((start, end)) if start < end => {
+            format!("{}(Linux; Android){}", &base[..start], &base[end + 1..])
+        }
+        _ => base.to_owned(),
+    };
+    Some(if agent.contains(" Mobile ") {
+        agent
+    } else {
+        agent.replace(" Safari/", " Mobile Safari/")
+    })
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn configure(view: &super::WebView, mobile: bool) {
+    use wry::WebViewExtMacOS;
+    unsafe extern "C" {
+        fn mm_prefer_page_layout(view: *const std::ffi::c_void, mobile: bool);
+    }
+    let web = view.webview();
+    unsafe {
+        mm_prefer_page_layout(std::ptr::from_ref(&*web).cast(), mobile);
+    }
+}
+
 #[cfg(target_os = "linux")]
-pub(super) fn configure(view: &super::WebView) {
+pub(super) fn configure(view: &super::WebView, mobile: bool) {
     use webkit2gtk::{SettingsExt, WebViewExt};
     use wry::WebViewExtUnix;
     if let Some(settings) = view.webview().settings()
         && let Some(native) = settings.user_agent()
-        && let Some(clean) = user_agent(native.as_str())
+        && let Some(clean) = layout_agent(native.as_str(), mobile)
     {
         settings.set_user_agent(Some(&clean));
     }
 }
 
 #[cfg(windows)]
-pub(super) fn configure(view: &super::WebView) -> windows::core::Result<()> {
+pub(super) fn configure(view: &super::WebView, mobile: bool) -> windows::core::Result<()> {
     use webview2_com::{Microsoft::Web::WebView2::Win32::ICoreWebView2Settings2, take_pwstr};
     use windows::core::{HSTRING, Interface, PWSTR};
     use wry::WebViewExtWindows;
@@ -61,7 +93,7 @@ pub(super) fn configure(view: &super::WebView) -> windows::core::Result<()> {
             .cast::<ICoreWebView2Settings2>()?;
         let mut current = PWSTR::null();
         settings.UserAgent(&mut current)?;
-        if let Some(clean) = user_agent(&take_pwstr(current)) {
+        if let Some(clean) = layout_agent(&take_pwstr(current), mobile) {
             settings.SetUserAgent(&HSTRING::from(clean))?;
         }
     }
@@ -120,6 +152,10 @@ mod tests {
     fn keeps_native_products_and_removes_only_embedder_labels() {
         let engine = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/617.1 (KHTML, like Gecko) Version/18.0 Safari/617.1";
         assert_eq!(user_agent(engine), None);
+        assert_eq!(layout_agent(engine, false), None);
+        let mobile = layout_agent(engine, true).unwrap();
+        assert!(mobile.contains("Mobile Safari/617.1"));
+        assert!(!mobile.contains("X11"));
         assert_eq!(
             user_agent(&format!("{engine} Wry/1.2 MediaManager/0.1.0")).as_deref(),
             Some(engine)

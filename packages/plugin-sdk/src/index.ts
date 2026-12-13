@@ -969,7 +969,14 @@ export interface WebEngineProfile {
 export type WebContentMode = 'auto' | 'mobile' | 'desktop' | 'hybrid-watch';
 export interface PageMatch { query: string; found?: boolean; current?: number; total?: number }
 
+export interface WebAuthProbe {
+  origin: string;
+  cookieNames: readonly string[];
+}
+
 export interface WebEngineTabViewport {
+  /** Presence only, scoped to this view's site and profile. */
+  authenticated?: boolean | 'unknown';
   matches?: PageMatch;
   activeScriptCount?: number;
   sleeping?: boolean;
@@ -1022,6 +1029,7 @@ export interface WebDataRemoval {
 }
 
 export interface WebEngineController {
+  readonly defaultContentMode?: 'mobile' | 'desktop';
   readonly backend: WebEngineBackendKind;
   readonly namedProfiles: boolean;
   readonly privateProfiles: boolean;
@@ -1038,7 +1046,7 @@ export interface WebEngineController {
   listDownloads(profileId: string): Promise<readonly WorkspaceDownloadItem[]>;
   downloadFiles?(profileId: string, ids: readonly string[]): Promise<readonly WorkspaceDownloadFile[]>;
   forgetDownload(profileId: string, id: string): Promise<void>;
-  openTab(input: { profileId?: string; url: string }): Promise<WebEngineTabViewport>;
+  openTab(input: { profileId?: string; url: string; contentMode?: WebContentMode; originalPage?: boolean }): Promise<WebEngineTabViewport>;
   navigateTab(tabId: string, url: string): Promise<WebEngineTabViewport>;
   readTab(tabId: string): Promise<{ view: WebEngineTabViewport; popups: readonly string[];
     contextMenu?: { link?: string; media?: string } }>;
@@ -1326,6 +1334,7 @@ export interface PluginManifest {
   /** Optional source picture aspect requirement of a spatial-depth model, width then height. */
   sourceAspectRatio?: readonly [number, number];
   webMatches?: readonly WebViewportMatchRule[];
+  authProbe?: WebAuthProbe;
   uiSchema?: UiSchemaDocument;
 }
 
@@ -1614,6 +1623,26 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
           }
         }
       }
+    }
+  }
+  if (raw.authProbe !== undefined) {
+    const probe = raw.authProbe;
+    const origin = isPlainRecord(probe) ? probe.origin : undefined;
+    const names = isPlainRecord(probe) ? probe.cookieNames : undefined;
+    if (raw.slot !== 'workspace' || !hasWebEngineCapability || !isPlainRecord(probe)
+      || Object.keys(probe).some(key => key !== 'origin' && key !== 'cookieNames')
+      || typeof origin !== 'string' || !/^https:\/\/[a-z0-9.-]{1,253}$/.test(origin)
+      || !HTTPS_MATCH_PATTERN_RE.test(origin + '/*') || !Array.isArray(raw.webMatches)
+      || !raw.webMatches.some(rule => isPlainRecord(rule) && Array.isArray(rule.matches)
+        && rule.matches.some(pattern => {
+          if (typeof pattern !== 'string') return false;
+          const host = pattern.slice(8).split('/')[0] ?? '';
+          const target = origin.slice(8);
+          return host.startsWith('*.') ? target === host.slice(2) || target.endsWith(host.slice(1)) : target === host;
+        }))
+      || !Array.isArray(names) || !names.length || names.length > 8 || new Set(names).size !== names.length
+      || names.some(name => typeof name !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(name))) {
+      errors.push('authProbe requires an allowed HTTPS site origin and one to eight distinct cookie names.');
     }
   }
   if (raw.uiSchema !== undefined) {

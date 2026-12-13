@@ -1,15 +1,17 @@
-import type { WebViewportMatchRule } from '@mediamanager/plugin-sdk';
+import type { WebAuthProbe, WebViewportMatchRule } from '@mediamanager/plugin-sdk';
 import { matchesPage, pattern, validateBody } from './userscript-metadata.ts';
 
 export interface ViewportPolicy {
   hosts: string[];
+  authProbe?: WebAuthProbe;
   initialization: string;
   accepts(address: string): boolean;
 }
 
 /** Compiled only for the owning workspace. Top-level navigation is restricted
  * to the HTTPS sites, while each asset has its own narrower path rules. */
-export async function compileViewportPolicy(rules: readonly WebViewportMatchRule[], read: (path: string) => Promise<string>): Promise<ViewportPolicy> {
+export async function compileViewportPolicy(rules: readonly WebViewportMatchRule[], read: (path: string) => Promise<string>,
+  authProbe?: WebAuthProbe): Promise<ViewportPolicy> {
   const hosts = new Set<string>();
   const programs: string[] = [];
   for (const rule of rules) {
@@ -41,7 +43,7 @@ export async function compileViewportPolicy(rules: readonly WebViewportMatchRule
     + 'if (window !== window.top || location.protocol !== "https:" || location.port) return;\n'
     + 'const address = new URL(location.href);\n' + programs.join('\n') + '\n})(' + matchesPage.toString() + ');';
   validateBody(initialization);
-  return {
+  const policy: ViewportPolicy = {
     hosts: [...hosts],
     initialization,
     accepts(address) {
@@ -51,4 +53,12 @@ export async function compileViewportPolicy(rules: readonly WebViewportMatchRule
       return false;
     },
   };
+  if (authProbe) {
+    const { origin, cookieNames } = authProbe;
+    if (!policy.accepts(origin) || new URL(origin).origin !== origin || origin.includes('*')
+      || !cookieNames.length || cookieNames.length > 8 || new Set(cookieNames).size !== cookieNames.length
+      || cookieNames.some(name => !/^[a-zA-Z0-9_-]{1,128}$/.test(name))) throw Error('Invalid site authentication policy');
+    policy.authProbe = { origin, cookieNames: [...cookieNames] };
+  }
+  return policy;
 }

@@ -158,3 +158,29 @@ bool mm_can_download_target(void) {
     if (@available(macOS 11.3, *)) return true;
     return false;
 }
+
+void mm_check_profile(const void *view, const char *origin, const char *names,
+                      void *context, void (*done)(void *, bool)) {
+    WKWebView *webView = (__bridge WKWebView *)view;
+    NSString *host = [NSURL URLWithString:[NSString stringWithUTF8String:origin]].host.lowercaseString;
+    NSSet *keys = [NSSet setWithArray:[[NSString stringWithUTF8String:names] componentsSeparatedByString:@","]];
+    [webView.configuration.websiteDataStore.httpCookieStore getAllCookies:^(NSArray<NSHTTPCookie *> *cookies) {
+        for (NSHTTPCookie *cookie in cookies) {
+            NSString *domain = cookie.domain.lowercaseString;
+            BOOL matches = [host isEqualToString:domain] || ([domain hasPrefix:@"."] &&
+                ([host isEqualToString:[domain substringFromIndex:1]] || [host hasSuffix:domain]));
+            if (matches && [keys containsObject:cookie.name] && [cookie.path isEqualToString:@"/"] &&
+                (!cookie.expiresDate || cookie.expiresDate.timeIntervalSinceNow > 0)) {
+                done(context, true);
+                return;
+            }
+        }
+        done(context, false);
+    }];
+}
+
+void mm_prefer_page_layout(const void *view, bool mobile) {
+    WKWebView *webView = (__bridge WKWebView *)view;
+    webView.configuration.defaultWebpagePreferences.preferredContentMode =
+        mobile ? WKContentModeMobile : WKContentModeDesktop;
+}

@@ -6,6 +6,141 @@ use serde_json::{Value, json};
 
 pub(super) type Sender = tauri::async_runtime::Sender<Reply>;
 
+#[derive(Deserialize, Clone)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Probe {
+    origin: String,
+    cookie_names: Vec<String>,
+}
+
+impl Probe {
+    pub(super) fn allowed(&self, sites: Option<&[String]>) -> bool {
+        sites.is_some()
+            && super::within_site(&self.origin, sites)
+            && tauri::Url::parse(&self.origin)
+                .is_ok_and(|url| url.origin().ascii_serialization() == self.origin)
+            && !self.origin.contains('*')
+            && (1..=8).contains(&self.cookie_names.len())
+            && self.cookie_names.iter().all(|n| {
+                (1..=128).contains(&n.len())
+                    && n.bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+            })
+    }
+}
+
+// Read only names in this partition. Never send a cookie or its value over IPC.
+#[cfg(target_os = "linux")]
+pub(super) fn authentication(view: &WebView, probe: Probe, tx: Sender) -> Result<(), String> {
+    use webkit2gtk::{CookieManagerExt, WebViewExt, WebsiteDataManagerExt, gio};
+    use wry::WebViewExtUnix;
+    let manager = view
+        .webview()
+        .website_data_manager()
+        .and_then(|store| store.cookie_manager())
+        .ok_or("Missing cookie manager")?;
+    let Probe {
+        origin,
+        cookie_names,
+    } = probe;
+    manager.cookies(&origin, None::<&gio::Cancellable>, move |cookies| {
+        let reply = cookies
+            .map(|cookies| {
+                let present = cookies.into_iter().any(|mut c| {
+                    c.name()
+                        .is_some_and(|name| cookie_names.iter().any(|key| key == name.as_str()))
+                });
+                json!({"authenticated": present})
+            })
+            .map_err(error);
+        let _ = tx.try_send(reply);
+    });
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(super) fn authentication(view: &WebView, probe: Probe, tx: Sender) -> Result<(), String> {
+    use webview2_com::{
+        GetCookiesCompletedHandler, Microsoft::Web::WebView2::Win32::ICoreWebView2_2, take_pwstr,
+    };
+    use windows::core::{HSTRING, Interface, PWSTR};
+    use wry::WebViewExtWindows;
+    let Probe {
+        origin,
+        cookie_names,
+    } = probe;
+    unsafe {
+        let manager = view
+            .controller()
+            .CoreWebView2()
+            .map_err(error)?
+            .cast::<ICoreWebView2_2>()
+            .map_err(error)?
+            .CookieManager()
+            .map_err(error)?;
+        manager
+            .GetCookies(
+                &HSTRING::from(origin),
+                &GetCookiesCompletedHandler::create(Box::new(move |result, list| {
+                    let present = (|| -> windows::core::Result<bool> {
+                        result?;
+                        if let Some(list) = list {
+                            let mut count = 0;
+                            list.Count(&mut count)?;
+                            for index in 0..count {
+                                let mut name = PWSTR::null();
+                                list.GetValueAtIndex(index)?.Name(&mut name)?;
+                                if cookie_names.contains(&take_pwstr(name)) {
+                                    return Ok(true);
+                                }
+                            }
+                        }
+                        Ok(false)
+                    })();
+                    let _ = tx.try_send(
+                        present
+                            .map(|found| json!({"authenticated": found}))
+                            .map_err(error),
+                    );
+                    Ok(())
+                })),
+            )
+            .map_err(error)
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn authentication(view: &WebView, probe: Probe, tx: Sender) -> Result<(), String> {
+    use std::ffi::{CString, c_char, c_void};
+    use wry::WebViewExtMacOS;
+    unsafe extern "C" {
+        fn mm_check_profile(
+            view: *const c_void,
+            origin: *const c_char,
+            names: *const c_char,
+            context: *mut c_void,
+            done: extern "C" fn(*mut c_void, bool),
+        );
+    }
+    extern "C" fn done(context: *mut c_void, present: bool) {
+        let tx = unsafe { Box::from_raw(context.cast::<Sender>()) };
+        let _ = tx.try_send(Ok(json!({"authenticated": present})));
+    }
+    let origin = CString::new(probe.origin).map_err(error)?;
+    let names = CString::new(probe.cookie_names.join(",")).map_err(error)?;
+    let web = view.webview();
+    unsafe {
+        mm_check_profile(
+            std::ptr::from_ref(&*web).cast(),
+            origin.as_ptr(),
+            names.as_ptr(),
+            Box::into_raw(Box::new(tx)).cast(),
+            done,
+        );
+    }
+    Ok(())
+}
+
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 enum Kind {

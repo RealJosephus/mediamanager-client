@@ -10,6 +10,7 @@ export interface WebEngineTransport {
   clear(slotId: string): Promise<void>;
   namedProfiles: boolean;
   privateProfiles?: boolean;
+  defaultContentMode?: 'mobile' | 'desktop';
   downloadTargets?: WebEngineController['downloadTargets'];
   dataRemoval?: WebDataRemoval;
   documentScripts?(profile: WebEngineProfile, store: ScopedStorage): Promise<ScriptProfile>;
@@ -73,6 +74,7 @@ export function bindWebEngine(engine: WebEngineController, signal: AbortSignal,
     views.clear();
   }, { once: true });
   const granted: WebEngineController = {
+    defaultContentMode: engine.defaultContentMode,
     backend: engine.backend, namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
     dataRemoval: engine.dataRemoval, downloadTargets: engine.downloadTargets,
     setSitePermissions: (...args) => grant(() => engine.setSitePermissions(...args)),
@@ -130,6 +132,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
   const profiles = new Map<string, WebEngineProfile>();
   const stores = new Map<string, ScopedStorage>();
   const tabs = new Map<string, WebEngineTabViewport>();
+  const lastProbe = new Map<string, number>();
   const hits = new Map<string, { page: string; urls: Set<string> }>();
   const deniedDownloads = new Map<string, Set<string>>();
   const scriptProfiles = new Map<string, ScriptProfile>();
@@ -273,6 +276,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
   const paused = (profileId: string, url: string) => exceptions.get(profileId)?.has(new URL(url).hostname) ?? false;
   const controller: WebEngineController = {
     backend: 'system-webview',
+    defaultContentMode: transport.defaultContentMode ?? 'desktop',
     namedProfiles: transport.namedProfiles,
     privateProfiles: transport.privateProfiles === true,
     dataRemoval: removal,
@@ -332,6 +336,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
         for (const [id, view] of tabs) if (view.profileId === profileId) {
           transport.frames?.close(id);
           hits.delete(id);
+          lastProbe.delete(id);
           tabs.delete(id);
         }
         scriptProfiles.get(profileId)?.shutdown();
@@ -395,19 +400,25 @@ export async function createWebEngine(transport: WebEngineTransport) {
       }
       return { ...tab(tabId) };
     },
-    async openTab({ profileId = 'default', url }) {
+    async openTab({ profileId = 'default', url, contentMode = 'auto', originalPage = false }) {
+      if (!['auto', 'desktop', 'mobile', 'hybrid-watch'].includes(contentMode) ||
+          (!policy && (contentMode === 'hybrid-watch' || originalPage)) || typeof originalPage !== 'boolean') {
+        throw Error('Unsupported viewport layout');
+      }
+      const mode = contentMode === 'auto' ? controller.defaultContentMode : contentMode;
       const profile = profiles.get(profileId);
       if (!profile) throw Error('Unknown profile');
       await restoreExceptions(profileId);
       const tabId = crypto.randomUUID().replaceAll('-', '');
-      const view = { tabId, profileId, url: destination(url), title: '', loading: true,
+      const view: WebEngineTabViewport = { tabId, profileId, contentMode: mode,
+        authenticated: policy?.authProbe ? 'unknown' : undefined, url: destination(url), title: '', loading: true,
         canGoBack: false, canGoForward: false, adblockPaused: paused(profileId, url), scriptsPaused: false };
       const owner = transport.documentScripts && await scripts(profileId);
       view.scriptsPaused = owner?.paused(view.url) ?? false;
       const program = owner?.prepare(tabId);
       await transport.request({ operation: 'open', tabId, profile: { id: profileId, ephemeral: profile.ephemeral },
-        url: view.url, siteHosts: policy?.hosts,
-        initialization: [transport.frames?.initialization, program?.initialization, policy?.initialization].filter(Boolean).join('\n') || undefined });
+        url: view.url, siteHosts: policy?.hosts, contentMode: mode, authProbe: policy?.authProbe,
+        initialization: [transport.frames?.initialization, program?.initialization, originalPage ? undefined : policy?.initialization].filter(Boolean).join('\n') || undefined });
       try { program?.start(); }
       catch (reason) { await transport.request({ operation: 'close', tabId }); throw reason; }
       tabs.set(tabId, view);
@@ -415,6 +426,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
     },
     async navigateTab(tabId, url) {
       hits.delete(tabId);
+      lastProbe.delete(tabId);
       const view = { ...tab(tabId), url: destination(url), title: '', loading: true, video: undefined };
       view.adblockPaused = paused(view.profileId, view.url);
       view.scriptsPaused = scriptProfiles.get(view.profileId)?.paused(view.url) ?? false;
@@ -437,6 +449,16 @@ export async function createWebEngine(transport: WebEngineTransport) {
       view.adblockPaused = paused(view.profileId, view.url);
       const owner = scriptProfiles.get(view.profileId);
       view.scriptsPaused = owner?.paused(view.url) ?? false;
+      if (policy?.authProbe) {
+        if (state.crashed || state.loading) {
+          view.authenticated = 'unknown';
+          lastProbe.delete(tabId);
+        } else if (old.url !== view.url || Date.now() >= (lastProbe.get(tabId) ?? 0)) {
+          const result = await transport.request<{ authenticated?: unknown }>({ operation: 'authentication', tabId }).catch(() => undefined);
+          view.authenticated = typeof result?.authenticated === 'boolean' ? result.authenticated : 'unknown';
+          lastProbe.set(tabId, Date.now() + 3000);
+        } else view.authenticated = old.authenticated;
+      }
       view.activeScriptCount = state.crashed || state.loading ? 0 : owner?.activeScriptCount(view.url) ?? 0;
       if (state.crashed) owner?.close(tabId);
       if (transport.frames) {
@@ -444,6 +466,10 @@ export async function createWebEngine(transport: WebEngineTransport) {
           transport.frames.close(tabId);
           view.video = undefined;
         } else view.video = await transport.frames.inspect(tabId);
+      }
+      if (tabs.get(tabId) !== old) {
+        if (!tabs.has(tabId)) lastProbe.delete(tabId);
+        return { view: { ...tab(tabId) }, popups: [] };
       }
       tabs.set(tabId, view);
       const hit = !state.crashed && !state.loading && contextMenu ? {
@@ -469,6 +495,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
       transport.frames?.close(tabId);
       await transport.request({ operation: 'close', tabId });
       hits.delete(tabId);
+      lastProbe.delete(tabId);
       tabs.delete(tabId);
     },
     async hibernateInactiveProfiles(activeProfileId) {
@@ -478,6 +505,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
       for (const [id, view] of tabs) if (view.profileId !== activeProfileId) {
         transport.frames?.close(id);
         hits.delete(id);
+        lastProbe.delete(id);
         tabs.delete(id);
       }
     },

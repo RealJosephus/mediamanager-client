@@ -62,7 +62,7 @@ function load(file: string): WorkspacePlugin['openWorkspace'] {
     try {
       worker.postMessage({ port: port2, program: new URL(file, document.baseURI).href, metadata: { deviceId, locale, appVersion }, values,
         canFetch: !!context.fetch,
-        engine: engine && { backend: engine.backend, namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
+        engine: engine && { backend: engine.backend, defaultContentMode: engine.defaultContentMode, namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
           dataRemoval: engine.dataRemoval, downloadTargets: engine.downloadTargets,
           methods: [...methods.keys()] },
       } satisfies WorkspaceStart, [port2]);
@@ -143,13 +143,14 @@ export async function nativeWorkspaces(host: LibraryHost) {
         await stage?.open();
         signal.throwIfAborted();
         const viewportPolicy = item.manifest.webMatches && await (await import('@mediamanager/host-core/web-viewport'))
-          .compileViewportPolicy(item.manifest.webMatches, name => registry.readPluginTextAsset(pluginId, name));
+          .compileViewportPolicy(item.manifest.webMatches, name => registry.readPluginTextAsset(pluginId, name), item.manifest.authProbe);
         const video = stage && capabilities?.documentScripts && (await import('./viewport-frames')).viewportFrames(stage.exchange, signal);
         signal.throwIfAborted();
         const media = stage && video ? viewportMedia(stage.exchange) : undefined;
         const engine = stage && capabilities && await createWebEngine({
           frames: video && media ? { ...video.frames, initialization: media.initialization + '\n' + video.frames.initialization } : undefined,
           viewportPolicy,
+          defaultContentMode: Math.min(screen.width, screen.height) < 600 ? 'mobile' : 'desktop',
           request: stage.request,
           namedProfiles: capabilities.namedProfiles,
           privateProfiles: capabilities.privateProfiles,

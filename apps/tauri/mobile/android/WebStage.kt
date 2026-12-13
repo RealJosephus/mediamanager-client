@@ -149,7 +149,8 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         WebTransfers(host, partition(profile), profile) { allows(profile, it) }
     }
 
-    private fun isolated(profile: String, desktop: Boolean = false): WebView {
+    private fun isolated(profile: String, mode: String = "auto"): WebView {
+        require(mode in setOf("auto", "mobile", "desktop", "hybrid-watch"))
         check(profile !in closed)
         val name = partition(profile)
         val view = WebView(host)
@@ -158,7 +159,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             if (multipleProfiles) WebViewCompat.setProfile(view, name)
             val settings = view.settings
             val native = settings.userAgentString
-            val agent = WebIdentity.agent(native, desktop)
+            val agent = WebIdentity.agent(native, mode)
             if (agent.isNotBlank() && agent != native) settings.userAgentString = agent
             if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
                 try {
@@ -166,9 +167,9 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                     val brands = metadata.brandVersionList.filterNot { WebIdentity.hostBrand(it.brand) }
                     // An empty override selects system defaults. Do not invent a
                     // replacement product when a provider lacks engine branding.
-                    if (brands.isNotEmpty() && (desktop || brands.size != metadata.brandVersionList.size)) {
+                    if (brands.isNotEmpty() && (mode != "auto" || brands.size != metadata.brandVersionList.size)) {
                         val reduced = UserAgentMetadata.Builder(metadata)
-                            .setBrandVersionList(brands).setMobile(!desktop && metadata.isMobile).build()
+                            .setBrandVersionList(brands).setMobile(mode == "mobile" || (mode == "auto" && metadata.isMobile)).build()
                         WebSettingsCompat.setUserAgentMetadata(settings, reduced)
                     }
                 } catch (_: UnsupportedOperationException) {
@@ -212,8 +213,25 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         view.destroy()
     }
 
-    private inner class Tab(val profile: String, var requested: String, val sites: List<String>?) {
-        val view = isolated(profile, sites != null)
+    private inner class Tab(val profile: String, var requested: String, val sites: List<String>?,
+                            val mode: String, private val probe: JSONObject?) {
+        val view = isolated(profile, mode)
+
+        fun authentication(): JSObject {
+            val result = JSObject()
+            if (crashed || sites == null || probe == null) return result
+            val address = probe.getString("origin")
+            val names = probe.getJSONArray("cookieNames")
+            require(origin(address) == address && permits(address) && names.length() in 1..8)
+            val requestedNames = List(names.length()) { names.getString(it) }.toSet()
+            val cookies = if (multipleProfiles) WebViewCompat.getProfile(view).cookieManager else CookieManager.getInstance()
+            val present = cookies.getCookie(address).orEmpty().splitToSequence(';').any {
+                it.contains('=') && it.substringBefore('=').trim() in requestedNames
+            }
+            result.put("authenticated", present)
+            return result
+        }
+
         val pending = ArrayList<String>()
         var contextMenu: JSONObject? = null
         private var findResult: JSONObject? = null
@@ -406,7 +424,8 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 override fun onCreateWindow(source: WebView, dialog: Boolean, gesture: Boolean, result: Message): Boolean {
                     if (!gesture || pending.size >= 8 || popups.size >= 8 || !allows(profile, source.url ?: requested, true)) return false
                     val transport = result.obj as? WebView.WebViewTransport ?: return false
-                    val child = isolated(profile, sites != null)
+                    val child = isolated(profile, mode)
+                    val opener = document
                     popups.add(child)
                     fun release() {
                         if (popups.remove(child)) destroy(child)
@@ -415,8 +434,18 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                     child.settings.allowContentAccess = false
                     child.webViewClient = object : WebViewClient() {
                         private fun capture(url: String): Boolean {
-                            if (permits(url) && popups.contains(child) && pending.size < 8) pending.add(url)
-                            panel.post { release() }
+                            panel.post {
+                                if (popups.contains(child) && !crashed && document == opener && permits(url)) {
+                                    if (sites != null) {
+                                        if (tabs[visible] === this@Tab) {
+                                            requested = url
+                                            loading = true
+                                            view.loadUrl(url)
+                                        }
+                                    } else if (pending.size < 8) pending.add(url)
+                                }
+                                release()
+                            }
                             return true
                         }
                         override fun shouldOverrideUrlLoading(web: WebView, request: WebResourceRequest) = capture(request.url.toString())
@@ -583,7 +612,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 val url = data.getString("url")
                 require(allowed(url) && token.matches(key) && !tabs.containsKey(key) && !info.getBoolean("ephemeral"))
                 val sites = data.optJSONArray("siteHosts")?.let { list -> List(list.length()) { list.getString(it) } }
-                val item = Tab(info.getString("id"), url, sites)
+                val item = Tab(info.getString("id"), url, sites, data.optString("contentMode", "auto"), data.optJSONObject("authProbe"))
                 try {
                     require(item.permits(url))
                     item.hide()
@@ -593,6 +622,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 catch (error: Exception) { item.close(); throw error }
             }
             "read" -> return tabs.getValue(key).snapshot()
+            "authentication" -> return tab().authentication()
             "navigate" -> {
                 val url = data.getString("url")
                 require(tab().permits(url))

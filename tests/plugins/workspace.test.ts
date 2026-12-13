@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createMemoryBackend, createScopedStorage, type SourceFetch, type WebEngineController, type WorkspacePlugin } from '../../packages/plugin-sdk/src/index.ts';
+import { validatePluginManifest, createMemoryBackend, createScopedStorage, type SourceFetch, type WebEngineController, type WorkspacePlugin } from '../../packages/plugin-sdk/src/index.ts';
 import { createWebEngine, type WebEngineTransport } from '../../packages/host-core/src/web-engine.ts';
 import { createScriptProfile } from '../../packages/host-core/src/web-scripts.ts';
 import { compileViewportPolicy } from '../../packages/host-core/src/web-viewport.ts';
@@ -738,4 +738,49 @@ test('completed transfers are reconciled by handle, name and byte length after a
   assert.deepEqual(menu.downloads.map(row => row.status), ['completed', 'missing', 'missing', 'missing']);
   assert.deepEqual(menu.controls?.panel?.rows.map(row => row.actions.some(action => action.download)), [true, false, false, false]);
   await session.dispose();
+});
+
+test('only the declared site can probe its own profile and the engine relays presence alone', async () => {
+  const { manifest } = await portablePlugin('packages/plugins/source-bilibili/manifest.json');
+  const authProbe = { origin: 'https://account.example.org', cookieNames: ['site_session'] };
+  const webMatches = [{ matches: ['https://*.example.org/*'] }];
+  const valid = { ...manifest, webMatches, authProbe };
+  assert.ok(validatePluginManifest(valid).valid);
+  for (const patch of [
+    { origin: 'http://account.example.org' }, { origin: 'https://notexample.org' },
+    { origin: 'https://example.org/' }, { origin: 'https://*.example.org' }, { origin: 'https://example.org:443' },
+    { cookieNames: [] }, { cookieNames: ['bad=name'] }, { cookieNames: ['A', 'A'] }, { cookieNames: ['A; B'] },
+    { cookieNames: Array.from({ length: 9 }, (_, i) => String(i)) }, { extra: 'unexpected' },
+  ]) assert.equal(validatePluginManifest({ ...valid, authProbe: { ...authProbe, ...patch } }).valid, false);
+  assert.equal(validatePluginManifest({ ...valid, webMatches: undefined }).valid, false);
+  await assert.rejects(compileViewportPolicy(webMatches, async () => '', { ...authProbe, origin: 'https://other.example' }));
+  const { transport, pages, commands } = environment();
+  transport.viewportPolicy = await compileViewportPolicy(webMatches, async () => '', authProbe);
+  transport.defaultContentMode = 'mobile';
+  const send = transport.request;
+  let unavailable = false;
+  transport.request = async <T>(cmd: Record<string, unknown>) => {
+    if (cmd.operation !== 'authentication') return send<T>(cmd);
+    if (unavailable) throw Error('Closed');
+    assert.deepEqual(Object.keys(cmd).sort(), ['operation', 'tabId']);
+    return { authenticated: pages.get(String(cmd.tabId))?.profile === 'default', cookie: 'must stay native' } as T;
+  };
+  const { controller } = await createWebEngine(transport);
+  const url = 'https://example.org/';
+  const first = await controller.openTab({ url, ...{ authProbe: { origin: 'https://elsewhere.org' } } });
+  assert.equal(first.authenticated, 'unknown');
+  assert.equal(first.contentMode, 'mobile');
+  assert.deepEqual(commands[0]?.authProbe, authProbe);
+  const view = await controller.readTab(first.tabId);
+  assert.equal(view.view.authenticated, true);
+  assert.doesNotMatch(JSON.stringify(view), /cookie|must stay native|site_session/);
+  const named = await controller.ensureProfile('a'.repeat(32), { label: 'New' });
+  const second = await controller.openTab({ url, profileId: named.profileId, contentMode: 'hybrid-watch' });
+  assert.equal(second.contentMode, 'hybrid-watch');
+  assert.equal((await controller.readTab(second.tabId)).view.authenticated, false);
+  unavailable = true;
+  await controller.navigateTab(first.tabId, url + 'new');
+  assert.equal((await controller.readTab(first.tabId)).view.authenticated, 'unknown');
+  const browser = await createWebEngine({ ...transport, viewportPolicy: undefined });
+  await assert.rejects(browser.controller.openTab({ url, contentMode: 'hybrid-watch' }));
 });

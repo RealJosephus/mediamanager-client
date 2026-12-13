@@ -19,6 +19,14 @@ final class WebIdentity {
             || brand.equals("tauri") || brand.equals("wry") || brand.equals("mediamanager");
     }
 
+    static String agent(String supplied, String mode) {
+        String clean = agent(supplied, mode.equals("desktop") || mode.equals("hybrid-watch"));
+        if (mode.equals("mobile") && !clean.contains(" Mobile Safari/") && ANDROID.matcher(clean).find()) {
+            return clean.replace(" Safari/", " Mobile Safari/");
+        }
+        return clean;
+    }
+
     static String agent(String supplied, boolean desktop) {
         // Preserve the actual Chromium and WebKit versions supplied by this device.
         Matcher embedded = EMBEDDED.matcher(supplied);
@@ -26,7 +34,6 @@ final class WebIdentity {
             ? embedded.replaceAll("").replace(" Version/4.0 Chrome/", " Chrome/")
             : supplied;
         if (desktop) {
-            // Keep the existing desktop layout preference for site workspaces.
             agent = ANDROID.matcher(agent).replaceFirst("(X11; Linux x86_64)")
                 .replace(" Mobile Safari/", " Safari/");
         }

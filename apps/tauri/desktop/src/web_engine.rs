@@ -88,6 +88,11 @@ pub(super) enum Request {
         url: String,
         initialization: Option<String>,
         site_hosts: Option<Vec<String>>,
+        content_mode: Option<String>,
+        auth_probe: Option<data::Probe>,
+    },
+    Authentication {
+        tab_id: String,
     },
     ScriptExchange {
         tab_id: String,
@@ -260,6 +265,7 @@ fn named_stores() -> bool {
 
 #[derive(Default)]
 struct Events {
+    tab_id: String,
     document: Option<String>,
     title: String,
     loading: bool,
@@ -271,6 +277,7 @@ struct Events {
 
 struct Tab {
     view: Rc<WebView>,
+    auth_probe: Option<data::Probe>,
     site_hosts: Option<Vec<String>>,
     profile: String,
     events: Rc<RefCell<Events>>,
@@ -451,7 +458,7 @@ impl SystemWebViewBackend {
     }
 
     fn build(&mut self, window: &WebviewWindow, profile: &Profile) -> Result<Tab, String> {
-        self.build_with_script(window, profile, None, None)
+        self.build_with_script(window, profile, None, None, false)
     }
 
     fn build_with_script(
@@ -460,6 +467,7 @@ impl SystemWebViewBackend {
         profile: &Profile,
         initialization: Option<String>,
         site_hosts: Option<Vec<String>>,
+        mobile: bool,
     ) -> Result<Tab, String> {
         let key = self.key(&profile.id)?;
         if profile.ephemeral && profile.id == "default" {
@@ -518,6 +526,7 @@ impl SystemWebViewBackend {
         let loaded = filtering.clone();
         let sites = site_hosts.clone();
         let popup_sites = site_hosts.clone();
+        let popup_window = window.clone();
         let builder = WebViewBuilder::new_with_web_context(&mut slot.context)
             .with_visible(false)
             .with_focused(false)
@@ -543,7 +552,35 @@ impl SystemWebViewBackend {
                             |r| r.popups,
                         )
                     {
-                        state.popups.push(url);
+                        if popup_sites.is_some() {
+                            // Return to the engine before navigating the opener. The user
+                            // may have switched tabs or left the document in the meantime.
+                            let window = popup_window.clone();
+                            let id = state.tab_id.clone();
+                            let opener = state.document.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let _ = window.run_on_main_thread(move || {
+                                    ENGINE.with(|state| {
+                                        let Ok(engine) = state.try_borrow() else {
+                                            return;
+                                        };
+                                        if engine.visible.as_deref() != Some(&id) {
+                                            return;
+                                        }
+                                        if let Ok(tab) = engine.tab(&id)
+                                            && tab.events.borrow().document == opener
+                                            && !tab.events.borrow().crashed
+                                            && tab.site_hosts.is_some()
+                                            && within_site(&url, tab.site_hosts.as_deref())
+                                        {
+                                            let _ = tab.view.load_url(&url);
+                                        }
+                                    })
+                                });
+                            });
+                        } else {
+                            state.popups.push(url);
+                        }
                     }
                 }
                 wry::NewWindowResponse::Deny
@@ -671,9 +708,9 @@ impl SystemWebViewBackend {
             }
         }
         #[cfg(windows)]
-        headers::configure(&view).map_err(error)?;
-        #[cfg(target_os = "linux")]
-        headers::configure(&view);
+        headers::configure(&view, mobile).map_err(error)?;
+        #[cfg(not(windows))]
+        headers::configure(&view, mobile);
         menu::attach(&view, &events)?;
         #[cfg(target_os = "linux")]
         search.attach(&view);
@@ -681,6 +718,7 @@ impl SystemWebViewBackend {
         filtering.bind(&view)?;
         Ok(Tab {
             view,
+            auth_probe: None,
             site_hosts,
             profile: profile.id.clone(),
             events,
@@ -861,6 +899,8 @@ impl SystemWebViewBackend {
                 url,
                 initialization,
                 site_hosts,
+                content_mode,
+                auth_probe,
             } => {
                 let url = permitted_url(&url).ok_or("Enter an HTTP or HTTPS address")?;
                 if !key_valid(&tab_id) || self.tabs.contains_key(&tab_id) {
@@ -869,7 +909,22 @@ impl SystemWebViewBackend {
                 if !within_site(&url, site_hosts.as_deref()) {
                     return Err("Address outside workspace".into());
                 }
-                let tab = self.build_with_script(window, &profile, initialization, site_hosts)?;
+                if auth_probe
+                    .as_ref()
+                    .is_some_and(|p| !p.allowed(site_hosts.as_deref()))
+                {
+                    return Err("Invalid site authentication policy".into());
+                }
+                let mobile = match content_mode.as_deref() {
+                    Some("mobile") => true,
+                    Some("auto" | "desktop") | None => false,
+                    Some("hybrid-watch") if site_hosts.is_some() => false,
+                    _ => return Err("Unsupported content mode".into()),
+                };
+                let mut tab =
+                    self.build_with_script(window, &profile, initialization, site_hosts, mobile)?;
+                tab.auth_probe = auth_probe;
+                tab.events.borrow_mut().tab_id = tab_id.clone();
                 tab.suspend(true)?;
                 tab.events.borrow_mut().requested_url = url.clone();
                 tab.events.borrow_mut().loading = true;
@@ -883,6 +938,14 @@ impl SystemWebViewBackend {
                 pause_media,
             } => return self.present(window, tab_id.filter(|_| !pause_media), bounds, occluded),
             Read { tab_id } => return self.tab(&tab_id)?.snapshot(),
+            Authentication { tab_id } => {
+                let tab = self.tab(&tab_id)?;
+                if tab.events.borrow().crashed {
+                    return Err("Closed viewport".into());
+                }
+                let probe = tab.auth_probe.clone().ok_or("Missing site policy")?;
+                data::authentication(&tab.view, probe, tx)?;
+            }
             ScriptExchange { tab_id, text } => {
                 let tab = self.tab(&tab_id)?;
                 if tab.events.borrow().crashed || text.len() > 512 * 1024 {
@@ -1112,6 +1175,7 @@ pub(super) async fn web_engine(window: WebviewWindow, request: Request) -> Reply
                 let deferred = matches!(
                     request,
                     Request::WebDataSites { .. }
+                        | Request::Authentication { .. }
                         | Request::ScriptExchange { .. }
                         | Request::ClearWebData { .. }
                         | Request::SetFilterRules { .. }
