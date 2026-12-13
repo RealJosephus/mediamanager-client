@@ -1,3 +1,4 @@
+import { renderDesignTokenStylesheet } from '@mediamanager/design-tokens';
 import { i18n, textDirection } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useRef, useState } from 'react';
@@ -247,6 +248,10 @@ function PlayerApp() {
     </main>
   </div>;
 }
+
+const themeStyles = document.createElement('style');
+themeStyles.textContent = renderDesignTokenStylesheet();
+document.head.append(themeStyles);
 
 function updateDocumentLanguage() {
   const language = i18n.resolvedLanguage ?? i18n.language;

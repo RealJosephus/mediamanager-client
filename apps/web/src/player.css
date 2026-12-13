@@ -18,7 +18,9 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 [aria-busy="true"] button:disabled { cursor: wait; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible, a:focus-visible { outline: 2px solid white; outline-offset: 4px; }
 summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
-button svg { width: 20px; height: 20px; flex: none; }
+.icon { display: block; flex: none; }
+[dir=rtl] .icon.directional { transform: scaleX(-1); }
+.time, time { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .app { min-height: 100dvh; padding: 0 max(env(safe-area-inset-right), 5vw) max(env(safe-area-inset-bottom), 24px) max(env(safe-area-inset-left), 5vw); }
 .app.dragging { outline: 2px solid #e5e5ea; outline-offset: -6px; }
 .top { min-height: 72px; padding-top: env(safe-area-inset-top); display: flex; gap: 12px; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--color-line); }
@@ -45,7 +47,7 @@ button svg { width: 20px; height: 20px; flex: none; }
 .audio-options input { width: 6rem; margin-inline-start: .5rem; }
 .empty { max-width: 720px; margin: clamp(75px, 20dvh, 240px) auto 0; text-align: center; }
 .empty-symbol { display: grid; place-items: center; margin: 0 auto 28px; width: 68px; height: 68px; background: #1a1a1c; border-radius: 16px; }
-.empty-symbol svg { width: 33px; height: 33px; }
+.empty-symbol svg { width: 32px; height: 32px; }
 h1 { font-weight: 600; line-height: 1.08; letter-spacing: -.045em; overflow-wrap: anywhere; }
 .empty h1 { font-size: clamp(2.4rem, 5vw, 4.6rem); }
 .empty p { margin: 18px 0 32px; font-size: 17px; color: var(--color-secondary-ink); line-height: 1.6; }
@@ -121,7 +123,7 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .engine-surface > svg { position: absolute; inset: 0; pointer-events: none; }
 .start, .controls button { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; }
 .start { position: absolute; inset: 0; margin: auto; width: 64px; height: 64px; background: #242426; }
-.start svg { width: 26px; height: 26px; }
+.start svg { width: 32px; height: 32px; }
 .controls { --edge-gap: 12px; position: absolute; z-index: 1; bottom: max(var(--edge-gap), var(--safe-bottom)); left: max(var(--edge-gap), var(--safe-left)); right: max(var(--edge-gap), var(--safe-right)); display: flex; align-items: center; gap: .5rem; border-radius: 16px; padding: 3px 6px; background: #0a0a0ad9; }
 .controls button:hover { background: #333336; }
 @media (prefers-reduced-motion: no-preference) {
@@ -247,14 +249,18 @@ aside button[aria-current] { background: #1d1d1f; }
 .book-reader.expanded { position: fixed; inset: 0; z-index: 20; background: var(--paper); isolation: isolate; overflow: hidden; }
 .book-reader.expanded .reader-surface { height: 100%; min-height: 0; }
 .book-reader.expanded > :is(.library-heading, .reader-controls, .error) {
-  position: absolute; z-index: 1; inset-inline: 0; margin: 0; background: #0a0a0ae8; color: #f5f5f7;
+  position: absolute; z-index: 1; inset-inline: 0; margin: 0; background: var(--mm-canvas); color: var(--mm-ink);
   padding: .65rem max(12px, var(--safe-right)) .65rem max(12px, var(--safe-left));
 }
 .book-reader.expanded .library-heading { top: 0; padding-top: max(10px, env(safe-area-inset-top, 0px), var(--host-top, 0px)); }
 .book-reader.expanded .library-heading h1 { font-size: 1.15rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .book-reader.expanded .reader-controls { bottom: 0; padding-bottom: max(10px, var(--safe-bottom)); max-height: 46%; overflow: auto; justify-content: center; }
 .book-reader.expanded .reader-controls .choice-list { position: static; max-width: 100%; }
-.book-reader.expanded .error { top: 42%; color: #fca5a5; }
+.book-reader.expanded .error { top: 42%; color: var(--mm-status-err-fg); }
+.book-reader.expanded:is([data-theme=light], [data-theme=sepia]) { color-scheme: light; }
+.book-reader.expanded .secondary { color: var(--mm-ink); background: var(--mm-surface-1); border: 1px solid var(--mm-hairline); }
+.book-reader.expanded .secondary:is(:hover, [aria-pressed=true]) { color: var(--mm-canvas); background: var(--mm-ink); }
+.book-reader.expanded :focus-visible { outline-color: var(--mm-ink); }
 .book-reader.inactive .reader-surface, .book-reader.inactive .reader-surface * { cursor: none; }
 .book-reader.inactive > :is(.library-heading, .reader-controls):not(:has(:focus-visible, input:focus, [role=listbox])) { opacity: 0; pointer-events: none; }
 @media (max-width: 540px) {

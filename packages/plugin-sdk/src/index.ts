@@ -994,8 +994,17 @@ export interface WorkspaceDownloadItem {
   startedAt?: number;
 }
 
+export const workspaceIconIds = [
+  'home', 'back', 'forward', 'reload', 'stop', 'search', 'close', 'plus', 'tabs', 'bookmark', 'bookmark-filled',
+  'history', 'download', 'find', 'shield', 'shield-off', 'script', 'desktop', 'mobile', 'theater', 'shader',
+  'vr-headset', 'user', 'incognito', 'trash', 'settings', 'more', 'external', 'lock', 'unlock', 'warning',
+  'play', 'book-open', 'copy', 'folder', 'filter',
+] as const;
+export type WorkspaceIconId = typeof workspaceIconIds[number];
+
 /** Data-only controls. Only the owning plugin interprets actions and field names. */
 export interface WorkspaceAction {
+  icon?: WorkspaceIconId;
   id: string;
   label: string;
   payload?: Readonly<Record<string, unknown>>;

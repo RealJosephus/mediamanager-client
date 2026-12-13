@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { workspaceIconIds } from '../../packages/plugin-sdk/src/index.ts';
+import { readingColors } from '../../packages/app-state/src/reading.ts';
 import {
-  buildCssVariables, colors, contrastRatio, renderDesignTokenStylesheet, rounded, spacing, tvDesignTokens, typography,
+  icons, isIconName, mediaGrid, viewportClass, buildCssVariables, colors, contrastRatio, renderDesignTokenStylesheet, rounded, spacing, tvDesignTokens, typography,
 } from '../../packages/design-tokens/src/index.ts';
 
 test('neutral dark, light, and sepia token pairs meet WCAG 2.1 AA contrast and video void zero-radius rules', () => {
@@ -47,4 +49,41 @@ test('generates dark, light, sepia CSS variable blocks with reduced-motion guard
   assert.ok(css.includes('[data-theme="light"]'));
   assert.ok(css.includes('[data-theme="sepia"]'));
   assert.ok(css.includes('prefers-reduced-motion: reduce'));
+});
+test('all semantic workspace actions resolve to safe geometry and only navigation mirrors', () => {
+  for (const id of workspaceIconIds) assert.equal(isIconName(id), true, id);
+  for (const id of ['constructor', '__proto__', '<svg>', {}, null, undefined]) assert.equal(isIconName(id), false);
+  for (const [id, icon] of Object.entries(icons)) {
+    assert.equal(icon.viewBox, '0 0 24 24');
+    assert.ok(icon.paths.length);
+    for (const path of icon.paths) assert.match(path, /^[Mm][MmLlHhVvCcQqSsTtAaZz0-9., +\-]+$/);
+    if (['play', 'pause', 'next', 'previous'].includes(id)) assert.ok(icon.filled);
+    assert.equal(!!icon.rtlMirror, ['back', 'forward', 'external', 'arrow-left', 'arrow-right', 'external-link',
+      'chevron-left', 'chevron-right', 'panel-left', 'panel-right', 'reply', 'list-tree'].includes(id), id);
+  }
+});
+
+test('TV supplies the full type scale without inheriting desktop leading and the paper differs from its toolbar', () => {
+  assert.deepEqual(Object.keys(typography.tv).sort(), Object.keys(typography).filter(name => name !== 'tv').sort());
+  assert.deepEqual([typography.tv.heroDisplay.lineHeight, typography.tv.railHeading.lineHeight, typography.tv.cardTitle.lineHeight,
+    typography.tv.bodyMd.lineHeight, typography.tv.buttonLabel.lineHeight], [1.06, 1.22, 1.3, 1.5, 1.15]);
+  assert.equal(typography.tv.readerSerif.fontSizePx, 24);
+  assert.equal(readingColors('sepia').paper, colors.sepia.surface1);
+  assert.notEqual(readingColors('sepia').paper, buildCssVariables('sepia')['--mm-canvas']);
+});
+
+test('grid sizing observes viewport tiers, usable width, rail collapse and the 10-foot layout', () => {
+  assert.deepEqual([639, 640, 1023, 1024, 1439, 1440].map(viewportClass),
+    ['compact', 'medium', 'medium', 'expanded', 'expanded', 'wide']);
+  assert.equal(mediaGrid(354, 'poster').columnWidth, 151);
+  assert.equal(mediaGrid(379, 'poster').columns, 2);
+  assert.equal(mediaGrid(380, 'poster').columnWidth, 316 / 3);
+  assert.equal(mediaGrid(380, 'poster', { indexRail: 48 }).indexRail, 0);
+  assert.equal(mediaGrid(320, 'poster', { safeInsets: 90 }).columns, 1);
+  assert.equal(mediaGrid(1279, 'poster', { pinned: true }).columns, 7);
+  assert.equal(mediaGrid(1280, 'poster', { pinned: true }).columns, 5);
+  assert.equal(mediaGrid(1280, 'poster', { pinned: true, adjust: 1 }).columns, 6);
+  assert.equal(mediaGrid(1440, 'poster').columns, 8);
+  assert.deepEqual((['poster', 'landscape', 'square'] as const).map(shape =>
+    mediaGrid(1920, shape, { television: true, adjust: -1 }).columns), [6, 4, 5]);
 });

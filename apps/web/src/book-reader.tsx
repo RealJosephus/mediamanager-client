@@ -261,7 +261,7 @@ export default function BookReader({ book, source, release, back }: {
   }
   if (reader?.mode === 'epub') collect(reader.book.toc);
   return <article ref={stage} className={'book-reader' + (expanded ? ' expanded' : '') + (inactive ? ' inactive' : '')}
-    data-paper={theme} style={{ '--paper': paper, '--paper-ink': ink } as CSSProperties}
+    data-paper={theme} data-theme={expanded ? theme : 'dark'} style={{ '--paper': paper, '--paper-ink': ink } as CSSProperties}
     aria-busy={busy} onKeyDown={event => keyboard.current(event.nativeEvent)}>
     <header className="library-heading">
       <button className="secondary" disabled={exiting} onClick={() => void exit()}>{t('library:backToBooks')}</button>

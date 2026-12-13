@@ -4,7 +4,7 @@ export const readingThemes = ['light', 'sepia', 'dark'] as const;
 export type ReadingTheme = ThemePolarity;
 
 export function readingColors(theme: ReadingTheme) {
-  return { paper: theme === 'light' ? colors.light.surface1 : colors[theme].canvas, ink: colors[theme].ink };
+  return { paper: theme === 'dark' ? colors.dark.canvas : colors[theme].surface1, ink: colors[theme].ink };
 }
 
 export function pageSpread(page: number, count: number, paired: boolean) {

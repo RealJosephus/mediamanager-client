@@ -1,0 +1,51 @@
+export const breakpoints = { medium: 640, expanded: 1024, dockable: 1280, wide: 1440 } as const;
+
+export const chrome = {
+  compactBar: 48, mediumBar: 56, globalBar: 64, bottomBar: 56, drawer: 240,
+  playerDrawer: 360, miniPlayer: 58, tvRail: 72, touchTarget: 44, spatialTarget: 48,
+} as const;
+
+export type CardShape = 'poster' | 'landscape' | 'square';
+
+export function viewportClass(width: number) {
+  if (width < breakpoints.medium) return 'compact';
+  if (width < breakpoints.expanded) return 'medium';
+  return width < breakpoints.wide ? 'expanded' : 'wide';
+}
+
+// Each tuple holds minimum count, maximum count and target width in logical pixels.
+const grids = {
+  compact: { gap: 12, padding: 20, poster: [2, 3, 104], landscape: [1, 2, 200], square: [2, 3, 104] },
+  medium: { gap: 16, padding: 32, poster: [4, 5, 128], landscape: [2, 3, 272], square: [4, 5, 128] },
+  expanded: { gap: 20, padding: 64, poster: [6, 7, 144], landscape: [3, 4, 272], square: [5, 6, 164] },
+  wide: { gap: 20, padding: 64, poster: [8, 10, 144], landscape: [4, 6, 292], square: [7, 9, 164] },
+} as const;
+
+export function mediaGrid(width: number, shape: CardShape, options: {
+  television?: boolean; pinned?: boolean; safeInsets?: number; indexRail?: number; adjust?: -1 | 0 | 1;
+} = {}) {
+  const size = viewportClass(width);
+  const { gap, padding, [shape]: [min, max, target] } = grids[size];
+  if (options.television) {
+    const columns = { poster: 6, landscape: 4, square: 5 }[shape];
+    const available = width - 2 * 68 - chrome.tvRail;
+    return { columns, columnWidth: (available - (columns - 1) * 20) / columns, gap: 20, padding: 68, indexRail: 0 };
+  }
+  const docked = options.pinned && width >= breakpoints.dockable;
+  const offset = docked && shape === 'poster' ? 1 : 0;
+  const available = Math.max(0, width - padding * 2 - (options.safeInsets ?? 0) - (docked ? chrome.drawer : 0));
+  let indexRail = options.indexRail ?? 0;
+  function count() {
+    const fit = size === 'compact' && shape === 'poster' ? (width < 380 ? 2 : 3)
+      : Math.floor((available - indexRail + gap) / (target + gap));
+    const clamp = (n: number) => Math.min(max - offset, Math.max(min - offset, n));
+    return clamp(clamp(fit) + (options.adjust ?? 0));
+  }
+  let columns = count();
+  if (indexRail && available - indexRail + gap < columns * (96 + gap)) {
+    indexRail = 0;
+    columns = count();
+  }
+  columns = Math.max(1, Math.min(columns, Math.floor((available - indexRail + gap) / (96 + gap))));
+  return { columns, columnWidth: (available - indexRail - (columns - 1) * gap) / columns, gap, padding, indexRail };
+}

@@ -32,15 +32,9 @@ export function useIdleControls(playingTitle: string | null | undefined) {
   return { stage, inactive, wake: show };
 }
 
-type IconName = 'folder' | 'play' | 'pause' | 'previous' | 'next' | 'expand' | 'close' | 'film' | 'check' | 'down';
-export function Icon({ name }: { name: IconName }) {
-  const paths = { folder: 'M3 7V5h6l2 2h10v12H3z', play: 'm8 5 11 7-11 7z', pause: 'M8 5v14M16 5v14',
-    previous: 'M6 5v14m12-14L8 12l10 7z', next: 'M18 5v14M6 5l10 7-10 7z',
-    expand: 'M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5', close: 'm6 6 12 12M18 6 6 18',
-    check: 'm5 12 4 4 10-10', down: 'm6 9 6 6 6-6',
-    film: 'M3 5h18v14H3zM7 5v14M17 5v14M3 9h4m-4 6h4m10-6h4m-4 6h4' };
-  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;
-}
+import { Icon } from './icon';
+export { Icon } from './icon';
+
 export interface TransportState {
   time: number;
   duration: number;
@@ -260,11 +254,11 @@ export function Transport(props: Props) {
   const t = useMessages();
   const playLabel = state.ended ? t('common:replay') : state.paused ? t('common:play') : t('common:pause');
   return <div className="controls" ref={toolbar}>
-    <button aria-label={playLabel} aria-keyshortcuts="Space K MediaPlayPause" onClick={onToggle}><Icon name={state.paused || state.ended ? 'play' : 'pause'} /></button>
+    <button title={playLabel} aria-label={playLabel} aria-keyshortcuts="Space K MediaPlayPause" onClick={onToggle}><Icon name={state.paused || state.ended ? 'play' : 'pause'} size={24} /></button>
     <span className="time">{formatPlaybackTime(state.time)}</span>
     <SeekBar state={state} mediaId={mediaId} video={video} chapters={chapters} timelinePreview={timelinePreview} cuePreview={cuePreview} onSeek={onSeek} />
     <span className="time">{formatPlaybackTime(state.duration > 0 ? state.duration : NaN)}</span>
-    <button aria-keyshortcuts="F" aria-label={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} onClick={onFull}><Icon name="expand" /></button>
-    <button aria-label={t('player:stop')} aria-keyshortcuts="MediaStop" onClick={onStop}><Icon name="close" /></button>
+    <button title={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} aria-keyshortcuts="F" aria-label={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} onClick={onFull}><Icon name={immersive ? 'shrink' : 'expand'} size={24} /></button>
+    <button title={t('player:stop')} aria-label={t('player:stop')} aria-keyshortcuts="MediaStop" onClick={onStop}><Icon name="close" size={24} /></button>
   </div>;
 }

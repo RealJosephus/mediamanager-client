@@ -19,12 +19,12 @@
   position: fixed; z-index: 3; inset-block-end: max(12px, env(safe-area-inset-bottom), var(--host-bottom, 0px));
   left: max(env(safe-area-inset-left), var(--host-left, 0px)); right: max(env(safe-area-inset-right), var(--host-right, 0px));
   display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .5rem; width: fit-content;
-  max-width: calc(100% - 2rem); min-height: 58px; margin: 0 auto; border-radius: 9999px; padding: .5rem 1.125rem; background: #242426;
+  max-width: calc(100% - 2rem); min-height: 58px; margin: 0 auto; border-radius: 9999px; padding: 6px 16px; background: var(--mm-surface-2);
   box-shadow: 0 12px 36px rgb(0 0 0 / 45%);
 }
 .music-player.compact .library-nav { margin: 0; justify-content: center; gap: .25rem; }
 .music-player.compact svg { width: 1.25rem; height: 1.25rem; }
-.music-player.compact button { min-width: 2.5rem; min-height: 2.5rem; padding: .3rem .6rem; }
+.music-player.compact button { min-width: 44px; min-height: 44px; padding: .3rem .6rem; }
 .music-playing-title { overflow-wrap: anywhere; }
 .compact .music-playing-title { max-width: min(18rem, 80vw); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .app:has(.music-player.compact) { padding-block-end: max(7rem, env(safe-area-inset-bottom)); }

@@ -542,7 +542,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
       seek={seekTo} onOpenChange={setMenuOpen} onInteract={wakeOsd} quality={quality} />}
     {audioContent?.(rawTime, canSeek ? seconds => seekTo(Math.max(0, Math.min(duration, seconds))) : undefined)}
     <View className="flex-row items-center gap-3">
-      <Action label={t(playLabel)} press={() => command(handle => handle.setPaused(null))} />
+      <Action icon={playLabel === 'common:pause' ? 'pause' : 'play'} label={t(playLabel)} press={() => command(handle => handle.setPaused(null))} />
       {canSeek && !compactAudio && <>
         <Action label={t('player:backThirty')} press={() => seekBy(-30)} />
         <Action label={t('player:forwardThirty')} press={() => seekBy(30)} />
@@ -610,7 +610,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
           <View style={[styles.progressFill, { width: `${progressPercent}%` }]} />
         </View> : null}
         <View className="flex-row gap-3 items-center">
-          <Action overlay label={t(playLabel)} preferred={preferTransport} onFocus={() => { setPreferTransport(false); wakeOsd(); }}
+          <Action overlay icon={playLabel === 'common:pause' ? 'pause' : 'play'} label={t(playLabel)} preferred={preferTransport} onFocus={() => { setPreferTransport(false); wakeOsd(); }}
             press={() => setPaused(null)} />
           {canSeek && <>
             <Action overlay onFocus={() => peek(-30)} onBlur={() => setPreviewTime(undefined)} label={t('player:backThirty')}

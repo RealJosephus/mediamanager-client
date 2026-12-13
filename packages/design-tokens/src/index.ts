@@ -1,3 +1,6 @@
+export * from './icons.ts';
+export * from './layout.ts';
+
 export type ThemePolarity = 'dark' | 'light' | 'sepia';
 
 export interface TypographySpec {
@@ -108,6 +111,17 @@ export const typography = {
   readerSerif: { fontFamily: READER_SERIF_STACK, fontSizePx: 18, fontWeight: 400, lineHeight: 1.85, letterSpacing: '0px' },
   lyricsLine: { fontFamily: LYRICS_STACK, fontSizePx: 30, fontWeight: 600, lineHeight: 1.35, letterSpacing: '-0.018em' },
   tv: {
+    detailDisplay: { fontFamily: TV_DISPLAY_STACK, fontSizePx: 50, fontWeight: 600, lineHeight: 1.1, letterSpacing: '-0.022em' },
+    editorialSerif: { fontFamily: EDITORIAL_SERIF_STACK, fontSizePx: 38, fontWeight: 400, lineHeight: 1.32, letterSpacing: '-0.01em' },
+    lyricsLine: { fontFamily: LYRICS_STACK, fontSizePx: 40, fontWeight: 600, lineHeight: 1.35, letterSpacing: '-0.018em' },
+    sectionHeading: { fontFamily: TV_TEXT_STACK, fontSizePx: 22, fontWeight: 600, lineHeight: 1.35, letterSpacing: '-0.01em' },
+    leadAiry: { fontFamily: TV_TEXT_STACK, fontSizePx: 20, fontWeight: 400, lineHeight: 1.58, letterSpacing: '-0.008em' },
+    navLink: { fontFamily: TV_TEXT_STACK, fontSizePx: 18, fontWeight: 500, lineHeight: 1.2, letterSpacing: '-0.005em' },
+    caption: { fontFamily: TV_TEXT_STACK, fontSizePx: 18, fontWeight: 400, lineHeight: 1.4, letterSpacing: '-0.005em', tabularNums: true },
+    microSpec: { fontFamily: SANS_NUMERIC_STACK, fontSizePx: 14, fontWeight: 600, lineHeight: 1.1, letterSpacing: '0.04em', tabularNums: true },
+    timecode: { fontFamily: SANS_NUMERIC_STACK, fontSizePx: 18, fontWeight: 500, lineHeight: 1.2, letterSpacing: '0px', tabularNums: true },
+    pinCode: { fontFamily: SANS_PIN_STACK, fontSizePx: 48, fontWeight: 600, lineHeight: 1.1, letterSpacing: '0.16em', tabularNums: true },
+    readerSerif: { fontFamily: READER_SERIF_STACK, fontSizePx: 24, fontWeight: 400, lineHeight: 1.85, letterSpacing: '0px' },
     heroDisplay: { fontFamily: TV_DISPLAY_STACK, fontSizePx: 68, fontWeight: 600, lineHeight: 1.06, letterSpacing: '-0.028em' },
     railHeading: { fontFamily: TV_DISPLAY_STACK, fontSizePx: 28, fontWeight: 600, lineHeight: 1.22, letterSpacing: '-0.012em' },
     cardTitle: { fontFamily: TV_TEXT_STACK, fontSizePx: 20, fontWeight: 500, lineHeight: 1.3, letterSpacing: '0px' },
@@ -221,6 +235,7 @@ export function buildCssVariables(polarity: ThemePolarity = 'dark'): Record<stri
       ...base,
       '--mm-canvas': colors.light.canvas,
       '--mm-surface-1': colors.light.surface1,
+      '--mm-surface-modal': colors.light.surface1,
       '--mm-surface-2': colors.light.surface2,
       '--mm-surface-3': colors.light.surface3,
       '--mm-ink': colors.light.ink,
@@ -241,6 +256,7 @@ export function buildCssVariables(polarity: ThemePolarity = 'dark'): Record<stri
       ...base,
       '--mm-canvas': colors.sepia.canvas,
       '--mm-surface-1': colors.sepia.surface1,
+      '--mm-surface-modal': colors.sepia.surface1,
       '--mm-surface-2': colors.sepia.canvas,
       '--mm-surface-3': colors.sepia.hairline,
       '--mm-ink': colors.sepia.ink,
@@ -285,7 +301,7 @@ export function renderDesignTokenStylesheet(): string {
     formatBlock(':root, [data-theme="dark"]', buildCssVariables('dark')),
     formatBlock('[data-theme="light"]', buildCssVariables('light')),
     formatBlock('[data-theme="sepia"]', buildCssVariables('sepia')),
-    `@media (prefers-reduced-motion: reduce) {\n  :root {\n    --mm-motion-press: 80ms linear;\n    --mm-motion-card: 80ms linear;\n    --mm-motion-sheet-in: 80ms linear;\n    --mm-motion-sheet-out: 80ms linear;\n  }\n}`,
+    `@media (prefers-reduced-motion: reduce) {\n  :root, [data-theme] {\n    --mm-motion-press: 80ms linear;\n    --mm-motion-card: 80ms linear;\n    --mm-motion-sheet-in: 80ms linear;\n    --mm-motion-sheet-out: 80ms linear;\n  }\n}`,
   ].join('\n\n');
 }
 
