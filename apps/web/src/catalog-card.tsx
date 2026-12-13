@@ -80,10 +80,12 @@ export function CardButton({ entry, actions, shape, compact }: {
         {card.played && <span className="card-flag"><Icon name="check" size={16} /></span>}
         {progress > 0 && <span className="card-progress" style={{ width: progress + '%' }} />}
       </span>}
+      {compact && <Icon name={card.kind === 'library' ? 'library' : 'folder'} />}
       <span className="card-caption"><bdi>{card.title}</bdi>
         {context && <small dir="auto">{context}</small>}
         {compact && merged && <small dir="auto">{slot.serverName}</small>}
       </span>
+      {compact && !options && <Icon name="chevron-right" size={16} />}
     </button>
     {options && <button className="card-actions" aria-label={t('home:moreActions', { name: card.title })} disabled={busy}
       aria-haspopup="dialog" type="button" onClick={show}><Icon name="more" /></button>}

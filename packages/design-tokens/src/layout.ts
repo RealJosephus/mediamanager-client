@@ -7,6 +7,16 @@ export const chrome = {
 
 export type CardShape = 'poster' | 'landscape' | 'square';
 
+/** Give each item the number of equal-width columns in its own row. */
+export function tileColumns(count: number, width: number, television = false): number[] {
+  if (!count) return [];
+  const maximum = television ? 5 : width < breakpoints.medium ? 2 : width < breakpoints.expanded ? 4 : 6;
+  const rows = Math.ceil(count / maximum);
+  const short = Math.floor(count / rows);
+  const longItems = (count % rows) * (short + 1);
+  return Array.from({ length: count }, (_, index) => index < longItems ? short + 1 : short);
+}
+
 export function viewportClass(width: number) {
   if (width < breakpoints.medium) return 'compact';
   if (width < breakpoints.expanded) return 'medium';

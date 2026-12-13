@@ -4,11 +4,13 @@ import { homePhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
 import { cardKey, type CatalogCard, type CatalogView, type LibraryHome, type ReadyHomeRow } from '@mediamanager/app-state/home';
 import { usePreference } from '@mediamanager/app-state/preferences';
+import { tileColumns, breakpoints } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceHomeView } from '@mediamanager/plugin-sdk';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Brand } from './brand';
 import { CardButton, artwork, shapeOf, type CatalogActions } from './catalog-card';
+import { CatalogRail } from './catalog-rail';
 import { CatalogScreen, catalogTarget, type CatalogRoute } from './library-catalog';
 import { HomeSettings } from './home-settings';
 import { Icon } from './icon';
@@ -71,43 +73,24 @@ function Spotlight({ items, actions, preview }: { items: CatalogCard[]; actions:
 }
 
 function HomeStrip({ row, actions, home }: { row: ReadyHomeRow; actions: CatalogActions; home: LibraryHome }) {
-  const t = useMessages(), { section, entries } = row, strip = useRef<HTMLDivElement>(null);
-  const [edges, setEdges] = useState({ back: false, forward: false });
+  const t = useMessages(), { section, entries } = row;
   const title = section.title ?? [t(`home:${section.kind}` as const), section.libraryName].filter(Boolean).join(' · ');
-  function measure() {
-    const element = strip.current;
-    if (!element) return;
-    const offset = Math.abs(element.scrollLeft);
-    setEdges({ back: offset > 1, forward: element.scrollWidth > offset + element.clientWidth + 1 });
-  }
-  useEffect(() => {
-    if (!strip.current) return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(strip.current);
-    measure();
-    return () => observer.disconnect();
-  }, [entries.length]);
-  function page(direction: number) {
-    const element = strip.current;
-    if (element) element.scrollBy({ left: direction * element.clientWidth * (document.dir === 'rtl' ? -1 : 1),
-      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
-  }
   if (section.kind === 'downloads') return actions.download && <button className="secondary" onClick={actions.download}>{title}</button>;
   if (section.kind === 'information') return <section className="home-row"><h2 dir="auto">{title}</h2><p dir="auto">{section.text}</p></section>;
   if (row.pending.length && !entries.length && !row.failed.length) return <HomeSkeleton structure={[section.viewType]} />;
+  const tiles = section.viewType === 'tiles' || section.viewType === 'buttons';
+  const shape = shapeOf(section.viewType);
+  const cards = entries.map(entry => <CardButton key={cardKey(entry)} entry={entry} actions={actions} compact={tiles} shape={shape} />);
+  if (row.more.length) cards.push(<button key="more" className="load-card" onClick={() => row.more.forEach(home.request)}>
+    <Icon name="plus" />{t('home:more')}</button>);
+  const columns = tiles && [0, breakpoints.medium, breakpoints.expanded].map(width => tileColumns(cards.length, width));
   return <section className="home-row" data-row-key={section.id}>
     {section.viewType === 'spotlight' && entries.length ? <Spotlight items={entries} actions={actions} /> : <>
-      <header><h2 dir="auto">{title}</h2><div className="row-arrows">
-        {edges.back && <button aria-label={t('home:previous')} onClick={() => page(-1)}><Icon name="back" /></button>}
-        {edges.forward && <button aria-label={t('home:next')} onClick={() => page(1)}><Icon name="forward" /></button>}
-      </div></header>
-      <div className="home-strip" data-shape={shapeOf(section.viewType)} data-view={section.viewType} ref={strip}
-        data-direction={section.direction} onScroll={measure}>
-        {entries.map(entry => <CardButton key={cardKey(entry)} entry={entry} actions={actions}
-          compact={section.viewType === 'buttons'} shape={shapeOf(section.viewType)} />)}
-        {row.more.length > 0 && <button className="load-card" onClick={() => row.more.forEach(home.request)}>
-          <Icon name="plus" />{t('home:more')}</button>}
-      </div>
+      <header><h2 dir="auto">{title}</h2></header>
+      {columns ? <div className="library-tiles">{cards.map((card, i) => <div key={card.key}
+        style={{ '--compact-cols': columns[0]![i], '--medium-cols': columns[1]![i], '--large-cols': columns[2]![i] } as CSSProperties}>{card}</div>)}</div>
+        : section.direction === 'vertical' || shape === 'list' ? <div className="home-strip" data-direction="vertical" data-shape={shape}
+          data-view={section.viewType}>{cards}</div> : <CatalogRail shape={shape} count={cards.length}>{cards}</CatalogRail>}
     </>}
     {row.failed.map(item => <div className="catalog-notice" key={item.key}>
       <span>{t('library:sourceUnavailable', { names: item.slot.serverName })}</span>

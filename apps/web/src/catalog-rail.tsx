@@ -1,0 +1,117 @@
+import { useMessages } from '@mediamanager/i18n/react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import type { SourceCardShape } from '@mediamanager/plugin-sdk';
+import { Icon } from './icon';
+
+/** Touch scrolls natively. A mouse press remains a normal card click until it travels 6px. */
+function bindRailDrag(track: HTMLElement) {
+  let press: { id: number; x: number; left: number; dragging: boolean } | undefined;
+  let samples: { x: number; time: number }[] = [];
+  let animation = 0, suppress = false;
+  function stop() { cancelAnimationFrame(animation); }
+  function down(event: PointerEvent) {
+    stop();
+    suppress = false;
+    if (event.button || !event.isPrimary || event.pointerType === 'touch' || track.clientWidth >= track.scrollWidth) return;
+    press = { id: event.pointerId, x: event.clientX, left: track.scrollLeft, dragging: false };
+    samples = [{ x: event.clientX, time: event.timeStamp }];
+  }
+  function move(event: PointerEvent) {
+    if (!press || event.pointerId !== press.id) return;
+    const distance = event.clientX - press.x;
+    if (!press.dragging) {
+      if (Math.abs(distance) < 6) return;
+      press.dragging = true;
+      track.setPointerCapture(press.id);
+      track.dataset.dragging = 'true';
+    }
+    event.preventDefault();
+    track.scrollLeft = press.left - distance;
+    samples = samples.filter(sample => event.timeStamp - sample.time <= 100);
+    samples.push({ x: event.clientX, time: event.timeStamp });
+  }
+  function finish(event: PointerEvent) {
+    if (!press || press.id !== event.pointerId) return;
+    const { dragging, id } = press;
+    press = undefined;
+    if (!dragging) return;
+    delete track.dataset.dragging;
+    if (track.hasPointerCapture(id)) track.releasePointerCapture(id);
+    const first = samples.find(sample => event.timeStamp - sample.time <= 100);
+    suppress = event.type === 'pointerup';
+    if (!suppress || !first || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let velocity = (first.x - event.clientX) / Math.max(1, event.timeStamp - first.time);
+    let previous = performance.now(), left = track.scrollLeft;
+    function coast(now: number) {
+      const elapsed = Math.min(48, now - previous), decay = Math.exp(-elapsed / 325);
+      previous = now;
+      left += velocity * 325 * (1 - decay);
+      velocity *= decay;
+      track.scrollLeft = left;
+      if (Math.abs(left - track.scrollLeft) < 1 && Math.abs(velocity) > .014) animation = requestAnimationFrame(coast);
+    }
+    if (Math.abs(velocity) > .08) animation = requestAnimationFrame(coast);
+  }
+  function click(event: MouseEvent) {
+    if (suppress && event.detail) { event.preventDefault(); event.stopImmediatePropagation(); }
+    suppress = false;
+  }
+  const preventDrag = (event: Event) => event.preventDefault();
+  track.addEventListener('pointerdown', down);
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', finish);
+  window.addEventListener('pointercancel', finish);
+  track.addEventListener('lostpointercapture', finish);
+  track.addEventListener('click', click, true);
+  track.addEventListener('dragstart', preventDrag);
+  track.addEventListener('wheel', stop, { passive: true });
+  return { stop, release() {
+    stop();
+    track.removeEventListener('pointerdown', down);
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', finish);
+    window.removeEventListener('pointercancel', finish);
+    track.removeEventListener('lostpointercapture', finish);
+    track.removeEventListener('click', click, true);
+    track.removeEventListener('dragstart', preventDrag);
+    track.removeEventListener('wheel', stop);
+  } };
+}
+
+export function CatalogRail({ shape, children, count }: { shape: SourceCardShape; children: ReactNode; count: number }) {
+  const t = useMessages(), track = useRef<HTMLDivElement>(null);
+  const previous = useRef<HTMLButtonElement>(null), next = useRef<HTMLButtonElement>(null);
+  const drag = useRef<ReturnType<typeof bindRailDrag>>(undefined);
+  useLayoutEffect(() => {
+    const element = track.current!;
+    const first = element.querySelector<HTMLElement>('.card-art') ?? element.firstElementChild;
+    function measure() {
+      const offset = Math.abs(element.scrollLeft);
+      previous.current!.hidden = offset < 1;
+      next.current!.hidden = element.scrollWidth - element.clientWidth - offset < 1;
+      if (first) {
+        const box = first.getBoundingClientRect();
+        element.parentElement!.style.setProperty('--art-center', (box.top + box.height / 2 - element.parentElement!.getBoundingClientRect().top) + 'px');
+      }
+    }
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    if (first) observer.observe(first);
+    element.addEventListener('scroll', measure, { passive: true });
+    drag.current = bindRailDrag(element);
+    return () => { observer.disconnect(); element.removeEventListener('scroll', measure); drag.current?.release(); };
+  }, [shape, count]);
+  function page(direction: number) {
+    const element = track.current!, width = element.firstElementChild?.getBoundingClientRect().width ?? 0;
+    drag.current?.stop();
+    element.scrollBy({ left: Math.max(width + 16, element.clientWidth - width * .85) * direction *
+      (getComputedStyle(element).direction === 'rtl' ? -1 : 1),
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+  }
+  return <div className="catalog-rail">
+    <button hidden ref={previous} className="rail-paddle" aria-label={t('home:previous')} onClick={() => page(-1)}><Icon name="chevron-left" /></button>
+    <div ref={track} className="home-strip" data-shape={shape}>{children}</div>
+    <button hidden ref={next} className="rail-paddle" aria-label={t('home:next')} onClick={() => page(1)}><Icon name="chevron-right" /></button>
+  </div>;
+}

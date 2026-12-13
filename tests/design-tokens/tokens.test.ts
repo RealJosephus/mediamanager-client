@@ -3,7 +3,7 @@ import test from 'node:test';
 import { workspaceIconIds } from '../../packages/plugin-sdk/src/index.ts';
 import { readingColors } from '../../packages/app-state/src/reading.ts';
 import {
-  icons, isIconName, mediaGrid, viewportClass, buildCssVariables, colors, contrastRatio, renderDesignTokenStylesheet, rounded, spacing, tvDesignTokens, typography,
+  icons, isIconName, mediaGrid, tileColumns, viewportClass, buildCssVariables, colors, contrastRatio, renderDesignTokenStylesheet, rounded, spacing, tvDesignTokens, typography,
 } from '../../packages/design-tokens/src/index.ts';
 
 test('neutral dark, light, and sepia token pairs meet WCAG 2.1 AA contrast and video void zero-radius rules', () => {
@@ -86,4 +86,13 @@ test('grid sizing observes viewport tiers, usable width, rail collapse and the 1
   assert.equal(mediaGrid(1440, 'poster').columns, 8);
   assert.deepEqual((['poster', 'landscape', 'square'] as const).map(shape =>
     mediaGrid(1920, shape, { television: true, adjust: -1 }).columns), [6, 4, 5]);
+});
+
+test('library tiles fill every row and keep the original reading order at each breakpoint', () => {
+  assert.deepEqual(tileColumns(0, 1440), []);
+  assert.deepEqual(tileColumns(6, 1440), [6, 6, 6, 6, 6, 6]);
+  assert.deepEqual(tileColumns(7, 1440), [4, 4, 4, 4, 3, 3, 3]);
+  assert.deepEqual(tileColumns(5, 820), [3, 3, 3, 2, 2]);
+  assert.deepEqual(tileColumns(3, 354), [2, 2, 1]);
+  assert.deepEqual(tileColumns(6, 1920, true), [3, 3, 3, 3, 3, 3]);
 });

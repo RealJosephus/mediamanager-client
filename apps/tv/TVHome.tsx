@@ -5,7 +5,7 @@ import { catalogTarget, type CatalogRoute } from '@mediamanager/app-state/catalo
 import { cardKey, type CatalogCard, type LibraryHome } from '@mediamanager/app-state/home';
 import { usePreference } from '@mediamanager/app-state/preferences';
 import { styles, televisionGrid, TVCard, type TVCardActions } from './TVCard';
-import type { IconName } from '@mediamanager/design-tokens';
+import { tileColumns, type IconName } from '@mediamanager/design-tokens';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceCardShape, SourceHomeView } from '@mediamanager/plugin-sdk';
@@ -237,17 +237,21 @@ export function TVHome(props: Props) {
             if (row.pending.length && !entries.length && !row.failed.length) return <Skeleton key={key} type={section.viewType} width={width} />;
             if (row === spotlight && !row.failed.length) return null;
             const vertical = section.direction === 'vertical' || section.viewType === 'list';
+            const tiles = section.viewType === 'tiles' || section.viewType === 'buttons';
+            const columns = tileColumns(tiles ? entries.length + Number(!!row.more.length) : 0, width, true);
+            const tileWidth = (index: number) => (width - 16 + 20) / columns[index]! - 20;
             return <View key={key}>
               <Text className="text-ink text-2xl font-semibold px-2" numberOfLines={1}>
                 {section.title ?? [t(`home:${section.kind}` as const), section.libraryName].filter(Boolean).join(' · ')}
               </Text>
               {section.kind === 'information' ? <Text className="text-secondary text-xl">{section.text}</Text> :
                 section.viewType === 'spotlight' && entries.length ? <Spotlight items={entries} actions={actions} /> :
-                <ScrollView horizontal={!vertical} scrollEnabled={!vertical} contentContainerStyle={[styles.row,
-                  vertical && { flexDirection: 'row', flexWrap: 'wrap' }]}>
+                <ScrollView horizontal={!vertical && !tiles} scrollEnabled={!vertical && !tiles} contentContainerStyle={[styles.row,
+                  (vertical || tiles) && { flexDirection: 'row', flexWrap: 'wrap' }]}>
                   {entries.map((entry, index) => <TVCard key={cardKey(entry)} entry={entry} actions={actions} shape={rowShape(section.viewType)}
-                    compact={section.viewType === 'buttons'} first={row === first && index === 0} />)}
-                  {!!row.more.length && <Action label={t('home:more')} press={() => row.more.forEach(home.request)} />}
+                    tileWidth={tiles ? tileWidth(index) : undefined} first={row === first && index === 0} />)}
+                  {!!row.more.length && <View style={tiles ? { width: tileWidth(entries.length) } : undefined}>
+                    <Action label={t('home:more')} press={() => row.more.forEach(home.request)} /></View>}
                 </ScrollView>}
               {row.failed.map(source => <Action key={source.key} label={t('common:retry') + ' · ' + source.slot.serverName} press={() => home.request(source)} />)}
             </View>;

@@ -1573,6 +1573,9 @@ test('restores a filtered home, browses the selected library and renews an expir
   const prefs = Object.fromEntries(Array.from({ length: 10 }, (_, index) => ['homesection' + index, ['smalllibrarytiles', 'resume', 'latestmedia'][index] ?? 'none']));
   const views = [{ Id: library, Name: 'Cinema', CollectionType: 'movies' }, { Id: hidden, Name: 'Archive', CollectionType: 'movies' }];
   const item = { Id: movie, Name: 'A rainy afternoon', Type: 'Movie', RunTimeTicks: 1e9, UserData: { PlaybackPositionTicks: 4e8 } };
+  const resumeItems = [item, ...Array.from({ length: 8 }, (_, index) => ({
+    Id: String(100 + index).padStart(32, '0'), Name: 'Feature ' + (index + 1), Type: 'Movie',
+  }))];
   const reads = [], devices = [];
   let login = 0, expired = false, logouts = 0;
   const api = await listen(t, createServer(async (req, res) => {
@@ -1606,7 +1609,7 @@ test('restores a filtered home, browses the selected library and renews an expir
       Overview: 'The cinema on the hill overlooks the town. '.repeat(11),
       MediaStreams: [{ Type: 'Audio', Index: 3, DisplayTitle: 'French' }, { Type: 'Audio', Index: 6, DisplayTitle: 'English' }] });
     if (path.endsWith('/AdditionalParts')) return json(200, { Items: [] });
-    if (path.endsWith('/Items/Resume')) return json(200, { Items: [item], TotalRecordCount: 1 });
+    if (path.endsWith('/Items/Resume')) return json(200, { Items: resumeItems, TotalRecordCount: resumeItems.length });
     if (path.endsWith('/Items')) return json(200, { Items: [item], TotalRecordCount: 1 });
     return json(404, {});
   }));
@@ -1623,6 +1626,18 @@ test('restores a filtered home, browses the selected library and renews an expir
   await button('Cinema').waitFor();
   assert.equal(await page.locator('.home-spotlight').count(), 0);
   assert.equal(await page.locator('.card-progress').evaluate(node => node.style.width), '40%');
+  const rail = page.locator('.catalog-rail').filter({ hasText: item.Name });
+  const art = rail.locator('.card-art').first();
+  await rail.hover();
+  const frame = await art.boundingBox(), paddle = await rail.getByRole('button', { name: 'Next', exact: true }).boundingBox();
+  assert.ok(Math.abs((paddle.y + paddle.height / 2) - (frame.y + frame.height / 2)) <= 1);
+  assert.equal(await rail.locator('.rail-paddle').first().isVisible(), false);
+  await page.mouse.move(frame.x + frame.width - 12, frame.y + frame.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(frame.x + 12, frame.y + frame.height / 2, { steps: 8 });
+  await page.mouse.up();
+  assert.ok(await rail.locator('.home-strip').evaluate(node => node.scrollLeft > 6));
+  assert.equal(await page.getByRole('dialog').count(), 0);
   assert.equal(reads.some(url => url.pathname.endsWith('/Items')), false);
   assert.deepEqual(reads.filter(url => url.pathname.endsWith('/Latest')).map(url => url.searchParams.get('ParentId')), [library]);
   await button('More actions for A rainy afternoon').click();

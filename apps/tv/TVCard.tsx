@@ -33,8 +33,8 @@ export function televisionGrid(shape: SourceCardShape, width: number, adjust = 0
     ratio: shape === 'poster' ? 2 / 3 : shape === 'square' ? 1 : shape === 'banner' ? 3 : 16 / 9 };
 }
 
-export function TVCard({ entry, shape, actions, first, adjust, compact }: { entry: CatalogCard; shape: SourceCardShape;
-  actions: TVCardActions; first: boolean; adjust?: number; compact?: boolean }) {
+export function TVCard({ entry, shape, actions, first, adjust, tileWidth }: { entry: CatalogCard; shape: SourceCardShape;
+  actions: TVCardActions; first: boolean; adjust?: number; tileWidth?: number }) {
   const { card, slot } = entry, layout = televisionGrid(shape, actions.width, adjust);
   const url = shape === 'square' || shape === 'poster' ? card.posterUrl ?? card.thumbUrl : card.thumbUrl ?? card.backdropUrl ?? card.posterUrl;
   const [broken, setBroken] = useState<string>();
@@ -44,17 +44,20 @@ export function TVCard({ entry, shape, actions, first, adjust, compact }: { entr
     ref={preferred ? actions.preferredRef : undefined} hasTVPreferredFocus={preferred}
     onFocus={() => actions.preview(entry)} onBlur={() => actions.preview()} onPress={() => actions.select(entry, 'open')}
     onLongPress={() => actions.menu(entry)}
-    style={({ focused }) => [{ width: layout.size, flexDirection: shape === 'list' ? 'row' : 'column', gap: shape === 'list' ? 16 : 0 },
+    style={({ focused }) => [{ width: tileWidth ?? layout.size, flexDirection: shape === 'list' || tileWidth ? 'row' : 'column', gap: shape === 'list' || tileWidth ? 16 : 0 },
+      !!tileWidth && { padding: 16, minHeight: 72, alignItems: 'center', backgroundColor: '#1d1d1f', borderRadius: 12 },
       focused && styles.focused, focused && !actions.reduced && { transform: [{ scale: 1.035 }] }]}>
-    {!compact && <View style={[styles.frame, { width: shape === 'list' ? 140 : layout.size, aspectRatio: layout.ratio }]}>
+    {tileWidth ? <Icon name={card.kind === 'library' ? 'library' : 'folder'} size={24} color={tv.colors.inkSecondary} /> : <View style={[styles.frame, { width: shape === 'list' ? 140 : layout.size, aspectRatio: layout.ratio }]}>
       {url && broken !== url ? <Image source={{ uri: url }} resizeMode="cover" accessible={false} onError={() => setBroken(url)}
         style={StyleSheet.absoluteFill} /> : <Icon name={card.kind === 'library' ? 'library' : shape === 'square' ? 'music' : 'film'} color="#a1a1a6" />}
       {actions.merged && <View style={styles.flag}><Text numberOfLines={1} className="text-ink text-lg">{slot.serverName}</Text></View>}
       {progress > 0 && <View style={{ backgroundColor: '#fff', position: 'absolute', bottom: 0, start: 0, height: 2, width: `${progress}%` }} />}
     </View>}
-    <View style={compact ? { padding: 16, backgroundColor: '#1d1d1f', borderRadius: 12 } : undefined}>
-      <Text style={styles.title} numberOfLines={1}>{card.title}</Text>
+    <View style={tileWidth ? { flex: 1 } : undefined}>
+      <Text style={[styles.title, !!tileWidth && { marginTop: 0 }]} numberOfLines={1}>{card.title}</Text>
+      {!!tileWidth && actions.merged && <Text style={styles.label} numberOfLines={1}>{slot.serverName}</Text>}
       {!!(card.seriesName || card.year) && <Text style={styles.label} numberOfLines={1}>{card.seriesName ?? card.year}</Text>}
     </View>
+    {!!tileWidth && <Icon name="chevron-right" size={20} color={tv.colors.inkSecondary} />}
   </Pressable>;
 }
