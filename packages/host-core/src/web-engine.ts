@@ -2,7 +2,8 @@ import type { ScopedStorage, WebDataRemoval, WebEngineController, WebEngineProfi
 import type { ScriptProfile } from './web-scripts.ts';
 import type { ViewportPolicy } from './web-viewport.ts';
 
-export interface ViewportBounds { x: number; y: number; width: number; height: number }
+import type { ViewportBounds } from './web-airspace.ts';
+export { HostAirspaceCoordinator, webPresentation, type ViewportBounds, type WebPresentation } from './web-airspace.ts';
 export interface WebEngineTransport {
   request<T>(command: Record<string, unknown>): Promise<T>;
   storage(slotId: string): ScopedStorage;
@@ -382,11 +383,14 @@ export async function createWebEngine(transport: WebEngineTransport) {
   return {
     controller: Object.freeze(controller),
     ownsProfile: (id: string) => profiles.has(id),
-    async present(tabId?: string, bounds?: ViewportBounds) {
-      if (tabId) tab(tabId);
-      const next = JSON.stringify(bounds);
+    async present(tabId?: string, bounds?: ViewportBounds, occluded = !tabId) {
+      if (tabId) {
+        tab(tabId);
+        if (!bounds && !occluded) throw Error('Missing viewport bounds');
+      }
+      const next = JSON.stringify([bounds, occluded]);
       if (visible === tabId && next === previous) return;
-      await transport.request({ operation: 'present', tabId, bounds });
+      await transport.request({ operation: 'present', tabId, bounds, occluded, pauseMedia: !tabId });
       visible = tabId;
       previous = next;
     },

@@ -425,8 +425,6 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                             resetProbe()
                             selectionError = null
                             headsetNotice = null
-                            stage.shutdown()
-                            webStage = null
                         })
                     }
                 }

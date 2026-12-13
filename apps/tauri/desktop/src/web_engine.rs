@@ -66,6 +66,8 @@ pub(super) struct Bounds {
     y: u32,
     width: u32,
     height: u32,
+    #[cfg(target_os = "linux")]
+    scale: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -93,6 +95,10 @@ pub(super) enum Request {
     Present {
         tab_id: Option<String>,
         bounds: Option<Bounds>,
+        #[serde(default)]
+        occluded: bool,
+        #[serde(default)]
+        pause_media: bool,
     },
     Read {
         tab_id: String,
@@ -244,6 +250,7 @@ struct Tab {
     site_hosts: Option<Vec<String>>,
     profile: String,
     events: Rc<RefCell<Events>>,
+    suspended: std::cell::Cell<bool>,
 }
 
 impl Tab {
@@ -276,15 +283,63 @@ impl Tab {
         }))
     }
 
-    fn hide(&self) -> Result<(), String> {
+    fn suspend(&self, enabled: bool) -> Result<(), String> {
+        if self.suspended.get() == enabled || self.events.borrow().crashed {
+            return Ok(());
+        }
+        // Silence the entire renderer, including cross-origin frames, before handing off audio.
+        #[cfg(target_os = "linux")]
+        {
+            use webkit2gtk::WebViewExt;
+            use wry::WebViewExtUnix;
+            self.view.webview().set_is_muted(enabled);
+        }
+        #[cfg(windows)]
+        {
+            use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
+            use windows::core::Interface;
+            use wry::WebViewExtWindows;
+            unsafe {
+                self.view
+                    .controller()
+                    .CoreWebView2()
+                    .map_err(error)?
+                    .cast::<ICoreWebView2_8>()
+                    .map_err(error)?
+                    .SetIsMuted(enabled)
+                    .map_err(error)?;
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            use wry::WebViewExtMacOS;
+            unsafe extern "C" {
+                fn mm_suspend_page_media(view: *const std::ffi::c_void, enabled: bool);
+            }
+            let web = self.view.webview();
+            unsafe {
+                mm_suspend_page_media(std::ptr::from_ref(&*web).cast(), enabled);
+            }
+        }
+        if enabled {
+            let _ = self
+                .view
+                .evaluate_script("document.querySelectorAll('video,audio').forEach(m=>m.pause())");
+        }
+        self.suspended.set(enabled);
+        Ok(())
+    }
+
+    fn hide(&self, pause_media: bool) -> Result<(), String> {
         if self.events.borrow().crashed {
             // The controller may already have disconnected from its process.
             let _ = self.view.set_visible(false);
             return Ok(());
         }
-        let _ = self
-            .view
-            .evaluate_script("document.querySelectorAll('video,audio').forEach(m=>m.pause())");
+        if pause_media {
+            self.suspend(true)?;
+        }
+        let _ = self.view.focus_parent();
         self.view.set_visible(false).map_err(error)
     }
 }
@@ -598,6 +653,7 @@ impl SystemWebViewBackend {
             site_hosts,
             profile: profile.id.clone(),
             events,
+            suspended: std::cell::Cell::new(false),
         })
     }
 
@@ -612,16 +668,48 @@ impl SystemWebViewBackend {
         window: &WebviewWindow,
         id: Option<String>,
         bounds: Option<Bounds>,
+        occluded: bool,
     ) -> Reply {
         if let Some(old) = &self.visible
             && id.as_ref() != Some(old)
         {
-            self.tab(old)?.hide()?;
+            self.tab(old)?.hide(true)?;
             self.detach_viewport();
         }
         if let Some(id) = id {
+            if occluded {
+                self.tab(&id)?.hide(false)?;
+                self.detach_viewport();
+                self.visible = Some(id);
+                return Ok(Value::Null);
+            }
             let bounds = bounds.ok_or("Missing viewport bounds")?;
             let screen = window.inner_size().map_err(error)?;
+            #[cfg(target_os = "linux")]
+            let bounds = {
+                use gtk::prelude::*;
+                let scale = self
+                    .layer
+                    .as_ref()
+                    .ok_or("Missing GTK layer")?
+                    .scale_factor()
+                    .max(1) as f64;
+                let measured = bounds.scale.unwrap_or(scale);
+                if !measured.is_finite() || measured <= 0.0 {
+                    return Err("Invalid viewport scale".into());
+                }
+                // GTK uses integral device scales. Round shared edges in logical CSS pixels first.
+                let map = |n: u32| ((f64::from(n) / measured).round() * scale) as u32;
+                let x = map(bounds.x);
+                let y = map(bounds.y);
+                Bounds {
+                    x,
+                    y,
+                    width: map(bounds.x.saturating_add(bounds.width)).saturating_sub(x),
+                    height: map(bounds.y.saturating_add(bounds.height)).saturating_sub(y),
+                    scale: None,
+                }
+            };
             if bounds.x >= screen.width
                 || bounds.y >= screen.height
                 || bounds.width == 0
@@ -655,6 +743,7 @@ impl SystemWebViewBackend {
             };
             tab.view.set_bounds(rect).map_err(error)?;
             tab.view.set_visible(true).map_err(error)?;
+            tab.suspend(false)?;
             self.visible = Some(id);
         }
         Ok(Value::Null)
@@ -744,12 +833,18 @@ impl SystemWebViewBackend {
                     return Err("Address outside workspace".into());
                 }
                 let tab = self.build_with_script(window, &profile, initialization, site_hosts)?;
+                tab.suspend(true)?;
                 tab.events.borrow_mut().requested_url = url.clone();
                 tab.events.borrow_mut().loading = true;
                 tab.view.load_url(&url).map_err(error)?;
                 self.tabs.insert(tab_id, tab);
             }
-            Present { tab_id, bounds } => return self.present(window, tab_id, bounds),
+            Present {
+                tab_id,
+                bounds,
+                occluded,
+                pause_media,
+            } => return self.present(window, tab_id.filter(|_| !pause_media), bounds, occluded),
             Read { tab_id } => return self.tab(&tab_id)?.snapshot(),
             ScriptExchange { tab_id, text } => {
                 let tab = self.tab(&tab_id)?;
@@ -884,9 +979,8 @@ impl SystemWebViewBackend {
             PlayDownload { profile_id, id } => {
                 let root = downloads::directory(window, &self.key(&profile_id)?)?;
                 let file = downloads::resolve(&root, &id, true)?;
-                self.present(window, None, None)?;
+                self.present(window, None, None, false)?;
                 super::open(&file)?;
-                self.reset();
             }
             Shutdown => self.reset(),
         }
@@ -902,10 +996,7 @@ pub(super) async fn web_engine(window: WebviewWindow, request: Request) -> Reply
         return Err("Web stage unavailable".into());
     }
     let mut request = request;
-    if matches!(
-        &request,
-        Request::Begin { .. } | Request::Shutdown | Request::PlayDownload { .. }
-    ) {
+    if matches!(&request, Request::Begin { .. } | Request::Shutdown) {
         super::script_http::reset(window.as_ref()).await;
     }
     let prepared = if let Request::SetFilterRules { text } = &mut request {

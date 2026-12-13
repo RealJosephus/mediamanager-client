@@ -1585,3 +1585,83 @@ test('opens local media online and offline and loads the pinned engine only for 
     firstTone, secondTone, embedded: createHash('sha256').update(await readFile(embedded)).digest('hex'),
     embeddedVideo, embeddedCommentary, embeddedMain, cached: receipt.cached, offlineDecoder: pinned, engineRequests: engineAssets.length }));
 });
+
+test('native workspace covers a playing tab and restores its downloads after an exclusive handoff', { timeout: 60000 }, async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 800 }, deviceScaleFactor: 1.5 });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => {
+    const values = new Map(), pages = new Map(), entries = window.operations = [];
+    let title = null;
+    window.__TAURI_INTERNALS__ = { invoke: async (method, { request: r } = {}) => {
+      if (method === 'playback_status') return { title, time: 0, duration: 60, ended: false, paused: true };
+      if (method === 'stop') { entries.push({ operation: 'stop' }); title = null; return; }
+      if (method === 'library_storage') {
+        const key = JSON.stringify([r.pluginId, r.slotId, r.key]);
+        if (r.operation === 'get') return values.get(key) ?? null;
+        if (r.operation === 'set') { values.set(key, r.value); return; }
+        if (['readPreference', 'activeSlot'].includes(r.operation)) return null;
+        return [];
+      }
+      if (method !== 'web_engine') throw Error('Unsupported ' + method);
+      entries.push(r);
+      switch (r.operation) {
+        case 'capabilities': return { namedProfiles: true, privateProfiles: false };
+        case 'open': pages.set(r.tabId, r.url); return;
+        case 'read': return { url: pages.get(r.tabId), title: 'The current page', loading: false,
+          canGoBack: false, canGoForward: false, popups: [] };
+        case 'close': pages.delete(r.tabId); return;
+        case 'playDownload': title = 'Sample.mp4'; return;
+        case 'downloads': return [{ id: '1'.repeat(32), profileId: 'default', fileName: 'Sample.mp4', receivedBytes: 1200,
+          status: 'completed', playableInClient: true, url: 'https://downloads.test/Sample.mp4' }];
+        case 'shutdown': pages.clear(); return;
+      }
+    } };
+  });
+  await page.goto('http://127.0.0.1:' + server.address().port + '/?native');
+  const button = name => page.getByRole('button', { name, exact: true });
+  await button('Spaces').click();
+  await button('Browser').click();
+  const address = page.getByRole('textbox', { name: 'Search or enter an address' });
+  await address.fill('https://video.example/watch');
+  await address.press('Enter');
+  const presentation = async () => page.evaluate(() => window.operations.filter(call => call.operation === 'present').at(-1));
+  await page.waitForFunction(() => window.operations.some(call => call.operation === 'present' && call.bounds));
+  const open = await presentation();
+  assert.ok(open.tabId && !open.occluded && !open.pauseMedia);
+  assert.equal(open.bounds.width, 585);
+  await page.evaluate(() => document.querySelector('.workspace-surface').style.transform = 'translateY(12px)');
+  await page.waitForFunction(y => window.operations.filter(call => call.operation === 'present').at(-1)?.bounds?.y === y, open.bounds.y + 18);
+  await page.evaluate(() => document.querySelector('.workspace-surface').style.removeProperty('transform'));
+  await button('Downloads (1)').click();
+  const play = button('Play in player');
+  await play.waitFor();
+  await page.waitForFunction(() => window.operations.filter(call => call.operation === 'present').at(-1)?.occluded);
+  const covered = await presentation();
+  assert.equal(covered.tabId, open.tabId);
+  assert.equal(covered.pauseMedia, false);
+  await play.click();
+  await page.keyboard.press('Escape');
+  await play.click();
+  await button('Confirm').click();
+  await page.locator('.native-header').getByText('Sample.mp4').waitFor();
+  assert.equal((await presentation()).pauseMedia, true);
+  await page.evaluate(() => window.dispatchEvent(new Event('host-back')));
+  await play.waitFor();
+  assert.equal(await play.evaluate(node => document.activeElement === node), true);
+  await button('Return to page').click();
+  await page.waitForFunction(() => window.operations.filter(call => call.operation === 'present').at(-1)?.bounds);
+  assert.equal((await presentation()).tabId, open.tabId);
+  const lifecycle = () => page.evaluate(() => window.operations.map(call => call.operation)
+    .filter(name => ['begin', 'open', 'playDownload', 'stop', 'shutdown'].includes(name)));
+  assert.deepEqual(await lifecycle(), ['begin', 'open', 'playDownload', 'stop']);
+  await page.keyboard.press('Escape');
+  await button('Spaces').waitFor();
+  assert.deepEqual(await lifecycle(), ['begin', 'open', 'playDownload', 'stop', 'shutdown']);
+  assert.deepEqual(errors, []);
+});

@@ -59,6 +59,7 @@ export function leaveLocalStage() {
 }
 
 export function nativeWebStage(scope: string) {
+  let suspended = false;
   const request = <T>(command: Record<string, unknown>) => invoke<T>('web_engine', { request: command });
   const owner: StageBackend = {
     kind: 'web-engine',
@@ -83,10 +84,30 @@ export function nativeWebStage(scope: string) {
     },
     playDownload: (profileId: string, id: string) => runNative(async () => {
       if (stages.active !== owner) throw Error('This stage has closed');
-      await request({ operation: 'playDownload', profileId, id });
+      try { await request({ operation: 'playDownload', profileId, id }); }
+      catch (reason) {
+        // A failed native open may already have attached a decoder.
+        await invoke('stop');
+        throw reason;
+      }
+      suspended = true;
       await stages.synchronize(local);
     }),
-    close: () => runNative(() => stages.release(owner)),
+    resume: () => runNative(async () => {
+      if (!suspended || !panelOwnsStage()) throw Error('This stage has closed');
+      if (stages.active === headset && (await observe()).immersiveActive) throw Error('Return from headset view first');
+      if (stages.active === local) await stages.release(local);
+      // Verify that the retained native owner is still there before switching the React surface.
+      await request({ operation: 'present', pauseMedia: true, occluded: true });
+      await stages.synchronize(owner);
+      suspended = false;
+    }),
+    close: () => runNative(async () => {
+      if (suspended && panelOwnsStage()) {
+        suspended = false;
+        await request({ operation: 'shutdown' });
+      } else await stages.release(owner);
+    }),
   };
 }
 

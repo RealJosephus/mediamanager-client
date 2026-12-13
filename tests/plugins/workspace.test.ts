@@ -506,3 +506,59 @@ test('download metadata follows the owning profile and removing a record never d
   assert.ok(!commands.some(c => c.operation === 'deleteDownload'));
   await session.dispose();
 });
+
+test('native airspace clips both edges, occludes short viewports and coalesces outstanding moves', async () => {
+  const { HostAirspaceCoordinator, webPresentation } = await import('../../packages/host-core/src/web-airspace.ts');
+  const box = { top: 44.25, left: -0.5, right: 611.75, bottom: 694.5 };
+  const panel = { top: 0, left: 0, right: 600, bottom: 650.25 };
+  for (const scale of [1, 1.25, 1.5, 2]) {
+    const frame = webPresentation('a', box, panel, scale, false);
+    assert.deepEqual(frame.bounds, {
+      x: 0, y: Math.round(44.25 * scale), width: 600 * scale,
+      height: Math.round(650.25 * scale) - Math.round(44.25 * scale), scale,
+    });
+    for (const value of [
+      webPresentation('a', box, panel, scale, true),
+      webPresentation('a', box, { ...panel, bottom: 92 }, scale, false),
+      webPresentation('a', { ...box, left: 599.99 }, panel, scale, false),
+      webPresentation('a', { ...box, left: 613 }, panel, scale, false),
+    ]) assert.deepEqual(value, { tabId: 'a', occluded: true, pauseMedia: false });
+    assert.equal(webPresentation('a', box, { ...panel, bottom: 92.25 }, scale, false).occluded, false);
+  }
+  const first = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const events: string[] = [];
+  const host = new HostAirspaceCoordinator(async next => {
+    events.push(next.tabId ?? 'suspend');
+    if (events.length === 1) await first.promise;
+    if (events.length === 2) finish.resolve();
+  }, error => assert.fail(String(error)));
+  host.update(webPresentation('a', box, panel, 1, false));
+  host.update(webPresentation('a', { ...box, top: 62 }, panel, 1, false));
+  host.update(webPresentation('b', box, panel, 1, false));
+  host.update(webPresentation('c', box, panel, 1, false));
+  first.resolve();
+  await finish.promise;
+  assert.deepEqual(events, ['a', 'c']);
+  host.update(webPresentation('c', box, panel, 1, false));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events, ['a', 'c']);
+  host.update(webPresentation(undefined, box, panel, 1, false));
+  host.close();
+  assert.deepEqual(events, ['a', 'c', 'suspend']);
+});
+
+test('panel coverage keeps the current tab while a full handoff revokes its audio', async () => {
+  const { transport, commands } = environment();
+  const { controller, present } = await createWebEngine(transport);
+  const { tabId } = await controller.openTab({ url: 'https://video.example/' });
+  const bounds = { x: 0, y: 44, width: 800, height: 650 };
+  await present(tabId, bounds);
+  await present(tabId, undefined, true);
+  await present(tabId, undefined, true);
+  await present(tabId, bounds);
+  await present();
+  assert.deepEqual(commands.slice(1).map(next => [next.tabId, next.occluded, next.pauseMedia]), [
+    [tabId, false, false], [tabId, true, false], [tabId, false, false], [undefined, true, true],
+  ]);
+  assert.equal((await controller.readTab(tabId)).view.url, 'https://video.example/');
+});

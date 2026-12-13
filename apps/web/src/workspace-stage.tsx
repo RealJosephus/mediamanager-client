@@ -1,3 +1,7 @@
+import { useBackAction } from '@mediamanager/app-state/back-stack';
+import { Icon } from './transport';
+import { Modal } from './modal';
+import { useHostAirspace } from './host-airspace';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { WorkspaceAction, WorkspaceForm, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
 import type { RegisteredPluginStatus } from '@mediamanager/host-core';
@@ -44,41 +48,45 @@ function Fields({ form, run }: { form: WorkspaceForm; run: Execute }) {
   </form>;
 }
 
-export function WorkspaceMenu({ catalog, entries, disabled, open, onChange, onError }: {
+export function WorkspaceMenu({ catalog, entries, disabled, open, onChange, onError, direct }: {
+  direct?: boolean;
   catalog: WorkspaceCatalog; entries: RegisteredPluginStatus[]; disabled: boolean; open(id: string): void;
   onChange(items: RegisteredPluginStatus[]): void; onError(reason: string): void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    function shortcuts(event: KeyboardEvent) {
-      if (disabled || event.defaultPrevented || dialog.current?.open || event.key !== 'F6') return;
-      const first = entries.find(entry => entry.enabled);
-      if (first) { event.preventDefault(); open(first.id); }
-    }
-    window.addEventListener('keydown', shortcuts);
-    return () => window.removeEventListener('keydown', shortcuts);
-  }, [entries, open, disabled]);
-  return <>
-    {entries.filter(item => item.enabled).map(item =>
-      <button key={item.id} className="secondary workspace-entry" disabled={disabled} onClick={() => open(item.id)}>{item.name}</button>)}
+  const [manage, setManage] = useState(false), [spaces, showSpaces] = useState(false);
+  const first = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (direct && !disabled && document.activeElement === document.body) first.current?.focus({ preventScroll: true });
+  }, [direct, disabled]);
+  const actions = <>
+    {entries.filter(item => item.enabled).map((item, index) =>
+      <button ref={index === 0 ? first : undefined} key={item.id} className="secondary workspace-entry" disabled={disabled}
+        onClick={() => { showSpaces(false); open(item.id); }}>{item.name}</button>)}
     <button className="secondary workspace-entry" aria-haspopup="dialog" disabled={disabled}
-      onClick={() => dialog.current?.showModal()}>Plugins</button>
-    <dialog className="workspace-dialog" ref={dialog} aria-label="Workspace plugins">
-      <h2>Workspace plugins</h2>
+      onClick={() => setManage(true)}>Plugins</button>
+  </>;
+  return <>
+    {direct ? actions : <button className="secondary workspace-entry" aria-label="Spaces" aria-haspopup="dialog"
+      onClick={() => showSpaces(true)} disabled={disabled}><Icon name="tabs" /><span>Spaces</span></button>}
+    {spaces && <Modal title="Spaces" onCancel={() => showSpaces(false)} className="workspace-dialog">
+      {actions}<button className="secondary" onClick={() => showSpaces(false)}>Close</button>
+    </Modal>}
+    {manage && <Modal title="Workspace plugins" onCancel={() => setManage(false)} className="workspace-dialog">
       {entries.map(item => <button type="button" role="switch" aria-checked={item.enabled} key={item.id}
         disabled={saving} onClick={async () => {
           setSaving(true);
           try { await catalog.enable(item.id, !item.enabled); onChange(catalog.list()); }
-          catch (reason) { dialog.current?.close(); onError(String(reason)); }
+          catch (reason) { setManage(false); onError(String(reason)); }
           finally { setSaving(false); }
         }}>{item.name}<span>{item.enabled ? 'On' : 'Off'}</span></button>)}
-      <button className="secondary" onClick={() => dialog.current?.close()}>Done</button>
-    </dialog>
+      <button className="secondary" onClick={() => setManage(false)}>Done</button>
+    </Modal>}
   </>;
 }
 
-export function WorkspaceStage({ catalog, pluginId, style, onLeave }: {
+export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, suspended }: {
+  onPlay(resume: () => Promise<void>): void; suspended: boolean;
   catalog: WorkspaceCatalog; pluginId: string; style?: CSSProperties; onLeave(): void;
 }) {
   const [snapshot, setSnapshot] = useState<WorkspaceSnapshot>();
@@ -87,10 +95,13 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave }: {
   const [leaving, setLeaving] = useState(false);
   const [prompts, setPrompts] = useState<{ prompt: ScriptPrompt; answer(value: boolean): void }[]>([]);
   const question = prompts[0];
+  const paused = useRef(false), opener = useRef<HTMLElement | null>(null);
+  const [blockedMedia, setBlockedMedia] = useState<string>();
   const viewport = useRef<HTMLDivElement>(null);
   const owner = useRef<ActiveWorkspace | undefined>(undefined);
   const lifetime = useRef<AbortController | undefined>(undefined);
   const dispatch = useRef<Execute>(() => {});
+  const refresh = useRef<() => void>(() => {});
   useEffect(() => {
     const controller = new AbortController();
     lifetime.current = controller;
@@ -99,26 +110,34 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave }: {
     let pending = Promise.resolve();
     function enqueue(action?: WorkspaceAction, data?: Record<string, string>) {
       clearTimeout(timer);
+      if (paused.current) return;
       pending = pending.then(async () => {
         const active = owner.current;
-        if (!active || signal.aborted) return;
+        if (!active || signal.aborted || paused.current) return;
         try {
           const next = action ? await active.session.executeAction(action.id, { ...action.payload, ...data })
             : await active.session.getSnapshot();
-          if (!signal.aborted) {
+          if (!signal.aborted && !paused.current) {
+            if (next.activeTabId && !next.controls?.panel && active.mediaBlocked) {
+              const tabId = next.activeTabId;
+              void active.mediaBlocked(tabId).then(blocked => {
+                if (!signal.aborted && !paused.current) setBlockedMedia(blocked ? tabId : undefined);
+              });
+            }
             if (action) setError('');
             setSnapshot(next);
           }
         } catch (reason) {
-          if (!signal.aborted) setError(String(reason));
+          if (!signal.aborted && !paused.current) setError(String(reason));
         }
       });
       const scheduled = pending;
       void pending.then(() => {
-        if (scheduled === pending && !signal.aborted) timer = window.setTimeout(() => enqueue(), 450);
+        if (scheduled === pending && !signal.aborted && !paused.current) timer = window.setTimeout(() => enqueue(), 450);
       });
     }
     dispatch.current = enqueue;
+    refresh.current = () => enqueue();
     const authorize: ScriptServices['confirm'] = (prompt, source) => new Promise(resolve => {
       if (signal.aborted || source.aborted) { resolve(false); return; }
       function cancel() { answer(false); }
@@ -139,28 +158,18 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave }: {
   }, [catalog, pluginId]);
   const ui = snapshot?.controls;
   const panel = ui?.panel;
-  const tabId = !panel && !confirm && !question && !leaving ? snapshot?.activeTabId : undefined;
+  const tabId = snapshot?.activeTabId;
   const tab = snapshot?.tabs.find(item => item.tabId === tabId);
   const shaderTarget = tabId && tab?.video?.target === 'webgpu-canvas' ? owner.current?.shaderTarget?.(tabId) : undefined;
+  const airspace = useHostAirspace(owner.current, viewport, leaving || tab?.crashed ? undefined : tabId,
+    !!(panel || confirm || question), suspended);
   useLayoutEffect(() => {
-    const surface = viewport.current;
-    const present = owner.current?.present;
-    if (!present) return;
-    let active = true;
-    const resize = () => {
-      const rect = surface?.getBoundingClientRect();
-      const px = (value: number) => Math.max(0, Math.round(value * window.devicePixelRatio));
-      const bounds = rect && rect.width && rect.height ? {
-        x: px(rect.x), y: px(rect.y), width: px(rect.width), height: px(rect.height),
-      } : undefined;
-      void present(bounds ? tabId : undefined, bounds).catch(reason => { if (active) setError(String(reason)); });
-    };
-    resize();
-    const observer = new ResizeObserver(resize);
-    if (surface) observer.observe(surface);
-    window.addEventListener('resize', resize);
-    return () => { active = false; observer.disconnect(); window.removeEventListener('resize', resize); };
-  }, [tabId, !!ui?.tools, !!error, !!snapshot]);
+    if (!suspended && paused.current) {
+      paused.current = false;
+      refresh.current();
+      opener.current?.focus({ preventScroll: true });
+    }
+  }, [suspended]);
   const run: Execute = (action, data) => {
     if (action.disabled) return;
     if (action.copyAddress) {
@@ -174,7 +183,8 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave }: {
       } catch { setError('Invalid address'); }
     } else if (action.download) {
       const confirmation = action.download.operation === 'delete'
-        ? 'Permanently delete this downloaded file from the device?' : 'Leave this workspace and play the downloaded file?';
+        ? 'Permanently delete this downloaded file from the device?' : 'Pause this page and play the downloaded file?';
+      opener.current = document.activeElement as HTMLElement | null;
       setConfirm({ action: { ...action, confirmation }, data });
     } else if (action.confirmation) setConfirm({ action, data });
     else dispatch.current(action, data);
@@ -193,13 +203,18 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave }: {
       try {
         const active = owner.current;
         if (!active) return;
+        paused.current = file.operation === 'play';
         await active.download(file.profileId, file.id, file.operation);
         if (file.operation === 'play') {
-          lifetime.current?.abort();
-          onLeave();
+          onPlay(async () => { await active.resume(); });
           return;
         }
-      } catch (reason) { setError(String(reason)); return; }
+      } catch (reason) {
+        paused.current = false;
+        setError(String(reason));
+        refresh.current();
+        return;
+      }
     }
     dispatch.current(action, data);
   }
@@ -211,9 +226,8 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave }: {
     catch (reason) { setError(String(reason)); }
     finally { lifetime.current?.abort(); onLeave(); }
   }
-  return <main className="workspace" style={style} onKeyDown={event => {
-    if (event.key === 'Escape' && question) question.answer(false);
-    else if (event.key === 'Escape' && confirm) setConfirm(undefined);
+  useBackAction('workspace', !suspended && !leaving ? leave : undefined);
+  return <main className="workspace" hidden={suspended} inert={suspended} style={suspended ? { display: 'none' } : style} onKeyDown={event => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'l') {
       event.preventDefault();
       event.currentTarget.querySelector('input')?.select();
@@ -225,8 +239,12 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave }: {
         {ui.primary && <Fields key={ui.primary.key} form={ui.primary} run={run} />}</>}
     </header>
     {error && <p role="alert">{error}</p>}
-    {question && <section className="workspace-prompt" role="alertdialog" aria-label="Script permission">
-      <h2>{question.prompt.install ? 'Install a page script?' : 'Allow a script connection?'}</h2>
+    {airspace.failed && <p role="alert">Could not restore the page. <button onClick={airspace.retry}>Retry</button></p>}
+    {tabId && blockedMedia === tabId && !panel && <button onClick={() => {
+      void owner.current?.mediaBlocked?.(tabId, true).then(blocked => { if (!blocked) setBlockedMedia(undefined); });
+    }}>Continue media</button>}
+    {question && !suspended && <Modal alert className="workspace-prompt" onCancel={() => question.answer(false)}
+      title={question.prompt.install ? 'Install a page script?' : 'Allow a script connection?'}>
       <p><bdi>{question.prompt.name}</bdi> · <bdi>{question.prompt.profile}</bdi></p>
       {question.prompt.install && <>
         <p>This script can read and modify matching pages, including signed-in pages. Install only code you trust.</p>
@@ -244,12 +262,12 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave }: {
         <button autoFocus onClick={() => question.answer(false)}>Deny</button>
         <button onClick={() => question.answer(true)}>{question.prompt.install ? 'Install' : 'Allow for session'}</button>
       </div>
-    </section>}
-    {confirm ? <section role="alertdialog" aria-label="Confirm action">
-      <h2>{confirm.action.confirmation}</h2>
+    </Modal>}
+    {confirm && !question && <Modal alert title={confirm.action.confirmation ?? confirm.action.label} onCancel={() => setConfirm(undefined)}>
       <button onClick={() => setConfirm(undefined)} autoFocus>Cancel</button>
       <button onClick={() => void accept()}>Confirm</button>
-    </section> : <>
+    </Modal>}
+    <>
       {ui && <nav><Controls actions={ui.actions} run={run} /></nav>}
       {ui?.tools && <Fields key={ui.tools.key} form={ui.tools} run={run} />}
       {shaderTarget && <VideoShaderControls expanded key={tabId} host={owner.current?.host}

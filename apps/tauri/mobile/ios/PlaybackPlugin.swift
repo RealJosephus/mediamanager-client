@@ -154,8 +154,6 @@ final class PlaybackPlugin: Plugin {
                 guard let stage = self.webStage else { throw NativePlaybackError("Web stage closed") }
                 try stage.handle(request, play: { url in
                     try self.playback().open(url)
-                    stage.shutdown()
-                    self.webStage = nil
                 }) { result in
                     switch result {
                     case .success(let data): invoke.resolve(JsonValue.dictionary(data))

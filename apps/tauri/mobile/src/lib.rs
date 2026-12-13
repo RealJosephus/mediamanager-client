@@ -58,10 +58,7 @@ async fn web_engine(webview: Webview, request: Value) -> Result<Value, String> {
         return Err("Web stage unavailable".into());
     }
     let mut request = request;
-    if matches!(
-        request["operation"].as_str(),
-        Some("begin" | "shutdown" | "playDownload")
-    ) {
+    if matches!(request["operation"].as_str(), Some("begin" | "shutdown")) {
         script_http::reset(&webview).await;
     }
     #[cfg(target_os = "android")]

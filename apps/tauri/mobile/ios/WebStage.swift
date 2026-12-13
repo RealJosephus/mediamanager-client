@@ -17,6 +17,7 @@ struct WebStageRequest: Decodable {
     let ruleCount: Int?
     let hours: Int?
     let backwards: Bool?
+    let occluded, pauseMedia: Bool?
     let profile: Profile?
     let bounds: Bounds?
 }
@@ -157,10 +158,32 @@ private func siteOrigin(_ url: URL?) -> String? {
         view.isHidden = true
     }
 
-    func hide() {
+    private var suspended = false
+    func cover() {
         view.endEditing(true)
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        view.alpha = 0
+    }
+
+    func hide() {
+        cover()
         view.isHidden = true
-        view.setAllMediaPlaybackSuspended(true, completionHandler: nil)
+        if !suspended {
+            view.setAllMediaPlaybackSuspended(true, completionHandler: nil)
+            suspended = true
+        }
+    }
+
+    func reveal() {
+        view.isHidden = false
+        view.alpha = 1
+        view.accessibilityElementsHidden = false
+        view.isUserInteractionEnabled = true
+        if suspended {
+            view.setAllMediaPlaybackSuspended(false, completionHandler: nil)
+            suspended = false
+        }
     }
 
     func close() {
@@ -334,9 +357,14 @@ private func siteOrigin(_ url: URL?) -> String? {
         return tab
     }
 
-    private func present(_ key: String, bounds: WebStageRequest.Bounds?) throws {
+    private func present(_ key: String, bounds: WebStageRequest.Bounds?, occluded: Bool = false) throws {
         if let old = visible, old != key { tabs[old]?.hide(); visible = nil }
         if key.isEmpty { return }
+        if occluded {
+            try tab(key).cover()
+            visible = key
+            return
+        }
         guard let panel, let parent = panel.superview, let bounds else { throw NativePlaybackError("Missing web viewport") }
         let tab = try tab(key)
         let scale = panel.window?.screen.scale ?? UIScreen.main.scale
@@ -345,8 +373,7 @@ private func siteOrigin(_ url: URL?) -> String? {
         guard !rect.isEmpty else { throw NativePlaybackError("Invalid web viewport") }
         tab.view.frame = panel.convert(rect, to: parent)
         if tab.view.superview !== parent { parent.addSubview(tab.view) }
-        tab.view.isHidden = false
-        tab.view.setAllMediaPlaybackSuspended(false, completionHandler: nil)
+        tab.reveal()
         visible = key
     }
 
@@ -417,10 +444,11 @@ private func siteOrigin(_ url: URL?) -> String? {
             let item = try WebTab(profile: profile, partition: partition, stage: self, url: url, initialization: request.initialization,
                                   sites: request.siteHosts)
             tabs[key] = item
+            item.hide()
             applyFilter(item, url: url)
             item.view.load(URLRequest(url: url))
         case "present":
-            try present(key, bounds: request.bounds)
+            try present(request.pauseMedia == true ? "" : key, bounds: request.bounds, occluded: request.occluded == true)
         case "read":
             completion(.success(try tab(key).snapshot()))
             return

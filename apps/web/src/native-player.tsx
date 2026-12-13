@@ -1,5 +1,5 @@
 import { hostSafeArea, useWindowAppearance } from './window-appearance';
-import { useBackAction } from '@mediamanager/app-state/back-stack';
+import { BackScope, useBackAction } from '@mediamanager/app-state/back-stack';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -71,6 +71,8 @@ export function NativePlayerApp() {
   const [catalog, setCatalog] = useState<WorkspaceCatalog>();
   const [entries, setEntries] = useState<ReturnType<WorkspaceCatalog['list']>>([]);
   const [workspace, setWorkspace] = useState<string>();
+  const [download, setDownload] = useState<{ resume(): Promise<void> }>();
+  const workspaceVisible = !!workspace && !download;
   useEffect(() => {
     let active = true;
     void nativeWorkspaces(nativeHost).then(result => {
@@ -82,7 +84,7 @@ export function NativePlayerApp() {
   useEffect(() => { if (!state.title) { setSettingsOpen(false); setImmersive(false); } }, [state.title]);
   const { stage, inactive, wake } = useIdleControls(!state.paused && !state.ended && !state.keepControlsVisible ? state.title : null);
   useEffect(() => {
-    if (workspace) return;
+    if (workspaceVisible) return;
     let active = true;
     let timer: number;
     const poll = async () => {
@@ -91,7 +93,7 @@ export function NativePlayerApp() {
         if (active && next) {
           setState(previous => libraryOpen && !next.title && !next.notice &&
             JSON.stringify(next.safeAreaPixels) === JSON.stringify(previous.safeAreaPixels) ? previous : next);
-          if (libraryOpen && next.title) setLibraryOpen(false);
+          if (libraryOpen && next.title && !download) setLibraryOpen(false);
         }
         if (active && libraryOpen === undefined) setLibraryOpen(!next?.title);
       } catch (reason) {
@@ -101,7 +103,7 @@ export function NativePlayerApp() {
     };
     void poll();
     return () => { active = false; clearTimeout(timer); };
-  }, [libraryOpen, workspace]);
+  }, [libraryOpen, workspaceVisible, download]);
 
   async function command(name: string, args?: Record<string, unknown>) {
     try { setError(''); setState(await panelCommand<Status>(name, args)); return true; }
@@ -116,11 +118,24 @@ export function NativePlayerApp() {
     catch (reason) { setError(String(reason)); }
   }, []);
   useBackAction('files', libraryOpen === false && !workspace ? () => enterLibrary(false) : undefined);
-  useBackAction('stage', !libraryOpen && state.title && !workspace ? () => command('stop') : undefined);
+  async function stopOrReturn() {
+    if (!download) return command('stop');
+    if (switching) return;
+    setSwitching(true);
+    try {
+      if (immersive) await full(false);
+      await download.resume();
+      setState({ title: null, time: 0, duration: 0, paused: true, ended: false, safeAreaPixels: state.safeAreaPixels });
+      setError('');
+      setDownload(undefined);
+    } catch (reason) { setError(String(reason)); }
+    finally { setSwitching(false); }
+  }
+  useBackAction('stage', download || !libraryOpen && state.title && !workspace ? stopOrReturn : undefined);
   useBackAction('immersive', immersive ? () => full(false) : undefined);
   useBackAction('drawer', settingsOpen ? () => setSettingsOpen(false) : undefined);
   const safeArea = hostSafeArea(state.safeAreaPixels);
-  useWindowAppearance(!libraryOpen && !workspace && state.title ? 'video' : undefined, immersive);
+  useWindowAppearance(download || !libraryOpen && !workspace && state.title ? 'video' : undefined, immersive);
   async function enterLibrary(connect = true) {
     setSwitching(true);
     try {
@@ -154,17 +169,21 @@ export function NativePlayerApp() {
         {error && <p role="alert" className="error">{error}</p>}
       </section>} />
   </main>
-  {workspace && catalog ? <WorkspaceStage catalog={catalog} pluginId={workspace} style={safeArea}
-    onLeave={() => setWorkspace(undefined)} /> : !libraryOpen && <main className={'native-stage' + (inactive ? ' inactive' : '')} style={safeArea} ref={stage}
+  {workspace && catalog && <BackScope active={workspaceVisible}><WorkspaceStage catalog={catalog} pluginId={workspace} style={safeArea}
+    suspended={!!download} onPlay={resume => { setError(''); setDownload({ resume }); }}
+    onLeave={() => setWorkspace(undefined)} /></BackScope>}
+  {(download || !libraryOpen && !workspace) && <main className={'native-stage' + (inactive ? ' inactive' : '')} style={safeArea} ref={stage}
     inert={state.immersiveActive} aria-label={t('player:mediaPlayer')}>
     <header className="native-header">
       {state.title ? <h1 title={state.title}>{state.title}</h1> : <Brand />}
-      {!state.title && catalog && <WorkspaceMenu catalog={catalog} disabled={switching} entries={entries}
+      {!download && !state.title && catalog && <WorkspaceMenu direct catalog={catalog} disabled={switching} entries={entries}
         open={setWorkspace} onChange={setEntries} onError={setError} />}
+      {download ? <button className="secondary" disabled={switching} onClick={() => void stopOrReturn()}>
+        <Icon name="back" /><span>{error ? t('home:retry') : t('library:backToDownloads')}</span></button> : <>
       <button className="secondary" aria-label={t('library:library')} disabled={switching} onClick={() => void enterLibrary()}>
         <Icon name="film" /><span>{t('library:library')}</span></button>
       <button className="secondary" aria-label={t('player:openFile')} disabled={switching} onClick={() => void command('choose_file')}>
-        <Icon name="folder" /><span>{t('player:openFile')}</span></button>
+        <Icon name="folder" /><span>{t('player:openFile')}</span></button></>}
     </header>
     {(error || state.notice) && <p className="native-error" role="alert">{error || state.notice}</p>}
     {state.title && <button className="secondary native-settings-toggle" id="native-settings-toggle" aria-controls="native-settings"
@@ -194,7 +213,7 @@ export function NativePlayerApp() {
     </div>}
     {state.title && <Transport wake={wake} state={state} mediaId={state.trackRevision || state.documentRevision || state.title}
       chapters={media?.chapters} immersive={immersive} onToggle={() => void toggle()}
-      onSeek={seconds => void command('seek', { seconds })} onFull={() => void full(!immersive)} onStop={() => void command('stop')} />}
+      onSeek={seconds => void command('seek', { seconds })} onFull={() => void full(!immersive)} onStop={() => void stopOrReturn()} />}
   </main>}
   </>;
 }

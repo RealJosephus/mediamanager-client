@@ -342,12 +342,37 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             view.loadUrl(requested)
         }
 
+        private var suspended = false
+        fun cover() {
+            if (crashed) return
+            view.clearFocus()
+            view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            // Keep the document visible to the engine. There must be no hit-test area on the panel.
+            view.alpha = 0f
+            view.x = panel.x + panel.width + 1f
+        }
+
         fun hide() {
             if (crashed) return
-            view.evaluateJavascript("document.querySelectorAll('audio,video').forEach(m=>m.pause())", null)
-            view.onPause()
+            cover()
+            if (!suspended) {
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) WebViewCompat.setAudioMuted(view, true)
+                view.evaluateJavascript("document.querySelectorAll('audio,video').forEach(m=>m.pause())", null)
+                view.onPause()
+                suspended = true
+            }
             view.visibility = View.INVISIBLE
-            view.clearFocus()
+        }
+
+        fun reveal() {
+            view.alpha = 1f
+            view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            view.visibility = View.VISIBLE
+            if (suspended) {
+                view.onResume()
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) WebViewCompat.setAudioMuted(view, false)
+                suspended = false
+            }
         }
 
         fun close() {
@@ -388,10 +413,18 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         filterExceptions.clear()
     }
 
-    private fun present(key: String?, bounds: JSONObject?) {
-        if (visible != key) visible?.let { tabs[it]?.hide() }
-        if (key == null) { visible = null; return }
+    private fun present(key: String?, bounds: JSONObject?, occluded: Boolean = false) {
+        if (visible != key) {
+            visible?.let { tabs[it]?.hide() }
+            visible = null
+        }
+        if (key == null) return
         val tab = tabs.getValue(key)
+        if (occluded) {
+            tab.cover()
+            visible = key
+            return
+        }
         check(!tab.crashed && bounds != null)
         val left = bounds.getInt("x")
         val top = bounds.getInt("y")
@@ -404,8 +437,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         view.layoutParams = view.layoutParams.apply { this.width = width; this.height = height }
         view.x = panel.x + left
         view.y = panel.y + top
-        view.visibility = View.VISIBLE
-        view.onResume()
+        tab.reveal()
         visible = key
     }
 
@@ -446,6 +478,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 val item = Tab(info.getString("id"), url, sites)
                 try {
                     require(item.permits(url))
+                    item.hide()
                     item.start(if (data.isNull("initialization")) null else data.getString("initialization"))
                     tabs[key] = item
                 }
@@ -466,7 +499,8 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 if (view.tag == text) view.findNext(!data.optBoolean("backwards"))
                 else { view.tag = text; view.findAllAsync(text) }
             }
-            "present" -> present(key.takeIf { it.isNotEmpty() }, data.optJSONObject("bounds"))
+            "present" -> present(key.takeIf { it.isNotEmpty() && !data.optBoolean("pauseMedia") },
+                data.optJSONObject("bounds"), data.optBoolean("occluded"))
             "close" -> close(key)
             "hibernate" -> {
                 partition(profile)

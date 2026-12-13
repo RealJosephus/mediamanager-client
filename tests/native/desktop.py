@@ -190,7 +190,7 @@ def exercise_workspace():
         server.first = Event()
         Thread(target=server.serve_forever, daemon=True).start()
         try:
-            command("xdotool", "key", "F6")
+            command("xdotool", "key", "Return")
             wait_for("Workspace address form did not open", workspace_ready)
             command("xdotool", "type", "--delay", "18", f"http://127.0.0.1:{server.server_port}/start")
             command("xdotool", "key", "Return")
@@ -238,7 +238,7 @@ window.scriptDone = GM.xmlHttpRequest({url: '/events', onprogress(event) {
                                                 "code": script, "assets": [], "values": {}}]}), now))
             server.filtered = True
             server.scripts.clear()
-            command("xdotool", "key", "F6")
+            command("xdotool", "key", "Return")
             wait_for("Reopening did not restore the child tab, profile and native rules", magenta_pixel)
             assert server.first.is_set(), "The page did not receive streaming script events"
             assert "control" in server.scripts and "advert" not in server.scripts, server.scripts

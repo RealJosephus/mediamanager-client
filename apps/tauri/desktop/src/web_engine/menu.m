@@ -52,3 +52,10 @@ void mm_take_page_menu(const void *view, void *context, void (*read)(void *, con
     target.pending = nil;
     read(context, parts[0].UTF8String, parts[1].UTF8String);
 }
+
+void mm_suspend_page_media(const void *view, bool enabled) {
+    if (@available(macOS 12.0, *)) {
+        WKWebView *webView = (__bridge WKWebView *)view;
+        [webView setAllMediaPlaybackSuspended:enabled completionHandler:nil];
+    }
+}

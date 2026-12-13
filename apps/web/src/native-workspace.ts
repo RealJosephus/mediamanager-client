@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { createPluginRuntimeRegistry } from '@mediamanager/host-core';
-import { createWebEngine } from '@mediamanager/host-core/web-engine';
+import { viewportMedia } from './viewport-media';
+import { createWebEngine, type WebPresentation } from '@mediamanager/host-core/web-engine';
 import type { ScriptServices } from '@mediamanager/host-core/web-scripts';
 import { scriptHttp } from './native-script-http';
 import type { ScopedStorage, SourceFetch, WebDataRemoval, WorkspacePlugin, WorkspaceSession } from '@mediamanager/plugin-sdk';
@@ -141,8 +142,9 @@ export async function nativeWorkspaces(host: LibraryHost) {
           .compileViewportPolicy(item.manifest.webMatches, name => registry.readPluginTextAsset(pluginId, name));
         const video = stage && capabilities?.documentScripts && (await import('./viewport-frames')).viewportFrames(stage.exchange, signal);
         signal.throwIfAborted();
+        const media = stage && video ? viewportMedia(stage.exchange) : undefined;
         const engine = stage && capabilities && await createWebEngine({
-          frames: video ? video.frames : undefined,
+          frames: video && media ? { ...video.frames, initialization: media.initialization + '\n' + video.frames.initialization } : undefined,
           viewportPolicy,
           request: stage.request,
           namedProfiles: capabilities.namedProfiles,
@@ -165,12 +167,26 @@ export async function nativeWorkspaces(host: LibraryHost) {
         signal.throwIfAborted();
         return {
           session,
-          present: engine?.present,
+          async present(next: WebPresentation) {
+            if (!engine) return;
+            const update = () => engine.present(next.tabId, next.bounds, next.occluded);
+            if (media) await media.present(next, update);
+            else await update();
+          },
+          mediaBlocked: media?.blocked,
+          async resume() {
+            if (!stage) throw Error('This stage has closed');
+            await stage.resume();
+          },
           host,
           shaderTarget: video ? video.target : undefined,
           async download(profileId: string, id: string, operation: 'play' | 'delete') {
             if (!stage || !engine?.ownsProfile(profileId) || !/^[0-9a-f]{32}$/.test(id)) throw Error('Invalid download');
-            if (operation === 'play') return stage.playDownload(profileId, id);
+            if (operation === 'play') {
+              if (media) await media.present({ pauseMedia: true, occluded: true }, () => engine.present());
+              else await engine.present();
+              return stage.playDownload(profileId, id);
+            }
             if (operation !== 'delete') throw Error('Operation unavailable');
             await stage.request({ operation: 'deleteDownload', profileId, id });
           },
