@@ -231,7 +231,9 @@ export function videoLibrary(options) {
     if (!active) throw new Error('unsupported');
     const { source, row, version } = active;
     const { id, position, positionKnown, duration, chapters } = version;
-    let segments, timelinePreview;
+    /** @type {Segment[] | undefined} */
+    let segments;
+    let timelinePreview;
     if (variant) segments = options.segments(source.Chapters ?? row?.Chapters, duration);
     else if (source.HasSegments === true || source.HasSegments === undefined && row?.HasSegments === true) {
       try { segments = options.segments(await get('MediaSegments/' + pathId(id)), duration); }
