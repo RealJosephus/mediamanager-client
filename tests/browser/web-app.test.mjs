@@ -591,11 +591,15 @@ test('keeps native controls reachable with a long title and a track list on a na
     const box = await control.boundingBox();
     assert.ok(box.width >= 44 && box.x >= 0 && box.x + box.width <= 274);
   }
-  await page.getByRole('button', { name: 'Open file' }).tap();
-  await page.getByRole('alert').waitFor();
   await page.getByRole('button', { name: 'Playback settings' }).tap();
   const panel = page.getByText('Audio and subtitles', { exact: true });
   await panel.tap();
+  assert.equal(await page.getByRole('button', { name: 'Subtitle track Off' }).evaluate(element => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }), true);
+  await page.getByRole('button', { name: 'Open file' }).tap();
+  await page.getByRole('alert').waitFor();
   for (const dir of ['ltr', 'rtl']) {
     await page.evaluate(dir => { document.documentElement.dir = dir; }, dir);
     const [header, alert, settings, transport] = await Promise.all(['.native-header', '.native-error', '.native-statistics', '.controls']
@@ -622,10 +626,6 @@ test('keeps native controls reachable with a long title and a track list on a na
     await sheet.waitFor({ state: 'detached' });
     assert.equal(await track.evaluate(element => document.activeElement === element), true);
   }
-  const sub = await page.getByRole('button', { name: 'Subtitle track Off' }).boundingBox();
-  assert.ok(sub && await page.evaluate(({ x, y, width, height }) =>
-    document.elementFromPoint(x + width / 2, y + height / 2)?.closest('button')?.getAttribute('aria-label')?.includes('Subtitle track'),
-    sub));
   await page.setViewportSize({ width: 820, height: 900 });
   const button = page.getByRole('button', { name: 'Subtitle track Off' });
   await button.evaluate(node => { node.style.cssText = 'position:fixed;bottom:4px;left:40px'; });
