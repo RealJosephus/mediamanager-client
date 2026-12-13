@@ -40,7 +40,24 @@ export function browserMaskSource(element: FrameElement | HTMLDivElement | null,
       return [x + (width - w * ratio) / 2, y + (height - h * ratio) / 2, w * ratio, h * ratio];
     },
     onSeek(reset, signal) {
-      for (const event of ['seeking', 'emptied', 'resize']) element.addEventListener(event, reset, { signal, capture: true });
+      let cancelFrame: (() => void) | undefined;
+      function invalidate(event: Event) {
+        cancelFrame?.();
+        cancelFrame = undefined;
+        reset();
+        const video = event.target;
+        if (event.type !== 'seeking' || !(video instanceof HTMLVideoElement) || !video.requestVideoFrameCallback) return;
+        // A paused seek can change the media clock before the compositor replaces its bitmap.
+        // Invalidate that sample when the new frame actually reaches the display.
+        const id = video.requestVideoFrameCallback(() => {
+          cancelFrame = undefined;
+          if (!signal.aborted && video === read()) reset();
+        });
+        cancelFrame = () => video.cancelVideoFrameCallback(id);
+      }
+      signal.addEventListener('abort', () => cancelFrame?.(), { once: true });
+      for (const event of ['seeking', 'emptied', 'resize']) element.addEventListener(event, invalidate, { signal, capture: true });
+      element.addEventListener('seeked', reset, { signal, capture: true });
       if (element instanceof HTMLDivElement) {
         let surface = read();
         const observer = new MutationObserver(() => {
