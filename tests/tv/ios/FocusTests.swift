@@ -292,7 +292,7 @@ final class FocusTests: XCTestCase {
         remote.press(.select)
         XCTAssertTrue(focused("Pause").waitForExistence(timeout: 15), app.debugDescription)
         remote.press(.select)
-        XCTAssertTrue(focused("Play").waitForExistence(timeout: 5))
+        XCTAssertTrue(focused("Play").waitForExistence(timeout: 5), app.debugDescription)
         let green = try pixel([0, 255, 0], name: "Paused video")
         try exerciseLocalComments()
         for commit in [false, true] {

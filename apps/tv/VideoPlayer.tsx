@@ -179,6 +179,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
   const [state, setState] = useState<PlaybackState>();
   const [adaptiveRenditions, setRenditions] = useState<Renditions>();
   const playbackClock = useRef<PlaybackState | undefined>(undefined);
+  const refreshClock = useRef<(() => void) | undefined>(undefined);
   const [pollError, setPollError] = useState("");
   const liveDeadline = useRef(0);
   const [commandError, setCommandError] = useState("");
@@ -226,6 +227,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
   const [localChapters, setLocalChapters] = useState<readonly SourceChapter[]>();
   const [optionsAnchor, setOptionsAnchor] = useState<number>();
   const playButton = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
+  const playFocused = useRef(false);
   const [timelineAnchor, setTimelineAnchor] = useState<number>();
   const [transportAnchor, setTransportAnchor] = useState<number>();
   const attachPlay = useCallback((button: PressableInstance | null) => {
@@ -337,7 +339,18 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
     const normalize = network?.audioOnly && !network.stream.protectedContent && network.gainDb;
     const restoring = !!network?.levels || !!normalize || alignAudio || !!split || !!nativeAudio || !!delays.audio || !!delays.subtitle || network?.restoreAudio !== undefined || network?.restoreSubtitle !== undefined;
     const openPaused = !!group || restoring || !!network?.paused;
+    let reading = false, refreshPending = false;
+    // A command can finish while a previous decoder snapshot is still in flight.
+    // Read again after it settles without running track restoration twice.
+    function refresh() {
+      if (!active) return;
+      clearTimeout(timer);
+      if (reading) refreshPending = true;
+      else void read();
+    }
     async function read() {
+      reading = true;
+      let delay = 300;
       try {
         const handle = surface.current;
         if (handle) {
@@ -359,7 +372,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
           }
           if (network?.advance?.(clock, (revision, url, gainDb, _track, sourcePluginId) =>
             handle.queueMusic(revision, url, gainDb, sourcePluginId ?? ''))) {
-            if (active) timer = setTimeout(read, 100);
+            delay = 100;
             return;
           }
           if (!network?.audioOnly && clock.trackRevision && clock.levels && typeof handle.playbackLevel === 'function') {
@@ -450,11 +463,15 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
           setPollError(reason instanceof Error && reason.message ? reason.message : t('player:stateUnavailable'));
           network?.failed?.();
         }
+      } finally {
+        reading = false;
+        if (active) timer = setTimeout(read, refreshPending ? 0 : delay);
+        refreshPending = false;
       }
-      if (active) timer = setTimeout(read, 300);
     }
+    refreshClock.current = refresh;
     void read();
-    return () => { active = false; clearTimeout(timer); };
+    return () => { active = false; clearTimeout(timer); refreshClock.current = undefined; };
   }, [surfaceAttached, item.uri, item.name, network, statistics, t, group, groupPlayer, nativeAudio, loadExternal, split, delays]);
 
   const manifestSource = network?.stream.isHls || network?.stream.extension === 'mpd';
@@ -512,9 +529,10 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
     !state.buffering && !error && !statistics && !menuOpen && !scrubbing ? item.uri : undefined);
   const returnToPlay = useCallback(() => {
     wakeOsd();
+    if (playFocused.current && !inactive) return;
     setPreferTransport(true);
     requestAnimationFrame(() => playButton.current?.requestTVFocus?.());
-  }, [wakeOsd]);
+  }, [wakeOsd, inactive]);
 
   // React can remove the idle focus target while the two focus guides are
   // reattaching. Request focus after the transport is focusable again.
@@ -529,8 +547,14 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
     const handle = surface.current;
     if (!handle) return;
     void run(handle)
-      .then(() => { setCommandError(""); setPollError(""); })
-      .catch(reason => setCommandError(reason instanceof Error && reason.message ? reason.message : t('player:playbackFailed')));
+      .then(() => {
+        if (handle !== surface.current) return;
+        setCommandError(""); setPollError("");
+        refreshClock.current?.();
+      })
+      .catch(reason => {
+        if (handle === surface.current) setCommandError(reason instanceof Error && reason.message ? reason.message : t('player:playbackFailed'));
+      });
   }, [t, wakeOsd]);
 
   const canSeek = Boolean(!network?.stream.isLive && state && (network?.reposition || state.seekable !== false) && Number.isFinite(state.duration) && state.duration > 0);
@@ -568,7 +592,9 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
     command(handle => group ? group.request({ type: (paused ?? !state?.paused) ? 'pause' : 'play' }) : handle.setPaused(paused));
   }, [command, group, state?.paused]);
 
-  useTVEventHandler(useCallback<Parameters<typeof useTVEventHandler>[0]>(event => {
+  // Keep the native subscription in place across clock updates and key-down/key-up pairs.
+  const onRemote = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});
+  onRemote.current = event => {
     const key = event.eventType;
     if (!key || key === 'focus' || key === 'blur') return;
     if (/^(?:(?:swipe|long)?(?:up|down|left|right|select))$/i.test(key)) {
@@ -588,7 +614,8 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
       case "rewind": seekBy(-back); break;
       case "stop": close(); break;
     }
-  }, [close, setPaused, seekBy, wakeOsd, inactive, scrubbing, returnToPlay, forward, back]));
+  };
+  useTVEventHandler(useCallback<Parameters<typeof useTVEventHandler>[0]>(event => onRemote.current(event), []));
 
   const playLabel = state?.ended ? 'common:replay' : state && !state.paused ? 'common:pause' : 'common:play';
   const output = typeof surface.current?.setVideoOutputMode === 'function' ? state?.outputMode : undefined;
@@ -692,8 +719,9 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
           chapters={network?.hideChapters ? undefined : network?.chapters?.length ? network.chapters : localChapters}
           up={optionsAnchor} down={transportAnchor} onFocusChange={setScrubbing} seek={seekTo} returnFocus={returnToPlay} />}
         <View className="flex-row gap-3 items-center">
-          <Action ref={attachPlay} nextFocusUp={canSeek ? timelineAnchor : optionsAnchor} overlay icon={playLabel === 'common:pause' ? 'pause' : 'play'} label={t(playLabel)} preferred={preferTransport} onFocus={() => { setPreferTransport(false); wakeOsd(); }}
-            press={() => setPaused(null)} />
+          <Action ref={attachPlay} nextFocusUp={canSeek ? timelineAnchor : optionsAnchor} overlay icon={playLabel === 'common:pause' ? 'pause' : 'play'} label={t(playLabel)} preferred={preferTransport}
+            onFocus={() => { playFocused.current = true; setPreferTransport(false); wakeOsd(); }}
+            onBlur={() => { playFocused.current = false; }} press={() => setPaused(null)} />
           {canSeek && <>
             <Action overlay onFocus={() => peek(-back)} onBlur={() => setPreviewTime(undefined)} label={t('player:backSeconds', { value: back })}
               press={() => { peek(-back); seekBy(-back); }} />
