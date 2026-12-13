@@ -104,7 +104,9 @@ function GroupVideo({ hub, movie, group, insets }: Pick<Props, 'hub' | 'insets'>
       setNetwork({ stream: current, refreshStream: hub.refreshStream, position: group.position, group, failed: () => group.failed(), comments: libraryCommentMedia(hub, movie),
         playbackSettings: movie.playbackSettings,
         segments: current.mediaSourceId === movie.versionId ? movie.segments : undefined,
-        timelinePreview: current.mediaSourceId === movie.versionId ? movie.timelinePreview : undefined,
+        hideChapters: !!movie.spoilerHidden,
+        chapters: current.mediaSourceId === movie.versionId && !movie.spoilerHidden ? movie.chapters : undefined,
+        timelinePreview: current.mediaSourceId === movie.versionId && !movie.spoilerHidden ? movie.timelinePreview : undefined,
         observe(state, tracks) {
           if (!active) return;
           const now = Date.now(), changed = state.paused !== previous?.paused || Math.abs(state.time - (previous?.time ?? 0)) > 1;

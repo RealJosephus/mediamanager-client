@@ -2,7 +2,7 @@ import type { LibraryStream } from '@mediamanager/app-state/library';
 import { matchingTier } from '@mediamanager/app-state/quality-preferences';
 import { alignMusicDecoder, musicTrackClock, type MusicOutput } from '@mediamanager/app-state/music-playback';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
-import { useSegmentSkip, skipSegmentLabel, timelineFrame } from '@mediamanager/app-state/timeline';
+import { useSegmentSkip, skipSegmentLabel } from '@mediamanager/app-state/timeline';
 import { nativeRenditions, qualityMenu, retainVideoQuality, separateVideoRenditions, type Renditions } from '@mediamanager/app-state/renditions';
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
@@ -12,8 +12,9 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useTvOverlay } from "./useTvOverlay";
-import { Animated, AppState, Image, StyleSheet, Text, TVFocusGuideView, useTVEventHandler, View, type ViewProps } from "react-native";
-import { Action } from "./Action";
+import { Animated, AppState, findNodeHandle, Pressable, type PressableInstance, StyleSheet, Text, TVFocusGuideView, useTVEventHandler, View, type ViewProps } from "react-native";
+import { Action, TVControlsActive } from "./Action";
+import { TVTimeline } from "./TVTimeline";
 import { nativeLibraryAudio } from '../tauri/playback/library-audio';
 import { PlaybackMenus, type SleepMenu, type LibraryAudioControls, type TrackControls } from "./PlaybackMenus";
 import { ForegroundMask } from './ForegroundMask';
@@ -88,6 +89,7 @@ export interface NetworkPlayback {
   trackDuration?: number;
   gainDb?: number;
   chapters?: readonly SourceChapter[];
+  hideChapters?: boolean;
   reposition?(position: number): void;
   segments?: readonly SourceMediaSegment[];
   playbackSettings?: import('@mediamanager/plugin-sdk').SourcePlaybackSettings;
@@ -105,8 +107,6 @@ const styles = StyleSheet.create({
   scrimPill: { backgroundColor: "rgba(10, 10, 10, 0.72)", borderRadius: 10 },
   errorBanner: { backgroundColor: "rgba(58, 18, 18, 0.92)", borderRadius: 10, paddingHorizontal: 12, paddingVertical: 6 },
   errorText: { color: "#ffd2cf" },
-  progressTrack: { width: "100%", height: 4, borderRadius: 2, backgroundColor: "rgba(255, 255, 255, 0.28)", overflow: "hidden" },
-  progressFill: { height: "100%", backgroundColor: "#ffffff" },
   tabularTime: { fontVariant: ["tabular-nums"], backgroundColor: "rgba(10, 10, 10, 0.72)", borderRadius: 10 },
 });
 
@@ -214,8 +214,16 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
   }, [network, item.uri, item.name]);
   const [preferTransport, setPreferTransport] = useState(true);
   const [previewTime, setPreviewTime] = useState<number>();
-  const [unavailableSheet, setUnavailableSheet] = useState<string>();
-  const pendingSeek = useRef<{ target: number; expiresAt: number } | null>(null);
+  const [scrubbing, setScrubbing] = useState(false);
+  const [localChapters, setLocalChapters] = useState<readonly SourceChapter[]>();
+  const [optionsAnchor, setOptionsAnchor] = useState<number>();
+  const playButton = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
+  const [transportAnchor, setTransportAnchor] = useState<number>();
+  const attachPlay = useCallback((button: PressableInstance | null) => {
+    playButton.current = button;
+    setTransportAnchor(button ? findNodeHandle(button) ?? undefined : undefined);
+  }, []);
+  const pendingSeek = useRef<{ from: number; target: number; expiresAt: number } | null>(null);
   const remoteOpen = useRef<Promise<void> | null>(null);
   const triedFallback = useRef(false);
   const externalIds = useRef(new Map<number, number>());
@@ -448,8 +456,13 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
   }, []);
 
   const error = commandError || pollError;
-  const { opacity, wake: wakeOsd } = useTvOverlay(!network?.audioOnly && state && !state.paused && !state.ended &&
-    !error && !statistics && !menuOpen ? item.uri : undefined);
+  const { opacity, wake: wakeOsd, inactive } = useTvOverlay(!network?.audioOnly && state && !state.paused && !state.ended &&
+    !state.buffering && !error && !statistics && !menuOpen && !scrubbing ? item.uri : undefined);
+  const returnToPlay = useCallback(() => {
+    wakeOsd();
+    setPreferTransport(true);
+    requestAnimationFrame(() => playButton.current?.requestTVFocus?.());
+  }, [wakeOsd]);
 
   const command = useCallback((run: (handle: PlaybackHandle) => Promise<void>) => {
     wakeOsd();
@@ -469,56 +482,58 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
     if (!surface.current) throw new Error('Video shader surface unavailable');
     await surface.current.setVideoShaders(revision, selection);
   }, []);
-  const seekBy = useCallback((delta: number) => {
-    if (!canSeek || !state) return;
-    const now = Date.now();
-    const base = pendingSeek.current && now < pendingSeek.current.expiresAt ? pendingSeek.current.target : state.time;
-    const target = Math.min(state.duration, Math.max(0, base + delta));
-    if (network?.reposition) return network.reposition(target);
-    pendingSeek.current = { target, expiresAt: now + SEEK_ACCUMULATION_WINDOW_MS };
-    command(handle => group ? group.request({ type: 'seek', position: target }) : handle.seek(target));
-  }, [canSeek, command, state, group, network]);
-
+  const rawTime = state && Number.isFinite(state.time) && state.time > 0 ? state.time : 0;
+  const duration = state && Number.isFinite(state.duration) && state.duration > 0 ? state.duration : 0;
+  const back = network?.audioOnly ? 30 : network?.playbackSettings?.skipBackSeconds ?? 10;
+  const forward = network?.audioOnly ? 30 : network?.playbackSettings?.skipForwardSeconds ?? 30;
   const seekTo = useCallback((seconds: number) => {
+    if (!canSeek) return;
+    pendingSeek.current = { from: rawTime, target: seconds, expiresAt: Date.now() + SEEK_ACCUMULATION_WINDOW_MS };
     if (network?.reposition) return network.reposition(seconds);
-    pendingSeek.current = { target: seconds, expiresAt: Date.now() + SEEK_ACCUMULATION_WINDOW_MS };
     command(handle => group ? group.request({ type: 'seek', position: seconds }) : handle.seek(seconds));
-  }, [command, group, network]);
+  }, [command, group, network, canSeek, rawTime]);
+  const step = useCallback((delta: number) => {
+    const pending = pendingSeek.current;
+    const base = pending && Date.now() < pending.expiresAt &&
+      (Math.abs(rawTime - pending.from) < 1 || Math.abs(rawTime - pending.target) < 0.1) ? pending.target : rawTime;
+    return Math.max(0, Math.min(duration, base + delta));
+  }, [rawTime, duration]);
+  const seekBy = useCallback((delta: number) => seekTo(step(delta)), [seekTo, step]);
 
   const setPaused = useCallback((paused: boolean | null) => {
     command(handle => group ? group.request({ type: (paused ?? !state?.paused) ? 'pause' : 'play' }) : handle.setPaused(paused));
   }, [command, group, state?.paused]);
 
   useTVEventHandler(useCallback<Parameters<typeof useTVEventHandler>[0]>(event => {
-    wakeOsd();
+    const key = event.eventType;
+    if (!key || key === 'focus' || key === 'blur') return;
+    if (/^(?:(?:swipe|long)?(?:up|down|left|right|select))$/i.test(key)) {
+      // Keep the focus sink mounted until key-up so the waking press cannot activate the player.
+      if (inactive && Number(event.eventKeyAction) !== 0) returnToPlay();
+      if (!inactive) wakeOsd();
+      return;
+    }
     if (Number(event.eventKeyAction) !== 1) return;
-    switch (event.eventType) {
+    if ((inactive || scrubbing) && ['playPause', 'play', 'pause', 'fastForward', 'rewind'].includes(key)) returnToPlay();
+    switch (key) {
       case "playPause": setPaused(null); break;
       case "play": setPaused(false); break;
       case "pause": setPaused(true); break;
-      case "fastForward": seekBy(30); break;
-      case "rewind": seekBy(-30); break;
+      case "fastForward": seekBy(forward); break;
+      case "rewind": seekBy(-back); break;
       case "stop": close(); break;
     }
-  }, [close, setPaused, seekBy, wakeOsd]));
+  }, [close, setPaused, seekBy, wakeOsd, inactive, scrubbing, returnToPlay, forward, back]));
 
   const playLabel = state?.ended ? 'common:replay' : state && !state.paused ? 'common:pause' : 'common:play';
-  const output = state?.outputMode;
-  const duration = state && Number.isFinite(state.duration) && state.duration > 0 ? state.duration : 0;
-  const rawTime = state && Number.isFinite(state.time) && state.time > 0 ? state.time : 0;
+  const output = typeof surface.current?.setVideoOutputMode === 'function' ? state?.outputMode : undefined;
   const prompt = useSegmentSkip(network?.segments, canSeek && (!group || group.active) ? network?.segments : undefined,
     state && { ...state, seekable: canSeek }, network?.playbackSettings, seekTo);
-  const preview = previewTime !== undefined ? timelineFrame(network?.timelinePreview, previewTime) : undefined;
-  const previewWidth = 160;
-  const previewHeight = preview ? previewWidth / preview.aspectRatio : 90;
   function peek(delta: number) {
     wakeOsd();
-    const pending = pendingSeek.current;
-    const from = pending && Date.now() < pending.expiresAt ? pending.target : rawTime;
-    setPreviewTime(Math.max(0, Math.min(duration, from + delta)));
+    setPreviewTime(step(delta));
   }
   const displayTime = state?.ended && duration > 0 ? duration : Math.floor(rawTime);
-  const progressPercent = duration > 0 ? Math.min(100, Math.max(0, (displayTime / duration) * 100)) : 0;
   const formattedNotice = state?.outputNotice
     ? (state.outputNotice.startsWith("Direct playback failed") ? t('player:directOutputFallback') : state.outputNotice)
     : "";
@@ -559,13 +574,15 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
     {comments && state?.trackRevision && !pollError && (maskTarget || !(pendingSeek.current && Date.now() < pendingSeek.current.expiresAt
       && Math.abs(state.time - pendingSeek.current.target) > 1))
       ? <DanmakuOverlay display={comments} state={state} failed={commentFailed} mask={maskTarget} /> : null}
+    <TVControlsActive.Provider value={!inactive}>
     {prompt && <View className="absolute z-10 flex-row items-center gap-3" style={{ bottom: 116 + insets.paddingVertical, end: insets.paddingHorizontal }}>
       <Action primary onFocus={wakeOsd} label={prompt.segment.label || t(skipSegmentLabel[prompt.segment.kind])}
-        press={() => { setPreferTransport(true); prompt.skip(); }} />
-      <Action onFocus={wakeOsd} label={t('player:dismissSkip')} press={() => { setPreferTransport(true); prompt.dismiss(); }} />
+        press={() => { returnToPlay(); prompt.skip(); }} />
+      <Action onFocus={wakeOsd} label={t('player:dismissSkip')} press={() => { returnToPlay(); prompt.dismiss(); }} />
     </View>}
-    <Animated.View pointerEvents="box-none" style={[insets, { flex: 1, justifyContent: "space-between", opacity }]}>
-      <TVFocusGuideView autoFocus style={styles.headerRow}>
+    <Animated.View pointerEvents={inactive ? 'none' : 'box-none'} importantForAccessibility={inactive ? 'no-hide-descendants' : 'auto'}
+      accessibilityElementsHidden={inactive} style={[insets, { flex: 1, justifyContent: "space-between", opacity }]}>
+      <TVFocusGuideView autoFocus={!inactive} focusable={!inactive} style={styles.headerRow}>
         <Text numberOfLines={1} ellipsizeMode="tail" style={styles.titleText} className="text-osd text-lg px-3 py-1">{item.name}</Text>
         {comments && maskRevision && !!eligibleMasks?.length && <ForegroundMask key={maskRevision}
           available={eligibleMasks} scope={commentMedia?.scope ?? 'local'} selected={activePlan} failed={maskError}
@@ -575,7 +592,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
           media={commentMedia} duration={duration} interact={wakeOsd} onOpen={setMenuOpen} show={showComments} rendererError={commentError} />}
         <Action overlay onFocus={wakeOsd} label={t(group ? 'player:stop' : 'player:backToVideos')} press={close} />
       </TVFocusGuideView>
-      <TVFocusGuideView autoFocus style={styles.transportGroup}>
+      <TVFocusGuideView autoFocus={!inactive} focusable={!inactive} style={styles.transportGroup}>
         {error ? <View style={styles.errorBanner}>
           <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{error}</Text>
         </View> : null}
@@ -598,26 +615,22 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
         {/* Up from the transport reaches the track and chapter controls on either video output. */}
         <PlaybackMenus key={item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
           chapterTime={canSeek ? state?.time : undefined} seek={seekTo} onOpenChange={setMenuOpen} onInteract={wakeOsd}
-          quality={quality}
+          quality={quality} onAnchor={setOptionsAnchor} onChapters={setLocalChapters}
+          bookChapters={network?.chapters} hideChapters={network?.hideChapters}
           libraryAudio={audioControls} external={network?.stream.externalSubtitles}
           attachedSubtitles={externalIds.current} loadExternal={network ? loadExternal : undefined} />
-        {preview && unavailableSheet !== preview.url && <View pointerEvents="none" style={{ width: previewWidth, height: previewHeight, overflow: 'hidden' }}>
-          <Image source={{ uri: preview.url }} resizeMode="stretch" accessible={false} onError={() => setUnavailableSheet(preview.url)}
-            style={{ position: 'absolute', width: previewWidth * preview.columns, height: previewHeight * preview.rows,
-              left: -previewWidth * preview.column, top: -previewHeight * preview.row }} />
-        </View>}
-        {duration > 0 ? <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants"
-          accessibilityElementsHidden style={styles.progressTrack}>
-          <View style={[styles.progressFill, { width: `${progressPercent}%` }]} />
-        </View> : null}
+        {duration > 0 && <TVTimeline key={item.uri} time={state?.ended ? duration : rawTime} duration={duration} seekable={canSeek}
+          back={back} forward={forward} preview={network?.timelinePreview} peek={previewTime}
+          chapters={network?.hideChapters ? undefined : network?.chapters?.length ? network.chapters : localChapters}
+          up={optionsAnchor} down={transportAnchor} onFocusChange={setScrubbing} seek={seekTo} returnFocus={returnToPlay} />}
         <View className="flex-row gap-3 items-center">
-          <Action overlay icon={playLabel === 'common:pause' ? 'pause' : 'play'} label={t(playLabel)} preferred={preferTransport} onFocus={() => { setPreferTransport(false); wakeOsd(); }}
+          <Action ref={attachPlay} overlay icon={playLabel === 'common:pause' ? 'pause' : 'play'} label={t(playLabel)} preferred={preferTransport} onFocus={() => { setPreferTransport(false); wakeOsd(); }}
             press={() => setPaused(null)} />
           {canSeek && <>
-            <Action overlay onFocus={() => peek(-30)} onBlur={() => setPreviewTime(undefined)} label={t('player:backThirty')}
-              press={() => { peek(-30); seekBy(-30); }} />
-            <Action overlay onFocus={() => peek(30)} onBlur={() => setPreviewTime(undefined)} label={t('player:forwardThirty')}
-              press={() => { peek(30); seekBy(30); }} />
+            <Action overlay onFocus={() => peek(-back)} onBlur={() => setPreviewTime(undefined)} label={t('player:backSeconds', { value: back })}
+              press={() => { peek(-back); seekBy(-back); }} />
+            <Action overlay onFocus={() => peek(forward)} onBlur={() => setPreviewTime(undefined)} label={t('player:forwardSeconds', { value: forward })}
+              press={() => { peek(forward); seekBy(forward); }} />
           </>}
           <Action overlay onFocus={wakeOsd} label={t('common:statistics')} press={() => { wakeOsd(); setStatistics(value => !value); }} />
           <Text style={styles.tabularTime} className="text-osd text-lg px-2 py-1">{formatPlaybackTime(displayTime)} / {formatPlaybackTime(duration || NaN)}</Text>
@@ -626,5 +639,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
           command(handle => handle.setVideoOutputMode(output === "auto" ? "gpu" : output === "gpu" ? "direct" : "auto"))} /> : null}
       </TVFocusGuideView>
     </Animated.View>
+    </TVControlsActive.Provider>
+    {inactive && <Pressable style={StyleSheet.absoluteFill} hasTVPreferredFocus accessible={false} focusable onPress={returnToPlay} />}
   </View>;
 }

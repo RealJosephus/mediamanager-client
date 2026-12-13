@@ -381,7 +381,9 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
           },
           playbackSettings: target.playbackSettings,
           segments: stream.mediaSourceId === target.versionId ? target.segments : undefined,
-          timelinePreview: stream.mediaSourceId === target.versionId ? target.timelinePreview : undefined,
+          hideChapters: !!target.spoilerHidden,
+          chapters: stream.mediaSourceId === target.versionId && !target.spoilerHidden ? target.chapters : undefined,
+          timelinePreview: stream.mediaSourceId === target.versionId && !target.spoilerHidden ? target.timelinePreview : undefined,
           observe(state, tracks) {
             if (session.stopped) return;
             const previous = session.seen;

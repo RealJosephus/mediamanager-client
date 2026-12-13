@@ -186,7 +186,7 @@ final class FocusTests: XCTestCase {
         _ = try pixel([0, 255, 255], name: "Live channel")
         remote.press(.playPause)
         XCTAssertTrue(focused("Play").waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(app.buttons["Back 30 s"].exists, app.debugDescription)
+        XCTAssertFalse(app.buttons["Back 10 s"].exists, app.debugDescription)
         XCTAssertFalse(app.buttons["Forward 30 s"].exists, app.debugDescription)
         remote.press(.menu)
         selectButton("Record this program")
@@ -267,6 +267,26 @@ final class FocusTests: XCTestCase {
         XCTAssertTrue(focused("Play").waitForExistence(timeout: 5))
         let green = try pixel([0, 255, 0], name: "Paused video")
         try exerciseLocalComments()
+        for commit in [false, true] {
+            remote.press(.up)
+            XCTAssertTrue(focused("Seek").waitForExistence(timeout: 5), app.debugDescription)
+            remote.press(.right)
+            let preview = app.descendants(matching: .any).matching(NSPredicate(
+                format: "hasFocus == YES AND label == 'Seek' AND value CONTAINS 'Finale'")).firstMatch
+            XCTAssertTrue(preview.waitForExistence(timeout: 5), app.debugDescription)
+            _ = try pixel([0, 255, 0], name: "Seek preview")
+            remote.press(commit ? .select : .menu)
+            XCTAssertTrue(focused("Play").waitForExistence(timeout: 5), app.debugDescription)
+            _ = try pixel(commit ? [255, 0, 254] : [0, 255, 0], name: commit ? "Seek commit" : "Seek cancel")
+        }
+        remote.press(.up)
+        XCTAssertTrue(focused("Seek").waitForExistence(timeout: 5), app.debugDescription)
+        for _ in 0..<3 { remote.press(.left) }
+        remote.press(.select)
+        XCTAssertTrue(focused("Play").waitForExistence(timeout: 5), app.debugDescription)
+        _ = try pixel([0, 255, 0], name: "Seek restored")
+        remote.press(.up)
+        XCTAssertTrue(focused("Seek").waitForExistence(timeout: 5), app.debugDescription)
         remote.press(.up)
         XCTAssertTrue(focused("Audio and subtitles").waitForExistence(timeout: 5), app.debugDescription)
         remote.press(.playPause)
@@ -279,9 +299,15 @@ final class FocusTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(start), 7)
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         _ = try pixel([0, 255, 0], name: "Controls stay hidden", x: point.x, y: point.y)
+        XCTAssertFalse(app.buttons["Audio and subtitles"].exists, app.debugDescription)
+        remote.press(.select)
+        XCTAssertTrue(focused("Pause").waitForExistence(timeout: 5), app.debugDescription)
         remote.press(.playPause)
-        XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(focused("Audio and subtitles").exists, app.debugDescription)
+        XCTAssertTrue(focused("Play").waitForExistence(timeout: 5), app.debugDescription)
+        remote.press(.up)
+        XCTAssertTrue(focused("Seek").waitForExistence(timeout: 5), app.debugDescription)
+        remote.press(.up)
+        XCTAssertTrue(focused("Audio and subtitles").waitForExistence(timeout: 5), app.debugDescription)
         func openMenu(first: String, second: String) {
             remote.press(.select)
             let entry = app.descendants(matching: .any).matching(NSPredicate(
@@ -339,10 +365,12 @@ final class FocusTests: XCTestCase {
         XCTAssertTrue(focused("Audio and subtitles").waitForExistence(timeout: 5), app.debugDescription)
         _ = try pixel([0, 255, 0], name: "Subtitles off", x: 240 / 320, y: 32 / 180)
         remote.press(.down)
-        let transport = app.buttons.matching(NSPredicate(format: "hasFocus == YES AND label IN %@", ["Play", "Back 30 s"])).firstMatch
+        XCTAssertTrue(focused("Seek").waitForExistence(timeout: 5), app.debugDescription)
+        remote.press(.down)
+        let transport = app.buttons.matching(NSPredicate(format: "hasFocus == YES AND label IN %@", ["Play", "Back 10 s"])).firstMatch
         XCTAssertTrue(transport.waitForExistence(timeout: 5), app.debugDescription)
         if transport.label == "Play" { remote.press(.right) }
-        XCTAssertTrue(focused("Back 30 s").waitForExistence(timeout: 5))
+        XCTAssertTrue(focused("Back 10 s").waitForExistence(timeout: 5))
         remote.press(.right)
         XCTAssertTrue(focused("Forward 30 s").waitForExistence(timeout: 5))
         remote.press(.select)

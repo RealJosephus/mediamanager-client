@@ -131,5 +131,8 @@
   "emptyPhotos": "No photos or albums found.",
   "photoControls": "Toggle photo controls",
   "openExisting": "Open existing file",
-  "dismissSkip": "Dismiss skip prompt"
+  "dismissSkip": "Dismiss skip prompt",
+  "backSeconds": "Back {value} s",
+  "forwardSeconds": "Forward {value} s",
+  "seekRemoteKeys": "Press left or right to preview, select to seek, or back to cancel."
 }

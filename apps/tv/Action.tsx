@@ -1,7 +1,9 @@
 import { colors, tvDesignTokens as tv, type IconName } from "@mediamanager/design-tokens";
 import { Icon } from "./Icon";
-import type { Ref } from "react";
+import { createContext, useContext, type Ref } from "react";
 import { Pressable, StyleSheet, Text, View, type PressableInstance } from "react-native";
+
+export const TVControlsActive = createContext(true);
 
 const styles = StyleSheet.create({
   label: { fontSize: tv.typography.buttonLabel.fontSizePx, lineHeight: Math.ceil(tv.typography.buttonLabel.lineHeight * tv.typography.buttonLabel.fontSizePx), flexShrink: 1 },
@@ -26,11 +28,12 @@ export function Action({ ref, icon, label, description, option, press, onFocus, 
   tabularNums?: boolean; onFocus?: () => void; onBlur?: () => void; primary?: boolean; nextFocusDown?: number;
   light?: boolean; toggle?: boolean; multiple?: boolean; disabled?: boolean; focusable?: boolean;
 }) {
+  const active = useContext(TVControlsActive);
   const glyph = checked && !toggle ? "check" : icon;
   const ink = light ? (primary ? colors.primary : colors.light.ink) : primary ? colors.onPrimary : overlay ? colors.dark.inkOsd : colors.dark.ink;
   return <Pressable ref={ref} accessibilityRole={toggle ? "switch" : checked === undefined ? "button" : multiple ? "checkbox" : "radio"} accessibilityLabel={label} accessibilityHint={description}
-    focusable={focusable && !disabled} disabled={disabled} accessibilityState={{ checked, disabled }} hasTVPreferredFocus={preferred}
-    nextFocusDown={nextFocusDown} onFocus={onFocus} onBlur={onBlur} onPress={press}
+    focusable={active && focusable && !disabled} disabled={!active || disabled} accessibilityState={{ checked, disabled }} hasTVPreferredFocus={active && preferred}
+    nextFocusDown={nextFocusDown} onFocus={active ? onFocus : undefined} onBlur={onBlur} onPress={active ? press : undefined}
     style={({ focused }) => [styles.button, light && styles.light, primary && (light ? styles.lightPrimary : styles.primary),
       focused && (light ? (primary ? styles.lightPrimaryFocus : styles.lightFocus) : (primary ? styles.primaryFocused : styles.focused)),
       toggle && styles.toggleRow, option && { minHeight: 64, justifyContent: "flex-start" }, disabled && { opacity: 0.4 }]}>

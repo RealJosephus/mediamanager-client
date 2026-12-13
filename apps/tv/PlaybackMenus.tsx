@@ -2,7 +2,7 @@ import { formatPlaybackTime, i18n, mediaLanguageName, mediaTrackLabel } from '@m
 import { useMessages } from '@mediamanager/i18n/react';
 import { requireOptionalNativeModule } from 'expo';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { FlatList, Modal, ScrollView, StyleSheet, Text, View, type PressableInstance } from 'react-native';
+import { findNodeHandle, FlatList, Modal, ScrollView, StyleSheet, Text, View, type PressableInstance } from 'react-native';
 import type { PlaybackTrack, PlaybackTracks, TrackKind } from '../tauri/playback/tracks';
 import { sleepLabel, sleepPresets, type SleepPreset } from '@mediamanager/app-state/music';
 import type { SourceChapter, QualityOption, SourceAudioTrack, SourceExternalSubtitle } from '@mediamanager/plugin-sdk';
@@ -31,9 +31,12 @@ export interface LibraryAudioControls {
 
 export type SleepMenu = { selected: SleepPreset; select(value: SleepPreset): void };
 
-export function PlaybackMenus({ quality, sleep, bookChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles }: {
+export function PlaybackMenus({ quality, sleep, bookChapters, onChapters, onAnchor, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles }: {
   sleep?: SleepMenu;
   bookChapters?: readonly SourceChapter[];
+  onChapters?: (chapters: readonly SourceChapter[] | undefined) => void;
+  onAnchor?: (tag: number | undefined) => void;
+  hideChapters?: boolean;
   quality?: { options: readonly QualityOption[]; selected: string; select(id: string): void };
   libraryAudio?: LibraryAudioControls;
   surface: RefObject<TrackControls | null>; revision: number;
@@ -133,11 +136,16 @@ export function PlaybackMenus({ quality, sleep, bookChapters, libraryAudio, surf
   // Keep the focusable trigger when the decoder reopens this title. Only the new track IDs can be selected.
   const current = list?.revision === revision;
   const showTracks = !!libraryAudio || audio.length > 1 || subtitles.length > 0 || !!external?.length || Boolean(error);
-  const chapters = bookChapters?.length ? bookChapters : list?.chapters ?? [];
+  const chapters = hideChapters ? [] : bookChapters?.length ? bookChapters : list?.chapters ?? [];
+  useEffect(() => onChapters?.(current && !hideChapters ? list?.chapters : undefined), [onChapters, current, list, hideChapters]);
   const showChapters = chapterTime !== undefined && chapters.length > 0;
   const selectedQuality = quality?.options.find(entry => entry.id === quality.selected);
   const qualityLabel = (entry: QualityOption) => entry.original ? t('library:originalQuality')
     : entry.auto && entry.deliveryKind !== 'rendition' ? t('common:automatic') : entry.label;
+  useEffect(() => {
+    const first = tracksButton.current ?? chaptersButton.current ?? qualityButton.current ?? sleepButton.current;
+    onAnchor?.(first ? findNodeHandle(first) ?? undefined : undefined);
+  }, [showTracks, showChapters, !!selectedQuality, quality?.options.length, !!sleep, onAnchor]);
   if (!showTracks && !showChapters && !selectedQuality && !sleep && !open) return null;
   const next = open === 'chapters' && chapterTime !== undefined ? chapters.findIndex(c => c.start > chapterTime) : -1;
   const active = (next < 0 ? chapters.length : next) - 1;
