@@ -24,7 +24,7 @@ type Common = {
   alternatives?: MergedSourceRef[]; switchSource(source: MergedSourceRef): void;
 };
 type MovieProps = {
-  movie: LibraryMovie; history: boolean; add?(): void; watchTogether?(): void; favorite(): void;
+  movie: LibraryMovie; history: boolean; add?(): void; watchTogether?(): void; groupMember?: boolean; groupBusy?: boolean; favorite(): void;
   play(position: number, options: Preselection): void; changeVersion(id: string): void; played(): void;
   showSpoiler(): void; next?(): void;
 };
@@ -208,7 +208,8 @@ function Controls({ props, inline }: { props: Common & MovieProps; inline: boole
           press={() => play(resumeAt(movie, props.context))} />
         {movie.position > 0 && <Action label={t('library:startOver')} disabled={busy} press={() => play(0)} />}
         {props.next && <Action icon="next" label={t('library:nextEpisode')} press={props.next} disabled={busy} />}
-        {props.watchTogether && <Action label={t('library:syncPlay')} disabled={busy} press={props.watchTogether} />}
+        {props.watchTogether && <Action icon="people" label={props.groupMember ? t('library:groupAdd', { name: props.movie.title })
+          : t('library:syncPlay')} disabled={busy || props.groupBusy} press={props.watchTogether} />}
         {props.add && <Action label={t('catalog:addToPlaylist')} icon="plus" disabled={busy} press={props.add} />}
         {movie.favorite !== undefined && <Action icon="heart" label={t('library:favorite')} checked={movie.favorite} disabled={busy} press={props.favorite} />}
         <Action icon="check" label={t(movie.played ? 'home:markUnplayed' : 'home:markPlayed')} disabled={busy} press={props.played} />

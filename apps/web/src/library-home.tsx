@@ -15,7 +15,7 @@ import type { ConnectionSlot } from './library-source';
 import './library-home.css';
 
 type Props = Omit<CatalogActions, 'refresh'> & {
-  home: LibraryHome; active: boolean; tools: ReactNode; spaces?: ReactNode; profile: string; count: number;
+  home: LibraryHome; active: boolean; tools: ReactNode; roomStatus?: ReactNode; spaces?: ReactNode; profile: string; count: number;
   files?(): void; live?(): void; onHome(): void; retry(): void; sources(): void;
   manage(id: string): void; reconnect(slot: ConnectionSlot): void;
 };
@@ -234,6 +234,7 @@ export function LibraryHomeScreen(props: Props) {
         {live && <button onClick={live}><Icon name="desktop" />{t('library:liveTv')}</button>}
         {files && <button onClick={files}><Icon name="folder" />{t('home:files')}</button>}
       </nav>
+      {props.roomStatus}
       {spaces}
       {props.download && <button aria-label={t('library:downloads')} onClick={props.download}><Icon name="download" /></button>}
       <button className="profile-pill" aria-label={t('library:sources') + ' (' + props.count + ')'} onClick={sources}>

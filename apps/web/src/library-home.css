@@ -182,3 +182,19 @@ dialog.modal.profile-modal, dialog.modal.home-settings { width: min(780px, 96vw)
   .home-settings .catalog-tabs { position: sticky; top: -16px; z-index: 2; background: var(--mm-surface-modal); }
   .profile-modal .sources-list li { padding: 8px; }
 }
+
+.home-bar > button.room-status, .room-status {
+  min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 8px; border-radius: 999px;
+  min-height: 40px; padding: 0 12px; max-width: min(240px, 24vw); background: #262628; font-size: 14px;
+}
+.room-status .icon { flex: none; }
+.room-status bdi { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.home-bar:has(.room-status) .profile-pill { flex-shrink: 2; }
+@media (max-width: 1150px) {
+  .home-bar:has(.room-status) .brand { display: none; }
+  .home-bar:has(.room-status) .profile-pill bdi, .home-bar:has(.room-status) .profile-pill .icon:last-child { display: none; }
+  .home-bar:has(.room-status) .profile-pill { padding-inline: 8px; flex-shrink: 0; }
+}
+@media (max-width: 1023px) {
+  .home-bar > button.room-status { max-width: 50vw; margin-inline-end: auto; }
+}

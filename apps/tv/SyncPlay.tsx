@@ -1,84 +1,88 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ScrollView, Text, TextInput, View } from 'react-native';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import type { LibraryMovie, LibraryStream } from '@mediamanager/app-state/library';
 import type { GroupPlayback, SyncPlayRoom } from '@mediamanager/app-state/sync-play';
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
-import { syncStateLabel, useRoomHandle, useSyncPlayView, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
+import { syncStateLabel, useSyncPlayView, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
 import { Action } from './Action';
-import { openTvGroup } from './group-connection';
 import type { openLibrary } from './library';
 import { VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
 import { libraryCommentMedia } from './danmaku-media';
 
 type Props = { hub: Awaited<ReturnType<typeof openLibrary>>; slot: ConnectionSlot; seed?: LibraryMovie;
-  insets: { paddingHorizontal: number; paddingVertical: number }; close(): void };
+  insets: { paddingHorizontal: number; paddingVertical: number }; close(): void; visible: boolean;
+  occupied: boolean; api: SyncLibraryView; room: SyncPlayRoom };
 
-export function SyncPlay(props: Props) {
-  const { hub, slot } = props;
-  const api = useMemo<SyncLibraryView>(() => ({
-    open: id => openTvGroup(hub, id), details: (id, slotId) => hub.details(id, undefined, slotId),
-    search: (term, offset, slotId) => hub.browse(term, offset, false, slotId),
-  }), [hub]);
-  const room = useRoomHandle(api, slot.slotId);
-  return room && <GroupView {...props} api={api} room={room} />;
-}
-
-function GroupView({ hub, slot, seed, insets, close, api, room }: Props & { api: SyncLibraryView; room: SyncPlayRoom }) {
-  const t = useMessages(), view = useSyncPlayView(room, api, seed);
+export function SyncPlay({ hub, slot, seed, insets, close, api, room, visible, occupied }: Props) {
+  const t = useMessages(), view = useSyncPlayView(room, api, visible, seed);
   const { state, movie } = view;
+  useEffect(() => {
+    if (occupied && state.playback) state.playback.failed();
+  }, [occupied, state.playback]);
   const inputStyle = 'bg-stage text-ink border border-secondary focus:border-white rounded-lg px-4 py-2 text-xl';
-  return <View style={insets} className="flex-1 gap-2 bg-canvas">
+  return <View style={[insets, !visible && { display: 'none' }]} className="flex-1 gap-2 bg-canvas"
+    accessibilityElementsHidden={!visible} importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}>
     <View className="flex-row items-center gap-3">
       <Text accessibilityRole="header" className="flex-1 text-ink text-3xl">{state.group?.name || t('library:syncPlay')}</Text>
       <Text className="text-secondary text-lg">{[slot.serverName, slot.username].filter(Boolean).join(' · ')}</Text>
-      <Action label={t('common:close')} press={close} />
+      <Action label={t('common:close')} preferred={visible && !state.rejoinAvailable} press={close} />
     </View>
     <ScrollView style={state.playback && movie ? { maxHeight: '40%' } : undefined} contentContainerStyle={{ gap: 8, padding: 3 }}>
       {view.error && <Text accessibilityRole="alert" className="text-ink text-lg">{t(view.error)}</Text>}
-      {state.rejoinId && <Text className="text-ink text-lg">{t('library:groupReconnect')}</Text>}
+      {state.error === 'group-in-use' && <Text className="text-secondary text-lg">{t('library:groupOriginalTab')}</Text>}
+      {state.rejoinAvailable && <Text className="text-ink text-lg">{t('library:groupReconnect')}</Text>}
       {!state.connected && <Text className="text-secondary text-lg">{t('library:groupDisconnected')}</Text>}
-      {state.pending && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}
+      {(state.pending || view.listing) && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}
       {!state.group && state.connected && !state.pending && <>
-        {state.rejoinId && <Action label={t('library:groupRejoin')} preferred press={() => void room.join(state.rejoinId!)} />}
+        {state.rejoinAvailable && state.rejoinId && <Action label={t('library:groupRejoin')} preferred press={() => void room.join(state.rejoinId!)} />}
         {view.canCreate && <>
           <TextInput className={inputStyle} accessibilityLabel={t('library:groupName')} placeholder={t('library:groupName')}
             value={view.name} maxLength={200} onChangeText={view.setName} onSubmitEditing={() => { if (view.name.trim()) void room.create(view.name.trim()); }} />
           {!!view.name.trim() && <Action label={t('library:groupCreate')} press={() => void room.create(view.name.trim())} />}
         </>}
         <Action label={t('library:groupRefresh')} press={view.refresh} />
-        {!view.groups.length && <Text className="text-secondary text-lg">{t('library:groupEmpty')}</Text>}
-        {view.groups.map(group => <Action key={group.groupId} label={t('library:groupJoin', { name: group.name })} press={() => void room.join(group.groupId)} />)}
+        {!view.listing && !view.error && !view.groups.length && <Text className="text-secondary text-lg">{t('library:groupEmpty')}</Text>}
+        {view.groups.map(group => <Action key={group.groupId} label={t('library:groupJoin', { name: group.name })} description={group.participants.join(', ')} press={() => void room.join(group.groupId)} />)}
       </>}
       {state.group && <>
         <Text accessibilityLiveRegion="polite" className="text-ink text-lg">{t(syncStateLabel[state.group.state])}</Text>
         <Text className="text-ink text-lg">{t('library:groupMembers')} · {state.group.participants.join(', ')}</Text>
-        <Action label={t('library:groupLeave')} press={() => void room.leave().catch(() => {})} />
+        <Action label={t('library:groupLeave')} disabled={state.pending} press={() => void room.leave()} />
+        {state.error && <Action label={t('library:groupRefreshRoom')} disabled={state.pending} press={view.refresh} />}
+        {state.awaiting && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:groupConfirmation')}</Text>}
         <Text className="text-ink text-xl">{t('player:queue')}</Text>
-        {state.entries.length > 0 && <View className="flex-row flex-wrap gap-2">
-          <Action label={t(view.repeatLabel)} press={view.cycleRepeat} />
-          <Action label={t('library:groupShuffle')} checked={state.shuffled} toggle press={() => view.send({ type: 'shuffle', enabled: !state.shuffled })} />
-          <Action label={t('library:groupWaitForMe')} checked={!state.ignoreWait} toggle press={() => view.send({ type: 'ignoreWait', enabled: !state.ignoreWait })} />
-        </View>}
+        <View className="flex-row flex-wrap gap-2">
+          <Action disabled={view.blocked} label={t(view.repeatLabel)} press={view.cycleRepeat} />
+          <Action disabled={view.blocked} label={t('library:groupShuffle')} checked={state.shuffled} toggle press={() => view.send({ type: 'shuffle', enabled: !state.shuffled })} />
+          <Action disabled={view.blocked} label={t('library:groupWaitForMe')} checked={!state.ignoreWait} toggle press={() => view.send({ type: 'ignoreWait', enabled: !state.ignoreWait })} />
+        </View>
         {view.visibleEntries.map((entry, index) => <View key={entry.queueId} className="flex-row flex-wrap gap-2">
-          <Action label={view.title(entry) ?? t('library:groupQueueItem', { number: index + 1 })} checked={entry.queueId === state.currentId}
+          <Action disabled={view.blocked} label={view.title(entry) ?? t('library:groupQueueItem', { number: index + 1 })} checked={entry.queueId === state.currentId}
             press={() => view.send({ type: 'select', queueId: entry.queueId })} />
-          {index > 0 && <Action label={t('library:moveUp')} press={() => view.send({ type: 'move', queueId: entry.queueId, index: index - 1 })} />}
-          {index < state.entries.length - 1 && <Action label={t('library:moveDown')} press={() => view.send({ type: 'move', queueId: entry.queueId, index: index + 1 })} />}
-          <Action label={t('library:groupRemove')} press={() => view.send({ type: 'remove', queueId: entry.queueId })} />
+          {index > 0 && <Action disabled={view.blocked} label={t('library:moveUp')} press={() => view.send({ type: 'move', queueId: entry.queueId, index: index - 1 })} />}
+          {index < state.entries.length - 1 && <Action disabled={view.blocked} label={t('library:moveDown')} press={() => view.send({ type: 'move', queueId: entry.queueId, index: index + 1 })} />}
+          <Action disabled={view.blocked} label={t('library:groupRemove')} press={() => view.send({ type: 'remove', queueId: entry.queueId })} />
         </View>)}
-        {view.moreQueue && <Action label={t('library:loadMore')} press={view.showMoreQueue} />}
-        {seed?.slotId === slot.slotId && <Action label={t('library:groupAdd', { name: seed.title })} press={() => view.add(seed)} />}
-        <TextInput className={inputStyle} accessibilityLabel={t('library:searchMovies')} placeholder={t('library:searchMovies')}
+        {view.moreQueue && <Action label={t('library:groupMoreQueue')} press={view.showMoreQueue} />}
+        {seed && <Action disabled={view.blocked} label={t('library:groupAdd', { name: seed.title })} press={() => view.add(seed)} />}
+        <TextInput className={inputStyle} accessibilityLabel={t('library:groupSearch')} placeholder={t('library:groupSearch')}
           value={view.term} onChangeText={view.setTerm} onSubmitEditing={() => void view.search()} />
-        <Action label={t('library:search')} press={() => void view.search()} />
-        {view.results?.entries.map(entry => <Action key={entry.id} label={t('library:groupAdd', { name: entry.title })} press={() => view.add(entry)} />)}
-        {view.results?.next != null && <Action label={t('library:loadMore')} press={() => void view.search(view.results!.next!)} />}
+        <Action label={t('library:search')} disabled={view.searching || !view.term.trim()} press={() => void view.search()} />
+        {view.show && <Action label={t('library:groupResults')} press={view.backToResults} />}
+        {view.searching && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}
+        {view.results?.entries.map(entry => <Action key={entry.id} disabled={view.blocked}
+          label={entry.kind === 'series' ? t('library:groupEpisodes', { name: entry.title })
+            : t('library:groupAdd', { name: [entry.seriesName ?? view.show?.title, entry.title].filter(Boolean).join(' · ') })}
+          press={() => view.selectResult(entry)} />)}
+        {view.results && !view.results.entries.length && !view.searching &&
+          <Text className="text-secondary text-lg">{t('library:groupNoMatches')}</Text>}
+        {view.results?.next != null && <Action label={t('library:groupMore')} disabled={view.searching} press={view.nextResults} />}
       </>}
     </ScrollView>
-    {state.playback && movie && <GroupVideo key={state.playback.revision} hub={hub} movie={movie} group={state.playback} insets={insets} />}
+    {state.playback && movie && !occupied && <GroupVideo key={state.playback.revision} hub={hub} movie={movie} group={state.playback} insets={insets} />}
   </View>;
 }
 

@@ -31,6 +31,8 @@ export const messageFields = {
   'library:episodeCode': ["episode", "season"],
   'library:episodeNumber': ["episode"],
   'library:episodeRange': ["end", "episode", "season"],
+  'library:groupStatus': ["count", "name"],
+  'library:groupEpisodes': ["name"],
   'library:groupAdd': ["name"],
   'library:groupJoin': ["name"],
   'library:groupQueueItem': ["number"],

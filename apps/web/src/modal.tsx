@@ -1,8 +1,9 @@
 import { useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 
 // Native modal dialogs participate in the top layer even inside a clipped or full-screen player.
-export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: RefObject<HTMLElement | null>) {
+export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: RefObject<HTMLElement | null>, visible = true) {
   useLayoutEffect(() => {
+    if (!visible) return;
     const dialog = ref.current!;
     const doc = dialog.ownerDocument;
     const opener = trigger?.current ?? doc.activeElement;
@@ -30,7 +31,7 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: Ref
       restore();
       doc.defaultView?.requestAnimationFrame(restore);
     };
-  }, [ref, trigger]);
+  }, [ref, trigger, visible]);
 }
 
 export function usePullDown(dismiss: () => void) {

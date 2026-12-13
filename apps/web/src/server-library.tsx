@@ -1,3 +1,4 @@
+import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { useListNavigation } from '@mediamanager/app-state/playlists';
 import { LibraryPlaylists } from './library-playlists';
 import { useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
@@ -11,7 +12,7 @@ import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@me
 import { useMessages } from '@mediamanager/i18n/react';
 import { pluginInputValues, schemaInputError } from '@mediamanager/plugin-sdk';
 import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './plugin-fields';
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   createDeviceId, openLibrarySource,
   type ConnectionSlot, type LibraryBook, type LibraryEpisode, type LibraryMovie, type LibraryNextUpPage, type LibraryPage,
@@ -100,7 +101,6 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   const [addingSource, setAddingSource] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [adminSlotId, setAdminSlotId] = useState<string>();
-  const [groupSlotId, setGroupSlotId] = useState<string>();
   const [section, setSection] = useState<LibrarySection>('home');
   const [draft, setDraft] = useState(''), [search, setSearch] = useState('');
   const [seriesDraft, setSeriesDraft] = useState(''), [seriesSearch, setSeriesSearch] = useState('');
@@ -145,8 +145,21 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   const connected = slots.length > 0;
   const activeSlot = slots.find(slot => slot.slotId === activeSlotId) ?? slots.find(slot => slot.playable) ?? slots[0];
   const adminSlot = slots.find(slot => slot.slotId === adminSlotId && slot.capabilities.includes('declarativeAdmin'));
-  const groupSlots = slots.filter(slot => slot.enabled && slot.playable && !slot.isApiKeyAdmin && slot.capabilities.includes('syncPlay'));
-  const groupSlot = groupSlots.find(slot => slot.slotId === groupSlotId);
+  const origin = source.current;
+  const syncApi = useMemo<SyncLibraryView | undefined>(() => origin ? ({
+    open: origin.openGroup,
+    details: (id, slotId) => origin.call('details', id, undefined, slotId),
+    search: (term, offset, slotId, seriesId) => origin.call('searchSyncItems', slotId, term, offset, seriesId),
+  }) : undefined, [origin]);
+  const sync = useRoomSession(syncApi, slots.filter(slot => slot.enabled && slot.playable && !slot.isApiKeyAdmin
+    && !unavailable.includes(slot.slotId) && slot.capabilities.includes('syncPlay')));
+  const { slot: groupSlot, available: groupSlots, state: syncState } = sync;
+  const groupSlotId = sync.visible ? groupSlot?.slotId : undefined;
+  const group = syncState?.group, groupPlaying = !!syncState?.playback;
+  const groupLabel = group ? t('library:groupStatus', { name: group.name, count: group.participants.length })
+    : sync.canRejoin ? t('library:groupRejoin') : syncState?.rejoinId ? t('library:groupDisconnected') : undefined;
+  const roomStatus = groupLabel && <button className="room-status" aria-label={groupLabel} disabled={syncState?.pending}
+    onClick={sync.resume}><Icon name="people" /><bdi>{groupLabel}</bdi></button>;
   const accountLabel = activeSlot?.username || activeSlot?.serverName || null;
   const mediaSlots = slots.filter(slot => !slot.isApiKeyAdmin);
   const personal = mediaSlots.filter(slot => slot.playable);
@@ -389,7 +402,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   }
 
   function reset() {
-    setGroupSlotId(undefined);
+    sync.hide();
     setDownloadSlotId(undefined);
     setLiveOpen(false);
     setSlots([]); setActiveSlotId(undefined); setMergedMode(false); setAddingSource(false); setSourcesOpen(false);
@@ -664,6 +677,9 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   function openCard(entry: CatalogCard, action: 'open' | 'play' | 'series' | 'download', trigger: HTMLButtonElement | null) {
     const { card, slot: { slotId } } = entry;
     selected.current = trigger;
+    if (groupPlaying && (['channel', 'recording', 'program'].includes(card.kind) || action === 'download')) {
+      setNotice(t('library:groupLiveError')); sync.resume(); return;
+    }
     if (card.kind === 'playlist' || card.kind === 'collection') {
       lists.push({ slot: slotId, id: card.id, title: card.title });
       return;
@@ -688,7 +704,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
           void worker.call('startDownload', item).catch(() => { if (worker === source.current) setFailedDownloadSlot(slotId); });
           return;
         }
-        setAutoplay(action === 'play'); setMovie(detail);
+        setAutoplay(!group && action === 'play'); setMovie(detail);
       });
     }
   }
@@ -729,7 +745,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
     }, result => {
       setTrail(stack => [...stack, { movie, series, episodes, seasonId, merged: activeMergedEntry }]);
       setSeries(result.show); setSeasonId(result.season); setEpisodes(result.list);
-      setMovie(result.next); setActiveMergedEntry(undefined); setAutoplay(card.kind === 'trailer' || card.kind === 'video');
+      setMovie(result.next); setActiveMergedEntry(undefined); setAutoplay(!group && (card.kind === 'trailer' || card.kind === 'video'));
       selected.current = trigger;
     });
   }
@@ -813,22 +829,23 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
     return <>
       <ForegroundPlayback.Provider value={musicPriority.claim}>
         <div hidden={expanded} inert={expanded} style={expanded ? undefined : { display: 'contents' }}>{page}</div>
+        {syncApi && origin && groupSlot && sync.room && <Suspense fallback={sync.visible ? <p role="status">{t('library:loading')}</p> : null}>
+          <LibrarySyncPlay key={groupSlot.slotId} slot={groupSlot} source={origin} playback={playback} occupied={playing || liveOpen || !!downloadSlotId}
+            seed={movie?.slotId === groupSlot.slotId && !movie.missing ? movie : undefined} close={sync.hide}
+            visible={sync.visible} api={syncApi} room={sync.room} />
+        </Suspense>}
       </ForegroundPlayback.Provider>
       {source.current && musicSlots.length > 0 && <Suspense fallback={musicOpen ? <p role="status">{t('library:loading')}</p> : null}>
         <LibraryMusic lists={lists} target={musicTarget} consumed={() => setMusicTarget(undefined)} source={source.current} slots={musicSlots} currentSlot={activeSlotId} playback={playback}
           expanded={musicOpen} expand={setMusicOpen} occupied={musicPriority.occupied} />
       </Suspense>}
       {lists.route && lists.account && source.current && !sourcesOpen &&
-        (lists.route.itemIds || !expanded && !book && !movie && !series && !photosOpen && !liveOpen && !downloadSlotId && !adminSlot && !groupSlot) &&
+        (lists.route.itemIds || !expanded && !book && !movie && !series && !photosOpen && !liveOpen && !downloadSlotId && !adminSlot && !sync.visible) &&
         <LibraryPlaylists key={JSON.stringify([lists.route.slot, lists.route.id, lists.route.itemIds, lists.account.model.revision])}
           account={lists.account} client={source.current.playlists} navigation={lists} route={lists.route}
           busy={busy} problem={error ? t(error) : undefined} open={entry => openCard(entry, 'open', null)} />}
     </>;
   }
-  if (groupSlot && source.current) return withMusic(<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
-    <LibrarySyncPlay key={groupSlot.slotId} slot={groupSlot} source={source.current} playback={playback}
-      seed={movie?.slotId === groupSlot.slotId ? movie : undefined} close={() => setGroupSlotId(undefined)} />
-  </Suspense>);
   if (adminSlot && source.current) return withMusic(<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
     <LibraryAdmin revision={adminRevisions.get(adminSlot.slotId)} key={adminSlot.slotId} slot={adminSlot} source={source.current} locale={locale} close={() => setAdminSlotId(undefined)} />
   </Suspense>);
@@ -865,7 +882,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
     {photoSlots.length > 0 && <button className="secondary" disabled={busy} onClick={() => setPhotosOpen(true)}>{t('player:photos')}</button>}
     {musicSlots.length > 0 && <button className="secondary" disabled={busy} onClick={() => setMusicOpen(true)}>{t('library:music')}</button>}
   </div>;
-  const downloads = downloadSlots.length ? () => setDownloadSlotId((downloadSlots.find(slot => slot.slotId === activeSlotId) ?? downloadSlots[0])!.slotId) : undefined;
+  const downloads = !groupPlaying && downloadSlots.length ? () => setDownloadSlotId((downloadSlots.find(slot => slot.slotId === activeSlotId) ?? downloadSlots[0])!.slotId) : undefined;
   const detail = !!movie || !!series || !!metadataOnlyItem;
   const inHome = section === 'home' && hasPlayableSlot;
   return withMusic(<section className={'server-library' + (connected && !detail ? ' catalog-shell' : '')} aria-busy={busy}>
@@ -894,8 +911,8 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
       {connectForm}
     </> : <>
       {source.current && <div hidden={detail}>
-        <LibraryHomeScreen lists={lists} home={home} source={source.current} merged={mergedMode} active={inHome} busy={busy} tools={tools}
-          openCard={openCard} download={downloads} files={files} spaces={spaces} live={liveSlots.length ? () => setLiveOpen(true) : undefined}
+        <LibraryHomeScreen roomStatus={roomStatus} lists={lists} home={home} source={source.current} merged={mergedMode} active={inHome} busy={busy} tools={tools}
+          openCard={openCard} download={downloads} files={files} spaces={spaces} live={!groupPlaying && liveSlots.length ? () => setLiveOpen(true) : undefined}
           reconnect={reauthenticate} retry={() => void run(async active => {
             await active.call('restorePersistedState'); return active.call('connectionOverview');
           }, list => { applyOverview(list); home.refresh(); })}
@@ -922,7 +939,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
             onChange={changeScope} />}
         </div>
         {addingSource && connectForm}
-        {groupSlots.map(slot => <button key={slot.slotId} className="secondary" disabled={busy} onClick={() => setGroupSlotId(slot.slotId)}>
+        {groupSlots.map(slot => <button key={slot.slotId} className="secondary" disabled={busy} onClick={() => { setSourcesOpen(false); sync.open(slot.slotId); }}>
           {t('library:syncPlay')}{groupSlots.length > 1 && ' · ' + [slot.serverName, slot.username].filter(Boolean).join(' · ')}
         </button>)}
         <ol className="sources-list">
@@ -1062,11 +1079,11 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
           onClick={() => browseNextUp(nextUpPage.next!)}>{t('library:loadMoreNextUp')}</button>}
       </div>
       {detail && <DetailSheet name={movie?.title ?? series?.title ?? metadataOnlyItem?.title ?? ''} busy={busy}
-        tools={<button className="secondary profile-pill" aria-haspopup="dialog"
+        tools={<>{roomStatus}<button className="secondary profile-pill" aria-haspopup="dialog"
           aria-label={t('library:sources') + ' (' + slots.length + ')'}
           onClick={() => { setSourcesOpen(true); setAddingSource(false); resetForm(); }}>
           <Icon name="user" /><bdi>{mergedMode ? t('library:allSources') : accountLabel}</bdi><Icon name="down" size={16} />
-        </button>}>
+        </button></>}>
       {metadataOnlyItem && !movie && <article className="library-detail">
         <button className="secondary detail-back" disabled={busy} onClick={() => {
           setError(undefined); setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
@@ -1144,15 +1161,19 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
           context={movie.type === 'episode' ? [movie.seriesName, detailEpisodeCode].filter(Boolean).join(' · ') : undefined} />
         <div className="detail-controls">
         <EditionPlayer key={editionKey} source={source.current} movie={movie} selection={tracks} settings={display}
-          release={release} disabled={busy} playback={playback} autoplay={autoplay} active={setPlaying} stopped={complete => {
+          release={release} disabled={busy || groupPlaying} playback={playback} autoplay={autoplay && !group} active={setPlaying} stopped={complete => {
             setAutoplay(false);
             if (complete && display?.autoplayNext && movie.type === 'episode' && (series || movie.seriesId)) { advance(); return; }
             void run(active => active.call('details', movie.id, movie.versionId, movie.slotId), value => {
               setMovie(value); home.refresh();
             });
           }} />
-        {groupSlots.some(slot => slot.slotId === movie.slotId) && <button className="secondary" disabled={busy}
-          onClick={() => void run(async () => { await release.current?.(); return movie.slotId; }, setGroupSlotId)}>{t('library:syncPlay')}</button>}
+        {!movie.missing && groupSlots.some(slot => slot.slotId === movie.slotId) && (group
+          ? <button className="secondary" disabled={busy || !!syncState?.pending || !!syncState?.awaiting}
+            onClick={() => void run(async () => { await release.current?.(); }, () => sync.enqueue(movie))}>
+            <Icon name="people" />{t('library:groupAdd', { name: movie.title })}</button>
+          : <button className="secondary" disabled={busy}
+            onClick={() => void run(async () => { await release.current?.(); return movie.slotId!; }, sync.open)}>{t('library:syncPlay')}</button>)}
         <Preplay movie={movie} sourceLabel={detailSlot?.serverName} selection={tracks}>
         {detailSlot && !(activeMergedEntry && activeMergedEntry.playableSources.length > 1) &&
           <bdi className="edition-label">{detailSlot.serverName}</bdi>}

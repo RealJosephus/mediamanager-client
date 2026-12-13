@@ -1,42 +1,76 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { SourceCatalogEntry, SourceSyncGroup, SyncAction, SyncQueueEntry } from '@mediamanager/plugin-sdk';
-import type { LibraryMovie, LibraryPage } from './library.ts';
+import type { ConnectionSlot } from '@mediamanager/host-core';
+import type { SourceCardPage, SourceMediaCard, SourceCatalogEntry, SourceSyncGroup, SyncAction, SyncQueueEntry } from '@mediamanager/plugin-sdk';
+import type { LibraryMovie } from './library.ts';
 import type { SyncPlayRoom } from './sync-play.ts';
 
 export interface SyncRoomHandle { room: SyncPlayRoom; close(): void }
 export interface SyncLibraryView {
   open(slotId: string): SyncRoomHandle;
   details(id: string, slotId: string): Promise<LibraryMovie>;
-  search(term: string, offset: number, slotId: string): Promise<LibraryPage>;
+  search(term: string, offset: number, slotId: string, seriesId?: string): Promise<SourceCardPage>;
 }
 
-export function useRoomHandle(api: SyncLibraryView, slotId: string) {
+const noRoom = () => undefined;
+const noSubscription = () => noRoom;
+
+/** Membership outlives the drawer and every navigation change inside this library. */
+export function useRoomSession(api: SyncLibraryView | undefined, slots: readonly ConnectionSlot[]) {
+  const [selection, select] = useState<{ id: string; visible: boolean }>();
   const [handle, setHandle] = useState<SyncRoomHandle>();
+  const slot = slots.find(row => row.slotId === selection?.id);
+  const slotId = slot?.slotId;
   useEffect(() => {
-    const handle = api.open(slotId);
-    setHandle(handle);
-    return () => handle.close();
+    if (!api || !slotId) { setHandle(undefined); select(undefined); return; }
+    const next = api.open(slotId);
+    setHandle(next);
+    return () => next.close();
   }, [api, slotId]);
-  return handle?.room.slotId === slotId ? handle.room : undefined;
+  const room = slotId && handle?.room.slotId === slotId ? handle.room : undefined;
+  const state = useSyncExternalStore(room?.subscribe ?? noSubscription, room?.snapshot ?? noRoom);
+  const bound = Boolean(state?.group || state?.pending || state?.rejoinId);
+  const visible = Boolean(slot && selection?.visible);
+  function open(id: string) {
+    select({ id: bound && slotId ? slotId : id, visible: true });
+  }
+  function hide() { select(bound && slotId ? { id: slotId, visible: false } : undefined); }
+  function resume() {
+    if (!room || !state) return;
+    open(room.slotId);
+    if (!state.pending && state.rejoinAvailable && state.rejoinId) void room.join(state.rejoinId);
+  }
+  function enqueue(movie: LibraryMovie) {
+    if (!room || movie.missing || movie.slotId !== slotId || !state?.group || state.pending || state.awaiting) return;
+    open(room.slotId);
+    void room.request(state.entries.length ? { type: 'append', itemIds: [movie.id] }
+      : { type: 'setQueue', itemIds: [movie.id], index: 0, position: 0 }).catch(() => {});
+  }
+  return { room, state, slot, visible, open, hide, resume, enqueue,
+    available: bound ? slots.filter(row => row.slotId === slotId) : slots,
+    canRejoin: !!(state?.connected && !state.pending && state.rejoinId && state.rejoinAvailable) };
 }
 
 export const syncStateLabel = { idle: 'library:groupIdle', waiting: 'library:groupWaiting', paused: 'library:groupPaused',
   playing: 'library:groupPlaying' } as const;
-export const syncErrorLabel = { denied: 'library:forbidden', missing: 'library:groupMissing', 'not-member': 'library:groupLeft',
-  'group-in-use': 'library:groupInUse', request: 'library:requestError', playback: 'library:playError' } as const;
+export const syncErrorLabel = { denied: 'library:groupDenied', missing: 'library:groupMissing', 'not-member': 'library:groupLeft',
+  'group-in-use': 'library:groupInUse', request: 'library:requestError', playback: 'library:groupPlaybackError' } as const;
 const repeatLabels = { none: 'library:groupRepeatNone', one: 'library:groupRepeatOne', all: 'library:groupRepeatAll' } as const;
 const nextRepeat = { none: 'one', one: 'all', all: 'none' } as const;
 const queuePageSize = 12;
 
-export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, seed?: LibraryMovie) {
+export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, visible: boolean, seed?: LibraryMovie) {
   const state = useSyncExternalStore(room.subscribe, room.snapshot);
   const [groups, setGroups] = useState<readonly SourceSyncGroup[]>([]);
   const [canCreate, setCanCreate] = useState(false);
   const [name, setName] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [readError, setReadError] = useState(false);
-  const [term, setTerm] = useState('');
-  const [results, setResults] = useState<LibraryPage>();
+  const [term, changeTerm] = useState('');
+  const [results, setResults] = useState<SourceCardPage>();
+  const [show, setShow] = useState<SourceMediaCard>();
+  const [searching, setSearching] = useState(false);
+  const [listing, setListing] = useState(false);
+  const parentResults = useRef<SourceCardPage | undefined>(undefined);
   const [detail, setDetail] = useState<{ revision: number; movie: LibraryMovie }>();
   const searchVersion = useRef(0);
   const names = useRef(new Map<string, string>());
@@ -49,16 +83,21 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, seed?:
   useEffect(() => {
     let active = true;
     setReadError(false);
-    if (state.connected && !groupId) {
+    setCanCreate(false);
+    setGroups([]);
+    setListing(false);
+    if (state.connected && !groupId && !state.pending && (visible || state.rejoinId)) {
+      setListing(true);
       void room.list().then(list => {
-        if (active) { setCanCreate(list.canCreate); setGroups(list.groups); }
-      }, () => { if (active) { setCanCreate(false); setGroups([]); setReadError(true); } });
+        if (active) { setCanCreate(list.canCreate); setGroups(list.groups); setListing(false); }
+      }, () => { if (active) { setCanCreate(false); setGroups([]); setReadError(true); setListing(false); } });
     }
     return () => { active = false; };
-  }, [room, state.connected, groupId, refresh]);
+  }, [room, state.connected, state.pending, state.rejoinId, groupId, visible, refresh]);
 
   useEffect(() => {
-    setResults(undefined);
+    setResults(undefined); setShow(undefined); setSearching(false); changeTerm('');
+    parentResults.current = undefined;
     setQueueLimit(queuePageSize);
     names.current.clear();
     return () => { searchVersion.current++; };
@@ -95,15 +134,31 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, seed?:
     return () => { active = false; };
   }, [api, room, playback]);
 
-  async function search(offset = 0) {
+  function setTerm(value: string) {
+    searchVersion.current++;
+    setShow(undefined); setResults(undefined); setReadError(false); setSearching(false);
+    changeTerm(value);
+  }
+  function backToResults() {
+    searchVersion.current++;
+    setResults(parentResults.current); setShow(undefined); setReadError(false); setSearching(false);
+  }
+  async function search(offset = 0, series?: SourceMediaCard) {
+    if (!term.trim() && !series) return;
     const version = ++searchVersion.current;
-    setReadError(false);
+    setReadError(false); setSearching(true);
+    if (!offset) {
+      if (series && !show) parentResults.current = results;
+      setResults(undefined);
+      setShow(series);
+    }
     try {
-      const page = await api.search(term.trim(), offset, room.slotId);
+      const page = await api.search(term.trim(), offset, room.slotId, series?.id);
       if (searchVersion.current !== version) return;
-      for (const entry of page.entries) names.current.set(entry.id, entry.title);
+      for (const entry of page.entries) if (entry.kind !== 'series') names.current.set(entry.id, entry.title);
       setResults(previous => ({ ...page, entries: offset ? [...previous?.entries ?? [], ...page.entries] : page.entries }));
     } catch { if (searchVersion.current === version) setReadError(true); }
+    finally { if (searchVersion.current === version) setSearching(false); }
   }
   function send(action: SyncAction) { void room.request(action).catch(() => {}); }
   function add(item: Pick<SourceCatalogEntry, 'id' | 'title'>) {
@@ -113,8 +168,14 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, seed?:
   }
   function title(entry: SyncQueueEntry) { return names.current.get(entry.itemId) ?? (seed?.id === entry.itemId ? seed.title : undefined); }
   const movie = playback && detail?.revision === playback.revision ? detail.movie : undefined;
+  function selectResult(item: SourceMediaCard) {
+    if (item.kind === 'series') void search(0, item);
+    else if (item.playable && !item.missing) add(item);
+  }
   return { state, groups, canCreate, name, setName, term, setTerm, results, search, add, title, send, movie,
+    blocked: !state.connected || state.pending || !!state.awaiting, show, listing, searching, backToResults, selectResult,
+    nextResults: () => { if (!searching && results?.next != null) void search(results.next, show); },
     visibleEntries, moreQueue: visibleEntries.length < state.entries.length, showMoreQueue: () => setQueueLimit(value => value + queuePageSize),
     repeatLabel: repeatLabels[state.repeat], cycleRepeat: () => send({ type: 'repeat', mode: nextRepeat[state.repeat] }),
-    refresh: () => setRefresh(value => value + 1), error: state.error ? syncErrorLabel[state.error] : readError ? 'library:requestError' as const : undefined };
+    refresh: () => { if (groupId) void room.refresh(); else setRefresh(value => value + 1); }, error: state.error ? syncErrorLabel[state.error] : readError ? 'library:requestError' as const : undefined };
 }

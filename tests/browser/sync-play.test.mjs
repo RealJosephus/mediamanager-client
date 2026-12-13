@@ -33,13 +33,17 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   const video = await readFile(path);
   const [user, item, groupId, occurrence, token] = ['a', 'b', 'c', 'd', 'e'].map(c => c.repeat(32));
   const movie = { Id: item, Name: 'The group film', Type: 'Movie', RunTimeTicks: 400000000 };
+  const show = { Id: '7'.repeat(32), Name: 'Film school', Type: 'Series' };
+  const episode = { Id: '8'.repeat(32), Name: 'Framing', Type: 'Episode', SeriesId: show.Id, SeriesName: show.Name };
+  const queued = [{ ItemId: item, PlaylistItemId: occurrence }];
+  let canCreate = false;
   const group = { GroupId: groupId, GroupName: 'Screening', State: 'Idle', Participants: ['Alice', 'Bob'] };
   const requests = [];
   let serial = 0, connections = 0, peak = 0, created = false;
   let repeat = 'RepeatNone', shuffle = 'Sorted';
   const publish = (MessageType, Data) => { for (const socket of sockets.clients) socket.send(JSON.stringify({ MessageType, Data })); };
   const update = (Type, Data) => publish('SyncPlayGroupUpdate', { Type, Data, GroupId: groupId });
-  const queue = (reason = 'NewPlaylist') => update('PlayQueue', { Reason: reason, Playlist: [{ ItemId: item, PlaylistItemId: occurrence }],
+  const queue = (reason = 'NewPlaylist') => update('PlayQueue', { Reason: reason, Playlist: queued,
     PlayingItemIndex: 0, StartPositionTicks: 30000000, IsPlaying: false, ShuffleMode: shuffle, RepeatMode: repeat });
   const command = (Command, position, when = Date.now()) => publish('SyncPlayCommand', { Command, GroupId: groupId,
     PlaylistItemId: occurrence, PositionTicks: Math.round(position * 1e7), EmittedAt: new Date().toISOString(), When: new Date(when).toISOString() });
@@ -72,7 +76,12 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
           for await (const chunk of req) chunks.push(chunk);
           const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
           requests.push({ route, body });
-          if (route === '/Users/Me') return json({ Id: user, Policy: { SyncPlayAccess: 'CreateAndJoinGroups' } });
+          if (route === '/Users/Me') return json({ Id: user, Policy: { SyncPlayAccess: canCreate ? 'CreateAndJoinGroups' : 'JoinGroups' } });
+          if (route === '/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Movie,Series,Episode') {
+            return json({ Items: [movie, show, episode], TotalRecordCount: 3 });
+          }
+          if (route === '/Shows/' + show.Id + '/Episodes') return json({ Items: [episode], TotalRecordCount: 1 });
+          if (route === '/Users/' + user + '/Items/' + episode.Id) return json(episode);
           if (route === '/Users/' + user + '/Items') return json({ Items: [movie], TotalRecordCount: 1 });
           if (route === '/Users/' + user + '/Items/' + item) return json(movie);
           if (route === '/Items/' + item + '/PlaybackInfo') return json({ PlaySessionId: (++serial).toString().padStart(32, 'f'),
@@ -115,13 +124,48 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
     t.diagnostic(await page.locator('body').innerText()); throw error;
   });
   await button('Watch together').click();
-  await page.getByLabel('Group name').fill('Screening');
+  const drawer = page.getByRole('dialog', { name: 'Watch together' });
+  await drawer.getByText('No groups are available.').waitFor();
+  assert.equal(await drawer.getByLabel('Group name').count(), 0);
+  canCreate = true;
+  await button('Refresh groups').click();
+  await drawer.getByLabel('Group name').fill('   ');
+  assert.ok(await button('Create group').isDisabled());
+  await drawer.getByLabel('Group name').fill('Screening');
   await button('Create group').click();
-  await button('Add The group film to the group queue').click();
+  await drawer.getByRole('button', { name: 'Leave group' }).waitFor();
+  await drawer.getByRole('button', { name: 'Close', exact: true }).click();
+  await drawer.waitFor({ state: 'hidden' });
+  const status = 'Screening · 2 watching';
+  await button(status).waitFor();
+  await button('Back to movies').click();
+  await page.getByRole('dialog', { name: movie.Name }).waitFor({ state: 'hidden' });
+  await button(status).waitFor();
+  await button(movie.Name).click();
+  await page.getByRole('dialog', { name: movie.Name }).getByRole('button', { name: 'Add The group film to the group queue' }).click();
   const count = route => requests.filter(entry => entry.route === '/SyncPlay/' + route).length;
   await until(() => count('Ready') === 1);
   const element = page.locator('.surface video');
   assert.deepEqual(await element.evaluate(v => [v.paused, v.currentTime]), [true, 3]);
+  await page.keyboard.press('Escape');
+  await drawer.waitFor({ state: 'hidden' });
+  assert.equal(count('Leave'), 0);
+  await button(status).click();
+  await drawer.getByLabel('Search movies, shows and episodes').fill('film');
+  await drawer.getByRole('button', { name: 'Search', exact: true }).click();
+  await drawer.getByRole('button', { name: 'Choose episodes of Film school' }).click();
+  await drawer.getByRole('button', { name: 'Back to search results' }).waitFor();
+  await drawer.getByRole('button', { name: 'Add Film school · Framing to the group queue' }).click();
+  await until(() => count('Queue') === 1);
+  assert.deepEqual(requests.find(row => row.route === '/SyncPlay/Queue').body.ItemIds, [episode.Id]);
+  await drawer.getByText(/Waiting for the server to confirm/).waitFor();
+  assert.equal(await drawer.locator('ol li').count(), 1);
+  queued.push({ ItemId: episode.Id, PlaylistItemId: '9'.repeat(32) });
+  for (let i = 0; i < 12; i++) queued.push({ ItemId: item, PlaylistItemId: (i + 1).toString(16).padStart(32, 'f') });
+  queue('Queue');
+  await drawer.getByRole('button', { name: 'Show more queue items', exact: true }).click();
+  assert.equal(await drawer.locator('ol li').count(), 14);
+  assert.equal(await drawer.locator('ol button[aria-current="true"]').count(), 1);
   await button('Repeat off').click();
   await button('Repeat one').waitFor();
   await page.getByRole('switch', { name: 'Shuffle queue' }).click();

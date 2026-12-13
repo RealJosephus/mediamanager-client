@@ -285,5 +285,18 @@
   "cancelDownload": "Cancel download",
   "downloadForbidden": "This account no longer has permission to download this version. Check the account and its permissions.",
   "downloadResponse": "The server returned an invalid file or range. Check the edition and try again.",
-  "downloadRequest": "The transfer was interrupted. Reconnect and resume the download."
+  "downloadRequest": "The transfer was interrupted. Reconnect and resume the download.",
+  "groupStatus": "{name} · {count} watching",
+  "groupSearch": "Search movies, shows and episodes",
+  "groupEpisodes": "Choose episodes of {name}",
+  "groupResults": "Back to search results",
+  "groupConfirmation": "Waiting for the server to confirm your change…",
+  "groupNoMatches": "No playable matches on this account.",
+  "groupRefreshRoom": "Refresh room",
+  "groupDenied": "This account no longer has access to the group.",
+  "groupPlaybackError": "This player could not open the video. Try again or leave the group.",
+  "groupOriginalTab": "Return to that tab to control playback.",
+  "groupLiveError": "Leave the group or stop synchronized playback to play another video.",
+  "groupMore": "Load more",
+  "groupMoreQueue": "Show more queue items"
 }

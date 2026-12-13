@@ -1,3 +1,5 @@
+import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
+import { openTvGroup } from './group-connection';
 import { useListNavigation } from '@mediamanager/app-state/playlists';
 import { TVPlaylists } from './TVPlaylists';
 import { firstSeasonId, followingEpisode, hasWatchHistory, resolveEpisodeSource, resolveVideoStep, resumeAt,
@@ -15,7 +17,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, LibraryStream, MergedCatalogEntry, MergedSourceRef, RegisteredSourcePluginInfo } from '@mediamanager/app-state/library';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { defaultValuesForSchema, isUiFieldVisible, pluginInputValues, type QualityOption, type SourceCatalogEntry, type SourceMediaCard, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { AppState, BackHandler, findNodeHandle, Image, Platform, Pressable, ScrollView, Text, TextInput, TVEventControl, TVFocusGuideView, View, type PressableInstance } from 'react-native';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
 import { Action } from './Action';
@@ -91,7 +93,6 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
   const [query, setQuery] = useState('');
   const [sources, setSources] = useState(false);
   const [adminSlotId, setAdminSlotId] = useState<string>();
-  const [groupSlotId, setGroupSlotId] = useState<string>();
   const [destinations, setDestinations] = useState<Awaited<ReturnType<Hub['watchSyncDestinations']>>>([]);
   const [login, setLogin] = useState<RegisteredSourcePluginInfo>();
   const [values, setValues] = useState<SourcePluginFieldValues>({});
@@ -125,8 +126,16 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
   }, [login, firstFieldId, deviceSignIn.challenge]);
   const inputFields = loginFields.filter(field => field.kind === 'text' || field.kind === 'secret' || field.kind === 'number');
   const originSlots = slots.filter(slot => slot.playable && !slot.isApiKeyAdmin);
-  const groupSlots = originSlots.filter(slot => slot.enabled && slot.capabilities.includes('syncPlay'));
-  const groupSlot = groupSlots.find(slot => slot.slotId === groupSlotId);
+  const syncApi = useMemo<SyncLibraryView | undefined>(() => hub ? ({
+    open: id => openTvGroup(hub, id), details: (id, slotId) => hub.details(id, undefined, slotId),
+    search: (term, offset, slotId, seriesId) => hub.searchSyncItems(slotId, term, offset, seriesId),
+  }) : undefined, [hub]);
+  const sync = useRoomSession(syncApi, originSlots.filter(slot => slot.enabled && !overview?.unavailable.includes(slot.slotId)
+    && slot.capabilities.includes('syncPlay')));
+  const { slot: groupSlot, available: groupSlots, state: syncState } = sync;
+  const group = syncState?.group, groupPlaying = !!syncState?.playback;
+  const groupLabel = group ? t('library:groupStatus', { name: group.name, count: group.participants.length })
+    : sync.canRejoin ? t('library:groupRejoin') : syncState?.rejoinId ? t('library:groupDisconnected') : undefined;
   const sourceSlot = originSlots.find(slot => slot.slotId === (scope || overview?.activeSlotId)) ?? originSlots[0];
   const home = useLibraryHome(hub, overview ?? { slots: [], unavailable: [], merged: false },
     { television: true, locale: i18n.resolvedLanguage ?? 'en-US' }, String(revision));
@@ -276,6 +285,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
   }
   function begin(main: LibraryMovie, position: number, tracks: Preselection = {}, mode: 'all' | 'main' | 'skip' = 'all', next?: Sequence) {
     if (!hub || operation.current) return;
+    if (groupPlaying) { sync.resume(); return; }
     setIssue(undefined);
     void run(async () => {
       try {
@@ -430,8 +440,8 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
   }
 
   const backAction = () => {
-    if (playerRef.current) stopPlayback();
-    else if (groupSlot) setGroupSlotId(undefined);
+    if (sync.visible) sync.hide();
+    else if (playerRef.current) stopPlayback();
     else if (adminSlot) setAdminSlotId(undefined);
     else if (login) {
       deviceSignIn.cancel();
@@ -504,30 +514,38 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
     } else if (['album', 'artist', 'track', 'audiobook'].includes(item.kind)) {
       setTargetCard(entry); setMusicOpen(true);
     } else if (['program', 'channel', 'recording'].includes(item.kind)) {
+      if (groupPlaying) { sync.resume(); return; }
       setTargetCard(entry); setLiveOpen(true);
     } else void run(() => hub.details(item.id, item.versionId, slot.slotId), detail => {
       setMovie(detail);
-      if (action === 'play') queueMicrotask(() => { if (mounted.current) begin(detail, resumeAt(detail, displayFor(detail))); });
+      if (action === 'play' && !group) queueMicrotask(() => { if (mounted.current) begin(detail, resumeAt(detail, displayFor(detail))); });
     });
   }
 
   function withMusic(page: ReactNode) {
+    const hidden = expanded || sync.visible;
     return <View className="flex-1 bg-canvas">
       <ForegroundPlayback.Provider value={musicPriority.claim}>
-        <View className="flex-1" style={expanded ? { display: 'none' } : undefined}
-          importantForAccessibility={expanded ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={expanded}>{page}</View>
+        <View className="flex-1" style={hidden ? { display: 'none' } : undefined}
+          importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={hidden}>
+          {groupLabel && !player && <View className="flex-row justify-end" style={{ paddingHorizontal: insets.paddingHorizontal, paddingTop: insets.paddingVertical }}>
+            <Action label={groupLabel} icon="people" tabularNums disabled={syncState?.pending} press={sync.resume} />
+          </View>}
+          {page}
+        </View>
+        {hub && syncApi && groupSlot && sync.room && <SyncPlay key={groupSlot.slotId} slot={groupSlot} hub={hub} insets={insets}
+          seed={movie?.slotId === groupSlot.slotId && !movie.missing ? movie : undefined} close={sync.hide}
+          visible={sync.visible} api={syncApi} room={sync.room} occupied={!!player || liveOpen} />}
       </ForegroundPlayback.Provider>
       {hub && musicSlots.length > 0 && <MusicLibrary lists={lists} target={musicOpen ? targetCard : undefined} consumed={() => setTargetCard(undefined)} hub={hub} slots={musicSlots} insets={insets} currentSlot={sourceSlot?.slotId}
         expanded={musicOpen} expand={setMusicOpen} occupied={occupied} compactTitle={compactTitle} />}
       {hub && lists.route && lists.account && !sources &&
-        (lists.route.itemIds || !expanded && !movie && !series && !booksOpen && !photosOpen && !liveOpen && !groupSlot && !adminSlot) &&
+        (lists.route.itemIds || !expanded && !movie && !series && !booksOpen && !photosOpen && !liveOpen && !sync.visible && !adminSlot) &&
         <TVPlaylists key={JSON.stringify([lists.route.slot, lists.route.id, lists.route.itemIds, lists.account.model.revision])}
           account={lists.account} client={hub} navigation={lists} route={lists.route}
           busy={busy} problem={error} open={entry => openCard(entry, 'open')} />}
     </View>;
   }
-  if (groupSlot && hub) return withMusic(<SyncPlay key={groupSlot.slotId} slot={groupSlot} hub={hub} insets={insets}
-    seed={movie?.slotId === groupSlot.slotId ? movie : undefined} close={() => setGroupSlotId(undefined)} />);
   if (adminSlot && hub) return withMusic(<LibraryAdmin key={adminSlot.slotId} slot={adminSlot} hub={hub} insets={insets}
     close={() => setAdminSlotId(undefined)} />);
   if (player) return withMusic(<VideoPlayer key={player.stream.id} item={{ uri: player.stream.url, name: player.movie.title }}
@@ -556,7 +574,9 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
           return hub.details(movie.id, movie.versionId, movie.slotId);
         }, detail => { changed.current = true; setMovie(detail); })}
         next={next >= 0 && series?.episodes.slice(next + 1).some(row => !row.missing) ? () => advance(movie, false) : undefined}
-        watchTogether={groupSlots.some(row => row.slotId === movie.slotId) ? () => setGroupSlotId(movie.slotId) : undefined}
+        groupMember={!!group} groupBusy={syncState?.pending || !!syncState?.awaiting}
+        watchTogether={!movie.missing && groupSlots.some(row => row.slotId === movie.slotId)
+          ? () => group ? sync.enqueue(movie) : sync.open(movie.slotId!) : undefined}
         changeVersion={id => void run(() => hub.details(movie.id, id, movie.slotId), setMovie)}
         showSpoiler={() => void run(() => hub.details(movie.id, movie.versionId, movie.slotId, true), setMovie)} />
         : series && <TVVideoDetail {...shared} key={JSON.stringify([series.detail.slotId, series.detail.id, series.seasonId])}
@@ -598,11 +618,11 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
       retry={() => void run(async () => { await hub.restorePersistedState(); return refreshSlots(hub); }, result => {
         applySlots(result); setRevision(value => value + 1);
       })} reconnect={reauthenticate}
-      live={liveSlots.length ? () => setLiveOpen(true) : undefined}
+      live={!groupPlaying && liveSlots.length ? () => setLiveOpen(true) : undefined}
       music={musicSlots.length ? () => setMusicOpen(true) : undefined}
       photos={photoSlots.length ? () => setPhotosOpen(true) : undefined}
       books={readerSlots.length ? () => setBooksOpen(true) : undefined}
-      shelf={changeShelf} groups={groupSlots} group={setGroupSlotId} />);
+      shelf={changeShelf} groups={groupSlots} group={sync.open} />);
   }
   return withMusic(<View className="flex-1 gap-4 bg-canvas" style={insets}>
     <TVFocusGuideView autoFocus style={{ flexDirection: 'row', gap: 12, justifyContent: 'space-between', alignItems: 'center' }}>
@@ -689,8 +709,8 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
         {!!sourceSlot && <Action label={t('library:nextUp')} checked={shelf === 'next'} press={() => changeShelf('next')} />}
         {photoSlots.length > 0 && <Action label={t('player:photos')} press={() => setPhotosOpen(true)} />}
         {groupSlots.map(slot => <Action key={slot.slotId} label={t('library:syncPlay') + (groupSlots.length > 1 ? ' · ' +
-          [slot.serverName, slot.username].filter(Boolean).join(' · ') : '')} press={() => setGroupSlotId(slot.slotId)} />)}
-        {liveSlots.length > 0 && <Action label={t('library:liveTv')} press={() => setLiveOpen(true)} />}
+          [slot.serverName, slot.username].filter(Boolean).join(' · ') : '')} press={() => sync.open(slot.slotId)} />)}
+        {!groupPlaying && liveSlots.length > 0 && <Action label={t('library:liveTv')} press={() => setLiveOpen(true)} />}
         {musicSlots.length > 0 && <Action ref={musicButton} label={t('library:music')} press={() => setMusicOpen(true)} />}
         {readerSlots.length > 0 && <Action label="Books" press={() => setBooksOpen(true)} />}
       </View>
