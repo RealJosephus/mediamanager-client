@@ -43,6 +43,7 @@
           "topShelfWide2x": "./assets/Top-Shelf-4640x1440.png"
         }
       }],
+      "./plugins/tvos-pods.cjs",
       "./plugins/licenses.cjs"
     ]
   }
