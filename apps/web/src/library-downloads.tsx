@@ -10,12 +10,13 @@ type Source = ReturnType<typeof openLibrarySource>;
 
 export function downloadableEdition(movie: LibraryMovie): DownloadItem | undefined {
   const version = movie.versions.find(version => version.id === movie.versionId);
-  if (!movie.slotId || !version?.downloadable) return;
+  if (!movie.slotId || movie.missing || movie.protectedContent || version?.downloadable !== true) return;
   const container = version.container?.split(',')[0]?.trim().toLowerCase();
   // Persist display and playback metadata only. Catalog details can also contain signed image/preview URLs.
   return { slotId: movie.slotId, itemId: movie.id, versionId: version.id, title: movie.title, edition: version.name,
     extension: container === 'matroska' ? 'mkv' : container && /^[a-z0-9]+$/.test(container) ? container : undefined,
     type: movie.type, duration: version.duration, position: version.position,
+    segments: (version.segments ?? movie.segments)?.map(({ kind, start, end, label }) => ({ kind, start, end, label })),
     chapters: version.chapters.map(({ start, title }) => ({ start, title })) };
 }
 
@@ -79,8 +80,8 @@ export function LibraryDownloads({ source, slots, slot, choose, close, startFail
   if (playing) return <OfflinePlayback file={playing.file} item={playing.item} source={source} back={() => setPlaying(undefined)} />;
   const status = { downloading: 'library:downloading', preparing: 'library:downloadPreparing', paused: 'library:downloadPaused',
     ready: 'library:downloadReady', failed: 'library:downloadFailed' } as const;
-  const failure = { space: 'library:downloadSpace', missing: 'library:downloadMissing', decoder: 'library:downloadDecoder', forbidden: 'library:forbidden',
-    response: 'library:responseError', request: 'library:requestError' } as const;
+  const failure = { space: 'library:downloadSpace', missing: 'library:downloadMissing', decoder: 'library:downloadDecoder', forbidden: 'library:downloadForbidden',
+    response: 'library:downloadResponse', request: 'library:downloadRequest' } as const;
   return <section className="server-library">
     <div className="library-heading"><h1>{t('library:downloads')}</h1>
       <button className="secondary" onClick={close}>{t('common:close')}</button></div>
@@ -91,7 +92,7 @@ export function LibraryDownloads({ source, slots, slot, choose, close, startFail
       : <ul className="sources-list">{entries.map(({ item, bytes, total, state, error }) => <li key={JSON.stringify([item.itemId, item.versionId])}>
         <div className="source-meta"><strong dir="auto">{item.title}</strong>
           {item.edition !== item.title && <span dir="auto">{item.edition}</span>}
-          <span>{t(status[state])} · {byteSize(bytes)}{total !== null && bytes !== total ? ' / ' + byteSize(total) : ''}</span>
+          <span>{t(status[state])} · {byteSize(bytes)}{total !== null ? ' / ' + byteSize(total) : ''}</span>
           {state === 'downloading' && <progress aria-label={t('library:downloadProgress')} value={total ? bytes : undefined} max={total ?? undefined} />}
           {error && <span role="status">{t(failure[error])}</span>}
         </div>
@@ -103,7 +104,7 @@ export function LibraryDownloads({ source, slots, slot, choose, close, startFail
           {(state === 'paused' || state === 'failed') && <button className="secondary"
             onClick={() => manage(source.call('resumeDownload', item))}>{t('library:resumeDownload')}</button>}
           <button className="secondary" onClick={() => manage(source.call('removeDownload', item))}>
-            {t(state === 'ready' ? 'library:removeDownload' : 'common:cancel')}</button>
+            {t(state === 'ready' ? 'library:removeDownload' : 'library:cancelDownload')}</button>
         </div></li>)}</ul>}
     {(error || startFailed) && <p className="error" role="alert">{t('library:downloadError')}</p>}
   </section>;

@@ -1,3 +1,4 @@
+import { activeMediaSegment, skipSegmentLabel } from '@mediamanager/app-state/timeline';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
@@ -26,6 +27,7 @@ export function OfflinePlayback({ file, item, source, back }: {
   const [audioDelay, setAudioDelay] = useState(0), [subtitleDelay, setSubtitleDelay] = useState(0);
   const { stage, inactive, wake } = useIdleControls(!state.paused && !state.ended ? item.title : null);
   const player = active.current?.player;
+  const segment = activeMediaSegment(item.segments, state.time, state.duration);
   useForegroundPlayback(opening || !!player);
 
   useEffect(() => {
@@ -115,6 +117,10 @@ export function OfflinePlayback({ file, item, source, back }: {
         fingerprint={{ title: item.title, fileName: file.name, durationSeconds: state.duration }} clock={() => player.state().time} />}
       {!player && <button className="start" disabled={opening || prepared?.file !== file} aria-label={t(position.current > 0 ? 'library:resume' : 'player:start')}
         onClick={() => void start()}><Icon name="play" /></button>}
+      {player && segment && <button className="skip-media-segment" type="button" onClick={event => {
+        if (!event.detail) stage.current?.querySelector<HTMLInputElement>('.controls input[type="range"]')?.focus();
+        void control(() => player.seek(Math.min(state.duration, segment.end)));
+      }}>{segment.label || t(skipSegmentLabel[segment.kind])}</button>}
       {player && <Transport wake={wake} state={state} video={player.video} chapters={item.chapters.length ? item.chapters : player.chapters}
         immersive={immersive} onToggle={() => void control(() => state.paused ? player.play() : player.pause())}
         onSeek={seconds => void control(() => player.seek(seconds))} onFull={() => {

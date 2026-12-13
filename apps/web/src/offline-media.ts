@@ -12,6 +12,7 @@ export interface DownloadItem extends DownloadKey {
   duration: number;
   position: number;
   chapters: SourceVideoDetail['chapters'];
+  segments?: SourceVideoDetail['segments'];
 }
 type Failure = 'forbidden' | 'space' | 'missing' | 'decoder' | 'response' | 'request';
 export interface DownloadEntry {

@@ -63,7 +63,8 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
     if (path === '/sub/Users/' + user + '/Items') return json({ Items: [item], TotalRecordCount: 1 });
     if (path === '/sub/Users/' + user + '/Items/' + movie) return json({ ...item, CanDownload: false,
       MediaSources: [{ Id: edition, Name: 'Extended', Container: extension }, { Id: movie, Name: 'Original', Container: extension }] });
-    if (path === '/sub/Users/' + user + '/Items/' + edition) return json({ ...item, Id: edition, CanDownload: true });
+    if (path === '/sub/Users/' + user + '/Items/' + edition) return json({ ...item, Id: edition, CanDownload: true, HasSegments: true });
+    if (path === '/sub/MediaSegments/' + edition) return json({ Items: [{ Type: 'Intro', StartTicks: 0, EndTicks: 26000000 }] });
     if (path === '/sub/Items/' + edition + '/Download') {
       downloads.push({ range: req.headers.range, validator: req.headers['if-range'], search: url.search });
       if (downloads.length === 1) {
@@ -138,8 +139,9 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   const offline = await library();
   await button(offline, 'Play offline').click();
   await button(offline, 'Start playback').click();
-  await offline.waitForFunction(() => document.querySelector('video')?.currentTime > 0.3
-    || Number(document.querySelector('input[aria-label="Seek"]')?.value) > 0.3);
+  await button(offline, 'Skip intro').click();
+  await offline.waitForFunction(() => document.querySelector('video')?.currentTime >= 2.5
+    || Number(document.querySelector('input[aria-label="Seek"]')?.value) >= 2.5);
   await button(offline, 'Stop playback').click();
   await button(offline, 'Play offline').click();
   await button(offline, 'Resume playback').click();

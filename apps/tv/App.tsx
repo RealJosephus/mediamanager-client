@@ -10,7 +10,7 @@ import { TVPhotoLightbox } from "./TVPhotoLightbox";
 import { Action } from "./Action";
 import { VideoPlayer, supportsVideo } from "./VideoPlayer";
 import { ServerLibrary } from "./ServerLibrary";
-import { cacheMedia, listMedia } from "./media-cache";
+import { CachedFileExists, cacheMedia, listMedia } from "./media-cache";
 import type { CachedMedia, MediaKind } from "./media-files";
 
 type Screen = { kind: "library" } | { kind: "server-library" } | { kind: "add" } | { kind: "detail"; item: CachedMedia } | { kind: "notices"; text: string };
@@ -72,6 +72,7 @@ export function App() {
   const [items, setItems] = useState<CachedMedia[]>([]);
   const [address, setAddress] = useState("");
   const [error, setError] = useState("");
+  const [duplicate, showDuplicate] = useState<CachedMedia>();
   const [saving, setSaving] = useState(false);
   const returning = useRef<Record<MediaKind, string | null>>({ photo: null, video: null });
   const download = useRef<AbortController | null>(null);
@@ -94,6 +95,7 @@ export function App() {
     download.current?.abort();
     download.current = null;
     setSaving(false);
+    showDuplicate(undefined);
     setError("");
     setScreen({ kind: screen.kind === 'notices' ? noticesFrom.current : 'library' });
   }, [screen.kind]);
@@ -120,6 +122,7 @@ export function App() {
     const transfer = new AbortController();
     download.current = transfer;
     setSaving(true);
+    showDuplicate(undefined);
     setError("");
     try {
       const uri = await cacheMedia(address, kind, transfer.signal);
@@ -129,7 +132,12 @@ export function App() {
       refresh();
       back();
     } catch (reason) {
-      if (download.current === transfer) setError(reason instanceof Error ? reason.message : t('player:downloadFailed'));
+      if (download.current !== transfer) return;
+      if (reason instanceof CachedFileExists) {
+        refresh();
+        try { showDuplicate(listMedia(kind).find(item => item.uri === reason.uri)); } catch { setError(t('player:cacheUnavailable')); return; }
+      }
+      setError(reason instanceof Error ? reason.message : t('player:downloadFailed'));
     } finally {
       if (download.current === transfer) { download.current = null; setSaving(false); }
     }
@@ -156,11 +164,12 @@ export function App() {
   if (screen.kind === "add") return <View className="flex-1 bg-canvas justify-center gap-5" style={insets}>
     <Text accessibilityRole="header" className="text-ink text-4xl font-semibold">{t(kind === 'photo' ? 'player:addPhoto' : 'player:addVideo')}</Text>
     <Text className="text-secondary text-lg">{kind === "photo" ? t('player:photoAddressHint') : t('player:videoAddressHint')}</Text>
-    <TextInput value={address} onChangeText={setAddress} accessibilityLabel={kind === "photo" ? t('player:photoAddress') : t('player:videoAddress')} placeholder="https://"
+    <TextInput value={address} onChangeText={value => { setAddress(value); setError(""); showDuplicate(undefined); }} accessibilityLabel={kind === "photo" ? t('player:photoAddress') : t('player:videoAddress')} placeholder="https://"
       autoCapitalize="none" autoCorrect={false} keyboardType="url" editable={!saving} onSubmitEditing={save}
       className="text-ink text-xl rounded-lg px-4 py-3 bg-stage" placeholderTextColor="#a1a1a6" />
     {error ? <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{error}</Text> : null}
     <View className="flex-row gap-4">
+      {duplicate && <Action label={t('player:openExisting')} preferred press={() => { open(duplicate); showDuplicate(undefined); }} />}
       {saving ? <Text className="text-secondary text-lg">{t('player:downloading')}</Text> : <Action label={t(kind === 'photo' ? 'player:savePhoto' : 'player:saveVideo')} press={save} />}
       <Action label={t('common:cancel')} preferred={saving} press={back} />
     </View>
@@ -172,14 +181,13 @@ export function App() {
         {supportsVideo ? <Action label={kind === "photo" ? t('player:videos') : t('player:photos')} press={() => {
           setItems([]); setAddress(""); setError(""); setKind(kind === "photo" ? "video" : "photo");
         }} /> : null}
-        <Action label={t(kind === 'photo' ? 'player:addPhoto' : 'player:addVideo')} preferred={!items.length} press={() => { setError(""); setScreen({ kind: "add" }); }} />
+        <Action label={t(kind === 'photo' ? 'player:addPhoto' : 'player:addVideo')} preferred={!items.length} press={() => { setError(""); showDuplicate(undefined); setScreen({ kind: "add" }); }} />
         <Action label={t('player:thirdPartyNotices')} press={() => notices('library')} />
         <Action label={t('library:library')} press={() => setScreen({ kind: "server-library" })} />
       </View>
     </TVFocusGuideView>
     {error ? <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{error}</Text> : null}
-    {items.length
-      ? <MediaGrid key={kind} items={items} kind={kind} returnTo={returning.current[kind]} open={open} />
-      : <Text className="text-secondary text-lg">{t('player:cacheEviction')}</Text>}
+    <Text className="text-secondary text-lg">{t('player:cacheEviction')}</Text>
+    {!!items.length && <MediaGrid key={kind} items={items} kind={kind} returnTo={returning.current[kind]} open={open} />}
   </View>;
 }

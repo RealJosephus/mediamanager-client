@@ -246,7 +246,8 @@ export function videoLibrary(options) {
     } else if (!variant) timelinePreview = options.preview(row?.Trickplay ?? item.Trickplay, value.id, id, String(root), options.token());
     return { ...value, ...metadata(item, value, root), ...options.spatial(source, row ?? (sources.length === 1 ? item : undefined)),
       type: value.kind === 'episode' ? 'episode' : 'movie', versionId: id, duration, position, positionKnown,
-      chapters, segments, timelinePreview, versions: candidates.map(entry => entry.version) };
+      chapters, segments, timelinePreview, versions: candidates.map(entry => entry === active && segments
+        ? { ...entry.version, segments } : entry.version) };
   }
 
   /** @type {NonNullable<Session['videoExtras']>} */

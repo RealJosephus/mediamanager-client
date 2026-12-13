@@ -2,6 +2,11 @@ import { message as t } from '@mediamanager/i18n';
 import { Directory, File, Paths } from "expo-file-system";
 import { mediaAddress, mediaLibrary, type MediaKind } from "./media-files";
 
+export class CachedFileExists extends Error {
+  readonly uri: string;
+  constructor(uri: string) { super(t('player:cacheDuplicate')); this.uri = uri; }
+}
+
 const activeDownloads = new Set<string>();
 const orphanCleaned = new Set<MediaKind>();
 
@@ -34,7 +39,7 @@ export async function cacheMedia(address: string, kind: MediaKind, signal: Abort
   const { url, name } = mediaAddress(address, kind);
   const dir = directory(kind);
   const target = new File(dir, name);
-  if (target.exists) throw new Error(t('player:cacheDuplicate'));
+  if (target.exists) throw new CachedFileExists(target.uri);
   // Only completed downloads are visible. Concurrent moves cannot replace a cached file.
   const pending = new File(dir, ".download-" + Date.now() + "-" + Math.random().toString(36).slice(2));
   const pendingUri = pending.uri;
@@ -42,6 +47,7 @@ export async function cacheMedia(address: string, kind: MediaKind, signal: Abort
   try {
     await File.downloadFileAsync(url, pending, { signal });
     if (signal.aborted) return;
+    if (target.exists) throw new CachedFileExists(target.uri);
     await pending.move(target);
     return target.uri;
   } finally {

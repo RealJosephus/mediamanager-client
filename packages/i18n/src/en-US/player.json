@@ -89,11 +89,11 @@
   "previousPhoto": "Previous photo",
   "nextPhoto": "Next photo",
   "backToVideos": "Back to videos",
-  "cacheEviction": "Your TV can clear cached files to free space.",
+  "cacheEviction": "Device cache · Your TV can remove these files to free space.",
   "downloadFailed": "The download failed.",
   "cacheUnavailable": "The media cache is unavailable.",
   "photoUnavailable": "This photo could not be displayed.",
-  "cacheDuplicate": "A file with this name is already on this TV.",
+  "cacheDuplicate": "A file with this name is already on this TV. Open it or choose a different file.",
   "invalidAddress": "Enter a complete media address.",
   "requireHttps": "Use an HTTPS media address.",
   "choosePhoto": "Choose a JPEG or PNG file.",
@@ -129,5 +129,6 @@
   "backAlbums": "Back to albums",
   "photoAlbum": "Album",
   "emptyPhotos": "No photos or albums found.",
-  "photoControls": "Toggle photo controls"
+  "photoControls": "Toggle photo controls",
+  "openExisting": "Open existing file"
 }

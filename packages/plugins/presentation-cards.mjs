@@ -171,7 +171,7 @@ export function mediaCard(row, options) {
     backdropUrl: backdrop ?? wide, logoUrl: hide ? undefined : image(root, id, 'Logo', row.ImageTags?.Logo, 800),
     spoilerHidden: hide, missing, providerIds: options.providerIds?.(row.ProviderIds),
     playable: !missing && !row.IsFolder && (video || ['track', 'audiobook', 'channel'].includes(kind)),
-    canDownload: !!options.canDownload && !missing && row.CanDownload !== false && (video || ['track', 'audiobook', 'book'].includes(kind)),
+    canDownload: !!options.canDownload && !missing && row.CanDownload === true && (video || ['track', 'audiobook', 'book'].includes(kind)),
     canSetPlayed: !missing && (video || ['series', 'season', 'track', 'audiobook'].includes(kind)), canHideFromResume: options.canHide === true,
   };
 }

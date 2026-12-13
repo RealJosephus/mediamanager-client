@@ -281,5 +281,9 @@
   "watched": "Watched",
   "unavailableExternal": "No app could open this link.",
   "previousPart": "Previous part",
-  "nextSeason": "Next season"
+  "nextSeason": "Next season",
+  "cancelDownload": "Cancel download",
+  "downloadForbidden": "This account no longer has permission to download this version. Check the account and its permissions.",
+  "downloadResponse": "The server returned an invalid file or range. Check the edition and try again.",
+  "downloadRequest": "The transfer was interrupted. Reconnect and resume the download."
 }

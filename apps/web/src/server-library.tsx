@@ -229,7 +229,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
         if (!needsCatalog) return;
         const media = saved.slots.filter(slot => !slot.isApiKeyAdmin);
         if (canDownload && !navigator.onLine) {
-          const eligible = media.filter(slot => slot.capabilities.includes('offlineDownload'));
+          const eligible = media.filter(slot => slot.enabled && slot.userId && slot.playable && slot.capabilities.includes('offlineDownload'));
           if (eligible.length) {
             setDownloadSlotId((eligible.find(slot => slot.slotId === saved.activeSlotId) ?? eligible[0])!.slotId);
             return;
@@ -684,7 +684,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
           if (!item) { setError('library:forbidden'); return; }
           const worker = source.current!;
           setDownloadSlotId(slotId);
-          void navigator.storage.persist?.().catch(() => undefined);
+          void navigator.storage?.persist?.().catch(() => undefined);
           void worker.call('startDownload', item).catch(() => { if (worker === source.current) setFailedDownloadSlot(slotId); });
           return;
         }
@@ -755,7 +755,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   const hasPlayableSlot = slots.some(slot => slot.playable);
   const readerSlots = slots.filter(slot => slot.playable && slot.capabilities.includes('reader'));
   const photoSlots = slots.filter(slot => slot.playable && slot.capabilities.includes('photos'));
-  const downloadSlots = canStoreDownloads ? slots.filter(slot => slot.playable && slot.capabilities.includes('offlineDownload')) : [];
+  const downloadSlots = canStoreDownloads ? slots.filter(slot => slot.enabled && slot.userId && !slot.isApiKeyAdmin && slot.playable && slot.capabilities.includes('offlineDownload')) : [];
   const downloadSlot = downloadSlots.find(slot => slot.slotId === downloadSlotId);
   const download = movie && downloadSlots.some(slot => slot.slotId === movie.slotId) ? downloadableEdition(movie) : undefined;
   const liveSlots = slots.filter(slot => slot.playable && slot.capabilities.includes('liveTvDvr'));
@@ -1203,7 +1203,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
         </Preplay>
         {download && <button className="secondary" type="button" disabled={busy} onClick={() => {
           const worker = source.current!;
-          void navigator.storage.persist?.().catch(() => undefined);
+          void navigator.storage?.persist?.().catch(() => undefined);
           setFailedDownloadSlot(undefined);
           setDownloadSlotId(download.slotId);
           void worker.call('startDownload', download).catch(() => {
