@@ -1378,6 +1378,8 @@ test('preserves direct playback while opening companion audio and unlisted track
   await chooseTrack(source, 'Original audio');
   await closePanel(page);
   await page.getByRole('button', { name: 'Start playback' }).click();
+  // The playing state adds buttons to the tool strip and moves the audio control.
+  await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
   await openPanel(page, 'tracks');
   const allTracks = page.getByRole('button', { name: 'Show all audio tracks' });
   await allTracks.waitFor();
