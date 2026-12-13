@@ -32,6 +32,8 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         String base = "http://127.0.0.1:" + port;
         Bundle stream = new Bundle();
         stream.putString("url", base + "/movie.ssif?grant=" + test);
+        if (test == PLAY || test == REOPEN) stream.putString("sourcePluginId", "source-emby");
+        if (test == SPATIAL) stream.putString("sourcePluginId", "source-jellyfin");
         // Even a grant containing a sidecar must not open it if the viewer
         // turned headset subtitles off while preserving the panel selection.
         stream.putString("subtitleUrl", base + "/subtitle.srt?grant=" + test);
