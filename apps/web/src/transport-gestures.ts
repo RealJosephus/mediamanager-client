@@ -118,6 +118,9 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
       return x < limit('left') || x > innerWidth - limit('right') || y < limit('top') || y > innerHeight - limit('bottom');
     }
     window.addEventListener('pointerdown', event => {
+      // Only suppress the compatibility click from the last touch. A real
+      // second press, even immediately on a newly visible button, is valid.
+      suppressUntil = 0;
       if (down && down.id !== event.pointerId) cancel();
       else if (!picture(stage, event)) { clearTap(); step = undefined; }
     }, { capture: true, signal });
@@ -190,7 +193,9 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
     }
     stage.addEventListener('contextmenu', event => { if (down && picture(stage, event)) event.preventDefault(); }, { signal });
     stage.addEventListener('click', event => {
-      if (performance.now() < suppressUntil && picture(stage, event)) {
+      // Hit testing for the synthesized click can happen after wake-up has
+      // already made the control beneath this finger interactive.
+      if (event.detail !== 0 && performance.now() < suppressUntil) {
         event.preventDefault();
         event.stopImmediatePropagation();
       }
