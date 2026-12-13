@@ -28,22 +28,27 @@ body:has(.photo-lightbox[open]) { overflow: hidden; }
   background: linear-gradient(transparent, #0008 44%, #000c);
 }
 .photo-lightbox button {
-  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
-  min-width: 44px; min-height: 44px; padding: 4px; background: #18181bc9; color: #fff;
-  border: none; border-radius: 12px; pointer-events: auto; font-size: .875rem;
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; gap: 6px;
+  min-width: 44px; min-height: 44px; padding: 0 12px; background: rgba(20, 20, 22, 0.78); color: #e5e5ea;
+  border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 999px; pointer-events: auto; font-size: .875rem;
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
 }
-.photo-lightbox button:is(:hover, [aria-pressed=true]):enabled { background: #3a3a3c; }
+.photo-lightbox button:is(:hover, [aria-pressed=true]):enabled { background: #242426; color: #fff; }
 .photo-lightbox aside {
   position: absolute; inset-block-start: calc(68px + var(--edge-t)); right: calc(12px + var(--edge-r));
   max-height: calc(100dvh - 144px - var(--edge-t) - var(--edge-b)); width: min(320px, 88vw); border-radius: 16px;
-  overflow: auto; padding: 16px; text-align: start; background: #111113ed; overflow-wrap: anywhere;
+  overflow: auto; padding: 16px; text-align: start; background: rgba(20, 20, 22, 0.92);
+  border: 1px solid #262628; box-shadow: 0 16px 40px rgb(0 0 0 / 55%);
+  backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); overflow-wrap: anywhere;
 }
-.photo-lightbox h2 { font-size: 1rem; margin: 0; }
+.photo-lightbox h2 { font-size: 1rem; font-weight: 600; margin: 0; }
 .photo-lightbox dl { margin-bottom: 0; }
-.photo-lightbox dl div { display: flex; justify-content: space-between; gap: 12px; padding-block: 6px; font-size: .875rem; }
-.photo-lightbox dt { color: #bfbfc4; }
-.photo-lightbox dd { margin: 0; text-align: end; }
+.photo-lightbox dl div { display: flex; justify-content: space-between; gap: 12px; padding-block: 6px; font-size: .875rem; border-block-end: 1px solid rgba(255, 255, 255, 0.08); }
+.photo-lightbox dl div:last-child { border-block-end: 0; }
+.photo-lightbox dt { color: #a1a1a6; }
+.photo-lightbox dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }
 .photo-retry {
   position: absolute; bottom: calc(68px + var(--edge-b)); left: 50%; transform: translateX(-50%);
-  display: flex; align-items: center; gap: 12px; padding: 6px 12px; background: #161616ed; border-radius: 12px;
+  display: flex; align-items: center; gap: 12px; padding: 8px 14px; background: rgba(20, 20, 22, 0.92);
+  border: 1px solid #262628; border-radius: 999px;
 }

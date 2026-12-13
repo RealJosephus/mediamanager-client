@@ -1,5 +1,5 @@
 import { rateSteps, usePlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
-import { ChoiceMenu } from './selection-controls';
+import { ChoiceMenu, rangeFillStyle } from './selection-controls';
 import { overlayFadeMs, useIdleOverlay } from '@mediamanager/app-state/idle-overlay';
 import { TimelineScrubber, seekTarget, type TimelineProps } from './timeline-scrubber';
 import { formatPlaybackTime } from '@mediamanager/i18n';
@@ -216,18 +216,23 @@ function useTransportKeys({ state, settings, levels, mediaId, video, chapters, o
 function LevelControls({ controller }: { controller: LevelController }) {
   const t = useMessages(), { rate, volume, muted, failed } = usePlaybackLevels(controller);
   const silent = !!muted || volume === 0;
+  const effectiveVolume = muted ? 0 : (volume ?? 0);
   const muteLabel = t(silent ? 'player:unmute' : 'player:mute');
   return <>
     {muted !== undefined && <button aria-label={muteLabel} title={muteLabel} aria-keyshortcuts="M"
       onClick={() => void controller.toggleMute()}><Icon name={silent ? 'mute' : 'volume'} size={24} /></button>}
-    {volume !== undefined && <input className="level-volume" type="range" min={0} max={100} step={1}
-      value={muted ? 0 : volume} aria-label={t('player:volume')} aria-valuetext={String(muted ? 0 : volume) + '%'}
-      onKeyDown={event => {
-        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
-        event.preventDefault();
-        void controller.volume((muted ? 0 : volume) + (event.key === 'ArrowUp' ? 5 : -5));
-      }}
-      onChange={event => void controller.volume(event.currentTarget.valueAsNumber)} />}
+    {volume !== undefined && <span className="mm-vol-wrap">
+      <input className="level-volume" type="range" min={0} max={100} step={1}
+        value={effectiveVolume} style={rangeFillStyle(effectiveVolume, 0, 100)}
+        aria-label={t('player:volume')} aria-valuetext={String(effectiveVolume) + '%'}
+        onKeyDown={event => {
+          if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+          event.preventDefault();
+          void controller.volume(effectiveVolume + (event.key === 'ArrowUp' ? 5 : -5));
+        }}
+        onChange={event => void controller.volume(event.currentTarget.valueAsNumber)} />
+      <span className="mm-vol-pct" aria-hidden="true">{effectiveVolume}%</span>
+    </span>}
     {rate !== undefined && <ChoiceMenu<number> hideLabel label={t('player:playbackSpeed')} value={rate}
       choices={rateSteps(controller.maximum).map(value => ({ value, label: String(value) + '×' }))}
       onChange={rate => void controller.update({ rate })} />}

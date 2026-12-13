@@ -150,6 +150,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const delays = useRef({ audio: 0, subtitle: 0 });
   delays.current = { audio: audioDelay, subtitle: subtitleDelay };
   const [error, setError] = useState<PlayerError>();
+  const [diagOpen, setDiagOpen] = useState(false);
   const live = movie.type === 'channel';
   const position = live ? 0 : movie.position;
   const version = live ? undefined : movie.versionId;
@@ -222,7 +223,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     const signal = active.controller.signal;
     if (!active.resume && !allowBusy) newRound(value => value + 1);
     const startPosition = options.position ?? group?.position ?? position;
-    setPhase('opening'); setError(undefined);
+    setPhase('opening'); setError(undefined); setDiagOpen(false);
     if (!group && !allowBusy && frame.closest('.detail-sheet')) {
       frame.focus({ preventScroll: true });
       frame.scrollIntoView({ block: 'nearest' });
@@ -548,6 +549,13 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     </>} />;
   const message = error ?? (player?.nativeDisplay?.headsetViewFailed ? 'library:playError' : undefined);
   const alert = message && <p role="alert" className={nativeActive ? 'native-error' : 'error'}>{t(message)}</p>;
+  const diagnosticSummary = message && [
+    `Code: ${message.replace(/^library:/, '')}`,
+    `Slot: ${movie.slotId}`,
+    `Item: ${movie.id}`,
+    version ? `Version: ${version}` : undefined,
+    stream?.playMethod ? `Delivery: ${stream.playMethod}` : undefined,
+  ].filter(Boolean).join(' · ');
   return <>
     <section className={(nativeActive ? 'native-stage native-library-playback' : 'stage') + (inactive ? ' inactive' : '')}
       ref={stage} data-immersive={immersive || undefined} tabIndex={-1} style={safeArea} aria-label={t('player:mediaPlayer')} aria-busy={phase === 'opening' || phase === 'stopping'}>
@@ -569,6 +577,14 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         onFull={() => { player.setImmersive(!immersive); setImmersive(!immersive); }} onStop={stopFromControls} />}
       {nativeActive && alert}
     </section>
-    {!nativeActive && <>{groupControls}{alert}</>}
+    {!nativeActive && <>{groupControls}{message ? <div className="mm-player-error-card">
+      {alert}
+      <div className="mm-player-error-actions">
+        <button type="button" className="secondary" aria-expanded={diagOpen} onClick={() => setDiagOpen(open => !open)}>
+          {t('library:diagnosticDetails')}
+        </button>
+      </div>
+      {diagOpen && diagnosticSummary && <pre className="mm-player-error-diag" dir="ltr">{diagnosticSummary}</pre>}
+    </div> : null}</>}
   </>;
 }
