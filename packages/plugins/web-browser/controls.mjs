@@ -1,3 +1,5 @@
+import { subscriptionPanel } from '../web-subscriptions.mjs';
+
 const button = (id, label, payload, extra) => ({ id, label, payload, ...extra });
 const field = (name, label, value = '', required = true, focus = false) => ({ name, label, value, required, focus });
 const form = (key, fields, submit) => ({ key, fields, submit });
@@ -57,6 +59,12 @@ export function controls(state, ui) {
         tab.video.status !== 'available' ? 'Video enhancement is unavailable.' : undefined,
     }) : undefined;
   const siteActions = [filterToggle, scriptToggle].filter(Boolean);
+  const mobile = tab?.contentMode === 'mobile';
+  const layouts = !tab || tab.crashed ? [] : [
+    button('contentMode', mobile ? 'Request desktop site' : 'Request mobile site',
+      { tabId: tab.tabId, site, mode: mobile ? 'desktop' : 'mobile' }, { icon: mobile ? 'desktop' : 'mobile' }),
+    ui.layoutOverride && button('contentMode', 'Use device default', { tabId: tab.tabId, site, mode: 'auto' }, { icon: 'reload' }),
+  ].filter(Boolean);
   const newTab = { ...section('new', 'New tab'), icon: 'plus' };
   const chrome = {
     mode: 'browser', title: 'Browser', contentMode: tab?.contentMode || 'auto',
@@ -69,7 +77,7 @@ export function controls(state, ui) {
     },
     primaryActions: [back, forward, reload, tabsAction],
     overflowSections: [
-      { label: 'Page', actions: [bookmark, find, shader, tab && { ...section('context', 'Page actions'), icon: 'external' }].filter(Boolean) },
+      { label: 'Page', actions: [bookmark, find, shader, ...layouts, tab && { ...section('context', 'Page actions'), icon: 'external' }].filter(Boolean) },
       { label: 'Browse', actions: [newTab, { ...section('bookmarks', 'Bookmarks'), icon: 'bookmark' },
         { ...section('history', 'History'), icon: 'history' },
         { ...section('downloads', downloads.length ? 'Downloads (' + downloads.length + ')' : 'Downloads'),
@@ -244,18 +252,10 @@ export function controls(state, ui) {
       }
       break;
     case 'filters': {
-      const { count, sources, failure, busy } = ui.filters;
-      title = busy ? 'Updating filters…' : 'Content filters · ' + count.toLocaleString(ui.locale) + ' rules';
-      actions.push(button('subscription', 'Update now', {}, { disabled: busy || !sources.some(source => source.updated) }));
-      if (failure) rows.push({ key: 'error', title: 'Could not update filters', detail: failure, actions: [] });
-      for (const item of sources) {
-        const { id, updated } = item;
-        const action = updated ? button('subscription', 'Unsubscribe', { id, remove: true }, { disabled: busy }) :
-          button('subscription', 'Subscribe', { id }, { disabled: busy, confirmation: 'Download ' + item.title + ' from ' +
-            new URL(item.url).host + ' and check for updates daily while this browser is open? This applies to every profile.' });
-        rows.push({ key: id, title: item.title, detail: updated ? item.url + ' · Updated ' + new Date(updated).toLocaleString(ui.locale) : item.url,
-          actions: [action] });
-      }
+      const panel = subscriptionPanel(ui.filters, ui.locale);
+      title = panel.title;
+      actions.push(...panel.actions);
+      rows.push(...panel.rows);
       break;
     }
     case 'scripts': {

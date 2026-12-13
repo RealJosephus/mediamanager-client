@@ -1,5 +1,5 @@
 import { controls } from './controls.mjs';
-import { subscriptions } from './subscriptions.mjs';
+import { subscriptions } from '../web-subscriptions.mjs';
 
 const id = () => crypto.randomUUID().replace(/-/g, '');
 const engines = {
@@ -36,6 +36,8 @@ export async function openWorkspace(_values, context) {
   let sites = [], cleared = false;
   let contextMenu, bookmarkTarget;
   let permissions = [];
+  let layout = new Map();
+  const contentMode = url => layout.get(new URL(url).hostname) ?? engine.defaultContentMode ?? 'desktop';
   let scripts;
   let disposed = false;
   const live = new Set();
@@ -58,14 +60,14 @@ export async function openWorkspace(_values, context) {
 
   async function attach(tab, url = tab.url) {
     const previous = tab.tabId;
-    const opened = await engine.openTab({ profileId: activeProfileId, url });
+    const opened = await engine.openTab({ profileId: activeProfileId, url, contentMode: contentMode(url) });
     if (live.has(previous)) {
       try { await engine.closeTab(previous); }
       catch (reason) { await engine.closeTab(opened.tabId); throw reason; }
       live.delete(previous);
     }
     const title = tab.url === opened.url ? tab.title : '';
-    Object.assign(tab, opened, { title, crashed: false, lastVisit: undefined, initial: true, direction: undefined, matches: undefined });
+    Object.assign(tab, opened, { title, video: undefined, crashed: false, lastVisit: tab.lastObserved === opened.url ? tab.lastVisit : undefined, initial: true, direction: undefined, matches: undefined });
     for (const child of tabs) if (child.parentTabId === previous) child.parentTabId = tab.tabId;
     live.add(tab.tabId);
     activeTabId = tab.tabId;
@@ -73,7 +75,7 @@ export async function openWorkspace(_values, context) {
 
   async function activate(tab) {
     if (!tab) throw Error('This tab has closed');
-    if (!live.has(tab.tabId) || tab.crashed) await attach(tab);
+    if (!live.has(tab.tabId) || tab.crashed || tab.contentMode !== contentMode(tab.url)) await attach(tab);
     activeTabId = tab.tabId;
     show();
     await save();
@@ -82,9 +84,9 @@ export async function openWorkspace(_values, context) {
   async function switchProfile(profileId) {
     const profile = profiles.find(p => p.profileId === profileId);
     if (!profile || (!profile.ephemeral && !profile.builtInDefault && !engine.namedProfiles)) throw Error('Profile unavailable');
-    const [session, items, visits, files, remembered] = await Promise.all([
+    const [session, items, visits, files, remembered, modes] = await Promise.all([
       read(profileId, 'session', {}), read(profileId, 'bookmarks', []), read(profileId, 'history', []), read(profileId, 'downloads', []),
-      read(profileId, 'permissions', []),
+      read(profileId, 'permissions', []), read(profileId, 'site-modes', []),
     ]);
     if (remembered.length) await engine.setSitePermissions(profileId, remembered);
     const installed = await engine.listUserscripts?.(profileId);
@@ -94,6 +96,7 @@ export async function openWorkspace(_values, context) {
     }
     activeProfileId = profileId;
     permissions = remembered;
+    layout = new Map(modes.filter(([, mode]) => mode === 'mobile' || mode === 'desktop'));
     scripts = installed;
     search = Object.hasOwn(engines, session.search) ? session.search : 'DuckDuckGo';
     bookmarks = items;
@@ -111,7 +114,7 @@ export async function openWorkspace(_values, context) {
   }
 
   async function open(url, parentTabId, background = false) {
-    const opened = await engine.openTab({ profileId: activeProfileId, url });
+    const opened = await engine.openTab({ profileId: activeProfileId, url, contentMode: contentMode(url) });
     live.add(opened.tabId);
     tabs.push({ ...opened, parentTabId, stack: [opened.url], cursor: 0, initial: true });
     if (!background || !activeTabId) activeTabId = opened.tabId;
@@ -168,6 +171,7 @@ export async function openWorkspace(_values, context) {
     const tab = current();
     if (!tab || !live.has(tab.tabId) || tab.crashed) return;
     const { view, popups, contextMenu: hit } = await engine.readTab(tab.tabId);
+    const wasRedirect = tab.initial;
     const changed = tab.url !== view.url || tab.title !== view.title;
     Object.assign(tab, view);
     if (tab.crashed) { show('recovery'); return; }
@@ -190,6 +194,13 @@ export async function openWorkspace(_values, context) {
         tab.direction = undefined;
       }
       tab.initial = false;
+      // A redirect on the first load must not produce an endless switch
+      // between the site's mobile and desktop hostnames.
+      if (moved && !wasRedirect && tab.contentMode !== contentMode(tab.url)) {
+        await attach(tab);
+        await save();
+        return;
+      }
       const last = history.find(item => item.id === tab.lastVisit);
       if (tab.lastObserved !== tab.url) {
         tab.lastObserved = tab.url;
@@ -337,12 +348,37 @@ export async function openWorkspace(_values, context) {
         Object.assign(tab, await engine.setDomainShields(tab.tabId, { adblockPaused: !tab.adblockPaused }));
         await engine.controlTab(tab.tabId, 'reload');
         break;
+      case 'contentMode': {
+        if (!tab || data.tabId !== tab.tabId || data.site !== new URL(tab.url).hostname ||
+            !['desktop', 'mobile', 'auto'].includes(data.mode)) throw Error('Site changed');
+        const previous = layout;
+        layout = new Map(previous);
+        if (data.mode === 'auto') layout.delete(data.site);
+        else layout.set(data.site, data.mode);
+        try {
+          await write('site-modes', [...layout]);
+          if (tab.contentMode !== contentMode(tab.url)) await attach(tab);
+        } catch (reason) {
+          layout = previous;
+          await write('site-modes', [...layout]);
+          throw reason;
+        }
+        show();
+        await save();
+        break;
+      }
       case 'go': {
         const url = address(data.address, search);
         if (!tab || panel === 'new') return open(url, tab?.tabId);
-        Object.assign(tab, await engine.navigateTab(tab.tabId, url));
+        if (tab.contentMode !== contentMode(url)) {
+          await attach(tab, url);
+          tab.stack.splice(tab.cursor + 1, Infinity, tab.url);
+          tab.cursor++;
+        } else {
+          Object.assign(tab, await engine.navigateTab(tab.tabId, url));
+          tab.initial = false;
+        }
         tab.direction = undefined;
-        tab.initial = false;
         show();
         await save();
         break;
@@ -453,10 +489,11 @@ export async function openWorkspace(_values, context) {
   function snapshot() {
     const state = { activeProfileId, profiles, activeTabId, bookmarks, history, downloads, searchQuery: query,
       tabs: tabs.map(t => ({ tabId: t.tabId, parentTabId: t.parentTabId, profileId: t.profileId, url: t.url, title: t.title,
-        loading: t.loading, sleeping: !live.has(t.tabId), matches: t.matches, activeScriptCount: t.activeScriptCount,
+        loading: t.loading, contentMode: t.contentMode ?? contentMode(t.url), sleeping: !live.has(t.tabId), matches: t.matches, activeScriptCount: t.activeScriptCount,
         canGoBack: t.canGoBack || t.cursor > 0, canGoForward: t.canGoForward || t.cursor + 1 < t.stack.length,
         adblockPaused: t.adblockPaused, scriptsPaused: t.scriptsPaused, crashed: t.crashed, video: t.video })) };
     return { ...state, controls: controls(state, { panel, query, folder, editId, finding, findText, search,
+      layoutOverride: current() && layout.has(new URL(current().url).hostname),
       engines: Object.keys(engines), namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
       downloadTargets: engine.downloadTargets, removal: engine.dataRemoval, sites, cleared, contextMenu, bookmarkTarget, permissions, scripts, filters: filters?.snapshot(), locale: context.locale }) };
   }

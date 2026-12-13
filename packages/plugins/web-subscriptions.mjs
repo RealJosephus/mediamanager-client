@@ -99,3 +99,21 @@ export async function subscriptions(context) {
     close() { closed = true; },
   };
 }
+
+export function subscriptionPanel(filters, locale) {
+  const button = (id, label, payload, extra) => ({ id, label, payload, ...extra });
+  const actions = [], rows = [];
+  const { count, sources, failure, busy } = filters;
+  const title = busy ? 'Updating filters…' : 'Content filters · ' + count.toLocaleString(locale) + ' rules';
+  actions.push(button('subscription', 'Update now', {}, { disabled: busy || !sources.some(source => source.updated) }));
+  if (failure) rows.push({ key: 'error', title: 'Could not update filters', detail: failure, actions: [] });
+  for (const item of sources) {
+    const { id, updated } = item;
+    const action = updated ? button('subscription', 'Unsubscribe', { id, remove: true }, { disabled: busy }) :
+      button('subscription', 'Subscribe', { id }, { disabled: busy, confirmation: 'Download ' + item.title + ' from ' +
+        new URL(item.url).host + ' and check for updates daily while this workspace is open? This applies to every profile in this workspace.' });
+    rows.push({ key: id, title: item.title, detail: updated ? item.url + ' · Updated ' + new Date(updated).toLocaleString(locale) : item.url,
+      actions: [action] });
+  }
+  return { title, actions, rows };
+}

@@ -784,3 +784,36 @@ test('only the declared site can probe its own profile and the engine relays pre
   const browser = await createWebEngine({ ...transport, viewportPolicy: undefined });
   await assert.rejects(browser.controller.openTab({ url, contentMode: 'hybrid-watch' }));
 });
+
+test('browser remembers each site layout in its own profile across renderer changes', async () => {
+  const { transport, pages, storage } = environment();
+  transport.defaultContentMode = 'mobile';
+  const { session } = await packaged(transport);
+  const first = await session.executeAction('go', { address: 'https://movies.example.org/start' });
+  assert.equal(first.controls?.chrome?.contentMode, 'mobile');
+  await session.getSnapshot();
+  const request = first.controls!.chrome!.overflowSections.flatMap(group => group.actions)
+    .find(action => action.label === 'Request desktop site')!;
+  const desktop = await session.executeAction(request.id, request.payload);
+  assert.equal(desktop.controls?.chrome?.contentMode, 'desktop');
+  assert.equal(pages.size, 1);
+  assert.equal(pages.has(first.activeTabId!), false);
+  await assert.rejects(session.executeAction(request.id, request.payload));
+  await session.getSnapshot();
+  assert.equal((await session.executeAction('go', { address: 'https://news.example.org/' })).controls?.chrome?.contentMode, 'mobile');
+  await session.getSnapshot();
+  assert.equal((await session.executeAction('back')).controls?.chrome?.contentMode, 'desktop');
+  const url = desktop.tabs[0]!.url;
+  const privateTab = await session.executeAction('private', { url });
+  assert.equal(privateTab.controls?.chrome?.contentMode, 'mobile');
+  assert.equal(await storage('web-' + privateTab.activeProfileId).get('site-modes'), null);
+  await session.dispose();
+  const reopened = await packaged(transport);
+  const restored = await reopened.session.getSnapshot();
+  assert.equal(restored.controls?.chrome?.contentMode, 'desktop');
+  const reset = restored.controls!.chrome!.overflowSections.flatMap(group => group.actions)
+    .find(action => action.label === 'Use device default')!;
+  const automatic = await reopened.session.executeAction(reset.id, reset.payload);
+  assert.equal(automatic.controls?.chrome?.contentMode, 'mobile');
+  assert.equal(await storage('web-default').get('site-modes'), '[]');
+});
