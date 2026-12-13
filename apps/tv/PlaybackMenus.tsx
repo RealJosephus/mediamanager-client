@@ -1,3 +1,4 @@
+import { rateSteps, usePlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
 import { delayLimitMs, useTrackDelay, type TrackDelays } from '@mediamanager/app-state/track-delay';
 import { formatPlaybackTime, i18n, mediaLanguageName, mediaTrackLabel } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -58,8 +59,9 @@ function TrackDelay({ kind, revision, surface, delays }: {
   </View>;
 }
 
-export function PlaybackMenus({ quality, sleep, delays, bookChapters, onChapters, onAnchor, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles }: {
+export function PlaybackMenus({ quality, sleep, levels, delays, bookChapters, onChapters, onAnchor, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles }: {
   sleep?: SleepMenu;
+  levels?: LevelController;
   delays?: TrackDelays;
   bookChapters?: readonly SourceChapter[];
   onChapters?: (chapters: readonly SourceChapter[] | undefined) => void;
@@ -77,11 +79,14 @@ export function PlaybackMenus({ quality, sleep, delays, bookChapters, onChapters
   loadExternal?: (revision: number, entry: SourceExternalSubtitle) => Promise<number>;
 }) {
   const t = useMessages();
+  const values = usePlaybackLevels(levels);
+  const showLevels = levels && (values.rate !== undefined || values.volume !== undefined || values.muted !== undefined);
   const [list, setList] = useState<PlaybackTracks>();
   const [error, setError] = useState('');
-  const [open, setOpen] = useState<'tracks' | 'chapters' | 'quality' | 'sleep' | null>(null);
+  const [open, setOpen] = useState<'tracks' | 'chapters' | 'quality' | 'sleep' | 'levels' | null>(null);
   type FocusButton = PressableInstance & { requestTVFocus?(): void };
   const tracksButton = useRef<FocusButton>(null), chaptersButton = useRef<FocusButton>(null);
+  const levelButton = useRef<FocusButton>(null);
   const sleepButton = useRef<FocusButton>(null);
   const qualityButton = useRef<FocusButton>(null);
   const returnFocus = useRef<FocusButton | null>(null);
@@ -183,13 +188,13 @@ export function PlaybackMenus({ quality, sleep, delays, bookChapters, onChapters
   const qualityLabel = (entry: QualityOption) => entry.original ? t('library:originalQuality')
     : entry.auto && entry.deliveryKind !== 'rendition' ? t('common:automatic') : entry.label;
   useEffect(() => {
-    const first = tracksButton.current ?? chaptersButton.current ?? qualityButton.current ?? sleepButton.current;
+    const first = tracksButton.current ?? chaptersButton.current ?? qualityButton.current ?? levelButton.current ?? sleepButton.current;
     onAnchor?.(first ? findNodeHandle(first) ?? undefined : undefined);
-  }, [showTracks, showChapters, !!selectedQuality, quality?.options.length, !!sleep, onAnchor]);
-  if (!showTracks && !showChapters && !selectedQuality && !sleep && !open) return null;
+  }, [showTracks, showChapters, !!selectedQuality, quality?.options.length, showLevels, !!sleep, onAnchor]);
+  if (!showTracks && !showChapters && !selectedQuality && !showLevels && !sleep && !open) return null;
   const next = open === 'chapters' && chapterTime !== undefined ? chapters.findIndex(c => c.start > chapterTime) : -1;
   const active = (next < 0 ? chapters.length : next) - 1;
-  const menuTitle = open === 'sleep' ? 'Sleep timer' : t(open === 'chapters' ? 'player:chapters' : open === 'quality' ? 'library:quality' : 'player:audioAndSubtitles');
+  const menuTitle = open === 'sleep' ? 'Sleep timer' : t(open === 'levels' ? 'player:playbackSettings' : open === 'chapters' ? 'player:chapters' : open === 'quality' ? 'library:quality' : 'player:audioAndSubtitles');
   const option = (track: PlaybackTrack & { label: string }) => <Action key={track.kind + track.id} overlay
     label={track.label} checked={track.selected} press={() => { onInteract?.(); void load(track); }} />;
   return <View className="flex-row flex-wrap gap-3">
@@ -204,6 +209,9 @@ export function PlaybackMenus({ quality, sleep, delays, bookChapters, onChapters
         onInteract?.(); returnFocus.current = qualityButton.current; setOpen('quality');
       }} /> :
       <Text className="self-center text-osd text-lg px-3 py-1 rounded-xl" style={styles.panel}>{qualityLabel(selectedQuality)}</Text>)}
+    {showLevels && <Action ref={levelButton} overlay onFocus={onInteract} label={t('player:playbackSettings')} press={() => {
+      onInteract?.(); returnFocus.current = levelButton.current; setOpen('levels');
+    }} />}
     {sleep && <Action ref={sleepButton} overlay onFocus={onInteract}
       label={'Sleep timer' + (sleep.selected ? ' · ' + sleepLabel(sleep.selected) : '')} press={() => {
         onInteract?.(); returnFocus.current = sleepButton.current; setOpen('sleep');
@@ -215,11 +223,35 @@ export function PlaybackMenus({ quality, sleep, delays, bookChapters, onChapters
             <Text accessibilityRole="header" className="flex-1 text-osd text-xl font-semibold">{menuTitle}</Text>
             <Action overlay preferred label={t('common:close')} press={() => setOpen(null)} />
           </View>
+          {open === 'levels' && levels && <ScrollView contentContainerStyle={{ gap: 12, padding: 3 }}>
+            {values.failed && <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{t('player:levelFailed')}</Text>}
+            {values.volume !== undefined && <View className="flex-row items-center gap-3">
+              <Text className="text-lg text-osd">{t('player:volume')}</Text>
+              <Text className="text-lg text-osd">{Math.round(values.volume)}%</Text>
+            </View>}
+            <View className="flex-row flex-wrap gap-3">
+              {values.volume !== undefined && [-5, 5].map(delta => {
+                const label = delta < 0 ? '−5%' : '+5%';
+                return <Action key={label} overlay label={label} accessibilityLabel={t('player:volume') + ' ' + label}
+                  disabled={delta < 0 ? values.volume === 0 : values.volume === 100}
+                  press={() => { void levels.volume((levels.read().volume ?? 0) + delta); }} />;
+              })}
+              {values.muted !== undefined && <Action overlay label={t(values.muted || values.volume === 0 ? 'player:unmute' : 'player:mute')}
+                press={() => { void levels.toggleMute(); }} />}
+            </View>
+            {values.rate !== undefined && <>
+              <Text className="text-lg text-osd">{t('player:playbackSpeed')}</Text>
+              <View className="flex-row flex-wrap gap-3">
+                {rateSteps(levels.maximum).map(rate => <Action key={rate} overlay label={rate + '×'}
+                  checked={values.rate === rate} press={() => { void levels.update({ rate }); }} />)}
+              </View>
+            </>}
+          </ScrollView>}
           {open === 'sleep' && sleep && <ScrollView contentContainerStyle={{ gap: 8, padding: 2 }}>
             {sleepPresets.map(value => <Action key={value} overlay label={sleepLabel(value)} checked={sleep.selected === value}
               press={() => { onInteract?.(); sleep.select(value); setOpen(null); }} />)}
           </ScrollView>}
-          {open !== 'sleep' && open !== 'quality' && !current && !error && <Text className="text-osd text-lg">{t('player:opening')}</Text>}
+          {(open === 'tracks' || open === 'chapters') && !current && !error && <Text className="text-osd text-lg">{t('player:opening')}</Text>}
           {open === 'quality' && quality && <ScrollView contentContainerStyle={{ gap: 8, padding: 2 }}>
             {quality.options.map(entry => <Action key={entry.id} overlay label={qualityLabel(entry)} checked={entry.id === quality.selected}
               press={() => {

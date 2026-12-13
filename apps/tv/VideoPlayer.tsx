@@ -1,3 +1,4 @@
+import { playbackLevels, type PlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
 import type { TrackDelays } from '@mediamanager/app-state/track-delay';
 import type { LibraryStream } from '@mediamanager/app-state/library';
 import { matchingTier } from '@mediamanager/app-state/quality-preferences';
@@ -46,6 +47,7 @@ interface PlaybackHandle extends TrackControls {
   setVideoShaders(revision: number, selection: string): Promise<void>;
   loadLibraryAudio(revision: number, url: string): Promise<string>;
   loadRemoteSubtitle(revision: number, url: string, title: string, language: string): Promise<number>;
+  playbackLevel(revision: number, key: keyof PlaybackLevels, value: number): Promise<void>;
   playbackState(includeStatistics: boolean): Promise<string>;
   setPaused(value: boolean | null): Promise<void>;
   seek(seconds: number): Promise<void>;
@@ -53,6 +55,7 @@ interface PlaybackHandle extends TrackControls {
   setVideoOutputMode(mode: OutputMode): Promise<void>;
 }
 export interface PlaybackState {
+  levels?: PlaybackLevels;
   videoMaskProviders?: string[];
   playbackFilters?: PlaybackFilterKind[];
   videoShaderAvailable?: boolean;
@@ -80,10 +83,11 @@ export interface NetworkPlayback {
   refreshStream?(id: string, deadline: number): Promise<LibraryStream>;
   position: number;
   paused?: boolean;
+  levels?: PlaybackLevels;
   delays?: TrackDelays;
   restoreAudio?: number;
   restoreSubtitle?: number;
-  switchStream?(change: { qualityId: string; audioIndex?: never } | { audioIndex: number; qualityId?: never }, delays: TrackDelays): Promise<void>;
+  switchStream?(change: { qualityId: string; audioIndex?: never } | { audioIndex: number; qualityId?: never }, delays: TrackDelays, levels?: PlaybackLevels): Promise<void>;
   audioOnly?: boolean;
   advance?: MusicOutput['advance'];
   trackDuration?: number;
@@ -129,7 +133,7 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
   const [network, setNetwork] = useState<NetworkPlayback | undefined>(props.network);
   const close = useRef(props.close);
   close.current = props.close;
-  const snapshot = useRef<{ state: PlaybackState; tracks: Parameters<NetworkPlayback['observe']>[1]; delays: TrackDelays; qualityId?: string } | undefined>(undefined);
+  const snapshot = useRef<{ state: PlaybackState; tracks: Parameters<NetworkPlayback['observe']>[1]; levels?: LevelController; delays: TrackDelays; qualityId?: string } | undefined>(undefined);
   useEffect(() => {
     if (!network?.refreshStream) return;
     let active = true;
@@ -153,6 +157,7 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
         setNetwork({ ...network, stream: retainVideoQuality(next, latest?.qualityId),
           position: next.isLive ? 0 : latest?.state.time ?? network.position,
           paused: latest?.state.paused ?? network.paused, delays: latest?.delays ?? network.delays,
+          levels: latest?.levels?.saved() ?? network.levels,
           restoreAudio: tracks?.audio ?? network.restoreAudio, restoreSubtitle: tracks?.subtitle ?? network.restoreSubtitle });
       });
     }, stop);
@@ -164,7 +169,7 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
 }
 
 function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audioContent, snapshot }: VideoProps & {
-  snapshot?: { current: { state: PlaybackState; tracks: Parameters<NetworkPlayback['observe']>[1]; delays: TrackDelays; qualityId?: string } | undefined };
+  snapshot?: { current: { state: PlaybackState; tracks: Parameters<NetworkPlayback['observe']>[1]; levels?: LevelController; delays: TrackDelays; qualityId?: string } | undefined };
 }) {
   const t = useMessages();
   const surface = useRef<PlaybackHandle>(null);
@@ -242,6 +247,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
   const renditions = split?.controls ?? adaptiveRenditions;
   const desiredAudio = useRef(network?.restoreAudio ?? network?.stream.audioIndex);
   const delays = useRef<TrackDelays>({ audio: network?.delays?.audio ?? 0, subtitle: network?.delays?.subtitle ?? 0 }).current;
+  const levelState = useRef<{ revision: number; controller: LevelController } | undefined>(undefined);
   const nativeAudio = useMemo(() => {
     const s = network?.stream;
     if (s?.playMethod !== 'DirectPlay' || !s.externalAudio?.length || s.isLive || s.protectedContent) return;
@@ -258,7 +264,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
       selected: list => nativeAudio ? nativeAudio.selected(list) : network.stream.audioIndex,
       async select(index, list) {
         if (!nativeAudio) {
-          if (network.stream.audioIndex !== index) await network.switchStream?.({ audioIndex: index }, { ...delays });
+          if (network.stream.audioIndex !== index) await network.switchStream?.({ audioIndex: index }, { ...delays }, levelState.current?.controller.saved());
           return;
         }
         const id = await nativeAudio.resolve(index, list);
@@ -295,7 +301,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
     let timer: ReturnType<typeof setTimeout>;
     const alignAudio = network?.audioOnly && network.stream.playMethod === 'Transcode' && network.position > 0;
     const normalize = network?.audioOnly && !network.stream.protectedContent && network.gainDb;
-    const restoring = !!normalize || alignAudio || !!split || !!nativeAudio || !!delays.audio || !!delays.subtitle || network?.restoreAudio !== undefined || network?.restoreSubtitle !== undefined;
+    const restoring = !!network?.levels || !!normalize || alignAudio || !!split || !!nativeAudio || !!delays.audio || !!delays.subtitle || network?.restoreAudio !== undefined || network?.restoreSubtitle !== undefined;
     const openPaused = !!group || restoring || !!network?.paused;
     async function read() {
       try {
@@ -321,6 +327,24 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
             handle.queueMusic(revision, url, gainDb, sourcePluginId ?? ''))) {
             if (active) timer = setTimeout(read, 100);
             return;
+          }
+          if (!network?.audioOnly && clock.trackRevision && clock.levels && typeof handle.playbackLevel === 'function') {
+            const revision = clock.trackRevision;
+            const next = { ...clock.levels, rate: group || network?.stream.isLive ? undefined : clock.levels.rate };
+            if (levelState.current?.revision === revision) {
+              levelState.current.controller.refresh(next);
+            } else {
+              const restore = levelState.current?.controller.saved() ?? network?.levels;
+              const controller = playbackLevels(next, 3, async (key, value) => {
+                if (surface.current !== handle) throw new Error(t('player:stateUnavailable'));
+                await handle.playbackLevel(revision, key, value);
+              });
+              levelState.current = { revision, controller };
+              if (restore) {
+                await controller.update(restore);
+                if (!active) return;
+              }
+            }
           }
           const value = network?.audioOnly ? musicTrackClock(clock, network.stream, network.trackDuration ?? 0) : clock;
           if (active) {
@@ -376,7 +400,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
                 return { audio: nativeAudio ? nativeAudio.selected(list) : network.stream.playMethod === 'DirectPlay' ? mapped.audio.selected : network.stream.audioIndex,
                   subtitle: mapped.subtitle.selected };
               };
-              if (snapshot) snapshot.current = { state: observed, tracks: readTracks, delays, qualityId: split?.controls?.selected() };
+              if (snapshot) snapshot.current = { state: observed, tracks: readTracks, delays, levels: levelState.current?.controller, qualityId: split?.controls?.selected() };
               network.observe(observed, readTracks);
             }
           }
@@ -539,7 +563,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
       if (id.startsWith('local:') && renditions) {
         command(() => renditions.select(id.slice('local:'.length)));
       } else if (id.startsWith('source:')) {
-        void network.switchStream?.({ qualityId: id.slice('source:'.length) }, { ...delays });
+        void network.switchStream?.({ qualityId: id.slice('source:'.length) }, { ...delays }, levelState.current?.controller.saved());
       }
     },
   } : undefined;
@@ -610,6 +634,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
         {/* Up from the transport reaches the track and chapter controls on either video output. */}
         <PlaybackMenus key={item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
           chapterTime={canSeek ? state?.time : undefined} seek={seekTo} onOpenChange={setMenuOpen} onInteract={wakeOsd}
+          levels={levelState.current?.revision === state?.trackRevision ? levelState.current?.controller : undefined}
           quality={quality} delays={delays} onAnchor={setOptionsAnchor} onChapters={setLocalChapters}
           bookChapters={network?.chapters} hideChapters={network?.hideChapters}
           libraryAudio={audioControls} external={network?.stream.externalSubtitles}

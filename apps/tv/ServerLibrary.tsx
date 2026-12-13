@@ -44,7 +44,7 @@ type Series = { detail: LibrarySeries; episodes: readonly LibraryEpisode[]; seas
 type Sequence = { main: LibraryMovie; steps: VideoStep[]; index: number; tracks: Preselection };
 type Run = { queue: Sequence; movie: LibraryMovie; stream: LibraryStream; network: NetworkPlayback; seen?: PlaybackState;
   readTracks?: Parameters<NetworkPlayback['observe']>[1]; reportedAt: number; running: Promise<unknown>; stopped: boolean; started: boolean };
-type ResumeOptions = { audioStreamIndex?: number; subtitleStreamIndex?: number; paused?: boolean; delays?: TrackDelays; quality?: QualityOption };
+type ResumeOptions = { levels?: import('@mediamanager/app-state/playback-levels').PlaybackLevels; audioStreamIndex?: number; subtitleStreamIndex?: number; paused?: boolean; delays?: TrackDelays; quality?: QualityOption };
 
 function card(entry: SourceCatalogEntry, kind: Card['kind'], slotId?: string): Card {
   return { key: `${slotId ?? ''}:${entry.id}`, id: entry.id, title: entry.title, kind, slotId, poster: entry.posterUrl };
@@ -363,9 +363,9 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
         supportsExternalAudio: !target.protectedContent, directVideoProfiles: nativeDirectVideoProfiles, watchItem: target,
       }).finally(release);
       const session: Run = { queue, movie: target, stream, reportedAt: 0, running: Promise.resolve(), started: false, stopped: false,
-        network: { stream, position, refreshStream: hub.refreshStream, paused: resume.paused, delays: resume.delays, comments: libraryCommentMedia(hub, target),
+        network: { stream, position, refreshStream: hub.refreshStream, paused: resume.paused, delays: resume.delays, levels: resume.levels, comments: libraryCommentMedia(hub, target),
           restoreAudio: resume.audioStreamIndex, restoreSubtitle: resume.subtitleStreamIndex,
-          async switchStream(change, delays) {
+          async switchStream(change, delays, levels) {
             if (session.stopped || !session.seen || playerRef.current !== session) return;
             const quality = stream.qualities.find(entry => entry.id === (change.qualityId ?? stream.selectedQualityId));
             if (change.qualityId !== undefined && (!quality || quality.id === stream.selectedQualityId)) return;
@@ -377,7 +377,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
             finally { playerRef.current = null; if (mounted.current) setPlayer(undefined); }
             if (mounted.current) await play(queue, target, state.time, {
               audioStreamIndex: change.audioIndex ?? selected?.audio ?? stream.audioIndex,
-              subtitleStreamIndex: selected?.subtitle, paused: state.paused, delays, quality,
+              subtitleStreamIndex: selected?.subtitle, paused: state.paused, delays, levels, quality,
             });
           },
           playbackSettings: target.playbackSettings,
