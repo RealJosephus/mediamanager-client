@@ -1,5 +1,5 @@
 import { playbackLevels } from '@mediamanager/app-state/playback-levels';
-import { hostSafeArea, useWindowAppearance } from './window-appearance';
+import { hostSafeArea, useWindowAppearance, videoOrientation } from './window-appearance';
 import { BackScope, useBackAction } from '@mediamanager/app-state/back-stack';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -95,7 +95,7 @@ export function NativePlayerApp() {
   }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
   useEffect(() => { if (!state.title) { setSettingsOpen(false); setImmersive(false); } }, [state.title]);
-  const { stage, inactive, wake } = useIdleControls(!state.paused && !state.ended && !state.keepControlsVisible ? state.title : null);
+  const { stage, inactive, wake, hide } = useIdleControls(!state.paused && !state.ended && !state.keepControlsVisible ? state.title : null);
   useEffect(() => {
     if (workspaceVisible || reading) return;
     let active = true;
@@ -149,7 +149,7 @@ export function NativePlayerApp() {
   useBackAction('immersive', immersive ? () => full(false) : undefined);
   useBackAction('drawer', settingsOpen ? () => setSettingsOpen(false) : undefined);
   const safeArea = hostSafeArea(state.safeAreaPixels);
-  useWindowAppearance(download || !libraryOpen && !workspace && state.title ? 'video' : undefined, immersive);
+  useWindowAppearance(download || !libraryOpen && !workspace && state.title ? 'video' : undefined, immersive, videoOrientation(state.displayAspect));
   async function enterLibrary(connect = true) {
     setSwitching(true);
     try {
@@ -228,7 +228,7 @@ export function NativePlayerApp() {
         save={layout => command('save_headset_layout', { documentRevision: state.documentRevision, layout })}
         enter={args => command('enter_immersive', { ...args, documentRevision: state.documentRevision })} />}
     </div>}
-    {state.title && <Transport wake={wake} levels={levels} state={state} mediaId={state.trackRevision || state.documentRevision || state.title}
+    {state.title && <Transport wake={wake} hide={state.keepControlsVisible ? wake : hide} levels={levels} state={state} mediaId={state.trackRevision || state.documentRevision || state.title}
       chapters={media?.chapters} immersive={immersive} onToggle={() => void toggle()}
       onSeek={seconds => void command('seek', { seconds })} onFull={() => void full(!immersive)} onStop={() => void stopOrReturn()} />}
   </main>}

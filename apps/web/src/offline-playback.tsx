@@ -1,4 +1,4 @@
-import { hostSafeArea, useWindowAppearance } from './window-appearance';
+import { hostSafeArea, useWindowAppearance, videoOrientation } from './window-appearance';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { SkipSegment } from './skip-segment';
 import { useSegmentSkip } from '@mediamanager/app-state/timeline';
@@ -29,7 +29,7 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
   const [opening, setOpening] = useState(false), [error, setError] = useState('');
   const [immersive, setImmersive] = useState(false);
   const [audioDelay, setAudioDelay] = useState(0), [subtitleDelay, setSubtitleDelay] = useState(0);
-  const { stage, inactive, wake } = useIdleControls(!state.paused && !state.ended ? item.title : null);
+  const { stage, inactive, wake, hide } = useIdleControls(!state.paused && !state.ended ? item.title : null);
   const player = active.current?.player;
   const prompt = useSegmentSkip(player, player ? item.segments : undefined, state, item.playbackSettings,
     seconds => { if (player && player === active.current?.player) void control(() => player.seek(seconds)); });
@@ -120,7 +120,7 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
   }
   const native = !file && playback?.nativeSurface && (opening || !!player);
   const safeArea = hostSafeArea(player?.nativeDisplay?.safeAreaPixels);
-  useWindowAppearance(native || immersive ? 'video' : undefined, immersive);
+  useWindowAppearance(native || immersive ? 'video' : undefined, immersive, videoOrientation(player?.nativeDisplay?.displayAspect));
   const options = <>
     {player && <PlaybackOutput player={player} onError={() => setError(t('library:outputError'))} />}
     {player && <PlaybackFilterControls target={player.filterTarget} />}
@@ -145,7 +145,7 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
       {!player && !native && <button className="start" disabled={opening || (file ? prepared?.file !== file : !playback?.openOffline)}
         aria-label={t(position.current > 0 ? 'library:resume' : 'player:start')} onClick={() => void start()}><Icon name="play" /></button>}
       {prompt && <SkipSegment prompt={prompt} />}
-      {player && <Transport wake={wake} state={state} levels={player.levels} video={player.video} hidePreviews={item.spoilerHidden} chapters={item.chapters.length ? item.chapters : player.chapters}
+      {player && <Transport wake={wake} hide={player.nativeDisplay?.keepControlsVisible ? wake : hide} settings={item.playbackSettings} state={state} levels={player.levels} video={player.video} hidePreviews={item.spoilerHidden} chapters={item.chapters.length ? item.chapters : player.chapters}
         immersive={immersive} onToggle={() => void control(() => state.paused ? player.play() : player.pause())}
         onSeek={seconds => void control(() => player.seek(seconds))} onFull={() => {
           player.setImmersive(!immersive); setImmersive(!immersive);

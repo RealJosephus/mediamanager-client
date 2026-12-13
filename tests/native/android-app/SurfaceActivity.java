@@ -162,7 +162,10 @@ public final class SurfaceActivity extends Activity {
     }
 
     private void checkLevels() {
-        JSONObject levels = status().optJSONObject("levels");
+        JSONObject snapshot = status();
+        if (Math.abs(snapshot.optDouble("displayAspect", 0) - 16.0 / 9) > .001)
+            throw new AssertionError("Unexpected video orientation " + snapshot);
+        JSONObject levels = snapshot.optJSONObject("levels");
         if (levels == null || levels.optDouble("rate") != 1.25 || levels.has("volume") || levels.has("muted"))
             throw new AssertionError("Unexpected levels on a video-only surface " + levels);
     }

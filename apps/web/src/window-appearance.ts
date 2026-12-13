@@ -17,9 +17,35 @@ const colors = {
 type Surface = keyof typeof colors;
 type PresentationOptions = { edgeLocked?: boolean; orientation?: 'portrait' | 'landscape' };
 type Appearance = { surface: Surface; hidden: boolean } & PresentationOptions;
-type WindowState = PresentationOptions & { enabled: boolean; light: boolean; hidden: boolean; rtl: boolean };
+type WindowState = PresentationOptions & { brightness?: number; enabled: boolean; light: boolean; hidden: boolean; rtl: boolean };
 const surfaces = new Set<Appearance>();
 let schedule: (() => void) | undefined;
+
+let windowBrightness: number | undefined;
+let override: { owner: symbol; percent: number } | undefined;
+
+/** A host that exposes independent window brightness returns its current value on appearance changes. */
+export function brightnessControl() {
+  const owner = Symbol();
+  return {
+    read: () => override?.percent ?? windowBrightness,
+    write(percent: number) {
+      if (windowBrightness === undefined || !Number.isFinite(percent)) return;
+      override = { owner, percent: Math.min(100, Math.max(0, Math.round(percent))) };
+      schedule?.();
+    },
+    release() {
+      if (override?.owner !== owner) return;
+      override = undefined;
+      schedule?.();
+    },
+  };
+}
+
+export function videoOrientation(aspect?: number): PresentationOptions {
+  return aspect && Number.isFinite(aspect) && aspect > 0
+    ? { orientation: aspect >= 1 ? 'landscape' : 'portrait' } : {};
+}
 
 export function useWindowAppearance(surface?: Surface, hidden = false, options: PresentationOptions = {}) {
   const { orientation, edgeLocked } = options;
@@ -73,6 +99,7 @@ export function connectWindowAppearance(apply?: (state: WindowState) => Promise<
     if (!apply) return;
     const light = surface === 'light' || surface === 'sepia' || surface === 'administration';
     const state: WindowState = { enabled: !composing && !!backStack.top, light, hidden, rtl: root.dir === 'rtl' };
+    if (surface === 'video' && override) state.brightness = override.percent;
     if (orientation && hidden) state.orientation = orientation;
     if (edgeLocked) state.edgeLocked = true;
     const key = JSON.stringify(state);
@@ -80,8 +107,15 @@ export function connectWindowAppearance(apply?: (state: WindowState) => Promise<
     sent = key;
     pending = pending.then(async () => {
       if (!alive || key !== sent) return;
-      try { await apply(state); }
-      catch { if (key === sent) sent = ''; }
+      try {
+        const reply = await apply(state) as { brightness?: number } | undefined;
+        if (alive && key === sent) {
+          const value = reply?.brightness;
+          windowBrightness = typeof value === 'number' && value >= 0 && value <= 100 ? value : undefined;
+        }
+      } catch {
+        if (key === sent) { sent = ''; override = undefined; windowBrightness = undefined; }
+      }
     });
   }
   const enqueue = () => { if (!scheduled) { scheduled = true; queueMicrotask(sync); } };
@@ -101,6 +135,8 @@ export function connectWindowAppearance(apply?: (state: WindowState) => Promise<
   return () => {
     alive = false;
     schedule = undefined;
+    override = undefined;
+    windowBrightness = undefined;
     direction.disconnect();
     unsubscribe();
     window.removeEventListener('host-insets-changed', insetsChanged);

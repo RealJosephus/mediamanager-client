@@ -91,6 +91,29 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private var barsHidden = false
     private var lightSurface = false
     private var previousOrientation: Int? = null
+    private var originalBrightness: Float? = null
+
+    // Keep the system's automatic/manual policy intact. A negative window value
+    // means the activity inherits the current system setting and must be restored as-is.
+    private fun playerBrightness(percent: Int?): Int? {
+        if (headTracking) return null
+        val params = host.window.attributes
+        if (percent != null && percent in 0..100) {
+            if (originalBrightness == null) originalBrightness = params.screenBrightness
+            params.screenBrightness = percent / 100f
+            host.window.attributes = params
+        } else {
+            originalBrightness?.let {
+                params.screenBrightness = it
+                host.window.attributes = params
+                originalBrightness = null
+            }
+        }
+        val value = params.screenBrightness.takeIf { it >= 0f } ?: runCatching {
+            Settings.System.getInt(host.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
+        }.getOrNull() ?: return null
+        return kotlin.math.round(value * 100).toInt().coerceIn(0, 100)
+    }
 
     private fun videoOrientation(value: String?) {
         val rotate = value in setOf("landscape", "portrait") && !headTracking &&
@@ -142,7 +165,9 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 videoOrientation(if (barsHidden) args.optString("orientation") else null)
                 applyBars()
                 panel?.let { ViewCompat.requestApplyInsets(it) }
-                invoke.resolve()
+                val result = JSObject()
+                playerBrightness(args.optInt("brightness", -1))?.let { result.put("brightness", it) }
+                invoke.resolve(result)
             } catch (error: Exception) {
                 invoke.reject(error.message ?: error.toString())
             }
@@ -210,6 +235,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     override fun load(webView: WebView) {
         if (webView !== panel) {
             videoOrientation(null)
+            playerBrightness(null)
             webStage?.shutdown()
             webStage = null
         }
@@ -970,6 +996,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         if (activity === host) {
             navigationBack.remove()
             videoOrientation(null)
+            playerBrightness(null)
             panel?.setOnKeyListener(null)
             activity.savedStateRegistry.unregisterSavedStateProvider(savedDocumentKey)
             documentPicker?.unregister()

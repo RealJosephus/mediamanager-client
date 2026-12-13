@@ -351,6 +351,92 @@ test('touching hidden web and native controls reveals them before a second tap p
   }
 });
 
+test('disambiguates touch playback, lock, immersion and window gestures on a phone', { timeout: 60000 }, async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 400, height: 800 }, hasTouch: true });
+  await page.addInitScript(() => {
+    window.movie = { title: 'Panorama.mkv', trackRevision: 1, duration: 900, time: 120, paused: false, ended: false,
+      displayAspect: 1.7778, levels: { rate: 1.25, volume: 20, muted: false } };
+    window.seeks = [];
+    window.__TAURI_INTERNALS__ = { invoke: async (name, args) => {
+      if (name === 'host_navigation') { window.navigationState = args; return { brightness: args.brightness ?? 35 }; }
+      if (name === 'playback_status') return structuredClone(window.movie);
+      if (name === 'playback_tracks') return { revision: 1, tracks: [] };
+      if (name === 'fullscreen') { window.full = args.enabled; return; }
+      if (name === 'seek') { window.seeks.push(args.seconds); return; }
+      if (name === 'set_paused') { window.movie.paused = args.paused; return; }
+      if (name === 'playback_level') { window.movie.levels[args.key] = args.value; return; }
+      if (name === 'stop') { window.movie = { title: null, paused: true, ended: false, time: 0, duration: 0 }; return; }
+      throw Error('Unexpected native command ' + name);
+    } };
+  });
+  await page.goto('http://127.0.0.1:' + server.address().port + '/?native&mobile');
+  const control = name => page.getByRole('button', { name, exact: true });
+  await control('Pause').waitFor();
+  await control('Enter immersive view').tap();
+  await page.waitForFunction(() => window.full && window.navigationState?.orientation === 'landscape');
+  await page.evaluate(() => { window.movie.displayAspect = .75; });
+  await page.waitForFunction(() => window.navigationState.orientation === 'portrait');
+  const session = await page.context().newCDPSession(page);
+  const input = (type, ...points) => session.send('Input.dispatchTouchEvent', {
+    type, touchPoints: points.map(([x, y], id) => ({ id, x, y })),
+  });
+  const start = (x, y = 400) => input('touchStart', [x, y]);
+  const drag = (x, y = 400) => input('touchMove', [x, y]);
+  const up = () => input('touchEnd');
+  const tap = async x => { await start(x); await up(); };
+  await start(200);
+  await page.waitForFunction(() => window.movie.levels.rate === 2);
+  await up();
+  await page.waitForFunction(() => window.movie.levels.rate === 1.25);
+  assert.equal(await page.evaluate(() => window.movie.paused), false);
+  await start(200);
+  await page.waitForFunction(() => window.movie.levels.rate === 2);
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await up();
+  await page.waitForFunction(() => window.movie.levels.rate === 1.25);
+  await start(80);
+  await drag(280);
+  await page.locator('.transport-feedback').waitFor();
+  await input('touchStart', [280, 400], [300, 410]);
+  await up();
+  assert.deepEqual(await page.evaluate(() => window.seeks), []);
+  await start(80);
+  await drag(280);
+  assert.deepEqual(await page.evaluate(() => window.seeks), []);
+  await up();
+  await page.waitForFunction(() => window.seeks.length === 1);
+  assert.deepEqual(await page.evaluate(() => window.seeks), [180]);
+  await start(300); await drag(300, 200); await up();
+  await page.waitForFunction(() => window.movie.levels.volume === 70);
+  await start(80); await drag(80, 200); await up();
+  await page.waitForFunction(() => window.navigationState.brightness === 85);
+  await tap(80); await tap(81); await tap(82);
+  await page.waitForFunction(() => window.seeks.length === 3);
+  assert.deepEqual(await page.evaluate(() => window.seeks), [180, 110, 100]);
+  await tap(200); await tap(200);
+  await control('Play').waitFor();
+  await tap(210);
+  await page.locator('.native-stage.inactive').waitFor();
+  await tap(220);
+  await page.locator('.native-stage:not(.inactive)').waitFor();
+  await control('Lock controls').tap();
+  await control('Unlock controls').waitFor();
+  assert.equal(await page.locator('.native-stage button:visible').count(), 2);
+  await tap(200); await tap(200);
+  await page.evaluate(() => window.dispatchEvent(new Event('host-back')));
+  await control('Play').waitFor();
+  assert.equal(await page.evaluate(() => window.full), true);
+  await page.evaluate(() => window.dispatchEvent(new Event('host-back')));
+  await page.waitForFunction(() => !window.full && !window.navigationState.hidden && !window.navigationState.orientation);
+  await control('Stop playback').tap();
+  await page.waitForFunction(() => window.navigationState.brightness === undefined);
+});
+
 test('switches native tracks by kind and discards late results after reopening the same title', async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

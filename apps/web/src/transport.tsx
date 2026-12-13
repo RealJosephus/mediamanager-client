@@ -4,15 +4,24 @@ import { overlayFadeMs, useIdleOverlay } from '@mediamanager/app-state/idle-over
 import { TimelineScrubber, seekTarget, type TimelineProps } from './timeline-scrubber';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useEffect, useEffectEvent, useRef } from 'react';
+import { useTransportGestures } from './transport-gestures';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { FilePlayback } from './file-player';
 
 export function useIdleControls(playingTitle: string | null | undefined) {
   const stage = useRef<HTMLElement>(null);
-  const { inactive, wake: show } = useIdleOverlay(playingTitle);
+  const { inactive, wake } = useIdleOverlay(playingTitle);
+  const [hidden, setHidden] = useState(false);
+  const show = useCallback(() => { setHidden(false); wake(); }, [wake]);
+  const hide = useCallback(() => {
+    const current = document.activeElement;
+    if (current instanceof HTMLElement && stage.current?.contains(current)) current.blur();
+    setHidden(true);
+  }, []);
+  useLayoutEffect(() => { setHidden(false); }, [playingTitle]);
   useEffect(() => {
     const node = stage.current;
-    if (!node || !playingTitle) return;
+    if (!node || !playingTitle && !hidden) return;
     node.style.setProperty('--overlay-fade', overlayFadeMs + 'ms');
     // Keep the tap's original hit target until the browser has dispatched its click.
     const pointer = (event: PointerEvent) => { if (event.pointerType !== 'touch') show(); };
@@ -20,14 +29,13 @@ export function useIdleControls(playingTitle: string | null | undefined) {
     node.addEventListener('pointermove', pointer);
     node.addEventListener('pointerdown', pointer);
     for (const event of events) node.addEventListener(event, show);
-    show();
     return () => {
       node.removeEventListener('pointermove', pointer);
       node.removeEventListener('pointerdown', pointer);
       for (const event of events) node.removeEventListener(event, show);
     };
-  }, [playingTitle, show]);
-  return { stage, inactive, wake: show };
+  }, [playingTitle, hidden, show]);
+  return { stage, inactive: hidden || inactive, wake: show, hide };
 }
 
 import { Icon } from './icon';
@@ -41,7 +49,10 @@ export interface TransportState {
   ended: boolean;
 }
 
-interface Props extends TimelineProps {
+export interface TransportProps extends TimelineProps {
+  settings?: import('@mediamanager/plugin-sdk').SourcePlaybackSettings;
+  onSkipBack?(seconds: number): void;
+  hide(): void;
   levels?: LevelController;
   state: TransportState;
   immersive: boolean;
@@ -64,9 +75,9 @@ export function PlaybackOutput({ player, onError }: {
   </fieldset>;
 }
 
-function useTransportKeys({ state, levels, mediaId, video, chapters, onToggle, onSeek, onStop, onFull, wake }: Props) {
+function useTransportKeys({ state, levels, mediaId, video, chapters, onToggle, onSeek, onSkipBack: skipBack, onStop, onFull, wake }: TransportProps) {
   const toolbar = useRef<HTMLDivElement>(null);
-  const pending = useRef<{ source: Props['mediaId'] | Props['video']; at: number; target: number; expires: number } | null>(null);
+  const pending = useRef<{ source: TransportProps['mediaId'] | TransportProps['video']; at: number; target: number; expires: number } | null>(null);
   const space = useRef<{ timer: number; release?: () => void } | undefined>(undefined);
   const endSpace = useEffectEvent((toggle: boolean) => {
     const press = space.current;
@@ -106,7 +117,7 @@ function useTransportKeys({ state, levels, mediaId, video, chapters, onToggle, o
   }, [levels, mediaId, video]);
   const keydown = useEffectEvent((event: KeyboardEvent) => {
     const controls = toolbar.current, stage = controls?.parentElement;
-    if (!controls || !stage || stage.closest('[inert], [hidden]') || document.hidden ||
+    if (!controls || !stage || stage.hasAttribute('data-controls-locked') || stage.closest('[inert], [hidden]') || document.hidden ||
       event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
       [...document.querySelectorAll('dialog[open], [aria-modal="true"], [role="listbox"], [data-player-drawer="open"]')]
         .some(layer => !layer.contains(stage))) return;
@@ -167,6 +178,7 @@ function useTransportKeys({ state, levels, mediaId, video, chapters, onToggle, o
     consume();
     pending.current = { source, at: time, target: next, expires: now + 1000 };
     onSeek(next);
+    if (next < base && ['arrowleft', 'arrowright', 'j'].includes(key)) skipBack?.(base - next);
   });
   useEffect(() => {
     const cancel = () => { pending.current = null; };
@@ -205,12 +217,20 @@ function LevelControls({ controller }: { controller: LevelController }) {
   </>;
 }
 
-export function Transport(props: Props) {
+export function Transport(props: TransportProps) {
   const toolbar = useTransportKeys(props);
+  const { locked, lock, unlock, hint } = useTransportGestures(toolbar, props);
   const { state, immersive, onToggle, onFull, onStop } = props;
   const t = useMessages();
   const playLabel = state.ended ? t('common:replay') : state.paused ? t('common:play') : t('common:pause');
-  return <div className="controls" ref={toolbar}>
+  const stop = <button title={t('player:stop')} aria-label={t('player:stop')} aria-keyshortcuts="MediaStop" onClick={onStop}><Icon name="close" size={24} /></button>;
+  return <>
+    {hint && <output className="transport-feedback" dir="auto">{hint}</output>}
+    {locked && <div className="locked-actions">
+      <button aria-label={t('player:unlockControls')} title={t('player:unlockControls')} onClick={unlock}><Icon name="unlock" size={24} /></button>
+      {stop}
+    </div>}
+    <div className="controls" ref={toolbar}>
     <div className="timeline-row">
       <span className="time">{formatPlaybackTime(state.time)}</span>
       <TimelineScrubber {...props} />
@@ -220,8 +240,9 @@ export function Transport(props: Props) {
     <button title={playLabel} aria-label={playLabel} aria-keyshortcuts="Space K MediaPlayPause" onClick={onToggle}><Icon name={state.paused || state.ended ? 'play' : 'pause'} size={24} /></button>
     {props.levels && <LevelControls controller={props.levels} />}
     <span className="transport-spacer" />
+    {navigator.maxTouchPoints > 0 && <button className="transport-lock" aria-label={t('player:lockControls')} title={t('player:lockControls')} onClick={lock}><Icon name="lock" size={24} /></button>}
     <button title={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} aria-keyshortcuts="F" aria-label={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} onClick={onFull}><Icon name={immersive ? 'shrink' : 'expand'} size={24} /></button>
-    <button title={t('player:stop')} aria-label={t('player:stop')} aria-keyshortcuts="MediaStop" onClick={onStop}><Icon name="close" size={24} /></button>
+    {stop}
     </div>
-  </div>;
+  </div></>;
 }

@@ -42,6 +42,7 @@ async fn host_navigation(
     rtl: bool,
     edge_locked: Option<bool>,
     orientation: Option<String>,
+    brightness: Option<u8>,
 ) -> Result<Value, String> {
     if webview.label() != "player" {
         return Err("Player window required".into());
@@ -50,7 +51,7 @@ async fn host_navigation(
         webview,
         "hostNavigation",
         json!({ "enabled": enabled, "light": light, "hidden": hidden, "rtl": rtl,
-            "edgeLocked": edge_locked.unwrap_or(false), "orientation": orientation }),
+            "edgeLocked": edge_locked.unwrap_or(false), "orientation": orientation, "brightness": brightness.filter(|v| *v <= 100) }),
     )
     .await
 }

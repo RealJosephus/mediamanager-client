@@ -42,6 +42,8 @@ pub struct NativePlayer<S> {
 
 #[derive(Debug)]
 pub struct PlaybackStatus {
+    #[cfg(any(target_os = "android", target_os = "ios", target_os = "tvos"))]
+    pub display_aspect: Option<f64>,
     pub levels: PlaybackLevels,
     pub track_revision: u64,
     pub music_from: Option<u64>,
@@ -1012,6 +1014,20 @@ impl<S> NativePlayer<S> {
                 .unwrap_or(actual)
         });
         PlaybackStatus {
+            #[cfg(any(target_os = "android", target_os = "ios", target_os = "tvos"))]
+            display_aspect: self
+                .property(c"video-params/aspect")
+                .and_then(|value| value.parse::<f64>().ok())
+                .filter(|aspect| aspect.is_finite() && *aspect > 0.0)
+                .map(|aspect| {
+                    match self
+                        .property(c"video-params/rotate")
+                        .and_then(|value| value.parse::<i32>().ok())
+                    {
+                        Some(angle) if angle.rem_euclid(180) == 90 => 1.0 / aspect,
+                        _ => aspect,
+                    }
+                }),
             levels: self.playback_levels(),
             playback_filters: self.refresh_playback_filters(),
             video_shader_available,

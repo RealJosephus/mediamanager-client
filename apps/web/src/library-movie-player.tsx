@@ -1,5 +1,5 @@
 import type { PlaybackLevels } from '@mediamanager/app-state/playback-levels';
-import { hostSafeArea, useWindowAppearance } from './window-appearance';
+import { hostSafeArea, useWindowAppearance, videoOrientation } from './window-appearance';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
 import { SkipSegment } from './skip-segment';
@@ -131,7 +131,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const live = movie.type === 'channel';
   const position = live ? 0 : movie.position;
   const version = live ? undefined : movie.versionId;
-  const { stage, inactive, wake } = useIdleControls(phase === 'playing' && !state.paused && !attempt.current?.player?.nativeDisplay?.keepControlsVisible ? movie.title : null);
+  const { stage, inactive, wake, hide } = useIdleControls(phase === 'playing' && !state.paused && !attempt.current?.player?.nativeDisplay?.keepControlsVisible ? movie.title : null);
 
   function stop(finalPosition?: number, completed = false) {
     const active = attempt.current;
@@ -463,7 +463,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const inHeadset = !!player?.nativeDisplay?.immersiveActive;
   const nativeActive = playback.nativeSurface && phase !== 'idle';
   const safeArea = hostSafeArea(player?.nativeDisplay?.safeAreaPixels);
-  useWindowAppearance(nativeActive || immersive ? 'video' : undefined, immersive);
+  useWindowAppearance(nativeActive || immersive ? 'video' : undefined, immersive, videoOrientation(player?.nativeDisplay?.displayAspect));
   const rendition = player?.renditions;
   const negotiated = rendition?.videoQualityIds ? rendition.current() : stream?.qualities.find(entry => entry.id === stream.selectedQualityId);
   const statistics = phase === 'playing' && player && <StatisticsPanel read={player.statistics} source={t('library:library')}
@@ -505,7 +505,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       {phase === 'idle' && (!group || error === 'library:tapToPlay') && <button className="start" disabled={disabled} onClick={() => void start()}
         aria-label={t(position > 0 ? 'library:resume' : 'player:start')}><Icon name="play" /></button>}
       {prompt && <SkipSegment prompt={prompt} />}
-      {phase === 'playing' && !inHeadset && player && <Transport wake={wake} levels={player.levels} state={live ? { ...state, seekable: false } : state} video={player.video}
+      {phase === 'playing' && !inHeadset && player && <Transport wake={wake} hide={player.nativeDisplay?.keepControlsVisible ? wake : hide} settings={live ? undefined : movie.playbackSettings} levels={player.levels} state={live ? { ...state, seekable: false } : state} video={player.video}
         cuePreview={player.cuePreview} hidePreviews={!live && movie.spoilerHidden} chapters={matchingVersion && movie.chapters.length ? movie.chapters : player.chapters}
         mediaId={stream?.id} timelinePreview={matchingVersion ? movie.timelinePreview : undefined} immersive={immersive}
         onToggle={() => control(Promise.resolve(player.state().paused ? (controls ?? player).play() : (controls ?? player).pause()))}

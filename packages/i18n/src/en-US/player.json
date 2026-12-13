@@ -144,5 +144,8 @@
   "mute": "Mute",
   "volume": "Player volume",
   "playbackSpeed": "Playback speed",
-  "levelFailed": "The player could not apply this setting."
+  "levelFailed": "The player could not apply this setting.",
+  "lockControls": "Lock controls",
+  "unlockControls": "Unlock controls",
+  "brightness": "Window brightness"
 }

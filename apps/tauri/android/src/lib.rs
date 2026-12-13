@@ -649,6 +649,7 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_snapshot(
         serde_json::to_string(&serde_json::json!({
             "trackRevision": state.track_revision,
             "levels": state.levels,
+            "displayAspect": state.display_aspect,
             "musicFrom": state.music_from,
             "videoMaskProviders": state.video_mask_providers,
             "playbackFilters": state.playback_filters,
