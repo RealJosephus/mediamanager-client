@@ -34,6 +34,7 @@ extension FocusTests {
             if title == "ZIP comic" {
                 selectButton("Page layout · Single page")
                 selectButton("Two pages", type: .any)
+                XCTAssertTrue(focused("Page layout · Two pages").waitForExistence(timeout: 10), app.debugDescription)
                 XCTAssertTrue(app.staticTexts["Pages 1–2 of 2"].waitForExistence(timeout: 10))
                 _ = try pixel([240, 16, 16], name: "RTL left", x: 0.4, y: 0.45)
                 _ = try pixel([16, 240, 16], name: "RTL right", x: 0.6, y: 0.45)

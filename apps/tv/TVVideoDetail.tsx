@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TVFocusGuideView, View, useWindowDimensions } from 'react-native';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Image, Linking, Modal, Pressable, type PressableInstance, ScrollView, StyleSheet, Text, TVFocusGuideView, View, useWindowDimensions } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { FlashList } from '@shopify/flash-list';
 import { formatPlaybackTime, i18n } from '@mediamanager/i18n';
@@ -195,6 +195,17 @@ function Controls({ props, inline }: { props: Common & MovieProps; inline: boole
     version?.bitrate && (version.bitrate / 1000000).toFixed(1) + ' Mbps'].filter(Boolean).join(' · ');
   const [values, choose] = useState<Preselection>({}), [technical, explain] = useState(false);
   const play = (position: number) => props.play(position, values);
+  const primary = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
+  const entered = useRef(false);
+  useEffect(() => {
+    if (busy || movie.missing || entered.current) return;
+    const frame = requestAnimationFrame(() => {
+      if (!primary.current) return;
+      entered.current = true;
+      primary.current.requestTVFocus?.();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [busy, movie.missing]);
   const details = <View className="gap-2">
     {!!info && <Text className="text-ink text-xl">{info}</Text>}
     {version?.tracks?.map(track => <Text className="text-secondary text-lg" key={track.kind + track.index}>
@@ -204,7 +215,7 @@ function Controls({ props, inline }: { props: Common & MovieProps; inline: boole
   return <View className="gap-5">
     <View className="flex-row items-center flex-wrap gap-4">
       {!movie.missing && <>
-        <Action primary icon="play" preferred disabled={busy} label={movie.position ? t('library:resume') + ' · ' + formatPlaybackTime(movie.position) : t('common:play')}
+        <Action ref={primary} primary icon="play" preferred disabled={busy} label={movie.position ? t('library:resume') + ' · ' + formatPlaybackTime(movie.position) : t('common:play')}
           press={() => play(resumeAt(movie, props.context))} />
         {movie.position > 0 && <Action label={t('library:startOver')} disabled={busy} press={() => play(0)} />}
         {props.next && <Action icon="next" label={t('library:nextEpisode')} press={props.next} disabled={busy} />}

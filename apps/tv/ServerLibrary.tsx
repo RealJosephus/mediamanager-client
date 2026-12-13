@@ -469,9 +469,16 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
       if (backStack.consume('remote')) return true;
       return backRef.current();
     });
-    if (Platform.OS === 'ios') TVEventControl.enableTVMenuKey();
-    return () => { subscription.remove(); if (Platform.OS === 'ios') TVEventControl.disableTVMenuKey(); };
+    return () => subscription.remove();
   }, []);
+  // tvOS cannot redispatch an intercepted Menu press to the system. Leave the root gesture to UIKit.
+  const handlesBack = !!(sync.visible || player || adminSlot || login || sources || discovery || issue || movie || series ||
+    legacy && overview?.landing === 'home' || location.path.length || expanded || photosOpen || liveOpen || booksOpen);
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || !handlesBack) return;
+    TVEventControl.enableTVMenuKey();
+    return () => TVEventControl.disableTVMenuKey();
+  }, [handlesBack]);
 
   const changeShelf = (next: Shelf) => {
     if (legacy && next === shelf && query === '') return;

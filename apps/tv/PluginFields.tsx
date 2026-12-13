@@ -74,10 +74,21 @@ const controls: FieldControls = {
     const enabled = choices.filter(item => !item.disabled);
     const initial = enabled.find(item => selected.includes(item.value)) ?? enabled[0];
     const summary = choices.filter(item => selected.includes(item.value)).map(item => item.label).join(', ');
+    const restoring = useRef(false);
+    const [dismissed, setDismissed] = useState(true);
     function close() {
+      restoring.current = true;
       setDraft(undefined);
-      requestAnimationFrame(() => trigger.current?.requestTVFocus?.());
     }
+    useEffect(() => {
+      // A choice can reopen a decoder or reflow an entire book. Its trigger may still be disabled at dismissal.
+      if (draft || disabled || !dismissed || !restoring.current) return;
+      const frame = requestAnimationFrame(() => {
+        restoring.current = false;
+        trigger.current?.requestTVFocus?.();
+      });
+      return () => cancelAnimationFrame(frame);
+    }, [draft, disabled, dismissed]);
     useEffect(() => { if (disabled) setDraft(undefined); }, [disabled]);
     function toggle(value: string) {
       if (!props.multiple) { close(); props.choose(value); return; }
@@ -85,9 +96,13 @@ const controls: FieldControls = {
     }
     return <View className="gap-2">
       <Action ref={trigger} label={label + ' · ' + (summary || t('common:choose'))} light={light}
-        disabled={disabled || !initial} press={() => setDraft(selected)} />
-      {draft && !disabled && <Modal transparent onRequestClose={close}>
-        <View className="flex-1 justify-center items-center bg-black/70">
+        disabled={disabled || !initial} press={() => {
+          restoring.current = false;
+          if (appleTV) setDismissed(false);
+          setDraft(selected);
+        }} />
+      <Modal transparent visible={!!draft && !disabled} onRequestClose={close} onDismiss={() => setDismissed(true)}>
+        {draft && <View className="flex-1 justify-center items-center bg-black/70">
           <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
             style={{ maxHeight: '80%', width: '50%', backgroundColor: light ? '#fff' : '#141416', padding: 24, borderRadius: 16, gap: 12 }}>
             <Text accessibilityRole="header" className={light ? 'text-black text-2xl' : 'text-white text-2xl'}>{label}</Text>
@@ -103,8 +118,8 @@ const controls: FieldControls = {
               }} />}
             </View>
           </TVFocusGuideView>
-        </View>
-      </Modal>}
+        </View>}
+      </Modal>
     </View>;
   },
   Input: function Input({ field, label, value, disabled, change, multiline }) {
