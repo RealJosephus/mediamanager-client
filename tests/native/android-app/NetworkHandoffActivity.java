@@ -32,7 +32,7 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         String base = "http://127.0.0.1:" + port;
         Bundle stream = new Bundle();
         stream.putString("url", base + "/movie.ssif?grant=" + test);
-        if (test == REOPEN) stream.putString("mediaReferrer", "https://media.example/");
+        if (test == REOPEN) stream.putString("mediaReferrer", "https://media.example");
         if (test == PLAY || test == REOPEN) stream.putString("sourcePluginId", "source-emby");
         if (test == SPATIAL) stream.putString("sourcePluginId", "source-jellyfin");
         // Even a grant containing a sidecar must not open it if the viewer
