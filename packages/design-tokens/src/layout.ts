@@ -1,6 +1,8 @@
 export const breakpoints = { medium: 640, expanded: 1024, dockable: 1280, wide: 1440 } as const;
 
 export const chrome = {
+  topBar: 48, webSubBar: 44, readerBar: 52, brandCapsule: 34,
+  peerWidthExpanded: 130, peerWidthCompact: 98,
   compactBar: 48, mediumBar: 56, globalBar: 64, bottomBar: 56, drawer: 240,
   playerDrawer: 360, miniPlayer: 58, tvRail: 72, touchTarget: 44, spatialTarget: 48,
 } as const;

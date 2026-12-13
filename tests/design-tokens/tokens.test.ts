@@ -3,7 +3,7 @@ import test from 'node:test';
 import { workspaceIconIds } from '../../packages/plugin-sdk/src/index.ts';
 import { readingColors } from '../../packages/app-state/src/reading.ts';
 import {
-  icons, isIconName, mediaGrid, tileColumns, viewportClass, buildCssVariables, colors, contrastRatio, renderDesignTokenStylesheet, rounded, spacing, tvDesignTokens, typography,
+  chrome, folioVectors, icons, isIconName, mediaGrid, tileColumns, viewportClass, buildCssVariables, colors, contrastRatio, renderDesignTokenStylesheet, rounded, spacing, tvDesignTokens, typography,
 } from '../../packages/design-tokens/src/index.ts';
 
 test('neutral dark, light, and sepia token pairs meet WCAG 2.1 AA contrast and video void zero-radius rules', () => {
@@ -42,13 +42,24 @@ test('generates dark, light, sepia CSS variable blocks with reduced-motion guard
   const sepiaVars = buildCssVariables('sepia');
 
   assert.equal(darkVars['--mm-canvas'], '#0A0A0A');
+  assert.equal(darkVars['--mm-bar-top'], '48px');
+  assert.equal(darkVars['--mm-capsule-height'], '34px');
+  assert.equal(darkVars['--mm-mini-player-height'], '58px');
+  assert.equal(chrome.topBar, 48);
+  assert.equal(chrome.brandCapsule, 34);
   assert.equal(lightVars['--mm-canvas'], '#F5F5F7');
+  assert.equal(lightVars['--mm-btn-primary-bg'], '#1D1D1F');
   assert.equal(sepiaVars['--mm-surface-1'], '#F6F4EE');
 
   const css = renderDesignTokenStylesheet();
-  assert.ok(css.includes('[data-theme="light"]'));
-  assert.ok(css.includes('[data-theme="sepia"]'));
+  assert.ok(css.includes('[data-theme="light"], [data-polarity="light"]'));
+  assert.ok(css.includes('[data-theme="sepia"], [data-polarity="sepia"]'));
+  assert.ok(css.includes('html[data-cjk="zh-TW"]'));
+  assert.ok(css.includes('html[data-cjk="ja-JP"]'));
+  assert.ok(css.includes('html[data-cjk="ko-KR"]'));
   assert.ok(css.includes('prefers-reduced-motion: reduce'));
+  assert.equal(folioVectors.viewBox, '0 0 1024 1024');
+  assert.ok(folioVectors.sheetsCompact.length > 100 && folioVectors.sheetsFull.length > 100);
 });
 test('all semantic workspace actions resolve to safe geometry and only navigation mirrors', () => {
   for (const id of workspaceIconIds) assert.equal(isIconName(id), true, id);

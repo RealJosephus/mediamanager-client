@@ -1,20 +1,45 @@
 import { visibleHeight } from './window-appearance';
-import { breakpoints } from '@mediamanager/design-tokens';
+import { breakpoints, type IconName } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import {
+  Fragment, useId, useLayoutEffect, useRef, useState,
+  type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject,
+} from 'react';
+import { anchorPanel } from './anchored-panel';
 import { Icon } from './icon';
 import { useModal, usePullDown } from './modal';
 
 type Value = string | number;
+
+export interface ChoiceOption<T extends Value> {
+  readonly value: T;
+  readonly label: string;
+  readonly subtitle?: string;
+  readonly icon?: IconName;
+  readonly group?: string;
+  readonly dividerBefore?: boolean;
+  readonly danger?: boolean;
+  readonly disabled?: boolean;
+}
+
 interface MenuProps<T extends Value> {
   label: string;
   hideLabel?: boolean;
-  choices: readonly { value: T; label: string; disabled?: boolean }[];
+  triggerIcon?: IconName;
+  placeholder?: string;
+  className?: string;
+  choices: readonly ChoiceOption<T>[];
   disabled?: boolean;
 }
 type Selection<T extends Value> =
   | { multiple?: false; value: T | undefined; onChange(value: T): void }
   | { multiple: true; value: readonly T[]; onChange(values: T[]): void };
+
+export function rangeFillStyle(value: number, min = 0, max = 100): CSSProperties {
+  const span = max - min;
+  const pct = span > 0 && Number.isFinite(value) ? Math.min(100, Math.max(0, ((value - min) / span) * 100)) : 0;
+  return { '--range-pct': `${pct.toFixed(2)}%` } as CSSProperties;
+}
 
 export function ChoiceMenu<T extends Value>(props: MenuProps<T> & { value: T | undefined; onChange(next: T): void }) {
   return <Menu<T> {...props} multiple={false} />;
@@ -27,7 +52,7 @@ export function MultiChoiceMenu<T extends Value>(props: MenuProps<T> & { value: 
 type Opening = { touch: boolean; fromEnd: boolean };
 
 function Menu<T extends Value>(props: MenuProps<T> & Selection<T>) {
-  const { label, hideLabel, choices, disabled } = props;
+  const { label, hideLabel, triggerIcon, placeholder, className, choices, disabled } = props;
   const t = useMessages(), id = useId(), trigger = useRef<HTMLButtonElement>(null);
   const [opening, setOpening] = useState<Opening>();
   const pointer = useRef('');
@@ -38,7 +63,7 @@ function Menu<T extends Value>(props: MenuProps<T> & Selection<T>) {
   function show(touch: boolean, fromEnd = false) {
     if (!unavailable) setOpening({ touch, fromEnd });
   }
-  return <div className="choice-menu">
+  return <div className={'choice-menu' + (className ? ' ' + className : '')}>
     <span className={hideLabel ? 'sr-only' : undefined} id={id + '-label'}>{label}</span>
     <button ref={trigger} type="button" className="choice-trigger" aria-haspopup="listbox" aria-expanded={!!opening}
       aria-controls={opening ? id : undefined} aria-labelledby={id + '-label ' + id + '-value'}
@@ -50,7 +75,8 @@ function Menu<T extends Value>(props: MenuProps<T> & Selection<T>) {
           event.preventDefault(); show(false, event.key === 'ArrowUp');
         }
       }}>
-      <span id={id + '-value'} dir="auto">{summary || t('common:choose')}</span><Icon name="down" size={16} />
+      {triggerIcon && <Icon name={triggerIcon} size={15} />}
+      <span id={id + '-value'} dir="auto">{summary || placeholder || t('common:choose')}</span><Icon name="down" size={16} />
     </button>
     {opening && !unavailable && <ChoicePanel id={id} source={props} trigger={trigger} opening={opening}
       dismiss={() => setOpening(undefined)} />}
@@ -71,7 +97,7 @@ function usePanelPlacement(dialog: RefObject<HTMLDialogElement | null>, trigger:
       node.style.width = sheet ? width + 'px' : 'max-content';
       node.style.maxWidth = (sheet ? width : Math.min(width - 16, Math.max(rect.width, 360))) + 'px';
       node.style.minWidth = sheet ? '0' : Math.min(width - 16, Math.max(rect.width, 192)) + 'px';
-      node.style.maxHeight = (sheet ? Math.floor(height * .8) : Math.min(320, Math.max(above, below))) + 'px';
+      node.style.maxHeight = (sheet ? Math.floor(height * .8) : Math.min(348, Math.max(above, below))) + 'px';
       const left = getComputedStyle(button).direction === 'rtl' ? rect.right - node.offsetWidth : rect.left;
       const flip = !sheet && node.offsetHeight > below && above > below;
       node.dataset.side = sheet ? 'sheet' : flip ? 'above' : 'below';
@@ -150,6 +176,8 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
     if (next !== undefined) focus(enabled[next]!.value);
   }
 
+  let lastGroup: string | undefined;
+
   return <dialog onToggle={event => event.stopPropagation()} ref={dialog} className="choice-panel" aria-modal="true" aria-label={label} {...drag}
     onCancel={event => { event.preventDefault(); event.stopPropagation(); dismiss(); }}
     onKeyDown={event => {
@@ -169,11 +197,27 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
     <div ref={list} id={id} role="listbox" aria-multiselectable={source.multiple || undefined} data-scroll=""
       aria-label={label} className="choice-list" onKeyDown={move}
       onScroll={event => { event.currentTarget.dataset.scrolled = String(event.currentTarget.scrollTop > 0); }}>
-      {choices.map(item => <button key={item.value} type="button" role="option" tabIndex={current === item.value ? 0 : -1}
-        aria-selected={selected(item.value)} disabled={item.disabled} aria-disabled={item.disabled || undefined}
-        onClick={() => choose(item.value)}>
-        <span dir="auto">{item.label}</span>{selected(item.value) && <Icon name="check" />}
-      </button>)}
+      {choices.map((item, idx) => {
+        const showGroup = item.group && item.group !== lastGroup;
+        if (item.group) lastGroup = item.group;
+        return <Fragment key={String(item.value)}>
+          {item.dividerBefore && idx > 0 && <div className="choice-divider" role="separator" aria-hidden="true" />}
+          {showGroup && <div className="choice-group-label" role="presentation">{item.group}</div>}
+          <button type="button" role="option" tabIndex={current === item.value ? 0 : -1}
+            aria-selected={selected(item.value)} disabled={item.disabled} aria-disabled={item.disabled || undefined}
+            data-danger={item.danger || undefined}
+            onClick={() => choose(item.value)}>
+            <span className="choice-option-lead">
+              {item.icon && <Icon name={item.icon} size={16} />}
+              <span className="choice-option-main">
+                <span dir="auto">{item.label}</span>
+                {item.subtitle && <small className="choice-option-sub" dir="auto">{item.subtitle}</small>}
+              </span>
+            </span>
+            {selected(item.value) && <Icon name="check" size={16} />}
+          </button>
+        </Fragment>;
+      })}
     </div>
     {source.multiple && <footer>
       <button type="button" onClick={dismiss}>{t('common:cancel')}</button>
@@ -182,6 +226,98 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
         source.onChange(draft.filter(value => choices.some(item => item.value === value)));
       }}>{t('common:apply')}</button>
     </footer>}
+  </dialog>;
+}
+
+export function AnchoredPopover({ title, hideHeader, trigger, align = 'start', width = 320, maxHeight = 440, sheetOnCompact = true, className = '', onClose, children }: {
+  title: string;
+  hideHeader?: boolean;
+  trigger: RefObject<HTMLElement | null>;
+  align?: 'start' | 'end';
+  width?: number;
+  maxHeight?: number;
+  sheetOnCompact?: boolean;
+  className?: string;
+  onClose(): void;
+  children: ReactNode;
+}) {
+  const t = useMessages();
+  const id = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const drag = usePullDown(onClose);
+  useModal(dialog, trigger, true, 'drawer');
+  useLayoutEffect(() => {
+    const node = dialog.current;
+    const anchor = trigger.current;
+    if (!node) return;
+    let releaseAnchor: (() => void) | undefined;
+    function sync() {
+      releaseAnchor?.();
+      releaseAnchor = undefined;
+      const win = node!.ownerDocument.defaultView!;
+      const viewport = win.visualViewport;
+      const vw = viewport?.width ?? win.innerWidth;
+      const vh = visibleHeight(win);
+      const x = viewport?.offsetLeft ?? 0;
+      const y = viewport?.offsetTop ?? 0;
+      const sheet = sheetOnCompact && vw < breakpoints.medium;
+      node!.dataset.sheet = String(sheet);
+      if (sheet || !anchor) {
+        node!.dataset.side = 'sheet';
+        node!.style.left = x + 'px';
+        node!.style.width = vw + 'px';
+        node!.style.maxHeight = Math.floor(vh * 0.8) + 'px';
+        node!.style.top = (y + vh - node!.offsetHeight) + 'px';
+      } else {
+        releaseAnchor = anchorPanel(node!, anchor, { width, height: maxHeight, align });
+      }
+    }
+    const observer = new ResizeObserver(() => {
+      if (node.dataset.sheet === 'true') {
+        const win = node.ownerDocument.defaultView!;
+        const vh = visibleHeight(win);
+        const y = win.visualViewport?.offsetTop ?? 0;
+        node.style.top = (y + vh - node.offsetHeight) + 'px';
+      }
+    });
+    observer.observe(node);
+    sync();
+    window.addEventListener('resize', sync);
+    window.addEventListener('host-insets-changed', sync);
+    window.visualViewport?.addEventListener('resize', sync);
+    return () => {
+      releaseAnchor?.();
+      observer.disconnect();
+      window.removeEventListener('resize', sync);
+      window.removeEventListener('host-insets-changed', sync);
+      window.visualViewport?.removeEventListener('resize', sync);
+    };
+  }, [trigger, align, width, maxHeight, sheetOnCompact]);
+
+  return <dialog onToggle={event => event.stopPropagation()} ref={dialog} aria-modal="true"
+    aria-labelledby={hideHeader ? undefined : id} aria-label={hideHeader ? title : undefined}
+    className={'anchored-popover' + (className ? ' ' + className : '')}
+    data-occludes-page="true" {...drag}
+    onCancel={event => { event.preventDefault(); event.stopPropagation(); onClose(); }}
+    onKeyDown={event => {
+      if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+        event.preventDefault(); event.stopPropagation(); onClose();
+      }
+    }}
+    onClick={event => {
+      if (event.target !== event.currentTarget) return;
+      const box = event.currentTarget.getBoundingClientRect();
+      if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) onClose();
+    }}>
+    <div className="choice-handle" data-handle="" aria-hidden="true" />
+    {!hideHeader ? <header className="anchored-popover-head">
+      <span id={id}>{title}</span>
+      <button type="button" onClick={onClose} aria-label={t('common:close')} title={t('common:close')}><Icon name="close" size={16} /></button>
+    </header> : <header className="choice-heading">
+      <span>{title}</span>
+      <button type="button" onClick={onClose} aria-label={t('common:close')} title={t('common:close')}><Icon name="close" size={16} /></button>
+    </header>}
+    <div className="anchored-popover-body" data-scroll="">{children}</div>
   </dialog>;
 }
 
