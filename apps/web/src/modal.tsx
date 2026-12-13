@@ -91,7 +91,7 @@ export function Modal({ title, alert, children, onCancel, className = '' }: {
       viewport?.removeEventListener('scroll', resize);
     };
   }, []);
-  return <dialog ref={ref} role={alert ? 'alertdialog' : 'dialog'} aria-modal="true" aria-labelledby={id}
+  return <dialog onToggle={event => event.stopPropagation()} ref={ref} role={alert ? 'alertdialog' : 'dialog'} aria-modal="true" aria-labelledby={id}
     className={'modal ' + className}
     onKeyDown={event => {
       if (event.key === 'Escape' && !event.nativeEvent.isComposing) {

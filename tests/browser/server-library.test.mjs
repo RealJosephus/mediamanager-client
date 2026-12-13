@@ -341,6 +341,12 @@ async function editAdminSchema(t, engine) {
   assert.equal(await option('av1').getAttribute('aria-selected'), 'true');
   assert.equal(await option('h264').getAttribute('aria-selected'), 'true');
   await page.keyboard.press('Escape');
+  assert.equal(await button('Hardware Decoding Codecs h264').evaluate(node => document.activeElement === node), true);
+  assert.equal(await button('Apply changes').count(), 0);
+  await button('Hardware Decoding Codecs h264').click();
+  assert.equal(await option('av1').getAttribute('aria-selected'), 'false');
+  await option('av1').click();
+  await button('Apply').click();
   assert.equal(await button('Hardware Decoding Codecs h264, av1').evaluate(node => document.activeElement === node), true);
   assert.deepEqual(browsed, []);
   await button('Browse directories').click();

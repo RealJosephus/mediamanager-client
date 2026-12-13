@@ -147,7 +147,7 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
     if (next !== undefined) focus(enabled[next]!.value);
   }
 
-  return <dialog ref={dialog} className="choice-panel" aria-modal="true" aria-label={label} {...drag}
+  return <dialog onToggle={event => event.stopPropagation()} ref={dialog} className="choice-panel" aria-modal="true" aria-label={label} {...drag}
     onCancel={event => { event.preventDefault(); event.stopPropagation(); dismiss(); }}
     onKeyDown={event => {
       if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
