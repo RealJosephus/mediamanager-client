@@ -117,7 +117,8 @@ pub async fn library_offline(webview: Webview, request: Request) -> Result<Value
             .await;
         }
         Request::List { slot_id } => {
-            return Database::with_store(webview, move |store| store.list_downloads(&slot_id)).await;
+            return Database::with_store(webview, move |store| store.list_downloads(&slot_id))
+                .await;
         }
         Request::Start { key, item, source } => {
             if let Some(task) = Database::with_store(webview.clone(), move |store| {

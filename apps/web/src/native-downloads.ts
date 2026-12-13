@@ -1,5 +1,5 @@
-import type { DownloadEntry, DownloadItem, DownloadKey } from './offline-media';
-import { downloadChannel } from './offline-media';
+import type { DownloadEntry, DownloadItem, DownloadKey } from './offline-media.ts';
+import { downloadChannel } from './offline-media.ts';
 
 type DownloadSource = { url: string; headers: Record<string, string> };
 

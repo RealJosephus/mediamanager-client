@@ -1,4 +1,4 @@
-import type { NativeTransferCommand } from './native-downloads';
+import type { NativeTransferCommand } from './native-downloads.ts';
 import { requestBody } from './request-body.ts';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import type { ProviderIds, SourceFetch } from '@mediamanager/plugin-sdk';
