@@ -1,0 +1,179 @@
+// @ts-check
+import { cardPage, checkedId, image, key, record, validId } from './presentation-cards.mjs';
+
+/** @typedef {import('../plugin-sdk/src/index.ts').SourcePlaylistContract} Contract */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceListMember} Member */
+/** @typedef {Record<string, any>} Row */
+const limit = 40;
+
+/** @param {unknown} value */
+function id(value) {
+  const result = checkedId(value);
+  if (result.includes(',')) throw new Error('response');
+  return result;
+}
+
+/** @param {number} offset */
+function pagination(offset) {
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('response');
+  return new URLSearchParams({ StartIndex: String(offset), Limit: String(limit), EnableTotalRecordCount: 'true',
+    EnableImages: 'true', EnableUserData: 'true', ImageTypeLimit: '1', EnableImageTypes: 'Primary,Thumb,Backdrop',
+    Fields: 'Overview,ProviderIds' });
+}
+
+/** @param {unknown} value */
+function totalCount(value) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+/** @param {unknown} value */
+function entryId(value) {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return String(value);
+  return validId(value) && !value.includes(',') ? value : undefined;
+}
+
+/**
+ * The item endpoint exposes only visible children. Read editable membership separately so hidden children
+ * and duplicates outside the visible page cannot silently change the target of an edit.
+ * @param {{ userId: string; variant: boolean; root: string | URL; request(path: string, init?: RequestInit): Promise<Response>;
+ *   check(revision: string): { map(row: Row): Member['card'] | undefined; policy: Row } }} api
+ * @returns {Contract}
+ */
+export function playlistMethods({ userId, variant, root, request, check }) {
+  const accountItems = 'Users/' + encodeURIComponent(id(userId)) + '/Items';
+  const user = encodeURIComponent(userId);
+  let writing = false;
+  /** @param {string} path */
+  const get = async path => record(await (await request(path)).json());
+  /** @param {string} path */
+  const restricted = async path => {
+    try { return await get(path); }
+    catch (reason) {
+      if (reason instanceof Error && (reason.message === 'unauthorized' || reason.message === 'configuration-changed')) throw reason;
+      return undefined;
+    }
+  };
+
+  /** @type {Contract['playlistDirectory']} */
+  const playlistDirectory = async (revision, offset) => {
+    check(revision);
+    const params = pagination(offset);
+    params.set('IncludeItemTypes', 'Playlist');
+    params.set('Recursive', 'true');
+    params.set('SortBy', 'SortName');
+    const page = await get(accountItems + '?' + params);
+    const state = check(revision);
+    return cardPage(page, offset, limit, row => row.Type === 'Playlist' ? state.map(row) : undefined);
+  };
+
+  /** @param {string} listId */
+  async function access(listId) {
+    const encoded = encodeURIComponent(id(listId));
+    const item = await get(accountItems + '/' + encoded);
+    if (key(item.Id) !== key(listId) || !['Playlist', 'BoxSet'].includes(item.Type) || !item.Name) throw new Error('response');
+    const collection = item.Type === 'BoxSet';
+    const base = 'Playlists/' + encoded;
+    if (collection || variant) return { base, item, collection, editable: !collection && item.CanEditItems === true };
+    const grant = await restricted(base + '/Users/' + user);
+    return { base, item, collection, editable: !!grant && key(grant.UserId) === key(userId) && grant.CanEdit === true };
+  }
+
+  /** @type {Contract['mediaList']} */
+  const mediaList = async (revision, listId, offset) => {
+    const params = pagination(offset);
+    check(revision);
+    const { base, item, collection, editable } = await access(listId);
+    check(revision);
+    params.set('UserId', userId);
+    if (collection || variant) params.set('ParentId', listId);
+    if (variant && !collection) params.set('SortBy', 'ListItemOrder');
+    const [page, membership] = await Promise.all([
+      get((collection || variant ? accountItems : base + '/Items') + '?' + params),
+      editable && !variant ? restricted(base) : undefined,
+    ]);
+    const state = check(revision);
+    if (!Array.isArray(page.Items) || (page.StartIndex != null && page.StartIndex !== offset)) throw new Error('response');
+    const rows = page.Items.map(record), end = offset + rows.length;
+    const total = totalCount(page.TotalRecordCount);
+    if (total !== undefined && rows.length && total < end) throw new Error('configuration-changed');
+    const more = total === undefined ? rows.length >= limit : end < total;
+    if (!rows.length && more) throw new Error('response');
+    /** @type {unknown[] | undefined} */
+    const members = Array.isArray(membership?.ItemIds) && membership.ItemIds.every(validId)
+      ? membership.ItemIds.map(key) : undefined;
+    const ordered = members && total === members.length && rows.every((/** @type {Row} */ row, /** @type {number} */ i) =>
+      members[offset + i] === key(row.Id));
+    /** @type {Member[]} */
+    const entries = [];
+    for (const [position, row] of rows.entries()) {
+      const card = state.map(row);
+      if (!card) continue;
+      const index = offset + position;
+      const occurrence = entryId(variant ? row.ListItemEntryId ?? row.PlaylistItemId : row.PlaylistItemId);
+      const child = key(card.id);
+      const first = members?.indexOf(child) ?? -1;
+      const duplicates = first >= 0 && first !== members?.lastIndexOf(child);
+      const complete = first >= 0 && !!members;
+      const precise = variant && !!occurrence && rows.filter((/** @type {Row} */ candidate) =>
+        entryId(candidate.ListItemEntryId ?? candidate.PlaylistItemId) === occurrence).length === 1;
+      const canRemove = editable && !!occurrence && (variant ? precise : key(occurrence) === child);
+      const firstCopyOnly = !variant && duplicates && first !== index;
+      entries.push({ card, index, entryId: occurrence, firstCopyOnly, canRemove,
+        canMove: canRemove && (variant ? precise : !!ordered && first === index),
+        removal: variant || collection ? 'single' : duplicates ? 'all-copies' : complete ? 'single' : 'possibly-all' });
+    }
+    const label = typeof item.Name === 'string' ? item.Name.trim() : '';
+    if (!label) throw new Error('response');
+    return { id: listId, title: label, kind: collection ? 'collection' : 'playlist', editable, entries,
+      next: more ? end : null, total, overview: typeof item.Overview === 'string' ? item.Overview : undefined,
+      image: image(root, listId, 'Primary', item.ImageTags?.Primary, 600) };
+  };
+
+  /** @type {Contract['editPlaylist']} */
+  const editPlaylist = async (revision, change) => {
+    if (writing) throw new Error('configuration-changed');
+    writing = true;
+    try {
+      const { policy } = check(revision);
+      if (policy.IsDisabled === true) throw new Error('forbidden');
+      if (change.type === 'create' || change.type === 'add') {
+        if (!Array.isArray(change.itemIds) || !change.itemIds.length) throw new Error('response');
+        const ids = change.itemIds.map(id);
+        const params = new URLSearchParams({ UserId: userId, Ids: ids.join(',') });
+        if (change.type === 'create') {
+          const name = change.name.trim();
+          if (!name || /[\x00-\x1f]/.test(name)) throw new Error('response');
+          params.set('Name', name);
+          const created = await request(variant ? 'Playlists?' + params : 'Playlists', { method: 'POST',
+            body: variant ? undefined : JSON.stringify({ Name: name, Ids: ids, UserId: userId, IsPublic: false }) });
+          return { id: id(record(await created.json()).Id) };
+        }
+        const { base, editable } = await access(change.id);
+        check(revision);
+        if (!editable) throw new Error('forbidden');
+        await request(base + '/Items' + (variant ? '' : '?' + params), { method: 'POST',
+          body: variant ? JSON.stringify({ Ids: ids.join(','), userId, SkipDuplicates: false }) : undefined });
+        return { id: change.id };
+      }
+      const { index } = change;
+      if (!Number.isSafeInteger(index) || index < 0) throw new Error('response');
+      const list = await mediaList(revision, change.id, Math.floor(index / limit) * limit);
+      const member = list.entries.find(row => row.index === index);
+      if (!list.editable) throw new Error('forbidden');
+      if (!member?.entryId || member.entryId !== change.entryId || member.card.id !== change.itemId) throw new Error('configuration-changed');
+      const path = 'Playlists/' + encodeURIComponent(list.id) + '/Items';
+      check(revision);
+      if (change.type === 'move') {
+        if (!member.canMove || !Number.isSafeInteger(change.to) || change.to < 0 || change.to === index ||
+          change.to >= (list.total ?? (list.entries.at(-1)?.index ?? -1) + 1)) throw new Error('forbidden');
+        await request(path + '/' + encodeURIComponent(member.entryId) + '/Move/' + change.to, { method: 'POST' });
+      } else if (change.type === 'remove') {
+        if (!member.canRemove || (member.removal !== 'single' && !change.confirmAllCopies)) throw new Error('configuration-changed');
+        await request(path + (variant ? '/Delete' : '') + '?' + new URLSearchParams({ EntryIds: member.entryId }),
+          { method: variant ? 'POST' : 'DELETE' });
+      } else throw new Error('unsupported');
+      return { id: list.id };
+    } finally { writing = false; }
+  };
+  return { playlistDirectory, mediaList, editPlaylist };
+}

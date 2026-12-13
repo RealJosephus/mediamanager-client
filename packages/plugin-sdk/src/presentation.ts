@@ -153,6 +153,7 @@ export interface SourceSearchRequest {
   limit: number;
 }
 export interface SourcePresentation {
+  playlists?: boolean;
   search?: { groups: readonly SourceSearchGroup[]; empty: 'recent' | 'suggestions' | 'none'; shortTermHint: boolean };
   revision: string;
   home: SourceHomeLayout;
@@ -192,7 +193,7 @@ export interface SourcePresentationPatch {
 }
 
 /** Only data crosses the source boundary. Page plans and authorization remain in the session that issued the revision. */
-export interface SourcePresentationContract {
+export interface SourcePresentationContract extends SourcePlaylistContract {
   presentation(request: SourcePresentationRequest): Promise<SourcePresentation>;
   fetchPage(revision: string, sectionId: string, offset: number): Promise<SourceCardPage>;
   libraryPage(revision: string, query: SourceLibraryRequest): Promise<SourceCardPage>;
@@ -203,4 +204,36 @@ export interface SourcePresentationContract {
   updatePresentation(revision: string, patch: SourcePresentationPatch): Promise<SourcePresentation>;
   setPlayed(itemId: string, played: boolean): Promise<void>;
   hideFromResume(itemId: string, hide: boolean): Promise<void>;
+}
+
+/** A persistent list is owned by one signed-in profile. Occurrences are never deduplicated. */
+export interface SourceListMember {
+  card: SourceMediaCard;
+  index: number;
+  entryId?: string;
+  canMove: boolean;
+  canRemove: boolean;
+  removal: 'single' | 'all-copies' | 'possibly-all';
+  firstCopyOnly: boolean;
+}
+export interface SourceMediaList {
+  id: string;
+  title: string;
+  kind: 'playlist' | 'collection';
+  overview?: string;
+  image?: string;
+  editable: boolean;
+  entries: readonly SourceListMember[];
+  next: number | null;
+  total?: number;
+}
+export type SourcePlaylistEdit =
+  | { type: 'create'; name: string; itemIds: readonly string[] }
+  | { type: 'add'; id: string; itemIds: readonly string[] }
+  | { type: 'move'; id: string; index: number; entryId: string; itemId: string; to: number }
+  | { type: 'remove'; id: string; index: number; entryId: string; itemId: string; confirmAllCopies: boolean };
+export interface SourcePlaylistContract {
+  playlistDirectory(revision: string, offset: number): Promise<SourceCardPage>;
+  mediaList(revision: string, id: string, offset: number): Promise<SourceMediaList>;
+  editPlaylist(revision: string, change: SourcePlaylistEdit): Promise<{ id: string }>;
 }

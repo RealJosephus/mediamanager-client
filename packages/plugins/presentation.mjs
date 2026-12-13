@@ -3,6 +3,7 @@ import { checkedId, included, key, libraryView, mediaCard, record, validId } fro
 import { fetchSection, fixedBlocks, homeChoices, homePlan, serverBlock, storedType } from './home-layout.mjs';
 import { changes, completeSlots, readSettings } from './presentation-settings.mjs';
 import { searchable, searchItems } from './search-query.mjs';
+import { playlistMethods } from './playlists.mjs';
 import { fetchLibrary } from './library-query.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePresentationContract} Contract */
@@ -95,6 +96,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const settings = readSettings(config, prefs, variant, options.locale);
     /** @type {Presentation} */
     const model = {
+      playlists: policy.IsDisabled !== true,
       search: searchable(views, live, variant, variant && atLeast(version, '4.10.0.5')),
       revision: String(epoch), administrator: policy.IsAdministrator === true,
       home: { format: server ? 'dynamic' : 'fixed', sections: plan.sections, allDisabled: plan.allDisabled },
@@ -273,5 +275,5 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   const hideFromResume = async (itemId, hide) => {
     await request(accountPath + '/Items/' + encodeURIComponent(checkedId(itemId)) + '/HideFromResume?Hide=' + String(hide), { method: 'POST' });
   };
-  return { presentation, fetchPage, libraryPage, searchCatalog, recordSearch, homeEditor, editHome, updatePresentation, setPlayed, ...variant ? { hideFromResume } : {} };
+  return { ...playlistMethods({ root, userId, request, variant, check }), presentation, fetchPage, libraryPage, searchCatalog, recordSearch, homeEditor, editHome, updatePresentation, setPlayed, ...variant ? { hideFromResume } : {} };
 }

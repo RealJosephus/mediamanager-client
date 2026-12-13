@@ -33,6 +33,7 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
         if (path === 'Users/AuthenticateByName') return Response.json({ AccessToken: 'test-token', ServerId: 'server',
           User: { Id: user, Name: 'Viewer' } });
         if (method === 'POST' || method === 'DELETE') {
+          if (path === 'Playlists') return Response.json({ Id: set });
           if (path === 'DisplayPreferences/usersettings') Object.assign(prefs, body.CustomPrefs);
           if (path === 'usersettings/' + user + '/Partial') Object.assign(prefs, body);
           if (path === 'Users/' + user + '/Configuration') Object.assign(config, body);
@@ -267,3 +268,65 @@ test('specials and multi-episode files retain their order and spoilers require e
   assert.equal((await session.details!(episode, undefined, true)).overview, entry.Overview);
   assert.equal((await session.details!(episode)).overview, '');
 });
+
+for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jellyfin], ['Emby', emby]] as const) {
+  test(name + ' authorizes playlist writes and addresses repeated tracks using provider membership semantics', async () => {
+    const precise = connect === emby;
+    let writable = true, stale = false, missing = false;
+    const { session, calls } = await fixture(connect, { pager(path, params) {
+      const accountItems = 'Users/' + user + '/Items', list = 'Playlists/' + set;
+      const row = { Id: set, Name: 'Encore', Type: 'Playlist', CanEditItems: precise && writable };
+      if (path === accountItems + '/' + set) return Response.json(row);
+      if (path === accountItems && params.has('IncludeItemTypes')) return Response.json({ Items: [row] });
+      if (path === list + '/Users/' + user) return Response.json({ UserId: user, CanEdit: writable });
+      if (path === list) return missing ? new Response(null, { status: 404 }) : Response.json({ ItemIds: [a, b, a] });
+      assert.equal(path, precise ? accountItems : list + '/Items');
+      if (precise) { assert.equal(params.get('ParentId'), set); assert.equal(params.get('SortBy'), 'ListItemOrder'); }
+      const items = [a, b, stale ? b : a].map((item, index) => ({ Type: 'Audio', Name: 'Live', Id: item,
+        PlaylistItemId: item, ListItemEntryId: precise ? String(10 + index) : undefined }));
+      return Response.json({ Items: items, TotalRecordCount: 3 });
+    } });
+    const { revision } = await session.presentation!({ television: false });
+    assert.equal((await session.playlistDirectory!(revision, 0)).entries[0]?.id, set);
+    assert.deepEqual(await session.editPlaylist!(revision, { type: 'create', name: ' Encore ', itemIds: [a] }), { id: set });
+    const created = calls.at(-1)!;
+    assert.equal(precise ? created.query.get('Name') : created.body.Name, 'Encore');
+    assert.equal(precise ? created.query.get('Ids') : created.body.Ids[0], a);
+    await session.editPlaylist!(revision, { type: 'add', id: set, itemIds: [a, a] });
+    const added = calls.at(-1)!;
+    assert.equal(precise ? added.body.Ids : added.query.get('Ids'), a + ',' + a);
+    if (precise) assert.equal(added.body.SkipDuplicates, false);
+    const list = await session.mediaList!(revision, set, 0);
+    assert.deepEqual(list.entries.map(row => row.card.id), [a, b, a]);
+    assert.deepEqual(list.entries.map(row => row.canMove), [true, true, precise]);
+    assert.equal(list.entries[2]?.firstCopyOnly, !precise);
+    assert.equal(list.entries[2]?.removal, precise ? 'single' : 'all-copies');
+    const chosen = { id: set, index: 2, entryId: precise ? '12' : a, itemId: a };
+    const remove = { ...chosen, type: 'remove' as const, confirmAllCopies: false };
+    const move = { ...chosen, type: 'move' as const, to: 1 };
+    if (!precise) {
+      await assert.rejects(session.editPlaylist!(revision, remove), /configuration-changed/);
+      await assert.rejects(session.editPlaylist!(revision, move), /forbidden/);
+    }
+    await session.editPlaylist!(revision, { ...move, index: precise ? 2 : 0 });
+    assert.equal(calls.at(-1)?.path, 'Playlists/' + set + '/Items/' + chosen.entryId + '/Move/1');
+    await session.editPlaylist!(revision, { ...remove, confirmAllCopies: !precise });
+    assert.equal(calls.at(-1)?.query.get('EntryIds'), chosen.entryId);
+    assert.equal(calls.at(-1)?.method, precise ? 'POST' : 'DELETE');
+    assert.equal(calls.at(-1)?.path, 'Playlists/' + set + '/Items' + (precise ? '/Delete' : ''));
+    const count = calls.filter(call => call.method !== 'GET').length;
+    stale = true;
+    await assert.rejects(session.editPlaylist!(revision, { ...remove, confirmAllCopies: true }), /configuration-changed/);
+    stale = false; missing = true;
+    if (!precise) {
+      const unknown = await session.mediaList!(revision, set, 0);
+      assert.equal(unknown.entries[0]?.canMove, false);
+      assert.equal(unknown.entries[0]?.removal, 'possibly-all');
+    }
+    writable = false;
+    await assert.rejects(session.editPlaylist!(revision, { type: 'add', id: set, itemIds: [song] }), /forbidden/);
+    await assert.rejects(session.editPlaylist!(revision, { ...remove, confirmAllCopies: true }), /forbidden/);
+    await assert.rejects(session.editPlaylist!('expired', { type: 'create', name: 'Outdated', itemIds: [a] }), /configuration-changed/);
+    assert.equal(calls.filter(call => call.method !== 'GET').length, count);
+  });
+}

@@ -133,6 +133,11 @@ export function openLibrarySource(host?: LibraryHost) {
   updateRealtime();
   return {
     call,
+    playlists: {
+      playlistDirectory: (...args) => call('playlistDirectory', ...args),
+      mediaList: (...args) => call('mediaList', ...args),
+      editPlaylist: (...args) => call('editPlaylist', ...args),
+    } satisfies Pick<Hub, 'playlistDirectory' | 'mediaList' | 'editPlaylist'>,
     episodes: {
       seriesSeasons: (...args) => call('seriesSeasons', ...args),
       seasonEpisodes: (...args) => call('seasonEpisodes', ...args),
