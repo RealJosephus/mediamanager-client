@@ -326,6 +326,47 @@ test('a failed origin read or mismatched compact edition switches to the validat
   }
 });
 
+test('date-only media checks each route, counts rejected window bodies and refuses stale previews', async t => {
+  const bytes = indexedMovie(), date = 'Sun, 06 Nov 1994 08:49:37 GMT', next = 'Sun, 06 Nov 1994 08:49:38 GMT';
+  for (const fault of ['stale', 'missing', 'incomplete']) {
+    let replaced = false, windowLength = 0;
+    const calls: (string | null)[] = [];
+    const stream = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/auto',
+      fallbackEndpoint: 'https://library.example/server', windowParameter: 'extent', tracksParameter: 'tracks' },
+      signal: t.signal, audioIndices: [3, 7], selectedAudioIndex: 7,
+      async fetcher(input, init) {
+        const url = new URL(String(input)), request = new Headers(init?.headers);
+        calls.push(request.get('If-Range'));
+        const span = url.searchParams.get('extent');
+        const [start, end] = (span ?? request.get('Range')!.slice(6)).split('-').map(Number) as [number, number];
+        const extent = 'bytes ' + start + '-' + end + '/' + bytes.length;
+        if (!span) return new Response(bytes.slice(start, end + 1), { status: 206,
+          headers: { 'Content-Range': extent, 'Last-Modified': replaced ? next : date } });
+        windowLength = end - start + 1;
+        const headers = new Headers({ 'X-Stream-Window-Range': extent, 'X-Stream-Keep-Tracks': '1,3',
+          'X-Stream-Source-Last-Modified': date, 'X-Stream-Raw-Bytes': String(windowLength) });
+        if (url.pathname === '/auto') {
+          if (fault === 'missing') headers.delete('X-Stream-Source-Last-Modified');
+          if (fault === 'stale') headers.set('X-Stream-Source-Last-Modified', next);
+          if (fault === 'incomplete') return new Response(Uint8Array.of(0x1f, 0x43), { headers });
+        }
+        return new Response(Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff, 0xe7, 0x81, 0), { headers });
+      } });
+    assert.ok(stream);
+    const io = stream.createLoader(class {});
+    await io.seek(70000n);
+    assert.equal(await io.read(new Uint8Array(64)), 64);
+    assert.equal(stream.stats().deliveryMode, 'server');
+    const cost = 12 + 8 + (fault === 'incomplete' ? 2 : 0);
+    assert.equal(stream.stats().retainedBytes, 65536 + cost);
+    assert.equal(stream.stats().strippedBytes, windowLength - cost);
+    replaced = true;
+    await assert.rejects(stream.previewRange(66000, 66511, t.signal), /expected byte range/);
+    assert.deepEqual(calls, [null, date, date, date, date]);
+    await io.stop();
+  }
+});
+
 test('renews a window lease, retires a refused endpoint and validates raw source coordinates on fallback', async () => {
   const bytes = indexedMovie();
   const descriptor = { endpoint: 'https://proxy.example/stream?ticket=old', expiresAtMs: Date.now() + 100,

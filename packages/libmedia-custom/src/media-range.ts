@@ -6,24 +6,43 @@ export function parseContentRange(header: string | null) {
   return { start, end, size };
 }
 
-export async function readMediaRange(response: Response, start: number, end: number, expected?: { size: number; etag?: string | null }) {
+export interface MediaVersion {
+  size: number;
+  etag?: string | null;
+  modified?: string;
+}
+
+function strongTag(tag?: string | null) {
+  return tag && /^"[\x21\x23-\x7e\x80-\xff]*"$/u.test(tag) ? tag : undefined;
+}
+
+export function rangeValidator(version?: MediaVersion) {
+  return strongTag(version?.etag) ?? version?.modified;
+}
+
+export async function readMediaRange(response: Response, start: number, end: number, expected?: MediaVersion, received?: (bytes: number) => void) {
   const range = parseContentRange(response.headers.get('Content-Range'));
   const etag = response.headers.get('ETag');
+  const date = response.headers.get('Last-Modified');
+  const modified = date && !strongTag(etag) && Number.isFinite(Date.parse(date)) && new Date(date).toUTCString() === date
+    ? date : undefined;
   const length = response.headers.get('Content-Length');
   if (response.status !== 206 || (response.headers.get('Content-Encoding') ?? 'identity').toLowerCase() !== 'identity'
     || response.headers.has('X-Stream-Window-Range') || response.headers.has('X-Stream-Keep-Tracks') || response.headers.has('X-Stream-Window-Layout')
+    || response.headers.has('X-Stream-Source-ETag') || response.headers.has('X-Stream-Source-Last-Modified')
     || !range || range.start !== start || range.end !== Math.min(end, range.size - 1)
     || (length !== null && (!/^\d+$/.test(length) || Number(length) !== range.end - range.start + 1))
-    || (expected && (range.size !== expected.size || (expected.etag !== undefined && expected.etag !== etag)))) {
+    || (expected && (range.size !== expected.size || (expected.etag !== undefined && expected.etag !== etag)
+      || (expected.modified !== undefined && expected.modified !== modified)))) {
     await response.body?.cancel();
     throw new Error('The media origin did not return the expected byte range');
   }
-  const bytes = await boundedBody(response, range.end - range.start + 1);
+  const bytes = await boundedBody(response, range.end - range.start + 1, received);
   if (bytes.length !== range.end - range.start + 1) throw new Error('The media byte range was incomplete');
-  return { ...range, etag, bytes };
+  return { ...range, etag, modified, bytes };
 }
 
-export async function boundedBody(response: Response, maxBytes: number) {
+export async function boundedBody(response: Response, maxBytes: number, received?: (bytes: number) => void) {
   if (!response.body) throw new Error('The media response was empty');
   const reader = response.body.getReader(), parts: Uint8Array[] = [];
   let size = 0;
@@ -32,6 +51,7 @@ export async function boundedBody(response: Response, maxBytes: number) {
       const next = await reader.read();
       if (next.done) break;
       size += next.value.length;
+      received?.(next.value.length);
       if (size > maxBytes) throw new Error('The media response exceeded its byte window');
       parts.push(next.value);
     }

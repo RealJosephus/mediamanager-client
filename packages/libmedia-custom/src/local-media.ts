@@ -1,4 +1,4 @@
-import { readMediaRange } from './media-range.ts';
+import { rangeValidator, readMediaRange, type MediaVersion } from './media-range.ts';
 import { av1ContentCodec, hevcContentCodec, vp9ContentCodec } from './mp4-video-codec.ts';
 import { quickTimeChapters, type Mp4Box as Box } from './quicktime-chapters.ts';
 import { inspectStandaloneAudio } from './standalone-audio.ts';
@@ -159,7 +159,7 @@ export async function inspectBookChapters(address: string, signal: AbortSignal) 
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return;
   const block = 64 * 1024;
   const pages = new Map<number, Uint8Array>();
-  let version: { size: number; etag: string | null } | undefined;
+  let version: MediaVersion | undefined;
   async function page(index: number) {
     signal.throwIfAborted();
     const cached = pages.get(index);
@@ -167,10 +167,11 @@ export async function inspectBookChapters(address: string, signal: AbortSignal) 
     if (pages.size >= 64) throw new RangeError('Chapter metadata exceeds the read budget');
     const start = index * block, end = Math.min(start + block, version?.size ?? Infinity) - 1;
     const headers = new Headers({ Range: 'bytes=' + start + '-' + end });
-    if (version?.etag && !version.etag.startsWith('W/')) headers.set('If-Range', version.etag);
+    const validator = rangeValidator(version);
+    if (validator) headers.set('If-Range', validator);
     const response = await fetch(url, { signal, headers, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' });
     const data = await readMediaRange(response, start, end, version);
-    version ??= { size: data.size, etag: data.etag };
+    version ??= { size: data.size, etag: data.etag, modified: data.modified };
     pages.set(index, data.bytes);
     return data.bytes;
   }

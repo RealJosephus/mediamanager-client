@@ -110,6 +110,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     '-cluster_time_limit', '1000', delegatedFile]);
   const remoteBytes = await readFile(delegatedFile);
   const upstreamReads = [];
+  const modified = 'Sun, 06 Nov 1994 08:49:37 GMT', dateConditions = [];
+  let dateOnly = false;
   let prefixFault;
   const name = delegatedTitle + ' (2026).mkv';
   const fileEntry = { name, is_dir: false, size: remoteBytes.length, raw_url: '/delegated.mkv' };
@@ -129,7 +131,9 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     const start = range ? Number(range[1]) : 0;
     const end = range?.[2] ? Math.min(Number(range[2]), remoteBytes.length - 1) : remoteBytes.length - 1;
     if (start > end) return res.writeHead(416, { 'Content-Range': `bytes */${remoteBytes.length}` }).end();
-    const headers = { 'Content-Type': 'video/x-matroska', 'Accept-Ranges': 'bytes', 'Content-Length': end + 1 - start, ETag: '"delegated-fixture"' };
+    const headers = { 'Content-Type': 'video/x-matroska', 'Accept-Ranges': 'bytes', 'Content-Length': end + 1 - start,
+      'Last-Modified': modified, ...(!dateOnly && { ETag: '"delegated-fixture"' }) };
+    if (dateOnly && range) dateConditions.push(req.headers['if-range']);
     if (range) headers['Content-Range'] = `bytes ${start}-${end}/${remoteBytes.length}`;
     if (prefixFault && range && start === 0 && end === 65535) {
       const fault = prefixFault;
@@ -391,6 +395,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         if (new URL(input).searchParams.get('mkvLayout') === 'sparse') {
           assert.equal(new URL(response.url).origin, proxy);
           assert.equal(response.headers.get('X-Stream-Window-Layout'), 'sparse');
+          assert.equal(response.headers.get('X-Stream-Source-Last-Modified'), modified);
           sparseReads.push(response.headers.get('X-Stream-Window-Range'));
         }
         return response;
@@ -453,6 +458,24 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         assert.deepEqual(prefix, remoteBytes.subarray(0, prefix.length));
       } finally { await recovered.stop(); }
     }
+    dateOnly = true;
+    const dated = await openMatroskaWindows({ descriptor: negotiated.matroskaWindows, audioIndices: negotiated.audioIndices,
+      selectedAudioIndex: negotiated.audioIndex, signal: t.signal });
+    assert.ok(dated);
+    const datedReader = dated.createLoader(class {});
+    try {
+      assert.equal(await datedReader.open(), 0);
+      const position = remoteBytes.indexOf('Library dialogue');
+      assert.equal(await datedReader.seek(BigInt(position)), 0);
+      const sample = Buffer.alloc('Library dialogue'.length);
+      assert.equal(await datedReader.read(sample), sample.length);
+      assert.equal(sample.toString(), 'Library dialogue');
+      assert.equal(dated.stats().deliveryMode, 'redirect-proxy');
+      assert.equal(dated.stats().fallbackReason, undefined);
+      assert.ok(dateConditions.length >= 3);
+      assert.equal(dateConditions[0], undefined);
+      assert.ok(dateConditions.slice(1).every(value => value === modified));
+    } finally { await datedReader.stop(); dateOnly = false; }
     await catalog.update(negotiated.id, 'stop', 0, true);
 
     const adminContext = { deviceId: randomUUID(), appVersion: '1', locale: 'en-US',
