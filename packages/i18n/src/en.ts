@@ -26,6 +26,7 @@ export const messageFields = {
   'library:remaining': ["time"],
   'library:jumpTo': ["time"],
   'catalog:shown': ["count"],
+  'catalog:openIn': ["name"],
   'home:moreActions': ["name"],
   'home:preferredChanged': ["name"],
   'home:connectTo': ["name"],
