@@ -1,3 +1,5 @@
+import { useListNavigation } from '@mediamanager/app-state/playlists';
+import { TVPlaylists } from './TVPlaylists';
 import { firstSeasonId, followingEpisode, hasWatchHistory, resolveEpisodeSource, resolveVideoStep, resumeAt,
   videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import { TVVideoDetail, VideoFailure, type VideoIssue } from './TVVideoDetail';
@@ -128,6 +130,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
   const sourceSlot = originSlots.find(slot => slot.slotId === (scope || overview?.activeSlotId)) ?? originSlots[0];
   const home = useLibraryHome(hub, overview ?? { slots: [], unavailable: [], merged: false },
     { television: true, locale: i18n.resolvedLanguage ?? 'en-US' }, String(revision));
+  const lists = useListNavigation(home);
   const photoSlots = originSlots.filter(slot => slot.capabilities.includes('photos'));
   const liveSlots = originSlots.filter(slot => slot.capabilities.includes('liveTvDvr'));
   const musicSlots = originSlots.filter(slot => slot.enabled && slot.capabilities.includes('music'));
@@ -488,6 +491,10 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
     const { card: item, slot } = entry;
     if (!hub) return;
     focus.current = cardKey(entry);
+    if (item.kind === 'playlist' || item.kind === 'collection') {
+      lists.push({ slot: slot.slotId, id: item.id, title: item.title });
+      return;
+    }
     if (action === 'series' || item.kind === 'series' || item.kind === 'season') {
       open({ ...card(item, 'series', slot.slotId), id: item.seriesId ?? item.id });
     } else if (item.kind === 'book') {
@@ -510,8 +517,13 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
         <View className="flex-1" style={expanded ? { display: 'none' } : undefined}
           importantForAccessibility={expanded ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={expanded}>{page}</View>
       </ForegroundPlayback.Provider>
-      {hub && musicSlots.length > 0 && <MusicLibrary target={musicOpen ? targetCard : undefined} consumed={() => setTargetCard(undefined)} hub={hub} slots={musicSlots} insets={insets} currentSlot={sourceSlot?.slotId}
+      {hub && musicSlots.length > 0 && <MusicLibrary lists={lists} target={musicOpen ? targetCard : undefined} consumed={() => setTargetCard(undefined)} hub={hub} slots={musicSlots} insets={insets} currentSlot={sourceSlot?.slotId}
         expanded={musicOpen} expand={setMusicOpen} occupied={occupied} compactTitle={compactTitle} />}
+      {hub && lists.route && lists.account && !sources &&
+        (lists.route.itemIds || !expanded && !movie && !series && !booksOpen && !photosOpen && !liveOpen && !groupSlot && !adminSlot) &&
+        <TVPlaylists key={JSON.stringify([lists.route.slot, lists.route.id, lists.route.itemIds, lists.account.model.revision])}
+          account={lists.account} client={hub} navigation={lists} route={lists.route}
+          busy={busy} problem={error} open={entry => openCard(entry, 'open')} />}
     </View>;
   }
   if (groupSlot && hub) return withMusic(<SyncPlay key={groupSlot.slotId} slot={groupSlot} hub={hub} insets={insets}
@@ -536,6 +548,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
     const next = series && movie ? series.episodes.findIndex(row => row.id === movie.id) : -1;
     return withMusic(<>
       {movie ? <TVVideoDetail {...shared} key={JSON.stringify([movie.slotId, movie.id, movie.versionId])} movie={movie}
+        add={movie.slotId && lists.available(movie.slotId) ? () => lists.add(movie.slotId!, [movie.id], movie.title) : undefined}
         history={hasWatchHistory(movie, slots, destinations)} play={(at, tracks) => begin(movie, at, tracks)}
         favorite={() => void run(() => hub.setFavorite(movie, !movie.favorite), detail => { changed.current = true; setMovie(detail); })}
         played={() => void run(async () => {
@@ -580,7 +593,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
       {Platform.OS === 'ios' && <Text className="text-secondary text-lg">{t('home:deviceStorage')}</Text>}
       <View className="items-start"><Action label={t('player:thirdPartyNotices')} press={notices} /></View>
     </View>;
-    return withMusic(<TVHome hub={hub} home={home} insets={insets} merged={!!overview?.merged} busy={busy} message={error || notice}
+    return withMusic(<TVHome lists={lists} hub={hub} home={home} insets={insets} merged={!!overview?.merged} busy={busy} message={error || notice}
       location={location} navigate={navigate} open={openCard} files={close} sources={() => setSources(true)}
       retry={() => void run(async () => { await hub.restorePersistedState(); return refreshSlots(hub); }, result => {
         applySlots(result); setRevision(value => value + 1);

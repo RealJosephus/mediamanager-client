@@ -1,3 +1,4 @@
+import type { useListNavigation } from '@mediamanager/app-state/playlists';
 import type { CatalogCard } from '@mediamanager/app-state/home';
 import { musicShelfLabel, useMusicLibrary, type MusicLibraryApi } from '@mediamanager/app-state/music';
 import { musicGainDb, musicProfiles, useMusicListening } from '@mediamanager/app-state/music-playback';
@@ -12,8 +13,8 @@ import { VideoPlayer, type NetworkPlayback } from './VideoPlayer';
 import { MusicLyrics } from './MusicLyrics';
 
 type Insets = { paddingHorizontal: number; paddingVertical: number };
-export function MusicLibrary({ hub, target, consumed, slots, currentSlot, insets, expanded, expand, occupied, compactTitle }: {
-  target?: CatalogCard; consumed(): void;
+export function MusicLibrary({ hub, lists, target, consumed, slots, currentSlot, insets, expanded, expand, occupied, compactTitle }: {
+  lists: ReturnType<typeof useListNavigation>; target?: CatalogCard; consumed(): void;
   hub: MusicLibraryApi; slots: readonly ConnectionSlot[]; currentSlot?: string; insets: Insets;
   compactTitle: Ref<PressableInstance>;
   expanded: boolean; expand(value: boolean): void; occupied: boolean;
@@ -107,12 +108,12 @@ export function MusicLibrary({ hub, target, consumed, slots, currentSlot, insets
         {!current.track.isAudiobook && !readingLyrics && <Action label={t('library:lyrics')} press={listening.openLyrics} />}
       </View>
     </View>}
-    {expanded && library.queueReady && !readingLyrics && <MusicCatalog library={library} slots={slots} />}
+    {expanded && library.queueReady && !readingLyrics && <MusicCatalog library={library} slots={slots} lists={lists} />}
     </View>
   </TVFocusGuideView>;
 }
 
-function MusicCatalog({ library, slots }: { library: ReturnType<typeof useMusicLibrary>; slots: readonly ConnectionSlot[] }) {
+function MusicCatalog({ library, slots, lists }: { lists: ReturnType<typeof useListNavigation>; library: ReturnType<typeof useMusicLibrary>; slots: readonly ConnectionSlot[] }) {
   const t = useMessages(), { route, current } = library;
   return <>
     {slots.length > 1 && <View className="flex-row flex-wrap gap-2">{slots.map(slot => <Action key={slot.slotId}
@@ -149,6 +150,7 @@ function MusicCatalog({ library, slots }: { library: ReturnType<typeof useMusicL
       renderItem={({ item, index, target }) => {
         const disc = library.discHeading(index);
         const queueId = item.kind === 'track' ? item.queueId : undefined;
+        const origin = item.kind === 'track' && item.queueSlot || library.slot.slotId;
         const detail = item.kind === 'album' ? [item.artist, item.year] : item.kind === 'track'
           ? [item.artist, !route.album && item.albumTitle, item.duration > 0 && (item.isAudiobook && item.position > 0
             ? formatPlaybackTime(item.position) + ' / ' + formatPlaybackTime(item.duration) : formatPlaybackTime(item.duration))] : [];
@@ -169,6 +171,8 @@ function MusicCatalog({ library, slots }: { library: ReturnType<typeof useMusicL
                 {!!subtitle && <Text className="text-secondary text-lg" numberOfLines={1}>{subtitle}</Text>}
               </View>
             </Pressable>
+            {target === 'Cell' && item.kind !== 'artist' && lists.available(origin) &&
+              <Action label={t('catalog:addToPlaylist')} press={() => lists.add(origin, [item.id], item.title)} />}
             {target === 'Cell' && item.kind === 'track' && <Action label={t(queueId === undefined ? 'library:queueTrack' : 'library:removeTrack')}
               press={() => queueId === undefined ? library.enqueue([item]) : library.remove(queueId)} />}
           </View>

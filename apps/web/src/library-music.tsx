@@ -1,3 +1,4 @@
+import type { useListNavigation } from '@mediamanager/app-state/playlists';
 import type { CatalogCard } from '@mediamanager/app-state/home';
 import { musicShelfLabel, useMusicLibrary, type MusicLibraryApi } from '@mediamanager/app-state/music';
 import { musicProfiles, useMusicListening } from '@mediamanager/app-state/music-playback';
@@ -10,9 +11,9 @@ import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu } from './selection-controls';
 import './library-music.css';
 
-export default function LibraryMusic({ source, target, consumed, slots, currentSlot, playback, expanded, expand, occupied }: {
+export default function LibraryMusic({ source, lists, target, consumed, slots, currentSlot, playback, expanded, expand, occupied }: {
   source: ReturnType<typeof openLibrarySource>; slots: readonly ConnectionSlot[]; currentSlot?: string;
-  target?: CatalogCard; consumed(): void;
+  lists: ReturnType<typeof useListNavigation>; target?: CatalogCard; consumed(): void;
   playback?: LibraryPlaybackBackend; expanded: boolean; expand(value: boolean): void; occupied: boolean;
 }) {
   const t = useMessages(), heading = useRef<HTMLHeadingElement>(null);
@@ -76,14 +77,14 @@ export default function LibraryMusic({ source, target, consumed, slots, currentS
       </header>
       {library.storageError && <p role="alert">{t('library:musicStorageError')} <button className="secondary" onClick={library.retryStorage}>{t('common:retry')}</button></p>}
       {!library.queueReady && !library.storageError && <p role="status">{t('library:loading')}</p>}
-      {library.queueReady && !listening.readingLyrics && <MusicCatalog library={library} />}
+      {library.queueReady && !listening.readingLyrics && <MusicCatalog library={library} lists={lists} />}
     </section>}
     {current && <LibraryMusicPlayer entry={current} library={library} listening={listening} playback={playback}
       compact={!expanded} restore={() => expand(true)} />}
   </>;
 }
 
-function MusicCatalog({ library }: { library: ReturnType<typeof useMusicLibrary> }) {
+function MusicCatalog({ library, lists }: { lists: ReturnType<typeof useListNavigation>; library: ReturnType<typeof useMusicLibrary> }) {
   const t = useMessages(), { route, current } = library;
   return <>
     <nav className="library-nav" aria-label={t('library:music')}>
@@ -115,6 +116,7 @@ function MusicCatalog({ library }: { library: ReturnType<typeof useMusicLibrary>
     <ul className="music-list">{library.entries.map((item, index) => {
       const disc = library.discHeading(index);
       const queueId = item.kind === 'track' ? item.queueId : undefined;
+      const origin = item.kind === 'track' && item.queueSlot || library.slot.slotId;
       const detail = item.kind === 'album' ? [item.artist, item.year] : item.kind === 'track'
         ? [item.artist, !route.album && item.albumTitle, item.duration > 0 && (item.isAudiobook && item.position > 0
             ? formatPlaybackTime(item.position) + ' / ' + formatPlaybackTime(item.duration) : formatPlaybackTime(item.duration))] : [];
@@ -128,6 +130,8 @@ function MusicCatalog({ library }: { library: ReturnType<typeof useMusicLibrary>
             {item.kind === 'track' && route.album && item.trackNumber !== undefined && <span className="music-number">{item.trackNumber}</span>}
             <span><strong dir="auto">{item.title}</strong><small dir="auto">{detail.filter(Boolean).join(' · ')}</small></span>
           </button>
+          {item.kind !== 'artist' && lists.available(origin) && <button className="secondary" aria-label={t('catalog:addToPlaylist')}
+            onClick={() => lists.add(origin, [item.id], item.title)}>{t('catalog:addToPlaylist')}</button>}
           {item.kind === 'track' && <button className="secondary" onClick={() => queueId === undefined ? library.enqueue([item]) : library.remove(queueId)}>
             {t(queueId === undefined ? 'library:queueTrack' : 'library:removeTrack')}
           </button>}

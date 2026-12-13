@@ -1,0 +1,156 @@
+import type { SourceCardPage, SourceListMember, SourceMediaCard, SourceMediaList, SourcePlaylistEdit } from '@mediamanager/plugin-sdk';
+import { useEffect, useRef, useState } from 'react';
+import type { AccountHome, CatalogCard, LibraryHome } from './home.ts';
+import type { createLibraryHub } from './library.ts';
+
+type Client = Pick<ReturnType<typeof createLibraryHub>, 'playlistDirectory' | 'mediaList' | 'editPlaylist'>;
+export type AddToPlaylist = (slot: string, ids: string[], title: string) => void;
+export type ListRoute = { slot: string; id?: string; title?: string; itemIds?: string[]; selected?: number };
+
+export function canAddToList(card: SourceMediaCard) {
+  return !card.missing && ['movie', 'video', 'episode', 'track', 'album', 'audiobook', 'series', 'season', 'trailer', 'photo'].includes(card.kind);
+}
+export function useListNavigation(home: LibraryHome) {
+  const [stack, update] = useState<ListRoute[]>([]);
+  const dirty = useRef(false);
+  const route = stack.at(-1), account = home.accounts.find(row => row.slot.slotId === route?.slot);
+  useEffect(() => {
+    if (route && !account && !home.pending.some(slot => slot.slotId === route.slot)) {
+      update([]); dirty.current = false;
+    }
+  }, [route, account, home.pending]);
+  function push(next: ListRoute) { update(rows => [...rows, next]); }
+  function back() {
+    update(rows => rows.slice(0, -1));
+    if (stack.length === 1 && dirty.current) { dirty.current = false; home.refresh(); }
+  }
+  function select(index: number) {
+    update(rows => rows.map((row, i) => i === rows.length - 1 ? { ...row, selected: index } : row));
+  }
+  const add: AddToPlaylist = (slot, itemIds, title) => push({ slot, itemIds, title });
+  function available(slot: string) { return !!home.accounts.find(row => row.slot.slotId === slot)?.model.playlists; }
+  function changed() { dirty.current = true; }
+  return { route, account, push, back, add, select, changed, available, nested: stack.length > 1, close: () => update([]) };
+}
+
+export interface ListProps {
+  account: AccountHome;
+  client: Client;
+  route: ListRoute;
+  navigation: ReturnType<typeof useListNavigation>;
+  open(entry: CatalogCard): void;
+  busy: boolean;
+  problem?: string;
+}
+
+export function mergeMembers(old: SourceMediaList | undefined, page: SourceMediaList, offset: number) {
+  if (!old || offset === 0) return page;
+  if (old.id !== page.id || old.next !== offset || old.kind !== page.kind ||
+    (old.total !== undefined && page.total !== undefined && old.total !== page.total) || old.editable !== page.editable ||
+    page.entries.some(entry => entry.index < offset)) throw new Error('configuration-changed');
+  return { ...page, entries: [...old.entries, ...page.entries] };
+}
+export function removalMessage(member: SourceListMember) {
+  return member.removal === 'all-copies' ? 'catalog:removeCopies' as const : member.removal === 'possibly-all'
+    ? 'catalog:removePossibleCopies' as const : 'catalog:removeSingle' as const;
+}
+
+export function useMediaList({ client, route, account, navigation, open, busy }: ListProps) {
+  const { slot, id, itemIds, selected } = route;
+  const { revision } = account.model;
+  const [directory, show] = useState<SourceCardPage>();
+  const [list, set] = useState<SourceMediaList>();
+  const [name, rename] = useState(''), [removing, confirm] = useState<SourceListMember>();
+  const [failed, fail] = useState(''), [loading, pending] = useState(true), [saving, save] = useState(false);
+  const [saved, success] = useState(false);
+  const [focus, restore] = useState(selected);
+  const generation = useRef(0), writing = useRef(false);
+  const disabled = busy || saving || loading;
+  const next = id ? list?.next : directory?.next;
+  async function load(offset = 0, target?: number) {
+    const serial = ++generation.current;
+    pending(true); fail('');
+    try {
+      if (id) {
+        let start = offset, merged = offset ? list : undefined;
+        do {
+          const page = await client.mediaList(slot, revision, id, start);
+          if (serial !== generation.current) return;
+          merged = mergeMembers(merged, page, start);
+          set(merged);
+          if (page.next == null || target === undefined || page.next > target) break;
+          if (page.next <= start) throw new Error('response');
+          start = page.next;
+        } while (true);
+        restore(target);
+      } else {
+        const page = await client.playlistDirectory(slot, revision, offset);
+        if (serial !== generation.current) return;
+        show(previous => offset ? { ...page, entries: [...(previous?.entries ?? []), ...page.entries] } : page);
+      }
+    } catch (reason) {
+      if (serial === generation.current) {
+        const error = reason instanceof Error ? reason.message : '';
+        if (['unauthorized', 'forbidden'].includes(error)) { set(undefined); show(undefined); }
+        fail(error || 'request');
+      }
+    } finally { if (serial === generation.current) pending(false); }
+  }
+  useEffect(() => {
+    void load(0, selected);
+    return () => { ++generation.current; };
+  }, [client, slot, revision, id]);
+
+  async function edit(change: SourcePlaylistEdit, target?: number) {
+    if (disabled || writing.current || saved) return;
+    writing.current = true;
+    const serial = generation.current;
+    save(true); fail(''); confirm(undefined);
+    try {
+      await client.editPlaylist(slot, revision, change);
+      if (serial !== generation.current) return;
+      navigation.changed();
+      if (itemIds) success(true);
+      else {
+        set(undefined);
+        if (target != null) navigation.select(target);
+        await load(0, target);
+      }
+    } catch (reason) {
+      if (serial === generation.current) fail(reason instanceof Error && reason.message || 'request');
+    } finally { writing.current = false; save(false); }
+  }
+  function create() {
+    if (itemIds?.length && name.trim()) void edit({ type: 'create', itemIds, name: name.trim() });
+  }
+  function choose(card: SourceMediaCard) {
+    if (disabled) return;
+    if (itemIds) void edit({ type: 'add', itemIds, id: card.id });
+    else navigation.push({ slot, id: card.id, title: card.title });
+  }
+  function back() {
+    if (saving) return;
+    if (removing) confirm(undefined);
+    else navigation.back();
+  }
+  function activate(member: SourceListMember) {
+    if (disabled) return;
+    navigation.select(member.index);
+    const card = member.card;
+    if (card.kind === 'playlist' || card.kind === 'collection') choose(card);
+    else open({ slot: account.slot, card });
+  }
+  function move(member: SourceListMember, to: number) {
+    if (!member.canMove || !member.entryId || to === member.index || !id || !list?.entries.some(row => row.index === to)) return;
+    void edit({ type: 'move', id, itemId: member.card.id, entryId: member.entryId, index: member.index, to }, to);
+  }
+  function remove() {
+    if (!removing?.entryId || !removing.canRemove || !id) return;
+    void edit({ type: 'remove', id, itemId: removing.card.id, entryId: removing.entryId, index: removing.index,
+      confirmAllCopies: removing.removal !== 'single' }, Math.max(0, removing.index - 1));
+  }
+  const error = !failed ? undefined : failed === 'unauthorized' ? 'library:expired' : failed === 'forbidden' ? 'catalog:playlistPermission'
+    : failed === 'configuration-changed' ? 'catalog:listChanged' : 'library:requestError';
+  return { directory, list, saving, saved, name, rename, disabled, loading, next, error, focus, back, removing, confirm, create, choose,
+    activate, move, remove, more: () => void load(next ?? 0), retry: () => void load(0, selected) } as const;
+}

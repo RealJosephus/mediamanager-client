@@ -1634,3 +1634,104 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.ok(devices[0] && devices[0] === devices[1]);
   await button('Sources (1)').waitFor();
 });
+
+test('persistent playlists preserve duplicate rows, recheck permissions and confirm removal of all copies', { timeout: 90000 }, async t => {
+  const player = await listen(t, await createPlayerServer());
+  const user = '1'.repeat(32), library = '2'.repeat(32), id = '3'.repeat(32);
+  const feature = { Id: '4'.repeat(32), Name: 'A feature', Type: 'Movie' };
+  const short = { Id: '5'.repeat(32), Name: 'A short', Type: 'Movie' };
+  const playlist = { Id: id, Name: 'Weekend', Type: 'Playlist', IsFolder: true };
+  const items = [], writes = [];
+  let editable = true, created = false;
+  const api = await listen(t, createServer(async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', player);
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    if (req.method === 'OPTIONS') return res.writeHead(204).end();
+    const url = new URL(req.url, 'http://localhost'), path = url.pathname;
+    const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (path === '/Users/AuthenticateByName') return json(200, {
+      User: { Id: user, Name: 'Dana' }, ServerId: 'film-server', AccessToken: 'playlist-session',
+    });
+    if (!req.headers.authorization?.includes('Token="playlist-session"')) return json(401, {});
+    if (path === '/Users/' + user) return json(200, { Id: user, Configuration: {} });
+    if (path === '/UserViews') return json(200, { Items: [{ Id: library, Name: 'Cinema', CollectionType: 'movies' }] });
+    if (path === '/DisplayPreferences/usersettings') return json(200, { CustomPrefs: Object.fromEntries(Array.from({ length: 10 },
+      (_, i) => ['homesection' + i, i ? 'none' : 'resume'])) });
+    if (path.endsWith('/Items/Resume')) return json(200, { Items: [feature, short] });
+    if (path === '/Users/' + user + '/Items') return json(200, { Items: created ? [playlist] : [] });
+    if (path === '/Users/' + user + '/Items/' + id) return json(200, playlist);
+    if (path === '/Playlists/' + id + '/Users/' + user) return json(200, { UserId: user, CanEdit: editable });
+    if (path === '/Playlists/' + id) return json(200, { ItemIds: items.map(row => row.Id) });
+    if (path === '/Playlists/' + id + '/Items' && req.method === 'GET') return json(200, {
+      Items: items.map(row => ({ ...row, PlaylistItemId: row.Id })), TotalRecordCount: items.length,
+    });
+    if (req.method === 'POST' && path === '/Playlists') {
+      const parts = [];
+      for await (const part of req) parts.push(part);
+      const body = JSON.parse(Buffer.concat(parts));
+      writes.push(body);
+      created = true; items.push(feature);
+      return json(200, { Id: id });
+    }
+    if (!editable) return json(403, {});
+    if (path === '/Playlists/' + id + '/Items' && req.method === 'POST') {
+      const adding = url.searchParams.get('Ids');
+      writes.push('add-' + adding); items.push(adding === short.Id ? short : feature);
+    } else if (path === '/Playlists/' + id + '/Items' && req.method === 'DELETE') {
+      const itemId = url.searchParams.get('EntryIds');
+      writes.push('remove-' + itemId); items.splice(0, items.length, ...items.filter(row => row.Id !== itemId));
+    } else if (path === '/Playlists/' + id + '/Items/' + short.Id + '/Move/0' && req.method === 'POST') {
+      writes.push('move'); items.unshift(items.splice(1, 1)[0]);
+    } else return json(404, {});
+    return res.writeHead(204).end();
+  }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await openTrackedPage(t, browser);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.goto(player);
+  await button('Media library').click();
+  await page.getByLabel('Server URL').fill(api);
+  await page.getByLabel('Username').fill('Dana');
+  await button('Sign in').click();
+  async function add(title, create = false) {
+    await button('More actions for ' + title).click();
+    await button('Add to playlist').click();
+    const picker = page.getByRole('dialog', { name: 'Add to playlist', exact: true });
+    if (create) {
+      await picker.getByLabel('New playlist name').fill('Weekend');
+      await button('Create and add').click();
+    } else await picker.getByRole('button', { name: 'Weekend' }).click();
+    await picker.getByText('Added to playlist.').waitFor();
+    await picker.getByRole('button', { name: 'Close', exact: true }).click();
+  }
+  await add(feature.Name, true);
+  await add(short.Name);
+  await add(feature.Name);
+  await button('Library').click();
+  await button('Your playlists').click();
+  await button('Weekend').click();
+  const panel = page.getByRole('dialog', { name: 'Weekend', exact: true });
+  const row = i => panel.locator('[data-member]').nth(i);
+  await row(2).getByText('Only the first copy can be moved.').waitFor();
+  assert.equal(await row(2).getByRole('button', { name: 'Move item up' }).count(), 0);
+  await row(1).getByRole('button', { name: 'Move item up' }).click();
+  await row(0).getByText(short.Name).waitFor();
+  await row(2).getByRole('button', { name: 'Remove from playlist' }).click();
+  const confirm = page.getByRole('alertdialog');
+  await confirm.getByText(/every copy/).waitFor();
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal(writes.length, 4);
+  await row(1).getByRole('button', { name: 'Remove from playlist' }).click();
+  await confirm.getByRole('button', { name: 'Remove', exact: true }).click();
+  await panel.getByText('Showing 1 item / 1').waitFor();
+  editable = false;
+  await row(0).getByRole('button', { name: 'Remove from playlist' }).click();
+  await confirm.getByRole('button', { name: 'Remove', exact: true }).click();
+  await panel.getByRole('alert').waitFor();
+  assert.deepEqual(writes, [{ Name: 'Weekend', Ids: [feature.Id], UserId: user, IsPublic: false },
+    'add-' + short.Id, 'add-' + feature.Id, 'move', 'remove-' + feature.Id]);
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog', { name: 'Your playlists' }).waitFor();
+});

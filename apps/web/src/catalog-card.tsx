@@ -1,3 +1,4 @@
+import { canAddToList, type AddToPlaylist } from '@mediamanager/app-state/playlists';
 import type { CatalogCard } from '@mediamanager/app-state/home';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -13,6 +14,7 @@ export interface CatalogActions {
   source: ReturnType<typeof openLibrarySource>;
   openCard: OpenCard;
   download?: () => void;
+  lists?: { available(slotId: string): boolean; add: AddToPlaylist };
   busy: boolean;
   merged: boolean;
   refresh(): void;
@@ -39,7 +41,8 @@ export function CardButton({ entry, actions, shape, compact }: {
   const progress = card.duration && card.position > 0 ? Math.min(100, 100 * card.position / card.duration) : 0;
   const film = ['episode', 'movie', 'trailer', 'video'].includes(card.kind);
   const downloadable = film && actions.download && slot.capabilities.includes('offlineDownload') && card.canDownload;
-  const options = card.playable || card.seriesId || card.canSetPlayed || card.canHideFromResume || downloadable;
+  const addable = actions.lists?.available(slot.slotId) && canAddToList(card);
+  const options = addable || card.playable || card.seriesId || card.canSetPlayed || card.canHideFromResume || downloadable;
   const episode = card.kind === 'episode' && card.seasonNumber !== undefined && card.episodeNumber !== undefined ?
     t('library:episodeCode', { season: card.seasonNumber, episode: card.episodeNumber }) : undefined;
   const context = [episode ? card.seriesName : undefined, episode ?? card.year, card.duration ? formatPlaybackTime(card.duration) : undefined]
@@ -98,6 +101,9 @@ export function CardButton({ entry, actions, shape, compact }: {
           {t(card.played ? 'home:markUnplayed' : 'home:markPlayed')}</button>}
         {card.canHideFromResume && <button className="secondary" disabled={saving}
           onClick={() => { setError(false); setDialog('remove'); }}>{t('home:removeResume')}</button>}
+        {addable && <button className="secondary" disabled={saving} onClick={() => {
+          setDialog(undefined); actions.lists?.add(slot.slotId, [card.id], card.title);
+        }}>{t('catalog:addToPlaylist')}</button>}
         {downloadable && <button className="secondary" disabled={saving} onClick={() => activate('download')}>
           <Icon name="download" />{t('library:saveOffline')}</button>}
         <button className="secondary" disabled={saving} onClick={() => setDialog(undefined)}>{t('common:cancel')}</button>

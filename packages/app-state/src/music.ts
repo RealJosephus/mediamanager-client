@@ -17,7 +17,7 @@ export const musicShelfLabel = {
 } as const;
 type MusicRoute = { shelf: MusicShelf; search: string; artist?: SourceArtistEntry; album?: SourceAlbumEntry };
 export type MusicItem = (SourceArtistEntry & { kind: 'artist' }) | (SourceAlbumEntry & { kind: 'album' })
-  | (SourceTrackEntry & { kind: 'track'; queueId?: number });
+  | (SourceTrackEntry & { kind: 'track'; queueId?: number; queueSlot?: string });
 
 export function albumOrder(tracks: readonly SourceTrackEntry[]) {
   return [...tracks].sort((a, b) => (a.discNumber ?? 1) - (b.discNumber ?? 1)
@@ -98,7 +98,7 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
     ? discChoice.number : undefined;
   const visibleTracks = discNumber === undefined ? albumTracks : albumTracks.filter(track => (track.discNumber ?? 1) === discNumber);
   const entries: readonly MusicItem[] = route.album ? visibleTracks : queueView
-    ? queue.entries.map(({ key, track }) => ({ ...track, kind: 'track', queueId: key })) : page.entries;
+    ? queue.entries.map(({ key, slotId, track }) => ({ ...track, kind: 'track', queueId: key, queueSlot: slotId })) : page.entries;
 
   function discHeading(index: number) {
     if (!route.album) return;

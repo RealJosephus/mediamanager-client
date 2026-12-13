@@ -1,0 +1,36 @@
+dialog.modal.media-list {
+  width: min(1040px, calc(100vw - 64px)); border: 0; border-radius: 20px; background: #141416;
+  max-height: min(92dvh, var(--visible-height, 100dvh)); padding: clamp(18px, 3vw, 36px);
+  scroll-padding-block-start: 78px; overflow-wrap: anywhere;
+}
+.media-list > h2 { font-size: clamp(1.75rem, 3vw, 2.5rem); line-height: 1.15; margin-block-end: 0; }
+.media-list .list-heading, .media-list .list-tools, .media-list li, .media-list form, .media-list .member {
+  display: flex; gap: .75rem; align-items: center;
+}
+.media-list .list-heading { justify-content: space-between; background: #141416; position: sticky; z-index: 1;
+  top: clamp(-36px, -3vw, -18px); padding-block: 12px; }
+.media-list .list-heading bdi, .media-list p, .media-list small { color: #bcbcc1; }
+.media-list small { display: block; font-size: .875rem; }
+.media-list p { margin-block: 1rem; }
+.media-list .member, .media-list label { min-width: 0; flex: 1; text-align: start; }
+.media-list .member { padding: .5rem; min-height: 56px; border-radius: 8px; }
+.media-list .member img { width: clamp(64px, 10vw, 108px); aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; }
+.media-list li { border-block: 1px solid transparent; border-block-end-color: var(--color-line); }
+.media-list li[data-target] { border-block-start-color: white; }
+.media-list .list-tools { gap: 4px; }
+.media-list .list-tools > *, .media-list .member > svg { min-width: 44px; min-height: 44px; display: grid; place-items: center; border-radius: 50%; }
+.media-list .member > svg { padding: 10px; }
+.media-list li button:is(:hover, :focus-visible):enabled { background: #303034; }
+.media-list .list-tools button:first-child:not(:only-child) { transform: rotate(180deg); }
+.media-list .list-grip { user-select: none; touch-action: none; cursor: grab; }
+.media-list form { margin-block: 20px; align-items: flex-end; flex-wrap: wrap; }
+.media-list form label { min-width: min(100%, 16rem); }
+.media-list input { width: 100%; margin-top: 6px; height: 48px; background: #262628; padding-inline: 14px; border-radius: 10px; }
+@media (max-width: 639px) {
+  dialog.modal.media-list { width: 100%; height: var(--visible-height, 100dvh); max-height: none; border-radius: 0;
+    padding: calc(20px + var(--bar-top, env(safe-area-inset-top))) 16px calc(24px + var(--bar-bottom, env(safe-area-inset-bottom))); }
+  .media-list .list-heading { top: -20px; }
+  .media-list li { flex-wrap: wrap; gap: 0; }
+  .media-list li .member { flex-basis: 100%; }
+  .media-list .list-tools { margin-inline-start: auto; margin-block-end: 6px; }
+}

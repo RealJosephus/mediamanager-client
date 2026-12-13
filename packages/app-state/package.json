@@ -21,6 +21,7 @@
     "./photos": "./src/photos.ts",
     "./reading": "./src/reading.ts",
     "./render-stage": "./src/render-stage.ts",
+    "./playlists": "./src/playlists.ts",
     "./preferences": "./src/preferences.ts",
     "./quality-preferences": "./src/quality-preferences.ts",
     "./renditions": "./src/renditions.ts",

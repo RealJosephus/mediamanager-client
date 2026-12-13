@@ -1,3 +1,5 @@
+import { useListNavigation } from '@mediamanager/app-state/playlists';
+import { LibraryPlaylists } from './library-playlists';
 import { useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
 import { Icon } from './transport';
 import { Modal } from './modal';
@@ -151,6 +153,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   const hasMultipleSlots = personal.length > 1;
   const home = useLibraryHome(source.current?.home, { slots, activeSlotId, preferredSlotId, merged: mergedMode, unavailable },
     { locale, television: false }, String(revision));
+  const lists = useListNavigation(home);
   function applyOverview(saved: ConnectionOverview) {
     setSlots(saved.slots);
     setPreferredSlotId(saved.preferredSlotId);
@@ -658,9 +661,13 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
     }, list => { applyOverview(list); setNotice(''); });
   }
 
-  function openCard(entry: CatalogCard, action: 'open' | 'play' | 'series' | 'download', trigger: HTMLButtonElement) {
+  function openCard(entry: CatalogCard, action: 'open' | 'play' | 'series' | 'download', trigger: HTMLButtonElement | null) {
     const { card, slot: { slotId } } = entry;
     selected.current = trigger;
+    if (card.kind === 'playlist' || card.kind === 'collection') {
+      lists.push({ slot: slotId, id: card.id, title: card.title });
+      return;
+    }
     if (action === 'series' && card.seriesId || card.kind === 'series' || card.kind === 'season') {
       selectedSeries.current = trigger;
       openSeries(card.seriesId ?? card.id, slotId);
@@ -808,9 +815,14 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
         <div hidden={expanded} inert={expanded} style={expanded ? undefined : { display: 'contents' }}>{page}</div>
       </ForegroundPlayback.Provider>
       {source.current && musicSlots.length > 0 && <Suspense fallback={musicOpen ? <p role="status">{t('library:loading')}</p> : null}>
-        <LibraryMusic target={musicTarget} consumed={() => setMusicTarget(undefined)} source={source.current} slots={musicSlots} currentSlot={activeSlotId} playback={playback}
+        <LibraryMusic lists={lists} target={musicTarget} consumed={() => setMusicTarget(undefined)} source={source.current} slots={musicSlots} currentSlot={activeSlotId} playback={playback}
           expanded={musicOpen} expand={setMusicOpen} occupied={musicPriority.occupied} />
       </Suspense>}
+      {lists.route && lists.account && source.current && !sourcesOpen &&
+        (lists.route.itemIds || !expanded && !book && !movie && !series && !photosOpen && !liveOpen && !downloadSlotId && !adminSlot && !groupSlot) &&
+        <LibraryPlaylists key={JSON.stringify([lists.route.slot, lists.route.id, lists.route.itemIds, lists.account.model.revision])}
+          account={lists.account} client={source.current.playlists} navigation={lists} route={lists.route}
+          busy={busy} problem={error ? t(error) : undefined} open={entry => openCard(entry, 'open', null)} />}
     </>;
   }
   if (groupSlot && source.current) return withMusic(<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
@@ -846,6 +858,9 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
       <button className="secondary" disabled={busy} onClick={() => browseShows(seriesSearch, 0)}>{t('library:shows')}</button>
       {hasPlayableSlot && <button className="secondary" disabled={busy} onClick={() => browseNextUp(0)}>{t('library:nextUp')}</button>}
     </>}
+    {home.accounts.filter(row => row.model.playlists).map(({ slot }) => <button key={slot.slotId} className="secondary"
+      disabled={busy} onClick={() => lists.push({ slot: slot.slotId })}>
+      {t('catalog:playlistTitle')}{mergedMode && ' · ' + [slot.serverName, slot.username].filter(Boolean).join(' · ')}</button>)}
     {readerSlots.length > 0 && <button className="secondary" disabled={busy} onClick={() => browseBooks(bookSearch)}>{t('library:books')}</button>}
     {photoSlots.length > 0 && <button className="secondary" disabled={busy} onClick={() => setPhotosOpen(true)}>{t('player:photos')}</button>}
     {musicSlots.length > 0 && <button className="secondary" disabled={busy} onClick={() => setMusicOpen(true)}>{t('library:music')}</button>}
@@ -879,7 +894,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
       {connectForm}
     </> : <>
       {source.current && <div hidden={detail}>
-        <LibraryHomeScreen home={home} source={source.current} merged={mergedMode} active={inHome} busy={busy} tools={tools}
+        <LibraryHomeScreen lists={lists} home={home} source={source.current} merged={mergedMode} active={inHome} busy={busy} tools={tools}
           openCard={openCard} download={downloads} files={files} spaces={spaces} live={liveSlots.length ? () => setLiveOpen(true) : undefined}
           reconnect={reauthenticate} retry={() => void run(async active => {
             await active.call('restorePersistedState'); return active.call('connectionOverview');
@@ -1195,6 +1210,9 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
             if (worker === source.current) setFailedDownloadSlot(download.slotId);
           });
         }}><Icon name="download" />{t('library:saveOffline')}</button>}
+        {!playing && !movie.missing && movie.slotId && lists.available(movie.slotId) &&
+          <button className="secondary" type="button" disabled={busy} onClick={() => lists.add(movie.slotId!, [movie.id], movie.title)}>
+            <Icon name="plus" />{t('catalog:addToPlaylist')}</button>}
         {movie.favorite !== undefined && <button className="secondary" type="button" aria-pressed={movie.favorite} disabled={busy}
           onClick={() => void run(active => active.call('setFavorite', movie, !movie.favorite), setMovie)}>
           <Icon name="heart" />{t('library:favorite')}</button>}

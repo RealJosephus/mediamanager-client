@@ -13,11 +13,11 @@ export function catalogTarget({ card, slot }: CatalogCard, views: readonly Catal
   const local = from?.type === 'library' ? available.find(item => item.view.id === from.viewId)
     : from?.type === 'category' ? available.find(item => item.view.kind === from.kind) : undefined;
   const filter = { genre: 'genreId', studio: 'studioId', tag: 'tagId', author: 'personId', person: 'personId' } as const;
-  const nested = ['collection', 'folder', 'photo-album', 'playlist'].includes(card.kind);
+  const nested = ['folder', 'photo-album'].includes(card.kind);
   if (!nested && !Object.hasOwn(filter, card.kind)) return;
   const target = local ?? available.find(item => item.view.id === card.parentId) ??
     available.find(item => item.view.kind === (card.kind === 'photo-album' ? 'photos' : card.kind === 'author' ? 'books'
-      : card.kind === 'playlist' ? 'playlists' : card.kind === 'collection' ? 'collections' : 'movies')) ?? available[0];
+      : 'movies')) ?? available[0];
   if (!target) return;
   const view = target.view;
   const tabs: SourceLibraryTab[] = ['movies', 'series', 'albums', 'videos', 'books', 'audiobooks', 'mixed', 'photos', 'folders'];

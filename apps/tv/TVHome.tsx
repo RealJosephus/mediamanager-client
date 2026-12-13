@@ -1,3 +1,4 @@
+import { canAddToList, type useListNavigation } from '@mediamanager/app-state/playlists';
 import { catalogTarget, type CatalogRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, type CatalogCard, type LibraryHome } from '@mediamanager/app-state/home';
 import { usePreference } from '@mediamanager/app-state/preferences';
@@ -17,6 +18,7 @@ import type { openLibrary } from './library';
 type Page = CatalogRoute | 'libraries' | 'settings';
 export type HomeLocation = { path: Page[]; selection?: string };
 type Props = {
+  lists: ReturnType<typeof useListNavigation>;
   hub: Awaited<ReturnType<typeof openLibrary>>; home: LibraryHome; merged: boolean;
   location: HomeLocation; navigate(location: HomeLocation): void;
   busy: boolean; message: string; insets: { paddingHorizontal: number; paddingVertical: number };
@@ -78,8 +80,8 @@ function Spotlight({ items, preview, actions }: { items: CatalogCard[]; preview?
   </View>;
 }
 
-function TVCardMenu({ entry, actions, hub, home, close }: {
-  entry: CatalogCard; actions: TVCardActions; hub: Props['hub']; home: LibraryHome; close(): void;
+function TVCardMenu({ entry, actions, hub, home, lists, close }: {
+  entry: CatalogCard; actions: TVCardActions; hub: Props['hub']; lists: Props['lists']; home: LibraryHome; close(): void;
 }) {
   const { slot, card } = entry, t = useMessages();
   const [confirm, ask] = useState(false), [busy, setBusy] = useState(false), [error, failed] = useState(false);
@@ -105,6 +107,8 @@ function TVCardMenu({ entry, actions, hub, home, close }: {
           {card.playable && <Action label={t('common:play')} preferred press={() => { close(); actions.select(entry, 'play'); }} />}
           <Action label={t('home:details')} preferred={!card.playable} press={() => { close(); actions.select(entry, 'open'); }} />
           {card.seriesId && <Action label={t('home:seriesDetail')} press={() => { close(); actions.select(entry, 'series'); }} />}
+          {lists.available(slot.slotId) && canAddToList(card) && <Action label={t('catalog:addToPlaylist')} disabled={busy}
+            press={() => { close(); lists.add(slot.slotId, [card.id], card.title); }} />}
           {card.canSetPlayed && <Action label={t(card.played ? 'home:markUnplayed' : 'home:markPlayed')} disabled={busy} press={() => void save(false)} />}
           {card.canHideFromResume && <Action label={t('home:removeResume')} disabled={busy} press={() => ask(true)} />}
           <Action label={t('common:close')} disabled={busy} press={close} />
@@ -191,6 +195,7 @@ export function TVHome(props: Props) {
           {home.accounts.map(({ slot, model }) => <View key={slot.slotId} className="gap-3">
             <Text className="text-ink text-xl">{[slot.serverName, slot.username].filter(Boolean).join(' · ')}</Text>
             <View className="flex-row flex-wrap gap-3">
+              {model.playlists && <Action label={t('catalog:playlistTitle')} press={() => props.lists.push({ slot: slot.slotId })} />}
               {model.library.views.map(view => <Action key={view.id} label={view.name} press={() =>
                 view.kind === 'live-tv' && live ? live() : push({ type: 'library', viewId: view.id, slotId: slot.slotId })} />)}
             </View>
@@ -241,6 +246,6 @@ export function TVHome(props: Props) {
           })}
         </ScrollView>}
     </View>
-    {menu && <TVCardMenu entry={menu} actions={actions} hub={hub} home={home} close={() => setMenu(undefined)} />}
+    {menu && <TVCardMenu lists={props.lists} entry={menu} actions={actions} hub={hub} home={home} close={() => setMenu(undefined)} />}
   </View>;
 }
