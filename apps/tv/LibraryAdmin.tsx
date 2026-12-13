@@ -1,5 +1,7 @@
 import { adminErrorMessage, useLibraryAdmin } from '@mediamanager/app-state/admin';
 import type { ConnectionSlot } from '@mediamanager/host-core';
+import { usePreference } from '@mediamanager/app-state/preferences';
+import { useMessages } from '@mediamanager/i18n/react';
 import { i18n } from '@mediamanager/i18n';
 import { resolveSchemaText, type UiSchemaField } from '@mediamanager/plugin-sdk';
 import { useEffect, useState } from 'react';
@@ -15,8 +17,9 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
   hub: Hub; slot: ConnectionSlot; close(): void; insets: { paddingHorizontal: number; paddingVertical: number };
 }) {
   const systemTheme = useColorScheme();
-  const [appearance, setAppearance] = useState<'light' | 'dark'>();
-  const light = (appearance ?? systemTheme) === 'light';
+  const t = useMessages();
+  const appearance = usePreference(hub, 'admin_theme', systemTheme === 'light' ? 'light' : 'dark');
+  const light = appearance.value === 'light';
   const admin = useLibraryAdmin(hub, slot.slotId, 'form');
   const [selectedSection, selectSection] = useState<string>();
   const locale = i18n.resolvedLanguage ?? 'en-US';
@@ -37,10 +40,11 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
     <TVFocusGuideView autoFocus style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
       <Text accessibilityRole="header" className="flex-1 text-admin-ink text-4xl font-semibold" numberOfLines={1}>
         {admin.trail.at(-1)?.label ?? 'Server administration'}</Text>
-      <Action light={light} label="Light appearance" checked={light} toggle press={() => setAppearance(light ? 'dark' : 'light')} />
+      <Action light={light} label="Light appearance" checked={light} toggle press={() => appearance.update(light ? 'dark' : 'light')} />
       <Action light={light} label="Back to library" disabled={admin.busy || admin.dirty} press={close} />
     </TVFocusGuideView>
     <Text className="text-admin-secondary text-xl">{slot.serverName}</Text>
+    {appearance.failed && <Text accessibilityRole="alert" className="text-admin-ink">{t('common:preferenceError')}</Text>}
     {(admin.error || admin.result || admin.busy) && <Text accessibilityLiveRegion="polite" className="text-admin-ink text-lg">
       {admin.error ? adminErrorMessage(admin.error) : admin.result?.message ?? 'Waiting for the server…'}
     </Text>}

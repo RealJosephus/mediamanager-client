@@ -164,6 +164,7 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   assert.ok(saves.some(entry => entry.format === 'epub' && entry.body.PlaybackPositionTicks > 0 && entry.body.PlaybackPositionTicks <= 10000000));
   await open('EPUB Text');
   await chapter('The second chapter');
+  assert.equal(await volume.getAttribute('data-paper'), 'sepia');
   await back();
   for (const title of ['Ranged Comic', 'RAR Comic', 'Solid Archive Comic']) {
     await open(title);

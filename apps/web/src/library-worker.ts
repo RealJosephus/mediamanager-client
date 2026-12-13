@@ -116,6 +116,8 @@ async function execute(command: LibraryRequest) {
     case 'browseTracks': return hub.browseTracks(...command.args);
     case 'albumTracks': return hub.albumTracks(...command.args);
     case 'lyrics': return hub.lyrics(...command.args);
+    case 'readPreference': return hub.readPreference(...command.args);
+    case 'writePreference': return hub.writePreference(...command.args);
     case 'qualityDefaults': return hub.qualityDefaults();
     case 'setQualityDefaults': return hub.setQualityDefaults(...command.args);
     case 'loadMusicQueue': return hub.loadMusicQueue();
@@ -193,7 +195,7 @@ self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePor
     respond(data, () => execute(data));
     return;
   }
-  if (data.method === 'connectSlot' || data.method === 'beginDeviceSignIn' || data.method === 'pollDeviceSignIn'
+  if (data.method === 'writePreference' || data.method === 'connectSlot' || data.method === 'beginDeviceSignIn' || data.method === 'pollDeviceSignIn'
     || data.method === 'loadAdminView' || data.method === 'saveAdminView' || data.method === 'performAdminAction'
     || data.method === 'removeSlot' || data.method === 'signOut' || data.method === 'setPluginEnabled'
     || data.method === 'selectSlot' || data.method === 'moveSlot' || data.method === 'restorePersistedState' || data.method === 'setWatchSyncDestination') {

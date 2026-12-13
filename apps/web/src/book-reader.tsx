@@ -1,3 +1,4 @@
+import { usePreference } from '@mediamanager/app-state/preferences';
 import { pageSpread, readingColors, type ReadingTheme } from '@mediamanager/app-state/reading';
 import { useReaderDisplay } from './reader-display';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -32,8 +33,10 @@ export default function BookReader({ book, source, release, back }: {
   const acceptedPage = useRef<number | undefined>(undefined), keyboard = useRef<(event: KeyboardEvent) => void>(() => {});
   const finishedRef = useRef(book.finished === true), closeReader = useRef<(() => Promise<void>) | undefined>(undefined);
 
-  const [theme, setTheme] = useState<ReadingTheme>('light');
-  const [twoPages, setTwoPages] = useState(false), [height, setHeight] = useState(0);
+  const paperPreference = usePreference(source, 'reader_theme', 'light');
+  const pageMode = usePreference(source, 'reader_spread', 'single');
+  const theme = paperPreference.value, twoPages = pageMode.value === 'paired';
+  const [height, setHeight] = useState(0);
   const [landscape, setLandscape] = useState(() => matchMedia('(min-width: 640px) and (orientation: landscape)').matches);
   const { stage, expanded, inactive, toggle, wake } = useReaderDisplay(reader && !busy && !prompt && !error ? book.id : null, surface);
   const total = reader?.mode === 'epub' ? undefined : reader?.book.count;
@@ -287,14 +290,15 @@ export default function BookReader({ book, source, release, back }: {
       {toc.length > 0 && <ChoiceMenu<string> label={t('library:readerContents')} choices={toc} onChange={href => {
         if (reader.mode === 'epub') void reader.book.view.goTo(href).catch(() => setError('library:readerError'));
       }} value={undefined} />}
-      {reader.mode !== 'comic' && <ChoiceMenu<ReadingTheme> label="Paper" value={theme} onChange={setTheme}
+      {reader.mode !== 'comic' && <ChoiceMenu<ReadingTheme> label="Paper" value={theme} onChange={paperPreference.update}
         choices={[{ value: 'light', label: 'White' }, { value: 'sepia', label: 'Sepia' }, { value: 'dark', label: 'Dark' }]} />}
       {(reader.mode === 'epub' || (total ?? 0) > 1) && landscape && width >= 480 &&
-        <button className="secondary" aria-pressed={paired} onClick={() => setTwoPages(value => !value)}>Two pages</button>}
+        <button className="secondary" aria-pressed={paired} onClick={() => pageMode.update(twoPages ? 'single' : 'paired')}>Two pages</button>}
       {reader.mode === 'pdf' && <label>{t('library:readerZoom')}<input type="range" min="50" max="200" step="10" value={zoom}
         onChange={event => setZoom(Number(event.currentTarget.value))} /></label>}
       <button className="secondary" disabled={busy || finished} onClick={finish}>{t(finished ? 'library:readerFinished' : 'library:readerMarkFinished')}</button>
     </div>}
+    {(paperPreference.failed || pageMode.failed) && <p className="error" role="alert">{t('common:preferenceError')}</p>}
     {error && <p className="error" role="alert">{t(error)}</p>}
     {prompt && <dialog ref={passwordDialog} className="reader-password" onCancel={() => {
       prompt.reject(new Error('PDF password cancelled')); promptRef.current = undefined; setPrompt(undefined);

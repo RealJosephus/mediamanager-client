@@ -1,5 +1,7 @@
 import { adminErrorMessage, useLibraryAdmin } from '@mediamanager/app-state/admin';
 import { resolveSchemaText, type UiSchemaField } from '@mediamanager/plugin-sdk';
+import { usePreference } from '@mediamanager/app-state/preferences';
+import { useMessages } from '@mediamanager/i18n/react';
 import { useMemo, useState } from 'react';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
@@ -22,17 +24,9 @@ export default function LibraryAdmin({ source, slot, locale, close }: {
       source.call('performAdminAction', id, revision, action, values),
   }), [source]);
   const admin = useLibraryAdmin(host, slot.slotId);
-  const [light, setLight] = useState(() => {
-    try {
-      const saved = localStorage.getItem('admin-theme');
-      if (saved === 'light' || saved === 'dark') return saved === 'light';
-    } catch { /* Storage is optional in private windows. */ }
-    return matchMedia('(prefers-color-scheme: light)').matches;
-  });
-  function changeTheme(next: boolean) {
-    setLight(next);
-    try { localStorage.setItem('admin-theme', next ? 'light' : 'dark'); } catch { /* Keep the window preference. */ }
-  }
+  const t = useMessages();
+  const theme = usePreference(source, 'admin_theme', matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+  const light = theme.value === 'light';
   const [selectedSection, setSelectedSection] = useState<string>();
   const schema = admin.view?.schema;
   const section = schema?.sections.find(group => group.id === selectedSection) ?? schema?.sections[0];
@@ -43,11 +37,12 @@ export default function LibraryAdmin({ source, slot, locale, close }: {
     <div className="library-heading">
       <h1>{admin.trail.at(-1)?.label ?? 'Server administration'}</h1>
       <div className="library-detail-actions">
-        <SettingSwitch label="Light appearance" checked={light} onChange={changeTheme} />
+        <SettingSwitch label="Light appearance" checked={light} onChange={next => theme.update(next ? 'light' : 'dark')} />
         <button type="button" className="secondary" disabled={admin.busy || admin.dirty} onClick={close}>Back to library</button>
       </div>
     </div>
     <p dir="auto">{slot.serverName}</p>
+    {theme.failed && <p role="alert">{t('common:preferenceError')}</p>}
     {admin.error && <p role="alert">{adminErrorMessage(admin.error)}</p>}
     {admin.result && <p role={admin.result.outcome === 'blocked' ? 'alert' : 'status'}>{admin.result.message}</p>}
     {admin.busy && <p role="status">Waiting for the server…</p>}

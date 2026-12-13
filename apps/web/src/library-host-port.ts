@@ -1,13 +1,15 @@
 import { requestBody } from './request-body.ts';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import type { ProviderIds, SourceFetch } from '@mediamanager/plugin-sdk';
-import type { CatalogDomain, CatalogIdentity, LibraryPersistence, WatchProgressRecord } from '@mediamanager/sqlite-engine';
+import type { CatalogDomain, CatalogIdentity, LibraryPersistence, PreferenceName, WatchProgressRecord } from '@mediamanager/sqlite-engine';
 
 type Scope = { pluginId: string; slotId: string };
 type WatchProgressKey = Pick<WatchProgressRecord, 'slotId' | 'itemId' | 'mediaSourceId'>;
 export type StorageCommand =
   | { operation: 'rememberCatalog'; slotId: string; domain: CatalogDomain; entries: readonly CatalogIdentity[]; cachedAt: number; ttlMs: number }
   | { operation: 'findCatalog'; domain: CatalogDomain; ids: ProviderIds; now: number }
+  | { operation: 'readPreference'; name: PreferenceName }
+  | { operation: 'writePreference'; name: PreferenceName; value: string | null }
   | { operation: 'readQualityDefaults' }
   | { operation: 'writeQualityDefaults'; value: string }
   | { operation: 'readMusicQueue' }
@@ -141,6 +143,8 @@ export function libraryServicesFromPort(port: MessagePort) {
   const store: LibraryPersistence = {
     rememberCatalog: (slotId, domain, entries, cachedAt, ttlMs) => call({ operation: 'rememberCatalog', slotId, domain, entries, cachedAt, ttlMs }),
     findCatalog: (domain, ids, now) => call({ operation: 'findCatalog', domain, ids, now }),
+    readPreference: name => call({ operation: 'readPreference', name }),
+    writePreference: (name, value) => call({ operation: 'writePreference', name, value }),
     readQualityDefaults: () => call({ operation: 'readQualityDefaults' }),
     writeQualityDefaults: value => call({ operation: 'writeQualityDefaults', value }),
     readMusicQueue: () => call({ operation: 'readMusicQueue' }),

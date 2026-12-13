@@ -5,6 +5,7 @@
   "off": "Off",
   "choose": "Choose",
   "retry": "Retry",
+  "preferenceError": "Device preferences are unavailable. Your changes may only last until you leave this page.",
   "apply": "Apply",
   "cancel": "Cancel",
   "close": "Close",

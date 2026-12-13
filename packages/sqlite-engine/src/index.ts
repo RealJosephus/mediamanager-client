@@ -1,6 +1,29 @@
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import type { CrossSourceWatchEvent, MediaDomain, ProviderIds, ScopedStorage, SourceDomainCapability } from '@mediamanager/plugin-sdk';
 
+const preferenceChoices = {
+  preferred_slot: null,
+  view_scope: ['all', 'single'],
+  drawer_pinned: ['true', 'false'],
+  hero_enabled: ['true', 'false'],
+  admin_theme: ['light', 'dark'],
+  reader_theme: ['light', 'sepia', 'dark'],
+  reader_spread: ['single', 'paired'],
+} as const;
+
+export type PreferenceName = keyof typeof preferenceChoices;
+export type PreferenceValue<K extends PreferenceName> =
+  typeof preferenceChoices[K] extends readonly (infer T extends string)[] ? T : string;
+
+export function checkPreference(name: PreferenceName, value?: string | null) {
+  if (!Object.hasOwn(preferenceChoices, name)) throw new Error('Invalid preference name');
+  if (value === undefined || value === null) return;
+  const choices: readonly string[] | null = preferenceChoices[name];
+  if (typeof value !== 'string' || (choices ? !choices.includes(value) : !value || value.length > 256 || value.includes('\0'))) {
+    throw new Error('Invalid preference value');
+  }
+}
+
 export type SqlValue = string | number | null;
 export type SqlRow = Record<string, SqlValue>;
 
@@ -172,6 +195,25 @@ export class ClientMediaStore {
       SELECT slot_id, priority_rank FROM connection_slot WHERE slot_id IN (?1, ?2)
     ) UPDATE connection_slot SET priority_rank = (SELECT priority_rank FROM ranks WHERE slot_id <> connection_slot.slot_id)
     WHERE slot_id IN (?1, ?2) AND (SELECT COUNT(*) FROM ranks) = 2`, [first, second]);
+  }
+
+  async readPreference(name: PreferenceName): Promise<string | null> {
+    checkPreference(name);
+    const [row] = await this.#db.query('SELECT value FROM library_preference WHERE name = ?1', [name]);
+    const value = typeof row?.value === 'string' ? row.value : null;
+    checkPreference(name, value);
+    return value;
+  }
+
+  async writePreference(name: PreferenceName, value: string | null): Promise<void> {
+    checkPreference(name, value);
+    if (value === null) {
+      await this.#db.run('DELETE FROM library_preference WHERE name = ?1', [name]);
+      return;
+    }
+    await this.#db.run(`INSERT INTO library_preference (name, value)
+      VALUES (?1, CASE WHEN ?1 = 'preferred_slot' THEN (SELECT slot_id FROM connection_slot WHERE slot_id = ?2) ELSE ?2 END)
+      ON CONFLICT(name) DO UPDATE SET value = excluded.value`, [name, value]);
   }
 
   async activeSlot(): Promise<string | undefined> {
@@ -456,6 +498,7 @@ export class ClientMediaStore {
 
 export type LibraryPersistence = Pick<ClientMediaStore, 'listConnectionSlots' | 'deleteConnectionSlot'
   | 'rememberCatalog' | 'findCatalog'
+  | 'readPreference' | 'writePreference'
   | 'readMusicQueue' | 'writeMusicQueue' | 'readQualityDefaults' | 'writeQualityDefaults'
   | 'swapConnectionPriorities' | 'activeSlot' | 'setActiveSlot' | 'listPluginEnabledStates' | 'setPluginEnabled'
   | 'linkPlaybackPlugin' | 'scopedPluginStorage' | 'clearPluginStorage' | 'upsertWatchProgress' | 'getWatchProgress' | 'listUnsyncedWatchProgress'

@@ -19,7 +19,7 @@ import {
   type SourcePlugin, type SourcePluginFieldValues, type SourcePreparedStream, type SourcePrepareOptions,
   type SourceSeriesDetail, type SourceSession, type SourceVideoDetail, type UiSchemaDocument, type SourceRealtimeConnection,
 } from '@mediamanager/plugin-sdk';
-import type { LibraryPersistence } from '@mediamanager/sqlite-engine';
+import { checkPreference, type LibraryPersistence, type PreferenceName } from '@mediamanager/sqlite-engine';
 import type { SourceRecordingEdit, SourceRecordingScheduleRequest } from '@mediamanager/plugin-sdk';
 
 export interface RealtimeSlot extends SourceRealtimeConnection { slotId: string }
@@ -668,6 +668,19 @@ export function createLibraryHub(
     return playbackTier(defaults, media, options.qualityNetwork);
   }
   const hub = {
+    async readPreference(name: PreferenceName) {
+      checkPreference(name);
+      const value = mediaStore ? await mediaStore.readPreference(name) : await storageBackend.get('library.' + name);
+      checkPreference(name, value);
+      return value ?? null;
+    },
+    async writePreference(name: PreferenceName, value: string | null) {
+      checkPreference(name, value);
+      if (name === 'preferred_slot' && value !== null && !runtimes.has(value)) throw new Error('unavailable');
+      if (mediaStore) await mediaStore.writePreference(name, value);
+      else if (value === null) await storageBackend.delete('library.' + name);
+      else await storageBackend.set('library.' + name, value);
+    },
     qualityDefaults,
     async setQualityDefaults(input: QualityDefaults) {
       const defaults = parseQualityDefaults(input);

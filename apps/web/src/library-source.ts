@@ -131,6 +131,8 @@ export function openLibrarySource(host?: LibraryHost) {
   updateRealtime();
   return {
     call,
+    readPreference: (name: Parameters<Hub['readPreference']>[0]) => call('readPreference', name),
+    writePreference: (...args: Parameters<Hub['writePreference']>) => call('writePreference', ...args),
     host,
     openGroup(slotId: string) {
       const room = new SyncPlayRoom(slotId, {

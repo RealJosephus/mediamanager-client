@@ -76,6 +76,17 @@ test('initializes the shared SQLite schema and persists connections, scoped plug
   assert.deepEqual((await store.listConnectionSlots()).map(slot => slot.slotId), [slotB.slotId, slotA.slotId]);
   await store.setActiveSlot(slotA.slotId);
   assert.equal(await store.activeSlot(), slotA.slotId);
+  await store.writePreference('preferred_slot', slotA.slotId);
+  await store.writePreference('admin_theme', 'light');
+  await store.writePreference('view_scope', 'all');
+  assert.equal(await store.readPreference('preferred_slot'), slotA.slotId);
+  assert.equal(await new ClientMediaStore(db).readPreference('admin_theme'), 'light');
+  await assert.rejects(store.readPreference('active_slot' as never));
+  await assert.rejects(store.writePreference('__proto__' as never, 'dark'));
+  await assert.rejects(store.writePreference('admin_theme', 'sepia'));
+  await assert.rejects(store.writePreference('preferred_slot', 'no-such-slot'));
+  await store.writePreference('admin_theme', null);
+  assert.equal(await store.readPreference('admin_theme'), null);
   await store.setPluginEnabled(slotB.pluginId, false);
   assert.deepEqual(await store.listPluginEnabledStates(), new Map([[slotB.pluginId, false]]));
 
@@ -143,6 +154,8 @@ test('initializes the shared SQLite schema and persists connections, scoped plug
   // Deleting a connection slot cleans up its cached catalog and watch progress.
   await store.deleteConnectionSlot('slot-home');
   assert.equal(await store.activeSlot(), undefined);
+  assert.equal(await store.readPreference('preferred_slot'), null);
+  assert.equal(await store.readPreference('view_scope'), 'all');
   assert.equal(await adjacentPlugin.get('token'), 'separate-scope');
   assert.equal(await effects.get('token'), null);
   await effects.set('token', 'late');

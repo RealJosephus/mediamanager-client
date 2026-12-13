@@ -66,6 +66,13 @@ pub enum LibraryStorageRequest {
         second: String,
     },
     ActiveSlot,
+    ReadPreference {
+        name: String,
+    },
+    WritePreference {
+        name: String,
+        value: Value,
+    },
     ReadQualityDefaults,
     WriteQualityDefaults {
         value: String,
@@ -174,6 +181,28 @@ fn validate_key(key: &str) -> Result<()> {
         return Err(Error::InvalidParameterName(
             "Invalid plugin storage key".into(),
         ));
+    }
+    Ok(())
+}
+
+fn check_preference(name: &str, value: Option<&str>) -> Result<()> {
+    let allowed: &[&str] = match name {
+        "preferred_slot" => &[],
+        "view_scope" => &["all", "single"],
+        "drawer_pinned" | "hero_enabled" => &["true", "false"],
+        "admin_theme" => &["light", "dark"],
+        "reader_theme" => &["light", "sepia", "dark"],
+        "reader_spread" => &["single", "paired"],
+        _ => return Err(Error::InvalidParameterName("preference".into())),
+    };
+    if let Some(value) = value {
+        if value.is_empty()
+            || value.len() > 256
+            || value.contains('\0')
+            || (!allowed.is_empty() && !allowed.contains(&value))
+        {
+            return Err(Error::InvalidParameterName("preference value".into()));
+        }
     }
     Ok(())
 }
@@ -357,6 +386,35 @@ impl MediaStore {
                     ON CONFLICT(name) DO UPDATE SET value = excluded.value",
                     [slot_id],
                 )?;
+                Ok(Value::Null)
+            }
+            ReadPreference { name } => {
+                check_preference(&name, None)?;
+                let value: Option<String> = self
+                    .0
+                    .query_row(
+                        "SELECT value FROM library_preference WHERE name = ?1",
+                        [&name],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                check_preference(&name, value.as_deref())?;
+                Ok(json!(value))
+            }
+            WritePreference { name, value } => {
+                check_preference(&name, value.as_str())?;
+                if value.is_null() {
+                    self.0
+                        .execute("DELETE FROM library_preference WHERE name = ?1", [name])?;
+                } else {
+                    let text = value.as_str().ok_or(Error::InvalidQuery)?;
+                    self.0.execute(
+                        "INSERT INTO library_preference (name, value)
+                         VALUES (?1, CASE WHEN ?1 = 'preferred_slot' THEN (SELECT slot_id FROM connection_slot WHERE slot_id = ?2) ELSE ?2 END)
+                         ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+                        [name.as_str(), text],
+                    )?;
+                }
                 Ok(Value::Null)
             }
             ReadQualityDefaults => {
@@ -749,6 +807,27 @@ mod tests {
             );
             execute(
                 &mut store,
+                json!({ "operation": "writePreference", "name": "preferred_slot", "value": "two" }),
+            );
+            execute(
+                &mut store,
+                json!({ "operation": "writePreference", "name": "admin_theme", "value": "dark" }),
+            );
+            for (name, value) in [
+                ("admin_theme", "sepia"),
+                ("active_slot", "one"),
+                ("preferred_slot", "unknown"),
+            ] {
+                let request =
+                    json!({ "operation": "writePreference", "name": name, "value": value });
+                assert!(
+                    store
+                        .library_storage(serde_json::from_value(request).unwrap())
+                        .is_err()
+                );
+            }
+            execute(
+                &mut store,
                 json!({ "operation": "swapPriorities", "first": "one", "second": "two" }),
             );
             execute(
@@ -827,6 +906,18 @@ mod tests {
             execute(&mut store, json!({ "operation": "activeSlot" })),
             Value::Null
         );
+        for (name, expected) in [
+            ("preferred_slot", Value::Null),
+            ("admin_theme", json!("dark")),
+        ] {
+            assert_eq!(
+                execute(
+                    &mut store,
+                    json!({ "operation": "readPreference", "name": name })
+                ),
+                expected
+            );
+        }
         assert!(
             serde_json::from_value::<LibraryStorageRequest>(
                 json!({"operation": "query", "sql": "SELECT 1"})

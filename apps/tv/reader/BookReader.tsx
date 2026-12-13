@@ -1,3 +1,5 @@
+import { usePreference, type PreferenceStore } from '@mediamanager/app-state/preferences';
+import { useMessages } from '@mediamanager/i18n/react';
 import { readingThemes, type ReadingTheme } from '@mediamanager/app-state/reading';
 import type { LibraryBook } from '@mediamanager/app-state/library';
 import type { SourceBookProgressInput } from '@mediamanager/plugin-sdk';
@@ -10,7 +12,8 @@ import { bookProgress, type Location, type ReaderEvent } from './session';
 
 export type Insets = { paddingHorizontal: number; paddingVertical: number };
 
-export function BookReader({ book, insets, save, close }: {
+export function BookReader({ book, insets, save, close, preferences }: {
+  preferences: PreferenceStore;
   book: LibraryBook; insets: Insets; save(progress: SourceBookProgressInput): Promise<void>; close(): void;
 }) {
   const [reports] = useState(() => bookProgress(save));
@@ -21,8 +24,11 @@ export function BookReader({ book, insets, save, close }: {
   const [failed, setFailed] = useState(false), [saveError, setSaveError] = useState(false);
   const [password, setPassword] = useState(''), [prompt, setPrompt] = useState<'first' | 'wrong'>();
   const [attempt, setAttempt] = useState(0), [busy, setBusy] = useState(true);
-  const [paper, setPaper] = useState<ReadingTheme>('light');
+  const t = useMessages();
+  const theme = usePreference(preferences, 'reader_theme', 'light');
+  const paper = theme.value;
   const initialPaper = useRef<ReadingTheme>('light');
+  if (!surface.current && theme.loaded) initialPaper.current = paper;
   const [initial, setInitial] = useState(book);
   const [footerEntry, setFooterEntry] = useState<number>();
   const footerRef = useCallback((button: PressableInstance | null) => {
@@ -99,7 +105,7 @@ export function BookReader({ book, insets, save, close }: {
         nextFocusDown={footerEntry}
         onPress={() => turn(1)} className="flex-1 overflow-hidden rounded-lg border-2 border-transparent focus:border-white bg-stage">
         <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flex: 1 }}>
-          <BookSurface key={attempt} ref={surface} book={initial} initialPaper={initialPaper.current} event={event} />
+          {theme.loaded && <BookSurface key={attempt} ref={surface} book={initial} initialPaper={initialPaper.current} event={event} />}
         </View>
       </Pressable>
     </TVFocusGuideView>
@@ -116,6 +122,7 @@ export function BookReader({ book, insets, save, close }: {
       <Text accessibilityRole="alert" className="text-ink text-lg">This page could not be opened.</Text>
       <Action label="Reopen book" preferred press={retry} />
     </View>}
+    {theme.failed && <Text accessibilityRole="alert" className="text-ink">{t('common:preferenceError')}</Text>}
     {saveError && <View className="flex-row gap-3 items-center">
       <Text accessibilityRole="alert" className="text-ink text-lg">Reading progress could not be saved.</Text>
       <Action label="Retry save" press={() => void flush()} />
@@ -129,7 +136,7 @@ export function BookReader({ book, insets, save, close }: {
         <Action label={'Paper · ' + ({ light: 'White', sepia: 'Sepia', dark: 'Dark' })[paper]} press={() => {
           if (busy || !surface.current) return;
           const nextPaper = readingThemes[(readingThemes.indexOf(paper) + 1) % readingThemes.length]!;
-          setBusy(true); setPaper(nextPaper);
+          setBusy(true); theme.update(nextPaper);
           surface.current.paper(nextPaper);
         }} />}
       <Action label={finished ? 'Finished' : 'Mark as read'} disabled={!location || finished || busy || failed} press={() => {

@@ -7,7 +7,7 @@ import { Action } from '../Action';
 import type { openLibrary } from '../library';
 import { BookReader, type Insets } from './BookReader';
 
-type Hub = Pick<Awaited<ReturnType<typeof openLibrary>>, 'browseSlotBooks' | 'bookManifest' | 'reportBookProgress'>;
+type Hub = Pick<Awaited<ReturnType<typeof openLibrary>>, 'browseSlotBooks' | 'bookManifest' | 'reportBookProgress' | 'readPreference' | 'writePreference'>;
 type Props = { hub: Hub; slots: readonly ConnectionSlot[]; currentSlot?: string; insets: Insets; close(): void };
 
 export function BookLibrary(props: Props) {
@@ -44,7 +44,7 @@ function Shelf({ hub, slot, slots, insets, close, choose }: Props & { slot: Conn
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => { close(); return true; });
     return () => subscription.remove();
   }, [book, close]);
-  if (book) return <BookReader key={book.id} book={book} insets={insets} close={() => setBook(undefined)}
+  if (book) return <BookReader preferences={hub} key={book.id} book={book} insets={insets} close={() => setBook(undefined)}
     save={progress => hub.reportBookProgress(book.id, progress, slotId)} />;
 
   const index = Math.max(0, page?.entries.findIndex(entry => entry.id === returning.current) ?? 0);
