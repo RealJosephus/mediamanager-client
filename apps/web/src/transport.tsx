@@ -27,7 +27,8 @@ export function useIdleControls(playingTitle: string | null | undefined) {
     // Keep the tap's original hit target until the browser has dispatched its click.
     const pointer = (event: PointerEvent) => { if (event.pointerType !== 'touch') show(); };
     const update = () => setHolding(!!node.querySelector(
-      '[data-player-drawer="open"], dialog[open], [data-dragging=true], :focus-visible, :scope > [role=alert]'));
+      '[data-player-drawer="open"], dialog[open], [data-dragging=true], .controls :focus-visible, ' +
+      '.player-strip :focus-visible, .center-transport :focus-visible, .skip-media-segment :focus-visible, :scope > [role=alert]'));
     const observer = new MutationObserver(changes => {
       if (changes.some(change => change.type === 'attributes' || change.target === node)) update();
     });
