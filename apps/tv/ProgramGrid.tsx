@@ -1,6 +1,6 @@
 import { adjacentProgram, channelLabel, programTags, programTime, useGuideGrid, type LiveGuide, type Placement } from '@mediamanager/app-state/live-tv';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type ComponentRef } from 'react';
 import { findNodeHandle, I18nManager, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type PressableInstance } from 'react-native';
 
 const laneHeight = 94, channelWidth = 240;
@@ -27,7 +27,7 @@ export function ProgramGrid({ guide }: { guide: LiveGuide }) {
   const slot = width * .19, span = ticks.length * slot;
   const rtl = I18nManager.isRTL;
   const [offset, setOffset] = useState(0);
-  const rail = useRef<ScrollView>(null);
+  const rail = useRef<ComponentRef<typeof ScrollView>>(null);
   const [viewport, setViewport] = useState(0);
   const nodes = useRef(new Map<string, PressableInstance>());
   const [targets, setTargets] = useState(new Map<string, number>());
