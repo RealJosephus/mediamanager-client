@@ -80,7 +80,10 @@ for (const engine of [chromium, webkit]) {
     await page.keyboard.press('Escape');
     await sunlight.getByRole('button', { name: 'Zoom in' }).click();
     await page.keyboard.press('ArrowRight');
-    assert.match(await sunlight.locator('img').evaluate(image => image.style.transform), /translate\(-100px, 0px\) scale\(2\)/);
+    assert.deepEqual(await sunlight.locator('img').evaluate(image => {
+      const matrix = new DOMMatrix(getComputedStyle(image).transform);
+      return [matrix.a, matrix.d, matrix.e, matrix.f];
+    }), [2, 2, -80, 0]); // 720 px square at 2× leaves 80 px per side in the 1280 px viewport.
     await page.keyboard.press('Escape');
     await sunlight.getByText('100%').waitFor();
     await page.keyboard.press('ArrowRight');
