@@ -24,7 +24,8 @@ export async function readActions(config, variant, storage) {
   try {
     const saved = JSON.parse(await storage?.get(name) ?? '{}');
     for (const key of /** @type {(keyof Settings)[]} */ (Object.keys(defaults))) {
-      if (typeof saved?.[key] === 'string' && Object.hasOwn(actions, saved[key])) settings[key] = saved[key];
+      const value = saved?.[key];
+      if (value === 'ask' || value === 'never' || value === 'automatic') settings[key] = value;
     }
   } catch { /* Corrupt or unavailable settings cannot interrupt playback. */ }
   return settings;
