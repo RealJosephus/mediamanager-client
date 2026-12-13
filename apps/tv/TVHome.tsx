@@ -20,6 +20,7 @@ import type { openLibrary } from './library';
 type Page = CatalogRoute | 'libraries' | 'settings';
 export type HomeLocation = { path: Page[]; selection?: string };
 type Props = {
+  preferredRef: TVCardActions['preferredRef'];
   lists: ReturnType<typeof useListNavigation>;
   hub: Awaited<ReturnType<typeof openLibrary>>; home: LibraryHome; merged: boolean;
   location: HomeLocation; navigate(location: HomeLocation): void;
@@ -143,7 +144,7 @@ export function TVHome(props: Props) {
   useEffect(() => { setMenu(undefined); show(undefined); clearTimeout(pending.current); }, [home.key, home.template?.model.revision, page]);
   const push = (value: Page) => navigate({ path: [...location.path, value] });
   const actions: TVCardActions = {
-    merged, width, reduced, selection: location.selection, menu: setMenu,
+    preferredRef: props.preferredRef, merged, width, reduced, selection: location.selection, menu: setMenu,
     select(entry, action) {
       if (props.busy) return;
       if (entry.card.kind === 'photo') { viewPhoto(entry); return; }

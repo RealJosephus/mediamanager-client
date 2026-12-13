@@ -152,19 +152,21 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
   const cards = useRef(new Map<string, FocusButton>());
   const musicButton = useRef<FocusButton>(null);
   const compactTitle = useRef<FocusButton>(null);
+  const homeCard = useRef<FocusButton>(null);
   const wasExpanded = useRef(false);
   useLayoutEffect(() => {
-    const returning = wasExpanded.current && !expanded;
-    wasExpanded.current = expanded;
+    const covered = expanded || sync.visible;
+    const returning = wasExpanded.current && !covered;
+    wasExpanded.current = covered;
     if (!returning || occupied) return;
     // Keep focus on the minimized player. If playback ended, restore the catalog instead.
     const frame = requestAnimationFrame(() => {
       const last = focus.current && cards.current.get(focus.current);
-      const fallback = cards.current.get(catalog?.entries[0]?.key ?? '') ?? musicButton.current;
+      const fallback = homeCard.current ?? cards.current.get(catalog?.entries[0]?.key ?? '') ?? musicButton.current;
       (compactTitle.current || last || fallback)?.requestTVFocus?.();
     });
     return () => cancelAnimationFrame(frame);
-  }, [expanded, occupied]);
+  }, [expanded, occupied, sync.visible]);
 
   async function load(target: Hub, kind: Shelf, slotId: string, term: string, offset: number): Promise<Catalog> {
     if (kind === 'next') {
@@ -618,7 +620,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
       {Platform.OS === 'ios' && <Text className="text-secondary text-lg">{t('home:deviceStorage')}</Text>}
       <View className="items-start"><Action label={t('player:thirdPartyNotices')} press={notices} /></View>
     </View>;
-    return withMusic(<TVHome lists={lists} hub={hub} home={home} insets={insets} merged={!!overview?.merged} busy={busy} message={error || notice}
+    return withMusic(<TVHome preferredRef={homeCard} lists={lists} hub={hub} home={home} insets={insets} merged={!!overview?.merged} busy={busy} message={error || notice}
       location={location} navigate={navigate} open={openCard} files={close} sources={() => setSources(true)}
       retry={() => void run(async () => { await hub.restorePersistedState(); return refreshSlots(hub); }, result => {
         applySlots(result); setRevision(value => value + 1);

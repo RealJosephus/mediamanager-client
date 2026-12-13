@@ -1,11 +1,12 @@
 import { cardKey, type CatalogCard } from '@mediamanager/app-state/home';
 import { tvDesignTokens as tv } from '@mediamanager/design-tokens';
 import type { SourceCardShape } from '@mediamanager/plugin-sdk';
-import { useState } from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useState, type Ref } from 'react';
+import { Image, Pressable, StyleSheet, Text, View, type PressableInstance } from 'react-native';
 import { Icon } from './Icon';
 
 export interface TVCardActions {
+  preferredRef?: Ref<PressableInstance>;
   merged: boolean; reduced: boolean; width: number; selection?: string;
   select(entry: CatalogCard, action: 'open' | 'play' | 'series'): void;
   preview(entry?: CatalogCard): void; menu(entry: CatalogCard): void;
@@ -38,8 +39,9 @@ export function TVCard({ entry, shape, actions, first, adjust, compact }: { entr
   const url = shape === 'square' || shape === 'poster' ? card.posterUrl ?? card.thumbUrl : card.thumbUrl ?? card.backdropUrl ?? card.posterUrl;
   const [broken, setBroken] = useState<string>();
   const progress = card.duration && card.position > 0 ? Math.min(100, 100 * card.position / card.duration) : 0;
+  const preferred = actions.selection ? actions.selection === cardKey(entry) : first;
   return <Pressable accessibilityRole="imagebutton" accessibilityLabel={card.title}
-    hasTVPreferredFocus={actions.selection ? actions.selection === cardKey(entry) : first}
+    ref={preferred ? actions.preferredRef : undefined} hasTVPreferredFocus={preferred}
     onFocus={() => actions.preview(entry)} onBlur={() => actions.preview()} onPress={() => actions.select(entry, 'open')}
     onLongPress={() => actions.menu(entry)}
     style={({ focused }) => [{ width: layout.size, flexDirection: shape === 'list' ? 'row' : 'column', gap: shape === 'list' ? 16 : 0 },
