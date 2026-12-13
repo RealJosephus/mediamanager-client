@@ -2,6 +2,26 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { appendCards, homeRows, homeSlots, populateRows, type AccountHome, type HomePage } from '../../packages/app-state/src/home.ts';
 import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
+import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
+import { searchGroupStore, searchSources } from '../../packages/app-state/src/search-scope.ts';
+
+test('overlapping search groups retain independent selections and explicit source overrides', async () => {
+  const slots = ['a', 'b', 'c'].map(id => ({ ...account(id).slot, capabilities: ['search'] as const }));
+  const store = createScopedStorage(createMemoryBackend(), 'client-search', 'groups');
+  const open = () => searchGroupStore(() => store, () => slots);
+  const group = { id: 'group-cinema', name: 'Cinema', members: ['b', 'c'] };
+  await open().saveSearchGroup(group);
+  const all = { id: 'libraries', name: '', members: slots.map(s => s.slotId) };
+  const groups = [all, ...await open().searchGroups()];
+  assert.deepEqual(groups[1], group);
+  assert.deepEqual(searchSources(all.members, groups, ['libraries', group.id], {}), ['a', 'b', 'c']);
+  assert.deepEqual(searchSources(all.members, groups, ['libraries'], {}), ['a', 'b', 'c']);
+  assert.deepEqual(searchSources(all.members, groups, [group.id], { b: false, a: true }), ['a', 'c']);
+  assert.deepEqual(searchSources(['a', 'c'], groups, [group.id], { b: true }), ['c']);
+  await assert.rejects(open().saveSearchGroup({ ...group, members: ['removed'] }));
+  await open().removeSearchGroup(group.id);
+  assert.deepEqual(await open().searchGroups(), []);
+});
 
 function account(id: string, ...kinds: SourceHomeKind[]): AccountHome {
   return {

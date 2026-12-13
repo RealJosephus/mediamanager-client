@@ -22,6 +22,8 @@ import {
 } from './library-source';
 import { LibraryWatchHistory } from './library-watch-history';
 import { downloadableEdition, LibraryDownloads } from './library-downloads';
+import { OfflinePlayback } from './offline-playback';
+import type { DownloadItem } from './offline-media';
 import type { LibraryPlaybackBackend } from './library-movie-player';
 import { firstSeasonId, editionFor, hasWatchHistory, resolveEpisodeSource, followingEpisode as nextPlayable, type Preselection } from '@mediamanager/app-state/video';
 import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
@@ -66,7 +68,8 @@ async function refreshVisiblePages<T>(
   }
 }
 
-export function ServerLibrary({ openSource = openLibrarySource, playback, quickStart, files, spaces, connectOnEntry, foreground = true }: {
+export function ServerLibrary({ openSource = openLibrarySource, playback, quickStart, files, localItems, spaces, connectOnEntry, foreground = true }: {
+  localItems?: readonly import('./search-sources').LocalSearchItem[];
   foreground?: boolean;
   connectOnEntry?: boolean;
   quickStart?: ReactNode;
@@ -112,6 +115,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   const [photosOpen, setPhotosOpen] = useState(false);
   const [canStoreDownloads, setCanStoreDownloads] = useState(false);
   const [downloadSlotId, setDownloadSlotId] = useState<string>();
+  const [localResult, setLocalResult] = useState<{ item: DownloadItem; file?: File }>();
   const [failedDownloadSlot, setFailedDownloadSlot] = useState<string>();
   const [liveOpen, setLiveOpen] = useState(false);
   const [musicTarget, setMusicTarget] = useState<CatalogCard>();
@@ -872,6 +876,8 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
       <LibraryAdmin revision={adminRevisions.get(adminSlot.slotId)} key={adminSlot.slotId} slot={adminSlot} source={source.current} locale={locale} close={() => setAdminSlotId(undefined)} />
     </Suspense>);
 
+    if (localResult && source.current && downloadSlots.some(slot => slot.slotId === localResult.item.slotId)) return <OfflinePlayback
+      {...localResult} playback={playback} source={source.current} back={() => setLocalResult(undefined)} />;
     if (downloadSlot && source.current) return (<LibraryDownloads playback={playback} key={downloadSlot.slotId} source={source.current}
       settings={home.accounts.find(row => row.slot.slotId === downloadSlot.slotId)?.model.settings}
       slots={downloadSlots} slot={downloadSlot} choose={setDownloadSlotId} startFailed={failedDownloadSlot === downloadSlot.slotId}
@@ -937,7 +943,9 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
     </> : <>
       {source.current && <div hidden={detail}>
         <LibraryHomeScreen key={mergedMode ? 'merged' : activeSlotId} covered={covered || detail} roomStatus={roomStatus} lists={lists} home={home} source={source.current} merged={mergedMode} active={inHome} busy={busy} tools={tools}
-          openCard={openCard} download={downloads} files={files} spaces={spaces} live={!groupPlaying && liveSlots.length ? () => setLiveOpen(true) : undefined}
+          openCard={openCard} download={downloads} files={files} localItems={localItems} offline={downloads ? { slots: downloadSlots.map(slot => slot.slotId),
+            open: item => void run(active => active.call('openDownloadedFile', item), setLocalResult) } : undefined}
+          spaces={spaces} live={!groupPlaying && liveSlots.length ? () => setLiveOpen(true) : undefined}
           reconnect={reauthenticate} retry={() => void run(async active => {
             await active.call('restorePersistedState'); return active.call('connectionOverview');
           }, list => { applyOverview(list); home.refresh(); })}

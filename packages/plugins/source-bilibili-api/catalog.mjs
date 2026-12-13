@@ -135,10 +135,40 @@ async function open(values, context, previous, signal = context.signal) {
     return write;
   }
 
+  const revision = 'bilibili-' + (client.userId ?? 'guest');
+  const sections = [['resume', 'resume-video'], ['popular', 'latest']].map(([id, kind]) =>
+    ({ id, kind, originId: id, viewType: 'landscape-cards', imagePreference: 'thumb', direction: 'horizontal' }));
+  async function cards(token, text, offset, resume, limit = pageSize) {
+    if (closed || token !== revision) throw Error('configuration-changed');
+    const page = await browseMovies(text, offset, resume);
+    if (closed) throw Error('closed');
+    const entries = page.entries.slice(0, limit).map(entry => ({ ...entry, kind: 'video', playable: true, thumbUrl: entry.posterUrl }));
+    return { entries, next: entries.length < page.entries.length ? offset + entries.length : page.next };
+  }
   return {
     serverId: 'bilibili', serverName: 'Bilibili', address: api, playable: true,
     userId: client.userId, username: client.username, accountKind: client.userId ? 'user' : 'anonymous',
     browseMovies, details, prepare, update, dispose,
+    async presentation() {
+      if (closed) throw Error('closed');
+      return { revision, administrator: false, home: { sections, format: 'fixed', allDisabled: false },
+        library: { views: [], spoilerPolicy: 'none', inlineSpecials: false, autoJumpSingleFolder: false,
+          seriesDisplay: 'seasons', hideMissingEpisodes: false },
+        settings: { skipBackSeconds: 10, skipForwardSeconds: 30, autoplayNext: false, hidePlayedInLatest: false },
+        search: { groups: ['videos'], empty: 'none', shortTermHint: false } };
+    },
+    async homeEditor() {
+      if (closed) throw Error('closed');
+      return { revision, blocks: sections.map(({ id, kind }) => ({ id, value: kind })), choices: [], views: [], readOnly: true, resetsWhenEmpty: false };
+    },
+    fetchPage(token, section, offset) {
+      if (!sections.some(row => row.id === section)) throw Error('unsupported');
+      return cards(token, '', offset, section === 'resume');
+    },
+    searchCatalog(token, query) {
+      if (!query.text.trim() || query.group && query.group !== 'videos') return { entries: [], next: null };
+      return cards(token, query.text, query.offset, false, query.limit);
+    },
     async catalogDetails(domain, id) {
       if (domain !== 'movie') throw Error('unsupported');
       const video = await view(id);

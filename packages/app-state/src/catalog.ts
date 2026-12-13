@@ -6,7 +6,7 @@ export type CatalogRoute = { type: 'search' } | { type: 'category'; kind: Source
   | { type: 'library'; slotId: string; viewId: string; parentId?: string; title?: string; tab?: SourceLibraryTab; filters?: SourceLibraryRequest['filters'] };
 export type CatalogConditions = {
   tab?: SourceLibraryTab; sort?: SourceLibraryRequest['sort']; descending?: boolean; filters?: SourceLibraryRequest['filters'];
-  text?: string; group?: SourceSearchGroup; letter?: string; limit: number;
+  text?: string; group?: SourceSearchGroup; sourceIds?: readonly string[]; letter?: string; limit: number;
 };
 export function catalogTarget({ card, slot }: CatalogCard, views: readonly CatalogView[], from?: CatalogRoute): CatalogRoute | undefined {
   const available = views.filter(item => item.slot.slotId === slot.slotId);
@@ -66,7 +66,7 @@ export function acceptPage(cursor: Cursor | undefined, page: SourceCardPage, off
 export function libraryTargets(route: CatalogRoute, home: Pick<LibraryHome, 'accounts' | 'views'>, options: CatalogConditions): Target[] {
   if (route.type === 'search') return home.accounts.flatMap(account => {
     const search = account.model.search;
-    if (!search || !search.groups.length || options.group && !search.groups.includes(options.group) ||
+    if (options.sourceIds && !options.sourceIds.includes(account.slot.slotId) || !search || !search.groups.length || options.group && !search.groups.includes(options.group) ||
       !options.text && search.empty === 'none' || options.text?.includes('//')) return [];
     return [{ ...account, id: JSON.stringify([account.slot.slotId, account.model.revision]) }];
   });

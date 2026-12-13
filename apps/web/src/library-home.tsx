@@ -2,7 +2,7 @@ import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { RetainedPage } from './retained-page';
 import { homePhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
-import { cardKey, type CatalogCard, type CatalogView, type LibraryHome, type ReadyHomeRow } from '@mediamanager/app-state/home';
+import { cardKey, useSearchLibrary, type CatalogCard, type CatalogView, type LibraryHome, type ReadyHomeRow } from '@mediamanager/app-state/home';
 import { usePreference } from '@mediamanager/app-state/preferences';
 import { tileColumns, breakpoints } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -137,6 +137,8 @@ export function LibraryHomeScreen(props: Props) {
   const [drawer, showDrawer] = useState(false), [settings, edit] = useState(false);
   const [photo, viewPhoto] = useState<{ entry: CatalogCard; row: Element | null }>();
   const [path, setPath] = useState<CatalogRoute[]>([]);
+  const catalog = useSearchLibrary(home, source.home, path.some(route => route.type === 'search'));
+  const searchable = home.scope.slots.some(slot => slot.enabled && slot.playable && slot.capabilities.includes('search')) || !!props.localItems;
   const foreground = active && !props.covered;
   const pop = () => setPath(previous => previous.slice(0, -1));
   useBackAction('library', active ? pop : undefined, path.length);
@@ -165,7 +167,7 @@ export function LibraryHomeScreen(props: Props) {
     const key = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || props.covered || document.querySelector('dialog[open]') ||
           root.current?.closest('[hidden]') || (event.target as Element)?.closest?.('input,textarea,[contenteditable=true]')) return;
-      if (home.accounts.length && !event.altKey && !event.shiftKey && (event.key === '/' && !event.ctrlKey && !event.metaKey || (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k')) {
+      if (searchable && !event.altKey && !event.shiftKey && (event.key === '/' && !event.ctrlKey && !event.metaKey || (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k')) {
         event.preventDefault(); search();
       }
     };
@@ -180,11 +182,11 @@ export function LibraryHomeScreen(props: Props) {
   const actions: CatalogActions = { ...props, refresh: home.refresh, openCard(entry, action, trigger) {
     if (entry.card.kind === 'photo') { viewPhoto({ entry, row: trigger.closest('.home-strip, .home-body') }); return; }
     if (entry.card.kind === 'library') {
-      const match = home.views.find(v => v.slot.slotId === entry.slot.slotId && v.view.id === entry.card.id);
+      const match = catalog.views.find(v => v.slot.slotId === entry.slot.slotId && v.view.id === entry.card.id);
       if (match) openView(match);
       return;
     }
-    const route = catalogTarget(entry, home.views, path.at(-1));
+    const route = catalogTarget(entry, catalog.views, path.at(-1));
     if (route) { push(route); return; }
     props.openCard(entry, action, trigger);
   } };
@@ -221,7 +223,7 @@ export function LibraryHomeScreen(props: Props) {
           <button aria-current={active && path.length && path[0]?.type !== 'search' ? 'page' : undefined}
             onClick={libraryButton}><Icon name="library" />{t('home:library')}</button>
         </>}
-        {home.accounts.length > 0 && <button aria-current={active && path.at(-1)?.type === 'search' ? 'page' : undefined}
+        {searchable && <button aria-current={active && path.at(-1)?.type === 'search' ? 'page' : undefined}
           onClick={search}><Icon name="search" />{t('library:search')}</button>}
         {live && <button onClick={live}><Icon name="desktop" />{t('library:liveTv')}</button>}
         {files && <button onClick={files}><Icon name="folder" />{t('home:files')}</button>}
@@ -250,7 +252,7 @@ export function LibraryHomeScreen(props: Props) {
           open={libraryButton} manage={props.manage} />
       </RetainedPage>
       {path.map((route, i) => <RetainedPage key={JSON.stringify([i, route])} active={foreground && i === path.length - 1}>
-        <CatalogScreen route={route} home={home} actions={actions} pinned={docked} foreground={foreground && i === path.length - 1} back={pop} />
+        <CatalogScreen route={route} home={catalog} actions={actions} pinned={docked} foreground={foreground && i === path.length - 1} back={pop} />
       </RetainedPage>)}
       {settings && home.template && <HomeSettings hero={hero} home={home} source={source} close={() => edit(false)} />}
     </div>

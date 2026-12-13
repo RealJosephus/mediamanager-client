@@ -21,6 +21,7 @@ import {
   type SourceSeriesDetail, type SourceSession, type SourceVideoDetail, type SourceVideoExtra, type UiSchemaDocument, type SourceRealtimeConnection,
 } from '@mediamanager/plugin-sdk';
 import { checkPreference, type LibraryPersistence, type PreferenceName } from '@mediamanager/sqlite-engine';
+import { searchGroupStore } from './search-scope.ts';
 import type { SourcePlaylistEdit, SourcePresentationRequest, SourceHomeView, SourceSearchRequest, SourcePresentationPatch, SourceHomeEdit, SourceLibraryRequest } from '@mediamanager/plugin-sdk';
 import type { SourceRecordingEdit, SourceRecordingScheduleRequest } from '@mediamanager/plugin-sdk';
 
@@ -753,6 +754,7 @@ export function createLibraryHub(
     return bookPreferences(store, key, slotId !== undefined);
   }
   const hub = {
+    ...searchGroupStore(() => mediaStore?.scopedPluginStorage('client-search', 'groups') ?? createScopedStorage(storageBackend, 'client-search', 'groups'), orderedSlots),
     localBookState(item: string, format: SourceBookManifest['format']) {
       return bookStore(item).read(format);
     },

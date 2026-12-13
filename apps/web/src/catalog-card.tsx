@@ -11,6 +11,8 @@ import type { openLibrarySource } from './library-source';
 export type OpenCard = (entry: CatalogCard, action: 'open' | 'series' | 'play' | 'download', trigger: HTMLButtonElement) => void;
 
 export interface CatalogActions {
+  localItems?: readonly import('./search-sources').LocalSearchItem[];
+  offline?: { slots: readonly string[]; open(item: import('./offline-media').DownloadItem): void };
   source: ReturnType<typeof openLibrarySource>;
   openCard: OpenCard;
   download?: () => void;

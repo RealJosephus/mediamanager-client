@@ -19,6 +19,17 @@
 .welcome-options p { margin-block: 8px 24px; color: var(--color-secondary-ink); line-height: 1.6; }
 .welcome-options button { margin: 4px; max-width: 100%; overflow-wrap: anywhere; }
 .home-shell { position: relative; min-width: 0; }
+.scope-chips { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-block: 12px 20px; }
+.scope-chips > button { display: inline-flex; gap: 6px; align-items: center; padding: 6px 12px; min-height: 36px;
+  border: 1px solid #ffffff24; background: #1c1c1e; color: #e5e5ea; border-radius: 999px; }
+.scope-chips > button[aria-pressed=true] { color: #151517; background: #f5f5f7; }
+.scope-chips > button[data-partial] { color: #fff; background: #343436; }
+.scope-chips small { font-variant-numeric: tabular-nums; opacity: .7; }
+.scope-chips .choice-trigger { border-radius: 999px; }
+.search-group-editor { display: grid; gap: 12px; }
+.search-group-editor label { display: grid; gap: 6px; }
+.search-group-editor > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.local-search-results { display: flex; gap: 8px; flex-wrap: wrap; margin-block: 16px; }
 .home-sentinel { position: absolute; top: 32px; width: 1px; height: 1px; pointer-events: none; }
 .home-bar {
   position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 12px;

@@ -169,6 +169,9 @@ export function openLibrarySource(host?: LibraryHost) {
     readPreference: (name: Parameters<Hub['readPreference']>[0]) => call('readPreference', name),
     writePreference: (...args: Parameters<Hub['writePreference']>) => call('writePreference', ...args),
     host,
+    searchGroups: () => call('searchGroups'),
+    saveSearchGroup: (group: Parameters<Hub['saveSearchGroup']>[0]) => call('saveSearchGroup', group),
+    removeSearchGroup: (id: string) => call('removeSearchGroup', id),
     openGroup(slotId: string) {
       const room = new SyncPlayRoom(slotId, {
         listSyncGroups: id => call('listSyncGroups', id), getSyncGroup: (id, group) => call('getSyncGroup', id, group),

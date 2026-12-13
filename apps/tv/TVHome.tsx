@@ -2,7 +2,7 @@ import { homePhotos } from '@mediamanager/app-state/photos';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
 import { canAddToList, type useListNavigation } from '@mediamanager/app-state/playlists';
 import { catalogTarget, type CatalogRoute } from '@mediamanager/app-state/catalog';
-import { cardKey, type CatalogCard, type LibraryHome } from '@mediamanager/app-state/home';
+import { cardKey, useSearchLibrary, type CatalogCard, type LibraryHome } from '@mediamanager/app-state/home';
 import { usePreference } from '@mediamanager/app-state/preferences';
 import { styles, televisionGrid, TVCard, type TVCardActions } from './TVCard';
 import { tileColumns, type IconName } from '@mediamanager/design-tokens';
@@ -133,6 +133,7 @@ export function TVHome(props: Props) {
   const { hub, home, location, navigate, merged, insets, live, music, photos, books } = props;
   const t = useMessages(), hero = usePreference(hub, 'hero_enabled', 'false');
   const page = location.path.at(-1), width = useWindowDimensions().width - 2 * insets.paddingHorizontal - 72 - 20;
+  const catalog = useSearchLibrary(home, hub, location.path.some(route => typeof route === 'object' && route.type === 'search'));
   const [photo, viewPhoto] = useState<CatalogCard>();
   const [reduced, reduce] = useState(true), [preview, show] = useState<CatalogCard>(), [menu, setMenu] = useState<CatalogCard>();
   const pending = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -154,7 +155,7 @@ export function TVHome(props: Props) {
         else if (view) push({ type: 'library', viewId: view.view.id, slotId: view.slot.slotId });
         return;
       }
-      const target = catalogTarget(entry, home.views, typeof page === 'object' ? page : undefined);
+      const target = catalogTarget(entry, catalog.views, typeof page === 'object' ? page : undefined);
       if (target) { push(target); return; }
       navigate({ ...location, selection: cardKey(entry) });
       props.open(entry, action);
@@ -170,7 +171,7 @@ export function TVHome(props: Props) {
     { label: t('home:home'), icon: 'home', press: () => navigate({ path: [] }) },
     { label: t('home:library'), icon: 'library', press: () => navigate({ path: ['libraries'] }) },
   ];
-  if (home.accounts.some(account => account.model.search?.groups.length)) nav.push({ label: t('library:search'), icon: 'search',
+  nav.push({ label: t('library:search'), icon: 'search',
     press: () => navigate({ path: [{ type: 'search' }] }) });
   if (live) nav.push({ label: t('library:liveTv'), icon: 'desktop', press: live });
   nav.push({ label: t('home:files'), icon: 'folder', press: props.files }, { label: t('library:sources'), icon: 'user', press: props.sources });
@@ -214,7 +215,7 @@ export function TVHome(props: Props) {
             <Action label={t('library:continueWatching')} press={() => props.shelf('resume')} />
             <Action label={t('library:nextUp')} press={() => props.shelf('next')} />
           </View>
-        </ScrollView> : page ? <TVCatalog key={JSON.stringify(page)} route={page} home={home} hub={hub} actions={actions} />
+        </ScrollView> : page ? <TVCatalog key={JSON.stringify(page)} route={page} home={catalog} hub={hub} actions={actions} insets={insets} />
         : <ScrollView contentContainerStyle={{ gap: 12, paddingVertical: 8 }}>
           {!!candidates.length && <Spotlight items={candidates} preview={preview} actions={actions} />}
           <View className="flex-row flex-wrap gap-3 items-center px-2">

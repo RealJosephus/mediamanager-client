@@ -59,6 +59,13 @@ test('standalone source pairs, restores, browses and renews independent split pl
   assert.equal(JSON.stringify(first).includes('private'), false);
   await first.dispose!();
   const user: SourceSession = await packed.restoreSource(context);
+  const model = await user.presentation!({ television: true });
+  assert.deepEqual(model.search?.groups, ['videos']);
+  const search = await user.searchCatalog!(model.revision, { text: 'A & B', offset: 0, limit: 20 });
+  assert.equal(search.entries[0]?.kind, 'video');
+  assert.equal(search.entries[0]?.id, bvid);
+  assert.equal(search.next, 20);
+  await assert.rejects(user.fetchPage!('expired', 'popular', 0), /configuration-changed/);
   const popular = await user.browseMovies!('', 20);
   assert.equal(popular.next, null);
   assert.equal(popular.entries[0]!.duration, 180);

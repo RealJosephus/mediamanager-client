@@ -226,7 +226,9 @@ function PlayerApp() {
       onChange={e => { if (e.target.files) choose(e.target.files, true); e.target.value = ''; }} />
     <main>
       {reading && <LocalReader file={reading} back={() => setReading(undefined)} />}
-      <ServerLibrary foreground={libraryOpen && !reading} connectOnEntry={connectOnEntry} files={() => setLibraryOpen(false)} quickStart={<section>
+      <ServerLibrary foreground={libraryOpen && !reading} connectOnEntry={connectOnEntry} files={() => setLibraryOpen(false)}
+        localItems={[...titles.map(({ file }, i) => ({ key: 'video-' + i, title: file.name, open: () => { select(i); setLibraryOpen(false); } })),
+          ...books.map((book, i) => ({ key: 'book-' + i, title: book.name, book: true, open: () => setReading(book) }))]} quickStart={<section>
         <Icon name="folder" size={40} /><h2>{t('home:quick')}</h2><p>{t('player:dropMedia')}</p>
         <button className="primary" onClick={() => picker.current?.click()}>{t('player:chooseFiles')}</button>
         <button className="secondary" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>

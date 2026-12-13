@@ -181,5 +181,15 @@
   "ask": "Show skip button",
   "automatic": "Skip automatically",
   "accountSegments": "Skip segments for this account",
-  "deviceSegments": "Skip segments on this device for this account"
+  "deviceSegments": "Skip segments on this device for this account",
+  "searchScope": "Search scope",
+  "allLibraries": "All libraries",
+  "onlineVideo": "Online video",
+  "localFiles": "Local media",
+  "individualSources": "Individual sources",
+  "followGroups": "Use group selections",
+  "editGroups": "Manage groups",
+  "createGroup": "Create group",
+  "removeGroup": "Remove group",
+  "selectSources": "Choose a source to search."
 }

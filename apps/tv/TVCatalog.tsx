@@ -2,6 +2,11 @@ import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
 import { libraryTabs, normalizedTab, routeViews, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, type HomeClient, type LibraryHome } from '@mediamanager/app-state/home';
+import { localSearchId, useSearchScope, type SearchGroupStore } from '@mediamanager/app-state/search-scope';
+import { TVSearchSources } from './TVSearchSources';
+import { listMedia } from './media-cache';
+import type { CachedMedia, MediaKind } from './media-files';
+import { VideoPlayer } from './VideoPlayer';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceLibraryTab, SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { FlashList } from '@shopify/flash-list';
@@ -15,7 +20,8 @@ type Filters = NonNullable<SourceLibraryRequest['filters']>;
 const alphabet = [...'#ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
 const sizes = ['large', 'medium', 'small'] as const;
 
-export function TVCatalog({ route, home, hub, actions }: { route: CatalogRoute; home: LibraryHome; hub: HomeClient; actions: TVCardActions }) {
+export function TVCatalog({ route, home, hub, actions, insets }: { route: CatalogRoute; home: LibraryHome; hub: HomeClient & SearchGroupStore; actions: TVCardActions;
+  insets: { paddingHorizontal: number; paddingVertical: number } }) {
   const t = useMessages(), search = route.type === 'search', views = routeViews(route, home), tabs = libraryTabs(views);
   const first = views[0]?.view, initial = route.type === 'library' && route.tab || first?.defaultLandingTab;
   const [picked, setTab] = useState<SourceLibraryTab>();
@@ -30,8 +36,22 @@ export function TVCatalog({ route, home, hub, actions }: { route: CatalogRoute; 
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const delay = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => { clearTimeout(timer.current); clearTimeout(delay.current); }, []);
-  const groups = [...new Set(home.accounts.flatMap(a => a.model.search?.groups ?? []))];
-  const pages = useCatalogPages(hub, home, route, { tab, sort, descending, filters, group, text: term, limit: 48, letter });
+  const scope = useSearchScope(hub, home.scope.slots, true, search);
+  const accounts = search ? home.accounts.filter(row => scope.selected.includes(row.slot.slotId)) : home.accounts;
+  const groups = [...new Set(accounts.flatMap(a => a.model.search?.groups ?? []))];
+  const currentGroup = group && groups.includes(group) ? group : undefined;
+  const local = search && scope.selected.includes(localSearchId);
+  const [cache, setCache] = useState<(CachedMedia & { kind: MediaKind })[]>([]);
+  const [playing, play] = useState<(typeof cache)[number]>();
+  useEffect(() => {
+    if (!local) return;
+    try { setCache((['video', 'photo'] as const).flatMap(kind => listMedia(kind).map(item => ({ ...item, kind })))); }
+    catch { setCache([]); fail(true); }
+  }, [local]);
+  const matches = term && local && !term.includes('//') ? cache.filter(item => (!currentGroup || currentGroup === 'videos' && item.kind === 'video') &&
+    item.name.toLocaleLowerCase().includes(term.toLocaleLowerCase())) : [];
+  const pages = useCatalogPages(hub, home, route, { tab, sort, descending, filters, group: currentGroup, text: term, limit: 48, letter,
+    sourceIds: search ? scope.selected : undefined });
   const singular = pages.single;
   const indexVisible = !search && !actions.merged && !pages.mixed && sort === 'title' && !!singular?.alphabet &&
     ((singular.total ?? 0) > 30 || !!letter);
@@ -40,7 +60,7 @@ export function TVCatalog({ route, home, hub, actions }: { route: CatalogRoute; 
   const [anchor, remember] = useState(actions.selection);
   const visible = useRef<string | undefined>(undefined);
   const index = Math.max(0, pages.entries.findIndex(entry => cardKey(entry) === anchor));
-  const history = home.accounts.filter(row => row.model.search?.empty === 'recent');
+  const history = accounts.filter(row => row.model.search?.empty === 'recent');
   const title = search ? t('library:search') : route.type === 'category' ? t(`catalog:${route.kind}` as const) : route.title ?? first?.name;
   function submit(value: string) {
     clearTimeout(delay.current);
@@ -57,7 +77,7 @@ export function TVCatalog({ route, home, hub, actions }: { route: CatalogRoute; 
       pages.reload();
     } catch { fail(true); }
   }
-  const cardActions: TVCardActions = { ...actions, width, selection: anchor,
+  const cardActions: TVCardActions = { ...actions, merged: actions.merged || search && accounts.length > 1, width, selection: anchor,
     select(entry, action) {
       const account = history.find(row => row.slot.slotId === entry.slot.slotId);
       if (search && term && account) void hub.recordSearch(entry.slot.slotId, account.model.revision, [entry.card.id], true).catch(() => fail(true));
@@ -66,6 +86,10 @@ export function TVCatalog({ route, home, hub, actions }: { route: CatalogRoute; 
     } };
   const failed = pages.failed.length > 0;
   const film = !!tab && ['movies', 'episodes', 'videos', 'music-videos', 'mixed'].includes(tab);
+  if (playing?.kind === 'video') return <VideoPlayer item={playing} insets={insets} close={() => play(undefined)} />;
+  if (playing) return <TVPhotoLightbox first={playing.uri} feed={{ slides: matches.filter(item => item.kind === 'photo').map(item =>
+    ({ key: item.uri, id: item.uri, title: item.name, photo: { kind: 'photo', id: item.uri, title: item.name, imageUrl: item.uri } })) }}
+    close={() => play(undefined)} />;
   if (photo) return <TVPhotoLightbox first={photo} feed={catalogPhotos(hub, pages)} close={key => {
     remember(key); view(undefined);
   }} />;
@@ -78,6 +102,10 @@ export function TVCatalog({ route, home, hub, actions }: { route: CatalogRoute; 
           type(value); clearTimeout(delay.current);
           if (!value) submit(''); else delay.current = setTimeout(() => submit(value), 250);
         }} />
+      <TVSearchSources scope={scope} />
+      {!!matches.length && <ScrollView horizontal style={{ maxHeight: 76 }} contentContainerStyle={{ gap: 12, padding: 8 }}>
+        {matches.map(item => <Action label={item.name} key={item.uri} press={() => play(item)} />)}
+      </ScrollView>}
       {!!term && <ScrollView horizontal style={{ maxHeight: 76 }} contentContainerStyle={{ gap: 12, padding: 8 }}>
         <Action label={t('catalog:all')} checked={!group} press={() => choose(undefined)} />
         {groups.map(key => <Action key={key} label={t(`catalog:${key}` as const)} checked={group === key} press={() => choose(key)} />)}
@@ -124,8 +152,8 @@ export function TVCatalog({ route, home, hub, actions }: { route: CatalogRoute; 
           onEndReached={() => { if (!pages.mixed && !pages.pending.length) pages.loadMore(); }}
           ListHeaderComponent={pages.previous.length ? <Action label={t('home:previous')} press={pages.loadPrevious} /> : null}
           ListFooterComponent={!pages.mixed && pages.more.length ? <Action label={t('home:more')} press={pages.loadMore} /> : null}
-          ListEmptyComponent={failed || pages.pending.length ? null : <Text className="text-secondary text-xl">
-            {t(term.includes('//') ? 'catalog:unsupportedLink' : search && !groups.length ? 'catalog:noSource' :
+          ListEmptyComponent={failed || pages.pending.length || matches.length || home.pending.length ? null : <Text className="text-secondary text-xl">
+            {t(term.includes('//') ? 'catalog:unsupportedLink' : search && !scope.selected.length ? 'catalog:selectSources' : search && !groups.length && !local ? 'catalog:noSource' :
               search && term.length === 1 && pages.targets.some(row => row.model.search?.shortTermHint) ? 'catalog:shortTerm' : 'home:empty')}</Text>}
           renderItem={({ item, target, index }) => <View style={{ paddingVertical: 10, paddingHorizontal: 8 }}>
             {target === 'Cell' ? <TVCard entry={item} shape={shape} actions={cardActions} first={index === 0 && !search} adjust={size} /> :

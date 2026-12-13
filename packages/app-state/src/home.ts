@@ -237,6 +237,30 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
   }
   function refresh() { setAttempt(i => i + 1); }
   const rows = useMemo(() => populateRows(layout.plans, current.pages, scope.merged), [layout.plans, current.pages, scope.merged]);
-  return { ...layout, rows, request, refresh, replace, key };
+  return { ...layout, rows, request, refresh, replace, key, scope, options };
 }
 export type LibraryHome = ReturnType<typeof useLibraryHome>;
+
+/** Search all signed-in accounts without fetching their home rails or changing the active library. */
+export function useSearchLibrary(home: LibraryHome, client: HomeClient, enabled: boolean): LibraryHome {
+  const { scope } = home;
+  const slots = scope.slots.filter(slot => enabled && !scope.merged && slot.slotId !== scope.activeSlotId &&
+    slot.enabled && slot.playable && !slot.isApiKeyAdmin && slot.capabilities.includes('search') && !scope.unavailable.includes(slot.slotId));
+  const key = JSON.stringify([home.key, slots]);
+  const [result, setResult] = useState<{ key: string; accounts: Map<string, Load> }>();
+  const results = result?.key === key ? result.accounts : undefined;
+  useEffect(() => {
+    let active = true;
+    for (const slot of slots) {
+      const put = (value: Load) => { if (active) setResult(prev => ({ key, accounts: new Map(prev?.key === key ? prev.accounts : []).set(slot.slotId, value) })); };
+      void client.presentation(slot.slotId, home.options).then(model => put({ model }), error => put({ error: reason(error) }));
+    }
+    return () => { active = false; };
+  }, [key, client]);
+  if (!slots.length) return home;
+  const extras = slots.flatMap(slot => { const model = results?.get(slot.slotId)?.model; return model ? [{ slot, model }] : []; });
+  return { ...home, key, accounts: [...home.accounts, ...extras],
+    pending: [...home.pending, ...slots.filter(slot => !results?.has(slot.slotId))],
+    failed: [...home.failed, ...slots.flatMap(slot => { const error = results?.get(slot.slotId)?.error; return error ? [{ ...slot, error }] : []; })],
+    views: [...home.views, ...extras.flatMap(account => account.model.library.views.map(view => ({ ...account, view })))] };
+}
