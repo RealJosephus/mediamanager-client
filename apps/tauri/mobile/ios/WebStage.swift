@@ -116,6 +116,56 @@ private func siteOrigin(_ url: URL?) -> String? {
     }
 }
 
+// The page world cannot call this handler. It accepts only hit-test data, never commands.
+@MainActor private final class PageTarget: NSObject, WKScriptMessageHandler {
+    static let world = WKContentWorld.world(name: "dev.mediamanager.hittest")
+    weak var owner: WebTab?
+
+    func install(_ controller: WKUserContentController) {
+        let script = """
+        (() => {
+          let timer, last = -Infinity;
+          function cancel() { clearTimeout(timer); }
+          function hit(event) {
+            if (!event.isTrusted) return;
+            const path = event.composedPath(), node = path.find(n => n instanceof Element);
+            if (!node || node.isContentEditable || node.closest('input,textarea,select') ||
+                !getSelection()?.isCollapsed) return;
+            const link = path.find(n => n.matches?.('a[href],area[href]'));
+            const media = path.find(n => n.matches?.('video,audio,img'));
+            if (link || media) return [String(link?.href || ''), String(media?.currentSrc || media?.src || '')];
+          }
+          function submit(parts) {
+            cancel();
+            if (!parts || performance.now() - last < 650) return;
+            last = performance.now();
+            window.webkit.messageHandlers.pageTarget.postMessage(parts);
+          }
+          addEventListener('contextmenu', event => {
+            const parts = hit(event);
+            if (parts) { event.preventDefault(); submit(parts); }
+          }, true);
+          addEventListener('touchstart', event => {
+            cancel();
+            const parts = event.touches.length === 1 && hit(event);
+            if (parts) timer = setTimeout(() => submit(parts), 520);
+          }, {capture:true, passive:true});
+          for (const name of ['touchend','touchcancel','touchmove','pagehide','scroll'])
+            addEventListener(name, cancel, {capture:true, passive:true});
+        })();
+        """
+        controller.add(self, contentWorld: Self.world, name: "pageTarget")
+        controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart,
+                                              forMainFrameOnly: false, in: Self.world))
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let owner, owner.view === message.webView, let parts = message.body as? [String],
+              parts.count == 2, parts.allSatisfy({ $0.utf8.count <= 32768 }) else { return }
+        owner.menu(link: URL(string: parts[0]), media: URL(string: parts[1]))
+    }
+}
+
 @MainActor private final class WebTab: NSObject, WKNavigationDelegate, WKUIDelegate {
     let profile: String
     let view: WKWebView
@@ -123,6 +173,19 @@ private func siteOrigin(_ url: URL?) -> String? {
     var requested: URL
     var popups: [String] = []
     private var contextMenu: [String: String]?
+    private var lastMenu: TimeInterval = 0
+
+    func menu(link: URL?, media: URL?) {
+        guard !crashed, !view.isLoading, !view.isHidden, view.isUserInteractionEnabled else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastMenu < 0.65 && contextMenu == nil { return }
+        var targets = contextMenu ?? [:]
+        if let link = webURL(link) { targets["link"] = link.absoluteString }
+        if let media = webURL(media) { targets["media"] = media.absoluteString }
+        guard !targets.isEmpty else { return }
+        lastMenu = now
+        contextMenu = targets
+    }
     private var findResult: [String: Any]?
     private var findRevision = 0
 
@@ -165,6 +228,8 @@ private func siteOrigin(_ url: URL?) -> String? {
         self.stage = stage
         requested = url
         let configuration = partition.configuration()
+        let target = PageTarget()
+        target.install(configuration.userContentController)
         if sites != nil { configuration.defaultWebpagePreferences.preferredContentMode = .desktop }
         if let source = initialization {
             guard source.utf8.count <= 16 * 1024 * 1024 else { throw NativePlaybackError("Script installation too large") }
@@ -173,6 +238,7 @@ private func siteOrigin(_ url: URL?) -> String? {
         }
         view = WKWebView(frame: .zero, configuration: configuration)
         super.init()
+        target.owner = self
         guard permits(url) else { throw NativePlaybackError("Address outside workspace") }
         view.navigationDelegate = self
         view.uiDelegate = self
@@ -214,6 +280,7 @@ private func siteOrigin(_ url: URL?) -> String? {
         view.stopLoading()
         view.navigationDelegate = nil
         view.uiDelegate = nil
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "pageTarget", contentWorld: PageTarget.world)
         view.removeFromSuperview()
     }
 
@@ -230,8 +297,7 @@ private func siteOrigin(_ url: URL?) -> String? {
 
     func webView(_ webView: WKWebView, contextMenuConfigurationForElement elementInfo: WKContextMenuElementInfo,
                  completionHandler: @escaping (UIContextMenuConfiguration?) -> Void) {
-        if let url = webURL(elementInfo.linkURL) { contextMenu = ["link": url.absoluteString] }
-        else { contextMenu = [:] }
+        menu(link: elementInfo.linkURL, media: nil)
         completionHandler(nil)
     }
 
@@ -258,6 +324,8 @@ private func siteOrigin(_ url: URL?) -> String? {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        contextMenu = nil
+        lastMenu = 0
         if findResult != nil { clearMatches() }
         if let url = webURL(webView.url) { stage?.applyFilter(self, url: url) }
     }

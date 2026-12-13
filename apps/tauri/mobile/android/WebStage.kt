@@ -4,7 +4,10 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -213,6 +216,91 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         val pending = ArrayList<String>()
         var contextMenu: JSONObject? = null
         private var findResult: JSONObject? = null
+        private var pressSerial = 0L
+        private var touchMedia: JSONObject? = null
+
+        private fun probeMedia(x: Float, y: Float, serial: Long) {
+            if (serial != pressSerial || crashed || suspended) return
+            val width = view.width
+            val height = view.height
+            if (width <= 0 || height <= 0 || !x.isFinite() || !y.isFinite()) return
+            // Use the child's own visual viewport, including its page scale when pinched.
+            view.evaluateJavascript("""
+                (() => {
+                  const viewport = window.visualViewport;
+                  const x = ${x / width} * (viewport?.width || innerWidth) + (viewport?.offsetLeft || 0);
+                  const y = ${y / height} * (viewport?.height || innerHeight) + (viewport?.offsetTop || 0);
+                  const node = document.elementFromPoint(x, y);
+                  if (!node || node.isContentEditable || node.closest('input,textarea,select')) return null;
+                  const media = node.closest('video,audio,img') ||
+                    document.elementsFromPoint(x,y).find(n => n.matches('video,audio'));
+                  if (!media) return null;
+                  return {media:media.currentSrc || media.src,link:node.closest('a[href]')?.href};
+                })()
+            """.trimIndent()) { raw ->
+                if (serial != pressSerial || crashed || suspended || raw == null || raw.length > 70000) return@evaluateJavascript
+                val result = runCatching { JSONObject(raw) }.getOrNull() ?: return@evaluateJavascript
+                val targets = JSONObject()
+                for (field in listOf("link", "media")) {
+                    result.optString(field).takeIf { allowed(it) }?.let { targets.put(field, it) }
+                }
+                if (targets.length() > 0) touchMedia = targets
+            }
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        private fun installMenu() {
+            view.setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        val serial = ++pressSerial
+                        touchMedia = null
+                        val x = event.x
+                        val y = event.y
+                        view.postDelayed({ probeMedia(x, y, serial) }, 160L)
+                    }
+                    MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> { pressSerial++; touchMedia = null }
+                    MotionEvent.ACTION_UP -> if (event.eventTime - event.downTime < 160L) pressSerial++
+                }
+                false
+            }
+            view.setOnLongClickListener {
+                if (crashed || suspended || loading) return@setOnLongClickListener false
+                val hit = view.hitTestResult ?: return@setOnLongClickListener false
+                if (hit.type == WebView.HitTestResult.EDIT_TEXT_TYPE) return@setOnLongClickListener false
+                val targets = touchMedia ?: JSONObject()
+                val address = hit.extra?.takeIf { allowed(it) }
+                when (hit.type) {
+                    WebView.HitTestResult.SRC_ANCHOR_TYPE -> if (address != null) targets.put("link", address)
+                    WebView.HitTestResult.IMAGE_TYPE -> if (address != null) targets.put("media", address)
+                    WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
+                        if (address != null) targets.put("media", address)
+                        val serial = pressSerial
+                        val source = view.url
+                        var delivered = false
+                        fun deliver() {
+                            if (delivered || serial != pressSerial || suspended || crashed || view.url != source) return
+                            delivered = true
+                            if (targets.length() > 0) contextMenu = targets
+                        }
+                        val handler = Handler(Looper.getMainLooper()) { reply ->
+                            if (!delivered) {
+                                reply.data.getString("url")?.takeIf { allowed(it) }?.let { targets.put("link", it) }
+                                reply.data.getString("src")?.takeIf { allowed(it) }?.let { targets.put("media", it) }
+                                deliver()
+                            }
+                            true
+                        }
+                        view.requestFocusNodeHref(handler.obtainMessage())
+                        view.postDelayed({ deliver() }, 300)
+                        return@setOnLongClickListener true
+                    }
+                }
+                if (targets.length() == 0) return@setOnLongClickListener false
+                contextMenu = targets
+                true
+            }
+        }
 
         fun clearMatches() {
             view.setFindListener(null)
@@ -278,17 +366,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 builtInZoomControls = true
                 displayZoomControls = false
             }
-            view.setOnLongClickListener {
-                val hit = view.hitTestResult ?: return@setOnLongClickListener false
-                val address = hit.extra?.takeIf { allowed(it) } ?: return@setOnLongClickListener false
-                val field = when (hit.type) {
-                    WebView.HitTestResult.SRC_ANCHOR_TYPE -> "link"
-                    WebView.HitTestResult.IMAGE_TYPE, WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> "media"
-                    else -> return@setOnLongClickListener false
-                }
-                contextMenu = JSONObject().put(field, address)
-                true
-            }
+            installMenu()
             view.webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(web: WebView, request: WebResourceRequest): Boolean =
                     request.isForMainFrame && !permits(request.url.toString())
@@ -308,6 +386,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 override fun onPageStarted(web: WebView, url: String, icon: Bitmap?) {
                     if (sites != null && !permits(url)) { web.stopLoading(); return }
                     if (findResult != null) clearMatches()
+                    pressSerial++; touchMedia = null
                     loading = true; contextMenu = null; document = url
                 }
                 override fun onPageFinished(web: WebView, url: String) {
@@ -401,6 +480,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         }
 
         fun close() {
+            pressSerial++; touchMedia = null
             if (!crashed) {
                 transfers[profile]?.detach(view)
                 view.stopLoading()
