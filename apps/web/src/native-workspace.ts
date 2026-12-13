@@ -1,7 +1,7 @@
 import { bookFormat, bookPreferences } from '@mediamanager/app-state/reading';
 import { invoke } from '@tauri-apps/api/core';
 import { createPluginRuntimeRegistry } from '@mediamanager/host-core';
-import { viewportMedia } from './viewport-media';
+import { viewportMedia, type PagePresentation } from './viewport-media';
 import { createWebEngine, type WebPresentation } from '@mediamanager/host-core/web-engine';
 import type { ScriptServices } from '@mediamanager/host-core/web-scripts';
 import { scriptHttp } from './native-script-http';
@@ -150,6 +150,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
         const engine = stage && capabilities && await createWebEngine({
           frames: video && media ? { ...video.frames, initialization: media.initialization + '\n' + video.frames.initialization } : undefined,
           viewportPolicy,
+          onFullscreen: media?.native,
           defaultContentMode: Math.min(screen.width, screen.height) < 600 ? 'mobile' : 'desktop',
           request: stage.request,
           namedProfiles: capabilities.namedProfiles,
@@ -179,7 +180,12 @@ export async function nativeWorkspaces(host: LibraryHost) {
             if (media) await media.present(next, update);
             else await update();
           },
-          mediaBlocked: media?.blocked,
+          pageState: media?.inspect,
+          async pageBack(state: PagePresentation) {
+            if (await media?.back(state) === 'native' && state.fullscreen && stage) {
+              await stage.request({ operation: 'exitFullscreen', tabId: state.tabId });
+            }
+          },
           downloadTarget: engine?.downloadTarget,
           async resume() {
             if (!stage) throw Error('This stage has closed');

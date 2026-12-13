@@ -4,6 +4,7 @@ mod data;
 mod downloads;
 mod filters;
 mod find;
+mod fullscreen;
 mod headers;
 mod menu;
 use serde::Deserialize;
@@ -107,6 +108,9 @@ pub(super) enum Request {
         pause_media: bool,
     },
     Read {
+        tab_id: String,
+    },
+    ExitFullscreen {
         tab_id: String,
     },
     Navigate {
@@ -267,6 +271,8 @@ fn named_stores() -> bool {
 struct Events {
     tab_id: String,
     document: Option<String>,
+    #[cfg(target_os = "linux")]
+    fullscreen: bool,
     title: String,
     loading: bool,
     popups: Vec<String>,
@@ -369,6 +375,9 @@ impl Tab {
             let _ = self.view.set_visible(false);
             return Ok(());
         }
+        if self.fullscreen() == Some(true) {
+            let _ = self.exit_fullscreen();
+        }
         if pause_media {
             self.suspend(true)?;
         }
@@ -393,6 +402,8 @@ struct SystemWebViewBackend {
     partitions: HashMap<String, Partition>,
     transfers: HashMap<String, downloads::Transfers>,
     visible: Option<String>,
+    covered: bool,
+    fullscreen: Option<fullscreen::WindowLease>,
     scope: Option<String>,
     #[cfg(target_os = "linux")]
     layer: Option<gtk::Fixed>,
@@ -430,6 +441,8 @@ fn profile_dir(window: &WebviewWindow, key: &str) -> Result<PathBuf, String> {
 
 impl SystemWebViewBackend {
     fn detach_viewport(&mut self) {
+        self.fullscreen = None;
+        self.covered = false;
         self.visible = None;
         #[cfg(target_os = "linux")]
         if let Some(layer) = &self.layer {
@@ -656,11 +669,28 @@ impl SystemWebViewBackend {
         };
         #[cfg(target_os = "linux")]
         let view = {
-            use webkit2gtk::WebViewExt;
+            use webkit2gtk::{SettingsExt, WebViewExt};
             use wry::{WebViewBuilderExtUnix, WebViewExtUnix};
             let view = builder
                 .build_gtk(self.layer.as_ref().ok_or("No web layer")?)
                 .map_err(error)?;
+            if let Some(settings) = view.webview().settings() {
+                settings.set_enable_fullscreen(true);
+            }
+            let enter = events.clone();
+            let parent = window.clone();
+            view.webview().connect_enter_fullscreen(move |_| {
+                enter.borrow_mut().fullscreen = true;
+                fullscreen::changed(&parent);
+                true
+            });
+            let leave = events.clone();
+            let parent = window.clone();
+            view.webview().connect_leave_fullscreen(move |_| {
+                leave.borrow_mut().fullscreen = false;
+                fullscreen::changed(&parent);
+                true
+            });
             let terminated = events.clone();
             view.webview().connect_web_process_terminated(move |_, _| {
                 terminated.borrow_mut().crashed = true;
@@ -672,6 +702,7 @@ impl SystemWebViewBackend {
         #[cfg(windows)]
         {
             use webview2_com::{
+                ContainsFullScreenElementChangedEventHandler,
                 Microsoft::Web::WebView2::Win32::{
                     COREWEBVIEW2_PROCESS_FAILED_KIND,
                     COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
@@ -689,6 +720,15 @@ impl SystemWebViewBackend {
             let terminated = events.clone();
             unsafe {
                 let web = view.controller().CoreWebView2().map_err(error)?;
+                let parent = window.clone();
+                web.add_ContainsFullScreenElementChanged(
+                    &ContainsFullScreenElementChangedEventHandler::create(Box::new(move |_, _| {
+                        fullscreen::changed(&parent);
+                        Ok(())
+                    })),
+                    &mut 0,
+                )
+                .map_err(error)?;
                 web.add_ProcessFailed(
                     &ProcessFailedEventHandler::create(Box::new(move |_, args| {
                         if let Some(args) = args {
@@ -733,6 +773,25 @@ impl SystemWebViewBackend {
             .ok_or_else(|| "No such web viewport".into())
     }
 
+    fn read(&mut self, window: &WebviewWindow, id: &str) -> Reply {
+        let tab = self.tab(id)?;
+        let mut reply = tab.snapshot()?;
+        if self.visible.as_deref() != Some(id) || self.covered {
+            return Ok(reply);
+        }
+        if let Some(active) = tab.fullscreen() {
+            reply["nativeFullscreen"] = json!(active);
+            if active && self.fullscreen.is_none() {
+                self.fullscreen = Some(fullscreen::WindowLease::enter(window)?);
+                #[cfg(not(target_os = "macos"))]
+                self.present(window, Some(id.to_owned()), None, false)?;
+            } else if !active {
+                self.fullscreen = None;
+            }
+        }
+        Ok(reply)
+    }
+
     fn present(
         &mut self,
         window: &WebviewWindow,
@@ -751,13 +810,37 @@ impl SystemWebViewBackend {
                 self.tab(&id)?.hide(false)?;
                 self.detach_viewport();
                 self.visible = Some(id);
+                self.covered = true;
                 // focus_parent() targets the platform container. The sibling panel owns the
                 // dialog, keyboard shortcuts and accessibility focus while the page is covered.
                 let _ = AsRef::<tauri::Webview>::as_ref(window).set_focus();
                 return Ok(Value::Null);
             }
-            let bounds = bounds.ok_or("Missing viewport bounds")?;
+            self.covered = false;
             let screen = window.inner_size().map_err(error)?;
+            if self.fullscreen.is_some() && self.tab(&id)?.fullscreen() == Some(true) {
+                // AppKit owns both hierarchy and geometry during the fullscreen transition.
+                if cfg!(target_os = "macos") {
+                    return Ok(Value::Null);
+                }
+                let tab = self.tab(&id)?;
+                #[cfg(target_os = "linux")]
+                if let Some(layer) = &self.layer {
+                    use gtk::prelude::*;
+                    layer.set_margin_start(0);
+                    layer.set_margin_top(0);
+                }
+                if screen.width > 0 && screen.height > 0 {
+                    tab.view
+                        .set_bounds(wry::Rect {
+                            position: wry::dpi::PhysicalPosition::new(0, 0).into(),
+                            size: wry::dpi::PhysicalSize::new(screen.width, screen.height).into(),
+                        })
+                        .map_err(error)?;
+                }
+                return Ok(Value::Null);
+            }
+            let bounds = bounds.ok_or("Missing viewport bounds")?;
             #[cfg(target_os = "linux")]
             let bounds = {
                 use gtk::prelude::*;
@@ -937,7 +1020,12 @@ impl SystemWebViewBackend {
                 occluded,
                 pause_media,
             } => return self.present(window, tab_id.filter(|_| !pause_media), bounds, occluded),
-            Read { tab_id } => return self.tab(&tab_id)?.snapshot(),
+            Read { tab_id } => return self.read(window, &tab_id),
+            ExitFullscreen { tab_id } => {
+                if self.visible.as_ref() == Some(&tab_id) && !self.covered {
+                    self.tab(&tab_id)?.exit_fullscreen()?;
+                }
+            }
             Authentication { tab_id } => {
                 let tab = self.tab(&tab_id)?;
                 if tab.events.borrow().crashed {

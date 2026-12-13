@@ -15,6 +15,7 @@ export interface WebEngineTransport {
   dataRemoval?: WebDataRemoval;
   documentScripts?(profile: WebEngineProfile, store: ScopedStorage): Promise<ScriptProfile>;
   viewportPolicy?: ViewportPolicy;
+  onFullscreen?(tabId: string, native?: boolean): void;
   frames?: {
     initialization: string;
     inspect(tabId: string): Promise<WebEngineTabViewport['video']>;
@@ -437,10 +438,12 @@ export async function createWebEngine(transport: WebEngineTransport) {
     },
     async readTab(tabId) {
       const old = tab(tabId);
-      const { popups, contextMenu, ...state } = await transport.request<{
+      const { popups, contextMenu, nativeFullscreen, ...state } = await transport.request<{
+        nativeFullscreen?: boolean;
         popups: string[]; contextMenu?: { link?: string; media?: string };
       } &
         Pick<WebEngineTabViewport, 'matches' | 'url' | 'title' | 'loading' | 'canGoBack' | 'canGoForward' | 'crashed'>>({ operation: 'read', tabId });
+      if (tabs.get(tabId) === old) transport.onFullscreen?.(tabId, !state.crashed ? nativeFullscreen : false);
       // Disconnected controllers may return their initial URL, a blank document
       // or stale popups. Restore only the last trusted top-level navigation.
       const view = state.crashed

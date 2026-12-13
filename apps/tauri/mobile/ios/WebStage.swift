@@ -80,6 +80,7 @@ private func siteOrigin(_ url: URL?) -> String? {
         config.allowsInlineMediaPlayback = true
         config.allowsPictureInPictureMediaPlayback = false
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        if #available(iOS 15.4, *) { config.preferences.isElementFullscreenEnabled = true }
         if #available(iOS 18.4, *) { config.webExtensionController = extensions as? WKWebExtensionController }
         return config
     }
@@ -258,10 +259,29 @@ private func siteOrigin(_ url: URL?) -> String? {
         view.allowsBackForwardNavigationGestures = false
         view.scrollView.contentInsetAdjustmentBehavior = .never
         view.isHidden = true
+        if #available(iOS 16.0, *) {
+            fullscreenObservation = view.observe(\.fullscreenState) { [weak self] _, _ in
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.stage?.displayChanged(self)
+                }
+            }
+        }
+    }
+
+    private var fullscreenObservation: NSKeyValueObservation?
+    var ownsDisplay: Bool {
+        if #available(iOS 16.0, *) { return view.fullscreenState != .notInFullscreen }
+        return stage?.movedByWebKit(self) == true
+    }
+
+    func exitFullscreen() {
+        view.closeAllMediaPresentations(completionHandler: nil)
     }
 
     private var suspended = false
     func cover() {
+        if ownsDisplay { exitFullscreen() }
         view.endEditing(true)
         view.isUserInteractionEnabled = false
         view.accessibilityElementsHidden = true
@@ -289,6 +309,8 @@ private func siteOrigin(_ url: URL?) -> String? {
     }
 
     func close() {
+        fullscreenObservation = nil
+        exitFullscreen()
         hide()
         view.stopLoading()
         view.navigationDelegate = nil
@@ -303,6 +325,7 @@ private func siteOrigin(_ url: URL?) -> String? {
                 "title": String((view.title ?? "").prefix(512)), "loading": view.isLoading,
                 "canGoBack": view.canGoBack, "canGoForward": view.canGoForward,
                 "crashed": crashed, "popups": popups]
+        if #available(iOS 16.0, *) { state["nativeFullscreen"] = !crashed && ownsDisplay }
         if let contextMenu { state["contextMenu"] = contextMenu }
         if let findResult { state["matches"] = findResult }
         return state
@@ -314,7 +337,11 @@ private func siteOrigin(_ url: URL?) -> String? {
         completionHandler(nil)
     }
 
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { crashed = true }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        crashed = true
+        exitFullscreen()
+        stage?.displayChanged(self)
+    }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
@@ -340,6 +367,7 @@ private func siteOrigin(_ url: URL?) -> String? {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if ownsDisplay { exitFullscreen() }
         contextMenu = nil
         lastMenu = 0
         if findResult != nil { clearMatches() }
@@ -468,16 +496,34 @@ private func siteOrigin(_ url: URL?) -> String? {
         return tab
     }
 
+    fileprivate func movedByWebKit(_ tab: WebTab) -> Bool {
+        guard let visible, tabs[visible] === tab, let parent = panel?.superview else { return false }
+        return tab.view.superview !== parent
+    }
+
+    private var lastBounds: WebStageRequest.Bounds?
+    fileprivate func displayChanged(_ tab: WebTab) {
+        guard let visible, tabs[visible] === tab else { return }
+        if !tab.ownsDisplay, !tab.crashed, let bounds = lastBounds {
+            try? present(visible, bounds: bounds)
+        }
+        panel?.evaluateJavaScript("window.dispatchEvent(new Event('host-web-display'))", completionHandler: nil)
+    }
+
     private func present(_ key: String, bounds: WebStageRequest.Bounds?, occluded: Bool = false) throws {
         if let old = visible, old != key { tabs[old]?.hide(); visible = nil }
         if key.isEmpty { return }
         if occluded {
+            lastBounds = nil
             try tab(key).cover()
             visible = key
             return
         }
         guard let panel, let parent = panel.superview, let bounds else { throw NativePlaybackError("Missing web viewport") }
         let tab = try tab(key)
+        lastBounds = bounds
+        // WebKit temporarily moves the view into its own fullscreen window.
+        if tab.ownsDisplay { return }
         let scale = panel.window?.screen.scale ?? UIScreen.main.scale
         let rect = CGRect(x: CGFloat(bounds.x) / scale, y: CGFloat(bounds.y) / scale,
                           width: CGFloat(bounds.width) / scale, height: CGFloat(bounds.height) / scale).intersection(panel.bounds)
@@ -560,6 +606,8 @@ private func siteOrigin(_ url: URL?) -> String? {
             item.view.load(URLRequest(url: url))
         case "present":
             try present(request.pauseMedia == true ? "" : key, bounds: request.bounds, occluded: request.occluded == true)
+        case "exitFullscreen":
+            if visible == key { try tab(key).exitFullscreen() }
         case "read":
             completion(.success(try tab(key).snapshot()))
             return

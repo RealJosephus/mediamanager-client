@@ -1,4 +1,6 @@
 import { useBackAction } from '@mediamanager/app-state/back-stack';
+import type { PagePresentation } from './viewport-media';
+import { useWindowAppearance } from './window-appearance';
 import type { DownloadBook } from './local-reader';
 import { Icon } from './transport';
 import { Modal } from './modal';
@@ -99,7 +101,7 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, onRe
   const [prompts, setPrompts] = useState<{ prompt: ScriptPrompt; answer(value: boolean): void }[]>([]);
   const question = prompts[0];
   const paused = useRef(false), opener = useRef<HTMLElement | null>(null);
-  const [blockedMedia, setBlockedMedia] = useState<string>();
+  const [page, setPage] = useState<PagePresentation>();
   const viewport = useRef<HTMLDivElement>(null);
   const owner = useRef<ActiveWorkspace | undefined>(undefined);
   const lifetime = useRef<AbortController | undefined>(undefined);
@@ -122,12 +124,12 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, onRe
           const next = action ? await active.session.executeAction(action.id, { ...action.payload, ...data })
             : await active.session.getSnapshot();
           if (!signal.aborted && !paused.current) {
-            if (next.activeTabId && !next.controls?.panel && active.mediaBlocked) {
-              const tabId = next.activeTabId;
-              void active.mediaBlocked(tabId).then(blocked => {
-                if (!signal.aborted && !paused.current) setBlockedMedia(blocked ? tabId : undefined);
+            const tab = next.tabs.find(row => row.tabId === next.activeTabId);
+            if (tab && !tab.crashed && !tab.loading && !next.controls?.panel && active.pageState) {
+              void active.pageState(tab.tabId).then(value => {
+                if (value && !signal.aborted && !paused.current && owner.current === active) setPage(value);
               });
-            }
+            } else setPage(undefined);
             if (action) setError('');
             setSnapshot(next);
             succeeded = true;
@@ -144,6 +146,7 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, onRe
     }
     dispatch.current = enqueue;
     refresh.current = () => enqueue();
+    window.addEventListener('host-web-display', () => refresh.current(), { signal });
     const authorize: ScriptServices['confirm'] = (prompt, source) => new Promise(resolve => {
       if (signal.aborted || source.aborted) { resolve(false); return; }
       function cancel() { answer(false); }
@@ -168,6 +171,10 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, onRe
   const tab = snapshot?.tabs.find(item => item.tabId === tabId);
   useEffect(() => { openShaders(current => current === tabId ? current : undefined); }, [tabId]);
   const shaderTarget = tabId && tab?.video?.target === 'webgpu-canvas' ? owner.current?.shaderTarget?.(tabId) : undefined;
+  const activePage = !suspended && !leaving && !tab?.crashed && !tab?.loading && page?.tabId === tabId ? page : undefined;
+  const fullscreen = !!activePage?.fullscreen;
+  useWindowAppearance(!suspended && !leaving ? fullscreen ? 'video' : 'canvas' : undefined, fullscreen,
+    { edgeLocked: fullscreen || !!activePage?.theater, orientation: activePage?.orientation });
   const airspace = useHostAirspace(owner.current, viewport, leaving || tab?.crashed ? undefined : tabId,
     !!(panel || confirm || question), suspended);
   useLayoutEffect(() => {
@@ -248,7 +255,19 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, onRe
     finally { lifetime.current?.abort(); onLeave(); }
   }
   const chrome = ui?.chrome;
-  useBackAction('workspace', !suspended && !leaving ? () => chrome?.back ? run(chrome.back) : leave() : undefined);
+  useBackAction('workspace', !suspended && !leaving ? async () => {
+    const active = owner.current;
+    const state = !panel && tabId && active?.pageState && (await active.pageState(tabId) ?? activePage);
+    if (active !== owner.current || paused.current) return;
+    if (state && (state.fullscreen || state.controls || state.theater)) {
+      try { await active?.pageBack(state); }
+      catch (reason) { setError(String(reason)); }
+      refresh.current();
+      return;
+    }
+    if (chrome?.back) await run(chrome.back);
+    else await leave();
+  } : undefined);
   const panelBody = panel && <>
     <div className="workspace-actions"><Controls actions={panel.actions} run={run} /></div>
     {panel.forms?.map(form => <Fields key={form.key} form={form} run={run} />)}
@@ -258,7 +277,7 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, onRe
     </div>)}
     {!panel.rows.length && panel.empty && <p>{panel.empty}</p>}
   </>;
-  return <main className="workspace" hidden={suspended} inert={suspended} style={suspended ? { display: 'none' } : style}>
+  return <main className="workspace" data-page-fullscreen={fullscreen || undefined} hidden={suspended} inert={suspended} style={suspended ? { display: 'none' } : style}>
     {snapshot && chrome ? <WorkspaceToolbar snapshot={snapshot} chrome={chrome} run={run} leave={() => void leave()}
       panelBody={panelBody} error={error} suspended={suspended} viewport={viewport}
       openShader={() => openShaders(tabId)} /> :
@@ -275,8 +294,8 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, onRe
       </>}
     {error && <p role="alert">{error}</p>}
     {airspace.failed && <p role="alert">Could not restore the page. <button onClick={airspace.retry}>Retry</button></p>}
-    {tabId && blockedMedia === tabId && !panel && <button onClick={() => {
-      void owner.current?.mediaBlocked?.(tabId, true).then(blocked => { if (!blocked) setBlockedMedia(undefined); });
+    {tabId && activePage?.blocked && !panel && <button onClick={() => {
+      void owner.current?.pageState?.(tabId, true).then(value => { if (value) setPage(value); });
     }}>Continue media</button>}
     {question && !suspended && <Modal alert className="workspace-prompt" onCancel={() => question.answer(false)}
       title={question.prompt.install ? 'Install a page script?' : 'Allow a script connection?'}>

@@ -15,20 +15,22 @@ const colors = {
   sepia: '#ECE8DF', administration: '#F5F5F7',
 } as const;
 type Surface = keyof typeof colors;
-type Appearance = { surface: Surface; hidden: boolean };
-type WindowState = { enabled: boolean; light: boolean; hidden: boolean; rtl: boolean };
+type PresentationOptions = { edgeLocked?: boolean; orientation?: 'portrait' | 'landscape' };
+type Appearance = { surface: Surface; hidden: boolean } & PresentationOptions;
+type WindowState = PresentationOptions & { enabled: boolean; light: boolean; hidden: boolean; rtl: boolean };
 const surfaces = new Set<Appearance>();
 let schedule: (() => void) | undefined;
 
-export function useWindowAppearance(surface?: Surface, hidden = false) {
+export function useWindowAppearance(surface?: Surface, hidden = false, options: PresentationOptions = {}) {
+  const { orientation, edgeLocked } = options;
   const active = useForeground();
   useLayoutEffect(() => {
     if (!active || !surface) return;
-    const appearance = { surface, hidden };
+    const appearance = { surface, hidden, orientation, edgeLocked };
     surfaces.add(appearance);
     schedule?.();
     return () => { surfaces.delete(appearance); schedule?.(); };
-  }, [active, surface, hidden]);
+  }, [active, surface, hidden, orientation, edgeLocked]);
 }
 
 // A live inset always wins over a delayed playback sample, including when a bar goes away.
@@ -65,11 +67,14 @@ export function connectWindowAppearance(apply?: (state: WindowState) => Promise<
   function sync() {
     scheduled = false;
     if (!alive) return;
-    const { surface, hidden } = [...surfaces].at(-1) ?? { surface: 'canvas', hidden: false };
+    const { surface, hidden, orientation, edgeLocked }: Appearance =
+      [...surfaces].at(-1) ?? { surface: 'canvas', hidden: false };
     if (meta && meta.content !== colors[surface]) meta.content = colors[surface];
     if (!apply) return;
     const light = surface === 'light' || surface === 'sepia' || surface === 'administration';
-    const state = { enabled: !composing && !!backStack.top, light, hidden, rtl: root.dir === 'rtl' };
+    const state: WindowState = { enabled: !composing && !!backStack.top, light, hidden, rtl: root.dir === 'rtl' };
+    if (orientation && hidden) state.orientation = orientation;
+    if (edgeLocked) state.edgeLocked = true;
     const key = JSON.stringify(state);
     if (key === sent) return;
     sent = key;

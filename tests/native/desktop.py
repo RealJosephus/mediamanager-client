@@ -160,6 +160,15 @@ class Page(BaseHTTPRequestHandler):
                 blob.href = URL.createObjectURL(new Blob(['first', new Uint8Array(131072), 'last']));
                 document.body.appendChild(blob);
             } else {
+                const full = document.createElement('button');
+                full.textContent = 'Fullscreen';
+                full.style.cssText = 'position:fixed;bottom:0;left:0;width:120px;height:60px';
+                full.onclick = () => {
+                    if (document.fullscreenElement || document.webkitFullscreenElement)
+                        (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+                    else (document.body.requestFullscreen || document.body.webkitRequestFullscreen).call(document.body);
+                };
+                document.body.appendChild(full);
                 localStorage.marker = 'shared';
                 document.cookie = 'login=local; SameSite=Strict; Path=/';
                 history.pushState({}, '', '/spa');
@@ -201,6 +210,22 @@ def exercise_workspace():
             wait_for("Isolated WebKitGTK page did not render", green_pixel)
             command("xdotool", "windowsize", "--sync", window, "860", "510")
             wait_for("Child view did not resize with the workspace", lambda: geometry()[2:] == (860, 510) and green_pixel())
+            def toggle_page():
+                x, y, _, h = geometry()
+                command("xdotool", "mousemove", str(x + 76), str(y + h - 26), "click", "1")
+
+            def browser_fullscreen():
+                if "_NET_WM_STATE_FULLSCREEN" not in command("xprop", "-id", window, "_NET_WM_STATE"):
+                    return False
+                x, y, w, _ = geometry()
+                top = ImageGrab.grab().getpixel((x + w // 2, y + 8))[:3]
+                return top[1] > 170 and max(top[0], top[2]) < 65
+
+            toggle_page()
+            wait_for("Page fullscreen left an inset or failed to resize the host", browser_fullscreen)
+            toggle_page()
+            wait_for("Page fullscreen failed to restore the prior host size",
+                     lambda: geometry()[2:] == (860, 510) and green_pixel())
             x, y, w, h = geometry()
             command("xdotool", "mousemove", str(x + w // 2), str(y + h // 2), "click", "1")
             wait_for("Popup did not open in a child tab sharing the profile", magenta_pixel)

@@ -46,3 +46,7 @@
   .workspace button { min-height: 40px; }
   .native-header .workspace-entry { padding-inline: 10px; }
 }
+
+.workspace[data-page-fullscreen] { background: black; padding: 0; }
+.workspace[data-page-fullscreen] > :is(.space-bar, .tree-line, .space-find, header, nav) { display: none; }
+.workspace[data-page-fullscreen] .workspace-surface { position: absolute; inset: 0; border: 0; }

@@ -7,6 +7,11 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.graphics.Color
+import android.view.KeyEvent
+import android.widget.FrameLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -404,6 +409,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 }
                 override fun onPageStarted(web: WebView, url: String, icon: Bitmap?) {
                     if (sites != null && !permits(url)) { web.stopLoading(); return }
+                    exitFullscreen()
                     if (findResult != null) clearMatches()
                     pressSerial++; touchMedia = null
                     loading = true; contextMenu = null; document = url
@@ -414,6 +420,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 }
                 override fun onRenderProcessGone(web: WebView, detail: RenderProcessGoneDetail): Boolean {
                     crashed = true
+                    exitFullscreen(false)
                     loading = false
                     transfers[profile]?.detach(web)
                     destroy(web)
@@ -421,6 +428,8 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 }
             }
             view.webChromeClient = object : WebChromeClient() {
+                override fun onShowCustomView(content: View, callback: WebChromeClient.CustomViewCallback) = enterFullscreen(content, callback)
+                override fun onHideCustomView() = exitFullscreen(false)
                 override fun onCreateWindow(source: WebView, dialog: Boolean, gesture: Boolean, result: Message): Boolean {
                     if (!gesture || pending.size >= 8 || popups.size >= 8 || !allows(profile, source.url ?: requested, true)) return false
                     val transport = result.obj as? WebView.WebViewTransport ?: return false
@@ -476,9 +485,75 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             view.loadUrl(requested)
         }
 
+        private var fullscreenLayer: FrameLayout? = null
+        private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
+
+        private fun changed() {
+            panel.post {
+                if (!host.isDestroyed) panel.evaluateJavascript("window.dispatchEvent(new Event('host-web-display'))", null)
+            }
+        }
+
+        private fun enterFullscreen(content: View, callback: WebChromeClient.CustomViewCallback) {
+            val parent = host.window.decorView as? ViewGroup
+            if (crashed || fullscreenLayer != null || parent == null || tabs[visible] !== this ||
+                view.alpha == 0f || content.parent != null) {
+                callback.onCustomViewHidden()
+                return
+            }
+            val layer = FrameLayout(host)
+            layer.setBackgroundColor(Color.BLACK)
+            layer.isClickable = true
+            val fill = ViewGroup.LayoutParams.MATCH_PARENT
+            ViewCompat.setOnApplyWindowInsetsListener(layer) { _, insets ->
+                val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+                val x = maxOf(cutout.left, cutout.right)
+                val y = maxOf(cutout.top, cutout.bottom)
+                layer.setPadding(x, y, x, y)
+                insets
+            }
+            try {
+                layer.addView(content, FrameLayout.LayoutParams(fill, fill))
+                parent.addView(layer, ViewGroup.LayoutParams(fill, fill))
+                fullscreenCallback = callback
+                fullscreenLayer = layer
+                ViewCompat.requestApplyInsets(layer)
+                content.requestFocus()
+                layer.setOnKeyListener { _, key, event ->
+                    if (key != KeyEvent.KEYCODE_BUTTON_B) false else {
+                        if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                            panel.evaluateJavascript("window.dispatchEvent(new Event('host-back'))", null)
+                        }
+                        true
+                    }
+                }
+                changed()
+            } catch (_: RuntimeException) {
+                layer.removeAllViews()
+                parent.removeView(layer)
+                fullscreenLayer = null
+                fullscreenCallback = null
+                callback.onCustomViewHidden()
+            }
+        }
+
+        fun exitFullscreen(notify: Boolean = true) {
+            val layer = fullscreenLayer ?: return
+            val callback = fullscreenCallback
+            fullscreenLayer = null
+            fullscreenCallback = null
+            layer.setOnKeyListener(null)
+            ViewCompat.setOnApplyWindowInsetsListener(layer, null)
+            layer.removeAllViews()
+            (layer.parent as? ViewGroup)?.removeView(layer)
+            if (notify && !crashed) runCatching { callback?.onCustomViewHidden() }
+            changed()
+        }
+
         private var suspended = false
         fun cover() {
             if (crashed) return
+            exitFullscreen()
             view.clearFocus()
             view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             // Keep the document visible to the engine. There must be no hit-test area on the panel.
@@ -510,6 +585,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         }
 
         fun close() {
+            exitFullscreen()
             pressSerial++; touchMedia = null
             if (!crashed) {
                 transfers[profile]?.detach(view)
@@ -523,6 +599,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             put("title", if (crashed) "" else view.title?.take(512) ?: "")
             put("loading", loading)
             put("crashed", crashed)
+            put("nativeFullscreen", fullscreenLayer != null)
             put("canGoBack", !crashed && view.canGoBack())
             put("canGoForward", !crashed && view.canGoForward())
             put("popups", JSONArray(pending))
@@ -623,6 +700,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             }
             "read" -> return tabs.getValue(key).snapshot()
             "authentication" -> return tab().authentication()
+            "exitFullscreen" -> if (visible == key) tab().exitFullscreen()
             "navigate" -> {
                 val url = data.getString("url")
                 require(tab().permits(url))

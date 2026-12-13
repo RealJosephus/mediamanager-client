@@ -9,7 +9,10 @@ private struct TrackArgs: Decodable { let revision: UInt64; let subtitle: Bool; 
 private struct RenditionArgs: Decodable { let revision: UInt64; let id: UInt32 }
 private struct SeekArgs: Decodable { let seconds: Double }
 private struct FullscreenArgs: Decodable { let enabled: Bool }
-private struct NavigationArgs: Decodable { let enabled: Bool; let light: Bool; let hidden: Bool; let rtl: Bool }
+private struct NavigationArgs: Decodable { let enabled: Bool; let light: Bool; let hidden: Bool; let rtl: Bool
+    let edgeLocked: Bool?
+    let orientation: String?
+}
 private struct NetworkMediaArgs: Decodable { let url: String; let title: String; let seconds: Double; let paused: Bool; let protectedContent: Bool?; let mediaReferrer: String?; let sourcePluginId: String? }
 private struct MaskArgs: Decodable { let revision: UInt64; let update: String }
 private struct FilterArgs: Decodable { let revision: UInt64; let request: String }
@@ -66,7 +69,44 @@ final class PlaybackPlugin: Plugin {
         if web?.window == nil || web?.window?.windowScene === scene { releaseSurface() }
     }
 
+    @MainActor private var previousOrientation: UIInterfaceOrientationMask?
+    @MainActor private var requestedOrientation: UIInterfaceOrientationMask?
+
+    @MainActor private func updateOrientation(_ value: String?) {
+        guard #available(iOS 16.0, *), UIDevice.current.userInterfaceIdiom == .phone,
+              let scene = web?.window?.windowScene, scene.session.role == .windowApplication,
+              scene.activationState == .foregroundActive else { return }
+        let target: UIInterfaceOrientationMask
+        if let value, value == "landscape" || value == "portrait" {
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *), scene.effectiveGeometry.isInterfaceOrientationLocked { return }
+            #endif
+            target = value == "landscape" ? .landscape : .portrait
+            if requestedOrientation == target { return }
+            if previousOrientation == nil {
+                switch scene.interfaceOrientation {
+                case .landscapeLeft: previousOrientation = .landscapeLeft
+                case .landscapeRight: previousOrientation = .landscapeRight
+                case .portraitUpsideDown: previousOrientation = .portraitUpsideDown
+                case .portrait: previousOrientation = .portrait
+                default: return
+                }
+            }
+            requestedOrientation = target
+        } else {
+            guard let restore = previousOrientation else { return }
+            previousOrientation = nil
+            requestedOrientation = nil
+            target = restore
+        }
+        // UIKit arbitrates the request against the current scene and supported orientations.
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { _ in }
+    }
+
     @MainActor private func releaseSurface() {
+        updateOrientation(nil)
+        previousOrientation = nil
+        requestedOrientation = nil
         if let gesture = backGesture { gesture.view?.removeGestureRecognizer(gesture) }
         backGesture = nil
         if let host = web?.window?.rootViewController, let style = savedInterfaceStyle {
@@ -312,13 +352,14 @@ final class PlaybackPlugin: Plugin {
                 }
                 let gesture = self.backGesture ?? UIScreenEdgePanGestureRecognizer(target: self, action: #selector(self.edgeBack(_:)))
                 gesture.edges = args.rtl ? .right : .left
-                gesture.isEnabled = args.enabled
+                gesture.isEnabled = args.enabled && args.edgeLocked != true
                 if gesture.view !== parent { parent.addGestureRecognizer(gesture) }
                 self.backGesture = gesture
                 if self.savedInterfaceStyle == nil { self.savedInterfaceStyle = host.overrideUserInterfaceStyle }
                 // The window controller inherits UIKit's adaptive status bar style.
                 host.overrideUserInterfaceStyle = args.light ? .light : .dark
                 host.setNeedsStatusBarAppearanceUpdate()
+                self.updateOrientation(args.hidden ? args.orientation : nil)
                 try self.setBarsHidden(args.hidden, host: host)
                 invoke.resolve()
             } catch { invoke.reject(error.localizedDescription) }
@@ -330,6 +371,7 @@ final class PlaybackPlugin: Plugin {
             do {
                 let enabled = try invoke.parseArgs(FullscreenArgs.self).enabled
                 guard let host = self.web?.window?.rootViewController else { throw NativePlaybackError("No active playback window") }
+                if !enabled { self.updateOrientation(nil) }
                 try self.setBarsHidden(enabled, host: host)
                 invoke.resolve()
             } catch { invoke.reject(error.localizedDescription) }

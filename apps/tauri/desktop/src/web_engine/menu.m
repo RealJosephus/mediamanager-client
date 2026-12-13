@@ -184,3 +184,11 @@ void mm_prefer_page_layout(const void *view, bool mobile) {
     webView.configuration.defaultWebpagePreferences.preferredContentMode =
         mobile ? WKContentModeMobile : WKContentModeDesktop;
 }
+
+int32_t mm_page_fullscreen(const void *view) {
+    if (@available(macOS 13.0, *)) {
+        WKWebView *webView = (__bridge WKWebView *)view;
+        return webView.fullscreenState != WKFullscreenStateNotInFullscreen;
+    }
+    return -1;
+}

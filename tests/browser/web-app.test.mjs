@@ -1803,7 +1803,9 @@ test('phone site toolbar hosts a single account-aware page without an address ba
   await page.addInitScript(() => {
     const values = new Map(), pages = new Map();
     const operations = window.operations = [];
-    window.__TAURI_INTERNALS__ = { invoke: async (method, { request: r } = {}) => {
+    window.__TAURI_INTERNALS__ = { invoke: async (method, args = {}) => {
+      if (method === 'host_navigation') { window.navigationState = args; return; }
+      const r = args.request;
       if (method === 'playback_status') return { title: null, paused: true, ended: false, time: 0, duration: 0 };
       if (method === 'library_storage') {
         const key = JSON.stringify([r.pluginId, r.slotId, r.key]);
@@ -1819,15 +1821,26 @@ test('phone site toolbar hosts a single account-aware page without an address ba
         case 'capabilities': return { namedProfiles: true, privateProfiles: false, documentScripts: true };
         case 'open': case 'navigate': pages.set(r.tabId, r.url); return;
         case 'authentication': return { authenticated: window.authenticated };
-        case 'scriptExchange': return {};
-        case 'read': return { url: pages.get(r.tabId), title: 'Current page', loading: false,
+        case 'scriptExchange': {
+          if (!r.text.startsWith('typeof _visual')) return {};
+          if (r.text.includes('("back","1-2-3-4")')) {
+            if (window.drawer) window.drawer = false;
+            else if (window.full) return { message: 'native' };
+            else window.theater = false;
+            return { message: 'handled' };
+          }
+          return { message: JSON.stringify({ document: '1-2-3-4', fullscreen: window.full, orientation: window.aspect,
+            theater: window.theater, controls: window.drawer }) };
+        }
+        case 'exitFullscreen': window.full = false; return;
+        case 'read': return { url: pages.get(r.tabId), title: 'Current page', loading: false, nativeFullscreen: !!window.full,
           canGoBack: false, canGoForward: false, popups: [] };
         case 'close': pages.delete(r.tabId); return;
         case 'shutdown': pages.clear(); return;
       }
     } };
   });
-  await page.goto('http://127.0.0.1:' + server.address().port + '/?native');
+  await page.goto('http://127.0.0.1:' + server.address().port + '/?native&mobile');
   const button = name => page.getByRole('button', { name, exact: true });
   await button('Spaces').click();
   const spaces = page.getByRole('dialog', { name: 'Spaces', exact: true });
@@ -1875,6 +1888,30 @@ test('phone site toolbar hosts a single account-aware page without an address ba
   await page.getByRole('dialog', { name: 'YouTube profiles' }).waitFor();
   await page.keyboard.press('Escape');
   await page.getByRole('dialog').waitFor({ state: 'detached' });
+  await page.evaluate(() => {
+    window.full = window.theater = window.drawer = true;
+    window.aspect = 'portrait';
+    dispatchEvent(new Event('host-web-display'));
+  });
+  await page.locator('.workspace[data-page-fullscreen]').waitFor();
+  await bar.waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => window.navigationState?.hidden && window.navigationState?.orientation === 'portrait'
+    && window.navigationState.edgeLocked);
+  await page.waitForFunction(() => window.operations.some(r => r.operation === 'present' && r.bounds?.height === 1600));
+  await page.evaluate(() => { window.aspect = 'landscape'; });
+  await page.waitForFunction(() => window.navigationState?.orientation === 'landscape');
+  const back = () => page.evaluate(() => { dispatchEvent(new Event('host-back')); });
+  await back();
+  await page.waitForFunction(() => !window.drawer);
+  assert.equal(await page.evaluate(() => window.full), true);
+  await back();
+  await bar.waitFor();
+  await page.waitForFunction(() => !window.navigationState?.hidden && !window.navigationState?.orientation
+    && window.navigationState.edgeLocked);
+  assert.equal((await last('exitFullscreen')).tabId, desktop.tabId);
+  await back();
+  await page.waitForFunction(() => !window.navigationState.edgeLocked && !window.theater);
+  assert.equal(await page.evaluate(() => window.operations.filter(r => r.operation === 'open').length), 2);
   await page.keyboard.press('Escape');
   await button('Spaces').waitFor();
   assert.deepEqual(errors, []);

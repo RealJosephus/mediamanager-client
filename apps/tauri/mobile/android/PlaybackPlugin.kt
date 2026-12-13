@@ -2,6 +2,8 @@ package dev.mediamanager.playback
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.provider.Settings
 import android.graphics.Color
 import android.media.MediaFormat
 import android.net.Uri
@@ -87,6 +89,27 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private var safeAreaPixels: JSONObject? = null
     private var barsHidden = false
     private var lightSurface = false
+    private var previousOrientation: Int? = null
+
+    private fun videoOrientation(value: String?) {
+        val rotate = value in setOf("landscape", "portrait") && !headTracking &&
+            host.resources.configuration.smallestScreenWidthDp in 1..599 &&
+            (Build.VERSION.SDK_INT < 24 || (!host.isInMultiWindowMode && !host.isInPictureInPictureMode)) &&
+            runCatching { Settings.System.getInt(host.contentResolver, Settings.System.ACCELEROMETER_ROTATION) == 1 }.getOrDefault(false)
+        if (!rotate) {
+            val restore = previousOrientation ?: return
+            previousOrientation = null
+            if (!host.isDestroyed) runCatching { host.requestedOrientation = restore }
+            return
+        }
+        val next = if (value == "landscape") ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        if (host.requestedOrientation == next) return
+        val before = host.requestedOrientation
+        runCatching { host.requestedOrientation = next }.onSuccess {
+            if (previousOrientation == null) previousOrientation = before
+        }
+    }
     private val navigationBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             panel?.evaluateJavascript("window.dispatchEvent(new Event('host-back'))", null)
@@ -115,6 +138,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 navigationBack.isEnabled = enabled
                 lightSurface = args.getBoolean("light")
                 barsHidden = args.getBoolean("hidden")
+                videoOrientation(if (barsHidden) args.optString("orientation") else null)
                 applyBars()
                 panel?.let { ViewCompat.requestApplyInsets(it) }
                 invoke.resolve()
@@ -184,6 +208,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
 
     override fun load(webView: WebView) {
         if (webView !== panel) {
+            videoOrientation(null)
             webStage?.shutdown()
             webStage = null
         }
@@ -924,6 +949,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
 
     @Command fun fullscreen(invoke: Invoke) = withVideo(invoke) {
         barsHidden = invoke.getArgs().getBoolean("enabled")
+        if (!barsHidden) videoOrientation(null)
         applyBars()
         null
     }
@@ -931,6 +957,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     override fun onDestroy(activity: AppCompatActivity) {
         if (activity === host) {
             navigationBack.remove()
+            videoOrientation(null)
             panel?.setOnKeyListener(null)
             activity.savedStateRegistry.unregisterSavedStateProvider(savedDocumentKey)
             documentPicker?.unregister()
