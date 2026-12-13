@@ -6,6 +6,8 @@ import type { PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState,
   type ReactNode, type RefObject } from 'react';
 import { Icon } from './icon';
+import { createPortal } from 'react-dom';
+import { anchorPanel } from './anchored-panel';
 import { visibleHeight } from './window-appearance';
 import './player-panels.css';
 
@@ -14,8 +16,8 @@ const StageContext = createContext<Stage | null>(null);
 export const usePanelStage = () => useContext(StageContext);
 
 /** Attach only capabilities that this decoder actually exposes. */
-export function usePlayerAction(key: 'c' | 'd' | 'i', action?: () => void) {
-  const stage = usePanelStage();
+export function usePlayerAction(key: 'c' | 'd' | 'i', action?: () => void, ownStage?: Stage) {
+  const context = usePanelStage(), stage = ownStage ?? context;
   const current = useRef(action);
   useLayoutEffect(() => { current.current = action; });
   useEffect(() => {
@@ -29,16 +31,6 @@ export function usePlayerAction(key: 'c' | 'd' | 'i', action?: () => void) {
     node.addEventListener('player-action', pressed);
     return () => node.removeEventListener('player-action', pressed);
   }, [key, stage]);
-}
-
-export function useCaptionToggle(available: readonly { id: number }[], selected: number | undefined, off: number, change: (id: number) => void) {
-  const previous = useRef<number | undefined>(undefined);
-  usePlayerAction('c', available.length ? () => {
-    if (selected !== undefined && selected !== off) {
-      previous.current = selected;
-      change(off);
-    } else change(available.find(entry => entry.id === previous.current)?.id ?? available[0]!.id);
-  } : undefined);
 }
 
 const icons = { tracks: 'subtitles', comments: 'comments', effects: 'shader', headset: 'vr-headset', quality: 'quality',
@@ -73,6 +65,7 @@ export function PlayerPanels(props: Props) {
   const [active, setActive] = useState<Group>();
   const [expanded, setExpanded] = useState(false);
   const [available, setAvailable] = useState<Group[]>([]);
+  const [transport, setTransport] = useState<HTMLElement | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const header = useRef<HTMLElement>(null), drawer = useRef<HTMLElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -93,8 +86,16 @@ export function PlayerPanels(props: Props) {
     if (trigger) opener.current = trigger;
     setActive(group);
   };
+  usePlayerAction('c', available.includes('tracks') ? () => {
+    const direct = header.current?.querySelector<HTMLElement>('[data-panel=tracks]');
+    open('tracks', direct?.getClientRects().length ? direct : header.current?.querySelector<HTMLElement>('[data-panel=settings]') ?? undefined);
+  } : undefined, stage);
   useLayoutEffect(() => {
     const panel = drawer.current!, host = header.current!.parentElement!;
+    const locateTransport = () => setTransport(host.querySelector<HTMLElement>('.transport-menus'));
+    const mounted = new MutationObserver(locateTransport);
+    mounted.observe(host, { childList: true });
+    locateTransport();
     const refresh = () => {
       const current = order.filter(key => key === 'settings' ||
         Boolean(panel.querySelector('[data-group="' + key + '"]')?.childElementCount));
@@ -106,21 +107,33 @@ export function PlayerPanels(props: Props) {
     const resize = () => {
       const box = host.getBoundingClientRect();
       header.current!.toggleAttribute('data-compact', box.width < 700);
-      panel.style.setProperty('--player-height', visibleHeight(window) + 'px');
-      panel.style.setProperty('--player-top', (window.visualViewport?.offsetTop ?? 0) + 'px');
+      host.toggleAttribute('data-short-picture', box.height < 270);
     };
     const size = new ResizeObserver(resize);
     size.observe(host);
     resize();
-    window.visualViewport?.addEventListener('resize', resize);
-    window.visualViewport?.addEventListener('scroll', resize);
     return () => {
       observer.disconnect();
+      mounted.disconnect();
       size.disconnect();
-      window.visualViewport?.removeEventListener('resize', resize);
-      window.visualViewport?.removeEventListener('scroll', resize);
+      host.removeAttribute('data-short-picture');
     };
   }, [stage]);
+  useLayoutEffect(() => {
+    const node = drawer.current, host = stage.current;
+    if (!active || !node || !host) return;
+    const preferred = opener.current;
+    const trigger = preferred?.getClientRects().length ? preferred : header.current?.querySelector<HTMLElement>('[data-panel=settings]');
+    if (!trigger) return;
+    const above = !!trigger.closest('.transport-menus');
+    const reposition = () => anchorPanel(node, trigger, { above, width: active === 'headset' || active === 'comments' ? 384 : 328,
+      boundary: host.getBoundingClientRect().height >= 250 ? host : undefined,
+      height: expanded ? undefined : Math.max(180, visibleHeight(window) * .62) });
+    let release = reposition();
+    const resize = () => { release(); release = reposition(); };
+    window.addEventListener('resize', resize);
+    return () => { window.removeEventListener('resize', resize); release(); };
+  }, [active, expanded, stage, transport, available]);
   useLayoutEffect(() => {
     if (!active) return;
     const panel = drawer.current!;
@@ -139,7 +152,7 @@ export function PlayerPanels(props: Props) {
       const target = event.target;
       if (!(target instanceof Element) || drawer.current?.contains(target) ||
           target.closest('dialog[open]') && !target.closest('dialog[open]')?.contains(host) ||
-          target.closest('.player-tools')) return;
+          target.closest('.player-tools, .transport-menus')) return;
       if (target === host || target.closest('.surface')?.parentElement === host) {
         event.preventDefault();
         event.stopPropagation();
@@ -150,15 +163,21 @@ export function PlayerPanels(props: Props) {
     return () => document.removeEventListener('pointerdown', outside, true);
   }, [active, close, stage]);
 
+  function button(group: Group) {
+    return <button key={group} className="panel-button" aria-label={labels[group]} aria-expanded={group === active} aria-haspopup="dialog"
+      aria-controls={id} aria-keyshortcuts={group === 'tracks' ? 'C' : undefined}
+      title={labels[group]} data-panel={group} onClick={event => open(group, event.currentTarget)}>
+      <Icon name={icons[group]} size={24} /></button>;
+  }
+  const atBottom = (group: Group) => !!transport && (group === 'queue' || group === 'quality');
   return <StageContext.Provider value={stage}>
     <header className="player-strip native-header" ref={header}>
       {back && <button className="panel-button" aria-label={t('player:backToVideos')} onClick={back}><Icon name="back" size={24} /></button>}
       <h1 title={title} dir="auto">{title}</h1>
       {files}
-      <div className="player-tools">{available.map(group => <button key={group} className="panel-button"
-        aria-label={labels[group]} aria-expanded={group === active} aria-controls={id} title={labels[group]}
-        data-panel={group} onClick={event => open(group, event.currentTarget)}><Icon name={icons[group]} size={24} /></button>)}</div>
+      <div className="player-tools">{available.filter(group => !atBottom(group)).map(button)}</div>
     </header>
+    {transport && createPortal(available.filter(atBottom).map(button), transport)}
     <section className="player-drawer" id={id} ref={drawer} role="dialog" aria-label={labels[active ?? 'settings']}
       data-player-drawer={active ? 'open' : 'closed'} data-expanded={expanded} inert={!active} aria-hidden={!active}>
       <div className="player-drawer-title" onPointerDown={event => {

@@ -68,8 +68,7 @@ export async function openPanel(page, group) {
       await current.getByRole('button', { name: 'All playback controls' }).click();
     }
   } else {
-    const strip = page.locator('.player-strip');
-    const control = key => strip.locator('[data-panel="' + key + '"]');
+    const control = key => page.locator(':is(.player-strip, .transport-menus) [data-panel="' + key + '"]');
     await control(group).waitFor({ state: 'attached' });
     const direct = await control(group).isVisible();
     const button = control(direct ? group : 'settings');

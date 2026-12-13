@@ -55,6 +55,7 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
     let last: { x: number; y: number; time: number; zone: number } | undefined;
     let step: { at: number; target: number; expires: number; total: number } | undefined;
     let tapTimer = 0, holdTimer = 0, hintTimer = 0, suppressUntil = 0;
+    let mouseTimer = 0, mouseStart: { x: number; y: number } | undefined;
     function feedback(value: string, duration = 0) {
       window.clearTimeout(hintTimer);
       setHint(value);
@@ -66,6 +67,8 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
     }
     function cancel() {
       clearTap();
+      window.clearTimeout(mouseTimer);
+      mouseStart = undefined;
       window.clearTimeout(holdTimer);
       step = undefined;
       const touch = down;
@@ -121,6 +124,8 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
       // Only suppress the compatibility click from the last touch. A real
       // second press, even immediately on a newly visible button, is valid.
       suppressUntil = 0;
+      window.clearTimeout(mouseTimer);
+      mouseStart = undefined;
       if (down && down.id !== event.pointerId) cancel();
       else if (!picture(stage, event)) { clearTap(); step = undefined; }
     }, { capture: true, signal });
@@ -200,11 +205,20 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
         event.stopImmediatePropagation();
       }
     }, { capture: true, signal });
-    let mousePress = false;
-    stage.addEventListener('pointerdown', event => { mousePress = event.pointerType === 'mouse'; }, { signal });
+    stage.addEventListener('pointerdown', event => {
+      if (event.pointerType === 'mouse' && event.isPrimary && !event.button && picture(stage, event))
+        mouseStart = { x: event.clientX, y: event.clientY };
+    }, { signal });
+    stage.addEventListener('click', event => {
+      if (event.detail !== 1 || !mouseStart || !picture(stage, event) ||
+        Math.hypot(event.clientX - mouseStart.x, event.clientY - mouseStart.y) > 6) return;
+      mouseTimer = window.setTimeout(() => latest.current.onToggle(), 300);
+    }, { signal });
     stage.addEventListener('dblclick', event => {
-      if (!mousePress || event.button || !picture(stage, event) || performance.now() < suppressUntil) return;
+      if (!mouseStart || event.button || !picture(stage, event) || performance.now() < suppressUntil) return;
       event.preventDefault();
+      window.clearTimeout(mouseTimer);
+      mouseStart = undefined;
       latest.current.onFull();
     }, { signal });
     window.addEventListener('blur', cancel, { signal });

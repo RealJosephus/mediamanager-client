@@ -197,7 +197,7 @@ test('navigates chapters and unchaptered recordings from the native seek bar', a
   assert.equal(await page.evaluate(() => window.seeks.at(-1)), 66.25);
   await slider.press('ArrowLeft');
   await slider.press('Shift+ArrowRight');
-  assert.deepEqual(await page.evaluate(() => window.seeks.slice(-2)), [71.25, 41.25]);
+  assert.deepEqual(await page.evaluate(() => window.seeks.slice(-2)), [96, 93]);
 
   const box = await slider.boundingBox();
   assert.ok(box.height >= 44 && box.width >= 44);
@@ -272,9 +272,18 @@ test('desktop transport keys respect editing, focus, delayed clocks, live media 
     ['set_paused', false], ['set_paused', true], ['fullscreen', true], ['fullscreen', false],
   ]);
   await page.waitForFunction(() => document.querySelector('.controls input')?.getAttribute('aria-valuetext')?.includes('Intro'));
+  const queue = page.locator('.transport-menus [data-panel=queue]');
+  await queue.click();
+  const panel = page.getByRole('dialog', { name: 'Chapters and queue' });
+  const [triggerBox, panelBox] = await Promise.all([queue.boundingBox(), panel.boundingBox()]);
+  assert.equal(await panel.getAttribute('data-side'), 'above');
+  assert.ok(Math.abs(triggerBox.y - panelBox.y - panelBox.height - 8) <= 1);
+  await press('Escape');
+  assert.equal(await queue.evaluate(node => document.activeElement === node), true);
+  await page.evaluate(() => document.activeElement.blur());
   for (const key of ['Home', 'ArrowRight', 'Shift+ArrowRight', 'PageUp', 'j', 'l', '5', 'End']) await press(key);
   await page.waitForFunction(() => window.keys.length >= 12);
-  assert.deepEqual(await page.evaluate(() => window.keys.slice(4).map(entry => entry[1])), [0, 5, 35, 66.25, 56.25, 66.25, 48, 96]);
+  assert.deepEqual(await page.evaluate(() => window.keys.slice(4).map(entry => entry[1])), [0, 30, 33, 66.25, 56.25, 86.25, 48, 96]);
   await page.evaluate(() => {
     const field = document.createElement('input');
     field.type = 'text';
@@ -385,8 +394,8 @@ test('disambiguates touch playback, lock, immersion and window gestures on a pho
   const input = (type, ...points) => session.send('Input.dispatchTouchEvent', {
     type, touchPoints: points.map(([x, y], id) => ({ id, x, y })),
   });
-  const start = (x, y = 400) => input('touchStart', [x, y]);
-  const drag = (x, y = 400) => input('touchMove', [x, y]);
+  const start = (x, y = 300) => input('touchStart', [x, y]);
+  const drag = (x, y = 300) => input('touchMove', [x, y]);
   const up = () => input('touchEnd');
   const tap = async x => { await start(x); await up(); };
   await start(200);
@@ -402,7 +411,7 @@ test('disambiguates touch playback, lock, immersion and window gestures on a pho
   await start(80);
   await drag(280);
   await page.locator('.transport-feedback').waitFor();
-  await input('touchStart', [280, 400], [300, 410]);
+  await input('touchStart', [280, 300], [300, 310]);
   await up();
   assert.deepEqual(await page.evaluate(() => window.seeks), []);
   await start(80);
@@ -411,9 +420,9 @@ test('disambiguates touch playback, lock, immersion and window gestures on a pho
   await up();
   await page.waitForFunction(() => window.seeks.length === 1);
   assert.deepEqual(await page.evaluate(() => window.seeks), [180]);
-  await start(300); await drag(300, 200); await up();
+  await start(300); await drag(300, 100); await up();
   await page.waitForFunction(() => window.movie.levels.volume === 70);
-  await start(80); await drag(80, 200); await up();
+  await start(80); await drag(80, 100); await up();
   await page.waitForFunction(() => window.navigationState.brightness === 85);
   await tap(80); await tap(81); await tap(82);
   await page.waitForFunction(() => window.seeks.length === 3);
@@ -589,17 +598,24 @@ test('keeps native controls reachable with a long title and a track list on a na
   const heading = page.getByRole('heading', { name: title, exact: true });
   await heading.waitFor();
   assert.equal(await page.locator('[data-player-drawer="open"]').count(), 0);
-  assert.equal(await page.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.tagName), 'MAIN');
+  assert.equal(await page.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('button')?.getAttribute('aria-label')), 'Play video');
+  assert.equal(await page.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight * .35)?.tagName), 'MAIN');
   for (const control of await page.locator('.native-header button:visible').all()) {
     const box = await control.boundingBox();
     assert.ok(box.width >= 44 && box.x >= 0 && box.x + box.width <= 274);
   }
-  await page.getByRole('button', { name: 'Playback settings' }).tap();
+  const settingsButton = page.getByRole('button', { name: 'Playback settings' });
+  const anchorBox = await settingsButton.boundingBox();
+  await settingsButton.tap();
   const drawer = page.locator('[data-player-drawer="open"]');
-  assert.equal((await drawer.boundingBox()).height, 244);
+  const compact = await drawer.boundingBox();
+  assert.equal(await drawer.getAttribute('data-side'), 'below');
+  assert.ok(Math.abs(compact.y - anchorBox.y - anchorBox.height - 8) <= 1);
+  assert.ok(compact.x >= 0 && compact.x + compact.width <= 274 && compact.y + compact.height <= 488);
   await page.getByRole('button', { name: 'Audio and subtitles' }).tap();
   await page.getByRole('button', { name: 'Expand panel' }).tap();
-  assert.ok(Math.abs((await drawer.boundingBox()).height - 488 * .8) < 1);
+  const expanded = await drawer.boundingBox();
+  assert.ok(Math.abs(expanded.y - compact.y) <= 1 && expanded.y + expanded.height <= 488);
   assert.equal(await page.getByRole('button', { name: 'Subtitle track Off' }).evaluate(element => {
     const { x, y, width, height } = element.getBoundingClientRect();
     return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));

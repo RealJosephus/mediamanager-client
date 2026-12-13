@@ -1,4 +1,3 @@
-import { useCaptionToggle } from './player-panels';
 import { delayLimitMs, useTrackDelay } from '@mediamanager/app-state/track-delay';
 import { useMessages } from '@mediamanager/i18n/react';
 import { audioTrackLabel, type FilePlayback } from './file-player';
@@ -61,7 +60,6 @@ export function SubtitleTracks({ captions, select, delay, onDelay, temporary }: 
   onDelay(value: number): void;
 }) {
   const t = useMessages();
-  useCaptionToggle(captions.tracks, captions.selected(), -1, id => select(() => captions.select(id)));
   return <fieldset className="audio-options"><legend>{t('player:subtitles')}</legend>
     <ChoiceMenu<number> label={t('player:subtitleTrack')} hideLabel value={captions.selected()}
       choices={[{ value: -1, label: t('common:off') }, ...captions.tracks.map(track => ({ value: track.id,

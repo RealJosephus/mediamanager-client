@@ -65,7 +65,6 @@ export interface TransportState {
 }
 
 export interface TransportProps extends TimelineProps {
-  settings?: import('@mediamanager/plugin-sdk').SourcePlaybackSettings;
   hide(): void;
   levels?: LevelController;
   state: TransportState;
@@ -89,7 +88,7 @@ export function PlaybackOutput({ player, onError }: {
   </fieldset>;
 }
 
-function useTransportKeys({ state, levels, mediaId, video, chapters, onToggle, onSeek, onSkipBack: skipBack, onStop, onFull, wake }: TransportProps) {
+function useTransportKeys({ state, settings, levels, mediaId, video, chapters, onToggle, onSeek, onSkipBack: skipBack, onStop, onFull, wake }: TransportProps) {
   const toolbar = useRef<HTMLDivElement>(null);
   const pending = useRef<{ source: TransportProps['mediaId'] | TransportProps['video']; at: number; target: number; expires: number } | null>(null);
   const space = useRef<{ timer: number; release?: () => void } | undefined>(undefined);
@@ -192,7 +191,7 @@ function useTransportKeys({ state, levels, mediaId, video, chapters, onToggle, o
     const previous = pending.current, now = performance.now();
     const base = previous && source === previous.source && previous.expires > now &&
       (Math.abs(time - previous.at) < 1 || Math.abs(time - previous.target) < 0.1) ? previous.target : time;
-    const next = seekTarget(key, base, duration, chapters, getComputedStyle(controls).direction === 'rtl', event.shiftKey);
+    const next = seekTarget(key, base, duration, chapters, getComputedStyle(controls).direction === 'rtl', event.shiftKey, settings);
     if (next === undefined) return;
     consume();
     pending.current = { source, at: time, target: next, expires: now + 1000 };
@@ -242,9 +241,25 @@ export function Transport(props: TransportProps) {
   const { state, immersive, onToggle, onFull, onStop } = props;
   const t = useMessages();
   const playLabel = state.ended ? t('common:replay') : state.paused ? t('common:play') : t('common:pause');
+  const canSeek = state.seekable !== false && Number.isFinite(state.duration) && state.duration > 0;
+  const nextChapter = canSeek && props.chapters?.find(chapter => chapter.start > state.time && chapter.start <= state.duration);
+  function skipButton(forward: boolean) {
+    const seconds = forward ? props.settings?.skipForwardSeconds ?? 30 : props.settings?.skipBackSeconds ?? 10;
+    return <button aria-label={t(forward ? 'player:forwardSeconds' : 'player:backSeconds', { value: seconds })} onClick={() => {
+      const target = Math.min(state.duration, Math.max(0, state.time + (forward ? seconds : -seconds)));
+      props.onSeek(target);
+      if (target < state.time) props.onSkipBack?.(state.time - target);
+    }}><bdi>{forward ? '+' : '−'}{seconds}</bdi></button>;
+  }
   const stop = <button title={t('player:stop')} aria-label={t('player:stop')} aria-keyshortcuts="MediaStop" onClick={onStop}><Icon name="close" size={24} /></button>;
   return <>
     {hint && <output className="transport-feedback" dir="auto">{hint}</output>}
+    {!hint && !locked && <div className="center-transport" role="group" aria-label={t('player:mediaPlayer')}>
+      {canSeek && skipButton(false)}
+      <button className="picture-play" aria-label={t(state.ended ? 'player:replayVideo' : state.paused ? 'player:playVideo' : 'player:pauseVideo')} onClick={onToggle}>
+        <Icon name={state.paused || state.ended ? 'play' : 'pause'} size={28} /></button>
+      {canSeek && skipButton(true)}
+    </div>}
     {locked && <div className="locked-actions">
       <button aria-label={t('player:unlockControls')} title={t('player:unlockControls')} onClick={unlock}><Icon name="unlock" size={24} /></button>
       {stop}
@@ -257,8 +272,11 @@ export function Transport(props: TransportProps) {
     </div>
     <div className="transport-row">
     <button title={playLabel} aria-label={playLabel} aria-keyshortcuts="Space K MediaPlayPause" onClick={onToggle}><Icon name={state.paused || state.ended ? 'play' : 'pause'} size={24} /></button>
+    {nextChapter && <button className="next-chapter" aria-label={t('player:nextChapter')} title={t('player:nextChapter')}
+      aria-keyshortcuts="PageUp" onClick={() => props.onSeek(nextChapter.start)}><Icon name="next" /></button>}
     {props.levels && <LevelControls controller={props.levels} />}
     <span className="transport-spacer" />
+    <span className="transport-menus" />
     {navigator.maxTouchPoints > 0 && <button className="transport-lock" aria-label={t('player:lockControls')} title={t('player:lockControls')} onClick={lock}><Icon name="lock" size={24} /></button>}
     <button title={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} aria-keyshortcuts="F" aria-label={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} onClick={onFull}><Icon name={immersive ? 'shrink' : 'expand'} size={24} /></button>
     {stop}

@@ -146,6 +146,16 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
   pointer-events: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: #0a0a0ad9; }
 .transport-feedback { left: 50%; top: 38%; transform: translate(-50%, -50%); pointer-events: none; white-space: nowrap;
   padding: 8px 16px; font-size: 16px; font-variant-numeric: tabular-nums; }
+.center-transport { position: absolute; z-index: 1; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  display: flex; align-items: center; gap: clamp(12px, 3vw, 24px); pointer-events: none; }
+.center-transport button { display: grid; place-items: center; flex: none; width: 48px; height: 48px; padding: 0;
+  border-radius: 50%; color: #e5e5ea; background: #101012bd; font-size: 16px; font-variant-numeric: tabular-nums; pointer-events: auto; }
+.center-transport .picture-play { width: 64px; height: 64px; color: white; }
+.center-transport button:hover { background: #343436e0; }
+.inactive .center-transport button { pointer-events: none; }
+:is(.stage,.native-stage):has([data-player-drawer=open]) .center-transport { display: none; }
+[data-short-picture] > .center-transport { display: none; }
+@media (max-height: 320px) { .center-transport { display: none; } }
 .timeline-row, .transport-row { display: flex; align-items: center; gap: .5rem; }
 .timeline-row { position: relative; padding-inline: 8px; }
 .transport-row > button:hover { background: #333336; }
@@ -156,6 +166,7 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .level-volume { width: clamp(62px, 12cqi, 128px); margin: 0; height: 44px; cursor: pointer; touch-action: none; accent-color: #fff; }
 .level-error { position: absolute; inset-block-end: 100%; inset-inline: 4px; background: #390e0e; color: #ffd2cf; padding: 6px; border-radius: 6px; }
 @container transport (width < 400px) {
+  .transport-row .next-chapter { display: none; }
   .transport-row { gap: 0; }
   .transport-row .choice-trigger { font-size: 14px; padding-inline: 2px; min-width: 44px; justify-content: center; }
   .transport-row .choice-trigger svg { display: none; }

@@ -1,4 +1,3 @@
-import { useCaptionToggle } from './player-panels';
 import { mediaTrackLabel } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { invoke } from '@tauri-apps/api/core';
@@ -37,7 +36,6 @@ export function NativeTrackMenus({ revision, media, onRead }: {
   const tracks = media?.tracks ?? [];
   const delay = (kind: TrackKind, milliseconds: number) => invoke<void>('playback_track_delay', { revision, kind, milliseconds });
   const audio = tracks.filter(track => track.kind === 'audio'), subtitles = tracks.filter(track => track.kind === 'subtitle');
-  useCaptionToggle(busy ? [] : subtitles, subtitles.find(track => track.selected)?.id, 0, id => void select('subtitle', id));
   if (!audio.length && !subtitles.length && !error) return null;
   const choice = (track: PlaybackTrack) => ({ value: track.id, label: mediaTrackLabel(track, track.id) });
   return <div className="native-tracks">

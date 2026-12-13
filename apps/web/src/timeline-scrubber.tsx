@@ -3,11 +3,12 @@ import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { chapterTitleAt, type PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
 import { watchMatroskaPreviews, type MatroskaPreviewSource } from '@mediamanager/libmedia-custom/matroska-preview';
-import type { SourceTimelinePreview } from '@mediamanager/plugin-sdk';
+import type { SourcePlaybackSettings, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { watchPlayedFrames } from './played-frames';
 
 export interface TimelineProps {
+  settings?: SourcePlaybackSettings;
   state: { time: number; duration: number; seekable?: boolean };
   mediaId?: string | number;
   video?: HTMLVideoElement;
@@ -23,7 +24,7 @@ type Source = TimelineProps['mediaId'] | HTMLVideoElement;
 type Preview = { source: Source; seconds: number; x: number; url?: string; touch: boolean; dragging: boolean };
 
 export function seekTarget(key: string, base: number, duration: number, chapters: TimelineProps['chapters'],
-  rtl: boolean, shift: boolean) {
+  rtl: boolean, shift: boolean, settings?: SourcePlaybackSettings) {
   let seconds: number;
   switch (key) {
     case 'home': return 0;
@@ -40,10 +41,13 @@ export function seekTarget(key: string, base: number, duration: number, chapters
       }
       break;
     }
-    case 'j': case 'l': seconds = base + (key === 'l' ? 10 : -10); break;
-    case 'arrowright': case 'arrowleft':
-      seconds = base + ((key === 'arrowright') !== rtl ? 1 : -1) * (shift ? 30 : 5);
+    case 'j': case 'l': case 'arrowright': case 'arrowleft': {
+      const arrow = key.startsWith('arrow');
+      const forward = arrow ? (key === 'arrowright') !== rtl : key === 'l';
+      const step = forward ? settings?.skipForwardSeconds ?? 30 : settings?.skipBackSeconds ?? 10;
+      seconds = base + (forward ? 1 : -1) * (arrow && shift ? 3 : step);
       break;
+    }
     default:
       if (!/^[0-9]$/.test(key)) return;
       seconds = duration * Number(key) / 10;
@@ -98,7 +102,7 @@ function Thumbnail({ tile, eager, sheets }: { tile: TimelineFrame; eager: boolea
   </span>;
 }
 
-export function TimelineScrubber({ state, mediaId, video, chapters, timelinePreview, cuePreview, hidePreviews, onSeek, onSkipBack }: TimelineProps) {
+export function TimelineScrubber({ state, settings, mediaId, video, chapters, timelinePreview, cuePreview, hidePreviews, onSeek, onSkipBack }: TimelineProps) {
   const t = useMessages();
   const frames = useRef<ReturnType<typeof watchPlayedFrames> | null>(null);
   const cues = useRef<ReturnType<typeof watchMatroskaPreviews> | undefined>(undefined);
@@ -196,7 +200,7 @@ export function TimelineScrubber({ state, mediaId, video, chapters, timelinePrev
             (Math.abs(current - previous.from) < 1 || Math.abs(current - previous.to) < 0.1) ? previous.to : current;
           const key = event.key.toLowerCase();
           const next = key === 'arrowup' || key === 'arrowdown' ? Math.min(duration, Math.max(0, base + (key === 'arrowup' ? 5 : -5))) :
-            seekTarget(key, base, duration, chapters, getComputedStyle(event.currentTarget).direction === 'rtl', event.shiftKey);
+            seekTarget(key, base, duration, chapters, getComputedStyle(event.currentTarget).direction === 'rtl', event.shiftKey, settings);
           if (next === undefined) return;
           event.preventDefault();
           keyboard.current = { source, from: current, to: next, until: now + 1000 };

@@ -156,5 +156,9 @@
   "effects": "Picture and sound",
   "chaptersAndQueue": "Chapters and queue",
   "rewind": "Skip back",
-  "skipForward": "Skip forward"
+  "skipForward": "Skip forward",
+  "nextChapter": "Next chapter",
+  "playVideo": "Play video",
+  "pauseVideo": "Pause video",
+  "replayVideo": "Replay video"
 }
