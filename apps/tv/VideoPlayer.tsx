@@ -483,6 +483,14 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
     requestAnimationFrame(() => playButton.current?.requestTVFocus?.());
   }, [wakeOsd]);
 
+  // React can remove the idle focus target while the two focus guides are
+  // reattaching. Request focus after the transport is focusable again.
+  useEffect(() => {
+    if (inactive || !preferTransport || network?.audioOnly || !transportAnchor) return;
+    const frame = requestAnimationFrame(() => playButton.current?.requestTVFocus?.());
+    return () => cancelAnimationFrame(frame);
+  }, [inactive, preferTransport, network?.audioOnly, transportAnchor]);
+
   const command = useCallback((run: (handle: PlaybackHandle) => Promise<void>) => {
     wakeOsd();
     const handle = surface.current;
@@ -533,7 +541,8 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
       return;
     }
     if (Number(event.eventKeyAction) !== 1) return;
-    if ((inactive || scrubbing) && ['playPause', 'play', 'pause', 'fastForward', 'rewind'].includes(key)) returnToPlay();
+    if (['playPause', 'play', 'pause'].includes(key) ||
+        (inactive || scrubbing) && ['fastForward', 'rewind'].includes(key)) returnToPlay();
     switch (key) {
       case "playPause": setPaused(null); break;
       case "play": setPaused(false); break;
@@ -635,6 +644,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
         <PlaybackMenus key={item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
           chapterTime={canSeek ? state?.time : undefined} seek={seekTo} onOpenChange={setMenuOpen} onInteract={wakeOsd}
           levels={levelState.current?.revision === state?.trackRevision ? levelState.current?.controller : undefined}
+          expectTracks={network?.stream.playMethod === 'DirectPlay' && (network.stream.audioIndices.length > 1 || network.stream.subtitleIndices.length > 0)}
           quality={quality} delays={delays} onAnchor={setOptionsAnchor} onChapters={setLocalChapters}
           bookChapters={network?.chapters} hideChapters={network?.hideChapters}
           libraryAudio={audioControls} external={network?.stream.externalSubtitles}

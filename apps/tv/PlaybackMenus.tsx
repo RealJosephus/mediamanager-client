@@ -59,9 +59,10 @@ function TrackDelay({ kind, revision, surface, delays }: {
   </View>;
 }
 
-export function PlaybackMenus({ quality, sleep, levels, delays, bookChapters, onChapters, onAnchor, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles }: {
+export function PlaybackMenus({ quality, sleep, levels, delays, expectTracks, bookChapters, onChapters, onAnchor, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles }: {
   sleep?: SleepMenu;
   levels?: LevelController;
+  expectTracks?: boolean;
   delays?: TrackDelays;
   bookChapters?: readonly SourceChapter[];
   onChapters?: (chapters: readonly SourceChapter[] | undefined) => void;
@@ -120,7 +121,7 @@ export function PlaybackMenus({ quality, sleep, levels, delays, bookChapters, on
           if (pending.current === request) loadedExternal.current.set(currentChoice.index, id);
         }
         const result: PlaybackTracks = JSON.parse(await handle.playbackTracks());
-        if (pending.current === request && result.revision === revision) {
+        if (pending.current === request && result.revision === revision && (!expectTracks || result.tracks.length)) {
           received = true;
           setList(result);
           setError('');
@@ -137,7 +138,7 @@ export function PlaybackMenus({ quality, sleep, levels, delays, bookChapters, on
       if (pending.current === request) pending.current = null;
     }
     return received;
-  }, [revision, surface, t, loadExternal, libraryAudio]);
+  }, [revision, surface, t, loadExternal, libraryAudio, expectTracks]);
 
   useEffect(() => {
     setError('');
@@ -180,7 +181,7 @@ export function PlaybackMenus({ quality, sleep, levels, delays, bookChapters, on
   const subtitles = labelled.filter(track => track.kind === 'subtitle');
   // Keep the focusable trigger when the decoder reopens this title. Only the new track IDs can be selected.
   const current = list?.revision === revision;
-  const showTracks = !!libraryAudio || audio.length > 1 || !!delays && audio.length > 0 || subtitles.length > 0 || !!external?.length || Boolean(error);
+  const showTracks = !!expectTracks || !!libraryAudio || audio.length > 1 || !!delays && audio.length > 0 || subtitles.length > 0 || !!external?.length || Boolean(error);
   const chapters = hideChapters ? [] : bookChapters?.length ? bookChapters : list?.chapters ?? [];
   useEffect(() => onChapters?.(current && !hideChapters ? list?.chapters : undefined), [onChapters, current, list, hideChapters]);
   const showChapters = chapterTime !== undefined && chapters.length > 0;

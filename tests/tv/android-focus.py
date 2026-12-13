@@ -681,6 +681,7 @@ def test_books():
 
 
 def save_window(case):
+    (out / f"{case}-screen.png").write_bytes(adb("exec-out", "screencap", "-p"))
     snapshot = out / "window.xml"
     if snapshot.is_file():
         snapshot.replace(out / f"{case}-window.xml")
