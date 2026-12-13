@@ -1,3 +1,4 @@
+import { playbackLevels, type LevelController, type PlaybackLevels } from '@mediamanager/app-state/playback-levels';
 import { alignMusicDecoder } from '@mediamanager/app-state/music-playback';
 import { invoke } from '@tauri-apps/api/core';
 import { nativeRenditions, separateVideoRenditions } from '@mediamanager/app-state/renditions';
@@ -29,6 +30,7 @@ export interface NativePlaybackStatus extends TransportState {
   networkPlaybackFailed?: boolean; headsetViewFailed?: boolean;
   buffering?: boolean;
   trackRevision?: number;
+  levels?: PlaybackLevels;
   musicFrom?: number | null;
   videoMaskProviders?: string[];
   playbackFilters?: PlaybackFilterKind[];
@@ -104,6 +106,7 @@ async function openNative(movie: NativeInput, signal: AbortSignal, onError: (mes
     let maskSource: MaskFrameSource | undefined;
     let filterTarget: FilterTarget | undefined;
     let shaderTarget: ShaderTarget | undefined;
+    let levels: LevelController | undefined;
     let streamStripStats = movie.streamStripStats;
     let timer: number | undefined;
     let closed = false, fullscreen = false;
@@ -127,6 +130,13 @@ async function openNative(movie: NativeInput, signal: AbortSignal, onError: (mes
       status = await invoke<NativePlaybackStatus>('playback_status');
       if (status.networkPlaybackFailed || (movie.expiresAtMs !== undefined && Date.now() >= movie.expiresAtMs))
         throw new Error('Playback authorization ended');
+      const revision = status.trackRevision;
+      const values = status.levels && { ...status.levels, rate: movie.isLive || movie.groupTransport ? undefined : status.levels.rate };
+      if (!revision || !values) levels = undefined;
+      else if (!levels || previous.trackRevision !== revision) {
+        levels = playbackLevels(values, 3, (key, value) =>
+          command(() => invoke<void>('playback_level', { revision, key, value })));
+      } else levels.refresh(values);
       if (previous.trackRevision !== status.trackRevision || previous.playbackFilters?.join('/') !== status.playbackFilters?.join('/')) {
         filterTarget = movie.protectedContent ? undefined : nativePlaybackFilters(status);
       }
@@ -293,6 +303,7 @@ async function openNative(movie: NativeInput, signal: AbortSignal, onError: (mes
       get chapters() { return tracks.chapters; },
       get renditions() { return split ?? rendition?.controls; },
       get pictureInPicture() { return status.pictureInPictureAvailable ? async () => { await command(() => invoke('picture_in_picture')); return true; } : undefined; },
+      get levels() { return levels; },
       get nativeDisplay() { return status; },
       get filterTarget() { return filterTarget; },
       get shaderTarget() { return shaderTarget; },

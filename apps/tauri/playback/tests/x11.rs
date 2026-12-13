@@ -385,6 +385,27 @@ fn check_tracks(surface: &Surface) -> Result<(), Box<dyn Error>> {
         );
     }
     let revision = list.revision;
+    assert_eq!(player.status().levels.rate, Some(1.0));
+    assert_eq!(player.status().levels.volume, Some(100.0));
+    assert_eq!(player.status().levels.muted, Some(false));
+    player.set_playback_level(revision, "rate", 1.5)?;
+    player.set_playback_level(revision, "volume", 65.0)?;
+    player.set_playback_level(revision, "muted", 1.0)?;
+    let levels = player.status().levels;
+    assert_eq!(levels.rate, Some(1.5));
+    assert_eq!(levels.volume, Some(65.0));
+    assert_eq!(levels.muted, Some(true));
+    for (key, value) in [
+        ("rate", 3.25),
+        ("muted", 2.0),
+        ("volume", 101.0),
+        ("ao-volume", 0.0),
+    ] {
+        assert!(player.set_playback_level(revision, key, value).is_err());
+    }
+    assert_eq!(player.status().levels, levels);
+    player.set_playback_level(revision, "volume", 100.0)?;
+    player.set_playback_level(revision, "muted", 0.0)?;
     for (id, hz) in [(1, 440), (2, 880)] {
         player.select_track(revision, TrackKind::Audio, id)?;
         until(
@@ -403,6 +424,7 @@ fn check_tracks(surface: &Surface) -> Result<(), Box<dyn Error>> {
         player.set_paused(false)?;
         check_tone(hz)?;
         player.set_paused(true)?;
+        assert_eq!(player.status().levels.rate, Some(1.5));
         player.seek(2.0)?;
         until("the paused seek did not settle", || {
             player
@@ -442,6 +464,8 @@ fn check_tracks(surface: &Surface) -> Result<(), Box<dyn Error>> {
             .select_track(revision, TrackKind::Subtitle, 0)
             .is_err()
     );
+    assert!(player.set_playback_level(revision, "rate", 0.5).is_err());
+    assert_eq!(player.status().levels.rate, Some(1.0));
     let restored = player.tracks();
     let selected: Vec<_> = restored
         .tracks

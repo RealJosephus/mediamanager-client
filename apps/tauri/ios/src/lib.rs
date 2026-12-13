@@ -362,6 +362,24 @@ pub unsafe extern "C" fn mm_ios_player_set_video_shaders(
 }
 
 /// # Safety
+/// Pass a live handle and a null-terminated key. Serialize calls with playback commands.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mm_ios_player_set_level(
+    player: *mut IosPlayer,
+    revision: u64,
+    key: *const c_char,
+    value: f64,
+) -> bool {
+    let Some(player) = (unsafe { player.as_ref() }) else {
+        return false;
+    };
+    let Ok(key) = (unsafe { CStr::from_ptr(key) }).to_str() else {
+        return false;
+    };
+    report(player.0.set_playback_level(revision, key, value))
+}
+
+/// # Safety
 /// The caller must own a live handle and serialize playback commands.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mm_ios_player_track_delay(
@@ -430,6 +448,7 @@ pub unsafe extern "C" fn mm_ios_player_snapshot(
         let state = player.0.status();
         json!({
             "trackRevision": state.track_revision,
+            "levels": state.levels,
             "musicFrom": state.music_from,
             "videoMaskProviders": state.video_mask_providers,
             "playbackFilters": state.playback_filters,

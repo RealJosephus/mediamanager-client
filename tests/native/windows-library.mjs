@@ -296,6 +296,13 @@ try {
   await resume.click();
   const pause = page.getByRole('button', { name: 'Pause', exact: true });
   await pause.click();
+  const speed = page.getByRole('button', { name: /^Playback speed / });
+  await speed.click();
+  await page.getByRole('option', { name: '1.5×', exact: true }).click();
+  await page.waitForFunction(async () => {
+    const status = await window.__TAURI_INTERNALS__.invoke('playback_status');
+    return status.paused && status.levels?.rate === 1.5;
+  });
   const statistics = page.getByText('Playback statistics', { exact: true });
   const statsBounds = await statistics.boundingBox();
   assert.ok(statsBounds, 'The statistics control has layout bounds');

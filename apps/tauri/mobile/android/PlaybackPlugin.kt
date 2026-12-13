@@ -53,6 +53,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         var subtitleUrl: String? = null
         var audioDelay = 0.0
         var subtitleDelay = 0.0
+        var levels: Bundle? = null
         var clock: QuestStreamLease.Clock? = null
         var failed = false
         var viewFailed = false
@@ -236,7 +237,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             restored?.getString("uri")?.let { document ->
                 val uri = Uri.parse(document)
                 surface.openDocument(uri, restored.getInt("audioTrack", -1), restored.getInt("flatSubtitleTrack", -1),
-                    restored.getDouble("audioDelay"), restored.getDouble("subtitleDelay"))
+                    restored.getDouble("audioDelay"), restored.getDouble("subtitleDelay"), restored.getBundle("playbackLevels"))
                 surface.seek(restored.getDouble("time"))
                 surface.setPaused(restored.getBoolean("paused"))
                 documentRevision++
@@ -266,6 +267,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                             putBoolean("paused", paused)
                             putInt("audioTrack", surface.preferredAudioTrack())
                             putInt("flatSubtitleTrack", surface.preferredSubtitleTrack())
+                            putBundle("playbackLevels", surface.playbackLevels())
                             putDouble("audioDelay", surface.preferredAudioDelayMs())
                             putDouble("subtitleDelay", surface.preferredSubtitleDelayMs())
                         }
@@ -355,7 +357,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private fun restoreHeadsetMovie(surface: PlaybackSurface, data: Intent) {
         val uri = data.data ?: return
         surface.openDocument(uri, data.getIntExtra("audioTrack", -1), data.getIntExtra("flatSubtitleTrack", -1),
-            data.getDoubleExtra("audioDelay", 0.0), data.getDoubleExtra("subtitleDelay", 0.0))
+            data.getDoubleExtra("audioDelay", 0.0), data.getDoubleExtra("subtitleDelay", 0.0), data.getBundleExtra("playbackLevels"))
         documentRevision++
         resetProbe()
         readLayout(uri.toString())
@@ -666,6 +668,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         val paused = state.getBoolean("paused")
         val pose = info.optJSONArray("projectionPose")
         val request = Intent(host, QuestActivity::class.java)
+            .putExtra("playbackLevels", surface.playbackLevels())
             .putExtra("duration", state.optDouble("duration", 0.0))
             .putExtra("position", surface.currentTime()).putExtra("paused", paused)
             .putExtra("audioTrack", surface.preferredAudioTrack()).putExtra("flatSubtitleTrack", surface.preferredSubtitleTrack())
@@ -809,7 +812,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 try {
                     movie.subtitleUrl = null // The library reattaches the selected external track to the new revision.
                     requireNotNull(video).openNetwork(movie.url, movie.title, clock.time, clock.paused, false,
-                        movie.referrer, movie.sourcePluginId, movie.audio, movie.subtitle, movie.audioDelay, movie.subtitleDelay)
+                        movie.referrer, movie.sourcePluginId, movie.audio, movie.subtitle, movie.audioDelay, movie.subtitleDelay, movie.levels)
                     readLayout(movie.layoutKey)
                 } catch (_: Exception) { movie.failed = true }
             }
@@ -856,6 +859,12 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             readLayout(movie.layoutKey)
             if (movie.expiresAt != Long.MAX_VALUE) scheduleExpiry(movie, surface)
         }
+        null
+    }
+    @Command fun playbackLevel(invoke: Invoke) = withVideo(invoke) { surface ->
+        val args = invoke.getArgs()
+        surface.setPlaybackLevel(args.getLong("revision"), args.getString("key"), args.getDouble("value"))
+        network?.levels = surface.playbackLevels()
         null
     }
     @Command fun trackDelay(invoke: Invoke) = withVideo(invoke) { surface ->

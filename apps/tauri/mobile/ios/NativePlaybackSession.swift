@@ -191,6 +191,12 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         }
     }
 
+    func setPlaybackLevel(revision: UInt64, key: String, value: Double) throws {
+        guard let player, mm_ios_player_set_level(player, revision, key, value) else {
+            throw NativePlaybackError("Cannot change this playback setting")
+        }
+    }
+
     func setTrackDelay(revision: UInt64, subtitle: Bool, milliseconds: Double) throws {
         guard let player, mm_ios_player_track_delay(player, revision, subtitle, milliseconds) else {
             throw NativePlaybackError("Cannot change the playback track delay")

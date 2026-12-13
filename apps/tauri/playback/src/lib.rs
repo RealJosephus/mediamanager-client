@@ -7,11 +7,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_TRACK_REVISION: AtomicU64 = AtomicU64::new(1);
 mod foreground_mask;
+mod levels;
 mod library_audio;
 mod music_queue;
 mod playback_filters;
 mod renditions;
 mod shaders;
+pub use levels::PlaybackLevels;
 pub use playback_filters::FilterKind;
 pub use renditions::Manifest;
 
@@ -40,6 +42,7 @@ pub struct NativePlayer<S> {
 
 #[derive(Debug)]
 pub struct PlaybackStatus {
+    pub levels: PlaybackLevels,
     pub track_revision: u64,
     pub music_from: Option<u64>,
     pub video_mask_providers: Vec<String>,
@@ -67,6 +70,7 @@ pub enum TrackKind {
 /// Options that have to take effect on the first frame of a new playlist entry.
 #[derive(Default)]
 pub struct PlaybackOptions {
+    pub levels: PlaybackLevels,
     pub media_referrer: Option<String>,
     pub source_plugin_id: Option<String>,
     pub presentation_delay: std::time::Duration,
@@ -364,7 +368,7 @@ impl<S> NativePlayer<S> {
             source,
             "replace",
             "-1",
-            "aid=auto,sid=auto,audio-delay=0,sub-delay=0",
+            "aid=auto,sid=auto,audio-delay=0,sub-delay=0,speed=1,volume=100,mute=no",
         ])?;
         self.set_track_revision(0);
         Ok(())
@@ -429,7 +433,8 @@ impl<S> NativePlayer<S> {
         let audio_delay = track_delay_seconds(entry.audio_delay_ms)? + delay;
         let subtitle_delay = track_delay_seconds(entry.subtitle_delay_ms)? + delay;
         let mut options = format!(
-            "start={seconds:.6},audio-delay={audio_delay},sub-delay={subtitle_delay},vid=auto"
+            "start={seconds:.6},audio-delay={audio_delay},sub-delay={subtitle_delay},vid=auto,{}",
+            entry.levels.options()?
         );
         if entry.protected {
             options.push_str(",foreground-mask-protected=yes");
@@ -1007,6 +1012,7 @@ impl<S> NativePlayer<S> {
                 .unwrap_or(actual)
         });
         PlaybackStatus {
+            levels: self.playback_levels(),
             playback_filters: self.refresh_playback_filters(),
             video_shader_available,
             track_revision: self.track_revision.get(),

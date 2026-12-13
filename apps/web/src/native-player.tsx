@@ -1,3 +1,4 @@
+import { playbackLevels } from '@mediamanager/app-state/playback-levels';
 import { hostSafeArea, useWindowAppearance } from './window-appearance';
 import { BackScope, useBackAction } from '@mediamanager/app-state/back-stack';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -61,6 +62,15 @@ export function NativePlayerApp() {
   const [connectOnEntry, setConnectOnEntry] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState<boolean>(), [switching, setSwitching] = useState(false);
   const [state, setState] = useState<Status>({ title: null, time: 0, duration: 0, paused: true, ended: false });
+  const levels = useMemo(() => {
+    const revision = state.trackRevision;
+    if (!revision || !state.levels) return;
+    return playbackLevels(state.levels, 3, async (key, value) => {
+      const current = await panelCommand<Status>('playback_level', { revision, key, value });
+      setState(previous => previous.trackRevision === revision ? current : previous);
+    });
+  }, [state.trackRevision, !!state.levels]);
+  useEffect(() => { if (state.levels) levels?.refresh(state.levels); }, [levels, state.levels]);
   const [trackList, setTrackList] = useState<PlaybackTracks>();
   const maskSource = useMemo(() => nativeMaskSource(state.trackRevision, state.videoMaskProviders),
     [state.videoMaskProviders?.join('/'), state.trackRevision]);
@@ -218,7 +228,7 @@ export function NativePlayerApp() {
         save={layout => command('save_headset_layout', { documentRevision: state.documentRevision, layout })}
         enter={args => command('enter_immersive', { ...args, documentRevision: state.documentRevision })} />}
     </div>}
-    {state.title && <Transport wake={wake} state={state} mediaId={state.trackRevision || state.documentRevision || state.title}
+    {state.title && <Transport wake={wake} levels={levels} state={state} mediaId={state.trackRevision || state.documentRevision || state.title}
       chapters={media?.chapters} immersive={immersive} onToggle={() => void toggle()}
       onSeek={seconds => void command('seek', { seconds })} onFull={() => void full(!immersive)} onStop={() => void stopOrReturn()} />}
   </main>}

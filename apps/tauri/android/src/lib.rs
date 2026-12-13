@@ -178,6 +178,9 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_loadSource
     protected: jboolean,
     media_referrer: JString,
     source_plugin_id: JString,
+    rate: jdouble,
+    volume: jdouble,
+    muted: jboolean,
 ) {
     if !(0..=1_000_000).contains(&delay_us) {
         return checked(&mut env, Err("Invalid headset presentation delay".into()));
@@ -203,6 +206,11 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_loadSource
                     u32::try_from(audio).ok(),
                     u32::try_from(subtitle).ok(),
                     PlaybackOptions {
+                        levels: mediamanager_native_playback::PlaybackLevels {
+                            rate: Some(rate),
+                            volume: Some(volume),
+                            muted: Some(muted == JNI_TRUE),
+                        },
                         presentation_delay: std::time::Duration::from_micros(delay_us as u64),
                         audio_delay_ms,
                         subtitle_delay_ms,
@@ -471,6 +479,23 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_chooseTrac
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_adjustLevel(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    revision: jlong,
+    key: JString,
+    value: jdouble,
+) {
+    let result = env
+        .get_string(&key)
+        .map(String::from)
+        .map_err(|error| error.to_string())
+        .and_then(|key| with_player(id, |p| p.set_playback_level(revision as u64, &key, value)));
+    checked(&mut env, result);
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_delayTrack(
     mut env: JNIEnv,
     _: JClass,
@@ -623,6 +648,7 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_snapshot(
         let state = p.status();
         serde_json::to_string(&serde_json::json!({
             "trackRevision": state.track_revision,
+            "levels": state.levels,
             "musicFrom": state.music_from,
             "videoMaskProviders": state.video_mask_providers,
             "playbackFilters": state.playback_filters,

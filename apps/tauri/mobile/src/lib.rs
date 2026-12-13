@@ -238,6 +238,21 @@ fn is_subtitle(kind: &str) -> Result<bool, String> {
 }
 
 #[tauri::command]
+async fn playback_level(
+    webview: Webview,
+    revision: u64,
+    key: String,
+    value: f64,
+) -> Result<Value, String> {
+    call(
+        webview,
+        "playbackLevel",
+        json!({ "revision": revision, "key": key, "value": value }),
+    )
+    .await
+}
+
+#[tauri::command]
 async fn playback_track_delay(
     webview: Webview,
     revision: u64,
@@ -485,6 +500,7 @@ pub fn run() {
             playback_fingerprint,
             select_playback_track,
             select_rendition,
+            playback_level,
             playback_track_delay,
             load_remote_subtitle,
             select_library_video,

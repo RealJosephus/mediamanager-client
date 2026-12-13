@@ -17,6 +17,7 @@ private struct NetworkMediaArgs: Decodable { let url: String; let title: String;
 private struct MaskArgs: Decodable { let revision: UInt64; let update: String }
 private struct FilterArgs: Decodable { let revision: UInt64; let request: String }
 private struct ShaderArgs: Decodable { let revision: UInt64; let selection: String }
+private struct LevelArgs: Decodable { let revision: UInt64; let key: String; let value: Double }
 private struct TrackDelayArgs: Decodable { let revision: UInt64; let subtitle: Bool; let milliseconds: Double }
 private struct MusicArgs: Decodable { let revision: UInt64; let url: String; let gainDb: Double; let sourcePluginId: String? }
 private struct LibraryAudioArgs: Decodable { let revision: UInt64; let url: String }
@@ -266,6 +267,13 @@ final class PlaybackPlugin: Plugin {
         withPlayback(invoke) { player in
             let args = try invoke.parseArgs(ShaderArgs.self)
             try player.setVideoShaders(revision: args.revision, selection: args.selection)
+            return nil
+        }
+    }
+    @objc func playbackLevel(_ invoke: Invoke) {
+        withPlayback(invoke) { player in
+            let args = try invoke.parseArgs(LevelArgs.self)
+            try player.setPlaybackLevel(revision: args.revision, key: args.key, value: args.value)
             return nil
         }
     }

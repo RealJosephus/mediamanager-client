@@ -8,6 +8,7 @@ import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
@@ -67,6 +68,22 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     private String title;
     private double resumeTime;
     private double audioDelayMs, subtitleDelayMs;
+    private double playbackRate = 1, volume = 100;
+    private boolean muted;
+
+    Bundle playbackLevels() {
+        Bundle result = new Bundle();
+        result.putDouble("rate", playbackRate);
+        result.putDouble("volume", volume);
+        result.putBoolean("muted", muted);
+        return result;
+    }
+
+    private void restoreLevels(Bundle levels) {
+        playbackRate = levels == null ? 1 : levels.getDouble("rate", 1);
+        volume = levels == null ? 100 : levels.getDouble("volume", 100);
+        muted = levels != null && levels.getBoolean("muted");
+    }
     private int audioTrack = -1, subtitleTrack = -1;
     private boolean paused, closed, surfaceReady, directVideo;
     private boolean pictureReady, subtitlesReady;
@@ -104,7 +121,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     public void open(String path) {
         if (path == null || path.isEmpty()) throw new IllegalArgumentException("Select a media file");
         certificateAuthorities = null;
-        openSource(path, new File(path).getName(), 0, false, -1, -1, 0, 0, false, "", "");
+        openSource(path, new File(path).getName(), 0, false, -1, -1, 0, 0, false, "", "", null);
     }
 
     public void openNetwork(String url, String name, double position, boolean startPaused) {
@@ -117,18 +134,18 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
 
     public void openNetwork(String url, String name, double position, boolean startPaused, boolean protectedContent,
                             String referrer, String pluginId) {
-        openNetwork(url, name, position, startPaused, protectedContent, referrer, pluginId, -1, -1, 0, 0);
+        openNetwork(url, name, position, startPaused, protectedContent, referrer, pluginId, -1, -1, 0, 0, null);
     }
 
     void openNetwork(String url, String name, double position, boolean startPaused, boolean protectedContent,
-                     String referrer, String pluginId, int audio, int subtitle, double audioMs, double subtitleMs) {
+                     String referrer, String pluginId, int audio, int subtitle, double audioMs, double subtitleMs, Bundle levels) {
         requireOpen();
         certificateAuthorities = PlaybackTrust.systemRoots(getContext());
-        openSource(url, name, position, startPaused, audio, subtitle, audioMs, subtitleMs, protectedContent, referrer, pluginId);
+        openSource(url, name, position, startPaused, audio, subtitle, audioMs, subtitleMs, protectedContent, referrer, pluginId, levels);
     }
 
     private void openSource(String path, String name, double position, boolean startPaused, int audio, int subtitle,
-                            double audioMs, double subtitleMs, boolean protectedContent, String referrer, String pluginId) {
+                            double audioMs, double subtitleMs, boolean protectedContent, String referrer, String pluginId, Bundle levels) {
         requireOpen();
         setVisibility(VISIBLE);
         cancelOpening();
@@ -137,6 +154,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         subtitleTrack = subtitle;
         audioDelayMs = audioMs;
         subtitleDelayMs = subtitleMs;
+        restoreLevels(levels);
         directVideo = false;
         if (tvOutput != null) tvOutput.startTitle();
         document = null;
@@ -145,7 +163,8 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         attachPlayer();
         if (player != 0) {
             if (certificateAuthorities != null) setCertificateAuthorities(player, certificateAuthorities);
-            loadSource(player, path, position, startPaused, audio, subtitle, 0, audioMs, subtitleMs, protectedContent, referrer, pluginId);
+            loadSource(player, path, position, startPaused, audio, subtitle, 0, audioMs, subtitleMs,
+                protectedContent, referrer, pluginId, playbackRate, volume, muted);
         }
         protectedSource = protectedContent;
         mediaReferrer = referrer;
@@ -167,6 +186,10 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     }
 
     void openDocument(Uri uri, int audio, int subtitle, double audioMs, double subtitleMs) {
+        openDocument(uri, audio, subtitle, audioMs, subtitleMs, null);
+    }
+
+    void openDocument(Uri uri, int audio, int subtitle, double audioMs, double subtitleMs, Bundle levels) {
         requireOpen();
         if (uri == null || !"content".equals(uri.getScheme())) throw new IllegalArgumentException("Select an Android document");
         setVisibility(VISIBLE);
@@ -183,6 +206,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         subtitleTrack = subtitle;
         audioDelayMs = audioMs;
         subtitleDelayMs = subtitleMs;
+        restoreLevels(levels);
         title = "Local media";
         source = null;
         documentError = null;
@@ -210,7 +234,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
                     try {
                         attachPlayer();
                         loadSource(player, "fd://" + opened.getFd(), resumeTime, paused || colorCheck != null,
-                            audioTrack, subtitleTrack, 0, audioDelayMs, subtitleDelayMs, false, "", "");
+                            audioTrack, subtitleTrack, 0, audioDelayMs, subtitleDelayMs, false, "", "", playbackRate, volume, muted);
                         scheduleTvCheck();
                     } catch (RuntimeException error) { openFailed(error); }
                 });
@@ -534,6 +558,16 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         applyShaders(player, revision, selection, getContext().getCacheDir().getAbsolutePath());
     }
 
+    public void setPlaybackLevel(long revision, String key, double value) {
+        requireOpen();
+        adjustLevel(player, revision, key, value);
+        switch (key) {
+            case "rate": playbackRate = value; break;
+            case "volume": volume = value; break;
+            case "muted": muted = value == 1; break;
+        }
+    }
+
     public void setTrackDelay(long revision, boolean subtitle, double milliseconds) {
         requireOpen();
         delayTrack(player, revision, subtitle, milliseconds);
@@ -584,7 +618,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
                 attachPlayer();
                 if (certificateAuthorities != null) setCertificateAuthorities(player, certificateAuthorities);
                 loadSource(player, source, resumeTime, paused || colorCheck != null,
-                    audioTrack, subtitleTrack, 0, audioDelayMs, subtitleDelayMs, protectedSource, mediaReferrer, sourcePluginId);
+                    audioTrack, subtitleTrack, 0, audioDelayMs, subtitleDelayMs, protectedSource, mediaReferrer, sourcePluginId, playbackRate, volume, muted);
                 scheduleTvCheck();
             }
         } catch (RuntimeException error) { openFailed(error); }
@@ -619,6 +653,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         directVideo = false;
         audioTrack = subtitleTrack = -1;
         audioDelayMs = subtitleDelayMs = 0;
+        restoreLevels(null);
         resumeTime = 0;
         paused = true;
         setVisibility(INVISIBLE);
@@ -644,15 +679,17 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         loadTracksAtDelay(player, source, position, paused, audio, subtitle, 0);
     }
     static void loadTracksAtDelay(long player, String source, double position, boolean paused, int audio, int subtitle, int delayUs) {
-        loadSource(player, source, position, paused, audio, subtitle, delayUs, 0, 0, false, "", "");
+        loadSource(player, source, position, paused, audio, subtitle, delayUs, 0, 0, false, "", "", 1, 100, false);
     }
     static native void loadSource(long player, String source, double position, boolean paused, int audio, int subtitle,
-                                  int delayUs, double audioDelayMs, double subtitleDelayMs, boolean protectedContent, String referrer, String pluginId);
+                                  int delayUs, double audioDelayMs, double subtitleDelayMs, boolean protectedContent, String referrer, String pluginId,
+                                  double rate, double volume, boolean muted);
     static native void pause(long player, boolean paused);
     static native void seekTo(long player, double seconds);
     static native double position(long player);
     static native double audioPts(long player);
     static native String snapshot(long player);
+    static native void adjustLevel(long player, long revision, String key, double value);
     static native void delayTrack(long player, long revision, boolean subtitle, double milliseconds);
     static native void setCertificateAuthorities(long player, String path);
     static native int addRemoteSubtitle(long player, long revision, String url, String title, String language);

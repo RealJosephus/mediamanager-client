@@ -149,6 +149,7 @@ public class QuestActivity extends Activity {
         Intent request = getIntent();
         return new Intent().setData(request.getData()).putExtra("position", position).putExtra("paused", paused || ended)
             .putExtra("audioTrack", request.getIntExtra("audioTrack", -1))
+            .putExtra("playbackLevels", request.getBundleExtra("playbackLevels"))
             .putExtra("audioDelay", request.getDoubleExtra("audioDelay", 0))
             .putExtra("subtitleDelay", request.getDoubleExtra("subtitleDelay", 0))
             .putExtra("flatSubtitleTrack", request.getIntExtra("flatSubtitleTrack", -1));
@@ -221,11 +222,14 @@ public class QuestActivity extends Activity {
                 if (externalSubtitles) subtitle = 0; // sub-add selects its new decoder ID after FILE_LOADED.
             }
             // Apply the user's offsets and the extra video latency together, including on the paused first picture.
+            android.os.Bundle levels = request.getBundleExtra("playbackLevels");
+            if (levels == null) levels = android.os.Bundle.EMPTY;
             PlaybackSurface.loadSource(player, source, position, paused, request.getIntExtra("audioTrack", -1),
                 subtitle, depthModel != 0 ? request.getIntExtra("depthPeriodUs", 0) : 0,
                 userDelayMs("audioDelay"), userDelayMs("subtitleDelay"), false,
                 stream == null ? "" : stream.getString("mediaReferrer", ""),
-                stream == null ? "" : stream.getString("sourcePluginId", ""));
+                stream == null ? "" : stream.getString("sourcePluginId", ""),
+                levels.getDouble("rate", 1), levels.getDouble("volume", 100), levels.getBoolean("muted"));
             streamFailed = false;
             restoredTracks = false;
             return true;

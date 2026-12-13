@@ -116,7 +116,7 @@ impl<S> NativePlayer<S> {
             )
     }
 
-    fn passthrough_selected(&self) -> bool {
+    pub(super) fn passthrough_selected(&self) -> bool {
         let Some(preference) = self.property(c"audio-spdif").filter(|p| !p.is_empty()) else {
             return false;
         };

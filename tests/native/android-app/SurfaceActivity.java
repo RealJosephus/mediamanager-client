@@ -115,6 +115,8 @@ public final class SurfaceActivity extends Activity {
                 return;
             case "Recreate":
                 long revision = status().optLong("trackRevision");
+                surface.setPlaybackLevel(revision, "rate", 1.25);
+                checkLevels();
                 surface.setTrackDelay(revision, false, 12.5);
                 surface.setTrackDelay(revision, true, -125);
                 checkDelays(12500, -125000);
@@ -159,6 +161,12 @@ public final class SurfaceActivity extends Activity {
         catch (JSONException error) { throw new IllegalStateException(error); }
     }
 
+    private void checkLevels() {
+        JSONObject levels = status().optJSONObject("levels");
+        if (levels == null || levels.optDouble("rate") != 1.25 || levels.has("volume") || levels.has("muted"))
+            throw new AssertionError("Unexpected levels on a video-only surface " + levels);
+    }
+
     private void checkDelays(long audio, long subtitle) {
         try {
             JSONObject info = new JSONObject(surface.statistics());
@@ -173,6 +181,7 @@ public final class SurfaceActivity extends Activity {
             if (position >= 39.9 && position < 40.2 && surface.statistics().contains("gpu-next")) {
                 stage.postDelayed(() -> {
                     if (status().optBoolean("paused") && Math.abs(position - surface.currentTime()) < 0.02) {
+                        checkLevels();
                         checkDelays(12500, -125000);
                         report("Restored paused at " + position + " seconds " + surface.statistics());
                     }

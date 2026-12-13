@@ -323,6 +323,11 @@ final class TVPlaybackView: ExpoView {
         return String(cString: ids)
     }
 
+    func playbackLevel(_ revision: Int, _ key: String, _ value: Double) throws {
+        guard let player, let revision = UInt64(exactly: revision), mm_ios_player_set_level(player, revision, key, value)
+          else { throw playbackError("Playback setting unavailable") }
+    }
+
     func trackDelay(_ revision: Int, _ subtitle: Bool, _ milliseconds: Double) throws {
         guard let player, let revision = UInt64(exactly: revision), mm_ios_player_track_delay(player, revision, subtitle, milliseconds)
           else { throw playbackError("Track delay unavailable") }
@@ -403,6 +408,9 @@ public final class TVPlaybackModule: Module {
             }
             AsyncFunction("loadLibraryAudio") { (view: TVPlaybackView, revision: Int, url: String) in
                 try view.loadLibraryAudio(revision: revision, url: url)
+            }
+            AsyncFunction("playbackLevel") { (view: TVPlaybackView, revision: Int, key: String, value: Double) in
+                try view.playbackLevel(revision, key, value)
             }
             AsyncFunction("trackDelay") { (view: TVPlaybackView, revision: Int, subtitle: Bool, milliseconds: Double) in
                 try view.trackDelay(revision, subtitle, milliseconds)
