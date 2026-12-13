@@ -42,14 +42,14 @@ function Artwork({ url, alt = '', className, fallback }: { url?: string; alt?: s
     onError={() => fail(url)} /> : <>{fallback}</>;
 }
 
-export function Summary({ item, locale, heading, settings, source, context }: {
-  item: Item; locale: string; heading: RefObject<HTMLHeadingElement | null>; source: Source; settings?: SourceDisplaySettings; context?: string;
+export function Summary({ item, locale, hourCycle = 'auto', heading, settings, source, context }: {
+  item: Item; locale: string; hourCycle?: 'auto' | 'h23' | 'h12'; heading: RefObject<HTMLHeadingElement | null>; source: Source; settings?: SourceDisplaySettings; context?: string;
 }) {
   const prefs = useVideoPreferences(source, false), t = useMessages();
   const [now, refresh] = useState(Date.now);
   useEffect(() => { const timer = setInterval(() => refresh(Date.now()), 30000); return () => clearInterval(timer); }, []);
   const movie = 'versions' in item ? item : undefined;
-  const ends = movie && prefs.showFinish.value === 'true' ? finishTime(movie.duration, movie.position, locale, now) : undefined;
+  const ends = movie && prefs.showFinish.value === 'true' ? finishTime(movie.duration, movie.position, locale, now, hourCycle) : undefined;
   const info = [item.year, 'seasons' in item && item.seasons.length ? t('library:seasonCount') + ' ' + item.seasons.length : undefined,
     'episodeCount' in item && item.episodeCount ? t('library:episodeCount') + ' ' + item.episodeCount : undefined,
     item.contentRating, item.communityRating ? '★ ' + item.communityRating.toFixed(1) : undefined, ...(item.genres ?? []).slice(0, 3),

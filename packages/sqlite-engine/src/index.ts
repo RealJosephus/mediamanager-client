@@ -11,10 +11,26 @@ const preferenceChoices = {
   detail_poster_tv: ['true', 'false'],
   detail_end_time: ['true', 'false'],
   detail_media_info: ['true', 'false'],
+  spoiler_blur_synopsis: ['true', 'false'],
   admin_theme: ['light', 'dark'],
+  settings_theme: ['dark', 'light'],
   reader_theme: ['light', 'sepia', 'dark'],
   reader_spread: ['auto', 'single', 'paired'],
+  ui_locale: null,
+  format_locale: null,
+  hour_cycle: ['auto', 'h23', 'h12'],
+  metadata_locale: null,
+  audio_language_pref: null,
+  subtitle_language_pref: null,
+  subtitle_mode: ['Default', 'Smart', 'Always', 'OnlyForced', 'None'],
+  collator_locale: null,
+  cjk_glyph_variant: ['auto', 'zh-CN', 'zh-TW', 'zh-HK', 'ja-JP', 'ko-KR'],
 } as const;
+
+const localeTokenNames = new Set<PreferenceName>([
+  'ui_locale', 'format_locale', 'metadata_locale',
+  'audio_language_pref', 'subtitle_language_pref', 'collator_locale',
+]);
 
 export type PreferenceName = keyof typeof preferenceChoices;
 export type PreferenceValue<K extends PreferenceName> =
@@ -24,7 +40,13 @@ export function checkPreference(name: PreferenceName, value?: string | null) {
   if (!Object.hasOwn(preferenceChoices, name)) throw new Error('Invalid preference name');
   if (value === undefined || value === null) return;
   const choices: readonly string[] | null = preferenceChoices[name];
-  if (typeof value !== 'string' || (choices ? !choices.includes(value) : !value || value.length > 256 || value.includes('\0'))) {
+  if (
+    typeof value !== 'string' ||
+    (choices
+      ? !choices.includes(value)
+      : !value || value.length > 256 || value.includes('\0') ||
+        (localeTokenNames.has(name) && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(value)))
+  ) {
     throw new Error('Invalid preference value');
   }
 }

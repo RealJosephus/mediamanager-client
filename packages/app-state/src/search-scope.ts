@@ -52,8 +52,9 @@ export function useSearchScope(store: SearchGroupStore, slots: readonly Connecti
     return () => { revision.current++; };
   }, [store, enabled]);
   const searchable = slots.filter(s => s.enabled && s.playable && !s.isApiKeyAdmin && s.capabilities.includes('search'));
-  const libraries = searchable.filter(s => s.pluginId !== 'source-bilibili-api').map(s => s.slotId);
-  const online = searchable.filter(s => s.pluginId === 'source-bilibili-api').map(s => s.slotId);
+  const isLibraryServer = (slot: ConnectionSlot) => Boolean(slot.address) || slot.capabilities.includes('userState');
+  const libraries = searchable.filter(isLibraryServer).map(s => s.slotId);
+  const online = searchable.filter(s => !isLibraryServer(s)).map(s => s.slotId);
   const available = [...searchable.map(s => s.slotId), ...(local ? [localSearchId] : [])];
   const groups = [{ id: 'libraries', name: '', members: libraries }, { id: 'online', name: '', members: online },
     ...custom.map(group => ({ ...group, members: group.members.filter(id => available.includes(id)) })),

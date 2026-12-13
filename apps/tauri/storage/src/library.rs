@@ -187,20 +187,39 @@ fn validate_key(key: &str) -> Result<()> {
 }
 
 fn check_preference(name: &str, value: Option<&str>) -> Result<()> {
+    let mut is_locale_token = false;
     let allowed: &[&str] = match name {
         "preferred_slot" => &[],
+        "ui_locale" | "format_locale" | "metadata_locale" | "audio_language_pref"
+        | "subtitle_language_pref" | "collator_locale" => {
+            is_locale_token = true;
+            &[]
+        }
         "view_scope" => &["all", "single"],
         "drawer_pinned" | "hero_enabled" | "cinema_mode" | "detail_poster" | "detail_poster_tv"
-        | "detail_end_time" | "detail_media_info" => &["true", "false"],
-        "admin_theme" => &["light", "dark"],
+        | "detail_end_time" | "detail_media_info" | "spoiler_blur_synopsis" => &["true", "false"],
+        "admin_theme" | "settings_theme" => &["light", "dark"],
         "reader_theme" => &["light", "sepia", "dark"],
         "reader_spread" => &["auto", "single", "paired"],
+        "hour_cycle" => &["auto", "h23", "h12"],
+        "subtitle_mode" => &["Default", "Smart", "Always", "OnlyForced", "None"],
+        "cjk_glyph_variant" => &["auto", "zh-CN", "zh-TW", "zh-HK", "ja-JP", "ko-KR"],
         _ => return Err(Error::InvalidParameterName("preference".into())),
     };
     if let Some(value) = value {
+        let valid_token = !is_locale_token
+            || (value.len() <= 64
+                && value
+                    .bytes()
+                    .next()
+                    .is_some_and(|b| b.is_ascii_alphanumeric())
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
         if value.is_empty()
             || value.len() > 256
             || value.contains('\0')
+            || !valid_token
             || (!allowed.is_empty() && !allowed.contains(&value))
         {
             return Err(Error::InvalidParameterName("preference value".into()));
@@ -949,6 +968,31 @@ mod tests {
                 expected
             );
         }
+        execute(
+            &mut store,
+            json!({ "operation": "writePreference", "name": "ui_locale", "value": "zh-TW" }),
+        );
+        execute(
+            &mut store,
+            json!({ "operation": "writePreference", "name": "cjk_glyph_variant", "value": "zh-HK" }),
+        );
+        assert_eq!(
+            execute(
+                &mut store,
+                json!({ "operation": "readPreference", "name": "ui_locale" })
+            ),
+            json!("zh-TW")
+        );
+        assert!(
+            store
+                .library_storage(
+                    serde_json::from_value(
+                        json!({ "operation": "writePreference", "name": "ui_locale", "value": "bad space" })
+                    )
+                    .unwrap()
+                )
+                .is_err()
+        );
         assert!(
             serde_json::from_value::<LibraryStorageRequest>(
                 json!({"operation": "query", "sql": "SELECT 1"})

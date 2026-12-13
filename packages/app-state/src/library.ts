@@ -299,8 +299,25 @@ export function createLibraryHub(
     });
   }
 
+  async function refreshDiscoveryLocale() {
+    if (!mediaStore) return;
+    const [metaPref, uiPref] = await Promise.all([
+      mediaStore.readPreference('metadata_locale').catch(() => null),
+      mediaStore.readPreference('ui_locale').catch(() => null),
+    ]);
+    const candidate = metaPref && metaPref !== 'follow-ui'
+      ? metaPref
+      : uiPref && uiPref !== 'system'
+        ? uiPref
+        : undefined;
+    if (candidate) {
+      try { locale = new Intl.Locale(candidate).toString(); } catch { /* Keep active locale. */ }
+    }
+  }
+
   async function restorePersistedState() {
     if (!mediaStore) return;
+    await refreshDiscoveryLocale();
     const preferences = await mediaStore.listPluginEnabledStates();
     for (const [id, plugin] of pluginMap) {
       if (preferences.get(id) ?? (plugin.manifest.defaultEnabled !== false)) enabledPlugins.add(id);
@@ -777,6 +794,9 @@ export function createLibraryHub(
       if (mediaStore) await mediaStore.writePreference(name, value);
       else if (value === null) await storageBackend.delete('library.' + name);
       else await storageBackend.set('library.' + name, value);
+      if (name === 'metadata_locale' || name === 'ui_locale') {
+        await refreshDiscoveryLocale();
+      }
     },
     qualityDefaults,
     async setQualityDefaults(input: QualityDefaults) {

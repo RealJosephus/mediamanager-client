@@ -87,6 +87,25 @@ test('initializes the shared SQLite schema and persists connections, scoped plug
   await assert.rejects(store.writePreference('preferred_slot', 'no-such-slot'));
   await store.writePreference('admin_theme', null);
   assert.equal(await store.readPreference('admin_theme'), null);
+
+  // 5D i18n and UI polarity preferences validate allowed tokens and reject malformed inputs.
+  await store.writePreference('ui_locale', 'zh-TW');
+  await store.writePreference('format_locale', 'en-GB');
+  await store.writePreference('hour_cycle', 'h23');
+  await store.writePreference('metadata_locale', 'ja-JP');
+  await store.writePreference('audio_language_pref', 'jpn');
+  await store.writePreference('subtitle_language_pref', 'zh-Hant');
+  await store.writePreference('subtitle_mode', 'Smart');
+  await store.writePreference('collator_locale', 'zh-u-co-pinyin');
+  await store.writePreference('cjk_glyph_variant', 'zh-HK');
+  await store.writePreference('settings_theme', 'light');
+  await store.writePreference('spoiler_blur_synopsis', 'true');
+  assert.equal(await store.readPreference('ui_locale'), 'zh-TW');
+  assert.equal(await store.readPreference('cjk_glyph_variant'), 'zh-HK');
+  assert.equal(await store.readPreference('hour_cycle'), 'h23');
+  await assert.rejects(store.writePreference('ui_locale', 'bad tag with spaces'));
+  await assert.rejects(store.writePreference('cjk_glyph_variant', 'fr-FR' as never));
+  await assert.rejects(store.writePreference('hour_cycle', '24h' as never));
   await store.setPluginEnabled(slotB.pluginId, false);
   assert.deepEqual(await store.listPluginEnabledStates(), new Map([[slotB.pluginId, false]]));
 

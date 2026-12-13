@@ -26,7 +26,7 @@ export function guideWindow(anchor: number, daily: boolean) {
   return { startIso: first.toISOString(), endIso: last.toISOString() };
 }
 
-export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string) {
+export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string, hourCycle: 'auto' | 'h23' | 'h12' = 'auto') {
   const [section, changeSection] = useState<GuideSection>('onNow');
   const [features, setFeatures] = useState({ recordings: false, timers: false });
   const [recordings, setRecordings] = useState<readonly SourceRecordingEntry[]>([]);
@@ -68,11 +68,14 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string)
   const [revision, setRevision] = useState(0);
   const pendingWrite = useRef(false), mounted = useRef(true);
   const { startIso, endIso } = guideWindow(anchor, !!channel);
-  const formats = useMemo(() => ({
-    date: new Intl.DateTimeFormat(locale, { weekday: 'short', month: 'short', day: 'numeric' }),
-    time: new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', timeZoneName: 'shortOffset' }),
-    utc: new Intl.DateTimeFormat(locale, { weekday: 'long', hour: 'numeric', minute: '2-digit', timeZone: 'UTC', timeZoneName: 'short' }),
-  }), [locale]);
+  const formats = useMemo(() => {
+    const cycle = hourCycle === 'auto' ? {} : { hourCycle, hour12: hourCycle === 'h12' };
+    return {
+      date: new Intl.DateTimeFormat(locale, { weekday: 'short', month: 'short', day: 'numeric' }),
+      time: new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', timeZoneName: 'shortOffset', ...cycle }),
+      utc: new Intl.DateTimeFormat(locale, { weekday: 'long', hour: 'numeric', minute: '2-digit', timeZone: 'UTC', timeZoneName: 'short', ...cycle }),
+    };
+  }, [locale, hourCycle]);
 
   useEffect(() => {
     mounted.current = true;

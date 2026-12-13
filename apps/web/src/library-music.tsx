@@ -12,10 +12,11 @@ import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu } from './selection-controls';
 import './library-music.css';
 
-export default function LibraryMusic({ source, lists, target, consumed, slots, currentSlot, playback, expanded, expand, occupied }: {
+export default function LibraryMusic({ source, lists, target, consumed, slots, currentSlot, playback, expanded, expand, occupied, formatTime }: {
   source: ReturnType<typeof openLibrarySource>; slots: readonly ConnectionSlot[]; currentSlot?: string;
   lists: ReturnType<typeof useListNavigation>; target?: CatalogCard; consumed(): void;
   playback?: LibraryPlaybackBackend; expanded: boolean; expand(value: boolean): void; occupied: boolean;
+  formatTime?(value: Date | number): string;
 }) {
   const t = useMessages(), heading = useRef<HTMLHeadingElement>(null);
   const api = useMemo<MusicLibraryApi>(() => ({
@@ -84,7 +85,7 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
       {library.queueReady && !listening.readingLyrics && <MusicCatalog library={library} lists={lists} />}
     </section>}
     {current && <LibraryMusicPlayer entry={current} library={library} listening={listening} playback={playback}
-      compact={!expanded} restore={() => expand(true)} />}
+      compact={!expanded} restore={() => expand(true)} formatTime={formatTime} />}
   </>;
 }
 
@@ -94,7 +95,7 @@ function MusicCatalog({ library, lists }: { lists: ReturnType<typeof useListNavi
     <nav className="library-nav" aria-label={t('library:music')}>
       {library.shelves.map(shelf => <button key={shelf} className={route.shelf === shelf ? 'primary' : 'secondary'}
         aria-pressed={route.shelf === shelf} onClick={() => library.chooseShelf(shelf)}>
-        {(shelf === 'audiobooks' ? 'Audiobooks' : t(musicShelfLabel[shelf]))}{shelf === 'queue' && library.count > 0 ? ' (' + library.count + ')' : ''}
+        {t(musicShelfLabel[shelf])}{shelf === 'queue' && library.count > 0 ? ' (' + library.count + ')' : ''}
       </button>)}
     </nav>
     {!route.album && !library.queueView && <form className="library-search" role="search" onSubmit={event => {

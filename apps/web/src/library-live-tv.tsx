@@ -10,7 +10,7 @@ import { ChoiceMenu } from './selection-controls';
 import './library-live-tv.css';
 
 type Props = { source: ReturnType<typeof openLibrarySource>; slots: readonly ConnectionSlot[]; currentSlot?: string;
-  target?: SourceMediaCard; playback?: LibraryPlaybackBackend; locale: string; close(): void };
+  target?: SourceMediaCard; playback?: LibraryPlaybackBackend; locale: string; hourCycle?: 'auto' | 'h23' | 'h12'; close(): void };
 
 export default function LibraryLiveTv(props: Props) {
   const [chosen, choose] = useState(props.currentSlot);
@@ -19,7 +19,7 @@ export default function LibraryLiveTv(props: Props) {
   return <Guide key={slot.slotId} {...props} slot={slot} choose={choose} />;
 }
 
-function Guide({ source, target, slots, slot, playback, locale, choose, close }: Props & { slot: ConnectionSlot; choose(id: string): void }) {
+function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'auto', choose, close }: Props & { slot: ConnectionSlot; choose(id: string): void }) {
   const t = useMessages();
   const api = useMemo<LiveTvLibrary>(() => ({
     liveChannels: (...args) => source.call('liveChannels', ...args),
@@ -30,7 +30,7 @@ function Guide({ source, target, slots, slot, playback, locale, choose, close }:
     editRecordingTimer: (...args) => source.call('editRecordingTimer', ...args),
     cancelRecordingTimer: (...args) => source.call('cancelRecordingTimer', ...args),
   }), [source]);
-  const guide = useLiveGuide(api, slot.slotId, locale);
+  const guide = useLiveGuide(api, slot.slotId, locale, hourCycle);
   const [watching, watch] = useState<SourceChannelEntry | undefined>(() => target?.kind === 'channel' || target?.channelId ?
     { id: target.channelId ?? target.id, name: target.title } : undefined);
   const [recording, play] = useState<SourceRecordingEntry | undefined>(() => target?.kind === 'recording' ?

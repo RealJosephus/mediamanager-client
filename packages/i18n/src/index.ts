@@ -58,6 +58,13 @@ export function message<K extends MessageKey>(key: K, ...args: Arguments<K>): st
   return i18n.t(key, key, args[0] ?? {});
 }
 
+const bibliographicIso639Map: Readonly<Record<string, string>> = {
+  alb: 'sq', arm: 'hy', baq: 'eu', bur: 'my', chi: 'zh', cze: 'cs',
+  dut: 'nl', fre: 'fr', geo: 'ka', ger: 'de', gre: 'el', ice: 'is',
+  mac: 'mk', mao: 'mi', may: 'ms', per: 'fa', rum: 'ro', slo: 'sk',
+  tib: 'bo', wel: 'cy',
+};
+
 let languageNames: { locale: string; formatter: Intl.DisplayNames } | undefined;
 
 export function mediaLanguageName(value: unknown): string | undefined {
@@ -65,11 +72,12 @@ export function mediaLanguageName(value: unknown): string | undefined {
   if (!tag || tag.toLowerCase() === 'und') return;
   if (typeof Intl.DisplayNames !== 'function') return tag;
   const locale = i18n.resolvedLanguage ?? i18n.language;
+  const lookup = bibliographicIso639Map[tag.toLowerCase()] ?? tag;
   try {
     if (!languageNames || languageNames.locale !== locale) {
       languageNames = { locale, formatter: new Intl.DisplayNames(locale, { type: 'language', fallback: 'none' }) };
     }
-    return languageNames.formatter.of(tag) ?? tag;
+    return languageNames.formatter.of(lookup) ?? tag;
   } catch { return tag; }
 }
 
@@ -84,3 +92,275 @@ export function formatPlaybackTime(seconds: number) {
   const value = Math.max(0, Math.floor(seconds)), hours = Math.floor(value / 3600);
   return (hours ? hours + ':' : '') + String(Math.floor(value / 60) % 60).padStart(hours ? 2 : 1, '0') + ':' + String(value % 60).padStart(2, '0');
 }
+
+export type CjkGlyphVariant = 'zh-CN' | 'zh-TW' | 'zh-HK' | 'ja-JP' | 'ko-KR';
+export type HourCyclePreference = 'auto' | 'h23' | 'h12';
+
+export function systemLocale(): string {
+  try {
+    return localeTag(Intl.DateTimeFormat().resolvedOptions().locale);
+  } catch {
+    return 'en-US';
+  }
+}
+
+export function resolvedUiLocale(): string {
+  return localeTag(i18n.resolvedLanguage ?? i18n.language ?? systemLocale());
+}
+
+export function resolveUiLocale(preference?: string | null): string {
+  if (!preference || preference === 'system') return systemLocale();
+  return localeTag(preference);
+}
+
+export function resolveFormatLocale(preference?: string | null, uiLocale = resolvedUiLocale()): string {
+  if (!preference || preference === 'follow-ui') return localeTag(uiLocale);
+  return localeTag(preference);
+}
+
+export function resolveMetadataLocale(preference?: string | null, uiLocale = resolvedUiLocale()): string {
+  if (!preference || preference === 'follow-ui') return localeTag(uiLocale);
+  return localeTag(preference);
+}
+
+export function metadataFallbackChain(preference?: string | null, uiLocale = resolvedUiLocale()): string[] {
+  const primary = resolveMetadataLocale(preference, uiLocale);
+  return [primary, ...fallbackLanguages(primary)];
+}
+
+export function resolveCollatorLocale(preference?: string | null, uiLocale = resolvedUiLocale()): string {
+  if (!preference || preference === 'follow-ui') return localeTag(uiLocale);
+  return localeTag(preference);
+}
+
+export function createMediaCollator(collatorPreference?: string | null, uiLocale = resolvedUiLocale()): Intl.Collator {
+  const tag = resolveCollatorLocale(collatorPreference, uiLocale);
+  try {
+    return new Intl.Collator(tag, { numeric: true, sensitivity: 'base' });
+  } catch {
+    return new Intl.Collator('en-US', { numeric: true, sensitivity: 'base' });
+  }
+}
+
+const explicitCjkVariants = new Set<CjkGlyphVariant>(['zh-CN', 'zh-TW', 'zh-HK', 'ja-JP', 'ko-KR']);
+
+function inferCjkFromTag(tag: string): CjkGlyphVariant | undefined {
+  try {
+    const parsed = new Intl.Locale(localeTag(tag));
+    if (parsed.language === 'ja') return 'ja-JP';
+    if (parsed.language === 'ko') return 'ko-KR';
+    if (parsed.language === 'zh') {
+      const region = (parsed.region ?? '').toUpperCase();
+      if (region === 'HK' || region === 'MO') return 'zh-HK';
+      const max = parsed.maximize();
+      if (max.script === 'Hant' || region === 'TW') return 'zh-TW';
+      return 'zh-CN';
+    }
+  } catch {
+    // Ignore invalid tag.
+  }
+  return undefined;
+}
+
+export function resolveCjkGlyphVariant(
+  cjkPreference?: string | null,
+  collatorPreference?: string | null,
+  uiLocale = resolvedUiLocale(),
+): CjkGlyphVariant {
+  if (cjkPreference && explicitCjkVariants.has(cjkPreference as CjkGlyphVariant)) {
+    return cjkPreference as CjkGlyphVariant;
+  }
+  if (collatorPreference && collatorPreference !== 'follow-ui') {
+    const fromCollator = inferCjkFromTag(collatorPreference);
+    if (fromCollator) return fromCollator;
+  }
+  return inferCjkFromTag(uiLocale) ?? 'zh-CN';
+}
+
+export async function applyLocaleEnvironment(options: {
+  uiLocale?: string | null;
+  collatorLocale?: string | null;
+  cjkGlyphVariant?: string | null;
+  rootElement?: { lang: string; dir: string; dataset: Record<string, string | undefined> } | null;
+}): Promise<{ uiLocale: string; direction: 'ltr' | 'rtl'; cjk: CjkGlyphVariant }> {
+  const requested = resolveUiLocale(options.uiLocale);
+  if ((i18n.language ?? '') !== requested) {
+    await i18n.changeLanguage(requested);
+  }
+  const explicit = Boolean(options.uiLocale && options.uiLocale !== 'system');
+  const uiLocale = explicit ? requested : localeTag(i18n.resolvedLanguage ?? requested);
+  const direction = textDirection(uiLocale);
+  const cjk = resolveCjkGlyphVariant(options.cjkGlyphVariant, options.collatorLocale, requested);
+  const root = options.rootElement ?? (typeof document === 'object' ? document.documentElement : null);
+  if (root) {
+    if (root.lang !== uiLocale) root.lang = uiLocale;
+    if (root.dir !== direction) root.dir = direction;
+    if (root.dataset.cjk !== cjk) root.dataset.cjk = cjk;
+  }
+  return { uiLocale, direction, cjk };
+}
+
+export function formatWallClockTime(
+  value: Date | number,
+  formatPreference?: string | null,
+  hourCycle: HourCyclePreference = 'auto',
+  uiLocale = resolvedUiLocale(),
+): string {
+  const date = value instanceof Date ? value : new Date(value);
+  if (!Number.isFinite(date.getTime())) return '';
+  const locale = resolveFormatLocale(formatPreference, uiLocale);
+  const options: Intl.DateTimeFormatOptions = {
+    hour: '2-digit',
+    minute: '2-digit',
+    ...(hourCycle === 'auto' ? {} : { hourCycle, hour12: hourCycle === 'h12' }),
+  };
+  try {
+    return new Intl.DateTimeFormat(locale, options).format(date);
+  } catch {
+    return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+  }
+}
+
+export function formatDateShort(
+  value: Date | number | string,
+  formatPreference?: string | null,
+  uiLocale = resolvedUiLocale(),
+): string {
+  const date = value instanceof Date ? value : new Date(value);
+  if (!Number.isFinite(date.getTime())) return typeof value === 'string' ? value : '';
+  const locale = resolveFormatLocale(formatPreference, uiLocale);
+  try {
+    return new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric' }).format(date);
+  } catch {
+    return date.toISOString().slice(0, 10);
+  }
+}
+
+export function formatNumber(
+  value: number,
+  formatPreference?: string | null,
+  uiLocale = resolvedUiLocale(),
+): string {
+  if (!Number.isFinite(value)) return '0';
+  const locale = resolveFormatLocale(formatPreference, uiLocale);
+  try {
+    return new Intl.NumberFormat(locale).format(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function parseMediaLanguage(raw: string): { language: string; script?: string } | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'und') return undefined;
+  const lower = trimmed.toLowerCase();
+  const mapped = bibliographicIso639Map[lower] ?? trimmed;
+  try {
+    const parsed = new Intl.Locale(mapped);
+    const hasExplicitVariant = Boolean(parsed.script || parsed.region);
+    const script = hasExplicitVariant ? (parsed.script ?? parsed.maximize().script) : undefined;
+    return { language: parsed.language.toLowerCase(), script };
+  } catch {
+    return { language: lower };
+  }
+}
+
+export function languageMatchesPreference(
+  trackLanguage: string | null | undefined,
+  preference: string | null | undefined,
+  uiLocale = resolvedUiLocale(),
+): boolean {
+  if (!trackLanguage || !preference || preference === 'original' || preference === 'off') return false;
+  const targetTag = preference === 'follow-ui' ? uiLocale : preference;
+  const track = parseMediaLanguage(trackLanguage);
+  const target = parseMediaLanguage(targetTag);
+  if (!track || !target || track.language !== target.language) return false;
+  if (track.language === 'zh' && track.script && target.script) {
+    return track.script === target.script;
+  }
+  return true;
+}
+
+export type ServerContractCategory = 'task' | 'vfsState' | 'deliveryMode' | 'backupError';
+
+const serverContractMap: Readonly<Record<ServerContractCategory, Readonly<Record<string, MessageKey>>>> = {
+  task: {
+    'Scan Media Library': 'admin:contract_ScanMediaLibrary',
+    'Refresh Guide': 'admin:contract_RefreshGuide',
+    'Clean Transcode Directory': 'admin:contract_CleanTranscodeDirectory',
+    'Extract Chapter Images': 'admin:contract_ExtractChapterImages',
+  },
+  vfsState: {
+    healthy: 'admin:contract_vfsHealthy',
+    degraded: 'admin:contract_vfsDegraded',
+    offline: 'admin:contract_vfsOffline',
+    'read-only': 'admin:contract_vfsReadOnly',
+  },
+  deliveryMode: {
+    server: 'admin:contract_deliveryServer',
+    'proxy-via-server': 'admin:contract_deliveryProxyViaServer',
+    'redirect-proxy': 'admin:contract_deliveryRedirectProxy',
+    'redirect-302': 'admin:contract_deliveryRedirect302',
+  },
+  backupError: {
+    unwritable_volume: 'admin:contract_backupUnwritable',
+    insufficient_space: 'admin:contract_backupSpace',
+    backup_in_progress: 'admin:contract_backupBusy',
+    invalid_destination: 'admin:contract_backupDestination',
+  },
+};
+
+export function translateServerContractTerm(category: ServerContractCategory, rawValue: string): string {
+  const table = serverContractMap[category];
+  const key = Object.hasOwn(table, rawValue) ? table[rawValue] : undefined;
+  return key ? message(key as Exclude<MessageKey, keyof typeof messageFields>) : rawValue;
+}
+
+function localeOptionLabel(tag: string, englishLabel: string, suffix = ''): string {
+  if (typeof Intl.DisplayNames === 'function') {
+    try {
+      const native = new Intl.DisplayNames(tag, { type: 'language', fallback: 'none' }).of(tag);
+      if (native && native.toLowerCase() !== englishLabel.toLowerCase()) {
+        return `${englishLabel} · ${native} (${tag}${suffix})`;
+      }
+    } catch {
+      // Fall back to English label below.
+    }
+  }
+  return `${englishLabel} (${tag}${suffix})`;
+}
+
+export const supportedLocaleCatalog = [
+  { value: 'en-US', label: 'English - United States (en-US)' },
+  { value: 'en-GB', label: 'English - United Kingdom (en-GB)' },
+  { value: 'zh-CN', label: localeOptionLabel('zh-CN', 'Simplified Chinese') },
+  { value: 'zh-TW', label: localeOptionLabel('zh-TW', 'Traditional Chinese - Taiwan') },
+  { value: 'zh-HK', label: localeOptionLabel('zh-HK', 'Traditional Chinese - Hong Kong') },
+  { value: 'ja-JP', label: localeOptionLabel('ja-JP', 'Japanese') },
+  { value: 'ko-KR', label: localeOptionLabel('ko-KR', 'Korean') },
+  { value: 'de-DE', label: localeOptionLabel('de-DE', 'German') },
+  { value: 'fr-FR', label: localeOptionLabel('fr-FR', 'French') },
+  { value: 'es-ES', label: localeOptionLabel('es-ES', 'Spanish') },
+  { value: 'ar-EG', label: localeOptionLabel('ar-EG', 'Arabic', ' · RTL') },
+  { value: 'he-IL', label: localeOptionLabel('he-IL', 'Hebrew', ' · RTL') },
+] as const;
+
+export const supportedTrackLanguageCatalog = [
+  { value: 'eng', label: 'English (eng)' },
+  { value: 'zho', label: localeOptionLabel('zh-CN', 'Chinese - Simplified / General').replace('(zh-CN)', '(zho)') },
+  { value: 'zh-Hant', label: localeOptionLabel('zh-Hant', 'Chinese - Traditional') },
+  { value: 'jpn', label: localeOptionLabel('ja', 'Japanese').replace('(ja)', '(jpn)') },
+  { value: 'kor', label: localeOptionLabel('ko', 'Korean').replace('(ko)', '(kor)') },
+  { value: 'deu', label: localeOptionLabel('de', 'German').replace('(de)', '(deu)') },
+  { value: 'fra', label: localeOptionLabel('fr', 'French').replace('(fr)', '(fra)') },
+  { value: 'spa', label: localeOptionLabel('es', 'Spanish').replace('(es)', '(spa)') },
+  { value: 'ara', label: localeOptionLabel('ar', 'Arabic').replace('(ar)', '(ara)') },
+] as const;
+
+export const supportedCollatorCatalog = [
+  { value: 'en-US', label: 'Latin A-Z (en-US)' },
+  { value: 'zh-u-co-pinyin', label: 'Chinese Pinyin (zh-u-co-pinyin)' },
+  { value: 'zh-Hant-u-co-stroke', label: 'Traditional Chinese Stroke (zh-Hant-u-co-stroke)' },
+  { value: 'ja-JP', label: 'Japanese Gojuon (ja-JP)' },
+  { value: 'ko-KR', label: 'Korean Hangul (ko-KR)' },
+] as const;

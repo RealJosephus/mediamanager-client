@@ -22,6 +22,7 @@ type Common = {
   hub: Hub; busy: boolean; context?: SourceDisplaySettings; error: string; close(): void;
   insets: { paddingHorizontal: number; paddingVertical: number }; name?: string; related: Open;
   alternatives?: MergedSourceRef[]; switchSource(source: MergedSourceRef): void;
+  formatLocale?: string; hourCycle?: 'auto' | 'h23' | 'h12';
 };
 type MovieProps = {
   movie: LibraryMovie; history: boolean; add?(): void; watchTogether?(): void; groupMember?: boolean; groupBusy?: boolean; favorite(): void;
@@ -67,11 +68,13 @@ export function VideoFailure({ issue, close }: { issue: VideoIssue; close(): voi
   </Panel>;
 }
 
-function Summary({ item, context, poster, end }: { item: Item; context?: SourceDisplaySettings; poster: boolean; end: boolean }) {
+function Summary({ item, context, poster, end, formatLocale, hourCycle = 'auto' }: {
+  item: Item; context?: SourceDisplaySettings; poster: boolean; end: boolean; formatLocale?: string; hourCycle?: 'auto' | 'h23' | 'h12';
+}) {
   const t = useMessages(), [broken, fail] = useState(false), [now, update] = useState(Date.now);
   useEffect(() => { const timer = setInterval(() => update(Date.now()), 30000); return () => clearInterval(timer); }, []);
   const movie = 'versions' in item ? item : undefined;
-  const finish = movie && end ? finishTime(movie.duration, movie.position, i18n.resolvedLanguage ?? 'en-US', now) : undefined;
+  const finish = movie && end ? finishTime(movie.duration, movie.position, formatLocale ?? i18n.resolvedLanguage ?? 'en-US', now, hourCycle) : undefined;
   const parts = [item.year, 'seasons' in item && item.seasons.length ? t('library:seasonCount') + ' ' + item.seasons.length : '',
     'episodeCount' in item && item.episodeCount ? t('library:episodeCount') + ' ' + item.episodeCount : '',
     item.contentRating, item.communityRating ? '★ ' + item.communityRating.toFixed(1) : '', ...(item.genres ?? []).slice(0, 3),
@@ -305,7 +308,8 @@ export function TVVideoDetail(props: Common & (MovieProps | ShowProps)) {
   const preferred = 'show' in props ? props.show.episodes.find(row => !row.missing && row.id === props.selected)
     ?? props.show.episodes.find(row => !row.missing) : undefined;
   const header = <View className="gap-5" style={{ padding: 10, paddingTop: art ? Math.min(148, height * 0.15) : 10 }}>
-    <Summary item={item} context={context} poster={prefs.poster.value === 'true'} end={prefs.showFinish.value === 'true'} />
+    <Summary item={item} context={context} poster={prefs.poster.value === 'true'} end={prefs.showFinish.value === 'true'}
+      formatLocale={props.formatLocale} hourCycle={props.hourCycle} />
     {'movie' in props ? <Controls props={props} inline={prefs.showMedia.value === 'true'} />
       : <>
         <Synopsis text={item.overview} />

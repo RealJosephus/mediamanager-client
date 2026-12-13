@@ -8,9 +8,10 @@ import { Modal } from './modal';
 import { LibraryHomeScreen, HomeSkeleton } from './library-home';
 import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
 import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state/music-playback';
-import { formatPlaybackTime, i18n, type MessageKey } from '@mediamanager/i18n';
+import { formatPlaybackTime, type MessageKey } from '@mediamanager/i18n';
 import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@mediamanager/app-state/quality-preferences';
-import { useMessages } from '@mediamanager/i18n/react';
+import { useLocalePreferences } from '@mediamanager/app-state/preferences';
+import { useAppliedLocales, useMessages } from '@mediamanager/i18n/react';
 import { pluginInputValues, schemaInputError } from '@mediamanager/plugin-sdk';
 import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './plugin-fields';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -79,8 +80,10 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   playback?: LibraryPlaybackBackend;
 } = {}) {
   const t = useMessages();
-  const locale = i18n.resolvedLanguage ?? i18n.language ?? 'en-US';
   const source = useRef<Source | null>(null);
+  const localePrefs = useLocalePreferences(source.current);
+  const locales = useAppliedLocales(localePrefs.values);
+  const locale = locales.uiLocale;
   const release = useRef<(() => Promise<boolean>) | null>(null);
   const pendingDeviceId = useRef<string | undefined>(undefined);
   const deviceSignIn = useDeviceSignIn();
@@ -281,7 +284,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
       }
     }
 
-    void worker.call('setLocale', locale).catch(() => {});
+    void worker.call('setLocale', locales.metadataLocale).catch(() => {});
     void readLibrary(false);
     worker.subscribe(() => { if (active) void readLibrary(true); });
     worker.subscribeRealtime(notice => {
@@ -813,9 +816,9 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   useBackAction('confirmation', foreground && challenge ? () => deviceSignIn.cancel() : undefined);
   const connectForm = challenge ? <section className="server-login" aria-label={t('library:deviceSignIn')}>
     {deviceSignIn.image && challenge.qrUrl && <>
-      <img alt="Sign-in QR code" width="240" height="240" style={{ maxWidth: '100%', height: 'auto' }}
+      <img alt={t('library:deviceSignInQrAlt')} width="240" height="240" style={{ maxWidth: '100%', height: 'auto' }}
         src={'data:image/png;base64,' + btoa(Array.from(deviceSignIn.image, b => String.fromCharCode(b)).join(''))} />
-      <p>Scan with your phone to sign in to <bdi>{new URL(challenge.qrUrl).hostname}</bdi></p>
+      <p><bdi>{t('library:deviceSignInQrScan', { host: new URL(challenge.qrUrl).hostname })}</bdi></p>
     </>}
     {challenge.code && <output className="device-sign-in-code" aria-live="polite" dir="ltr">{challenge.code}</output>}
     {(!challenge.qrUrl || challenge.verificationUrl) && <p>{challenge.verificationUrl
@@ -862,7 +865,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
       </ForegroundPlayback.Provider>
       {foreground && source.current && musicSlots.length > 0 && <Suspense fallback={musicOpen ? <p role="status">{t('library:loading')}</p> : null}>
         <LibraryMusic lists={lists} target={musicTarget} consumed={() => setMusicTarget(undefined)} source={source.current} slots={musicSlots} currentSlot={activeSlotId} playback={playback}
-          expanded={musicOpen} expand={setMusicOpen} occupied={musicPriority.occupied} />
+          expanded={musicOpen} expand={setMusicOpen} occupied={musicPriority.occupied} formatTime={locales.formatTime} />
       </Suspense>}
       {foreground && lists.route && lists.account && source.current && !sourcesOpen &&
         (lists.route.itemIds || !expanded && !book && !movie && !series && !photosOpen && !liveOpen && !downloadSlotId && !adminSlot && !sync.visible) &&
@@ -892,7 +895,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
 
     if (liveOpen && source.current && liveSlots.length) return (<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
       <LibraryLiveTv source={source.current} playback={playback} slots={liveSlots} currentSlot={liveTarget?.slot.slotId ?? activeSlotId}
-        target={liveTarget?.card} locale={locale} close={() => { setLiveTarget(undefined); setLiveOpen(false); }} />
+        target={liveTarget?.card} locale={locales.formatLocale} hourCycle={locales.hourCycle} close={() => { setLiveTarget(undefined); setLiveOpen(false); }} />
     </Suspense>);
     if (photosOpen && source.current && photoSlots.length) return (<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
       <LibraryPhotos source={source.current} slots={photoSlots} currentSlot={activeSlotId} close={() => setPhotosOpen(false)} />
@@ -990,9 +993,9 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
                 <button type="button" className="secondary" disabled={busy || unavailable.includes(slot.slotId)}
                   onClick={() => prefer(slot.slotId)}>{t('home:setPreferred')}</button>)}
               <button type="button" className="secondary" disabled={busy} onClick={() => reauthenticate(slot)}>{t('home:reconnect')}</button>
-              {watchDestination && <ChoiceMenu<string> label={`Sync watch history from ${slot.serverName}${slot.username ? ` (${slot.username})` : ''}`}
+              {watchDestination && <ChoiceMenu<string> label={t('library:watchSyncOrigin', { name: slot.serverName + (slot.username ? ` (${slot.username})` : '') })}
                 value={watchDestination.targetSlotId ?? ''} disabled={busy}
-                choices={[{ value: '', label: 'Off' }, ...watchDestination.candidates.map(candidate => ({ value: candidate.slotId, label: candidate.label }))]}
+                choices={[{ value: '', label: t('common:off') }, ...watchDestination.candidates.map(candidate => ({ value: candidate.slotId, label: candidate.label }))]}
                 onChange={target => void run(active => active.call('setWatchSyncDestination', slot.slotId, target || null), setWatchDestinations)} />}
               {slots.length > 1 && <>
                 <button type="button" className="secondary" disabled={busy || index === 0}
@@ -1001,7 +1004,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
                   onClick={() => reorderSlot(slot.slotId, 1)}>{t('library:moveDown')}</button>
               </>}
               {!unavailable.includes(slot.slotId) && slot.capabilities.includes('declarativeAdmin') && <button type="button" className="secondary" disabled={busy}
-                onClick={() => setAdminSlotId(slot.slotId)}>Manage server</button>}
+                onClick={() => setAdminSlotId(slot.slotId)}>{t('home:manage')}</button>}
               <button type="button" className="secondary" disabled={busy}
                 onClick={() => disconnectSingleSlot(slot.slotId)}>{t('library:removeSource')}</button>
             </div>
@@ -1134,7 +1137,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
             setError(undefined); setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined); setActiveMergedEntry(undefined);
           }}><Icon name="back" />{t(trail.length || section === 'home' ? 'library:musicBack' : 'library:backToShows')}</button>
         </div>
-        <Summary item={series} source={source.current} locale={locale} heading={seriesTitle} settings={display} />
+        <Summary item={series} source={source.current} locale={locales.formatLocale} hourCycle={locales.hourCycle} heading={seriesTitle} settings={display} />
         <Synopsis text={series.overview} />
         {series.display !== 'episodes' && series.seasons.length > 1 && <fieldset className="audio-options library-version" disabled={busy}>
           <legend>{t('library:season')}</legend>
@@ -1190,7 +1193,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
             }, value => { setAutoplay(false); setMovie(value); });
           }}>{t('library:nextEpisode')}</button>}
         </div>
-        <Summary item={movie} source={source.current} locale={locale} heading={title} settings={display}
+        <Summary item={movie} source={source.current} locale={locales.formatLocale} hourCycle={locales.hourCycle} heading={title} settings={display}
           context={movie.type === 'episode' ? [movie.seriesName, detailEpisodeCode].filter(Boolean).join(' · ') : undefined} />
         <div className="detail-controls">
         <EditionPlayer key={editionKey} source={source.current} movie={movie} selection={tracks} settings={display}
@@ -1297,6 +1300,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
 }
 
 function QualitySettings({ source }: { source: Source }) {
+  const t = useMessages();
   const [values, setValues] = useState<QualityDefaults>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
@@ -1310,41 +1314,42 @@ function QualitySettings({ source }: { source: Source }) {
     finally { setPending(false); }
   }
   return <details onToggle={event => { if (event.currentTarget.open) void update(); }}>
-    <summary>Playback quality defaults</summary>
+    <summary>{t('library:qualityDefaults')}</summary>
     <div className="server-login">
-      <p>Changes apply to new streams on this device. If the network type is unavailable, choose it here.</p>
-      {values && qualitySettings.map(field => <ChoiceMenu<string> key={field.key} label={field.label}
-        value={values[field.key]} choices={field.choices} disabled={pending}
+      <p>{t('library:qualityDefaultsNote')}</p>
+      {values && qualitySettings.map(field => <ChoiceMenu<string> key={field.key} label={t(field.labelKey)}
+        value={values[field.key]} choices={field.choices.map(choice => ({ value: choice.value, label: t(choice.labelKey) }))} disabled={pending}
         onChange={value => void update(parseQualityDefaults({ ...values, [field.key]: value }))} />)}
-      {error && <p role="alert">Could not access quality settings.</p>}
+      {error && <p role="alert">{t('library:qualityError')}</p>}
     </div>
   </details>;
 }
 
 function ProfileProxySettings({ source, slotId, busy }: { source: Source; slotId: string; busy: boolean }) {
+  const t = useMessages();
   const [approved, setApproved] = useState<string | null>(), [draft, setDraft] = useState('');
-  const [pending, setPending] = useState(false), [error, setError] = useState('');
+  const [pending, setPending] = useState(false), [error, setError] = useState<LibraryMessage>();
   async function settings(value?: string | null) {
     if (pending) return;
-    setPending(true); setError('');
+    setPending(true); setError(undefined);
     try {
       const base = await source.call('matroskaProxyBase', slotId, value);
       setApproved(base); setDraft(base ?? '');
     } catch (reason) {
       setError(reason instanceof Error && reason.message === 'address'
-        ? 'Enter an HTTPS base URL or a loopback HTTP address.' : 'The proxy setting could not be accessed.');
+        ? 'library:webMkvProxyAddressError' : 'library:webMkvProxyAccessError');
     } finally { setPending(false); }
   }
   return <details onToggle={event => { if (event.currentTarget.open) void settings(); }}>
-    <summary>Web MKV proxy</summary>
+    <summary>{t('library:webMkvProxy')}</summary>
     <form className="server-login" onSubmit={event => { event.preventDefault(); void settings(draft.trim()); }}>
-      <label>Operator-approved proxy stream base URL<input type="url" required disabled={busy || pending} value={draft}
+      <label>{t('library:webMkvProxyOperatorUrl')}<input type="url" required disabled={busy || pending} value={draft}
         onChange={event => setDraft(event.currentTarget.value)} /></label>
       <button className="secondary" disabled={busy || pending || approved === undefined || !draft.trim() || draft.trim() === approved}>
-        {approved ? 'Save proxy address' : 'Enable for this account'}
+        {t(approved ? 'library:webMkvProxySave' : 'library:webMkvProxyEnable')}
       </button>
-      {approved && <button className="secondary" type="button" disabled={busy || pending} onClick={() => void settings(null)}>Turn off proxy</button>}
-      {error && <p role="alert">{error}</p>}
+      {approved && <button className="secondary" type="button" disabled={busy || pending} onClick={() => void settings(null)}>{t('library:webMkvProxyDisable')}</button>}
+      {error && <p role="alert">{t(error)}</p>}
     </form>
   </details>;
 }

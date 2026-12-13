@@ -10,5 +10,13 @@
   "cancel": "Cancel",
   "close": "Close",
   "automatic": "Automatic",
-  "statistics": "Statistics"
+  "statistics": "Statistics",
+  "done": "Done",
+  "on": "On",
+  "edit": "Edit",
+  "delete": "Delete",
+  "copy": "Copy",
+  "copied": "Copied",
+  "system": "Follow system",
+  "followUi": "Follow interface language"
 }

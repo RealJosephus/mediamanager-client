@@ -1,6 +1,6 @@
-import { sleepLabel, sleepPresets, type SleepPreset, type QueuedTrack, type useMusicLibrary } from '@mediamanager/app-state/music';
+import { sleepPresets, type SleepPreset, type QueuedTrack, type useMusicLibrary } from '@mediamanager/app-state/music';
 import { musicGainDb, musicTrackClock, type MusicClock, type useMusicListening } from '@mediamanager/app-state/music-playback';
-import { formatPlaybackTime } from '@mediamanager/i18n';
+import { formatPlaybackTime, formatWallClockTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { boundedBody } from '@mediamanager/libmedia-custom/media-range';
 import { inspectBookChapters } from '@mediamanager/libmedia-custom/local-media';
@@ -21,9 +21,9 @@ import { Icon } from './transport';
 const idle: MusicClock = { time: 0, duration: 0, paused: true, ended: false, seekable: false };
 type Controls = { beforeStop?(): Promise<void>; play(): Promise<void>; pause(): Promise<void>; seek(time: number): Promise<void> };
 
-export function LibraryMusicPlayer({ entry, library, listening, playback, compact, restore }: {
+export function LibraryMusicPlayer({ entry, library, listening, playback, compact, restore, formatTime }: {
   entry: QueuedTrack; library: ReturnType<typeof useMusicLibrary>; listening: ReturnType<typeof useMusicListening>;
-  playback?: LibraryPlaybackBackend; compact: boolean; restore(): void;
+  playback?: LibraryPlaybackBackend; compact: boolean; restore(): void; formatTime?(value: Date | number): string;
 }) {
   const t = useMessages();
   const { output, failed, reportError, retry } = listening.player;
@@ -347,11 +347,12 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, compac
           onChange={index => seek(chapters[index]!.start)} />
       </fieldset>}
       {library.attached && <fieldset className="audio-options">
-        <legend>Sleep timer</legend>
-        <ChoiceMenu<SleepPreset> label="Sleep timer" hideLabel value={library.sleep?.preset ?? 0}
-          choices={sleepPresets.map(value => ({ value, label: sleepLabel(value) }))} onChange={queue.setSleep} />
+        <legend>{t('library:sleepTimer')}</legend>
+        <ChoiceMenu<SleepPreset> label={t('library:sleepTimer')} hideLabel value={library.sleep?.preset ?? 0}
+          choices={sleepPresets.map(value => ({ value, label: value === 'track' ? t('library:sleepEndOfTrack')
+            : value ? t('library:sleepMinutes', { minutes: value }) : t('common:off') }))} onChange={queue.setSleep} />
         {library.sleep?.until && <time dateTime={new Date(library.sleep.until).toISOString()}>
-          {new Date(library.sleep.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>}
+          {(formatTime ?? formatWallClockTime)(library.sleep.until)}</time>}
       </fieldset>}
     </div>}
     {listening.readingLyrics && <MusicLyrics lyrics={listening.lyrics} time={time} seek={canSeek ? seek : undefined} />}

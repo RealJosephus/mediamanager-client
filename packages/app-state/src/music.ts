@@ -13,7 +13,8 @@ export type MusicLibraryApi = Pick<ReturnType<typeof createLibraryHub>,
 export type MusicShelf = 'artists' | 'albums' | 'tracks' | 'queue' | 'audiobooks';
 export const musicShelves = ['artists', 'albums', 'tracks', 'queue', 'audiobooks'] as const;
 export const musicShelfLabel = {
-  artists: 'library:musicArtists', albums: 'library:musicAlbums', tracks: 'library:musicTracks', queue: 'library:musicQueue',
+  artists: 'library:musicArtists', albums: 'library:musicAlbums', tracks: 'library:musicTracks',
+  queue: 'library:musicQueue', audiobooks: 'library:musicAudiobooks',
 } as const;
 type MusicRoute = { shelf: MusicShelf; search: string; artist?: SourceArtistEntry; album?: SourceAlbumEntry };
 export type MusicItem = (SourceArtistEntry & { kind: 'artist' }) | (SourceAlbumEntry & { kind: 'album' })

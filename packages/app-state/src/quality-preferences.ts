@@ -18,14 +18,33 @@ export const qualityNetworks = ['automatic', 'standard', 'metered'] as const;
 export const qualityFields = ['standardVideo', 'meteredVideo', 'standardMusic', 'meteredMusic'] as const;
 
 const tierLabels = { source: 'Source default', original: 'Original', ultra: 'Ultra', high: 'High', medium: 'Medium', low: 'Low' };
+const tierKeys = {
+  source: 'library:tierSource', original: 'library:tierOriginal', ultra: 'library:tierUltra',
+  high: 'library:tierHigh', medium: 'library:tierMedium', low: 'library:tierLow',
+} as const;
 const networkLabels = { automatic: 'Detect automatically', standard: 'Wi-Fi or Ethernet', metered: 'Cellular or metered' };
+const networkKeys = {
+  automatic: 'library:networkAuto', standard: 'library:networkStandard', metered: 'library:networkMetered',
+} as const;
 const labels = { standardVideo: 'Video on Wi-Fi or Ethernet', meteredVideo: 'Video on cellular or metered networks',
   standardMusic: 'Music on Wi-Fi or Ethernet', meteredMusic: 'Music on cellular or metered networks' };
+const fieldKeys = {
+  standardVideo: 'library:standardVideo', meteredVideo: 'library:meteredVideo',
+  standardMusic: 'library:standardMusic', meteredMusic: 'library:meteredMusic',
+} as const;
 
-export const qualitySettings: readonly { key: keyof QualityDefaults; label: string;
-  choices: { value: string; label: string }[] }[] = [
-  { key: 'network', label: 'Network type', choices: qualityNetworks.map(value => ({ value, label: networkLabels[value] })) },
-  ...qualityFields.map(key => ({ key, label: labels[key], choices: qualityTiers.map(value => ({ value, label: tierLabels[value] })) })),
+export type QualityLabelKey =
+  | 'library:networkType'
+  | typeof fieldKeys[keyof typeof fieldKeys]
+  | typeof networkKeys[keyof typeof networkKeys]
+  | typeof tierKeys[keyof typeof tierKeys];
+
+export const qualitySettings: readonly { key: keyof QualityDefaults; label: string; labelKey: QualityLabelKey;
+  choices: { value: string; label: string; labelKey: QualityLabelKey }[] }[] = [
+  { key: 'network', label: 'Network type', labelKey: 'library:networkType',
+    choices: qualityNetworks.map(value => ({ value, label: networkLabels[value], labelKey: networkKeys[value] })) },
+  ...qualityFields.map(key => ({ key, label: labels[key], labelKey: fieldKeys[key],
+    choices: qualityTiers.map(value => ({ value, label: tierLabels[value], labelKey: tierKeys[value] })) })),
 ];
 
 export function parseQualityDefaults(value: unknown): QualityDefaults {

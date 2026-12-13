@@ -9,12 +9,12 @@ import { TVVideoDetail, VideoFailure, type VideoIssue } from './TVVideoDetail';
 import { cardKey, useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
 import { TVHome, type HomeLocation } from './TVHome';
 import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@mediamanager/app-state/quality-preferences';
+import { useLocalePreferences } from '@mediamanager/app-state/preferences';
 import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
 import { toBase64 } from '@exodus/bytes/base64.js';
 import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state/music-playback';
 import { FlashList } from '@shopify/flash-list';
-import { i18n } from '@mediamanager/i18n';
-import { useMessages } from '@mediamanager/i18n/react';
+import { useAppliedLocales, useMessages } from '@mediamanager/i18n/react';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, LibraryStream, MergedCatalogEntry, MergedSourceRef, RegisteredSourcePluginInfo } from '@mediamanager/app-state/library';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { defaultValuesForSchema, isUiFieldVisible, pluginInputValues, type QualityOption, type SourceCatalogEntry, type SourceMediaCard, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
@@ -51,6 +51,7 @@ function card(entry: SourceCatalogEntry, kind: Card['kind'], slotId?: string): C
 }
 
 function QualitySettings({ hub }: { hub: Hub }) {
+  const t = useMessages();
   const [values, setValues] = useState<QualityDefaults>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
@@ -63,22 +64,24 @@ function QualitySettings({ hub }: { hub: Hub }) {
     finally { setPending(false); }
   }
   return <View className="gap-2">
-    <Action label="Playback quality defaults" checked={!!values} press={() => {
+    <Action label={t('library:qualityDefaults')} checked={!!values} press={() => {
       if (!pending) values ? setValues(undefined) : void update();
     }} />
     {values && qualitySettings.map(field => <View key={field.key} className="gap-2">
-      <Text className="text-ink text-lg">{field.label}</Text>
-      <View className="flex-row flex-wrap gap-2">{field.choices.map(({ label, value }) =>
-        <Action key={value} label={label} checked={values[field.key] === value}
+      <Text className="text-ink text-lg">{t(field.labelKey)}</Text>
+      <View className="flex-row flex-wrap gap-2">{field.choices.map(({ labelKey, value }) =>
+        <Action key={value} label={t(labelKey)} checked={values[field.key] === value}
           press={() => void update(parseQualityDefaults({ ...values, [field.key]: value }))} />)}</View>
     </View>)}
-    {error && <Text accessibilityRole="alert" className="text-ink">Could not access quality settings.</Text>}
+    {error && <Text accessibilityRole="alert" className="text-ink">{t('library:qualityError')}</Text>}
   </View>;
 }
 
 export function ServerLibrary({ insets, close, notices }: { insets: Inset; close(): void; notices(): void }) {
   const t = useMessages();
   const [hub, setHub] = useState<Hub>();
+  const localePrefs = useLocalePreferences(hub);
+  const locales = useAppliedLocales(localePrefs.values);
   const [plugins, setPlugins] = useState<RegisteredSourcePluginInfo[]>([]);
   const [slots, setSlots] = useState<ConnectionSlot[]>([]);
   const [overview, setOverview] = useState<ConnectionOverview>();
@@ -140,7 +143,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
     : sync.canRejoin ? t('library:groupRejoin') : syncState?.rejoinId ? t('library:groupDisconnected') : undefined;
   const sourceSlot = originSlots.find(slot => slot.slotId === (scope || overview?.activeSlotId)) ?? originSlots[0];
   const home = useLibraryHome(hub, overview ?? { slots: [], unavailable: [], merged: false },
-    { television: true, locale: i18n.resolvedLanguage ?? 'en-US' }, String(revision));
+    { television: true, locale: locales.uiLocale }, String(revision));
   const lists = useListNavigation(home);
   const photoSlots = originSlots.filter(slot => slot.capabilities.includes('photos'));
   const liveSlots = originSlots.filter(slot => slot.capabilities.includes('liveTvDvr'));
@@ -580,7 +583,8 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
     const slot = slots.find(row => row.slotId === item.slotId);
     const choices = alternatives ?? series?.alternatives;
     const shared = { hub, busy, error, insets, context: displayFor(item), name: [slot?.serverName, slot?.username].filter(Boolean).join(' · '),
-      alternatives: choices?.playableSources, switchSource, related, close: closeDetail };
+      alternatives: choices?.playableSources, switchSource, related, close: closeDetail,
+      formatLocale: locales.formatLocale, hourCycle: locales.hourCycle };
     const next = series && movie ? series.episodes.findIndex(row => row.id === movie.id) : -1;
     return withMusic(<>
       {movie ? <TVVideoDetail {...shared} key={JSON.stringify([movie.slotId, movie.id, movie.versionId])} movie={movie}
@@ -653,9 +657,9 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
     {busy && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
     {challenge ? <View className="items-start gap-3">
       {!!deviceSignIn.image && challenge.qrUrl && <View className="flex-row gap-5 items-center">
-        <Image accessibilityLabel="Sign-in QR code" source={{ uri: 'data:image/png;base64,' + toBase64(deviceSignIn.image) }}
+        <Image accessibilityLabel={t('library:deviceSignInQrAlt')} source={{ uri: 'data:image/png;base64,' + toBase64(deviceSignIn.image) }}
           style={{ width: 256, height: 256 }} />
-        <Text className="text-ink text-xl flex-1">Scan with your phone to sign in to {new URL(challenge.qrUrl).hostname}</Text>
+        <Text className="text-ink text-xl flex-1">{t('library:deviceSignInQrScan', { host: new URL(challenge.qrUrl).hostname })}</Text>
       </View>}
       {!!challenge.code && <Text accessibilityLiveRegion="polite" className="text-ink" style={{ fontSize: 48, fontWeight: '600',
         letterSpacing: 7.68, fontVariant: ['tabular-nums'], writingDirection: 'ltr' }}>{challenge.code}</Text>}
@@ -664,7 +668,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
       <Text className="text-secondary text-lg">{t('library:deviceSignInPending')}</Text>
       <Action label={t('common:cancel')} preferred press={deviceSignIn.cancel} />
     </View> : hub && login ? <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, padding: 3 }}>
-      {login.uiSchema && <PluginFields key={login.id} scope={JSON.stringify([login.id, device.current])} schema={login.uiSchema} locale={i18n.resolvedLanguage ?? 'en-US'}
+      {login.uiSchema && <PluginFields key={login.id} scope={JSON.stringify([login.id, device.current])} schema={login.uiSchema} locale={locales.uiLocale}
         values={values} busy={busy} change={(id, value) => setValues(prev => ({ ...prev, [id]: value }))}
         inputRef={(id, input) => { if (input) credentials.current.set(id, input); else credentials.current.delete(id); }}
         lastInput={inputFields.at(-1)?.id} submit={id => {
@@ -676,7 +680,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
         <Action label={t(renewing ? 'home:reconnect' : 'library:signIn')} disabled={busy} press={() => signIn()} />
       </View>
     </ScrollView> : hub && sources ? <ScrollView contentContainerStyle={{ gap: 14, padding: 3 }}>
-      {Platform.OS === 'ios' && <Text className="text-secondary text-lg">Apple TV may clear the library database when storage runs low.</Text>}
+      {Platform.OS === 'ios' && <Text className="text-secondary text-lg">{t('library:tvStorageWarning')}</Text>}
       {slots.map((slot, index) => <View key={slot.slotId} className="gap-2 rounded-lg bg-stage p-3">
         <Text className="text-ink text-xl">{slot.serverName}{slot.username ? ` · ${slot.username}` : ''}</Text>
         <View className="flex-row flex-wrap gap-2">
@@ -698,7 +702,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
         {slot.playable && slot.capabilities.includes('approveDeviceSignIn')
           && <ApproveDeviceCode approve={code => hub.approveDeviceSignIn(slot.slotId, code)} />}
         {destinations.filter(item => item.originSlotId === slot.slotId).map(item => <View className="gap-2" key={item.originSlotId}>
-          <Text className="text-ink text-lg">Sync watch history to</Text>
+          <Text className="text-ink text-lg">{t('library:watchSyncTo')}</Text>
           <View className="flex-row flex-wrap gap-2">{[{ slotId: null, label: t('common:off') }, ...item.candidates].map(candidate =>
             <Action key={candidate.slotId ?? ''} label={candidate.label} checked={item.targetSlotId === candidate.slotId}
               press={() => void run(() => hub.setWatchSyncDestination(slot.slotId, candidate.slotId), setDestinations)} />)}</View>
@@ -730,7 +734,7 @@ export function ServerLibrary({ insets, close, notices }: { insets: Inset; close
           [slot.serverName, slot.username].filter(Boolean).join(' · ') : '')} press={() => sync.open(slot.slotId)} />)}
         {!groupPlaying && liveSlots.length > 0 && <Action label={t('library:liveTv')} press={() => setLiveOpen(true)} />}
         {musicSlots.length > 0 && <Action ref={musicButton} label={t('library:music')} press={() => setMusicOpen(true)} />}
-        {readerSlots.length > 0 && <Action label="Books" press={() => setBooksOpen(true)} />}
+        {readerSlots.length > 0 && <Action label={t('library:books')} press={() => setBooksOpen(true)} />}
       </View>
       {(shelf === 'movie' || shelf === 'series') && <TextInput accessibilityLabel={t('library:search')} value={search} onChangeText={setSearch}
         className="bg-stage text-ink rounded-lg px-4 py-2 text-xl" onSubmitEditing={() => {

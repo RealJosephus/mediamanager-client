@@ -27,5 +27,21 @@
   "leave": "Save changes before leaving?",
   "leaveBody": "Apply the edited sections in order or discard your unsaved changes.",
   "stay": "Continue editing",
-  "checkDraft": "Review conflicting, hidden or locked fields before applying all changes."
+  "checkDraft": "Review conflicting, hidden or locked fields before applying all changes.",
+  "contract_ScanMediaLibrary": "Scan media library",
+  "contract_RefreshGuide": "Refresh Live TV guide",
+  "contract_CleanTranscodeDirectory": "Clean transcode cache",
+  "contract_ExtractChapterImages": "Extract chapter thumbnails",
+  "contract_vfsHealthy": "Healthy",
+  "contract_vfsDegraded": "Degraded",
+  "contract_vfsOffline": "Offline",
+  "contract_vfsReadOnly": "Read-only",
+  "contract_deliveryServer": "Stream through server",
+  "contract_deliveryProxyViaServer": "Proxy via server",
+  "contract_deliveryRedirectProxy": "Redirect to proxy",
+  "contract_deliveryRedirect302": "Direct 302 redirect",
+  "contract_backupUnwritable": "The backup volume is not writable.",
+  "contract_backupSpace": "Insufficient free space on the backup volume.",
+  "contract_backupBusy": "Another backup is already in progress.",
+  "contract_backupDestination": "The backup destination path is invalid."
 }

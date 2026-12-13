@@ -10,9 +10,27 @@ export function useVideoPreferences(store: PreferenceStore, television: boolean)
   const poster = usePreference(store, television ? 'detail_poster_tv' : 'detail_poster', television ? 'false' : 'true');
   const showFinish = usePreference(store, 'detail_end_time', 'true');
   const showMedia = usePreference(store, 'detail_media_info', 'true');
-  return { cinema, poster, showFinish, showMedia };
+  const spoilerBlur = usePreference(store, 'spoiler_blur_synopsis', 'true');
+  return { cinema, poster, showFinish, showMedia, spoilerBlur };
 }
 export const deviceVideoOptions = ['cinema', 'poster', 'showFinish', 'showMedia'] as const;
+
+export function finishTime(
+  duration: number,
+  position: number,
+  locale: string,
+  now: number,
+  hourCycle: 'auto' | 'h23' | 'h12' = 'auto',
+) {
+  if (!Number.isFinite(duration) || !Number.isFinite(position) || duration <= position || position < 0) return;
+  const end = new Date(now + (duration - position) * 1000);
+  if (!Number.isFinite(end.getTime())) return;
+  return end.toLocaleTimeString(locale, {
+    hour: '2-digit',
+    minute: '2-digit',
+    ...(hourCycle === 'auto' ? {} : { hourCycle, hour12: hourCycle === 'h12' }),
+  });
+}
 
 export function editionFor(movie: LibraryMovie) {
   return movie.versions.find(version => version.id === movie.versionId);
@@ -28,12 +46,6 @@ export function mediaBadges(edition?: SourceMediaVersion) {
   const audio = edition.tracks?.find(track => track.kind === 'audio' && track.default) ?? edition.tracks?.find(track => track.kind === 'audio');
   const sound = /atmos/i.test(audio?.title ?? '') ? 'Atmos' : audio?.codec?.toUpperCase();
   return [definition, edition.dynamicRange, sound].filter((value): value is string => !!value);
-}
-export function finishTime(duration: number, position: number, locale: string, now: number) {
-  if (!Number.isFinite(duration) || !Number.isFinite(position) || duration <= position || position < 0) return;
-  const end = new Date(now + (duration - position) * 1000);
-  if (!Number.isFinite(end.getTime())) return;
-  return end.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
 }
 export function firstSeasonId(show: LibrarySeries) {
   return show.display === 'episodes' ? undefined : (show.seasons.find(season => season.number !== 0) ?? show.seasons[0])?.id;
