@@ -92,6 +92,7 @@ export function PlaybackMenus({ quality, sleep, delays, bookChapters, onChapters
   const wasOpen = useRef(false);
 
   const load = useCallback(async (choice?: TrackChoice) => {
+    let received = false;
     const handle = surface.current;
     if (!handle || !revision) return;
     if (pending.current) {
@@ -115,6 +116,7 @@ export function PlaybackMenus({ quality, sleep, delays, bookChapters, onChapters
         }
         const result: PlaybackTracks = JSON.parse(await handle.playbackTracks());
         if (pending.current === request && result.revision === revision) {
+          received = true;
           setList(result);
           setError('');
         }
@@ -129,15 +131,27 @@ export function PlaybackMenus({ quality, sleep, delays, bookChapters, onChapters
     } finally {
       if (pending.current === request) pending.current = null;
     }
+    return received;
   }, [revision, surface, t, loadExternal, libraryAudio]);
 
   useEffect(() => {
     setError('');
     queuedChoice.current = null;
     loadedExternal.current.clear();
-    void load();
-    return () => { pending.current = null; queuedChoice.current = null; };
-  }, [load]);
+    if (!revision) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    // Fabric can detach and reattach the surface between the first clock sample
+    // and the menu effect. Never keep a list from a different decoder revision.
+    async function read(remaining: number) {
+      const current = await load();
+      if (!active || current) return;
+      if (remaining > 0) timer = setTimeout(() => void read(remaining - 1), 250);
+      else if (!pending.current) setError(value => value || t('player:stateUnavailable'));
+    }
+    void read(8);
+    return () => { active = false; clearTimeout(timer); pending.current = null; queuedChoice.current = null; };
+  }, [load, revision, t]);
 
   useEffect(() => {
     const isOpen = open !== null;
@@ -180,7 +194,7 @@ export function PlaybackMenus({ quality, sleep, delays, bookChapters, onChapters
     label={track.label} checked={track.selected} press={() => { onInteract?.(); void load(track); }} />;
   return <View className="flex-row flex-wrap gap-3">
     {showTracks && <Action ref={tracksButton} overlay onFocus={onInteract} label={t('player:audioAndSubtitles')} press={() => {
-      onInteract?.(); returnFocus.current = tracksButton.current; setOpen('tracks');
+      onInteract?.(); returnFocus.current = tracksButton.current; setOpen('tracks'); void load();
     }} />}
     {showChapters && <Action ref={chaptersButton} overlay onFocus={onInteract} label={t('player:chapters')} press={() => {
       onInteract?.(); returnFocus.current = chaptersButton.current; setOpen('chapters');

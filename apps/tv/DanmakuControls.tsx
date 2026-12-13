@@ -17,8 +17,8 @@ type Panel = 'main' | 'xml' | 'online' | 'connection' | 'filters';
 type CommentSource = { kind: 'xml'; file: File | string } | { kind: 'server' }
   | { kind: 'online'; match: DanmakuMatch; values: SourcePluginFieldValues };
 const settingsFile = { id: 'filters', kind: 'rule-io', label: 'Comment filters', ruleFormat: 'json' } as const;
-function Input({ label, value, change, disabled, numeric = false, url = false }: {
-  label: string; value: string; change(value: string): void; disabled: boolean; numeric?: boolean; url?: boolean;
+function Input({ label, value, change, disabled, numeric = false, url = false, onFocus }: {
+  label: string; value: string; change(value: string): void; disabled: boolean; numeric?: boolean; url?: boolean; onFocus?: () => void;
 }) {
   // Keep the native URL editor in charge of the text while the video clock
   // renders. A stale controlled value can truncate a burst of remote keys.
@@ -27,7 +27,7 @@ function Input({ label, value, change, disabled, numeric = false, url = false }:
     <TextInput className="bg-stage text-ink border-2 border-secondary focus:border-white rounded-lg px-4 py-2 text-xl"
       accessibilityLabel={label} autoCapitalize="none" autoCorrect={false} keyboardType={url ? 'url' : numeric ? 'numeric' : 'default'}
       value={url ? undefined : value} defaultValue={url ? initial.current : undefined}
-      editable={!disabled} focusable={!disabled} onChangeText={change}
+      editable={!disabled} focusable={!disabled} onChangeText={change} onFocus={onFocus}
       onEndEditing={url ? event => change(event.nativeEvent.text) : undefined}
       onSubmitEditing={url ? event => change(event.nativeEvent.text) : undefined} /></View>;
 }
@@ -37,6 +37,7 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
   interact(): void; rendererError: boolean;
 }) {
   const t = useMessages(), locale = i18n.resolvedLanguage ?? 'en-US';
+  const scroll = useRef<ScrollView>(null);
   const [panel, setPanel] = useState<Panel>(), [enabled, enable] = useState(false);
   const [presentation, setPresentation] = useState(0);
   const [returning, setReturning] = useState<Panel>();
@@ -223,7 +224,7 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
               ? 'danmaku:online' : panel === 'connection' ? 'danmaku:connection' : panel === 'filters' ? 'danmaku:filter' : 'danmaku:title')}</Text>
             <Action focusable={!restoring} preferred={!returning} label={t('common:close')} press={close} />
           </TVFocusGuideView>
-          <ScrollView key={panel} contentContainerStyle={{ gap: 8, padding: 3 }}>
+          <ScrollView key={panel} ref={scroll} contentContainerStyle={{ gap: 8, padding: 3 }}>
             {panel === 'main' && <>
               <Action focusable={!restoring} toggle label={t('danmaku:enable')} checked={enabled} press={() => enable(!enabled)} />
               {enabled && <>
@@ -274,7 +275,9 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
                 <Action label={t('danmaku:export')} disabled={unavailable} press={() => transferSettings(false)} />
               </View>
               {!!fileNotice && <Text accessibilityLiveRegion="polite" className="text-ink text-lg">{fileNotice}</Text>}
-              <Input label={t('danmaku:delay')} value={offsetDraft ?? settings.offset.toFixed(1)} numeric disabled={busy}
+              {/* Android focus search skips the partly clipped import/export row above the editor. */}
+              <Input onFocus={() => { if (Platform.OS === 'android') scroll.current?.scrollTo({ y: 0, animated: false }); }}
+                label={t('danmaku:delay')} value={offsetDraft ?? settings.offset.toFixed(1)} numeric disabled={busy}
                 change={text => { setOffsetDraft(text); if (text.trim()) delay(Number(text)); }} />
               <View className="flex-row gap-2">
                 <Action label={t('danmaku:earlier')} disabled={unavailable} press={() => { setOffsetDraft(undefined); delay(Math.round(settings.offset * 10 - 5) / 10); }} />
