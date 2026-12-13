@@ -1,3 +1,4 @@
+import reader from './en-US/reader.json' with { type: 'json' };
 import admin from './en-US/admin.json' with { type: 'json' };
 import errors from './en-US/errors.json' with { type: 'json' };
 import catalog from './en-US/catalog.json' with { type: 'json' };
@@ -8,11 +9,16 @@ import library from './en-US/library.json' with { type: 'json' };
 import player from './en-US/player.json' with { type: 'json' };
 import vr from './en-US/vr.json' with { type: 'json' };
 
-export const english = { common, catalog, danmaku, home, library, player, vr, admin, errors };
+export const english = { common, catalog, danmaku, home, library, player, vr, admin, errors, reader };
 type Namespace = keyof typeof english;
 export type MessageKey = { [N in Namespace]: `${N}:${keyof typeof english[N] & string}` }[Namespace];
 
 export const messageFields = {
+  'reader:progress': ["percent"],
+  'reader:zoom': ["percent"],
+  'reader:chapter': ["index"],
+  'reader:spread': ["end", "start", "total"],
+  'reader:of': ["page", "total"],
   'library:versionUnknown': ["name"],
   'library:endsAt': ["time"],
   'library:remaining': ["time"],

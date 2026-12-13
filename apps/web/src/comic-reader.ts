@@ -1,10 +1,11 @@
 import { BlobWriter } from '@zip.js/zip.js/external';
 import { proxy, wrap } from 'comlink';
-import type { SourceBookManifest } from '@mediamanager/plugin-sdk';
-import { comicPageType, comparePageNames, maxPageBytes, openBookZip, solidBookFile, type ReaderBook } from './book-reader-io';
+import { comicChapters, type Chapter } from '@mediamanager/app-state/reading';
+import { comicPageType, comparePageNames, maxPageBytes, openBookZip, solidBookFile, type ReaderBook, type ReportPhase } from './book-reader-io';
 
 export interface ComicReader {
   count: number;
+  toc: Chapter[];
   load(index: number, signal: AbortSignal): Promise<Blob>;
   close(): void | Promise<void>;
 }
@@ -16,8 +17,9 @@ interface ArchiveWorker {
   extractSingleFile(path: string): { fileData: ArrayBuffer | Uint8Array<ArrayBuffer> } | undefined;
 }
 
-async function openSolidComic(book: SourceBookManifest, signal: AbortSignal): Promise<ComicReader> {
-  const file = await solidBookFile(book, signal);
+async function openSolidComic(book: ReaderBook, signal: AbortSignal, report?: ReportPhase): Promise<ComicReader> {
+  const file = await solidBookFile(book, signal, report);
+  report?.({ stage: 'unpacking' });
   signal.throwIfAborted();
   const worker = new Worker(new URL('readers/archive/worker-bundle.js', document.baseURI), { type: 'module' });
   const failed = new AbortController();
@@ -53,7 +55,7 @@ async function openSolidComic(book: SourceBookManifest, signal: AbortSignal): Pr
       return true;
     }).sort((a, b) => comparePageNames(a.path, b.path));
     return {
-      count: pages.length,
+      count: pages.length, toc: comicChapters(pages.map(page => page.path)),
       async load(index, localSignal) {
         const page = pages[index];
         if (!page || page.size > maxPageBytes) throw new Error('Invalid comic page');
@@ -69,13 +71,14 @@ async function openSolidComic(book: SourceBookManifest, signal: AbortSignal): Pr
   }
 }
 
-export async function openComic(book: ReaderBook, signal: AbortSignal): Promise<ComicReader> {
-  if (book.format !== 'cbz') return openSolidComic(book, signal);
+export async function openComic(book: ReaderBook, signal: AbortSignal, report?: ReportPhase): Promise<ComicReader> {
+  if (book.format !== 'cbz') return openSolidComic(book, signal, report);
+  report?.({ stage: 'unpacking' });
   const archive = await openBookZip(book, signal);
   const pages = [...archive.entries.values()].filter(item => comicPageType(item.filename))
     .sort((a, b) => comparePageNames(a.filename, b.filename));
   return {
-    count: pages.length,
+    count: pages.length, toc: comicChapters(pages.map(page => page.filename)),
     async load(index, localSignal) {
       const page = pages[index];
       if (!page || page.uncompressedSize > maxPageBytes) throw new Error('Invalid comic page');

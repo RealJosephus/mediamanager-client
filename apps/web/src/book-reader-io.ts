@@ -1,4 +1,5 @@
-import { HttpReader, ZipReader, type FileEntry } from '@zip.js/zip.js/external';
+import type { BookState, ReadingPhase } from '@mediamanager/app-state/reading';
+import { Reader, HttpReader, ZipReader, type FileEntry } from '@zip.js/zip.js/external';
 import type { SourceBookManifest } from '@mediamanager/plugin-sdk';
 
 export const maxPageBytes = 64 * 1024 * 1024;
@@ -28,9 +29,45 @@ export function fetchBook(url: string, signal: AbortSignal, init?: RequestInit) 
 
 export class BookRangeUnavailable extends Error {}
 
-export type ReaderBook = SourceBookManifest & { fetchRange?: typeof fetchBook };
+export interface BookBytes {
+  size: number;
+  read(offset: number, length: number, signal: AbortSignal): Promise<Uint8Array<ArrayBuffer>>;
+}
+export type ReaderBook = Omit<SourceBookManifest, 'url'> & BookState & { fetchRange?: typeof fetchBook } & (
+  { url: string; bytes?: never } | { bytes: Blob | BookBytes; url?: never }
+);
+export type ReportPhase = (value: ReadingPhase) => void;
+
+class FileReader extends Reader<Blob | BookBytes> {
+  private readonly file: Blob | BookBytes;
+  private readonly signal: AbortSignal;
+  constructor(file: Blob | BookBytes, signal: AbortSignal) {
+    super(file);
+    if (!Number.isSafeInteger(file.size) || file.size < 1) throw Error('Empty book');
+    this.size = file.size;
+    this.file = file;
+    this.signal = signal;
+  }
+  async readUint8Array(offset: number, length: number) {
+    this.signal.throwIfAborted();
+    if (![offset, length].every(x => Number.isSafeInteger(x) && x >= 0)) throw Error('Invalid byte range');
+    const count = Math.min(length, this.size - offset);
+    if (count <= 0) return new Uint8Array(0);
+    if (this.file instanceof Blob) return new Uint8Array(await this.file.slice(offset, offset + count).arrayBuffer());
+    const data = new Uint8Array(count);
+    for (let cursor = 0; cursor < count; cursor += 262144) {
+      this.signal.throwIfAborted();
+      const requested = Math.min(count - cursor, 262144);
+      const slice = await this.file.read(offset + cursor, requested, this.signal);
+      if (slice.length !== requested) throw Error('Incomplete file');
+      data.set(slice, cursor);
+    }
+    return data;
+  }
+}
 
 export function bookHttpReader(book: ReaderBook, signal: AbortSignal) {
+  if (book.bytes) return new FileReader(book.bytes, signal);
   const fetchRange = book.fetchRange ?? fetchBook;
   return new HttpReader(bookUrl(book.url), {
     maximumRangeSize: 8 * 1024 * 1024, forceRangeRequests: true,
@@ -84,10 +121,24 @@ export async function openBookZip(book: ReaderBook, signal: AbortSignal) {
   }
 }
 
-export async function solidBookFile(book: SourceBookManifest, signal: AbortSignal) {
+export async function solidBookFile(book: ReaderBook, signal: AbortSignal, report?: ReportPhase) {
   const maxBytes = 256 * 1024 * 1024;
+  if (book.bytes) {
+    if (book.bytes.size > maxBytes) throw Error('archive-limit');
+    if (book.bytes instanceof Blob) return new File([book.bytes], 'book.' + book.format);
+    const file = new FileReader(book.bytes, signal);
+    const parts: BlobPart[] = [];
+    for (let offset = 0; offset < file.size; offset += 1048576) {
+      const data = await file.readUint8Array(offset, 1048576);
+      parts.push(data);
+      report?.({ stage: 'loading', done: offset + data.length, total: file.size });
+    }
+    return new File(parts, 'book.' + book.format);
+  }
   const response = await fetchBook(book.url, signal);
-  if (!response.ok || !response.body || Number(response.headers.get('Content-Length')) > maxBytes) {
+  const total = response.headers.get('Content-Encoding') ? undefined : Number(response.headers.get('Content-Length')) || undefined;
+  if (total && total > maxBytes) { await response.body?.cancel(); throw Error('archive-limit'); }
+  if (!response.ok || !response.body) {
     await response.body?.cancel();
     throw new Error('Cannot open this archive');
   }
@@ -99,7 +150,8 @@ export async function solidBookFile(book: SourceBookManifest, signal: AbortSigna
       const part = await reader.read();
       if (part.done) break;
       length += part.value.byteLength;
-      if (length > maxBytes) throw new Error('This archive exceeds the supported size');
+      if (length > maxBytes) throw Error('archive-limit');
+      report?.({ stage: 'loading', done: length, total });
       chunks.push(part.value as Uint8Array<ArrayBuffer>);
     }
     return new File(chunks, 'book.' + book.format);

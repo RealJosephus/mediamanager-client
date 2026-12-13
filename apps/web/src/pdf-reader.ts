@@ -1,9 +1,11 @@
+import type { Chapter } from '@mediamanager/app-state/reading';
 import { bookHttpReader, BookRangeUnavailable, bookUrl, type ReaderBook } from './book-reader-io';
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
 import './pdf-text-layer.css';
 
 export interface PdfReader {
   count: number;
+  outline(): Promise<Chapter[]>;
   load(index: number, container: HTMLElement, width: number, signal: AbortSignal, height?: number,
     pageColors?: { foreground: string; background: string }): Promise<void>;
   close(): Promise<void>;
@@ -15,13 +17,13 @@ export async function openPdf(book: ReaderBook, signal: AbortSignal, password: (
     pdfjs.GlobalWorkerOptions.workerSrc = new URL('readers/pdf/pdf.worker.mjs', document.baseURI).href;
   }
   const assets = (name: string) => new URL('readers/pdf/' + name + '/', document.baseURI).href;
-  const url = bookUrl(book.url);
+  const url = book.bytes ? undefined : bookUrl(book.url);
   const lifetime = new AbortController();
   const readSignal = AbortSignal.any([signal, lifetime.signal]);
   const failed = Promise.withResolvers<never>();
   let range;
   // PDF.js otherwise requires a CORS-exposed Accept-Ranges before it will request any slices.
-  if (book.fetchRange || new URL(url).origin !== location.origin) {
+  if (!url || book.fetchRange || new URL(url).origin !== location.origin) {
     const bytes = bookHttpReader(book, readSignal);
     try {
       await bytes.init?.();
@@ -60,6 +62,26 @@ export async function openPdf(book: ReaderBook, signal: AbortSignal, password: (
   catch (error) { await close().catch(() => {}); throw error; }
   return {
     count: documentSource.numPages,
+    async outline() {
+      const entries: Chapter[] = [];
+      const outline = await documentSource.getOutline();
+      async function visit(items: typeof outline, depth: number) {
+        for (const item of items ?? []) {
+          readSignal.throwIfAborted();
+          try {
+            const dest = typeof item.dest === 'string' ? await documentSource.getDestination(item.dest) : item.dest;
+            const first = Array.isArray(dest) ? dest[0] : undefined;
+            const page = typeof first === 'number' ? first : first && await documentSource.getPageIndex(first);
+            if (item.title && Number.isSafeInteger(page) && page >= 0 && page < documentSource.numPages) {
+              entries.push({ label: item.title, target: page, depth });
+            }
+          } catch { /* Skip malformed or external destinations while retaining valid child bookmarks. */ }
+          if (item.items?.length) await visit(item.items, depth + 1);
+        }
+      }
+      await visit(outline, 0);
+      return entries;
+    },
     async load(index, container, available, localSignal, height = Infinity, pageColors) {
       const page = await Promise.race([documentSource.getPage(index + 1), failed.promise]);
       localSignal.throwIfAborted();
@@ -81,9 +103,10 @@ export async function openPdf(book: ReaderBook, signal: AbortSignal, password: (
       function cancel() { render?.cancel(); textLayer.cancel(); }
       localSignal.addEventListener('abort', cancel, { once: true });
       try {
-        render = page.render({ canvas, viewport, pageColors, transform: [ratio, 0, 0, ratio, 0, 0] });
+        render = page.render({ canvas, viewport, transform: [ratio, 0, 0, ratio, 0, 0] });
         await Promise.race([Promise.all([render.promise, textLayer.render()]), failed.promise]);
         localSignal.throwIfAborted();
+        if (pageColors) await recolorPage(canvas, pageColors, localSignal);
         container.replaceChildren(paper);
       } finally {
         localSignal.removeEventListener('abort', cancel);
@@ -93,4 +116,33 @@ export async function openPdf(book: ReaderBook, signal: AbortSignal, password: (
     },
     close,
   };
+}
+
+// Canvas SVG filters are unavailable on several embedded engines. Repaint in
+// strips so the same paper and ink endpoints apply without an extra full bitmap.
+async function recolorPage(canvas: HTMLCanvasElement, { foreground, background }: {
+  foreground: string; background: string;
+}, signal: AbortSignal) {
+  const context = canvas.getContext('2d')!;
+  const rgb = (color: string) => [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+  const ink = rgb(foreground), paper = rgb(background);
+  const values = Uint8ClampedArray.from({ length: 256 * 3 }, (_, i) =>
+    ink[i % 3]! + (paper[i % 3]! - ink[i % 3]!) * Math.floor(i / 3) / 255);
+  let frame = performance.now();
+  for (let top = 0; top < canvas.height; top += 128) {
+    signal.throwIfAborted();
+    const strip = context.getImageData(0, top, canvas.width, Math.min(128, canvas.height - top));
+    const pixels = strip.data;
+    for (let i = 0; i < pixels.length; i += 4) {
+      const offset = ((54 * pixels[i]! + 183 * pixels[i + 1]! + 19 * pixels[i + 2]!) >> 8) * 3;
+      pixels[i] = values[offset]!;
+      pixels[i + 1] = values[offset + 1]!;
+      pixels[i + 2] = values[offset + 2]!;
+    }
+    context.putImageData(strip, 0, top);
+    if (performance.now() - frame > 12) {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      frame = performance.now();
+    }
+  }
 }

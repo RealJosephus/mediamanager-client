@@ -13,6 +13,7 @@ const samples = [
   ['cbz', 'Ranged Comic', 'pages.cbz'],
   ['cbr', 'RAR Comic', 'pages.cbr'],
   ['cb7', 'Solid Archive Comic', 'pages.cb7'],
+  ['cbt', 'TAR Comic', 'pages.cbt'],
   ['pdf', 'Paged PDF', 'layout.pdf'],
   ['pdf', 'Protected PDF', 'password-protected.pdf', true],
 ];
@@ -29,7 +30,7 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   const reads = [], saves = [];
   const server = await createPlayerServer(process.env.MM_WEB_DIST);
   const library = crossOrigin ? createServer() : server;
-  let cancelledSizeReads = 0;
+  let cancelledSizeReads = 0, offline = false;
   const serveApp = server.listeners('request')[0];
   if (!crossOrigin) server.off('request', serveApp);
   library.on('request', async (request, response) => {
@@ -72,6 +73,7 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
       return json(200, { Items: entries, TotalRecordCount: entries.length });
     }
     if (book && progressRoute && request.method === 'POST') {
+      if (offline) return json(503, {});
       book.position = body.PlaybackPositionTicks;
       saves.push({ format: book.format, id: book.Id, body });
       return json(200, { PlaybackPositionTicks: book.position, Played: body.Played === true });
@@ -115,7 +117,12 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   };
   const content = page.locator('.reader-surface');
   const volume = page.locator('article.book-reader');
-  const layout = page.getByRole('button', { name: 'Two pages', exact: true });
+  async function choose(label, name) {
+    await page.getByRole('button', { name: label }).click();
+    await page.getByRole('option', { name, exact: true }).click();
+    await page.waitForSelector('article.book-reader[aria-busy=false]');
+  }
+  const layout = name => choose(/^Page layout/, name);
   const appearance = async name => {
     await page.getByRole('button', { name: /^Paper\b/ }).click();
     await page.getByRole('option', { name, exact: true }).click();
@@ -144,7 +151,7 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   await first.locator('body').evaluate(body => {
     if (getComputedStyle(body).backgroundColor !== 'rgb(246, 244, 238)') throw new Error('Unstyled chapter');
   });
-  await page.getByRole('button', { name: 'Full screen', exact: true }).click();
+  assert.equal(await volume.locator('header').evaluate(el => el.getBoundingClientRect().height), 52);
   await page.locator('.book-reader.expanded').waitFor();
   assert.equal(await page.locator('meta[name=theme-color]').getAttribute('content'), '#ECE8DF');
   assert.equal(await page.locator('.reader-controls').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(236, 232, 223)');
@@ -159,7 +166,8 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   await page.getByRole('button', { name: 'Exit full screen' }).click();
   await page.locator('.book-reader:not(.expanded)').waitFor();
   assert.equal(await page.locator('meta[name=theme-color]').getAttribute('content'), '#0A0A0A');
-  await next();
+  await page.getByRole('button', { name: 'Table of contents' }).click();
+  await page.getByRole('button', { name: 'second.xhtml' }).click();
   const second = await chapter('The second chapter');
   assert.equal(await second.locator('body').evaluate(body => getComputedStyle(body).backgroundColor), 'rgb(246, 244, 238)');
   await page.getByText(/^[1-9]\d*% read$/).waitFor();
@@ -169,43 +177,84 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   await chapter('The second chapter');
   assert.equal(await volume.getAttribute('data-paper'), 'sepia');
   await back();
-  for (const title of ['Ranged Comic', 'RAR Comic', 'Solid Archive Comic']) {
+  for (const title of ['Ranged Comic', 'RAR Comic', 'Solid Archive Comic', 'TAR Comic']) {
     await open(title);
     await content.getByRole('img', { name: 'Page 1', exact: true }).waitFor();
-    await layout.click();
+    if (title !== 'Ranged Comic') await layout('Two pages');
     await checkPair();
     if (title === 'Ranged Comic') {
       await page.setViewportSize({ width: 720, height: 980 });
-      await layout.waitFor({ state: 'detached' });
+      assert.equal(await content.evaluate(el => getComputedStyle(el).paddingLeft), '40px');
       await content.getByRole('img', { name: 'Page 2', exact: true }).waitFor({ state: 'detached' });
       await page.setViewportSize({ width: 980, height: 720 });
       await checkPair();
     }
-    await layout.click();
+    await layout('Single page');
     await content.getByRole('img', { name: 'Page 2', exact: true }).waitFor({ state: 'detached' });
-    await next();
+    if (title === 'Ranged Comic') {
+      await choose(/^Reading direction/, 'Right to left');
+      await content.click({ position: { x: 90, y: 200 } });
+      await content.getByRole('img', { name: 'Page 2', exact: true }).waitFor();
+      await content.focus();
+      await page.keyboard.press('ArrowRight');
+      await content.getByRole('img', { name: 'Page 1', exact: true }).waitFor();
+      await page.keyboard.press('PageDown');
+    } else await next();
     await content.getByRole('img', { name: 'Page 2', exact: true }).waitFor();
     await back();
     await open(title);
+    if (title === 'Ranged Comic') {
+      await page.locator('.reader-comic[dir=rtl]').waitFor();
+      await layout('Automatic');
+      const [first, second] = await content.locator('.reader-leaf').evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().x));
+      assert.ok(first > second);
+      await layout('Single page');
+    }
     await content.getByRole('img', { name: 'Page 2', exact: true }).waitFor();
     await back();
   }
   await open('Paged PDF');
   await content.getByText('The first PDF page', { exact: true }).waitFor();
-  await layout.click();
+  await layout('Two pages');
   await checkPair();
   await appearance('Dark');
   assert.equal(await volume.getAttribute('data-paper'), 'dark');
   assert.equal(await content.locator('.reader-text-layer').count(), 2);
+  assert.equal(await content.locator('canvas').first().evaluate(canvas => {
+    const data = canvas.getContext('2d').getImageData(5, 5, 1, 1).data;
+    return data[0] > 0 && data[1] < 255;
+  }), true);
+  await page.getByRole('button', { name: 'Exit full screen' }).click();
   await content.focus();
   await page.keyboard.press('f');
   await page.locator('.book-reader.expanded').waitFor();
   await page.keyboard.press('Escape');
   await page.locator('.book-reader:not(.expanded)').waitFor();
-  await layout.click();
+  await layout('Single page');
   await content.getByText('The second PDF page', { exact: true }).waitFor({ state: 'detached' });
   await next();
   await content.getByText('The second PDF page', { exact: true }).waitFor();
+  if (!crossOrigin) {
+    offline = true;
+    const mark = page.getByRole('button', { name: 'Mark as read', exact: true });
+    await mark.click();
+    await page.getByText(/^Your position is saved on this device/).waitFor();
+    assert.ok(await mark.isEnabled());
+    await page.getByRole('button', { name: 'Back to books' }).click();
+    const guard = page.getByRole('alertdialog', { name: 'Save reading progress?' });
+    await guard.getByRole('button', { name: 'Continue reading' }).click();
+    await content.getByText('The second PDF page', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Back to books' }).click();
+    await guard.getByRole('button', { name: 'Leave without saving' }).click();
+    await open('Paged PDF');
+    await content.getByText('The second PDF page', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Back to books' }).click();
+    await guard.waitFor();
+    offline = false;
+    await guard.getByRole('button', { name: 'Retry save' }).click();
+    await open('Paged PDF');
+    await content.getByText('The second PDF page', { exact: true }).waitFor();
+  }
   await page.getByRole('button', { name: 'Mark as read', exact: true }).click();
   await back();
   const saved = saves.filter(entry => entry.format === 'pdf').at(-1)?.body;
@@ -216,6 +265,11 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
     await page.getByLabel('PDF password', { exact: true }).fill('reader-fixture');
     await page.getByRole('button', { name: 'Open PDF', exact: true }).click();
   }
+  await open('Protected PDF');
+  await page.getByLabel('PDF password', { exact: true }).fill('incorrect');
+  await page.getByRole('button', { name: 'Open PDF', exact: true }).click();
+  assert.equal(await page.getByLabel(/^Incorrect password/).inputValue(), '');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await open('Protected PDF');
   await unlock();
   await content.getByText('The first protected page', { exact: true }).waitFor();

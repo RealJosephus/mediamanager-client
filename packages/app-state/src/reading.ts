@@ -77,3 +77,16 @@ export function bookProgress(save: (position: SourceBookProgressInput) => Promis
     flush,
   };
 }
+
+export type ReadingPhase = { stage: 'loading' | 'unpacking' | 'rendering'; done?: number; total?: number };
+export type Chapter = { label: string; depth?: number; target: string | number };
+export const bookFormats = ['epub', 'pdf', 'cbz', 'cbr', 'cb7', 'cbt'] as const;
+
+export function bookFormat(name: string) {
+  const match = /\.([a-z0-9]+)$/i.exec(name);
+  return match && bookFormats.find(format => format === match[1]!.toLowerCase()) || undefined;
+}
+
+export function comicChapters(names: readonly string[]): Chapter[] {
+  return names.map((name, target) => ({ label: name.replaceAll('\\', '/'), target }));
+}

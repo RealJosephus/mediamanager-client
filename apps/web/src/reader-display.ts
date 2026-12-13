@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from '
 import { useIdleControls } from './transport';
 
 export function useReaderDisplay(owner: string | null, surface: RefObject<HTMLElement | null>) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(true);
   const { stage, inactive, wake } = useIdleControls(expanded ? owner : null);
   const requested = useRef(false);
   const toggle = useCallback(() => {
@@ -47,5 +47,5 @@ export function useReaderDisplay(owner: string | null, surface: RefObject<HTMLEl
       for (const other of blocked) other.inert = false;
     };
   }, [expanded, stage]);
-  return { stage, expanded, inactive, toggle, wake };
+  return { stage, expanded, inactive, toggle, wake, explicit: expanded && requested.current };
 }

@@ -20,6 +20,7 @@
     "./music-playback": "./src/music-playback.ts",
     "./playback-filters": "./src/playback-filters.ts",
     "./photos": "./src/photos.ts",
+    "./reader-session": "./src/reader-session.ts",
     "./reading": "./src/reading.ts",
     "./render-stage": "./src/render-stage.ts",
     "./playlists": "./src/playlists.ts",

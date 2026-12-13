@@ -1,4 +1,4 @@
-import { epubPagePosition, readingColors, type ReadingTheme } from '@mediamanager/app-state/reading';
+import { epubPagePosition, readingColors, readDirection, type Chapter, type ReadingTheme } from '@mediamanager/app-state/reading';
 import { BlobWriter, TextWriter } from '@zip.js/zip.js/external';
 import DOMPurify from 'dompurify';
 import { EPUB } from 'foliate-js/epub.js';
@@ -27,7 +27,8 @@ async function safeSection(data: unknown, type: string) {
 }
 
 export async function openEpub(book: ReaderBook, surface: HTMLElement, signal: AbortSignal,
-  position: (fraction: number) => void, navigate: (event: KeyboardEvent) => void, wake?: () => void) {
+  position: (fraction: number) => void, navigate: (event: KeyboardEvent) => void, wake?: () => void,
+  tap?: (x: number) => void) {
   let paper: ReadingTheme | undefined, hidePointer = false;
   const styles = new WeakMap<Document, HTMLElement>();
   function paint(doc: Document) {
@@ -85,6 +86,22 @@ export async function openEpub(book: ReaderBook, surface: HTMLElement, signal: A
       if (wake) for (const name of ['pointermove', 'click', 'wheel', 'focusin', 'keydown']) {
         doc.addEventListener(name, wake, { passive: true, signal });
       }
+      if (tap) {
+        let start: { x: number; y: number } | undefined;
+        doc.addEventListener('pointerdown', event => {
+          start = event.isPrimary && !event.button ? { x: event.clientX, y: event.clientY } : undefined;
+        }, { signal });
+        doc.addEventListener('pointercancel', () => { start = undefined; }, { signal });
+        doc.addEventListener('click', event => {
+          const down = start;
+          start = undefined;
+          if (!down || event.defaultPrevented || !doc.getSelection()?.isCollapsed ||
+              Math.hypot(event.clientX - down.x, event.clientY - down.y) > 8 ||
+              (event.target as Element)?.closest('a,button,input,textarea,select,video,audio,[contenteditable]')) return;
+          const frame = doc.defaultView?.frameElement;
+          if (frame) tap(frame.getBoundingClientRect().left + event.clientX * frame.getBoundingClientRect().width / frame.clientWidth);
+        }, { signal });
+      }
       paint(doc);
     }, { signal });
     reading.addEventListener('relocate', event => {
@@ -112,7 +129,20 @@ export async function openEpub(book: ReaderBook, surface: HTMLElement, signal: A
       hidePointer = inactive;
       for (const { doc } of reading.renderer.getContents()) if (doc) paint(doc);
     }
-    return { view: reading, toc: epub.toc ?? [], close, appearance };
+    const toc: Chapter[] = [];
+    function collect(items: EPUB['toc'], depth = 0) {
+      for (const entry of items ?? []) {
+        if (entry.href && entry.label && !/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(entry.href)) {
+          toc.push({ target: entry.href, label: entry.label, depth });
+        }
+        if (entry.subitems) collect(entry.subitems, depth + 1);
+      }
+    }
+    collect(epub.toc);
+    if (!toc.length) epub.sections.forEach(({ id, linear }, target) => {
+      if (id && linear !== 'no') toc.push({ target, label: id });
+    });
+    return { view: reading, toc, direction: readDirection(epub.dir), close, appearance };
   } catch (error) {
     await close();
     throw error;
