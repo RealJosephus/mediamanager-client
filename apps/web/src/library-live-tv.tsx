@@ -4,6 +4,7 @@ import type { SourceChannelEntry } from '@mediamanager/plugin-sdk';
 import { useMemo, useRef, useState } from 'react';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
+import { Modal } from './modal';
 import { ChoiceMenu } from './selection-controls';
 import './library-live-tv.css';
 
@@ -74,16 +75,24 @@ function Guide({ source, slots, slot, playback, locale, choose, close }: Props &
           </>}
           {canRecord && timer && <>
             {timer.series && <Airtime guide={guide} start={timer.startIso} />}
-            {([[t('library:paddingBefore'), guide.before, guide.setBefore], [t('library:paddingAfter'), guide.after, guide.setAfter]] as const)
-              .map(([label, value, set]) => <label key={label}>{label}<input type="number" min={0} max={2147483647} step={1} value={value}
-                onChange={event => { const n = Number(event.target.value); if (Number.isSafeInteger(n) && n >= 0 && n <= 2147483647) set(n); }} /></label>)}
+            {guide.fields.map(field => <label key={field.label}>{t(field.label)}
+              <input type="text" inputMode={field.min < 0 ? 'text' : 'numeric'} value={field.value} aria-invalid={!field.valid}
+                onChange={event => field.set(event.target.value)} />
+              {!field.valid && <span role="alert">{t('library:timerRange', { min: field.min })}</span>}
+            </label>)}
             <div className="library-nav">
-              <button className="secondary" onClick={() => void guide.save()}>{t('library:saveTimer')}</button>
-              <button className="secondary" onClick={() => {
-                if (!confirm) setConfirm(true);
-                else { setConfirm(false); void guide.cancel(); }
-              }}>{t(confirm ? 'library:confirmCancelTimer' : timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')}</button>
+              <button className="secondary" disabled={!guide.valid} onClick={() => void guide.save()}>{t('library:saveTimer')}</button>
+              <button className="secondary" onClick={() => setConfirm(true)}>
+                {t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')}</button>
             </div>
+            {confirm && <Modal alert title={t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')} onCancel={() => setConfirm(false)}>
+              <p dir="auto">{timer.title}</p>
+              <p>{t(timer.series ? 'library:cancelSeriesNotice' : 'library:cancelOneNotice')}</p>
+              <div className="library-nav">
+                <button className="secondary" onClick={() => setConfirm(false)}>{t('common:cancel')}</button>
+                <button className="primary" onClick={() => { setConfirm(false); void guide.cancel(); }}>{t('library:confirmCancelTimer')}</button>
+              </div>
+            </Modal>}
           </>}
         </fieldset>
       </div> : guide.timersOpen ? <>

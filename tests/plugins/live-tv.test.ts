@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
-import { guideWindow, positionPrograms } from '../../packages/app-state/src/live-tv.ts';
+import { adjacentProgram, guideTicks, guideWindow, positionPrograms, programTags, validTimerValue } from '../../packages/app-state/src/live-tv.ts';
 import { createMemoryBackend, createScopedStorage, type SourcePlugin, type SourceSession } from '../../packages/plugin-sdk/src/index.ts';
 import { connectSource as mediaManager, restoreSource as restoreMediaManager } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { connectSource as jellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
@@ -229,12 +229,40 @@ for (const profile of profiles) {
   });
 }
 
+test('guide placements sort ties deterministically, clip windows and retain navigation time across lanes and gaps', () => {
+  const row = (id: string, a: number, b: number) => ({ id, channelId, title: id,
+    startIso: new Date(Date.parse(guideStart) + a * 60000).toISOString(),
+    endIso: new Date(Date.parse(guideStart) + b * 60000).toISOString() });
+  const input = [row('late', 135, 205), row('b', 60, 120), row('a', 60, 120), row('short', 60, 65),
+    row('early', -30, 60), row('invalid', 81, 80), row('empty', 180, 185)];
+  const cells = positionPrograms(input, guideStart, guideEnd);
+  assert.deepEqual(cells.map(cell => [cell.program.id, cell.lane]), [['early', 0], ['short', 0], ['a', 1], ['b', 2], ['late', 0]]);
+  assert.equal(input[0]?.id, 'late');
+  assert.equal(cells.at(-1)?.width, 25);
+  for (const [minute, id] of [[60, 'short'], [65, 'a'], [121, 'a'], [133, 'late']] as const) {
+    assert.equal(adjacentProgram(cells, Date.parse(guideStart) + minute * 60000)?.program.id, id);
+  }
+  const program = { ...input[0]!, category: 'news' as const, recording: true, indicators: { live: true, new: true, premiere: true } };
+  assert.deepEqual(programTags(program), ['library:programNews', 'library:programLive', 'library:recordingActive']);
+  assert.deepEqual(programTags(program, { live: false }), ['library:programNews', 'library:programPremiere', 'library:recordingActive']);
+});
+
+test('recording forms accept exact signed integer drafts and disallow implicit coercion', () => {
+  for (const draft of ['', ' ', '-', '0e4', '2.5', '+1', '2147483648', '-901']) assert.equal(validTimerValue(draft, -900), false);
+  assert.ok(validTimerValue('-900', -900));
+  assert.ok(validTimerValue('-1', 0, -1));
+  assert.ok(!validTimerValue('-1', 0, -2));
+  assert.ok(validTimerValue('2147483647', 0));
+});
+
 test('guide day navigation spans both daylight-saving transitions in the device zone', () => {
   const timezone = process.env.TZ;
   try {
     process.env.TZ = 'Europe/Berlin';
     const spring = guideWindow(Date.parse('2027-03-28T18:00:00Z'), true);
     const fall = guideWindow(Date.parse('2027-10-31T18:00:00Z'), true);
+    assert.equal(guideTicks(spring.startIso, spring.endIso).length, 46);
+    assert.equal(guideTicks(fall.startIso, fall.endIso).length, 50);
     assert.deepEqual(spring, { startIso: '2027-03-27T23:00:00.000Z', endIso: '2027-03-28T22:00:00.000Z' });
     assert.deepEqual(fall, { startIso: '2027-10-30T22:00:00.000Z', endIso: '2027-10-31T23:00:00.000Z' });
   } finally { if (timezone === undefined) delete process.env.TZ; else process.env.TZ = timezone; }

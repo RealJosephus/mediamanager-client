@@ -31,7 +31,16 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string)
   const [program, setProgram] = useState<SourceEpgProgram>();
   const [timer, setTimer] = useState<SourceRecordingTimer>();
   const [anyTime, setAnyTime] = useState(true);
-  const [before, setBefore] = useState(0), [after, setAfter] = useState(0);
+  const [before, setBefore] = useState('0'), [after, setAfter] = useState('0'), [keep, setKeep] = useState('0');
+  const minimum = timer?.minimumPaddingSeconds ?? 0;
+  const timerFields = [
+    { label: 'library:paddingBefore', value: before, set: setBefore, min: minimum, original: timer?.prePaddingSeconds, step: 60 },
+    { label: 'library:paddingAfter', value: after, set: setAfter, min: minimum, original: timer?.postPaddingSeconds, step: 60 },
+    ...timer?.series && timer.keepUpTo !== undefined
+      ? [{ label: 'library:keepUpTo' as const, value: keep, set: setKeep, min: 0, original: timer.keepUpTo, step: 1 }] : [],
+  ] as const;
+  const fields = timerFields.map(field => ({ ...field, valid: validTimerValue(field.value, field.min, field.original) }));
+  const valid = fields.every(field => field.valid);
   const [channels, setChannels] = useState<readonly SourceChannelEntry[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [programs, setPrograms] = useState<readonly SourceEpgProgram[]>([]);
@@ -87,7 +96,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string)
   }
   function chooseTimer(value: SourceRecordingTimer) {
     setTimer(value); setAnyTime(value.recordAnyTime ?? true); setNotice(undefined);
-    setBefore(value.prePaddingSeconds); setAfter(value.postPaddingSeconds);
+    setBefore(String(value.prePaddingSeconds)); setAfter(String(value.postPaddingSeconds)); setKeep(String(value.keepUpTo ?? 0));
   }
   function move(direction: -1 | 1) {
     if (!channel) { setSelectedTime(anchor + direction * 3 * hour); return; }
@@ -129,7 +138,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string)
   }, [programs]);
   return {
     channels, byChannel, channel, setChannel, program, chooseProgram, timers, timersOpen, setTimersOpen, timer, chooseTimer,
-    startIso, endIso, basis, formats, next, hasPrevious: offsets.length > 1, anyTime, setAnyTime, before, setBefore, after, setAfter,
+    startIso, endIso, basis, formats, next, hasPrevious: offsets.length > 1, anyTime, setAnyTime, fields, valid,
     loading, saving, error, notice, clock, move, back, now: () => { setClock(Date.now()); setSelectedTime(undefined); },
     refresh: () => setRevision(value => value + 1),
     nextPage: () => { if (next !== null) setOffsets(previous => [...previous, next]); },
@@ -137,11 +146,17 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string)
     schedule: (series: boolean) => program && write(() => api.scheduleRecording(slotId, {
       programId: program.id, channelId: program.channelId, series, recordAnyTime: anyTime,
     }), 'library:recordingScheduled'),
-    save: () => timer && write(() => api.editRecordingTimer(slotId, timer.id, timer.series, {
-      prePaddingSeconds: before, postPaddingSeconds: after, recordAnyTime: timer.series ? anyTime : undefined,
+    save: () => timer && valid && write(() => api.editRecordingTimer(slotId, timer.id, timer.series, {
+      prePaddingSeconds: Number(before), postPaddingSeconds: Number(after),
+      keepUpTo: timer.series && timer.keepUpTo !== undefined ? Number(keep) : undefined, recordAnyTime: timer.series ? anyTime : undefined,
     }), 'library:recordingUpdated'),
     cancel: () => timer && write(() => api.cancelRecordingTimer(slotId, timer.id, timer.series), 'library:recordingCancelled'),
   };
+}
+
+export function validTimerValue(value: string, minimum: number, original?: number) {
+  const numeric = Number(value);
+  return /^-?\d+$/.test(value) && numeric <= 2147483647 && numeric >= -2147483648 && (numeric >= minimum || numeric === original);
 }
 
 export type LiveGuide = ReturnType<typeof useLiveGuide>;
@@ -150,14 +165,46 @@ export type LiveGuide = ReturnType<typeof useLiveGuide>;
 export function positionPrograms(programs: readonly SourceEpgProgram[], startIso: string, endIso: string) {
   const start = Date.parse(startIso), end = Date.parse(endIso), width = end - start;
   const lanes: number[] = [];
-  return programs.flatMap(program => {
+  return programs.filter(program => Date.parse(program.startIso) < Date.parse(program.endIso))
+    .sort((a, b) => Date.parse(a.startIso) - Date.parse(b.startIso) || Date.parse(a.endIso) - Date.parse(b.endIso)
+      || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).flatMap(program => {
     const first = Math.max(start, Date.parse(program.startIso)), last = Math.min(end, Date.parse(program.endIso));
     if (!(last > first) || !(width > 0)) return [];
     let lane = lanes.findIndex(finish => finish <= first);
     if (lane < 0) lane = lanes.length;
     lanes[lane] = last;
-    return [{ program, lane, left: 100 * (first - start) / width, width: 100 * (last - first) / width }];
+    return [{ program, lane, first, last, left: 100 * (first - start) / width, width: 100 * (last - first) / width }];
   });
+}
+
+export type Placement = ReturnType<typeof positionPrograms>[number];
+
+export function adjacentProgram(placements: readonly Placement[], time: number) {
+  const distance = (item: Placement) => time < item.first ? item.first - time : time >= item.last ? time - item.last + 1 : 0;
+  let best: Placement | undefined;
+  for (const item of placements) if (!best || distance(item) < distance(best)) best = item;
+  return best;
+}
+
+export function guideTicks(startIso: string, endIso: string) {
+  const start = Date.parse(startIso), end = Date.parse(endIso);
+  return Array.from({ length: Math.ceil((end - start) / 1800000) }, (_, index) => start + index * 1800000);
+}
+
+const categories = {
+  kids: 'library:programKids', sports: 'library:programSports', news: 'library:programNews',
+  movie: 'library:programMovie', series: 'library:programSeries',
+} as const;
+const indicators = {
+  live: 'library:programLive', premiere: 'library:programPremiere', new: 'library:programNew', repeat: 'library:programRepeat',
+} as const;
+export function programTags(program: SourceEpgProgram, enabled: SourceEpgProgram['indicators'] = {}) {
+  const flag = (['live', 'premiere', 'new', 'repeat'] as const).find(id => enabled[id] !== false && program.indicators?.[id]);
+  return [
+    ...program.category ? [categories[program.category]] : [],
+    ...flag ? [indicators[flag]] : [],
+    ...program.recording ? ['library:recordingActive' as const] : [],
+  ];
 }
 
 export function channelLabel(channel: SourceChannelEntry) {

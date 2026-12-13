@@ -28,6 +28,7 @@ export const messageFields = {
   'library:readerPageImage': ["page"],
   'library:readerPercent': ["percent"],
   'library:sourceUnavailable': ["names"],
+  'library:timerRange': ["min"],
   'library:versionResume': ["name", "position"],
   'player:seekPosition': ["duration", "position"],
   'player:seekChapterPosition': ["chapter", "duration", "position"],

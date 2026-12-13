@@ -6,7 +6,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceChannelEntry } from '@mediamanager/plugin-sdk';
 import { FlashList } from '@shopify/flash-list';
 import { useEffect, useRef, useState } from 'react';
-import { AppState, BackHandler, ScrollView, Text, TVFocusGuideView, View } from 'react-native';
+import { AppState, BackHandler, Modal, ScrollView, Text, TextInput, TVFocusGuideView, View } from 'react-native';
 import { Action } from './Action';
 import type { openLibrary } from './library';
 import { supportsVideo, VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
@@ -72,15 +72,32 @@ function Guide({ hub, slots, slot, insets, choose, close }: Props & { slot: Conn
       </>}
       {canRecord && !guide.saving && timer && <>
         {timer.series && <Airtime guide={guide} start={timer.startIso} />}
-        {([[t('library:paddingBefore'), guide.before, guide.setBefore], [t('library:paddingAfter'), guide.after, guide.setAfter]] as const)
-          .map(([label, value, set]) => <View key={label} className="flex-row gap-3 items-center">
-            <Text className="text-ink text-lg flex-1">{label} · {value}</Text>
-            <Action label={'−60 s · ' + label} press={() => set(Math.max(0, value - 60))} />
-            <Action label={'+60 s · ' + label} press={() => set(Math.min(2147483647, value + 60))} />
-          </View>)}
-        <Action label={t('library:saveTimer')} press={() => void guide.save()} />
-        <Action label={t(confirm ? 'library:confirmCancelTimer' : timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')}
-          press={() => { if (!confirm) setConfirm(true); else { setConfirm(false); void guide.cancel(); } }} />
+        {guide.fields.map(field => {
+          const label = t(field.label);
+          const step = (direction: 1 | -1) => field.set(String(Math.min(2147483647,
+            Math.max(field.min, (field.valid ? Number(field.value) : 0) + direction * field.step))));
+          return <View key={field.label} className="gap-1">
+            <View className="flex-row gap-3 items-center">
+              <Text className="text-ink text-lg flex-1">{label}</Text>
+              <TextInput className="text-ink text-xl bg-stage border-2 border-secondary focus:border-white rounded-lg px-4 py-2"
+                accessibilityLabel={label} value={field.value} onChangeText={field.set} keyboardType={field.min < 0 ? 'default' : 'number-pad'} />
+              <Action label={'−' + field.step} description={t('admin:decrease', { name: label })} press={() => step(-1)} />
+              <Action label={'+' + field.step} description={t('admin:increase', { name: label })} press={() => step(1)} />
+            </View>
+            {!field.valid && <Text accessibilityRole="alert" className="text-ink text-lg">{t('library:timerRange', { min: field.min })}</Text>}
+          </View>;
+        })}
+        <Action label={t('library:saveTimer')} disabled={!guide.valid} press={() => void guide.save()} />
+        <Action label={t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')} press={() => setConfirm(true)} />
+        {confirm && <Modal visible transparent onRequestClose={() => setConfirm(false)}>
+          <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
+            style={{ flex: 1, backgroundColor: '#0A0A0AF5', gap: 20, justifyContent: 'center', alignItems: 'center' }}>
+            <Text className="text-ink text-3xl">{timer.title}</Text>
+            <Text className="text-ink text-xl">{t(timer.series ? 'library:cancelSeriesNotice' : 'library:cancelOneNotice')}</Text>
+            <Action preferred label={t('common:cancel')} press={() => setConfirm(false)} />
+            <Action label={t('library:confirmCancelTimer')} press={() => { setConfirm(false); void guide.cancel(); }} />
+          </TVFocusGuideView>
+        </Modal>}
       </>}
       {guide.saving && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}
     </ScrollView> : guide.timersOpen ? <>

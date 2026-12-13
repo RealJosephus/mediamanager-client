@@ -40,10 +40,12 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
         if (path === 'Users/' + user + '/Items') return json({ Items: [], TotalRecordCount: 0 });
         if (path === 'LiveTv/Channels') return json({ Items: [{ Id: channel, Name: 'Studio TV', Number: '7' }], TotalRecordCount: 1 });
         if (path === 'LiveTv/Programs') return json({ Items: [{ ...item, SeriesTimerId: rule?.Id }], TotalRecordCount: 1 });
-        if (path === 'LiveTv/Timers/Defaults') return json({ ...item, ProgramId: program, PrePaddingSeconds: 30, PostPaddingSeconds: 90 });
+        if (path === 'LiveTv/Timers/Defaults') return json({ ...item, ProgramId: program, PrePaddingSeconds: -30, PostPaddingSeconds: 90, KeepUpTo: 4 });
         if (path === 'LiveTv/SeriesTimers' && req.method === 'POST') { rule = { ...body, Id: 'series-rule' }; return res.writeHead(204).end(); }
         if (path === 'LiveTv/SeriesTimers') return json({ Items: rule ? [rule] : [] });
         if (path === 'LiveTv/Timers') return json({ Items: [] });
+        if (path === 'LiveTv/SeriesTimers/series-rule' && req.method === 'GET') return json(rule);
+        if (path === 'LiveTv/SeriesTimers/series-rule' && req.method === 'POST') { rule = body; return res.writeHead(204).end(); }
         if (path === 'LiveTv/SeriesTimers/series-rule' && req.method === 'DELETE') { rule = undefined; return res.writeHead(204).end(); }
         if (path === 'Items/' + channel + '/PlaybackInfo') return json({ PlaySessionId: play,
           MediaSources: [{ Id: 'tuner', RequiresOpening: true, OpenToken: 'opening' }] });
@@ -76,6 +78,20 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     assert.equal(rule?.PostPaddingSeconds, 90);
     await button('Recording timers').click();
     await page.getByRole('button', { name: /Studio broadcast/ }).click();
+    const padding = page.getByLabel('Start early (seconds)');
+    assert.equal(await padding.inputValue(), '-30');
+    await padding.fill('-60');
+    assert.equal(await button('Save timer').isEnabled(), false);
+    await padding.fill('-30');
+    await page.getByLabel(/Episodes to keep/).fill('12');
+    await button('Save timer').click();
+    await page.getByRole('status').filter({ hasText: 'Recording timer updated' }).waitFor();
+    assert.equal(rule.PrePaddingSeconds, -30);
+    assert.equal(rule.KeepUpTo, 12);
+    await page.getByRole('button', { name: /Studio broadcast/ }).click();
+    await button('Cancel series recording').click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel', exact: true }).click();
+    assert.equal(requests.filter(req => req.method === 'DELETE').length, 0);
     await button('Cancel series recording').click();
     await button('Confirm cancellation').click();
     await page.getByText('No recording timers.').waitFor();
