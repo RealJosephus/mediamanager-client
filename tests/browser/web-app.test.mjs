@@ -1840,7 +1840,9 @@ test('phone site toolbar hosts a single account-aware page without an address ba
   await manager.getByRole('button', { name: 'Done' }).click();
   await spaces.getByRole('button', { name: 'YouTube' }).click();
   const bar = page.getByRole('toolbar', { name: 'YouTube' });
-  await bar.waitFor();
+  const failure = page.locator('.workspace > [role=alert]');
+  await bar.or(failure).first().waitFor();
+  assert.deepEqual(await failure.allTextContents(), []);
   await page.waitForFunction(() => window.operations.some(r => r.operation === 'authentication'));
   const box = await bar.boundingBox();
   assert.equal(box.height, 44);
