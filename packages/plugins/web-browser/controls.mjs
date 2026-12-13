@@ -28,7 +28,72 @@ export function controls(state, ui) {
   const blank = panel === 'new';
   const site = tab && new URL(tab.url).hostname;
   const saved = bookmarks.find(row => row.url === tab?.url);
+  const meta = new URL(tab?.url ?? 'about:blank');
+  const back = button('back', 'Back', {}, { icon: 'back', disabled: !tab?.canGoBack });
+  const forward = button('forward', 'Forward', {}, { icon: 'forward', disabled: !tab?.canGoForward });
+  const reload = tab?.loading ? button('stop', 'Stop loading', {}, { icon: 'stop' }) :
+    button('reload', 'Reload', {}, { icon: 'reload', disabled: !tab });
+  const close = tab && button('close', 'Close tab', { tabId: tab.tabId }, { icon: 'close' });
+  const backAction = panel ? (panel === 'scriptEditor' ? section('scripts', 'Cancel') :
+    panel === 'edit' ? section('bookmarks', 'Back to bookmarks') :
+    tab && !tab.crashed ? section(undefined, 'Return to page') : panel !== 'new' && panel !== 'recovery' ?
+      section(tab?.crashed ? 'recovery' : 'new', 'Back') : undefined) :
+    ui.finding ? button('find', 'Close find bar') : tab?.canGoBack ? back : tab?.parentTabId ? close : undefined;
+  const tabsAction = { ...section('tabs', 'Tabs (' + tabs.length + ')'), icon: 'tabs', badge: tabs.length };
+  const bookmark = tab && button('edit', saved ? 'Edit bookmark' : 'Save page', { id: saved?.id },
+    { icon: saved ? 'bookmark-filled' : 'bookmark', pressed: !!saved });
+  const scriptCount = tab?.activeScriptCount ?? 0;
+  const profileAction = { ...section('profiles', (profile.ephemeral ? 'Private · ' : 'Profile · ') + profile.label),
+    icon: profile.ephemeral ? 'incognito' : 'user' };
+  const scriptToggle = tab && ui.scripts?.some(item => item.enabled) && button('toggleScripts', tab.scriptsPaused ? 'Resume scripts' : 'Pause scripts',
+    { tabId: tab.tabId, site }, { icon: 'script', input: 'switch', pressed: !tab.scriptsPaused, badge: scriptCount });
+  const filterToggle = tab && !!ui.filters?.count && button('toggleFilter', tab.adblockPaused ? 'Resume blocking' : 'Pause blocking',
+    { tabId: tab.tabId, site }, { icon: tab.adblockPaused ? 'shield-off' : 'shield', input: 'switch', pressed: !tab.adblockPaused });
+  const find = tab && !tab.crashed ? button('find', 'Find in page', {}, { icon: 'find', pressed: ui.finding }) : undefined;
+  const shader = tab?.video && tab.video.status !== 'unavailable' ? button('videoShaders',
+    tab.video.status === 'protected' ? 'Protected video' : 'Video shaders', { tabId: tab.tabId }, {
+      icon: 'shader', pressed: !!tab.video.target, disabled: tab.video.status === 'protected',
+      disabledReason: tab.video.status === 'protected' ? 'Picture processing is unavailable for protected media.' : undefined,
+    }) : undefined;
+  const siteActions = [filterToggle, scriptToggle].filter(Boolean);
+  const newTab = { ...section('new', 'New tab'), icon: 'plus' };
+  const chrome = {
+    mode: 'browser', title: 'Browser', contentMode: tab?.contentMode || 'auto',
+    omnibox: {
+      displayHost: blank ? '' : meta.host, fullUrl: blank ? '' : tab?.url ?? '', loading: !!tab?.loading,
+      security: blank ? 'blank' : meta.protocol === 'https:' ? 'https' : 'http', bookmarked: !!saved,
+      shieldState: !filterToggle ? 'unavailable' : tab.adblockPaused ? 'paused' : 'active',
+      activeScriptCount: scriptCount, searchEngine: ui.search,
+      engines: ui.engines.map(name => button('searchEngine', name, { name }, { pressed: name === ui.search, input: 'radio' })),
+    },
+    primaryActions: [back, forward, reload, tabsAction],
+    overflowSections: [
+      { label: 'Page', actions: [bookmark, find, shader, tab && { ...section('context', 'Page actions'), icon: 'external' }].filter(Boolean) },
+      { label: 'Browse', actions: [newTab, { ...section('bookmarks', 'Bookmarks'), icon: 'bookmark' },
+        { ...section('history', 'History'), icon: 'history' },
+        { ...section('downloads', downloads.length ? 'Downloads (' + downloads.length + ')' : 'Downloads'),
+          icon: 'download', badge: downloads.filter(item => item.status === 'downloading').length || undefined }] },
+      { label: 'Manage', actions: [
+        ui.filters && { ...section('filters', 'Filters'), icon: 'shield' },
+        ui.scripts && { ...section('scripts', 'Scripts'), icon: 'script' },
+        { ...section('permissions', 'Site permissions'), icon: 'lock' },
+        { ...section('privacy', 'Clear browsing data'), icon: 'trash' }, profileAction,
+        ui.privateProfiles && button('createProfile', 'New private profile', { ephemeral: true }, { icon: 'incognito' }),
+      ].filter(Boolean) },
+    ],
+    tabs: tree(tabs).map(({ tab: item, depth }) => ({ tabId: item.tabId, label: item.title || item.url, depth,
+      status: item.crashed ? 'crashed' : item.sleeping ? 'sleeping' : item.loading ? 'loading' : item.tabId === activeTabId ? 'active' : 'ready',
+      select: button('select', item.crashed ? 'Restore' : 'View', { tabId: item.tabId }, { pressed: item.tabId === activeTabId }),
+      close: button('close', 'Close tab', { tabId: item.tabId }, { icon: 'close' }) })),
+    find, bookmark, siteActions, profile: profileAction, newTab, back: backAction,
+    mediaAccessory: shader && { status: tab.video.status, shaderActive: !!tab.video.target, spatialCaptureAvailable: false, action: shader },
+    activeSheet: ({ context: 'context-menu', filters: 'shields', edit: 'bookmark-editor', scriptEditor: 'script-editor' })[panel] ?? panel,
+    findBar: tab && { open: ui.finding, query: ui.findText, result: tab.matches?.query === ui.findText ? tab.matches : undefined,
+      previous: button('match', 'Previous match', { backwards: true }, { disabled: !ui.findText, icon: 'back' }),
+      close: button('find', 'Close find bar', {}, { icon: 'close' }) },
+  };
   const result = {
+    chrome,
     leading: [
       button('back', 'Back', {}, { disabled: !tab?.canGoBack || !!panel }),
       button('forward', 'Forward', {}, { disabled: !tab?.canGoForward || !!panel }),
@@ -74,12 +139,20 @@ export function controls(state, ui) {
       for (const row of bookmarks.slice(0, 10)) rows.push({ key: row.id, title: row.title, detail: row.url, actions: [open(row.url)] });
       empty = 'Search with ' + ui.search + ' or enter a web address above.';
       break;
+    case 'recovery':
+      title = 'Page stopped responding';
+      actions.push(button('reload', 'Restore this page'), close, tabsAction);
+      empty = 'Only this tab stopped. Restoring opens the last address and may lose form values or the scroll position.';
+      break;
     case 'tabs':
       title = 'Open tabs';
       empty = 'No open tabs in this profile.';
       for (const { tab: item, depth } of tree(tabs)) {
         const { tabId, crashed } = item;
-        rows.push({ key: tabId, depth, title: item.title || item.url, detail: crashed ? 'Page stopped responding' : item.url,
+        const status = crashed ? 'Page stopped responding' : item.sleeping ? 'Sleeping' : item.loading ? 'Loading' :
+          tabId === activeTabId ? 'Active' : '';
+        rows.push({ key: tabId, depth, title: item.title || item.url,
+          detail: [depth > 3 && 'Level ' + (depth + 1), status, item.url].filter(Boolean).join(' · '),
           actions: [button('select', crashed ? 'Restore' : 'View', { tabId }, { pressed: tabId === activeTabId }),
             button('close', 'Close', { tabId })] });
       }
@@ -107,7 +180,8 @@ export function controls(state, ui) {
         const bookmark = bookmarks.find(item => item.url === url);
         rows.push({ key: label, title: label, detail: url, actions: [
           ...(url === tab.url ? [] : [button('go', 'Open here', { address: url })]),
-          button('open', 'Open in new tab', { url }),
+          button('background', 'Open in background tab', { url }),
+          ...(ui.privateProfiles ? [button('private', 'Open in private profile', { url })] : []),
           button('edit', bookmark ? 'Edit bookmark' : 'Bookmark', { id: bookmark?.id, url }),
           button('copy', 'Copy address', {}, { copyAddress: url }),
         ] });
@@ -146,14 +220,15 @@ export function controls(state, ui) {
         confirmation: 'Remove finished transfers from the list and keep the files on this device?',
       }));
       for (const item of downloads) {
-        const { id, profileId, fileName, receivedBytes, status } = item;
+        const { id, profileId, fileName, receivedBytes, totalBytes, status } = item;
+        const size = receivedBytes.toLocaleString(ui.locale) + (totalBytes > 0 ? ' of ' + totalBytes.toLocaleString(ui.locale) : '') + ' bytes';
         const options = [];
         if (status === 'completed' && item.playableInClient) options.push(button('play', 'Play', {},
           { download: { id, profileId, operation: 'play' } }));
         if (status !== 'downloading') options.push(button('forgetDownload', 'Remove from list', { id }));
         if (status === 'completed') options.push(button('forgetDownload', 'Delete file', { id },
           { download: { id, profileId, operation: 'delete' } }));
-        rows.push({ key: id, title: fileName, detail: [status, receivedBytes.toLocaleString(ui.locale) + ' bytes', item.url].join(' · '),
+        rows.push({ key: id, title: fileName, detail: [status, size, item.url].join(' · '),
           actions: options });
       }
       break;
@@ -167,7 +242,7 @@ export function controls(state, ui) {
         const action = updated ? button('subscription', 'Unsubscribe', { id, remove: true }, { disabled: busy }) :
           button('subscription', 'Subscribe', { id }, { disabled: busy, confirmation: 'Download ' + item.title + ' from ' +
             new URL(item.url).host + ' and check for updates daily while this browser is open? This applies to every profile.' });
-        rows.push({ key: id, title: item.title, detail: updated ? 'Updated ' + new Date(updated).toLocaleString(ui.locale) : item.url,
+        rows.push({ key: id, title: item.title, detail: updated ? item.url + ' · Updated ' + new Date(updated).toLocaleString(ui.locale) : item.url,
           actions: [action] });
       }
       break;
@@ -243,7 +318,7 @@ export function controls(state, ui) {
       const targets = policy.siteScope === 'record' ? ui.sites : tab ? [new URL(tab.url).origin] : [];
       if (policy.bySite.length) for (const target of targets) {
         const detail = policy.siteScope === 'domain' ? 'Includes the parent site and all its subdomains.' :
-          policy.siteScope === 'record' ? 'Includes all data grouped under this site by WebKit.' : 'For this origin only.';
+          policy.siteScope === 'record' ? 'Includes all records grouped by WebKit, including the parent site and subdomains.' : 'Only this exact scheme, host and port.';
         rows.push({ key: 'site-' + target, title: target, detail, actions: policy.bySite.map(kind =>
           clear(kind, labels[kind], { site: target }, target + ' (' + detail + ')')) });
       }

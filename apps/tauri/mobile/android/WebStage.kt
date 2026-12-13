@@ -212,6 +212,30 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
         val view = isolated(profile, sites != null)
         val pending = ArrayList<String>()
         var contextMenu: JSONObject? = null
+        private var findResult: JSONObject? = null
+
+        fun clearMatches() {
+            view.setFindListener(null)
+            view.clearMatches()
+            findResult = null
+        }
+
+        fun find(text: String, backwards: Boolean) {
+            require(text.isNotEmpty() && text.length <= 4096)
+            if (findResult?.optString("query") == text) { view.findNext(!backwards); return }
+            clearMatches()
+            val result = JSONObject().put("query", text)
+            findResult = result
+            var previous = backwards
+            view.setFindListener { index, count, done ->
+                if (done && findResult === result && !crashed) {
+                    result.put("found", count > 0).put("total", count)
+                    if (index in 0 until count) result.put("current", index + 1)
+                    if (previous && count > 0) { previous = false; view.findNext(false) }
+                }
+            }
+            view.findAllAsync(text)
+        }
         var loading = true
         var crashed = false
         @Volatile private var document = requested
@@ -283,6 +307,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 }
                 override fun onPageStarted(web: WebView, url: String, icon: Bitmap?) {
                     if (sites != null && !permits(url)) { web.stopLoading(); return }
+                    if (findResult != null) clearMatches()
                     loading = true; contextMenu = null; document = url
                 }
                 override fun onPageFinished(web: WebView, url: String) {
@@ -391,6 +416,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             put("canGoBack", !crashed && view.canGoBack())
             put("canGoForward", !crashed && view.canGoForward())
             put("popups", JSONArray(pending))
+            findResult?.let { put("matches", it) }
             contextMenu?.let { put("contextMenu", it) }
             contextMenu = null
             pending.clear()
@@ -493,12 +519,9 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             "back" -> tab().view.goBack()
             "forward" -> tab().view.goForward()
             "reload" -> tab().view.reload()
-            "find" -> {
-                val view = tab().view
-                val text = data.getString("text")
-                if (view.tag == text) view.findNext(!data.optBoolean("backwards"))
-                else { view.tag = text; view.findAllAsync(text) }
-            }
+            "find" -> tab().find(data.getString("text"), data.optBoolean("backwards"))
+            "clearMatches" -> tab().clearMatches()
+            "stop" -> { val page = tab(); page.view.stopLoading(); page.loading = false }
             "present" -> present(key.takeIf { it.isNotEmpty() && !data.optBoolean("pauseMedia") },
                 data.optJSONObject("bounds"), data.optBoolean("occluded"))
             "close" -> close(key)

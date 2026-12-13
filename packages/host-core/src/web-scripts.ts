@@ -271,6 +271,12 @@ export async function createScriptProfile(profile: WebEngineProfile, storage: Sc
 
   return {
     list: () => installed.map(publicInfo),
+    activeScriptCount(url: string) {
+      const page = new URL(url);
+      if (exceptions.includes(page.hostname)) return 0;
+      return installed.filter(({ script }) => script.enabled && script.include.some(rule => matchesPage(rule, page)) &&
+        !script.exclude.some(rule => matchesPage(rule, page))).length;
+    },
     paused: (url: string) => exceptions.includes(new URL(url).hostname),
     pause(host: string, paused: boolean) {
       return serialize(() => replace(installed, paused ? [...new Set([...exceptions, host])] : exceptions.filter(name => name !== host)));

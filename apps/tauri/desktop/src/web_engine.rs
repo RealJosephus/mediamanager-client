@@ -3,6 +3,7 @@
 mod data;
 mod downloads;
 mod filters;
+mod find;
 mod headers;
 mod menu;
 use serde::Deserialize;
@@ -114,6 +115,12 @@ pub(super) enum Request {
         tab_id: String,
     },
     Reload {
+        tab_id: String,
+    },
+    Stop {
+        tab_id: String,
+    },
+    ClearMatches {
         tab_id: String,
     },
     Find {
@@ -251,6 +258,7 @@ struct Tab {
     profile: String,
     events: Rc<RefCell<Events>>,
     suspended: std::cell::Cell<bool>,
+    search: find::Search,
 }
 
 impl Tab {
@@ -275,6 +283,7 @@ impl Tab {
             "url": url.as_ref().unwrap_or(&state.requested_url),
             "title": state.title,
             "loading": state.loading,
+            "matches": self.search.snapshot(&self.view),
             "canGoBack": back,
             "canGoForward": forward,
             "crashed": state.crashed,
@@ -483,6 +492,8 @@ impl SystemWebViewBackend {
         let title = events.clone();
         let popup = events.clone();
         let load = events.clone();
+        let search = find::Search::default();
+        let loading_search = search.clone();
         let rules = self.rules.entry(profile.id.clone()).or_default().clone();
         let popup_rules = rules.clone();
         let filtering = self.filters.page(profile.id.clone());
@@ -525,6 +536,7 @@ impl SystemWebViewBackend {
                 let mut state = load.borrow_mut();
                 state.loading = matches!(kind, wry::PageLoadEvent::Started);
                 if state.loading {
+                    loading_search.invalidate();
                     state.title.clear();
                     state.context_menu = None;
                 } else if let Some(url) = permitted_url(&url) {
@@ -646,6 +658,8 @@ impl SystemWebViewBackend {
         #[cfg(target_os = "linux")]
         headers::configure(&view);
         menu::attach(&view, &events)?;
+        #[cfg(target_os = "linux")]
+        search.attach(&view);
         let view = Rc::new(view);
         filtering.bind(&view)?;
         Ok(Tab {
@@ -654,6 +668,7 @@ impl SystemWebViewBackend {
             profile: profile.id.clone(),
             events,
             suspended: std::cell::Cell::new(false),
+            search,
         })
     }
 
@@ -781,11 +796,13 @@ impl SystemWebViewBackend {
         use Request::*;
         match request {
             Capabilities if !named_stores() => {
-                return Ok(json!({"namedProfiles": false, "documentScripts": true}));
+                return Ok(
+                    json!({"privateProfiles": true, "namedProfiles": false, "documentScripts": true}),
+                );
             }
             Capabilities => {
                 return Ok(
-                    json!({"namedProfiles": named_stores(), "documentScripts": true, "dataRemoval": data::capabilities()}),
+                    json!({"privateProfiles": true, "namedProfiles": named_stores(), "documentScripts": true, "dataRemoval": data::capabilities()}),
                 );
             }
             WebDataSites { profile } => self.manage_data(window, profile, None, tx)?,
@@ -870,21 +887,22 @@ impl SystemWebViewBackend {
             Back { tab_id } => self.tab(&tab_id)?.view.go_back().map_err(error)?,
             Forward { tab_id } => self.tab(&tab_id)?.view.go_forward().map_err(error)?,
             Reload { tab_id } => self.tab(&tab_id)?.view.reload().map_err(error)?,
+            Stop { tab_id } => {
+                let tab = self.tab(&tab_id)?;
+                tab.view.evaluate_script("window.stop()").map_err(error)?;
+                tab.events.borrow_mut().loading = false;
+            }
             Find {
                 tab_id,
                 text,
                 backwards,
             } => {
-                if text.len() > 4096 {
-                    return Err("Search text too long".into());
-                }
-                let query = serde_json::to_string(&text).map_err(error)?;
-                let script =
-                    format!("window.find({query},false,{backwards},true,false,true,false)");
-                self.tab(&tab_id)?
-                    .view
-                    .evaluate_script(&script)
-                    .map_err(error)?;
+                let tab = self.tab(&tab_id)?;
+                tab.search.run(&tab.view, text, backwards)?;
+            }
+            ClearMatches { tab_id } => {
+                let tab = self.tab(&tab_id)?;
+                tab.search.clear(&tab.view)?;
             }
             Close { tab_id } => {
                 self.tabs.remove(&tab_id);

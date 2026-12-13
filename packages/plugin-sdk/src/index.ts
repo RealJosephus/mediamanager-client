@@ -964,7 +964,14 @@ export interface WebEngineProfile {
   builtInDefault?: boolean;
 }
 
+export type WebContentMode = 'auto' | 'mobile' | 'desktop' | 'hybrid-watch';
+export interface PageMatch { query: string; found?: boolean; current?: number; total?: number }
+
 export interface WebEngineTabViewport {
+  matches?: PageMatch;
+  activeScriptCount?: number;
+  sleeping?: boolean;
+  contentMode?: WebContentMode;
   tabId: string;
   parentTabId?: string;
   profileId: string;
@@ -1031,7 +1038,7 @@ export interface WebEngineController {
   navigateTab(tabId: string, url: string): Promise<WebEngineTabViewport>;
   readTab(tabId: string): Promise<{ view: WebEngineTabViewport; popups: readonly string[];
     contextMenu?: { link?: string; media?: string } }>;
-  controlTab(tabId: string, command: 'back' | 'forward' | 'reload' | 'find', text?: string, backwards?: boolean): Promise<void>;
+  controlTab(tabId: string, command: 'back' | 'forward' | 'reload' | 'stop' | 'find' | 'clearMatches', text?: string, backwards?: boolean): Promise<void>;
   closeTab(tabId: string): Promise<void>;
   hibernateInactiveProfiles(activeProfileId: string): Promise<void>;
   setDomainShields?(tabId: string, shields: { adblockPaused?: boolean; scriptsPaused?: boolean }): Promise<WebEngineTabViewport>;
@@ -1086,6 +1093,10 @@ export type WorkspaceIconId = typeof workspaceIconIds[number];
 /** Data-only controls. Only the owning plugin interprets actions and field names. */
 export interface WorkspaceAction {
   icon?: WorkspaceIconId;
+  badge?: number | string;
+  danger?: boolean;
+  disabledReason?: string;
+  input?: 'button' | 'switch' | 'radio';
   id: string;
   label: string;
   payload?: Readonly<Record<string, unknown>>;
@@ -1104,7 +1115,35 @@ export interface WorkspaceForm {
   submit: WorkspaceAction;
 }
 
+export interface WorkspaceChrome {
+  mode: 'browser' | 'site-workspace';
+  title: string;
+  contentMode: WebContentMode;
+  omnibox?: {
+    displayHost: string; fullUrl: string; loading: boolean;
+    security: 'https' | 'http' | 'blank'; bookmarked: boolean;
+    shieldState: 'active' | 'paused' | 'unavailable'; activeScriptCount: number;
+    searchEngine: string; engines: readonly WorkspaceAction[];
+  };
+  primaryActions: readonly (WorkspaceAction & { icon: WorkspaceIconId })[];
+  overflowSections: readonly { label: string; actions: readonly WorkspaceAction[] }[];
+  activeSheet?: 'tabs' | 'bookmarks' | 'history' | 'downloads' | 'shields' | 'scripts' | 'script-editor'
+    | 'permissions' | 'privacy' | 'profiles' | 'context-menu' | 'shaders' | 'new' | 'bookmark-editor' | 'recovery';
+  findBar?: { open: boolean; query: string; result?: PageMatch; previous: WorkspaceAction; close: WorkspaceAction };
+  mediaAccessory?: { status: 'available' | 'protected'; shaderActive: boolean; spatialCaptureAvailable: boolean; action: WorkspaceAction };
+  tabs?: readonly { tabId: string; label: string; depth: number; status: 'active' | 'loading' | 'sleeping' | 'crashed' | 'ready';
+    select: WorkspaceAction; close: WorkspaceAction }[];
+  newTab?: WorkspaceAction;
+  profile?: WorkspaceAction;
+  bookmark?: WorkspaceAction;
+  siteActions?: readonly WorkspaceAction[];
+  find?: WorkspaceAction;
+  /** Ordered by the provider. Absent when the next back belongs to the host. */
+  back?: WorkspaceAction;
+}
+
 export interface WorkspaceControls {
+  chrome?: WorkspaceChrome;
   leading?: readonly WorkspaceAction[];
   primary?: WorkspaceForm;
   actions: readonly WorkspaceAction[];

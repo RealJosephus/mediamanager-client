@@ -177,7 +177,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
   const controller: WebEngineController = {
     backend: 'system-webview',
     namedProfiles: transport.namedProfiles,
-    privateProfiles: transport.privateProfiles !== false,
+    privateProfiles: transport.privateProfiles === true,
     dataRemoval: removal,
     async setSitePermissions(profileId, rules) {
       if (!Array.isArray(rules)) throw Error('Invalid site permissions');
@@ -215,7 +215,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
         return current;
       }
       const ephemeral = opts.ephemeral === true;
-      if (ephemeral && transport.privateProfiles === false) throw Error('In-memory profiles are unavailable');
+      if (ephemeral && transport.privateProfiles !== true) throw Error('In-memory profiles are unavailable');
       if (!validId(profileId) || (!ephemeral && !transport.namedProfiles)) throw Error('Invalid profile');
       const label = opts.label?.trim();
       if (!label || label.length > 80) throw Error('Enter a profile name of up to 80 characters');
@@ -321,15 +321,16 @@ export async function createWebEngine(transport: WebEngineTransport) {
       const { popups, contextMenu, ...state } = await transport.request<{
         popups: string[]; contextMenu?: { link?: string; media?: string };
       } &
-        Pick<WebEngineTabViewport, 'url' | 'title' | 'loading' | 'canGoBack' | 'canGoForward' | 'crashed'>>({ operation: 'read', tabId });
+        Pick<WebEngineTabViewport, 'matches' | 'url' | 'title' | 'loading' | 'canGoBack' | 'canGoForward' | 'crashed'>>({ operation: 'read', tabId });
       // Disconnected controllers may return their initial URL, a blank document
       // or stale popups. Restore only the last trusted top-level navigation.
       const view = state.crashed
-        ? { ...old, crashed: true, loading: false, canGoBack: false, canGoForward: false }
-        : { ...old, ...state, url: destination(state.url), tabId, profileId: old.profileId };
+        ? { ...old, matches: undefined, crashed: true, loading: false, canGoBack: false, canGoForward: false }
+        : { ...old, ...state, matches: state.matches ?? undefined, url: destination(state.url), tabId, profileId: old.profileId };
       view.adblockPaused = paused(view.profileId, view.url);
       const owner = scriptProfiles.get(view.profileId);
       view.scriptsPaused = owner?.paused(view.url) ?? false;
+      view.activeScriptCount = state.crashed || state.loading ? 0 : owner?.activeScriptCount(view.url) ?? 0;
       if (state.crashed) owner?.close(tabId);
       if (transport.frames) {
         if (state.crashed || state.loading) {
@@ -345,8 +346,11 @@ export async function createWebEngine(transport: WebEngineTransport) {
     },
     async controlTab(tabId, command, text = '', backwards = false) {
       tab(tabId);
-      if (!['back', 'forward', 'reload', 'find'].includes(command) || typeof text !== 'string' || typeof backwards !== 'boolean') {
+      if (!['back', 'forward', 'reload', 'stop', 'find', 'clearMatches'].includes(command) || typeof text !== 'string' || typeof backwards !== 'boolean') {
         throw Error('Unsupported viewport operation');
+      }
+      if (text.length > 4096 || command === 'find' && !text) {
+        throw Error('Invalid find query');
       }
       await transport.request({ operation: command, tabId, text, backwards });
     },

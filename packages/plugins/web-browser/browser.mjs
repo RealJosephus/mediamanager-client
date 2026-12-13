@@ -11,14 +11,18 @@ const engines = {
 function address(input, search) {
   const value = input.trim();
   if (!value) throw Error('Enter an address or search term');
-  if (/^[a-z][a-z0-9+.-]*:/i.test(value) && !/^[^:/\s]+:\d+(?:[/?#]|$)/.test(value)) {
-    const url = new URL(value);
-    if (!/^https?:$/.test(url.protocol) || url.username || url.password) throw Error('Use an HTTP or HTTPS address');
+  const invalid = () => { throw Error('Use an HTTP or HTTPS address without credentials'); };
+  if (value.length > 32768 || /[\u0000-\u001f\u007f\\]/.test(value)) invalid();
+  const scheme = /^[a-z][a-z0-9+.-]*:/i.test(value) && !/^[^:/\s]+:\d+(?:[/?#]|$)/.test(value);
+  const host = /^(?:localhost|[^\s/]+\.[^\s/]+|\[[0-9a-f:]+\])(?::\d+)?(?:[/?#]\S*)?$/i.test(value);
+  if (scheme || host || value.startsWith('//')) {
+    if (scheme && !/^https?:\/\/[^/\s]/i.test(value)) invalid();
+    const url = new URL(scheme ? value : value.startsWith('//') ? 'https:' + value : 'https://' + value);
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password || !url.hostname ||
+      url.hostname.includes('..') || url.hostname.startsWith('.')) invalid();
     return url.href;
   }
-  if (/^(?:localhost|[^\s/]+\.[^\s/]+|\[[0-9a-f:]+\])(?::\d+)?(?:[/?#]\S*)?$/i.test(value)) {
-    return new URL('https://' + value).href;
-  }
+  if (/^(?:https?\b|localhost[:/]|[^\s/]+@|[^\s/]+\.[^\s/]+[:/]|[^\s/]+:\/\/|\/|\[.*\]:)/i.test(value)) invalid();
   return engines[search] + encodeURIComponent(value);
 }
 
@@ -61,7 +65,7 @@ export async function openWorkspace(_values, context) {
       live.delete(previous);
     }
     const title = tab.url === opened.url ? tab.title : '';
-    Object.assign(tab, opened, { title, crashed: false, lastVisit: undefined });
+    Object.assign(tab, opened, { title, crashed: false, lastVisit: undefined, initial: true, direction: undefined, matches: undefined });
     for (const child of tabs) if (child.parentTabId === previous) child.parentTabId = tab.tabId;
     live.add(tab.tabId);
     activeTabId = tab.tabId;
@@ -106,11 +110,11 @@ export async function openWorkspace(_values, context) {
     }
   }
 
-  async function open(url, parentTabId) {
+  async function open(url, parentTabId, background = false) {
     const opened = await engine.openTab({ profileId: activeProfileId, url });
     live.add(opened.tabId);
-    tabs.push({ ...opened, parentTabId, stack: [opened.url], cursor: 0 });
-    activeTabId = opened.tabId;
+    tabs.push({ ...opened, parentTabId, stack: [opened.url], cursor: 0, initial: true });
+    if (!background || !activeTabId) activeTabId = opened.tabId;
     show();
     await save();
   }
@@ -166,19 +170,26 @@ export async function openWorkspace(_values, context) {
     const { view, popups, contextMenu: hit } = await engine.readTab(tab.tabId);
     const changed = tab.url !== view.url || tab.title !== view.title;
     Object.assign(tab, view);
-    if (tab.crashed) { show('tabs'); return; }
+    if (tab.crashed) { show('recovery'); return; }
+    if (finding && (tab.loading || tab.lastObserved && tab.lastObserved !== tab.url)) {
+      await clearFind(tab);
+    }
     if (!tab.loading) {
       let moved = false;
       if (tab.stack[tab.cursor] !== tab.url) {
         const previous = tab.cursor + (tab.direction || 0);
         if (tab.direction && tab.stack[previous] === tab.url) tab.cursor = previous;
-        else {
+        else if (tab.initial && !view.canGoBack) {
+          // A first document can be redirected before it commits. There is no preceding entry to visit.
+          tab.stack[tab.cursor] = tab.url;
+        } else {
           tab.stack.splice(tab.cursor + 1, Infinity, tab.url);
           tab.cursor++;
         }
         moved = true;
         tab.direction = undefined;
       }
+      tab.initial = false;
       const last = history.find(item => item.id === tab.lastVisit);
       if (tab.lastObserved !== tab.url) {
         tab.lastObserved = tab.url;
@@ -222,8 +233,16 @@ export async function openWorkspace(_values, context) {
     if (dirty) await write('downloads', downloads);
   }
 
+  async function clearFind(tab) {
+    if (tab && !tab.crashed && live.has(tab.tabId)) await engine.controlTab(tab.tabId, 'clearMatches');
+    if (tab) tab.matches = undefined;
+    finding = false;
+    findText = '';
+  }
+
   async function act(action, data) {
     const tab = current();
+    if (finding && !['find', 'match', 'videoShaders'].includes(action)) await clearFind(tab);
     switch (action) {
       case 'videoShaders': {
         if (!tab || data.tabId !== tab.tabId || !tab.video || panel) throw Error('Video changed');
@@ -301,11 +320,21 @@ export async function openWorkspace(_values, context) {
         if (!tab || panel === 'new') return open(url, tab?.tabId);
         Object.assign(tab, await engine.navigateTab(tab.tabId, url));
         tab.direction = undefined;
+        tab.initial = false;
         show();
         await save();
         break;
       }
       case 'open': return open(data.url, tab?.tabId);
+      case 'background': return open(data.url, tab?.tabId, true);
+      case 'private': {
+        if (!engine.privateProfiles) throw Error('Private browsing unavailable');
+        const profile = await engine.ensureProfile(id(), { label: 'Private', ephemeral: true });
+        profiles = await engine.listProfiles();
+        await switchProfile(profile.profileId);
+        return open(data.url);
+      }
+      case 'stop': return engine.controlTab(tab.tabId, 'stop');
       case 'select': return activate(tabs.find(t => t.tabId === data.tabId));
       case 'close': return close(data.tabId);
       case 'back': return move(tab, -1);
@@ -316,11 +345,14 @@ export async function openWorkspace(_values, context) {
         return engine.controlTab(tab.tabId, 'reload');
       case 'find':
         if (panel) show();
-        finding = !finding;
+        if (finding) return clearFind(tab);
+        finding = true;
         break;
       case 'match':
         if (data.text != null) findText = data.text;
+        if (!finding) throw Error('Find bar closed');
         if (findText) await engine.controlTab(tab.tabId, 'find', findText, !!data.backwards);
+        else { await engine.controlTab(tab.tabId, 'clearMatches'); tab.matches = undefined; }
         break;
       case 'searchEngine':
         if (!Object.hasOwn(engines, data.name)) throw Error('Unknown search provider');
@@ -399,7 +431,8 @@ export async function openWorkspace(_values, context) {
   function snapshot() {
     const state = { activeProfileId, profiles, activeTabId, bookmarks, history, downloads, searchQuery: query,
       tabs: tabs.map(t => ({ tabId: t.tabId, parentTabId: t.parentTabId, profileId: t.profileId, url: t.url, title: t.title,
-        loading: t.loading, canGoBack: t.canGoBack || t.cursor > 0, canGoForward: t.canGoForward || t.cursor + 1 < t.stack.length,
+        loading: t.loading, sleeping: !live.has(t.tabId), matches: t.matches, activeScriptCount: t.activeScriptCount,
+        canGoBack: t.canGoBack || t.cursor > 0, canGoForward: t.canGoForward || t.cursor + 1 < t.stack.length,
         adblockPaused: t.adblockPaused, scriptsPaused: t.scriptsPaused, crashed: t.crashed, video: t.video })) };
     return { ...state, controls: controls(state, { panel, query, folder, editId, finding, findText, search,
       engines: Object.keys(engines), namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,

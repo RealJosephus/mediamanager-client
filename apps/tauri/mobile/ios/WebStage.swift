@@ -123,6 +123,29 @@ private func siteOrigin(_ url: URL?) -> String? {
     var requested: URL
     var popups: [String] = []
     private var contextMenu: [String: String]?
+    private var findResult: [String: Any]?
+    private var findRevision = 0
+
+    func clearMatches() {
+        findRevision += 1
+        findResult = nil
+        view.find("", configuration: WKFindConfiguration()) { _ in }
+        view.evaluateJavaScript("getSelection()?.removeAllRanges()", completionHandler: nil)
+    }
+
+    func find(_ text: String, backwards: Bool) throws {
+        guard !text.isEmpty, text.utf16.count <= 4096 else { throw NativePlaybackError("Invalid search text") }
+        let options = WKFindConfiguration()
+        options.backwards = backwards
+        options.wraps = true
+        findRevision += 1
+        let revision = findRevision
+        findResult = ["query": text]
+        view.find(text, configuration: options) { [weak self] result in
+            guard let self, self.findRevision == revision else { return }
+            self.findResult = ["query": text, "found": result.matchFound]
+        }
+    }
     var crashed = false
     let sites: [String]?
 
@@ -201,6 +224,7 @@ private func siteOrigin(_ url: URL?) -> String? {
                 "canGoBack": view.canGoBack, "canGoForward": view.canGoForward,
                 "crashed": crashed, "popups": popups]
         if let contextMenu { state["contextMenu"] = contextMenu }
+        if let findResult { state["matches"] = findResult }
         return state
     }
 
@@ -234,6 +258,7 @@ private func siteOrigin(_ url: URL?) -> String? {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if findResult != nil { clearMatches() }
         if let url = webURL(webView.url) { stage?.applyFilter(self, url: url) }
     }
 
@@ -471,11 +496,9 @@ private func siteOrigin(_ url: URL?) -> String? {
         case "back": try tab(key).view.goBack()
         case "forward": try tab(key).view.goForward()
         case "reload": try tab(key).view.reload()
-        case "find":
-            let options = WKFindConfiguration()
-            options.backwards = request.backwards == true
-            options.wraps = true
-            try tab(key).view.find(request.text ?? "", configuration: options) { _ in }
+        case "find": try tab(key).find(request.text ?? "", backwards: request.backwards == true)
+        case "clearMatches": try tab(key).clearMatches()
+        case "stop": try tab(key).view.stopLoading()
         case "close":
             tabs.removeValue(forKey: key)?.close()
             if key == visible { visible = nil }

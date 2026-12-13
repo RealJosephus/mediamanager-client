@@ -13,7 +13,7 @@ function environment(owner = 'web-browser') {
   const pages = new Map<string, { url: string; popups: string[]; profile: string; crashed: boolean }>();
   const commands: Record<string, unknown>[] = [];
   const transport: WebEngineTransport = {
-    storage, namedProfiles: true,
+    storage, namedProfiles: true, privateProfiles: true,
     async clear(slot) { for (const key of await storage(slot).listKeys()) await storage(slot).delete(key); },
     async request<T>(command: Record<string, unknown>) {
       commands.push(command);
@@ -186,7 +186,10 @@ test('standalone workspace follows SPA changes, owns its tab tree and restores h
   pages.get(child)!.crashed = true;
   pages.get(child)!.url = 'about:blank';
   pages.get(child)!.popups.push('https://unrelated.example/');
-  assert.equal((await session.getSnapshot()).controls?.panel?.title, 'Open tabs');
+  const failed = await session.getSnapshot();
+  assert.equal(failed.controls?.panel?.title, 'Page stopped responding');
+  assert.equal(failed.controls?.chrome?.activeSheet, 'recovery');
+  assert.ok(failed.controls?.panel?.actions.some(action => action.label === 'Restore this page'));
   const recovered = await session.executeAction('select', { tabId: child });
   assert.notEqual(recovered.activeTabId, child);
   assert.equal(pages.size, 2);
@@ -325,10 +328,16 @@ test('a context menu uses the last trusted hit once and cannot promote privilege
   assert.equal(form.fields.find(field => field.name === 'url')?.value, 'https://example.org/detail');
   await session.executeAction('panel', {});
   assert.equal((await session.getSnapshot()).controls?.panel, undefined);
-  const open = link.actions.find(action => action.id === 'open')!;
+  const open = link.actions.find(action => action.id === 'background')!;
   const child = await session.executeAction(open.id, open.payload);
   assert.equal(child.tabs[1]?.parentTabId, parent.activeTabId);
-  assert.equal(pages.get(child.activeTabId!)?.url, 'https://example.org/detail');
+  assert.equal(child.activeTabId, parent.activeTabId);
+  assert.equal(pages.get(child.tabs[1]!.tabId)?.url, 'https://example.org/detail');
+  const incognito = link.actions.find(action => action.id === 'private')!;
+  const isolated = await session.executeAction(incognito.id, incognito.payload);
+  assert.notEqual(isolated.activeProfileId, parent.activeProfileId);
+  assert.equal(isolated.tabs[0]?.parentTabId, undefined);
+  assert.equal(pages.get(isolated.activeTabId!)?.url, 'https://example.org/detail');
   await session.dispose();
 });
 
@@ -561,4 +570,41 @@ test('panel coverage keeps the current tab while a full handoff revokes its audi
     [tabId, false, false], [tabId, true, false], [tabId, false, false], [undefined, true, true],
   ]);
   assert.equal((await controller.readTab(tabId)).view.url, 'https://video.example/');
+});
+
+test('browser replaces initial redirects, protects address input and dismisses find on navigation', async () => {
+  const { transport, pages, commands } = environment();
+  const { session } = await packaged({ ...transport, privateProfiles: undefined });
+  const start = await session.getSnapshot();
+  assert.equal(start.controls?.chrome?.mode, 'browser');
+  assert.equal(start.controls?.chrome?.omnibox?.security, 'blank');
+  assert.equal(start.controls?.chrome?.omnibox?.searchEngine, 'DuckDuckGo');
+  assert.ok(!start.controls?.chrome?.overflowSections.flatMap(s => s.actions).some(action => action.payload?.ephemeral));
+  for (const address of ['user:password@bad.example', 'user@bad.example', 'javascript:noop()', 'intent://tracker',
+    'https://u:p@bad.example', 'https://', 'https:///bad.example', 'example.org:bad', 'https://bad host']) {
+    await assert.rejects(session.executeAction('go', { address }));
+  }
+  assert.equal(pages.size, 0);
+  const initial = await session.executeAction('go', { address: 'www.video.example' });
+  const page = pages.get(initial.activeTabId!)!;
+  page.url = 'https://m.video.example/';
+  const redirected = await session.getSnapshot();
+  assert.equal(redirected.tabs[0]?.canGoBack, false);
+  assert.equal(redirected.controls?.chrome?.back, undefined);
+  assert.equal(redirected.controls?.chrome?.omnibox?.displayHost, 'm.video.example');
+  assert.equal(redirected.controls?.chrome?.omnibox?.security, 'https');
+  page.url = 'https://m.video.example/episode';
+  assert.equal((await session.getSnapshot()).tabs[0]?.canGoBack, true);
+  await session.executeAction('find');
+  await session.executeAction('match', { text: 'track' });
+  assert.equal(commands.at(-1)?.operation, 'find');
+  const searching = await session.getSnapshot();
+  const back = searching.controls!.chrome!.back!;
+  assert.equal(searching.controls?.chrome?.findBar?.query, 'track');
+  await session.executeAction(back.id, back.payload);
+  assert.equal(commands.at(-1)?.operation, 'clearMatches');
+  const returned = await session.executeAction('back');
+  assert.equal(returned.tabs[0]?.url, 'https://m.video.example/');
+  assert.equal(returned.tabs[0]?.canGoBack, false);
+  await session.dispose();
 });
