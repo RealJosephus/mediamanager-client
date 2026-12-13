@@ -8,10 +8,10 @@ extension FocusTests {
         openLibrary()
         selectButton("Books")
         let titles = ["EPUB chapters", "ZIP comic", "RAR comic", "Solid 7z comic", "Tar comic", "PDF pages"]
-        for (index, title) in titles.enumerated() {
-            if index > 0 { remote.press(.down) }
-            XCTAssertTrue(focused(title).waitForExistence(timeout: 10), app.debugDescription)
-            remote.press(.select)
+        for title in titles {
+            selectButton(title)
+            let forward: XCUIRemote.Button = title == "ZIP comic" ? .left : .right
+            let backward: XCUIRemote.Button = title == "ZIP comic" ? .right : .left
             func verify(second: Bool) throws {
                 if title == "EPUB chapters" {
                     let heading = second ? "The second chapter" : "The first chapter"
@@ -25,8 +25,24 @@ extension FocusTests {
                 }
                 XCTAssertFalse(app.webViews.firstMatch.exists)
             }
+            if title == "EPUB chapters" {
+                try verify(second: false)
+                selectButton("Page layout · Automatic")
+                selectButton("Single page", type: .any)
+                selectButton("Reading page · .*The first chapter.*", activate: false)
+            }
+            if title == "ZIP comic" {
+                selectButton("Page layout · Single page")
+                selectButton("Two pages", type: .any)
+                XCTAssertTrue(app.staticTexts["Pages 1–2 of 2"].waitForExistence(timeout: 10))
+                _ = try pixel([240, 16, 16], name: "RTL left", x: 0.4, y: 0.45)
+                _ = try pixel([16, 240, 16], name: "RTL right", x: 0.6, y: 0.45)
+                selectButton("Page layout · Two pages")
+                selectButton("Single page", type: .any)
+                selectButton("Reading page", activate: false)
+            }
             try verify(second: false)
-            remote.press(.right)
+            remote.press(forward)
             try verify(second: true)
             var excerpt: String?
             if title == "EPUB chapters" {
@@ -40,9 +56,10 @@ extension FocusTests {
                 excerpt = page.label
             }
             if title == "ZIP comic" {
-                remote.press(.left)
+                remote.press(backward)
                 try verify(second: false)
-                remote.press(.right)
+                selectButton("Table of contents")
+                selectButton("10[.]png")
                 try verify(second: true)
             }
             if title == "PDF pages" {
@@ -64,7 +81,7 @@ extension FocusTests {
             remote.press(.menu)
             XCTAssertTrue(focused(title).waitForExistence(timeout: 8), app.debugDescription)
         }
-        remote.press(.down)
+        selectButton("Locked PDF", activate: false)
         XCTAssertTrue(focused("Locked PDF").waitForExistence(timeout: 8))
         for number in 1...2 {
             remote.press(.select)

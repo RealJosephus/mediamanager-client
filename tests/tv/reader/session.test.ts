@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { pageSpread, pageTap, pageTurn, spreadsEnabled } from '../../../packages/app-state/src/reading.ts';
 import { bookProgress, epubPagePosition } from '../../../apps/tv/reader/session.ts';
-import { epubRuns, epubSpine, memberPath, resumeSection, sectionPage } from '../../../apps/tv/reader/epub.ts';
+import { epubPublication, epubRuns, epubSpine, memberPath, resumeSection, sectionPage } from '../../../apps/tv/reader/epub.ts';
 
 test('a publication mirrors side taps and arrows independently of UI language and logical page keys', () => {
   assert.deepEqual([0, .299, .3, .7, .701, 1].map(x => pageTap(x, 'rtl')), [true, true, undefined, undefined, false, false]);
@@ -71,4 +71,25 @@ test('native EPUB follows the OPF spine, reflows XHTML runs and resumes within a
   assert.equal(runs.map(r => r.text ?? '').join(''), 'Title\nA word & a picture.\n');
   assert.equal(epubRuns('page.xhtml', '<p>One&nbsp;chapter&mdash;two pages.</p>')[0]?.text, 'One\u00a0chapter—two pages.');
   for (const path of ['//host/p', '../../outside', 'file:///x', 'a%2fb']) assert.equal(memberPath('Book/page', path), undefined);
+});
+
+test('native EPUB navigation follows EPUB3 and NCX links including publication direction and local fragment targets', async () => {
+  const members = new Map([
+    ['META-INF/container.xml', '<container><rootfile full-path="Book/package.opf"/></container>'],
+    ['Book/package.opf', '<package><manifest><item id="toc" properties="nav" href="toc.xhtml"/>' +
+      '<item id="ncx" href="index.ncx"/><item id="text" href="part.xhtml"/></manifest>' +
+      '<spine page-progression-direction="rtl" toc="ncx"><itemref idref="text"/></spine></package>'],
+    ['Book/part.xhtml', '<html><body><p id="one">Page one</p></body></html>'],
+    ['Book/toc.xhtml', '<html><nav role="doc-toc"><ol><li><a href="part.xhtml">Intro</a><ol><li>' +
+      '<a href="part.xhtml#one">Part one</a></li></ol></li><li><a href="https://invalid.example/">Outside</a></li></ol></nav></html>'],
+    ['Book/index.ncx', '<ncx><navMap><navPoint><navLabel><text>Index</text></navLabel><content src="part.xhtml#one"/></navPoint></navMap></ncx>'],
+  ]);
+  const read = async () => epubPublication(new Map([...members].map(([key, text]) => [key, { uncompressedSize: text.length }])),
+    async name => members.get(name)!);
+  const book = await read();
+  assert.equal(book.direction, 'rtl');
+  assert.deepEqual(book.toc.map(c => [c.label, c.depth, c.section, c.fragment]), [['Intro', 0, 0, undefined], ['Part one', 1, 0, 'one']]);
+  assert.deepEqual(epubRuns('Book/part.xhtml', members.get('Book/part.xhtml')!)[0], { anchor: 'one' });
+  members.delete('Book/toc.xhtml');
+  assert.equal((await read()).toc[0]?.label, 'Index');
 });

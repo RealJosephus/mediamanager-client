@@ -14,6 +14,8 @@ type Namespace = keyof typeof english;
 export type MessageKey = { [N in Namespace]: `${N}:${keyof typeof english[N] & string}` }[Namespace];
 
 export const messageFields = {
+  'reader:excerpt': ["excerpt"],
+  'reader:paperChoice': ["name"],
   'reader:progress': ["percent"],
   'reader:zoom': ["percent"],
   'reader:chapter': ["index"],

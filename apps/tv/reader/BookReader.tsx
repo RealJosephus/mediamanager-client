@@ -1,86 +1,108 @@
 import { usePreference, type PreferenceStore } from '@mediamanager/app-state/preferences';
+import { useReaderProgress } from '@mediamanager/app-state/reader-session';
+import { colors } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
-import { readingThemes, type ReadingTheme } from '@mediamanager/app-state/reading';
+import { pageSpread, pageTurn, readingThemes, spreadsEnabled, type Chapter,
+  type ReadingDirection, type ReadingPhase } from '@mediamanager/app-state/reading';
 import type { LibraryBook } from '@mediamanager/app-state/library';
 import type { SourceBookProgressInput } from '@mediamanager/plugin-sdk';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTvOverlay } from '../useTvOverlay';
-import { Animated, AppState, BackHandler, findNodeHandle, Pressable, Text, TextInput, TVFocusGuideView, useTVEventHandler, View, type PressableInstance } from 'react-native';
+import { Animated, AppState, BackHandler, findNodeHandle, Modal, Platform, Pressable, Text, TextInput,
+  TVFocusGuideView, useTVEventHandler, useWindowDimensions, View, type PressableInstance } from 'react-native';
 import { Action } from '../Action';
+import { TVChoices } from '../PluginFields';
 import { BookSurface, type SurfaceHandle } from './BookSurface';
-import { bookProgress, type Location, type ReaderEvent } from './session';
+import { ReaderContents } from './ReaderContents';
+import type { Location, ReaderDisplay, ReaderEvent } from './session';
 
 export type Insets = { paddingHorizontal: number; paddingVertical: number };
 
-export function BookReader({ book, insets, save, close, preferences }: {
+export function BookReader({ book, insets, save, close, preferences, rememberDirection }: {
   preferences: PreferenceStore;
   book: LibraryBook; insets: Insets; save(progress: SourceBookProgressInput): Promise<void>; close(): void;
+  rememberDirection(value?: ReadingDirection): Promise<void>;
 }) {
-  const [reports] = useState(() => bookProgress(save));
+  const t = useMessages(), progress = useReaderProgress(book, save);
   const surface = useRef<SurfaceHandle>(null), pageFocused = useRef(false), turning = useRef(false);
-  const mounted = useRef(true), leaving = useRef(false), discard = useRef(false), accepted = useRef<Location | undefined>(undefined);
-  const [location, setLocation] = useState<Location>(), [finished, setFinished] = useState(!!book.finished);
-  const [excerpt, setExcerpt] = useState('');
-  const [failed, setFailed] = useState(false), [saveError, setSaveError] = useState(false);
+  const pageButton = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
+  const [location, setLocation] = useState<Location>(), [excerpt, setExcerpt] = useState('');
+  const [failed, setFailed] = useState<'library:readerError' | 'reader:limit' | 'reader:pdfLimit'>();
   const [password, setPassword] = useState(''), [prompt, setPrompt] = useState<'first' | 'wrong'>();
   const [attempt, setAttempt] = useState(0), [busy, setBusy] = useState(true);
-  const t = useMessages();
+  const [phase, setPhase] = useState<ReadingPhase>({ stage: 'loading' });
+  const [chapters, setChapters] = useState<Chapter[]>([]), [drawer, setDrawer] = useState(false);
+  const [publication, setPublication] = useState<ReadingDirection>(), [override, setOverride] = useState(book.directionOverride);
+  const [directionError, setDirectionError] = useState(false);
   const theme = usePreference(preferences, 'reader_theme', 'light');
-  const paper = theme.value;
-  const initialPaper = useRef<ReadingTheme>('light');
-  if (!surface.current && theme.loaded) initialPaper.current = paper;
+  const layout = usePreference(preferences, 'reader_spread', 'auto');
+  const { width, height } = useWindowDimensions();
+  const [available, setAvailable] = useState(0);
+  const paired = spreadsEnabled(layout.value, width, height, available);
+  const direction = override ?? book.readingDirection ?? publication ?? 'ltr';
+  const display: ReaderDisplay = { paper: theme.value, direction: override ?? book.readingDirection, paired };
+  const initialDisplay = useRef<ReaderDisplay>(display);
+  if (!surface.current) initialDisplay.current = display;
   const [initial, setInitial] = useState(book);
   const [footerEntry, setFooterEntry] = useState<number>();
   const footerRef = useCallback((button: PressableInstance | null) => {
     setFooterEntry(button ? findNodeHandle(button) ?? undefined : undefined);
   }, []);
-
-  const flush = useCallback(async () => {
-    try { await reports.flush(); if (mounted.current) setSaveError(false); return true; }
-    catch { if (mounted.current) setSaveError(true); return false; }
-  }, [reports]);
-  const back = async () => {
-    if (leaving.current) return;
-    leaving.current = true;
-    if (await flush()) { if (mounted.current) close(); }
-    else leaving.current = false;
+  const [reading, setReading] = useState(false);
+  const { opacity, wake } = useTvOverlay(reading && !busy && !failed && !prompt && !progress.failure && !drawer ? book.id : undefined);
+  const focusPage = () => requestAnimationFrame(() => pageButton.current?.requestTVFocus?.());
+  const closeContents = () => { setDrawer(false); focusPage(); };
+  const stay = () => { if (!progress.exiting) { progress.stay(); focusPage(); } };
+  const back = async (discard = false) => {
+    if (await progress.exit(discard)) close();
   };
-  const backRef = useRef(back);
-  backRef.current = back;
+  const backRef = useRef<() => void>(() => {});
+  backRef.current = () => {
+    if (drawer) closeContents();
+    else if (progress.confirm) stay();
+    else void back();
+  };
   useEffect(() => {
-    mounted.current = true;
-    const remote = BackHandler.addEventListener('hardwareBackPress', () => { void backRef.current(); return true; });
-    const activity = AppState.addEventListener('change', state => { if (state !== 'active') void flush(); });
-    return () => { mounted.current = false; remote.remove(); activity.remove(); if (!discard.current) void flush(); };
-  }, [flush]);
+    const remote = BackHandler.addEventListener('hardwareBackPress', () => { backRef.current(); return true; });
+    const activity = AppState.addEventListener('change', state => { if (state !== 'active') void progress.flush(); });
+    return () => { remote.remove(); activity.remove(); };
+  }, [progress.flush]);
 
   function event(value: ReaderEvent) {
-    if (!mounted.current || leaving.current) return;
+    if (progress.leaving.current) return;
+    if (value.kind === 'phase') { setPhase(value.value); return; }
+    if (value.kind === 'contents') {
+      setPublication(value.direction);
+      setChapters(previous => value.append ? [...previous, ...value.entries] : value.entries);
+      return;
+    }
     const moved = turning.current;
     turning.current = false;
     setBusy(false);
-    if (value.kind === 'error') { setFailed(true); return; }
-    if (value.kind === 'password') { setPrompt(value.wrong ? 'wrong' : 'first'); return; }
-    const next = value.location;
-    accepted.current = next;
+    if (value.kind === 'error') {
+      setFailed(value.limit ? book.format === 'pdf' ? 'reader:pdfLimit' : 'reader:limit' : 'library:readerError');
+      return;
+    }
+    if (value.kind === 'password') { setPassword(''); setPrompt(value.wrong ? 'wrong' : 'first'); return; }
     setExcerpt(value.excerpt ?? '');
-    setLocation(next);
-    if (moved) { reports.remember(next, finished); void flush(); }
+    setLocation(value.location);
+    progress.accept(value.location, moved);
   }
-  const previous = location && ('page' in location ? location.page > 0 : location.previous);
-  const next = location && ('page' in location ? location.page + 1 < location.count : location.next);
-  function turn(direction: -1 | 1) {
-    if (busy || failed || leaving.current || turning.current || !(direction > 0 ? next : previous) || !surface.current) return;
-    turning.current = true; setBusy(true);
-    surface.current.turn(direction);
+  const spread = location && 'page' in location && pageSpread(location.page, location.count, paired);
+  const previous = location && ('page' in location ? spread && spread.previous !== undefined : location.previous);
+  const next = location && ('page' in location ? spread && spread.next !== undefined : location.next);
+  const locked = busy || !!failed || progress.exiting || !!prompt || progress.confirm;
+  function turn(step: -1 | 1) {
+    if (locked || drawer || turning.current || !(step > 0 ? next : previous) || !surface.current) return;
+    turning.current = true;
+    setBusy(true); setPhase({ stage: 'rendering' });
+    surface.current.turn(step);
   }
-  const [reading, setReading] = useState(false);
-  const { opacity, wake } = useTvOverlay(reading && !busy && !failed && !prompt && !saveError ? book.id : undefined);
-  useTVEventHandler(event => {
+  useTVEventHandler(input => {
     wake();
-    if (!pageFocused.current || (event.eventKeyAction != null && Number(event.eventKeyAction) === 0)) return;
-    if (event.eventType === 'right' || event.eventType === 'swipeRight') turn(1);
-    if (event.eventType === 'left' || event.eventType === 'swipeLeft') turn(-1);
+    if (!pageFocused.current || (input.eventKeyAction != null && Number(input.eventKeyAction) === 0)) return;
+    if (input.eventType === 'right' || input.eventType === 'swipeRight') turn(pageTurn(direction, 'ArrowRight') ? 1 : -1);
+    if (input.eventType === 'left' || input.eventType === 'swipeLeft') turn(pageTurn(direction, 'ArrowLeft') ? 1 : -1);
   });
   function unlock(value = password) {
     if (!value || !prompt) return;
@@ -88,60 +110,116 @@ export function BookReader({ book, insets, save, close, preferences }: {
     surface.current?.unlock(value); setPassword('');
   }
   function retry() {
-    initialPaper.current = paper;
-    const last = accepted.current;
-    if (last) setInitial({ ...book, position: 'page' in last ? last.page : last.fraction });
-    setFailed(false); setBusy(true); setAttempt(value => value + 1);
+    initialDisplay.current = display;
+    if (location) setInitial({ ...book, position: 'page' in location ? location.page : location.fraction });
+    setFailed(undefined); setBusy(true); setAttempt(value => value + 1);
   }
-  const status = location && ('page' in location ? `Page ${location.page + 1} of ${location.count}` : `${Math.round(location.fraction * 100)}% read`);
-  return <View style={insets} className="flex-1 gap-2 bg-canvas">
-    <Animated.View style={{ flexDirection: "row", alignItems: "center", gap: 12, opacity }}>
-      <Text accessibilityRole="header" numberOfLines={1} className="flex-1 text-ink text-2xl font-semibold">{book.title}</Text>
-      <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{busy ? 'Loading…' : status}</Text>
+  function repaint(changes: Partial<ReaderDisplay>) {
+    if (locked || !surface.current) return;
+    setBusy(true); setPhase({ stage: 'rendering' });
+    surface.current.configure({ ...display, ...changes });
+  }
+  const status = location && ('page' in location ? spread && spread.pages.length > 1 ?
+    t('reader:spread', { start: spread.pages[0]! + 1, end: spread.pages[1]! + 1, total: location.count }) :
+    t('reader:of', { page: location.page + 1, total: location.count }) :
+    t('library:readerPercent', { percent: Math.round(location.fraction * 100) }));
+  const percent = phase.total && phase.done !== undefined && phase.done <= phase.total
+    ? ' · ' + t('reader:progress', { percent: Math.round(100 * phase.done / phase.total) }) : '';
+  const themeable = book.format === 'epub' || book.format === 'pdf';
+  const paper = theme.value, light = themeable && paper !== 'dark';
+  const margin = { paddingHorizontal: Math.max(insets.paddingHorizontal, width >= 1024 ? 64 : width >= 640 ? 40 : 20),
+    paddingVertical: Math.max(insets.paddingVertical, width >= 1024 ? 48 : width >= 640 ? 32 : 20) };
+  return <View style={margin} className="flex-1 gap-2 bg-canvas">
+    <Animated.View style={{ flexDirection: 'row', alignItems: 'center', height: 52, paddingHorizontal: 12, gap: 12,
+      backgroundColor: light ? paper === 'sepia' ? colors.sepia.canvas : '#ffffff' : colors.dark.canvas, opacity }}>
+      <Text accessibilityRole="header" numberOfLines={1} className={light ? 'flex-1 text-black text-2xl font-semibold' : 'flex-1 text-ink text-2xl font-semibold'}>{book.title}</Text>
+      <Text accessibilityLiveRegion="polite" style={{ fontVariant: ['tabular-nums'] }} className={light ? 'text-black text-lg' : 'text-secondary text-lg'}>
+        {busy ? t(`reader:${phase.stage}`) + percent : status}</Text>
+      {location && !prompt && <Action label={t(progress.finished ? 'library:readerFinished' : 'library:readerMarkFinished')}
+        light={light} press={progress.finish} disabled={progress.finished || locked} />}
     </Animated.View>
     <TVFocusGuideView trapFocusLeft trapFocusRight style={{ flex: 1 }}>
-      <Pressable focusable={!prompt && !failed} accessible accessibilityRole="button" accessibilityLabel={excerpt ? 'Reading page · ' + excerpt : 'Reading page'}
-        hasTVPreferredFocus={!prompt && !failed} onFocus={() => { pageFocused.current = true; setReading(true); }} onBlur={() => { pageFocused.current = false; setReading(false); }}
-        nextFocusDown={footerEntry}
-        onPress={() => turn(1)} className="flex-1 overflow-hidden rounded-lg border-2 border-transparent focus:border-white bg-stage">
+      <Pressable ref={pageButton} focusable={!prompt && !failed} accessible accessibilityRole="button"
+        accessibilityLabel={excerpt ? t('reader:excerpt', { excerpt }) : t('reader:reading')}
+        hasTVPreferredFocus={!prompt && !failed} onFocus={() => { pageFocused.current = true; setReading(true); }}
+        onBlur={() => { pageFocused.current = false; setReading(false); }} nextFocusDown={footerEntry}
+        onLayout={e => setAvailable(e.nativeEvent.layout.width)}
+        onPress={wake} className="flex-1 overflow-hidden border-2 border-transparent focus:border-white bg-stage">
         <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flex: 1 }}>
-          {theme.loaded && <BookSurface key={attempt} ref={surface} book={initial} initialPaper={initialPaper.current} event={event} />}
+          {!!available && theme.loaded && layout.loaded && <BookSurface key={attempt} ref={surface}
+            book={initial} initialDisplay={initialDisplay.current} event={event} />}
         </View>
       </Pressable>
     </TVFocusGuideView>
     {prompt && <View className="gap-2">
-      <Text className="text-ink text-lg">{prompt === 'wrong' ? 'Incorrect PDF password' : 'PDF password'}</Text>
+      <Text className="text-ink text-lg">{t(prompt === 'wrong' ? 'library:readerWrongPassword' : 'library:readerPassword')}</Text>
       <View className="flex-row items-center gap-2">
-        <Action label="Open PDF" press={() => unlock()} disabled={!password} />
-        <TextInput accessibilityLabel="PDF password" secureTextEntry autoFocus autoCapitalize="none" autoCorrect={false} value={password}
+        <Action label={t('library:readerUnlock')} press={() => unlock()} disabled={!password} />
+        <TextInput accessibilityLabel={t('library:readerPassword')} secureTextEntry autoFocus autoCapitalize="none" autoCorrect={false} value={password}
           returnKeyType="go" submitBehavior="blurAndSubmit" onChangeText={setPassword} onSubmitEditing={e => unlock(e.nativeEvent.text)}
           className="flex-1 bg-stage text-ink rounded-lg p-2 text-lg border-2 border-transparent focus:border-white" />
+        <Action label={t('common:cancel')} press={() => void back()} />
       </View>
     </View>}
     {failed && <View className="flex-row gap-3 items-center">
-      <Text accessibilityRole="alert" className="text-ink text-lg">This page could not be opened.</Text>
-      <Action label="Reopen book" preferred press={retry} />
+      <Text accessibilityRole="alert" className="text-ink text-lg">{t(failed)}</Text>
+      <Action label={t('reader:retryOpen')} preferred press={retry} />
     </View>}
-    {theme.failed && <Text accessibilityRole="alert" className="text-ink">{t('common:preferenceError')}</Text>}
-    {saveError && <View className="flex-row gap-3 items-center">
-      <Text accessibilityRole="alert" className="text-ink text-lg">Reading progress could not be saved.</Text>
-      <Action label="Retry save" press={() => void flush()} />
-      <Action label="Leave without saving" press={() => { discard.current = true; leaving.current = true; close(); }} />
+    {(theme.failed || layout.failed || directionError) && <Text accessibilityRole="alert" className="text-ink">{t('common:preferenceError')}</Text>}
+    {progress.failure && !progress.confirm && <View className="flex-row gap-3 items-center">
+      <Text accessibilityRole="alert" className="text-ink text-lg">{t(progress.failure === 'local' ? 'reader:local' : 'reader:failed')}</Text>
+      <Action label={t('reader:retry')} press={() => void progress.flush()} />
     </View>}
-    <Animated.View style={{ flexDirection: "row", gap: 8, opacity }}>
-      <Action ref={footerRef} label="Back to books" press={() => void back()} />
-      <Action label="Previous page" disabled={!previous || !!prompt || failed} press={() => turn(-1)} />
-      <Action label="Next page" disabled={!next || !!prompt || failed} press={() => turn(1)} />
-      {(book.format === 'epub' || book.format === 'pdf') && !failed && location && !prompt &&
-        <Action label={'Paper · ' + ({ light: 'White', sepia: 'Sepia', dark: 'Dark' })[paper]} press={() => {
-          if (busy || !surface.current) return;
-          const nextPaper = readingThemes[(readingThemes.indexOf(paper) + 1) % readingThemes.length]!;
-          setBusy(true); theme.update(nextPaper);
-          surface.current.paper(nextPaper);
-        }} />}
-      <Action label={finished ? 'Finished' : 'Mark as read'} disabled={!location || finished || busy || failed} press={() => {
-        if (location) { setFinished(true); reports.remember(location, true); void flush(); }
-      }} />
+    {progress.confirm && <Modal transparent onRequestClose={stay}>
+      <View className="flex-1 items-center justify-center bg-black/70">
+        <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
+          style={{ maxWidth: '80%', padding: 28, gap: 20, backgroundColor: '#171719', borderRadius: 16 }}>
+          <Text accessibilityRole="header" className="text-ink text-2xl">{t('reader:unsaved')}</Text>
+          <Text accessibilityRole="alert" className="text-ink text-xl">{t(progress.failure === 'local' ? 'reader:local' : 'reader:failed')}</Text>
+          <Action label={t('reader:retry')} disabled={progress.exiting} preferred primary press={() => void back()} />
+          <Action label={t('reader:discard')} disabled={progress.exiting} press={() => void back(true)} />
+          <Action label={t('reader:stay')} disabled={progress.exiting} press={stay} />
+        </TVFocusGuideView>
+      </View>
+    </Modal>}
+    {drawer && location && <ReaderContents chapters={chapters} location={location} close={closeContents}
+      go={target => {
+        closeContents();
+        turning.current = true; setBusy(true); setPhase({ stage: 'rendering' });
+        surface.current?.go(target);
+      }} />}
+    <Animated.View style={{ gap: 10, opacity }}>
+      {Platform.OS === 'ios' && book.format === 'epub' && <Text className="text-secondary text-lg">{t('reader:simplified')}</Text>}
+      <View className="flex-row flex-wrap gap-3 items-center">
+        <Action ref={footerRef} label={t('library:backToBooks')} press={() => void back()} />
+        <Action label={t('library:readerPrevious')} disabled={!previous || locked} press={() => turn(-1)} />
+        <Action label={t('library:readerNext')} disabled={!next || locked} press={() => turn(1)} />
+        <Action label={t('library:readerContents')} disabled={!location || locked} press={() => setDrawer(true)} />
+      </View>
+      <View className="flex-row flex-wrap gap-3 items-center">
+        {themeable && <Action label={t('reader:paperChoice', { name: t(paper === 'light' ? 'reader:white' : paper === 'dark' ? 'reader:dark' : 'reader:sepia') })}
+          disabled={!location || !!prompt || !!failed} press={() => {
+            if (locked) return;
+            const nextPaper = readingThemes[(readingThemes.indexOf(paper) + 1) % readingThemes.length]!;
+            theme.update(nextPaper); repaint({ paper: nextPaper });
+          }} />}
+        <TVChoices label={t('reader:layout')} selected={[layout.value]} disabled={!location || locked}
+          choices={[{ value: 'auto', label: t('common:automatic') }, { value: 'single', label: t('reader:single') },
+            { value: 'paired', label: t('reader:paired') }]}
+          choose={value => {
+            if (value !== 'single' && value !== 'auto' && value !== 'paired') return;
+            layout.update(value); repaint({ paired: spreadsEnabled(value, width, height, available) });
+          }} />
+        <TVChoices label={t('reader:direction')} selected={[override ?? 'auto']} disabled={!location || locked}
+          choices={[{ value: 'auto', label: t('reader:publication') }, { value: 'ltr', label: t('reader:ltr') },
+            { value: 'rtl', label: t('reader:rtl') }]}
+          choose={value => {
+            const next = value === 'rtl' || value === 'ltr' ? value : undefined;
+            setOverride(next); setDirectionError(false);
+            repaint({ direction: next ?? book.readingDirection });
+            void rememberDirection(next).catch(() => setDirectionError(true));
+          }} />
+      </View>
     </Animated.View>
   </View>;
 }

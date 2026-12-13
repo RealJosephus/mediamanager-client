@@ -5,10 +5,9 @@ def read_books(select_button, wait_focus, wait_text, remote, wait_pixel, adb):
     select_button("Books")
     titles = ["EPUB chapters", "ZIP comic", "RAR comic", "Solid 7z comic", "Tar comic", "PDF pages"]
     for index, title in enumerate(titles):
-        if index:
-            remote("DPAD_DOWN")
-        wait_focus(title)
-        remote("DPAD_CENTER")
+        select_button(title)
+        forward = 'DPAD_LEFT' if title == 'ZIP comic' else 'DPAD_RIGHT'
+        backward = 'DPAD_RIGHT' if title == 'ZIP comic' else 'DPAD_LEFT'
 
         def verify(second):
             number = 2 if second else 1
@@ -24,17 +23,32 @@ def read_books(select_button, wait_focus, wait_text, remote, wait_pixel, adb):
                     rgb = (240, 16, 16) if second else (16, 240, 16)
                 wait_pixel(f"book-{index}-{number}", rgb)
 
+        if title == "EPUB chapters":
+            wait_focus("Reading page · .*The first chapter.*")
+            select_button("Page layout · Automatic")
+            select_button("Single page")
+            select_button("Reading page · .*The first chapter.*", activate=False)
+        if title == "ZIP comic":
+            select_button("Page layout · Single page")
+            select_button("Two pages")
+            wait_text("Pages 1–2 of 2")
+            wait_pixel("book-rtl-left", (240, 16, 16), point=(0.4, 0.45))
+            wait_pixel("book-rtl-right", (16, 240, 16), point=(0.6, 0.45))
+            select_button("Page layout · Two pages")
+            select_button("Single page")
+            select_button("Reading page", activate=False)
         verify(False)
-        remote("DPAD_RIGHT")
+        remote(forward)
         verify(True)
         excerpt = None
         if title == "EPUB chapters":
             remote("DPAD_RIGHT")
             excerpt = wait_focus(r"Reading page · (?!.*The second chapter).*Passage \d+.*")
         if title == "ZIP comic":
-            remote("DPAD_LEFT")
+            remote(backward)
             verify(False)
-            remote("DPAD_RIGHT")
+            select_button("Table of contents")
+            select_button(r"10\.png")
             verify(True)
         if title == "PDF pages":
             remote("DPAD_DOWN")
@@ -54,7 +68,7 @@ def read_books(select_button, wait_focus, wait_text, remote, wait_pixel, adb):
             verify(True)
         remote("BACK")
         wait_focus(title)
-    remote("DPAD_DOWN")
+    select_button("Locked PDF", activate=False)
     wait_focus("Locked PDF")
     for number in [1, 2]:
         remote("DPAD_CENTER")

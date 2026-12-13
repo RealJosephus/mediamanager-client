@@ -47,7 +47,7 @@ export async function readerFixture(directory, userId, token) {
       else { book.ticks = body.PlaybackPositionTicks; book.played ||= body.Played === true; json(200, {}); }
     } else {
       record({ reader: 'manifest', title: book.Name, userId });
-      json(200, { Type: 'Book', Id: book.Id, Name: book.Name, Path: '/' + book.name, RunTimeTicks: book.runtime,
+      json(200, { Type: 'Book', Id: book.Id, Name: book.Name, Path: '/' + book.name, ReadingDirection: book.format === 'cbz' ? 'rtl' : 'ltr', RunTimeTicks: book.runtime,
         UserData: { PlaybackPositionTicks: book.ticks, Played: book.played } });
     }
     return true;

@@ -1,8 +1,9 @@
+import type { ReadingDirection } from '@mediamanager/app-state/reading';
 import { DOMParser, type Element, type Node } from '@xmldom/xmldom';
 
 type Entry = { uncompressedSize: number };
 export interface SpineItem { path: string; type: string; start: number; end: number }
-export interface EpubRun { text?: string; bold?: boolean; italic?: boolean; heading?: number; image?: string }
+export interface EpubRun { anchor?: string; text?: string; bold?: boolean; italic?: boolean; heading?: number; image?: string }
 type ReadText = (path: string) => Promise<string>;
 const xml = (text: string, type: 'application/xml' | 'application/xhtml+xml' | 'text/html' | 'image/svg+xml' = 'application/xml') => new DOMParser({ onError(level, message) {
   if (level !== 'warning') throw new Error(message);
@@ -21,7 +22,14 @@ export function memberPath(base: string, href: string) {
   return parts.join('/');
 }
 
-export async function epubSpine(entries: ReadonlyMap<string, Entry>, read: ReadText): Promise<SpineItem[]> {
+export interface PublicationChapter { section: number; label: string; depth: number; fragment?: string }
+export interface Publication { spine: SpineItem[]; toc: PublicationChapter[]; direction?: ReadingDirection }
+
+export async function epubSpine(entries: ReadonlyMap<string, Entry>, read: ReadText) {
+  return (await epubPublication(entries, read)).spine;
+}
+
+export async function epubPublication(entries: ReadonlyMap<string, Entry>, read: ReadText): Promise<Publication> {
   const container = xml(await read('META-INF/container.xml'));
   const roots = Array.from(container.getElementsByTagNameNS('*', 'rootfile'));
   const opf = (roots.find(root => root.getAttribute('media-type') === 'application/oebps-package+xml') ?? roots[0])?.getAttribute('full-path');
@@ -41,7 +49,47 @@ export async function epubSpine(entries: ReadonlyMap<string, Entry>, read: ReadT
     spine.push({ path, type: item!.getAttribute('media-type') ?? '', start, end: total });
   }
   if (!spine.length) throw new Error('Empty EPUB');
-  return spine.map(item => ({ ...item, start: item.start / total, end: item.end / total }));
+  const order = doc.getElementsByTagNameNS('*', 'spine').item(0)?.getAttribute('page-progression-direction');
+  const direction = order === 'rtl' || order === 'ltr' ? order : undefined;
+  const toc: PublicationChapter[] = [];
+  const sections = new Map(spine.map((item, index) => [item.path, index]));
+  const nav = [...items.values()].find(item => item.getAttribute('properties')?.split(/\s+/).includes('nav'));
+  const ncx = items.get(doc.getElementsByTagNameNS('*', 'spine').item(0)?.getAttribute('toc') ?? '') ??
+    [...items.values()].find(item => item.getAttribute('media-type') === 'application/x-dtbncx+xml');
+  for (const source of [nav, ncx]) {
+    if (!source || toc.length) continue;
+    try {
+      const file = memberPath(opf, source.getAttribute('href') ?? '');
+      if (!file || !entries.has(file)) continue;
+      const navigation = xml(await read(file), source === nav ? 'application/xhtml+xml' : 'application/xml');
+      const root = source === nav ? Array.from(navigation.getElementsByTagNameNS('*', 'nav')).find(node =>
+        (node.getAttributeNS('http://www.idpf.org/2007/ops', 'type') || node.getAttribute('epub:type'))?.split(/\s+/).includes('toc') ||
+        node.getAttribute('role') === 'doc-toc') : navigation.getElementsByTagNameNS('*', 'navMap').item(0);
+      if (!root) continue;
+      const links = Array.from(root.getElementsByTagNameNS('*', source === nav ? 'a' : 'navPoint'));
+      for (const link of links) {
+        const href = source === nav ? link.getAttribute('href') :
+          link.getElementsByTagNameNS('*', 'content').item(0)?.getAttribute('src');
+        const label = (source === nav ? link : link.getElementsByTagNameNS('*', 'navLabel').item(0))?.textContent?.trim().replace(/\s+/g, ' ');
+        if (!href || !label) continue;
+        let section: number | undefined, fragment: string | undefined;
+        try {
+          const path = href.startsWith('#') ? file : memberPath(file, href);
+          if (!path) continue;
+          section = sections.get(path);
+          fragment = decodeURIComponent(href.split('#')[1] ?? '') || undefined;
+        } catch { continue; }
+        if (section === undefined) continue;
+        let depth = source === nav ? -1 : 0;
+        for (let node = link.parentNode; node && node !== root; node = node.parentNode) {
+          if ((node as Element).localName === (source === nav ? 'ol' : 'navPoint')) depth++;
+        }
+        toc.push({ section, fragment, depth: Math.max(0, depth), label });
+      }
+    } catch { /* A missing or malformed optional navigation file can fall back to the spine. */ }
+  }
+  if (!toc.length) spine.forEach(({ path }, section) => toc.push({ section, label: path, depth: 0 }));
+  return { direction, toc, spine: spine.map(item => ({ ...item, start: item.start / total, end: item.end / total })) };
 }
 
 // Native text layout consumes only text and local image references. No book-supplied
@@ -68,6 +116,8 @@ export function epubRuns(path: string, markup: string, type = 'application/xhtml
     if (node.nodeType !== 1) return;
     const el = node as Element, tag = (el.localName ?? el.tagName).toLowerCase();
     if (skip.has(tag) || el.hasAttribute('hidden')) return;
+    const anchor = el.getAttribute('id') || (tag === 'a' ? el.getAttribute('name') : undefined);
+    if (anchor) runs.push({ anchor });
     if (tag === 'img' || tag === 'image') {
       const source = el.getAttribute('src') || el.getAttribute('href') || el.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
       const image = memberPath(path, source ?? '');

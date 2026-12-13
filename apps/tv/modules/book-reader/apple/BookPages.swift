@@ -5,6 +5,7 @@ import UIKit
 enum BookError: Error { case invalid, tooLarge, closed }
 
 struct TextRun: Decodable {
+    var anchor: String?
     var text: String?
     var image: String?
     var bold: Bool?
@@ -57,6 +58,8 @@ final class BookPages {
     private let box: CGRect
     private var pages = [Leaf]()
     var count: Int { pages.count }
+    private var anchors: [String: Int] = [:]
+    func page(for anchor: String) -> Int { min(count - 1, anchors[anchor] ?? 0) }
 
     init(_ runs: [TextRun], directory: URL, size: CGSize, cancelled: () -> Bool) throws {
         self.size = size
@@ -67,25 +70,36 @@ final class BookPages {
         paragraph.lineSpacing = 4
         paragraph.paragraphSpacing = 8
         let path = CGPath(rect: box, transform: nil)
+        var pending: [(name: String, offset: Int)] = []
         func paginate() throws {
             guard text.length > 0 else { return }
             let content = NSAttributedString(attributedString: text)
             let setter = CTFramesetterCreateWithAttributedString(content as CFAttributedString)
-            var start = 0
+            var start = 0, target = 0
             while start < content.length {
                 guard !cancelled(), pages.count < 10000 else { throw BookError.tooLarge }
                 let frame = CTFramesetterCreateFrame(setter, CFRange(location: start, length: 0), path, nil)
                 let range = CTFrameGetVisibleStringRange(frame)
                 guard range.length > 0 else { throw BookError.invalid }
+                while target < pending.count && pending[target].offset < range.location + range.length {
+                    anchors[pending[target].name] = pages.count
+                    target += 1
+                }
                 pages.append(.text(setter, range, content))
                 start += range.length
             }
+            for anchor in pending.dropFirst(target) { anchors[anchor.name] = pages.count }
+            pending.removeAll()
             text.mutableString.setString("")
         }
         for run in runs {
-            if let filename = run.image {
+            if let name = run.anchor {
+                pending.append((name, text.length))
+            } else if let filename = run.image {
                 guard !filename.contains("/"), filename.hasPrefix("asset-") else { throw BookError.invalid }
                 try paginate()
+                for anchor in pending { anchors[anchor.name] = pages.count }
+                pending.removeAll()
                 pages.append(.image(directory.appendingPathComponent(filename)))
             } else if let value = run.text {
                 let base = max(20, min(34, size.height / 23))
@@ -135,7 +149,7 @@ func writePage(_ size: CGSize, to url: URL, ink: PageInk? = nil, draw: (CGContex
     try data.write(to: url, options: .atomic)
 }
 
-func renderImage(_ file: URL, size: CGSize, to url: URL) throws {
+func renderImage(_ file: URL, size: CGSize, to url: URL, align: Int = 0) throws {
     guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
           let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, [
               kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -146,6 +160,6 @@ func renderImage(_ file: URL, size: CGSize, to url: URL) throws {
     let scale = min(size.width / image.size.width, size.height / image.size.height)
     let width = image.size.width * scale, height = image.size.height * scale
     try writePage(size, to: url) { _ in
-        image.draw(in: CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height))
+        image.draw(in: CGRect(x: (size.width - width) * CGFloat(align + 1) / 2, y: (size.height - height) / 2, width: width, height: height))
     }
 }

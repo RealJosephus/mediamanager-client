@@ -1,15 +1,15 @@
-import { readingColors, type ReadingTheme } from '@mediamanager/app-state/reading';
+import { pageSpread, readingColors, type Chapter, type ReadingDirection } from '@mediamanager/app-state/reading';
 import type { SourceBookManifest } from '@mediamanager/plugin-sdk';
 import { fetchBook, type ReaderBook } from '../../../web/src/book-reader-io';
 import { openComic } from '../../../web/src/comic-reader';
 import { openEpub } from '../../../web/src/epub-reader';
 import { openPdf } from '../../../web/src/pdf-reader';
-import { epubPagePosition, type ReaderEvent } from '../session';
+import { epubPagePosition, type ReaderEvent, type ReaderDisplay, type ReaderGo } from '../session';
 
 declare global {
   interface Window {
     BookEvents: { send(json: string): void };
-    tvBook: { start(format: SourceBookManifest['format'], position: number, paper?: ReadingTheme): void; paper(theme: ReadingTheme): void; turn(direction: number): void; unlock(value: string): void };
+    tvBook: { start(format: SourceBookManifest['format'], position: number, display: string): void; configure(display: string): void; go(target: string): void; turn(direction: number): void; unlock(value: string): void };
   }
 }
 const host = document.querySelector('main')!;
@@ -18,15 +18,24 @@ const { signal } = controller;
 let turn: ((direction: number) => Promise<void>) | undefined;
 let unlock: ((value: string) => void) | undefined;
 let release: (() => void | Promise<void>) | undefined;
-let imageUrl: string | undefined;
+let imageUrls: string[] = [];
+let go: ((target: ReaderGo) => Promise<void>) | undefined;
 let busy = false;
-let theme: ReadingTheme = 'light';
+let display: ReaderDisplay = { paper: 'light', paired: false };
 let repaint: (() => Promise<void>) | undefined;
 function send(value: ReaderEvent) { if (!signal.aborted) window.BookEvents.send(JSON.stringify(value)); }
+function contents(toc: Chapter[], direction?: ReadingDirection) {
+  // Destinations stay inside the document. Native UI returns only a chapter index.
+  for (let i = 0; i === 0 || i < toc.length; i += 24) {
+    send({ kind: 'contents', direction, append: i > 0, entries: toc.slice(i, i + 24).map(({ label, depth }, offset) => ({
+      label: label.slice(0, 320), depth, target: i + offset,
+    })) });
+  }
+}
 async function run(work: () => Promise<void>) {
   if (busy) return;
   busy = true;
-  try { await work(); } catch { send({ kind: 'error' }); } finally { busy = false; }
+  try { await work(); } catch (reason) { send({ kind: 'error', limit: reason instanceof Error && reason.message === 'archive-limit' }); } finally { busy = false; }
 }
 async function open(format: SourceBookManifest['format'], position: number) {
   // Only the native request handler knows the signed file URL.
@@ -45,6 +54,7 @@ async function open(format: SourceBookManifest['format'], position: number) {
     host.className = 'epub';
     const epub = await openEpub(book, host, signal, () => {}, () => {});
     release = epub.close;
+    contents(epub.toc, epub.direction);
     const view = epub.view as typeof epub.view & {
       getSectionFractions(): number[];
       lastLocation?: { section: { current: number }; range?: Range };
@@ -69,73 +79,103 @@ async function open(format: SourceBookManifest['format'], position: number) {
         location: { fraction, previous: !(renderer.atStart ?? section === 0),
         next: !(renderer.atEnd ?? section === starts.length - 2) } });
     }
-    repaint = async () => {
-      host.style.background = readingColors(theme).paper;
-      epub.appearance(theme, false);
+    function layout() {
+      const { paper, paired, direction } = display;
+      host.dir = direction ?? epub.direction ?? 'ltr';
+      host.style.background = readingColors(paper).paper;
+      epub.appearance(paper, false);
+      view.renderer.setAttribute('max-column-count', paired ? '2' : '1');
+      view.renderer.setAttribute('max-inline-size', paired ? Math.floor(host.clientWidth / 2) + 'px' : '720px');
+    }
+    repaint = async () => { layout(); await visible(); };
+    turn = async direction => { if (direction > 0) await view.next(); else await view.prev(); await visible(); };
+    go = async target => {
+      if (target.kind === 'fraction') await view.goToFraction(target.value);
+      else if (target.kind === 'chapter') await view.goTo(epub.toc[target.value]!.target);
       await visible();
     };
-    epub.appearance(theme, false);
-    host.style.background = readingColors(theme).paper;
-    turn = async direction => { if (direction > 0) await view.next(); else await view.prev(); await visible(); };
-    await visible();
+    await repaint();
     return;
   }
   const pdf = format === 'pdf' ? await openPdf(book, signal, wrong => new Promise(resolve => {
     unlock = resolve; send({ kind: 'password', wrong });
   })) : undefined;
-  const comic = pdf ? undefined : await openComic(book, signal);
+  const comic = pdf ? undefined : await openComic(book, signal, value => send({ kind: 'phase', value }));
   const count = pdf?.count ?? comic!.count;
   release = () => pdf ? pdf.close() : comic!.close();
   if (!count) throw new Error('Empty book');
   let page = Math.min(count - 1, Math.max(0, Math.floor(position)));
+  const toc = pdf ? await pdf.outline().catch(() => [] as Chapter[]) : comic!.toc;
+  contents(toc);
   let ahead: { index: number; read: Promise<Blob>; cancel: AbortController } | undefined;
   async function show(index: number, direction = 1) {
-    if (pdf) {
-      const { paper, ink } = readingColors(theme);
-      host.style.background = paper;
-      await pdf.load(index, host, host.clientWidth, signal, host.clientHeight,
-        theme === 'light' ? undefined : { foreground: ink, background: paper });
-    }
-    else {
-      if (ahead && ahead.index !== index) { ahead.cancel.abort(); ahead = undefined; }
-      const read = ahead?.read ?? comic!.load(index, signal);
-      ahead = undefined;
-      const blob = await read;
-      const url = URL.createObjectURL(blob);
-      try {
-        const image = new Image();
-        image.alt = `Page ${index + 1}`; image.src = url;
-        await image.decode(); signal.throwIfAborted();
-        // Small pages should use the reading surface too.
-        image.style.width = '100%'; image.style.height = '100%';
-        host.replaceChildren(image);
-      } catch (error) { URL.revokeObjectURL(url); throw error; }
-      if (imageUrl) URL.revokeObjectURL(imageUrl);
-      imageUrl = url;
-      const neighbor = index + direction;
-      if (neighbor >= 0 && neighbor < count) {
-        const cancel = new AbortController();
-        const read = comic!.load(neighbor, AbortSignal.any([signal, cancel.signal]));
-        ahead = { index: neighbor, read, cancel };
-        void read.catch(() => { if (ahead?.read === read) ahead = undefined; });
+    const spread = pageSpread(index, count, display.paired);
+    const { paper, ink } = readingColors(display.paper);
+    const pages = document.createDocumentFragment(), urls: string[] = [];
+    send({ kind: 'phase', value: { stage: 'rendering' } });
+    try {
+      for (const leaf of spread.pages) {
+        if (pdf) {
+          const container = document.createElement('div');
+          container.className = 'leaf';
+          await pdf.load(leaf, container, host.clientWidth / spread.pages.length, signal, host.clientHeight,
+            display.paper === 'light' ? undefined : { foreground: ink, background: paper });
+          pages.append(container);
+        } else {
+          if (ahead && ahead.index !== leaf) { ahead.cancel.abort(); ahead = undefined; }
+          const read = ahead?.read ?? comic!.load(leaf, signal);
+          ahead = undefined;
+          const url = URL.createObjectURL(await read);
+          urls.push(url);
+          const image = new Image();
+          image.alt = '';
+          image.src = url;
+          image.style.width = 100 / spread.pages.length + '%';
+          await image.decode();
+          pages.append(image);
+        }
+        signal.throwIfAborted();
       }
+    } catch (reason) {
+      for (const url of urls) URL.revokeObjectURL(url);
+      throw reason;
+    }
+    host.dir = display.direction ?? 'ltr';
+    host.style.background = pdf ? paper : 'black';
+    host.replaceChildren(pages);
+    for (const url of imageUrls) URL.revokeObjectURL(url);
+    imageUrls = urls;
+    const neighbor = direction > 0 ? spread.next : spread.previous;
+    if (comic && neighbor !== undefined) {
+      const cancel = new AbortController();
+      const read = comic.load(neighbor, AbortSignal.any([signal, cancel.signal]));
+      ahead = { index: neighbor, read, cancel };
+      void read.catch(() => { if (ahead?.read === read) ahead = undefined; });
     }
     page = index;
     const excerpt = pdf ? host.textContent?.trim().replace(/\s+/gu, ' ').slice(0, 160) : undefined;
     send({ kind: 'page', location: { page, count }, excerpt });
   }
-  if (pdf) repaint = () => show(page);
-  turn = direction => show(Math.max(0, Math.min(count - 1, page + direction)), direction);
+  repaint = () => show(page);
+  turn = direction => {
+    const spread = pageSpread(page, count, display.paired);
+    return show((direction > 0 ? spread.next : spread.previous) ?? page, direction);
+  };
+  go = target => {
+    const next = target.kind === 'chapter' ? toc[target.value]?.target : target.value;
+    return show(typeof next === 'number' && next >= 0 && next < count ? next : page);
+  };
   await show(page);
 }
 window.tvBook = {
-  start(format, position, paper) { theme = paper ?? 'light'; void run(() => open(format, position)); },
-  paper(next) { if (repaint) void run(async () => { theme = next; await repaint!(); }); },
+  start(format, position, options) { display = JSON.parse(options); void run(() => open(format, position)); },
+  configure(options) { if (repaint) void run(async () => { display = JSON.parse(options); await repaint!(); }); },
   turn(direction) { if (turn) void run(() => turn!(direction)); },
+  go(target) { if (go) void run(() => go!(JSON.parse(target))); },
   unlock(value) { unlock?.(value); unlock = undefined; },
 };
 window.addEventListener('pagehide', () => {
   controller.abort();
   void release?.();
-  if (imageUrl) URL.revokeObjectURL(imageUrl);
+  for (const url of imageUrls) URL.revokeObjectURL(url);
 }, { once: true });

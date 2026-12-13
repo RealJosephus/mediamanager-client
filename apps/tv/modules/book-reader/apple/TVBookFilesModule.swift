@@ -11,7 +11,10 @@ private final class BookDocument: SharedObject {
         return root
     }()
     let directory = BookDocument.root.appendingPathComponent(UUID().uuidString, isDirectory: true)
-    let size: CGSize
+    let bounds: CGSize
+    private var paired = false
+    var size: CGSize { CGSize(width: paired ? bounds.width / 2 : bounds.width, height: bounds.height) }
+    func configure(_ next: Bool) { paired = next }
     var layout: BookPages?
     private var pdf: CGPDFDocument?
     private let lock = NSLock()
@@ -20,7 +23,7 @@ private final class BookDocument: SharedObject {
 
     init(width: Double, height: Double) throws {
         guard width.isFinite, height.isFinite, (1...8192).contains(width), (1...8192).contains(height) else { throw BookError.invalid }
-        size = CGSize(width: width, height: height)
+        bounds = CGSize(width: width, height: height)
         super.init()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
@@ -60,14 +63,32 @@ private final class BookDocument: SharedObject {
         guard password.withCString({ pdf.unlockWithPassword($0) }) else { return 0 }
         return try accept(pdf)
     }
+    func outline() -> [[String: Any]] {
+        guard let pdf, let root = pdf.outline as? [String: Any] else { return [] }
+        var entries = [[String: Any]]()
+        func visit(_ parent: [String: Any], _ depth: Int) {
+            guard depth < 128, let children = parent[kCGPDFOutlineChildren as String] as? [[String: Any]] else { return }
+            for item in children {
+                guard !cancelled() else { return }
+                if let title = item[kCGPDFOutlineTitle as String] as? String,
+                   let page = item[kCGPDFOutlineDestination as String] as? NSNumber,
+                   (1...pdf.numberOfPages).contains(page.intValue) {
+                    entries.append(["label": title, "depth": depth, "target": page.intValue - 1])
+                }
+                visit(item, depth + 1)
+            }
+        }
+        visit(root, 0)
+        return entries
+    }
     func paginate(_ json: String) throws -> Int {
         let runs = try JSONDecoder().decode([TextRun].self, from: Data(json.utf8))
         let pages = try BookPages(runs, directory: directory, size: size, cancelled: cancelled)
         layout = pages
         return pages.count
     }
-    func render(_ index: Int, image: String?, paper: String?, ink: String?) throws -> [String: String] {
-        guard !cancelled() else { throw BookError.closed }
+    func render(_ index: Int, image: String?, paper: String?, ink: String?, align: Int) throws -> [String: String] {
+        guard !cancelled(), (-1...1).contains(align) else { throw BookError.closed }
         let output = directory.appendingPathComponent("page-" + UUID().uuidString + ".png")
         let colors: PageInk?
         if let paper, let ink { colors = try PageInk(paper: paper, ink: ink) }
@@ -75,13 +96,16 @@ private final class BookDocument: SharedObject {
         var text = ""
         if let image {
             guard !image.contains("/"), image.hasPrefix("asset-") || image.hasPrefix("comic-") else { throw BookError.invalid }
-            try renderImage(directory.appendingPathComponent(image), size: size, to: output)
+            try renderImage(directory.appendingPathComponent(image), size: size, to: output, align: align)
         } else if let pdf {
             guard index >= 0, index < pdf.numberOfPages, let page = pdf.page(at: index + 1) else { throw BookError.invalid }
             try writePage(size, to: output, ink: colors) { context in
                 context.translateBy(x: 0, y: size.height)
                 context.scaleBy(x: 1, y: -1)
-                context.concatenate(page.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: size), rotate: 0, preserveAspectRatio: true))
+                let transform = page.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: size), rotate: 0, preserveAspectRatio: true)
+                let drawn = page.getBoxRect(.cropBox).applying(transform)
+                context.translateBy(x: CGFloat(align) * max(0, size.width - drawn.width) / 2, y: 0)
+                context.concatenate(transform)
                 context.drawPDFPage(page)
             }
             if ranges?.failed == true { throw BookError.invalid }
@@ -104,9 +128,12 @@ public final class TVBookFilesModule: Module {
             AsyncFunction("openPDF") { (doc: BookDocument, url: URL) in try doc.openPDF(url) }.runOnQueue(reader)
             AsyncFunction("openLocalPDF") { (doc: BookDocument) in try doc.openLocalPDF() }.runOnQueue(reader)
             AsyncFunction("unlock") { (doc: BookDocument, password: String) in try doc.unlock(password) }.runOnQueue(reader)
+            AsyncFunction("outline") { (doc: BookDocument) in doc.outline() }.runOnQueue(reader)
+            AsyncFunction("configure") { (doc: BookDocument, paired: Bool) in doc.configure(paired) }.runOnQueue(reader)
+            AsyncFunction("pageForAnchor") { (doc: BookDocument, anchor: String) in doc.layout?.page(for: anchor) ?? 0 }.runOnQueue(reader)
             AsyncFunction("paginate") { (doc: BookDocument, runs: String) in try doc.paginate(runs) }.runOnQueue(reader)
-            AsyncFunction("render") { (doc: BookDocument, index: Int, image: String?, paper: String?, ink: String?) in
-                try doc.render(index, image: image, paper: paper, ink: ink)
+            AsyncFunction("render") { (doc: BookDocument, index: Int, image: String?, paper: String?, ink: String?, align: Int) in
+                try doc.render(index, image: image, paper: paper, ink: ink, align: align)
             }.runOnQueue(reader)
         }
     }

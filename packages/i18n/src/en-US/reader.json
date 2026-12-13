@@ -41,5 +41,14 @@
   "more": "Show more",
   "noResults": "No matching chapters.",
   "file": "Book file",
-  "collection": "Selected books"
+  "collection": "Selected books",
+  "reading": "Reading page",
+  "excerpt": "Reading page · {excerpt}",
+  "retryOpen": "Reopen book",
+  "percent": "Go to percent",
+  "requestError": "The book request failed.",
+  "reload": "Reload books",
+  "library": "Back to library",
+  "paperChoice": "Paper · {name}",
+  "invalidPage": "Choose a position within the book."
 }
