@@ -52,6 +52,12 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
     if (path === '/sub/Users/AuthenticateByName') return json({ AccessToken: 'offline-fixture-token',
       User: { Id: user, Name: 'Viewer', Policy: { EnableContentDownloading: true, SyncPlayAccess: 'None' } }, ServerId: 'offline-fixture' });
     if (!req.headers.authorization?.includes('Token="offline-fixture-token"')) return res.writeHead(401).end();
+    if (path === '/sub/Users/' + user) return json({ Id: user, Configuration: {} });
+    if (path === '/sub/UserViews') return json({ Items: [] });
+    if (path === '/sub/System/Info/Public') return json({ Version: '10.11.0' });
+    if (path === '/sub/DisplayPreferences/usersettings') return json({
+      CustomPrefs: Object.fromEntries(Array.from({ length: 10 }, (_, index) => ['homesection' + index, 'none'])),
+    });
     if (path === '/sub/Users/' + user + '/Items') return json({ Items: [item], TotalRecordCount: 1 });
     if (path === '/sub/Users/' + user + '/Items/' + movie) return json({ ...item, CanDownload: false,
       MediaSources: [{ Id: edition, Name: 'Extended', Container: extension }, { Id: movie, Name: 'Original', Container: extension }] });
@@ -140,6 +146,7 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   const account = await library();
   await account.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
   await button(account, 'Sign out').click();
+  await button(offline, 'Media library').click();
   await button(offline, 'Sign in').waitFor();
   assert.equal(await offline.locator('video').count(), 0);
   assert.deepEqual(await offline.evaluate(async () => {

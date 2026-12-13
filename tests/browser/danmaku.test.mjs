@@ -67,6 +67,8 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   const stage = page.locator('.stage'), video = stage.locator('video').first();
   const panel = stage.locator('.danmaku-panel'), summary = panel.locator(':scope > summary');
   const toggle = panel.getByRole('switch', { name: 'Show danmaku' });
+  const startupWorkers = page.workers().filter(worker => worker.url().includes('library-worker'));
+  await Promise.all(startupWorkers.map(worker => once(worker, 'close', { signal: AbortSignal.timeout(5000) })));
   const workerCount = page.workers().length;
   assert.equal(await stage.locator('.danmaku-overlay').count(), 0);
   assert.deepEqual(requests, []);

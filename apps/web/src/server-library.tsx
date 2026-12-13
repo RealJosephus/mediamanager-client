@@ -827,6 +827,11 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
           manage={id => setAdminSlotId(id)} profile={accountLabel ?? ''} count={slots.length} onHome={returnHome}
           sources={() => { setSourcesOpen(open => !open); setAddingSource(false); resetForm(); }} />
       </div>}
+      {detail && <button className="secondary profile-pill" aria-haspopup="dialog"
+        aria-label={t('library:sources') + ' (' + slots.length + ')'}
+        onClick={() => { setSourcesOpen(true); setAddingSource(false); resetForm(); }}>
+        <Icon name="user" /><bdi>{mergedMode ? t('library:allSources') : accountLabel}</bdi><Icon name="down" size={16} />
+      </button>}
       {notice && <p role="status">{notice}</p>}
       {sourcesOpen && <Modal title={t('library:sources')} className="profile-modal"
         onCancel={() => { if (!busy) { setSourcesOpen(false); setAddingSource(false); resetForm(); } }}>

@@ -277,7 +277,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     await page.getByText('Web MKV proxy', { exact: true }).click();
     await page.getByRole('button', { name: 'Turn off proxy' }).click();
     await page.getByRole('button', { name: 'Enable for this account' }).waitFor();
-    await sources.click();
+    await page.getByRole('dialog', { name: 'Sources', exact: true }).getByRole('button', { name: 'Close', exact: true }).click();
     await page.getByRole('button', { name: 'Start playback', exact: true }).click();
     await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
     await outputTone(page, 480);

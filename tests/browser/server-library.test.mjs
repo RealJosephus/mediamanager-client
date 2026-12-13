@@ -659,7 +659,7 @@ test('switches between movie versions with independent resume positions and chap
   await page.getByRole('button', { name: 'Media library' }).click();
   await page.getByLabel('Server URL').fill(api + '/media');
   await page.getByLabel('Username').fill('Version viewer');
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await page.getByRole('button', { name: 'Dual Cut 2026', exact: true }).click();
@@ -714,7 +714,7 @@ test('switches between movie versions with independent resume positions and chap
   await page.getByRole('button', { name: 'Back to movies', exact: true }).click();
   await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
-  await page.getByRole('button', { name: 'Sign in' }).waitFor();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
 });
 
 for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks a local ${protocol} rendition without opening another encoding`, { timeout: 90000 }, async t => {
@@ -852,7 +852,7 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   await page.getByRole('button', { name: 'Media library' }).click();
   await page.getByLabel('Server URL').fill(api + '/media');
   await page.getByLabel('Username').fill('HLS viewer');
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await page.getByRole('button', { name: 'Adaptive Film 2026', exact: true }).click();
@@ -922,7 +922,7 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   await page.getByRole('button', { name: 'Back to movies', exact: true }).click();
   await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
-  await page.getByRole('button', { name: 'Sign in' }).waitFor();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
 });
 
 test('loads external SRT and ASS server subtitles lazily and reports their stream index', { timeout: 90000 }, async t => {
@@ -1016,7 +1016,7 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
   await page.getByRole('button', { name: 'Media library' }).click();
   await page.getByLabel('Server URL').fill(api + '/media');
   await page.getByLabel('Username').fill('Caption viewer');
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await page.getByRole('button', { name: 'Captioned Film 2026', exact: true }).click();
@@ -1061,7 +1061,7 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
   await page.getByRole('button', { name: 'Back to movies', exact: true }).click();
   await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
-  await page.getByRole('button', { name: 'Sign in' }).waitFor();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
 });
 
 test('browses TV shows, seasons, episodes and next up and plays through to the next episode', { timeout: 90000 }, async t => {
@@ -1163,7 +1163,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await page.getByRole('button', { name: 'Media library' }).click();
   await page.getByLabel('Server URL').fill(api + '/media');
   await page.getByLabel('Username').fill('Series viewer');
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'TV shows' }).click();
   await page.getByRole('button', { name: 'Starlight 2026', exact: true }).click();
@@ -1194,7 +1194,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   assert.deepEqual(stops.map(({ body }) => body.ItemId), [ep1Id, ep2Id]);
   await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
-  await page.getByRole('button', { name: 'Sign in' }).waitFor();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
 });
 
 async function playFromLibrary(t, engine, format) {
@@ -1299,10 +1299,10 @@ async function playFromLibrary(t, engine, format) {
   await page.getByLabel('Server URL').fill(api + '/media');
   await page.getByLabel('Username').fill('Movie viewer');
   await page.getByLabel('Password').fill('incorrect');
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByText('The server did not accept the username or password.').waitFor();
   await page.getByLabel('Password').fill('');
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await page.getByRole('button', { name: 'Film 40 2026', exact: true }).waitFor();
@@ -1349,7 +1349,7 @@ async function playFromLibrary(t, engine, format) {
     await last.waitFor();
     await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
     await page.getByRole('button', { name: 'Sign out' }).click();
-    await page.getByRole('button', { name: 'Sign in' }).waitFor();
+    await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
     assert.equal(byPath('/Sessions/Playing')[0].body.AudioStreamIndex, 2);
     assert.equal(byPath('/Stopped')[0].body.AudioStreamIndex, 1);
     assert.equal(negotiations, 1);
@@ -1514,7 +1514,7 @@ async function playFromLibrary(t, engine, format) {
   assert.ok(byPath('/Progress').some(({ body }) => body.PlaySessionId === starts[0].body.PlaySessionId && body.IsPaused));
   await page.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
-  await page.getByRole('button', { name: 'Sign in' }).waitFor();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
   assert.equal(requests.at(-1).url.pathname, '/media/Sessions/Logout');
   assert.equal(requests.at(-1).method, 'POST');
   assert.ok(requests.filter(({ url }) => !url.pathname.endsWith('/stream')).every(({ url }) => !url.search.includes(token)));
