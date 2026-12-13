@@ -57,6 +57,8 @@ for (const renewal of [false, true]) test(renewal
       if (method === 'library_storage') {
         const r = args.request, key = JSON.stringify([r.pluginId, r.slotId, r.key]);
         switch (r.operation) {
+          case 'readPreference': return kv.get('preference.' + r.name) ?? null;
+          case 'writePreference': kv.set('preference.' + r.name, r.value); return;
           case 'activeSlot': return activeSlot;
           case 'setActiveSlot': activeSlot = r.slotId; return;
           case 'listSlots': return Array.from(slots.values());

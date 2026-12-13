@@ -240,6 +240,7 @@ for (const quality of [false, true]) test(quality
     return;
   }
   await button('Minimize player').click();
+  await button('Library').click();
   await button('Photos').click();
   await page.getByRole('heading', { name: 'Photos' }).waitFor();
   await page.getByRole('searchbox').fill('Studio');
@@ -288,6 +289,8 @@ for (const quality of [false, true]) test(quality
     return audio && !audio.paused && audio.currentTime > 8.3;
   });
   await button('Minimize player').click();
+  await button('Library').click();
+  await button('All movies').click();
   await page.getByRole('button', { name: /Listening room/ }).click();
   const mini = page.locator('.music-player.compact');
   await mini.getByRole('button', { name: 'Pause' }).waitFor();
