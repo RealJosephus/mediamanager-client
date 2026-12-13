@@ -175,7 +175,7 @@ export function WorkspaceStage({ catalog, pluginId, style, onLeave, onPlay, onRe
   const fullscreen = !!activePage?.fullscreen;
   useWindowAppearance(!suspended && !leaving ? fullscreen ? 'video' : 'canvas' : undefined, fullscreen,
     { edgeLocked: fullscreen || !!activePage?.theater, orientation: activePage?.orientation });
-  const airspace = useHostAirspace(owner.current, viewport, leaving || tab?.crashed ? undefined : tabId,
+  const airspace = useHostAirspace(owner.current, viewport, leaving || tab?.crashed || tab?.url === 'about:blank' ? undefined : tabId,
     !!(panel || confirm || question), suspended);
   useLayoutEffect(() => {
     if (!suspended && paused.current) {

@@ -1157,6 +1157,7 @@ export interface WorkspaceChrome {
   tabs?: readonly { tabId: string; label: string; depth: number; status: 'active' | 'loading' | 'sleeping' | 'crashed' | 'ready';
     select: WorkspaceAction; close: WorkspaceAction }[];
   newTab?: WorkspaceAction;
+  reopenTab?: WorkspaceAction;
   profile?: WorkspaceAction;
   bookmark?: WorkspaceAction;
   siteActions?: readonly WorkspaceAction[];

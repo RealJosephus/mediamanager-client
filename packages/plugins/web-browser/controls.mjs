@@ -7,24 +7,11 @@ const section = (name, label) => button('panel', label, { name });
 const open = url => button('open', 'Open', { url });
 const match = (row, query) => !query || [row.title, row.url, row.folder].join(' ').toLowerCase().includes(query.toLowerCase());
 
-function tree(tabs) {
-  const children = new Map(), rows = [];
-  for (const tab of tabs) {
-    if (!children.has(tab.parentTabId)) children.set(tab.parentTabId, []);
-    children.get(tab.parentTabId).push(tab);
-  }
-  const pending = (children.get(undefined) ?? []).map(tab => ({ tab, depth: 0 })).reverse();
-  while (pending.length) {
-    const { tab, depth } = pending.pop();
-    rows.push({ tab, depth });
-    for (const child of (children.get(tab.tabId) ?? []).slice().reverse()) pending.push({ tab: child, depth: depth + 1 });
-  }
-  return rows;
-}
-
 export function controls(state, ui) {
   const { activeTabId, tabs, profiles, bookmarks, history, downloads, activeProfileId } = state;
-  const tab = tabs.find(item => item.tabId === activeTabId);
+  const selected = tabs.find(item => item.tabId === activeTabId);
+  const tab = selected?.url === 'about:blank' ? undefined : selected;
+  const tabLabel = item => item.url === 'about:blank' ? 'New tab' : item.title || item.url;
   const profile = profiles.find(item => item.profileId === activeProfileId);
   const panel = ui.panel || (!tab ? 'new' : undefined);
   const blank = panel === 'new';
@@ -35,11 +22,11 @@ export function controls(state, ui) {
   const forward = button('forward', 'Forward', {}, { icon: 'forward', disabled: !tab?.canGoForward });
   const reload = tab?.loading ? button('stop', 'Stop loading', {}, { icon: 'stop' }) :
     button('reload', 'Reload', {}, { icon: 'reload', disabled: !tab });
-  const close = tab && button('close', 'Close tab', { tabId: tab.tabId }, { icon: 'close' });
+  const close = selected && button('close', 'Close tab', { tabId: selected.tabId }, { icon: 'close' });
   const backAction = panel ? (panel === 'scriptEditor' ? section('scripts', 'Cancel') :
     panel === 'edit' ? section('bookmarks', 'Back to bookmarks') :
     tab && !tab.crashed ? section(undefined, 'Return to page') : panel !== 'new' && panel !== 'recovery' ?
-      section(tab?.crashed ? 'recovery' : 'new', 'Back') : undefined) :
+      section(tab?.crashed ? 'recovery' : undefined, 'Back') : blank && selected ? close : undefined) :
     ui.finding ? button('find', 'Close find bar') : tab?.canGoBack ? back : tab?.parentTabId ? close : undefined;
   const tabsAction = { ...section('tabs', 'Tabs (' + tabs.length + ')'), icon: 'tabs', badge: tabs.length };
   const bookmark = tab && button('edit', saved ? 'Edit bookmark' : 'Save page', { id: saved?.id },
@@ -66,6 +53,7 @@ export function controls(state, ui) {
     ui.layoutOverride && button('contentMode', 'Use device default', { tabId: tab.tabId, site, mode: 'auto' }, { icon: 'reload' }),
   ].filter(Boolean);
   const newTab = { ...section('new', 'New tab'), icon: 'plus' };
+  const reopenTab = button('reopen', 'Reopen closed tab', {}, { icon: 'history', disabled: !ui.canReopen });
   const chrome = {
     mode: 'browser', title: 'Browser', contentMode: tab?.contentMode || 'auto',
     omnibox: {
@@ -78,7 +66,7 @@ export function controls(state, ui) {
     primaryActions: [back, forward, reload, tabsAction],
     overflowSections: [
       { label: 'Page', actions: [bookmark, find, shader, ...layouts, tab && { ...section('context', 'Page actions'), icon: 'external' }].filter(Boolean) },
-      { label: 'Browse', actions: [newTab, { ...section('bookmarks', 'Bookmarks'), icon: 'bookmark' },
+      { label: 'Browse', actions: [newTab, reopenTab, { ...section('bookmarks', 'Bookmarks'), icon: 'bookmark' },
         { ...section('history', 'History'), icon: 'history' },
         { ...section('downloads', downloads.length ? 'Downloads (' + downloads.length + ')' : 'Downloads'),
           icon: 'download', badge: downloads.filter(item => item.status === 'downloading').length || undefined }] },
@@ -90,11 +78,11 @@ export function controls(state, ui) {
         ui.privateProfiles && button('createProfile', 'New private profile', { ephemeral: true }, { icon: 'incognito' }),
       ].filter(Boolean) },
     ],
-    tabs: tree(tabs).map(({ tab: item, depth }) => ({ tabId: item.tabId, label: item.title || item.url, depth,
+    tabs: tabs.map(item => ({ tabId: item.tabId, label: tabLabel(item), depth: 0,
       status: item.crashed ? 'crashed' : item.sleeping ? 'sleeping' : item.loading ? 'loading' : item.tabId === activeTabId ? 'active' : 'ready',
       select: button('select', item.crashed ? 'Restore' : 'View', { tabId: item.tabId }, { pressed: item.tabId === activeTabId }),
       close: button('close', 'Close tab', { tabId: item.tabId }, { icon: 'close' }) })),
-    find, bookmark, siteActions, profile: profileAction, newTab, back: backAction,
+    find, bookmark, siteActions, profile: profileAction, newTab, reopenTab, back: backAction,
     mediaAccessory: shader && { status: tab.video.status, shaderActive: !!tab.video.target, spatialCaptureAvailable: false, action: shader },
     activeSheet: ({ context: 'context-menu', filters: 'shields', edit: 'bookmark-editor', scriptEditor: 'script-editor' })[panel] ?? panel,
     findBar: tab && { open: ui.finding, query: ui.findText, result: tab.matches?.query === ui.findText ? tab.matches : undefined,
@@ -112,7 +100,7 @@ export function controls(state, ui) {
       ...(tab && !panel && ui.scripts?.some(item => item.enabled) ? [button('toggleScripts', tab.scriptsPaused ? 'Resume scripts' : 'Pause scripts',
         { tabId: tab.tabId, site }, { pressed: tab.scriptsPaused })] : []),
     ],
-    primary: form(blank ? 'new-' + activeProfileId : 'url-' + tab?.tabId,
+    primary: form(blank ? 'new-' + (activeTabId ?? activeProfileId) : 'url-' + tab?.tabId,
       [field('address', 'Search or enter an address', blank ? '' : tab?.url, true, blank)], button('go', 'Go')),
     actions: [
       ...(tab?.video && !panel ? [button('videoShaders', tab.video.status === 'protected' ? 'Protected video' : 'Video shaders',
@@ -156,12 +144,13 @@ export function controls(state, ui) {
     case 'tabs':
       title = 'Open tabs';
       empty = 'No open tabs in this profile.';
-      for (const { tab: item, depth } of tree(tabs)) {
+      actions.push(newTab, reopenTab);
+      for (const item of tabs) {
         const { tabId, crashed } = item;
         const status = crashed ? 'Page stopped responding' : item.sleeping ? 'Sleeping' : item.loading ? 'Loading' :
           tabId === activeTabId ? 'Active' : '';
-        rows.push({ key: tabId, depth, title: item.title || item.url,
-          detail: [depth > 3 && 'Level ' + (depth + 1), status, item.url].filter(Boolean).join(' · '),
+        rows.push({ key: tabId, title: tabLabel(item),
+          detail: [status, item.url === 'about:blank' ? undefined : item.url].filter(Boolean).join(' · '),
           actions: [button('select', crashed ? 'Restore' : 'View', { tabId }, { pressed: tabId === activeTabId }),
             button('close', 'Close', { tabId })] });
       }

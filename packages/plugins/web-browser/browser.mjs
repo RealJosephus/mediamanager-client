@@ -32,7 +32,7 @@ export async function openWorkspace(_values, context) {
   const filters = await subscriptions(context);
   let profiles = await engine.listProfiles();
   let activeProfileId = 'default', activeTabId, panel, editId, query = '', folder = '', finding = false, findText = '';
-  let tabs = [], bookmarks = [], history = [], downloads = [], search = 'DuckDuckGo';
+  let tabs = [], closedTabs = [], bookmarks = [], history = [], downloads = [], search = 'DuckDuckGo';
   let sites = [], cleared = false;
   let contextMenu, bookmarkTarget;
   let permissions = [];
@@ -44,8 +44,8 @@ export async function openWorkspace(_values, context) {
   const current = () => tabs.find(t => t.tabId === activeTabId);
   const write = (name, data) => engine.setProfileValue(activeProfileId, name, JSON.stringify(data));
   const read = async (profile, name, fallback) => JSON.parse(await engine.getProfileValue(profile, name) ?? 'null') ?? fallback;
-  const save = () => write('session', { activeTabId, search, tabs: tabs.map(({ tabId, parentTabId, url, title, stack, cursor }) =>
-    ({ tabId, parentTabId, url, title, stack, cursor })) });
+  const savedTab = ({ tabId, parentTabId, url, title, stack, cursor }) => ({ tabId, parentTabId, url, title, stack, cursor });
+  const save = () => write('session', { activeTabId, search, tabs: tabs.map(savedTab), closedTabs });
 
   function show(next) {
     cleared = false;
@@ -69,13 +69,14 @@ export async function openWorkspace(_values, context) {
     const title = tab.url === opened.url ? tab.title : '';
     Object.assign(tab, opened, { title, video: undefined, crashed: false, lastVisit: tab.lastObserved === opened.url ? tab.lastVisit : undefined, initial: true, direction: undefined, matches: undefined });
     for (const child of tabs) if (child.parentTabId === previous) child.parentTabId = tab.tabId;
+    for (const child of closedTabs) if (child.parentTabId === previous) child.parentTabId = tab.tabId;
     live.add(tab.tabId);
     activeTabId = tab.tabId;
   }
 
   async function activate(tab) {
     if (!tab) throw Error('This tab has closed');
-    if (!live.has(tab.tabId) || tab.crashed || tab.contentMode !== contentMode(tab.url)) await attach(tab);
+    if (tab.url !== 'about:blank' && (!live.has(tab.tabId) || tab.crashed || tab.contentMode !== contentMode(tab.url))) await attach(tab);
     activeTabId = tab.tabId;
     show();
     await save();
@@ -102,12 +103,13 @@ export async function openWorkspace(_values, context) {
     bookmarks = items;
     history = visits;
     downloads = files;
+    closedTabs = Array.isArray(session.closedTabs) ? session.closedTabs.slice(0, 20) : [];
     tabs = (session.tabs ?? []).map(t => ({ ...t, profileId, loading: false, canGoBack: false, canGoForward: false,
       adblockPaused: false, scriptsPaused: false }));
     activeTabId = session.activeTabId;
     show();
     const tab = current();
-    if (tab) {
+    if (tab && tab.url !== 'about:blank') {
       try { await attach(tab); await save(); }
       catch (reason) { tab.crashed = true; show('tabs'); throw reason; }
     }
@@ -116,8 +118,30 @@ export async function openWorkspace(_values, context) {
   async function open(url, parentTabId, background = false) {
     const opened = await engine.openTab({ profileId: activeProfileId, url, contentMode: contentMode(url) });
     live.add(opened.tabId);
-    tabs.push({ ...opened, parentTabId, stack: [opened.url], cursor: 0, initial: true });
-    if (!background || !activeTabId) activeTabId = opened.tabId;
+    const index = tabs.findIndex(tab => tab.tabId === parentTabId);
+    tabs.splice(index === -1 ? tabs.length : index + 1, 0, { ...opened, parentTabId, stack: [opened.url], cursor: 0, initial: true });
+    if (!background || !activeTabId) { activeTabId = opened.tabId; show(); }
+    await save();
+  }
+
+  async function newTab() {
+    const index = tabs.findIndex(tab => tab.tabId === activeTabId);
+    const blank = { tabId: id(), parentTabId: activeTabId, profileId: activeProfileId, url: 'about:blank', title: '', stack: [], cursor: 0 };
+    tabs.splice(index === -1 ? tabs.length : index + 1, 0, blank);
+    activeTabId = blank.tabId;
+    show();
+    await save();
+  }
+
+  async function reopen() {
+    const saved = closedTabs[0];
+    if (!saved) return;
+    const tab = { ...savedTab(saved), profileId: activeProfileId };
+    if (!tabs.some(item => item.tabId === tab.parentTabId)) tab.parentTabId = undefined;
+    if (tab.url !== 'about:blank') await attach(tab);
+    tabs.splice(Math.min(saved.index, tabs.length), 0, tab);
+    closedTabs.shift();
+    activeTabId = tab.tabId;
     show();
     await save();
   }
@@ -132,7 +156,7 @@ export async function openWorkspace(_values, context) {
       await engine.closeTab(id);
       live.delete(id);
     }
-    if (selected) {
+    if (selected && selected.url !== 'about:blank') {
       try { await attach(selected); await save(); }
       catch (error) { selected.crashed = true; show('tabs'); throw error; }
     }
@@ -143,10 +167,11 @@ export async function openWorkspace(_values, context) {
     if (index < 0) return;
     if (live.has(tabId)) { await engine.closeTab(tabId); live.delete(tabId); }
     const [removed] = tabs.splice(index, 1);
+    closedTabs = [{ ...savedTab(removed), index, closedAt: Date.now() }, ...closedTabs.slice(0, 19)];
     for (const tab of tabs) if (tab.parentTabId === tabId) tab.parentTabId = removed.parentTabId;
     if (tabId === activeTabId) {
       activeTabId = undefined;
-      const next = tabs.find(t => t.tabId === removed.parentTabId) ?? tabs[index] ?? tabs[index - 1];
+      const next = tabs[index] ?? tabs[index - 1];
       if (next) await activate(next);
       else show();
     }
@@ -284,6 +309,7 @@ export async function openWorkspace(_values, context) {
         break;
       }
       case 'panel':
+        if (data.name === 'new') return newTab();
         if (data.name === 'context' && !tab) throw Error('This tab has closed');
         if (data.name === 'downloads') await transfers(true);
         show(data.name);
@@ -369,7 +395,14 @@ export async function openWorkspace(_values, context) {
       }
       case 'go': {
         const url = address(data.address, search);
-        if (!tab || panel === 'new') return open(url, tab?.tabId);
+        if (!tab) return open(url);
+        if (tab.url === 'about:blank') {
+          await attach(tab, url);
+          tab.stack = [tab.url];
+          tab.cursor = 0;
+          show();
+          return save();
+        }
         if (tab.contentMode !== contentMode(url)) {
           await attach(tab, url);
           tab.stack.splice(tab.cursor + 1, Infinity, tab.url);
@@ -384,7 +417,10 @@ export async function openWorkspace(_values, context) {
         break;
       }
       case 'open': return open(data.url, tab?.tabId);
-      case 'background': return open(data.url, tab?.tabId, true);
+      case 'background':
+        await open(data.url, tab?.tabId, true);
+        show();
+        break;
       case 'private': {
         if (!engine.privateProfiles) throw Error('Private browsing unavailable');
         const profile = await engine.ensureProfile(id(), { label: 'Private', ephemeral: true });
@@ -395,6 +431,7 @@ export async function openWorkspace(_values, context) {
       case 'stop': return engine.controlTab(tab.tabId, 'stop');
       case 'select': return activate(tabs.find(t => t.tabId === data.tabId));
       case 'close': return close(data.tabId);
+      case 'reopen': return reopen();
       case 'back': return move(tab, -1);
       case 'forward': return move(tab, 1);
       case 'reload':
@@ -479,7 +516,10 @@ export async function openWorkspace(_values, context) {
       case 'clearVisits': {
         const since = data.hours ? Date.now() - data.hours * 3600000 : 0;
         history = history.filter(item => item.visitedAt < since || (data.site && new URL(item.url).hostname !== data.site));
+        closedTabs = closedTabs.filter(item => item.closedAt < since || (data.site &&
+          ![item.url, ...item.stack].some(url => new URL(url).hostname === data.site)));
         await write('history', history);
+        await save();
         break;
       }
       default: throw Error('Unknown browser action');
@@ -489,10 +529,10 @@ export async function openWorkspace(_values, context) {
   function snapshot() {
     const state = { activeProfileId, profiles, activeTabId, bookmarks, history, downloads, searchQuery: query,
       tabs: tabs.map(t => ({ tabId: t.tabId, parentTabId: t.parentTabId, profileId: t.profileId, url: t.url, title: t.title,
-        loading: t.loading, contentMode: t.contentMode ?? contentMode(t.url), sleeping: !live.has(t.tabId), matches: t.matches, activeScriptCount: t.activeScriptCount,
+        loading: t.loading, contentMode: t.contentMode ?? contentMode(t.url), sleeping: t.url !== 'about:blank' && !live.has(t.tabId), matches: t.matches, activeScriptCount: t.activeScriptCount,
         canGoBack: t.canGoBack || t.cursor > 0, canGoForward: t.canGoForward || t.cursor + 1 < t.stack.length,
         adblockPaused: t.adblockPaused, scriptsPaused: t.scriptsPaused, crashed: t.crashed, video: t.video })) };
-    return { ...state, controls: controls(state, { panel, query, folder, editId, finding, findText, search,
+    return { ...state, controls: controls(state, { panel, query, folder, editId, finding, findText, search, canReopen: closedTabs.length > 0,
       layoutOverride: current() && layout.has(new URL(current().url).hostname),
       engines: Object.keys(engines), namedProfiles: engine.namedProfiles, privateProfiles: engine.privateProfiles,
       downloadTargets: engine.downloadTargets, removal: engine.dataRemoval, sites, cleared, contextMenu, bookmarkTarget, permissions, scripts, filters: filters?.snapshot(), locale: context.locale }) };

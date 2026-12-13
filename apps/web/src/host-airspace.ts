@@ -28,7 +28,7 @@ export function useHostAirspace(owner: ActiveWorkspace | undefined, viewport: Re
         const { tabId, covered } = current.current;
         const left = display?.offsetLeft ?? 0, top = display?.offsetTop ?? 0;
         const w = display?.width ?? window.innerWidth;
-        const overlay = covered || !!document.querySelector('dialog[open], [role="listbox"]:not([hidden]), [aria-modal="true"]:not(dialog):not([hidden])');
+        const overlay = covered || !!document.querySelector('dialog[open], [data-occludes-page=true], [role="listbox"]:not([hidden]), [aria-modal="true"]:not(dialog):not([hidden])');
         const rect = overlay ? undefined : viewport.current?.getBoundingClientRect();
         const scale = (window.devicePixelRatio || 1) * (display?.scale || 1);
         const box = rect && { left: rect.left - left, top: rect.top - top, right: rect.right - left, bottom: rect.bottom - top };

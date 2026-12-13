@@ -162,7 +162,7 @@ test('engine grants expire on disable and release both live and late-arriving re
   assert.equal(pages.size, 0);
 });
 
-test('standalone workspace follows SPA changes, owns its tab tree and restores history after hibernation', async () => {
+test('standalone workspace follows SPA changes, remembers the opener and restores history after hibernation', async () => {
   const { transport, pages, commands } = environment();
   const { registry, session, id } = await packaged(transport);
   assert.equal(commands.length, 0);
@@ -217,6 +217,36 @@ test('standalone workspace follows SPA changes, owns its tab tree and restores h
   assert.equal(pages.size, 0);
   await assert.rejects(session.getSnapshot(), /closed/);
   await assert.rejects(registry.openWorkspace(id), /forbidden/);
+});
+
+test('tabs open beside their opener and a closed tab restores its position and history only in its profile', async () => {
+  const { transport, pages } = environment();
+  const { session } = await packaged(transport);
+  const first = await session.executeAction('go', { address: 'example.org/home' }), opener = first.activeTabId!;
+  await session.executeAction('background', { url: 'https://example.org/older' });
+  const second = await session.executeAction('background', { url: 'https://example.org/newer' });
+  assert.equal(second.activeTabId, opener);
+  assert.deepEqual(second.tabs.map(tab => new URL(tab.url).pathname), ['/home', '/newer', '/older']);
+  const start = await session.executeAction('panel', { name: 'new' });
+  assert.equal(start.tabs[1]!.tabId, start.activeTabId);
+  assert.equal(start.controls?.chrome?.activeSheet, 'new');
+  assert.equal(pages.size, 3);
+  const opened = await session.executeAction('go', { address: 'example.org/one' });
+  assert.equal(opened.tabs.length, 4);
+  await session.getSnapshot();
+  pages.get(opened.activeTabId!)!.url = 'https://example.org/two';
+  await session.getSnapshot();
+  await session.executeAction('close', { tabId: opened.activeTabId });
+  const other = await session.executeAction('createProfile', { label: 'Guest' });
+  assert.equal(other.controls?.chrome?.reopenTab?.disabled, true);
+  await session.executeAction('profile', { id: 'default' });
+  const restored = await session.executeAction('reopen');
+  assert.equal(restored.tabs[1]!.tabId, restored.activeTabId);
+  assert.equal(restored.tabs[1]!.url, 'https://example.org/two');
+  assert.equal(restored.controls?.chrome?.reopenTab?.disabled, true);
+  const previous = await session.executeAction('back');
+  assert.equal(previous.tabs[1]!.url, 'https://example.org/one');
+  await session.dispose();
 });
 
 test('subscriptions are opt-in, survive a bad refresh and restore before the first navigation', async () => {
