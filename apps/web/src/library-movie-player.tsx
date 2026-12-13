@@ -1,3 +1,4 @@
+import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
 import { activeMediaSegment, skipSegmentLabel } from '@mediamanager/app-state/timeline';
 import { useForegroundPlayback, type QueueMusic } from '@mediamanager/app-state/music-playback';
@@ -7,7 +8,7 @@ import { matchingTier } from '@mediamanager/app-state/quality-preferences';
 import { retainVideoQuality } from '@mediamanager/app-state/renditions';
 import { attachGroupPlayer, groupTransport } from './library-sync-player';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { probeBrowserPlaybackTypes } from './playback-probe';
 import { playNetworkMovie, type FilePlayback, type NetworkMovie } from './file-player';
 import type { NativePlaybackStatus } from './native-library-playback';
@@ -154,15 +155,11 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     source.retainPlaybackStop(done);
     return done.then(() => true);
   }
-  const escape = useEffectEvent((event: KeyboardEvent) => {
-    const node = stage.current;
-    if (!node || !immersive || event.key !== 'Escape' || event.defaultPrevented || event.isComposing ||
-      [...document.querySelectorAll('dialog[open], [role="listbox"], [aria-modal="true"], [data-player-drawer="open"]')]
-        .some(layer => !layer.contains(node))) return;
-    event.preventDefault();
+  useBackAction('stage', !group && phase !== 'idle' ? () => phase === 'stopping' ? undefined : finish() : undefined);
+  useBackAction(group ? 'modal' : 'immersive', immersive ? () => {
     attempt.current?.player?.setImmersive(false);
     setImmersive(false);
-  });
+  } : undefined);
   useLayoutEffect(() => {
     mounted.current = true;
     release.current = () => { setPhase('idle'); setImmersive(false); return stop(); };
@@ -171,7 +168,6 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       setPhase('idle'); setImmersive(false);
     };
     window.addEventListener('pagehide', leaving);
-    window.addEventListener('keydown', escape);
     let active = true;
     if (autoplay || live || group || movie.type === 'recording') queueMicrotask(() => { if (active) void start(); });
     return () => {
@@ -179,7 +175,6 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       mounted.current = false;
       release.current = null;
       window.removeEventListener('pagehide', leaving);
-      window.removeEventListener('keydown', escape);
       void stop().catch(() => {});
     };
   }, [movie.id, movie.slotId, version, live, source, release, group]);

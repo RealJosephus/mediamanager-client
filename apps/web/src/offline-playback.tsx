@@ -1,3 +1,4 @@
+import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { activeMediaSegment, skipSegmentLabel } from '@mediamanager/app-state/timeline';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
@@ -30,6 +31,8 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
   const player = active.current?.player;
   const segment = activeMediaSegment(item.segments, state.time, state.duration);
   useForegroundPlayback(opening || !!player);
+  useBackAction('stage', back);
+  useBackAction('immersive', immersive ? () => { active.current?.player?.setImmersive(false); setImmersive(false); } : undefined);
 
   useEffect(() => {
     if (!file) return;
@@ -58,12 +61,8 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
   }
   useLayoutEffect(() => {
     const leaving = () => { stop(); setOpening(false); setImmersive(false); setState(s => ({ ...s, paused: true })); };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) { active.current?.player?.setImmersive(false); setImmersive(false); }
-    };
     window.addEventListener('pagehide', leaving);
-    window.addEventListener('keydown', escape);
-    return () => { window.removeEventListener('pagehide', leaving); window.removeEventListener('keydown', escape); stop(); };
+    return () => { window.removeEventListener('pagehide', leaving); stop(); };
   }, [source, file]);
   useEffect(() => {
     if (!player) return;

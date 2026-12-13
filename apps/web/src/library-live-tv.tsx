@@ -1,3 +1,4 @@
+import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { adjacentProgram, channelLabel, guideSections, programTags, programTime, useGuideGrid, useLiveGuide, type LiveGuide, type LiveTvLibrary, type Placement } from '@mediamanager/app-state/live-tv';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceMediaCard, SourceChannelEntry, SourceEpgProgram, SourceRecordingEntry } from '@mediamanager/plugin-sdk';
@@ -46,6 +47,7 @@ function Guide({ source, target, slots, slot, playback, locale, choose, close }:
     else if (confirm) setConfirm(false);
     else if (!guide.back()) close();
   };
+  useBackAction('page', () => { if (!guide.saving) back(); }, 1 + Number(!!(program || timer || channel)) + Number(guide.timersOpen || guide.isRecordings));
   const title = watching ? channelLabel(watching) : recording?.title ?? program?.title ?? timer?.title ??
     (channel ? channelLabel(channel) : t(guide.sectionTitle));
   const selectedChannel = program && guide.channels.find(row => row.id === program.channelId);

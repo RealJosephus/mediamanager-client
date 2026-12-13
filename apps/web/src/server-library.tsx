@@ -1,3 +1,4 @@
+import { BackScope, useBackAction } from '@mediamanager/app-state/back-stack';
 import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { useListNavigation } from '@mediamanager/app-state/playlists';
 import { LibraryPlaylists } from './library-playlists';
@@ -65,7 +66,8 @@ async function refreshVisiblePages<T>(
   }
 }
 
-export function ServerLibrary({ openSource = openLibrarySource, playback, quickStart, files, spaces, connectOnEntry }: {
+export function ServerLibrary({ openSource = openLibrarySource, playback, quickStart, files, spaces, connectOnEntry, foreground = true }: {
+  foreground?: boolean;
   connectOnEntry?: boolean;
   quickStart?: ReactNode;
   files?(): void;
@@ -143,6 +145,14 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   const enabledPlugins = plugins.filter(plugin => plugin.enabled);
   const selectedPlugin = enabledPlugins.find(plugin => plugin.id === selectedPluginId) ?? enabledPlugins[0];
   const connected = slots.length > 0;
+  const keepLibrary = foreground || connected;
+  useEffect(() => {
+    if (foreground && connectOnEntry && !connected) setShowForm(true);
+    if (!foreground) {
+      setAutoplay(false);
+      setMusicOpen(false);
+    }
+  }, [foreground, connectOnEntry]);
   const activeSlot = slots.find(slot => slot.slotId === activeSlotId) ?? slots.find(slot => slot.playable) ?? slots[0];
   const adminSlot = slots.find(slot => slot.slotId === adminSlotId && slot.capabilities.includes('declarativeAdmin'));
   const origin = source.current;
@@ -200,6 +210,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   }, [slots]);
 
   useEffect(() => {
+    if (!keepLibrary) return;
     let active = true;
     let revision = 0;
     let hadConnections = false;
@@ -287,11 +298,11 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
       source.current?.close();
       source.current = null;
     };
-  }, [openSource]);
+  }, [openSource, keepLibrary]);
 
   useEffect(() => {
     const worker = source.current;
-    if (!worker || !visible || busy || movie || book || photosOpen || liveOpen || musicOpen || groupSlotId || downloadSlotId || metadataOnlyItem || !invalidated.size) return;
+    if (!worker || !foreground || !visible || busy || movie || book || photosOpen || liveOpen || musicOpen || groupSlotId || downloadSlotId || metadataOnlyItem || !invalidated.size) return;
     if (section === 'home' && !showId) {
       const timer = setTimeout(() => {
         if ([...invalidated.keys()].some(id => mergedMode || id === activeSlotId)) setRevision(value => value + 1);
@@ -353,7 +364,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
       });
     }, 350);
     return () => { active = false; clearTimeout(timer); };
-  }, [visible, busy, movie, book, photosOpen, liveOpen, musicOpen, groupSlotId, downloadSlotId, metadataOnlyItem, invalidated, mergedView, scopedSlotId, showId, section, seasonId,
+  }, [foreground, visible, busy, movie, book, photosOpen, liveOpen, musicOpen, groupSlotId, downloadSlotId, metadataOnlyItem, invalidated, mergedView, scopedSlotId, showId, section, seasonId,
     search, seriesSearch, bookSearch, visibleRows, mergedMode, activeSlotId]);
 
   useEffect(() => {
@@ -790,6 +801,12 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   </section>;
 
   const challenge = deviceSignIn.challenge;
+  useBackAction('library', !foreground ? undefined : connected && hasPlayableSlot && section !== 'home' ? returnHome
+    : !connected && (pluginsPanelOpen || showForm && quickStart) ? () => {
+      if (pluginsPanelOpen) setPluginsPanelOpen(false);
+      else if (!busy) { setShowForm(false); resetForm(); }
+    } : undefined);
+  useBackAction('confirmation', foreground && challenge ? () => deviceSignIn.cancel() : undefined);
   const connectForm = challenge ? <section className="server-login" aria-label={t('library:deviceSignIn')}>
     {deviceSignIn.image && challenge.qrUrl && <>
       <img alt="Sign-in QR code" width="240" height="240" style={{ maxWidth: '100%', height: 'auto' }}
@@ -824,50 +841,57 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
     </div>
   </form>;
 
+  if (!keepLibrary) return null;
+  const expanded = foreground && musicOpen && musicSlots.length > 0 && !musicPriority.occupied;
+  const panel = foreground && secondary();
+  const covered = !foreground || expanded || !!panel;
   function withMusic(page: ReactNode) {
-    const expanded = musicOpen && musicSlots.length > 0 && !musicPriority.occupied;
-    return <>
+    return <BackScope active={foreground}>
       <ForegroundPlayback.Provider value={musicPriority.claim}>
-        <div hidden={expanded} inert={expanded} style={expanded ? undefined : { display: 'contents' }}>{page}</div>
+        <div hidden={covered} inert={covered} style={covered ? undefined : { display: 'contents' }}>{page}</div>
+        <div hidden={!panel || expanded} inert={expanded} style={panel && !expanded ? { display: 'contents' } : undefined}>{panel}</div>
         {syncApi && origin && groupSlot && sync.room && <Suspense fallback={sync.visible ? <p role="status">{t('library:loading')}</p> : null}>
-          <LibrarySyncPlay key={groupSlot.slotId} slot={groupSlot} source={origin} playback={playback} occupied={playing || liveOpen || !!downloadSlotId}
+          <LibrarySyncPlay key={groupSlot.slotId} slot={groupSlot} source={origin} playback={playback} occupied={!foreground || playing || liveOpen || !!downloadSlotId}
             seed={movie?.slotId === groupSlot.slotId && !movie.missing ? movie : undefined} close={sync.hide}
-            visible={sync.visible} api={syncApi} room={sync.room} />
+            visible={foreground && sync.visible} api={syncApi} room={sync.room} />
         </Suspense>}
       </ForegroundPlayback.Provider>
-      {source.current && musicSlots.length > 0 && <Suspense fallback={musicOpen ? <p role="status">{t('library:loading')}</p> : null}>
+      {foreground && source.current && musicSlots.length > 0 && <Suspense fallback={musicOpen ? <p role="status">{t('library:loading')}</p> : null}>
         <LibraryMusic lists={lists} target={musicTarget} consumed={() => setMusicTarget(undefined)} source={source.current} slots={musicSlots} currentSlot={activeSlotId} playback={playback}
           expanded={musicOpen} expand={setMusicOpen} occupied={musicPriority.occupied} />
       </Suspense>}
-      {lists.route && lists.account && source.current && !sourcesOpen &&
+      {foreground && lists.route && lists.account && source.current && !sourcesOpen &&
         (lists.route.itemIds || !expanded && !book && !movie && !series && !photosOpen && !liveOpen && !downloadSlotId && !adminSlot && !sync.visible) &&
         <LibraryPlaylists key={JSON.stringify([lists.route.slot, lists.route.id, lists.route.itemIds, lists.account.model.revision])}
           account={lists.account} client={source.current.playlists} navigation={lists} route={lists.route}
           busy={busy} problem={error ? t(error) : undefined} open={entry => openCard(entry, 'open', null)} />}
-    </>;
+    </BackScope>;
   }
-  if (adminSlot && source.current) return withMusic(<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
-    <LibraryAdmin revision={adminRevisions.get(adminSlot.slotId)} key={adminSlot.slotId} slot={adminSlot} source={source.current} locale={locale} close={() => setAdminSlotId(undefined)} />
-  </Suspense>);
+  function secondary() {
+    if (adminSlot && source.current) return (<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
+      <LibraryAdmin revision={adminRevisions.get(adminSlot.slotId)} key={adminSlot.slotId} slot={adminSlot} source={source.current} locale={locale} close={() => setAdminSlotId(undefined)} />
+    </Suspense>);
 
-  if (downloadSlot && source.current) return withMusic(<LibraryDownloads playback={playback} key={downloadSlot.slotId} source={source.current}
-    slots={downloadSlots} slot={downloadSlot} choose={setDownloadSlotId} startFailed={failedDownloadSlot === downloadSlot.slotId}
-    close={() => { setDownloadSlotId(undefined); setFailedDownloadSlot(undefined); }} />);
+    if (downloadSlot && source.current) return (<LibraryDownloads playback={playback} key={downloadSlot.slotId} source={source.current}
+      slots={downloadSlots} slot={downloadSlot} choose={setDownloadSlotId} startFailed={failedDownloadSlot === downloadSlot.slotId}
+      close={() => { setDownloadSlotId(undefined); setFailedDownloadSlot(undefined); }} />);
 
-  if (book && source.current) return withMusic(<section className="server-library">
-    <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
-      <BookReader key={book.slotId + ':' + book.id} book={book} source={source.current} release={release}
-        back={() => setBook(undefined)} />
-    </Suspense>
-  </section>);
+    if (book && source.current) return (<section className="server-library">
+      <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
+        <BookReader key={book.slotId + ':' + book.id} book={book} source={source.current} release={release}
+          back={() => setBook(undefined)} />
+      </Suspense>
+    </section>);
 
-  if (liveOpen && source.current && liveSlots.length) return withMusic(<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
-    <LibraryLiveTv source={source.current} playback={playback} slots={liveSlots} currentSlot={liveTarget?.slot.slotId ?? activeSlotId}
-      target={liveTarget?.card} locale={locale} close={() => { setLiveTarget(undefined); setLiveOpen(false); }} />
-  </Suspense>);
-  if (photosOpen && source.current && photoSlots.length) return withMusic(<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
-    <LibraryPhotos source={source.current} slots={photoSlots} currentSlot={activeSlotId} close={() => setPhotosOpen(false)} />
-  </Suspense>);
+    if (liveOpen && source.current && liveSlots.length) return (<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
+      <LibraryLiveTv source={source.current} playback={playback} slots={liveSlots} currentSlot={liveTarget?.slot.slotId ?? activeSlotId}
+        target={liveTarget?.card} locale={locale} close={() => { setLiveTarget(undefined); setLiveOpen(false); }} />
+    </Suspense>);
+    if (photosOpen && source.current && photoSlots.length) return (<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
+      <LibraryPhotos source={source.current} slots={photoSlots} currentSlot={activeSlotId} close={() => setPhotosOpen(false)} />
+    </Suspense>);
+    return null;
+  }
   const tools = <div className="library-nav">
     {mediaSlots.length > 0 && <>
       <button className="secondary" disabled={busy} onClick={() => browseMovies(search, 0, false)}>{t('library:allMovies')}</button>
@@ -885,7 +909,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
   const downloads = !groupPlaying && downloadSlots.length ? () => setDownloadSlotId((downloadSlots.find(slot => slot.slotId === activeSlotId) ?? downloadSlots[0])!.slotId) : undefined;
   const detail = !!movie || !!series || !!metadataOnlyItem;
   const inHome = section === 'home' && hasPlayableSlot;
-  return withMusic(<section className={'server-library' + (connected && !detail ? ' catalog-shell' : '')} aria-busy={busy}>
+  return withMusic(<section className={'server-library' + (connected && !detail && !covered ? ' catalog-shell' : '')} aria-busy={busy}>
     {!connected && !showForm ? <div className="welcome">
       {!busy && <h1>{t('home:welcome')}</h1>}
       <div className="welcome-options">{quickStart}
@@ -911,7 +935,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
       {connectForm}
     </> : <>
       {source.current && <div hidden={detail}>
-        <LibraryHomeScreen roomStatus={roomStatus} lists={lists} home={home} source={source.current} merged={mergedMode} active={inHome} busy={busy} tools={tools}
+        <LibraryHomeScreen key={mergedMode ? 'merged' : activeSlotId} covered={covered || detail} roomStatus={roomStatus} lists={lists} home={home} source={source.current} merged={mergedMode} active={inHome} busy={busy} tools={tools}
           openCard={openCard} download={downloads} files={files} spaces={spaces} live={!groupPlaying && liveSlots.length ? () => setLiveOpen(true) : undefined}
           reconnect={reauthenticate} retry={() => void run(async active => {
             await active.call('restorePersistedState'); return active.call('connectionOverview');
@@ -920,7 +944,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
           sources={() => { setSourcesOpen(open => !open); setAddingSource(false); resetForm(); }} />
       </div>}
       {notice && <p role="status">{notice}</p>}
-      {sourcesOpen && <Modal title={t('library:sources')} className="profile-modal"
+      {!covered && sourcesOpen && <Modal title={t('library:sources')} className="profile-modal"
         onCancel={() => { if (!busy) { setSourcesOpen(false); setAddingSource(false); resetForm(); } }}>
         <section className="sources-panel" aria-label={t('library:sources')}>
         <div className="sources-panel-header">
@@ -1078,7 +1102,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
         {section === 'nextUp' && nextUpPage?.next != null && <button className="secondary" disabled={busy}
           onClick={() => browseNextUp(nextUpPage.next!)}>{t('library:loadMoreNextUp')}</button>}
       </div>
-      {detail && <DetailSheet depth={1 + trail.length + Number(!!series && !!movie)} name={movie?.title ?? series?.title ?? metadataOnlyItem?.title ?? ''} busy={busy}
+      {!covered && detail && <DetailSheet depth={1 + trail.length + Number(!!series && !!movie)} name={movie?.title ?? series?.title ?? metadataOnlyItem?.title ?? ''} busy={busy}
         tools={<>{roomStatus}<button className="secondary profile-pill" aria-haspopup="dialog"
           aria-label={t('library:sources') + ' (' + slots.length + ')'}
           onClick={() => { setSourcesOpen(true); setAddingSource(false); resetForm(); }}>

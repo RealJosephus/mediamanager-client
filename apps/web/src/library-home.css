@@ -198,3 +198,5 @@ dialog.modal.profile-modal, dialog.modal.home-settings { width: min(780px, 96vw)
 @media (max-width: 1023px) {
   .home-bar > button.room-status { max-width: 50vw; margin-inline-end: auto; }
 }
+
+.app:has(.admin-panel, .book-reader) > .top[data-shell=true] { display: none; }

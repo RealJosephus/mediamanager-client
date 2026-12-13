@@ -68,7 +68,7 @@ export function CardButton({ entry, actions, shape, compact }: {
       if (!options || dialog || busy) return;
       event.preventDefault(); trigger.current?.focus(); show();
     }}>
-    <button className="card-link" data-slide={card.kind === 'photo' ? cardKey(entry) : undefined} type="button" ref={trigger} disabled={busy}
+    <button className="card-link" data-item-key={cardKey(entry)} data-slide={card.kind === 'photo' ? cardKey(entry) : undefined} type="button" ref={trigger} disabled={busy}
       onFocus={() => preview?.(entry)} onBlur={() => preview?.()} onPointerEnter={event => {
         if (event.pointerType === 'mouse') preview?.(entry);
       }} onPointerLeave={() => preview?.()} onClick={() => activate('open')}>

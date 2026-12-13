@@ -1,3 +1,4 @@
+import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { usePreference } from '@mediamanager/app-state/preferences';
 import { pageSpread, readingColors, type ReadingTheme } from '@mediamanager/app-state/reading';
 import { useReaderDisplay } from './reader-display';
@@ -255,6 +256,11 @@ export default function BookReader({ book, source, release, back }: {
     try { await close(); } catch { /* The position is still retained by the source's local storage. */ }
     if (mounted.current) back();
   }
+  useBackAction('stage', () => !exiting ? exit() : undefined);
+  useBackAction('immersive', expanded ? toggle : undefined);
+  useBackAction('confirmation', prompt ? () => {
+    prompt.reject(new Error('PDF password cancelled')); promptRef.current = undefined; setPrompt(undefined);
+  } : undefined);
   const toc: { value: string; label: string }[] = [];
   function collect(entries: EpubReader['toc'], depth = 0) {
     for (const entry of entries) {

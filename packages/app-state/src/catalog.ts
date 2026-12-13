@@ -86,7 +86,7 @@ function shuffled(values: readonly CatalogCard[]) {
   return entries;
 }
 
-export function useCatalogPages(client: HomeClient, home: LibraryHome, route: CatalogRoute, options: CatalogConditions) {
+export function useCatalogPages(client: HomeClient, home: LibraryHome, route: CatalogRoute, options: CatalogConditions, foreground = true) {
   const targets = libraryTargets(route, home, options);
   const [revision, retry] = useState(0);
   const key = JSON.stringify([route, options, revision, home.key]);
@@ -129,8 +129,8 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     return () => { live.current = false; };
   }, [active]);
   useEffect(() => {
-    for (const target of targets) if (!active.has(target.id)) request(target);
-  }, [sources, active]);
+    if (foreground) for (const target of targets) if (!active.has(target.id)) request(target);
+  }, [sources, active, foreground]);
   const result = useMemo(() => {
     const known = new Map<string, CatalogCard>(), pending: Target[] = [], failed: Target[] = [], more: Target[] = [], previous: Target[] = [];
     for (const target of targets) {

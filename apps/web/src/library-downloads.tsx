@@ -1,3 +1,4 @@
+import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { i18n } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -79,6 +80,7 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
     setError(false);
     void work.catch(() => { if (active.current) setError(true); }).finally(() => { if (active.current) void refresh(); });
   }
+  useBackAction('page', close);
   if (playing) return <OfflinePlayback playback={playback} file={playing.file} item={playing.item} source={source} back={() => setPlaying(undefined)} />;
   const status = { downloading: 'library:downloading', preparing: 'library:downloadPreparing', paused: 'library:downloadPaused',
     ready: 'library:downloadReady', failed: 'library:downloadFailed' } as const;

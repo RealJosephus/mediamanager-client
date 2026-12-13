@@ -1,3 +1,4 @@
+import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -113,39 +114,35 @@ export function NativePlayerApp() {
     try { await panelCommand<Status>('fullscreen', { enabled }); setImmersive(enabled); }
     catch (reason) { setError(String(reason)); }
   }, []);
-  useEffect(() => {
-    if (!immersive) return;
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) void full(false);
-    };
-    window.addEventListener('keydown', escape);
-    return () => window.removeEventListener('keydown', escape);
-  }, [immersive, full]);
+  useBackAction('files', libraryOpen === false && !workspace ? () => enterLibrary(false) : undefined);
+  useBackAction('stage', !libraryOpen && state.title && !workspace ? () => command('stop') : undefined);
+  useBackAction('immersive', immersive ? () => full(false) : undefined);
+  useBackAction('drawer', settingsOpen ? () => setSettingsOpen(false) : undefined);
   const insets = state.safeAreaPixels;
   const scale = window.devicePixelRatio;
   const safeArea = insets && {
     '--host-top': (insets.top / scale) + 'px', '--host-right': (insets.right / scale) + 'px',
     '--host-bottom': (insets.bottom / scale) + 'px', '--host-left': (insets.left / scale) + 'px',
   } as CSSProperties;
-  async function enterLibrary() {
+  async function enterLibrary(connect = true) {
     setSwitching(true);
     try {
       if (immersive) await full(false);
       await leaveLocalStage();
       setState(previous => ({ title: null, time: 0, duration: 0, paused: true, ended: false, safeAreaPixels: previous.safeAreaPixels }));
-      setConnectOnEntry(true);
+      setConnectOnEntry(connect);
       setLibraryOpen(true);
     } catch (reason) { setError(String(reason)); }
     finally { setSwitching(false); }
   }
-  if (workspace && catalog) return <WorkspaceStage catalog={catalog} pluginId={workspace} style={safeArea}
-    onLeave={() => setWorkspace(undefined)} />;
   if (libraryOpen === undefined) return <main className="native-stage" aria-busy="true"><Brand /></main>;
-  if (libraryOpen) return <main className="app native-library" style={safeArea}>
+  const libraryActive = libraryOpen && !workspace;
+  return <>
+  <main className="app native-library" hidden={!libraryActive} inert={!libraryActive} style={libraryActive ? safeArea : { display: 'none' }}>
     <header className="top" data-shell="true"><Brand />
       <button className="secondary" onClick={() => setLibraryOpen(false)}>{t('player:localPlayback')}</button>
     </header>
-    <ServerLibrary connectOnEntry={connectOnEntry} openSource={openNativeLibrary} playback={nativeLibraryPlayback} files={() => setLibraryOpen(false)}
+    <ServerLibrary foreground={libraryActive} connectOnEntry={connectOnEntry} openSource={openNativeLibrary} playback={nativeLibraryPlayback} files={() => setLibraryOpen(false)}
       spaces={catalog && entries.length ? <WorkspaceMenu catalog={catalog} disabled={switching} entries={entries}
         open={setWorkspace} onChange={setEntries} onError={setError} /> : undefined}
       quickStart={<section><Icon name="folder" size={40} /><h2>{t('home:quick')}</h2><p>{t('home:local')}</p>
@@ -159,8 +156,9 @@ export function NativePlayerApp() {
         }}>{t('player:openFile')}</button>
         {error && <p role="alert" className="error">{error}</p>}
       </section>} />
-  </main>;
-  return <main className={'native-stage' + (inactive ? ' inactive' : '')} style={safeArea} ref={stage}
+  </main>
+  {workspace && catalog ? <WorkspaceStage catalog={catalog} pluginId={workspace} style={safeArea}
+    onLeave={() => setWorkspace(undefined)} /> : !libraryOpen && <main className={'native-stage' + (inactive ? ' inactive' : '')} style={safeArea} ref={stage}
     inert={state.immersiveActive} aria-label={t('player:mediaPlayer')}>
     <header className="native-header">
       {state.title ? <h1 title={state.title}>{state.title}</h1> : <Brand />}
@@ -200,5 +198,6 @@ export function NativePlayerApp() {
     {state.title && <Transport wake={wake} state={state} mediaId={state.trackRevision || state.documentRevision || state.title}
       chapters={media?.chapters} immersive={immersive} onToggle={() => void toggle()}
       onSeek={seconds => void command('seek', { seconds })} onFull={() => void full(!immersive)} onStop={() => void command('stop')} />}
-  </main>;
+  </main>}
+  </>;
 }

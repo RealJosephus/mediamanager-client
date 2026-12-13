@@ -1,3 +1,4 @@
+import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { usePhotoLibrary, type LoadPhotos } from '@mediamanager/app-state/photos';
 import { useMessages } from '@mediamanager/i18n/react';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
@@ -23,6 +24,10 @@ function PhotoGrid({ slot, slots, load, choose, close }: {
   const [draft, setDraft] = useState('');
   const grid = useRef<HTMLUListElement>(null);
 
+  useBackAction('page', () => {
+    if (gallery.title) { setDraft(''); gallery.backAlbum(); }
+    else close();
+  }, gallery.title ? 2 : 1);
   return <section className="server-library">
     {gallery.selection && <PhotoLightbox feed={gallery.feed} first={gallery.selection} close={(key, index) => {
       gallery.select(undefined); restoreThumbnail(grid.current, key, index);

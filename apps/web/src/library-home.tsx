@@ -1,3 +1,5 @@
+import { useBackAction } from '@mediamanager/app-state/back-stack';
+import { RetainedPage } from './retained-page';
 import { homePhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
 import { cardKey, type CatalogCard, type CatalogView, type LibraryHome, type ReadyHomeRow } from '@mediamanager/app-state/home';
@@ -15,7 +17,7 @@ import type { ConnectionSlot } from './library-source';
 import './library-home.css';
 
 type Props = Omit<CatalogActions, 'refresh'> & {
-  home: LibraryHome; active: boolean; tools: ReactNode; roomStatus?: ReactNode; spaces?: ReactNode; profile: string; count: number;
+  home: LibraryHome; active: boolean; covered: boolean; tools: ReactNode; roomStatus?: ReactNode; spaces?: ReactNode; profile: string; count: number;
   files?(): void; live?(): void; onHome(): void; retry(): void; sources(): void;
   manage(id: string): void; reconnect(slot: ConnectionSlot): void;
 };
@@ -93,7 +95,7 @@ function HomeStrip({ row, actions, home }: { row: ReadyHomeRow; actions: Catalog
   if (section.kind === 'downloads') return actions.download && <button className="secondary" onClick={actions.download}>{title}</button>;
   if (section.kind === 'information') return <section className="home-row"><h2 dir="auto">{title}</h2><p dir="auto">{section.text}</p></section>;
   if (row.pending.length && !entries.length && !row.failed.length) return <HomeSkeleton structure={[section.viewType]} />;
-  return <section className="home-row">
+  return <section className="home-row" data-row-key={section.id}>
     {section.viewType === 'spotlight' && entries.length ? <Spotlight items={entries} actions={actions} /> : <>
       <header><h2 dir="auto">{title}</h2><div className="row-arrows">
         {edges.back && <button aria-label={t('home:previous')} onClick={() => page(-1)}><Icon name="back" /></button>}
@@ -152,12 +154,21 @@ export function LibraryHomeScreen(props: Props) {
   const [drawer, showDrawer] = useState(false), [settings, edit] = useState(false);
   const [photo, viewPhoto] = useState<{ entry: CatalogCard; row: Element | null }>();
   const [path, setPath] = useState<CatalogRoute[]>([]);
+  const foreground = active && !props.covered;
+  const pop = () => setPath(previous => previous.slice(0, -1));
+  useBackAction('library', active ? pop : undefined, path.length);
   const [wide, setWide] = useState(() => innerWidth >= 1280);
   const pin = usePreference(source, 'drawer_pinned', 'false'), hero = usePreference(source, 'hero_enabled', 'false');
   const docked = wide && pin.value === 'true';
   const root = useRef<HTMLDivElement>(null);
   const [scrolled, setScrolled] = useState(false);
-  const search = () => { props.onHome(); setPath([{ type: 'search' }]); showDrawer(false); };
+  const search = () => {
+    if (foreground && path.at(-1)?.type === 'search') {
+      document.querySelector<HTMLInputElement>('.catalog-search input:not([hidden] *)')?.focus();
+      return;
+    }
+    props.onHome(); setPath([{ type: 'search' }]); showDrawer(false);
+  };
   useEffect(() => {
     const media = matchMedia('(min-width: 1280px)');
     const change = () => setWide(media.matches);
@@ -169,12 +180,10 @@ export function LibraryHomeScreen(props: Props) {
   }, []);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]') ||
+      if (event.defaultPrevented || event.isComposing || props.covered || document.querySelector('dialog[open]') ||
           root.current?.closest('[hidden]') || (event.target as Element)?.closest?.('input,textarea,[contenteditable=true]')) return;
-      if (home.accounts.length && (event.key === '/' || (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k')) {
+      if (home.accounts.length && !event.altKey && !event.shiftKey && (event.key === '/' && !event.ctrlKey && !event.metaKey || (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k')) {
         event.preventDefault(); search();
-      } else if (active && path.length && event.key === 'Escape') {
-        event.preventDefault(); setPath(previous => previous.slice(0, -1));
       }
     };
     window.addEventListener('keydown', key);
@@ -252,15 +261,15 @@ export function LibraryHomeScreen(props: Props) {
       <button className="secondary" disabled={props.busy} onClick={props.retry}>{t('home:retry')}</button>
       <button className="secondary" disabled={props.busy} onClick={() => props.reconnect(slot)}>{t('home:reconnect')}</button>
     </div>)}
-    {active && <div className="home-body">
-      <div hidden={!!path.length}>
+    <div className="home-body" hidden={!active}>
+      <RetainedPage active={foreground && !path.length}>
         <HomeContent key={home.key} home={home} actions={actions} hero={hero.value === 'true'} edit={() => edit(true)}
           open={libraryButton} manage={props.manage} />
-      </div>
-      {path.map((route, i) => <div key={i} hidden={i !== path.length - 1}>
-        <CatalogScreen route={route} home={home} actions={actions} pinned={docked} back={() => setPath(path.slice(0, -1))} />
-      </div>)}
+      </RetainedPage>
+      {path.map((route, i) => <RetainedPage key={JSON.stringify([i, route])} active={foreground && i === path.length - 1}>
+        <CatalogScreen route={route} home={home} actions={actions} pinned={docked} foreground={foreground && i === path.length - 1} back={pop} />
+      </RetainedPage>)}
       {settings && home.template && <HomeSettings hero={hero} home={home} source={source} close={() => edit(false)} />}
-    </div>}
+    </div>
   </div>;
 }

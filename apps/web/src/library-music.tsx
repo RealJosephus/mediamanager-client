@@ -1,3 +1,4 @@
+import { useBackAction } from '@mediamanager/app-state/back-stack';
 import type { useListNavigation } from '@mediamanager/app-state/playlists';
 import type { CatalogCard } from '@mediamanager/app-state/home';
 import { musicShelfLabel, useMusicLibrary, type MusicLibraryApi } from '@mediamanager/app-state/music';
@@ -57,6 +58,9 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
     consumed();
   }, [expanded, target, library.slot.slotId, library.queueReady]);
 
+  useBackAction('page', expanded && !occupied
+    ? listening.readingLyrics ? listening.closeLyrics : library.nested ? library.back : listening.minimize
+    : undefined, 1 + Number(library.nested) + Number(listening.readingLyrics));
   if (occupied || (!expanded && !current)) return null;
   return <>
     {expanded && <section className="server-library music-library" onKeyDown={event => event.stopPropagation()}>

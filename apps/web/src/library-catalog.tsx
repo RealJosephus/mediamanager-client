@@ -16,7 +16,8 @@ type Filters = NonNullable<SourceLibraryRequest['filters']>;
 const alphabet = [...'#ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
 const sizes = ['large', 'medium', 'small'] as const;
 
-export function CatalogScreen({ route, home, actions, pinned, back }: {
+export function CatalogScreen({ route, home, actions, pinned, back, foreground }: {
+  foreground: boolean;
   route: CatalogRoute; home: LibraryHome; actions: CatalogActions; pinned: boolean; back(): void;
 }) {
   const t = useMessages(), search = route.type === 'search';
@@ -38,7 +39,7 @@ export function CatalogScreen({ route, home, actions, pinned, back }: {
   const timer = useRef<number>(undefined), composing = useRef(false), anchor = useRef<{ id: string; top: number }>(undefined);
   const invalidLink = search && /(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(term);
   const groups = [...new Set(home.accounts.flatMap(a => a.model.search?.groups ?? []))];
-  const pages = useCatalogPages(actions.source.home, home, route, { tab, sort, descending, filters, group, text: term, limit: 48, letter });
+  const pages = useCatalogPages(actions.source.home, home, route, { tab, sort, descending, filters, group, text: term, limit: 48, letter }, foreground);
   const singular = pages.single;
   const indexVisible = !search && !actions.merged && !pages.mixed && sort === 'title' && dimensions.height > 500 &&
     !!singular?.alphabet && ((singular.total ?? 0) > 30 || !!letter);
@@ -53,18 +54,18 @@ export function CatalogScreen({ route, home, actions, pinned, back }: {
   useEffect(() => {
     const onResize = () => measure({ width: innerWidth, height: innerHeight });
     window.addEventListener('resize', onResize);
-    if (search) input.current?.focus();
+    if (search && foreground) input.current?.focus();
     return () => { clearTimeout(timer.current); window.removeEventListener('resize', onResize); };
   }, []);
   useEffect(() => {
     const end = next.current;
-    if (!end || loading || pages.mixed || photo) return;
+    if (!end || loading || pages.mixed || photo || !foreground) return;
     const observer = new IntersectionObserver(([entry]) => {
       if (entry?.isIntersecting && end.getClientRects().length) pages.loadMore();
     }, { rootMargin: '0px 0px 300px' });
     observer.observe(end);
     return () => observer.disconnect();
-  }, [pages.entries.length, pages.key, loading, pages.mixed, pages.more.length, photo]);
+  }, [pages.entries.length, pages.key, loading, pages.mixed, pages.more.length, photo, foreground]);
   function rememberAnchor() {
     const card = [...items.current?.querySelectorAll<HTMLElement>('[data-card]') ?? []].find(item => item.getBoundingClientRect().bottom > 80);
     if (card?.dataset.card) anchor.current = { id: card.dataset.card, top: card.getBoundingClientRect().top };
@@ -164,7 +165,7 @@ export function CatalogScreen({ route, home, actions, pinned, back }: {
       </nav>}
     </>}
     {pages.previous.length > 0 && <button className="secondary" onClick={() => { rememberAnchor(); pages.loadPrevious(); }}>{t('home:previous')}</button>}
-    {invalidLink ? <p role="alert">{t('catalog:unsupportedLink')}</p> : <div className="catalog-grid" ref={items} style={{
+    {invalidLink ? <p role="alert">{t('catalog:unsupportedLink')}</p> : <div className="catalog-grid" aria-busy={loading} ref={items} style={{
       '--columns': columns, '--user-cards-size-adjust': size, paddingInlineEnd: geometry.indexRail,
     } as CSSProperties}>
       {pages.entries.map(entry => <div data-card={cardKey(entry)} key={cardKey(entry)}>

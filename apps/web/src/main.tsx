@@ -1,3 +1,4 @@
+import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { connectBackNavigation } from './back-navigation';
 import { renderDesignTokenStylesheet } from '@mediamanager/design-tokens';
 import { i18n, textDirection } from '@mediamanager/i18n';
@@ -85,11 +86,13 @@ function PlayerApp() {
     const timer = window.setInterval(update, 200);
     return () => clearInterval(timer);
   }, [phase]);
-  useEffect(() => {
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented) setImmersive(false); };
-    addEventListener('keydown', escape);
-    return () => { removeEventListener('keydown', escape); operation.current?.abort(); void session.current?.destroy(); };
-  }, []);
+  useEffect(() => () => { operation.current?.abort(); void session.current?.destroy(); }, []);
+  useBackAction('files', !libraryOpen ? () => { setConnectOnEntry(false); setLibraryOpen(true); } : undefined);
+  useBackAction('stage', !libraryOpen && phase !== 'idle' ? () => stop() : undefined);
+  useBackAction('immersive', immersive ? () => {
+    session.current?.setImmersive(false);
+    setImmersive(false);
+  } : undefined);
 
   async function start(source?: AssociatedAudioFile<File>, resume?: ReturnType<typeof resumeState>, allAudioTracks = false,
     previous?: PreviousAudioSource) {
@@ -204,13 +207,13 @@ function PlayerApp() {
     <input type="file" ref={folder} multiple {...{ webkitdirectory: '' }} className="hidden" aria-label={t('player:mediaFolder')}
       onChange={e => { if (e.target.files) choose(e.target.files, true); e.target.value = ''; }} />
     <main>
-      {libraryOpen && <ServerLibrary connectOnEntry={connectOnEntry} files={() => setLibraryOpen(false)} quickStart={<section>
+      <ServerLibrary foreground={libraryOpen} connectOnEntry={connectOnEntry} files={() => setLibraryOpen(false)} quickStart={<section>
         <Icon name="folder" size={40} /><h2>{t('home:quick')}</h2><p>{t('player:dropMedia')}</p>
         <button className="primary" onClick={() => picker.current?.click()}>{t('player:chooseFiles')}</button>
         <button className="secondary" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
         {file && <button className="secondary" onClick={() => setLibraryOpen(false)} dir="auto">{file.name}</button>}
         {error && <p role="alert" className="error">{error}</p>}
-      </section>} />}
+      </section>} />
       {!libraryOpen && !file && <section className="empty">
         <div className="empty-symbol"><Icon name="film" /></div>
         <h1>{t('player:localPlayback')}</h1>
