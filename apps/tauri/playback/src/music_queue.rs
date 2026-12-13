@@ -48,7 +48,13 @@ impl<S> NativePlayer<S> {
 
     /// Keep a single authorized successor. An empty address withdraws it.
     /// Use mpv's entry identity, not the URL: two occurrences can share a URL.
-    pub fn queue_music(&self, revision: u64, address: &str, gain_db: f64) -> Result<(), String> {
+    pub fn queue_music(
+        &self,
+        revision: u64,
+        address: &str,
+        gain_db: f64,
+        source_plugin_id: &str,
+    ) -> Result<(), String> {
         let filter = normalization(gain_db)?;
         self.drain_events();
         if revision == 0
@@ -81,7 +87,6 @@ impl<S> NativePlayer<S> {
                 #[cfg(target_os = "android")]
                 self.apply_android_carrier(false)?;
                 self.command(&["set", "gapless-audio", "yes"])?;
-                self.command(&["set", "prefetch-playlist", "yes"])?;
                 self.command(&["set", "replaygain-clip", "no"])?;
                 self.command(&["set", "replaygain", "track"])?;
                 if let Some(graph) = filter.as_ref().filter(|_| next.is_none()) {
@@ -110,6 +115,20 @@ impl<S> NativePlayer<S> {
         // Per-entry options take effect before mpv submits even the first
         // samples to its gapless output, and are reset when this entry ends.
         let mut options = String::from("vid=no,aid=auto,sid=no,start=0,audio-delay=0,sub-delay=0");
+        let next_agent = super::media_user_agent(source_plugin_id);
+        if let Some(agent) = next_agent {
+            options.push_str(&format!(",user-agent={agent}"));
+        }
+        // mpv can open the successor before applying its per-file options.
+        // Prefetch only when the current request already uses the right UA.
+        let default_agent = self.property(c"option-info/user-agent/default-value");
+        let expected = next_agent.or(default_agent.as_deref());
+        let prefetch = expected.is_some() && self.property(c"user-agent").as_deref() == expected;
+        self.command(&[
+            "set",
+            "prefetch-playlist",
+            if prefetch { "yes" } else { "no" },
+        ])?;
         if let Some(graph) = filter {
             options.push_str(&format!(",replaygain=no,af-add={graph}"));
         }

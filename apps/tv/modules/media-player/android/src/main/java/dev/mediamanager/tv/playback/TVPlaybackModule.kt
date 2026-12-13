@@ -81,7 +81,7 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
         return state.toString()
     }
 
-    fun openNetwork(url: String, title: String, position: Double, paused: Boolean, protectedContent: Boolean, referrer: String) {
+    fun openNetwork(url: String, title: String, position: Double, paused: Boolean, protectedContent: Boolean, referrer: String, sourcePluginId: String) {
         playback.stop()
         current = null
         openError = null
@@ -92,7 +92,7 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
             "Invalid network video address"
         }
         require(position.isFinite() && position >= 0.0) { "Invalid playback position" }
-        playback.openNetwork(url, title, position, paused, protectedContent, referrer)
+        playback.openNetwork(url, title, position, paused, protectedContent, referrer, sourcePluginId)
         current = url
     }
 
@@ -148,8 +148,8 @@ class TVPlaybackModule : Module() {
         View(TVPlaybackView::class) {
             Events("onSurfaceAttached")
             Prop("source") { view: TVPlaybackView, uri: String? -> view.open(uri) }
-            AsyncFunction("openNetwork") { view: TVPlaybackView, url: String, title: String, position: Double, paused: Boolean, protectedContent: Boolean, referrer: String ->
-                view.openNetwork(url, title, position, paused, protectedContent, referrer)
+            AsyncFunction("openNetwork") { view: TVPlaybackView, url: String, title: String, position: Double, paused: Boolean, protectedContent: Boolean, referrer: String, sourcePluginId: String ->
+                view.openNetwork(url, title, position, paused, protectedContent, referrer, sourcePluginId)
             }
             AsyncFunction("updateForegroundMask") { view: TVPlaybackView, revision: Long, update: String ->
                 view.playback.updateForegroundMask(revision, update)
@@ -174,8 +174,8 @@ class TVPlaybackModule : Module() {
                 view.playback.selectLibraryVideo(revision, url)
             }
 
-            AsyncFunction("queueMusic") { view: TVPlaybackView, revision: Long, url: String, gainDb: Double ->
-                view.playback.queueMusic(revision, url, gainDb)
+            AsyncFunction("queueMusic") { view: TVPlaybackView, revision: Long, url: String, gainDb: Double, sourcePluginId: String ->
+                view.playback.queueMusic(revision, url, gainDb, sourcePluginId)
             }
             AsyncFunction("loadLibraryAudio") { view: TVPlaybackView, revision: Long, url: String ->
                 view.playback.loadLibraryAudio(revision, url)

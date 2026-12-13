@@ -9,6 +9,7 @@ fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../packages/plugins");
     println!("cargo:rerun-if-changed={}", root.display());
     let mut files = Vec::new();
+    let mut agents = Vec::new();
     for dir in fs::read_dir(root).unwrap() {
         let dir = dir.unwrap().path();
         let path = dir.join("manifest.json");
@@ -16,6 +17,20 @@ fn main() {
             continue;
         }
         let manifest: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        if let Some(agent) = manifest.get("nativeMediaUserAgent") {
+            let id = manifest["id"].as_str().unwrap();
+            assert_eq!(manifest["slot"], "source");
+            assert_eq!(dir.file_name().unwrap().to_str(), Some(id));
+            let agent = agent.as_str().unwrap();
+            // Only a single, literal mpv option may be compiled into a source profile.
+            assert!((1..=200).contains(&agent.len()));
+            assert!(
+                agent
+                    .bytes()
+                    .all(|c| { c.is_ascii_alphanumeric() || b" ._();/-".contains(&c) })
+            );
+            agents.push(format!("({id:?}, {agent:?}),"));
+        }
         if manifest["slot"] != "video-shader" {
             continue;
         }
@@ -47,6 +62,16 @@ fn main() {
         }
     }
     files.sort();
-    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("video_shaders.rs");
-    fs::write(out, format!("&[\n{}\n]", files.join("\n"))).unwrap();
+    agents.sort();
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    fs::write(
+        out.join("video_shaders.rs"),
+        format!("&[\n{}\n]", files.join("\n")),
+    )
+    .unwrap();
+    fs::write(
+        out.join("media_agents.rs"),
+        format!("&[\n{}\n]", agents.join("\n")),
+    )
+    .unwrap();
 }

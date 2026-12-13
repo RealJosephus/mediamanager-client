@@ -1,6 +1,7 @@
 {
   "id": "source-emby",
   "name": "Emby Server",
+  "nativeMediaUserAgent": "Emby/3.5.82 (Linux;Android 13) AndroidXMedia3/1.11.1",
   "version": "1.0.0",
   "slot": "source",
   "requestHeaders": ["x-application", "x-connect-usertoken", "x-emby-authorization", "x-emby-token"],

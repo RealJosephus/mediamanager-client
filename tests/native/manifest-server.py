@@ -13,15 +13,30 @@ root = Path(os.environ["NATIVE_MANIFEST_FIXTURES"])
 assets = {"/" + path.name: path for path in root.iterdir() if path.is_file()}
 assets["/channel"] = assets["/master.m3u8"]
 assets["/manifest"] = assets["/master.mpd"]
+assets["/redirect.flac"] = assets["/first.flac"]
+emby = "Emby/3.5.82 (Linux;Android 13) AndroidXMedia3/1.11.1"
+jellyfin = "Jellyfin for Android/2.7.3 (Linux;Android 13) AndroidXMedia3/1.8.0"
 types = {".m3u8": "application/vnd.apple.mpegurl", ".mpd": "application/dash+xml",
          ".flac": "audio/flac", ".ts": "video/mp2t", ".mp4": "video/mp4", ".m4s": "video/iso.segment"}
 
 
 class Fixture(BaseHTTPRequestHandler):
     def do_GET(self):
-        file = assets.get(urlsplit(self.path).path)
+        path = urlsplit(self.path).path
+        file = assets.get(path)
         if not file:
             self.send_error(404)
+            return
+        # Check the headers received by the origin, including nested HLS reads.
+        agents = self.headers.get_all("User-Agent", [])
+        expected = {".m3u8": emby, ".ts": emby, ".flac": jellyfin}.get(file.suffix)
+        if expected and agents != [expected] or not expected and any(a in (emby, jellyfin) for a in agents):
+            self.send_error(403, f"Unexpected player agent {agents!r}")
+            return
+        if path == "/redirect.flac":
+            self.send_response(302)
+            self.send_header("Location", "/first.flac")
+            self.end_headers()
             return
         referrer = self.headers.get("Referer")
         if file.name.startswith("split-") and referrer != "https://media.example/":

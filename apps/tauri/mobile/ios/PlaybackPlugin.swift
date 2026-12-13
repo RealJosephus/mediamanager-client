@@ -9,12 +9,12 @@ private struct TrackArgs: Decodable { let revision: UInt64; let subtitle: Bool; 
 private struct RenditionArgs: Decodable { let revision: UInt64; let id: UInt32 }
 private struct SeekArgs: Decodable { let seconds: Double }
 private struct FullscreenArgs: Decodable { let enabled: Bool }
-private struct NetworkMediaArgs: Decodable { let url: String; let title: String; let seconds: Double; let paused: Bool; let protectedContent: Bool?; let mediaReferrer: String? }
+private struct NetworkMediaArgs: Decodable { let url: String; let title: String; let seconds: Double; let paused: Bool; let protectedContent: Bool?; let mediaReferrer: String?; let sourcePluginId: String? }
 private struct MaskArgs: Decodable { let revision: UInt64; let update: String }
 private struct FilterArgs: Decodable { let revision: UInt64; let request: String }
 private struct ShaderArgs: Decodable { let revision: UInt64; let selection: String }
 private struct TrackDelayArgs: Decodable { let revision: UInt64; let subtitle: Bool; let milliseconds: Double }
-private struct MusicArgs: Decodable { let revision: UInt64; let url: String; let gainDb: Double }
+private struct MusicArgs: Decodable { let revision: UInt64; let url: String; let gainDb: Double; let sourcePluginId: String? }
 private struct LibraryAudioArgs: Decodable { let revision: UInt64; let url: String }
 private struct RemoteSubtitleArgs: Decodable { let revision: UInt64; let url: String; let title: String; let language: String }
 
@@ -166,7 +166,8 @@ final class PlaybackPlugin: Plugin {
         withPlayback(invoke) { player in
             let args = try invoke.parseArgs(NetworkMediaArgs.self)
             try player.openNetwork(args.url, title: args.title, seconds: args.seconds, paused: args.paused,
-                                   protectedContent: args.protectedContent ?? false, referrer: args.mediaReferrer ?? "")
+                                   protectedContent: args.protectedContent ?? false, referrer: args.mediaReferrer ?? "",
+                                   sourcePluginId: args.sourcePluginId ?? "")
             return nil
         }
     }
@@ -237,7 +238,7 @@ final class PlaybackPlugin: Plugin {
     @objc func queueMusic(_ invoke: Invoke) {
         withPlayback(invoke) { player in
             let args = try invoke.parseArgs(MusicArgs.self)
-            try player.queueMusic(revision: args.revision, url: args.url, gainDb: args.gainDb)
+            try player.queueMusic(revision: args.revision, url: args.url, gainDb: args.gainDb, sourcePluginId: args.sourcePluginId ?? "")
             return nil
         }
     }

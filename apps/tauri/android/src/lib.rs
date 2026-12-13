@@ -177,6 +177,7 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_loadSource
     subtitle_delay_ms: jdouble,
     protected: jboolean,
     media_referrer: JString,
+    source_plugin_id: JString,
 ) {
     if !(0..=1_000_000).contains(&delay_us) {
         return checked(&mut env, Err("Invalid headset presentation delay".into()));
@@ -184,6 +185,10 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_loadSource
     let referrer = match env.get_string(&media_referrer).map(String::from) {
         Ok(value) => value,
         Err(_) => return checked(&mut env, Err("Invalid media referrer".into())),
+    };
+    let plugin_id = match env.get_string(&source_plugin_id).map(String::from) {
+        Ok(value) => value,
+        Err(_) => return checked(&mut env, Err("Invalid source plugin ID".into())),
     };
     let result = env
         .get_string(&path)
@@ -203,6 +208,7 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_loadSource
                         subtitle_delay_ms,
                         protected: protected == JNI_TRUE,
                         media_referrer: Some(referrer),
+                        source_plugin_id: Some(plugin_id),
                     },
                 )
             })
@@ -556,10 +562,17 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_musicQueue
     revision: jlong,
     url: JString,
     gain_db: f64,
+    source_plugin_id: JString,
 ) {
     let result = (|| {
         let url: String = env.get_string(&url).map_err(|e| e.to_string())?.into();
-        with_player(id, |p| p.queue_music(revision as u64, &url, gain_db))
+        let plugin_id: String = env
+            .get_string(&source_plugin_id)
+            .map_err(|e| e.to_string())?
+            .into();
+        with_player(id, |p| {
+            p.queue_music(revision as u64, &url, gain_db, &plugin_id)
+        })
     })();
     checked(&mut env, result);
 }

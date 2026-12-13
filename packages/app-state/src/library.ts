@@ -75,7 +75,7 @@ export type LibrarySeries = SourceSeriesDetail & { slotId?: string };
 export type LibraryEpisode = SourceEpisodeEntry;
 export type LibraryNextUpPage = SourceNextUpPage;
 export type LibraryMovie = SourceVideoDetail & { slotId?: string; canReadDanmakuSidecar?: boolean };
-export type LibraryStream = SourcePreparedStream & { slotId?: string; renewable?: boolean; mediaReferrer?: string;
+export type LibraryStream = SourcePreparedStream & { slotId?: string; renewable?: boolean; mediaReferrer?: string; sourcePluginId?: string;
   preferredTier?: SourcePrepareOptions['preferredTier'] };
 export type LibraryBook = SourceBookManifest & { slotId: string };
 type WatchItem = Pick<SourceVideoDetail, 'type' | 'providerIds' | 'duration' | 'played'>;
@@ -551,10 +551,10 @@ export function createLibraryHub(
   }
 
   function publishedStream(stream: SourcePreparedStream, id: string, slotId: string, renewable: boolean): LibraryStream {
-    const output: LibraryStream = { ...stream, id, slotId, renewable };
+    const pluginId = runtimes.get(slotId)?.slot.pluginId;
+    const output: LibraryStream = { ...stream, id, slotId, renewable, sourcePluginId: pluginId };
     // A provider cannot turn arbitrary output fields into decoder options.
     delete output.mediaReferrer;
-    const pluginId = runtimes.get(slotId)?.slot.pluginId;
     const manifest = pluginId && pluginMap.get(pluginId)?.manifest;
     if (manifest && manifest.mediaReferrer && manifest.networkOrigins?.includes(manifest.mediaReferrer)
       && manifest.requiredHostCapabilities?.includes('rawHttpHeaders')) output.mediaReferrer = manifest.mediaReferrer;

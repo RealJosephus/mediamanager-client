@@ -38,7 +38,7 @@ const SEEK_ACCUMULATION_WINDOW_MS = 1000;
 interface PlaybackHandle extends TrackControls {
   selectLibraryVideo(revision: number, url: string): Promise<void>;
   selectRendition(revision: number, id: number): Promise<void>;
-  openNetwork(url: string, title: string, position: number, paused: boolean, protectedContent: boolean, referrer: string): Promise<void>;
+  openNetwork(url: string, title: string, position: number, paused: boolean, protectedContent: boolean, referrer: string, sourcePluginId: string): Promise<void>;
   updateForegroundMask(revision: number, update: string): Promise<void>;
   playbackFilter(revision: number, request: string): Promise<string>;
   setVideoShaders(revision: number, selection: string): Promise<void>;
@@ -48,7 +48,7 @@ interface PlaybackHandle extends TrackControls {
   playbackState(includeStatistics: boolean): Promise<string>;
   setPaused(value: boolean | null): Promise<void>;
   seek(seconds: number): Promise<void>;
-  queueMusic(revision: number, url: string, gainDb: number): Promise<void>;
+  queueMusic(revision: number, url: string, gainDb: number, sourcePluginId: string): Promise<void>;
   setVideoOutputMode(mode: OutputMode): Promise<void>;
 }
 export interface PlaybackState {
@@ -301,7 +301,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
           if (network) {
             if (network.stream.isLive && !liveDeadline.current) liveDeadline.current = Date.now() + 30000;
             remoteOpen.current ??= handle.openNetwork(network.stream.url, item.name, network.position, openPaused,
-              !!network.stream.protectedContent, network.stream.mediaReferrer ?? '');
+              !!network.stream.protectedContent, network.stream.mediaReferrer ?? '', network.stream.sourcePluginId ?? '');
             await remoteOpen.current;
           }
           let clock: PlaybackState = JSON.parse(await handle.playbackState(statistics));
@@ -311,10 +311,11 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
           }
           if (!active) return;
           if (normalize && !trackRevision.current && clock.trackRevision) {
-            await handle.queueMusic(clock.trackRevision, '', normalize);
+            await handle.queueMusic(clock.trackRevision, '', normalize, '');
             if (!active) return;
           }
-          if (network?.advance?.(clock, (revision, url, gainDb) => handle.queueMusic(revision, url, gainDb))) {
+          if (network?.advance?.(clock, (revision, url, gainDb, _track, sourcePluginId) =>
+            handle.queueMusic(revision, url, gainDb, sourcePluginId ?? ''))) {
             if (active) timer = setTimeout(read, 100);
             return;
           }
@@ -381,7 +382,7 @@ function PlayerSurface({ item, close, insets, sleep, network, compactAudio, audi
         if (active && handle && !nativeAudio && network?.stream.fallbackUrl && !triedFallback.current && !trackRevision.current) {
           triedFallback.current = true;
           remoteOpen.current = handle.openNetwork(network.stream.fallbackUrl, item.name, network.position, openPaused,
-            !!network.stream.protectedContent, network.stream.mediaReferrer ?? '');
+            !!network.stream.protectedContent, network.stream.mediaReferrer ?? '', network.stream.sourcePluginId ?? '');
           void remoteOpen.current.catch(() => undefined);
         } else if (active) {
           setPollError(reason instanceof Error && reason.message ? reason.message : t('player:stateUnavailable'));

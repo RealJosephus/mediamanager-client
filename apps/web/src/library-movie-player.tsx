@@ -1,6 +1,6 @@
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
 import { activeMediaSegment, skipSegmentLabel } from '@mediamanager/app-state/timeline';
-import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
+import { useForegroundPlayback, type QueueMusic } from '@mediamanager/app-state/music-playback';
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import type { QualityOption } from '@mediamanager/plugin-sdk';
 import { matchingTier } from '@mediamanager/app-state/quality-preferences';
@@ -28,7 +28,7 @@ type LibraryPlayer = Omit<FilePlayback, 'statistics' | 'state'> & {
   state(): TransportState;
   nativeDisplay?: NativePlaybackStatus;
   sampleMusicClock?(): Promise<void>;
-  queueMusic?(revision: number, url: string, gainDb: number): Promise<void>;
+  queueMusic?: QueueMusic;
   headset?: { title: string; packing?: SourceSpatialVideo['packing']; enter(options: Record<string, unknown>): Promise<boolean>; save(layout: SavedHeadsetLayout | null): Promise<boolean> };
   onClock?(sample: () => void): void;
 };

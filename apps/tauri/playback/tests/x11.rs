@@ -102,7 +102,17 @@ fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
         (&url, "manifest"),
     ] {
         println!("Opening multivariant stream from {file}");
-        player.open_at(&format!("{base}/{file}"), 6.0, true)?;
+        player.open_at_with_options(
+            &format!("{base}/{file}"),
+            6.0,
+            true,
+            None,
+            None,
+            PlaybackOptions {
+                source_plugin_id: (file == "channel").then(|| "source-emby".to_owned()),
+                ..Default::default()
+            },
+        )?;
         until("the multivariant stream did not open", || {
             assert!(player.take_error().is_none());
             player.status().track_revision != 0
@@ -236,23 +246,34 @@ fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
     player.stop()?;
     until("the split resources did not close", || player.status().idle);
 
-    player.open_at(&format!("{url}/first.flac"), 0.0, true)?;
+    let music_source = "source-jellyfin";
+    player.open_at_with_options(
+        &format!("{url}/redirect.flac"),
+        0.0,
+        true,
+        None,
+        None,
+        PlaybackOptions {
+            source_plugin_id: Some(music_source.to_owned()),
+            ..Default::default()
+        },
+    )?;
     until("the first queued track did not open", || {
         player.status().track_revision != 0
     });
     let first = player.status().track_revision;
     assert!(
         player
-            .queue_music(revision, &format!("{url}/second.flac"), 0.0)
+            .queue_music(revision, &format!("{url}/second.flac"), 0.0, music_source)
             .is_err()
     );
-    assert!(player.queue_music(first, "file:///local", 0.0).is_err());
-    assert!(player.queue_music(first, "", f64::NAN).is_err());
-    assert!(player.queue_music(first, "", 25.0).is_err());
-    player.queue_music(first, "", -6.0)?;
-    player.queue_music(first, &format!("{url}/first.flac"), 0.0)?;
-    player.queue_music(first, "", 0.0)?;
-    player.queue_music(first, &format!("{url}/second.flac"), 24.0)?;
+    assert!(player.queue_music(first, "file:///local", 0.0, "").is_err());
+    assert!(player.queue_music(first, "", f64::NAN, "").is_err());
+    assert!(player.queue_music(first, "", 25.0, "").is_err());
+    player.queue_music(first, "", -6.0, "")?;
+    player.queue_music(first, &format!("{url}/first.flac"), 0.0, music_source)?;
+    player.queue_music(first, "", 0.0, "")?;
+    player.queue_music(first, &format!("{url}/second.flac"), 24.0, music_source)?;
     assert_eq!(player.status().track_revision, first);
     let monitor = std::process::Command::new("timeout")
         .args(["10", "sh", "-c",
@@ -319,8 +340,8 @@ fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
     assert_eq!(next.music_from, Some(first));
     assert_ne!(next.track_revision, first);
     assert!(!next.paused && next.position.is_some_and(|p| p > 0.25));
-    assert!(player.queue_music(first, "", 0.0).is_err());
-    player.queue_music(next.track_revision, "", 0.0)?;
+    assert!(player.queue_music(first, "", 0.0, "").is_err());
+    player.queue_music(next.track_revision, "", 0.0, "")?;
     player.stop()?;
     until("music output did not close", || player.status().idle);
     Ok(())

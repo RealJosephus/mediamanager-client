@@ -28,6 +28,17 @@ test('restored accounts keep their mount and grant no slot credentials to extra 
   assert.equal(providerAccess(manifest, {}).authorize(new URL('https://a.example')), false);
 });
 
+test('native player agents are literal media options and confer no API header privileges', () => {
+  const pkg = { ...manifest, nativeMediaUserAgent: 'Player/1 (Linux;Android 13) Media/1.0' };
+  assert.equal(validatePluginManifest(pkg).valid, true);
+  for (const nativeMediaUserAgent of ['', 'a'.repeat(201), 'player\r\nX-Test: 1', 'a,pause=yes', 'a"b', 'a%12%']) {
+    assert.equal(validatePluginManifest({ ...pkg, nativeMediaUserAgent }).valid, false);
+  }
+  const base = 'https://library.example';
+  const { authorize } = providerAccess(pkg, { address: base });
+  assert.equal(authorize(new URL(base), new Headers({ 'User-Agent': pkg.nativeMediaUserAgent })), false);
+});
+
 test('source-issued cookies are limited to named fields at one declared native origin', () => {
   const origin = 'https://catalog.example';
   const pkg: PluginManifest = { ...manifest, requiredHostCapabilities: ['rawHttpHeaders'], mediaReferrer: origin,

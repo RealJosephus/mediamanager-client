@@ -41,7 +41,8 @@ test('native prefetch follows queue occurrences, retracts removed streams and ha
     async prepareTrack(_, __, slot, options) {
       assert.equal(options?.prefetch, true);
       events.push(['reserve', slot]);
-      return { ...prepared, id: slot, url: 'https://example.test/' + slot };
+      return { ...prepared, id: slot, url: 'https://example.test/' + slot,
+        sourcePluginId: slot === b.slotId ? 'source-emby' : 'source-jellyfin' };
     },
     async update(id, event) { events.push([event, id]); },
   }, musicProfiles);
@@ -50,13 +51,16 @@ test('native prefetch follows queue occurrences, retracts removed streams and ha
     next => open(next, () => assert.fail('Unexpected end of queued track'), assert.fail, 0, undefined, true), unused => { void unused.stop(); },
     next => { events.push(['promote', next.entry.key]); }, assert.fail);
   const clock = { trackRevision: 11, paused: false, ended: false, time: 1, duration: 4 };
-  const write = async (id: number, url: string) => { writes.push([id, url]); };
+  const write = async (id: number, url: string, _gain: number, _upcoming?: unknown, pluginId?: string) => {
+    writes.push([id, url, pluginId]);
+  };
   assert.equal(queue.advance(clock, write), false);
   await new Promise(resolve => setImmediate(resolve));
   state.entries = [a, c];
   notify();
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(writes, [[11, ''], [11, 'https://example.test/account-2'], [11, ''], [11, 'https://example.test/account-3']]);
+  assert.deepEqual(writes, [[11, '', undefined], [11, 'https://example.test/account-2', 'source-emby'],
+    [11, '', undefined], [11, 'https://example.test/account-3', 'source-jellyfin']]);
   assert.equal(queue.advance({ ...clock, trackRevision: 12, musicFrom: 11 }, write), true);
   queue.close();
   assert.deepEqual(events, [['reserve', b.slotId], ['stop', b.slotId], ['reserve', c.slotId], ['promote', c.key]]);

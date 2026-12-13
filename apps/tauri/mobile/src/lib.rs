@@ -92,6 +92,7 @@ async fn open_network(webview: Webview, media: NetworkMedia) -> Result<Value, St
         "url": url.as_str(), "title": media.title, "seconds": media.seconds, "paused": media.paused, "protectedContent": media.protected_content,
         "headsetMovie": media.headset_movie,
         "mediaReferrer": media.media_referrer.unwrap_or_default(),
+        "sourcePluginId": media.source_plugin_id.unwrap_or_default(),
     })).await
 }
 
@@ -248,6 +249,7 @@ async fn queue_music(
     revision: u64,
     url: String,
     gain_db: f64,
+    source_plugin_id: Option<String>,
 ) -> Result<Value, String> {
     if webview.label() != "player" {
         return Err("Player window required".into());
@@ -255,7 +257,8 @@ async fn queue_music(
     call(
         webview,
         "queueMusic",
-        json!({ "revision": revision, "url": url, "gainDb": gain_db }),
+        json!({ "revision": revision, "url": url, "gainDb": gain_db,
+            "sourcePluginId": source_plugin_id.unwrap_or_default() }),
     )
     .await
 }

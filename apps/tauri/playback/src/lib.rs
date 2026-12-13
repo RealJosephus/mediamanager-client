@@ -68,10 +68,20 @@ pub enum TrackKind {
 #[derive(Default)]
 pub struct PlaybackOptions {
     pub media_referrer: Option<String>,
+    pub source_plugin_id: Option<String>,
     pub presentation_delay: std::time::Duration,
     pub audio_delay_ms: f64,
     pub subtitle_delay_ms: f64,
     pub protected: bool,
+}
+
+// Only the packaged source ID crosses the bridge. Keep the value local to
+// the playlist entry so opening another source restores mpv's default.
+fn media_user_agent(source: &str) -> Option<&'static str> {
+    const AGENTS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/media_agents.rs"));
+    AGENTS
+        .iter()
+        .find_map(|&(id, agent)| (id == source).then_some(agent))
 }
 
 fn track_delay_seconds(milliseconds: f64) -> Result<f64, String> {
@@ -419,6 +429,9 @@ impl<S> NativePlayer<S> {
         );
         if entry.protected {
             options.push_str(",foreground-mask-protected=yes");
+        }
+        if let Some(agent) = entry.source_plugin_id.as_deref().and_then(media_user_agent) {
+            options.push_str(&format!(",user-agent={agent}"));
         }
         if let Some(origin) = entry.media_referrer.as_deref().filter(|s| !s.is_empty()) {
             let url = url::Url::parse(origin).map_err(|_| "Invalid media referrer")?;

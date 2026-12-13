@@ -88,11 +88,21 @@ pub unsafe extern "C" fn mm_ios_player_open(
     seconds: f64,
     paused: bool,
 ) -> bool {
-    unsafe { mm_ios_player_open_media(player, path, seconds, paused, false, c"".as_ptr()) }
+    unsafe {
+        mm_ios_player_open_media(
+            player,
+            path,
+            seconds,
+            paused,
+            false,
+            c"".as_ptr(),
+            c"".as_ptr(),
+        )
+    }
 }
 
 /// # Safety
-/// The handle, UTF-8 path and referrer remain valid throughout the call.
+/// The handle and all nul-terminated UTF-8 strings remain valid throughout the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mm_ios_player_open_media(
     player: *mut IosPlayer,
@@ -101,17 +111,21 @@ pub unsafe extern "C" fn mm_ios_player_open_media(
     paused: bool,
     protected: bool,
     referrer: *const c_char,
+    source_plugin_id: *const c_char,
 ) -> bool {
     let Some(player) = (unsafe { player.as_ref() }) else {
         return false;
     };
-    if path.is_null() || referrer.is_null() {
+    if path.is_null() || referrer.is_null() || source_plugin_id.is_null() {
         return false;
     }
     let Ok(path) = (unsafe { CStr::from_ptr(path) }).to_str() else {
         return false;
     };
     let Ok(origin) = (unsafe { CStr::from_ptr(referrer) }).to_str() else {
+        return false;
+    };
+    let Ok(plugin_id) = (unsafe { CStr::from_ptr(source_plugin_id) }).to_str() else {
         return false;
     };
     report(player.0.open_at_with_options(
@@ -123,6 +137,7 @@ pub unsafe extern "C" fn mm_ios_player_open_media(
         PlaybackOptions {
             protected,
             media_referrer: Some(origin.to_owned()),
+            source_plugin_id: Some(plugin_id.to_owned()),
             ..Default::default()
         },
     ))
@@ -223,24 +238,28 @@ pub unsafe extern "C" fn mm_ios_player_library_video(
 }
 
 /// # Safety
-/// The caller serializes access to the live player and supplies a nul-terminated URL.
+/// The caller serializes access to the live player and supplies a nul-terminated URL and plugin ID.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mm_ios_player_music_queue(
     player: *mut IosPlayer,
     revision: u64,
     url: *const c_char,
     gain_db: f64,
+    source_plugin_id: *const c_char,
 ) -> bool {
     let Some(player) = (unsafe { player.as_ref() }) else {
         return false;
     };
-    if url.is_null() {
+    if url.is_null() || source_plugin_id.is_null() {
         return false;
     }
     let Ok(url) = (unsafe { CStr::from_ptr(url) }).to_str() else {
         return false;
     };
-    report(player.0.queue_music(revision, url, gain_db))
+    let Ok(plugin_id) = (unsafe { CStr::from_ptr(source_plugin_id) }).to_str() else {
+        return false;
+    };
+    report(player.0.queue_music(revision, url, gain_db, plugin_id))
 }
 
 /// # Safety

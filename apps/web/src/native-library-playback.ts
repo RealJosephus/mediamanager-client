@@ -161,7 +161,8 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
       if (movie.expiresAtMs !== undefined && (!Number.isSafeInteger(movie.expiresAtMs) || Date.now() >= movie.expiresAtMs))
         throw new Error('Playback authorization ended');
       await invoke('open_network', { media: { url, title: movie.title, seconds: movie.startTime, paused: true,
-        protectedContent: movie.protectedContent, headsetMovie: grant, mediaReferrer: movie.mediaReferrer } });
+        protectedContent: movie.protectedContent, headsetMovie: grant, mediaReferrer: movie.mediaReferrer,
+        sourcePluginId: movie.sourcePluginId } });
       const deadline = performance.now() + 20000;
       do {
         signal.throwIfAborted();
@@ -258,7 +259,8 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
     return {
       onClock(sample) { clockChanged = sample; },
       sampleMusicClock: () => session.command(readStatus),
-      queueMusic: (revision, url, gainDb) => command(() => invoke('queue_music', { revision, url, gainDb })),
+      queueMusic: (revision, url, gainDb, _track, sourcePluginId) =>
+        command(() => invoke('queue_music', { revision, url, gainDb, sourcePluginId })),
       get headset() {
         const revision = status.documentRevision;
         if (!grant || !status.immersiveAvailable || !revision) return;

@@ -124,7 +124,7 @@ test('stream refresh is single-flight, account-bound and cannot retarget or revi
     async connect({ user }) {
       return {
         serverId: 's', serverName: 'Media', userId: String(user), playable: true, async signOut() {},
-        async prepare() { return { ...stream }; },
+        async prepare() { return { ...stream, sourcePluginId: 'source-emby' }; },
         async refreshStream(id) { events.push(user + '/renew/' + id); return refresh.promise; },
         async update(id, event) { events.push(user + '/' + event + '/' + id); },
       };
@@ -138,7 +138,8 @@ test('stream refresh is single-flight, account-bound and cannot retarget or revi
   const first = await play(a.slotId), other = await play(b.slotId);
   assert.notEqual(first.id, other.id);
   assert.ok(first.renewable);
-  const next = { ...stream, url: 'https://cdn.example/second', expiresAtMs: end + 60_000 };
+  assert.equal(first.sourcePluginId, plugin.manifest.id);
+  const next = { ...stream, sourcePluginId: 'source-jellyfin', url: 'https://cdn.example/second', expiresAtMs: end + 60_000 };
   const pending = [hub.refreshStream(first.id, end), hub.refreshStream(first.id, end)];
   refresh.resolve(next);
   const [renewed, shared] = await Promise.all(pending);
@@ -146,6 +147,7 @@ test('stream refresh is single-flight, account-bound and cannot retarget or revi
   assert.deepEqual(renewed, shared);
   assert.equal(renewed!.id, first.id);
   assert.equal(renewed!.slotId, a.slotId);
+  assert.equal(renewed!.sourcePluginId, plugin.manifest.id);
   assert.equal(renewed!.url, next.url);
   await assert.rejects(hub.refreshStream(first.id, end), /request/);
   for (const change of [{ id: 'other' }, { selectedQualityId: 'uhd' }, { mediaSourceId: 'another' },

@@ -100,6 +100,7 @@ fn open_network(window: WebviewWindow, media: NetworkMedia) -> Result<(), String
             mediamanager_native_playback::PlaybackOptions {
                 protected: media.protected_content,
                 media_referrer: media.media_referrer,
+                source_plugin_id: media.source_plugin_id,
                 ..Default::default()
             },
         )?;
@@ -352,6 +353,7 @@ fn queue_music(
     revision: u64,
     url: String,
     gain_db: f64,
+    source_plugin_id: Option<String>,
 ) -> Result<(), String> {
     if window.label() != "player" {
         return Err("Player window required".into());
@@ -360,7 +362,12 @@ fn queue_music(
         if state.protected_content {
             return Err("Protected media".into());
         }
-        state.player.queue_music(revision, &url, gain_db)
+        state.player.queue_music(
+            revision,
+            &url,
+            gain_db,
+            source_plugin_id.as_deref().unwrap_or_default(),
+        )
     })
 }
 

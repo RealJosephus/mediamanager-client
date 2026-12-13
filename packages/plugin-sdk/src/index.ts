@@ -1177,6 +1177,8 @@ export interface PluginManifest {
   sessionCookies?: { origin: string; names: readonly string[] };
   /** Public origin sent as the media referrer for the current playlist entry. */
   mediaReferrer?: string;
+  /** Compiled into the native player from bundled sources only. Never an API request header. */
+  nativeMediaUserAgent?: string;
   /** Additional response fields to expose over the native HTTP bridge. */
   responseHeaders?: readonly string[];
   assets?: readonly string[];
@@ -1364,6 +1366,11 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
     try { return typeof value !== 'string' || new URL(value).protocol !== 'https:' || new URL(value).origin !== value || value.includes('*'); }
     catch { return true; }
   }))) errors.push('networkOrigins must contain exact HTTPS origins.');
+  if (raw.nativeMediaUserAgent !== undefined && (raw.slot !== 'source' || typeof raw.nativeMediaUserAgent !== 'string'
+    || !raw.nativeMediaUserAgent.length || raw.nativeMediaUserAgent.length > 200
+    || /[^a-zA-Z0-9 ._();/-]/.test(raw.nativeMediaUserAgent))) {
+    errors.push('Invalid native media user agent.');
+  }
   if (raw.sessionCookies !== undefined || raw.mediaReferrer !== undefined) {
     const declared = (origin: unknown) => typeof origin === 'string' && Array.isArray(raw.networkOrigins)
       && raw.networkOrigins.includes(origin);

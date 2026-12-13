@@ -31,6 +31,8 @@ pub struct NetworkMedia {
     pub headset_movie: Option<HeadsetMovie>,
     #[serde(rename = "mediaReferrer")]
     pub media_referrer: Option<String>,
+    #[serde(rename = "sourcePluginId")]
+    pub source_plugin_id: Option<String>,
     pub url: String,
     pub title: String,
     pub seconds: f64,

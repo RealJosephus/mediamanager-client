@@ -21,6 +21,7 @@ final class TVPlaybackView: ExpoView {
     private var networkSource = false
     private var protectedSource = false
     private var mediaReferrer = ""
+    private var sourcePluginId = ""
     private var attempted = false
     private var failure: String?
     private var backgrounded = false
@@ -123,12 +124,13 @@ final class TVPlaybackView: ExpoView {
         networkSource = false
         protectedSource = false
         mediaReferrer = ""
+        sourcePluginId = ""
         resumePosition = 0.0
         resumePaused = false
         setNeedsLayout()
     }
 
-    func openNetwork(_ address: String, position: Double, paused: Bool, protectedContent: Bool, referrer: String) throws {
+    func openNetwork(_ address: String, position: Double, paused: Bool, protectedContent: Bool, referrer: String, sourcePluginId: String) throws {
         guard let url = URL(string: address), let scheme = url.scheme?.lowercased(),
               ["http", "https"].contains(scheme), url.host != nil, url.user == nil, url.password == nil, url.fragment == nil,
               position.isFinite, position >= 0 else { throw playbackError("Invalid network video address or position") }
@@ -137,6 +139,7 @@ final class TVPlaybackView: ExpoView {
         networkSource = true
         protectedSource = protectedContent
         mediaReferrer = referrer
+        self.sourcePluginId = sourcePluginId
         resumePosition = position
         resumePaused = paused
         setNeedsLayout()
@@ -185,7 +188,7 @@ final class TVPlaybackView: ExpoView {
         if let assets = Bundle.main.url(forResource: "VideoMasks", withExtension: nil) {
             mm_ios_player_set_mask_directory(handle, assets.path)
         }
-        guard mm_ios_player_open_media(handle, input, resumePosition, resumePaused, protectedSource, mediaReferrer) else {
+        guard mm_ios_player_open_media(handle, input, resumePosition, resumePaused, protectedSource, mediaReferrer, sourcePluginId) else {
             mm_ios_player_destroy(handle)
             failure = "Cannot open the video"
             return
@@ -308,9 +311,9 @@ final class TVPlaybackView: ExpoView {
               mm_ios_player_library_video(player, revision, url) else { throw playbackError("Video rendition unavailable") }
     }
 
-    func queueMusic(revision: Int, url: String, gainDb: Double) throws {
+    func queueMusic(revision: Int, url: String, gainDb: Double, sourcePluginId: String) throws {
         guard !protectedSource, let player, let revision = UInt64(exactly: revision),
-              mm_ios_player_music_queue(player, revision, url, gainDb) else { throw playbackError("Music queue unavailable") }
+              mm_ios_player_music_queue(player, revision, url, gainDb, sourcePluginId) else { throw playbackError("Music queue unavailable") }
     }
 
     func loadLibraryAudio(revision: Int, url: String) throws -> String {
@@ -366,8 +369,9 @@ public final class TVPlaybackModule: Module {
         View(TVPlaybackView.self) {
             Events("onSurfaceAttached")
             Prop("source") { (view: TVPlaybackView, value: String?) in view.setSource(value) }
-            AsyncFunction("openNetwork") { (view: TVPlaybackView, url: String, _: String, position: Double, paused: Bool, protectedContent: Bool, referrer: String) in
-                try view.openNetwork(url, position: position, paused: paused, protectedContent: protectedContent, referrer: referrer)
+            AsyncFunction("openNetwork") { (view: TVPlaybackView, url: String, _: String, position: Double, paused: Bool, protectedContent: Bool, referrer: String, sourcePluginId: String) in
+                try view.openNetwork(url, position: position, paused: paused, protectedContent: protectedContent,
+                                     referrer: referrer, sourcePluginId: sourcePluginId)
             }
             AsyncFunction("updateForegroundMask") { (view: TVPlaybackView, revision: Int, update: String) in
                 try view.updateForegroundMask(revision: revision, update: update)
@@ -394,8 +398,8 @@ public final class TVPlaybackModule: Module {
                 try view.selectLibraryVideo(revision: revision, url: url)
             }
 
-            AsyncFunction("queueMusic") { (view: TVPlaybackView, revision: Int, url: String, gainDb: Double) in
-                try view.queueMusic(revision: revision, url: url, gainDb: gainDb)
+            AsyncFunction("queueMusic") { (view: TVPlaybackView, revision: Int, url: String, gainDb: Double, sourcePluginId: String) in
+                try view.queueMusic(revision: revision, url: url, gainDb: gainDb, sourcePluginId: sourcePluginId)
             }
             AsyncFunction("loadLibraryAudio") { (view: TVPlaybackView, revision: Int, url: String) in
                 try view.loadLibraryAudio(revision: revision, url: url)
