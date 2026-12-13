@@ -217,8 +217,7 @@ def check_thumbnail(index, centered=False):
 def reopen_library():
     adb("shell", "am", "force-stop", package)
     adb("shell", "am", "start", "-W", "-n", package + "/.MainActivity")
-    wait_focus(r"Photo 001\.png")
-    select_button("Media library")
+
 
 
 def open_saved_library():
@@ -229,6 +228,7 @@ def open_saved_library():
 def test_network_library():
     address = sys.argv[2]
     reopen_library()
+    select_button("Media library")
     select_button("Sign in to MediaManager Server")
     wait_focus("Close")
     remote("DPAD_DOWN")
@@ -367,7 +367,7 @@ def test_music():
     select_button(r"Queue \(2\)")
     wait_button("Remove from queue")
     select_button("Minimize player")
-    select_button("Close")
+    select_button("Files")
     select_button("Media library")
     select_button(r"Queue \(2\)")
     wait_text("0:25 / 2:00")
@@ -434,6 +434,8 @@ def test_cached_media():
     launch = adb("shell", "am", "start", "-W", "-n", package + "/.MainActivity").decode()
     assert "Status: ok" in launch, launch
     print(launch, ram, "KiB RAM", flush=True)
+    wait_focus("Network television")
+    select_button("Files")
     wait_focus(r"Photo 001\.png")
     first_focused, second_resting = check_thumbnail(1)
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_RIGHT")

@@ -8,7 +8,7 @@ import type { openLibrary } from '../library';
 import { BookReader, type Insets } from './BookReader';
 
 type Hub = Pick<Awaited<ReturnType<typeof openLibrary>>, 'browseSlotBooks' | 'bookManifest' | 'reportBookProgress' | 'readPreference' | 'writePreference'>;
-type Props = { hub: Hub; slots: readonly ConnectionSlot[]; currentSlot?: string; insets: Insets; close(): void };
+type Props = { initialBook?: string; hub: Hub; slots: readonly ConnectionSlot[]; currentSlot?: string; insets: Insets; close(): void };
 
 export function BookLibrary(props: Props) {
   const [selected, setSelected] = useState(props.currentSlot);
@@ -16,7 +16,7 @@ export function BookLibrary(props: Props) {
   return slot ? <Shelf key={slot.slotId} {...props} slot={slot} choose={setSelected} /> : null;
 }
 
-function Shelf({ hub, slot, slots, insets, close, choose }: Props & { slot: ConnectionSlot; choose(id: string): void }) {
+function Shelf({ hub, initialBook, slot, slots, insets, close, choose }: Props & { slot: ConnectionSlot; choose(id: string): void }) {
   const [draft, setDraft] = useState(''), [query, setQuery] = useState('');
   const [page, setPage] = useState<LibraryPage>(), [book, setBook] = useState<LibraryBook>();
   const [busy, setBusy] = useState(true), [failed, setFailed] = useState(false);
@@ -35,16 +35,20 @@ function Shelf({ hub, slot, slots, insets, close, choose }: Props & { slot: Conn
       ...result, entries: offset ? [...new Map([...(current?.entries ?? []), ...result.entries].map(entry => [entry.id, entry])).values()] : result.entries,
     })));
   }
+  function requestBook() {
+    if (initialBook) void run(() => hub.bookManifest(initialBook, slotId), setBook);
+    else browse();
+  }
   useEffect(() => {
-    returning.current = ''; setPage(undefined); browse();
+    returning.current = ''; setPage(undefined); requestBook();
     return () => { ++generation.current; };
-  }, [hub, slotId, query]);
+  }, [hub, slotId, query, initialBook]);
   useEffect(() => {
     if (book) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => { close(); return true; });
     return () => subscription.remove();
   }, [book, close]);
-  if (book) return <BookReader preferences={hub} key={book.id} book={book} insets={insets} close={() => setBook(undefined)}
+  if (book) return <BookReader preferences={hub} key={book.id} book={book} insets={insets} close={initialBook ? close : () => setBook(undefined)}
     save={progress => hub.reportBookProgress(book.id, progress, slotId)} />;
 
   const index = Math.max(0, page?.entries.findIndex(entry => entry.id === returning.current) ?? 0);
@@ -60,7 +64,7 @@ function Shelf({ hub, slot, slots, insets, close, choose }: Props & { slot: Conn
       value={draft} onChangeText={setDraft} onSubmitEditing={() => setQuery(draft.trim())} />
     {failed && <View className="flex-row items-center gap-3">
       <Text accessibilityRole="alert" className="text-ink text-lg">The book request failed.</Text>
-      <Action label="Reload books" press={() => browse()} />
+      <Action label="Reload books" press={requestBook} />
     </View>}
     {busy && <Text className="text-secondary text-lg">Loading…</Text>}
     {page && <FlashList data={page.entries} initialScrollIndex={page.entries.length ? index : undefined}

@@ -199,6 +199,8 @@ const controls: FieldControls = {
 
 export const { importRules: importRuleFile, exportRules: exportRuleFile } = controls;
 
+export const TVChoices = controls.Choices;
+
 export function PluginFields({ light, inputRef, lastInput, submit, ...props }: SchemaFieldsProps & NativeForm) {
   const lastButton = useRef<FocusTarget | null>(null);
   return <FormContext.Provider value={{ light, inputRef, lastInput, submit, lastButton }}>

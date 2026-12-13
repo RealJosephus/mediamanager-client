@@ -3,7 +3,7 @@ import { channelLabel, guideSections, programTags, programTime, useLiveGuide, ty
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { i18n } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import type { SourceChannelEntry, SourceRecordingEntry } from '@mediamanager/plugin-sdk';
+import type { SourceMediaCard, SourceChannelEntry, SourceRecordingEntry } from '@mediamanager/plugin-sdk';
 import { FlashList } from '@shopify/flash-list';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, BackHandler, Modal, ScrollView, Text, TextInput, TVFocusGuideView, View } from 'react-native';
@@ -14,7 +14,7 @@ import { supportsVideo, VideoPlayer, type NetworkPlayback, type PlaybackState } 
 
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
 type Insets = { paddingHorizontal: number; paddingVertical: number };
-type Props = { hub: Hub; slots: readonly ConnectionSlot[]; currentSlot?: string; insets: Insets; close(): void };
+type Props = { target?: SourceMediaCard; hub: Hub; slots: readonly ConnectionSlot[]; currentSlot?: string; insets: Insets; close(): void };
 
 export function LiveTv(props: Props) {
   const [chosen, choose] = useState(props.currentSlot);
@@ -23,14 +23,19 @@ export function LiveTv(props: Props) {
   return <Guide key={slot.slotId} {...props} slot={slot} choose={choose} />;
 }
 
-function Guide({ hub, slots, slot, insets, choose, close }: Props & { slot: ConnectionSlot; choose(id: string): void }) {
+function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { slot: ConnectionSlot; choose(id: string): void }) {
   const t = useMessages(), guide = useLiveGuide(hub, slot.slotId, i18n.resolvedLanguage ?? 'en-US');
-  const [watching, watch] = useState<SourceChannelEntry | SourceRecordingEntry>();
+  const [watching, watch] = useState<SourceChannelEntry | SourceRecordingEntry | undefined>(() => {
+    if (target?.kind === 'recording') return { ...target, inProgress: true, canPlay: target.playable };
+    if (target?.kind === 'channel' || target?.channelId) return { id: target.channelId ?? target.id, name: target.title };
+    return undefined;
+  });
   const [confirm, setConfirm] = useState(false);
   const { channel, program, timer } = guide;
   const canRecord = slot.capabilities.includes('manageRecordings');
   const selectedChannel = program && guide.channels.find(row => row.id === program.channelId);
   const back = () => {
+    if (watching && target) { close(); return; }
     if (watching) { if ('inProgress' in watching) guide.refresh(); watch(undefined); }
     else if (confirm) setConfirm(false);
     else if (!guide.back()) close();

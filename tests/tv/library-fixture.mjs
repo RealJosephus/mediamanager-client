@@ -135,6 +135,16 @@ const server = createServer(async (req, res) => {
   }
   const movie = { Id: movieId, Type: 'Movie', Name: title, ProductionYear: 2020, RunTimeTicks: 60 * 10_000_000,
     ProviderIds: { Tmdb: '221' }, UserData: { Played: false, IsFavorite: false, PlaybackPositionTicks: position } };
+  if (path === 'Users/' + userId) return json(200, {
+    Id: userId, Configuration: { HidePlayedInLatest: true }, Policy: { EnableLiveTvAccess: true, EnableLiveTvManagement: true },
+  });
+  if (path === 'UserViews') return list([{ Id: 'f'.repeat(32), Name: 'Cinema', CollectionType: 'movies' }]);
+  if (path === 'DisplayPreferences/usersettings') return json(200, { CustomPrefs: Object.fromEntries(
+    Array.from({ length: 10 }, (_, i) => ['homesection' + i, ['resume', 'smalllibrarytiles'][i] ?? 'none'])) });
+  if (path === 'Users/' + userId + '/Items/Resume') {
+    record({ type: query.get('MediaTypes') });
+    return list([movie]);
+  }
   if (path === 'Artists' && req.method === 'GET') { record(); return list([artist]); }
   if (path === `Users/${userId}/Items`) {
     const type = query.get('IncludeItemTypes');

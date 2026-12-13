@@ -59,12 +59,19 @@
   "none": "None",
   "unknown": "Unrecognized section",
   "changed": "Settings have changed. Reload this account to review the latest version.",
-  "moreActions": "Actions for {name}",
+  "moreActions": "More actions for {name}",
   "preferredChanged": "Your preferred server is now {name}.",
   "fromSource": "From {name}",
   "saved": "Saved",
   "display": "Display and playback",
   "noResults": "No matches",
   "admin": "Administrator",
-  "manage": "Manage server"
+  "manage": "Manage server",
+  "cache": "Local HTTPS cache",
+  "temporary": "Temporary cache and local streams",
+  "cacheHint": "Save photos or videos from an HTTPS address.",
+  "deviceStorage": "Apple TV can clear cached media and the library database when storage runs low.",
+  "connectTo": "Sign in to {name}",
+  "leave": "Press Back again to exit.",
+  "loginHint": "Enter a server address to request a sign-in code."
 }

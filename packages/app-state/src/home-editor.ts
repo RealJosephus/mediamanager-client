@@ -64,3 +64,15 @@ export function useHomeEditor(client: HomeClient, home: LibraryHome, account: Ac
   return { editor: editor?.revision === model.revision ? editor : undefined, error, saving, saved, save,
     dirty() { setSaved(false); }, retry() { setAttempt(i => i + 1); } };
 }
+
+export const displayToggles = ['autoplayNext', 'hidePlayedInLatest', 'useEpisodeImages', 'hideSpoilers', 'enableFocusPreviews',
+  'showSubtitlesOnSkipBack', 'playDefaultAudio', 'rememberAudio', 'rememberSubtitles', 'showGuideChannelNumber'] as const;
+export const displayMenus = {
+  seriesDisplay: ['episodes', 'single-season', 'seasons'], guideChannelStyle: ['image', 'name', 'both'],
+  guideOrder: ['default', 'number', 'recent', 'name', 'favorites', 'favorite-number', 'favorite-name'],
+  subtitleMode: ['Default', 'Always', 'OnlyForced', 'None', 'Smart'],
+} as const;
+export const durationFields = ['skipBackSeconds', 'skipForwardSeconds', 'resumeRewindSeconds'] as const;
+export function durationOptions(name: typeof durationFields[number], current: number) {
+  return [...new Set([...(name === 'resumeRewindSeconds' ? [0, 5, 10, 15, 20] : [5, 10, 15, 20, 30, 45, 60, 90, 120]), current])].sort((a, b) => a - b);
+}

@@ -60,7 +60,14 @@ export function App() {
   const t = useMessages();
   const { width, height } = useWindowDimensions();
   const insets = { paddingHorizontal: width * 68 / 1920, paddingVertical: height * 48 / 1080 };
-  const [screen, setScreen] = useState<Screen>({ kind: "library" });
+  const [screen, setScreen] = useState<Screen>({ kind: "server-library" });
+  const noticesFrom = useRef<'library' | 'server-library'>('library');
+  function notices(from: 'library' | 'server-library') {
+    noticesFrom.current = from;
+    let text = "";
+    try { text = nativeNotices?.thirdPartyNotices?.() ?? ""; } catch { text = ""; }
+    setScreen({ kind: "notices", text });
+  }
   const [kind, setKind] = useState<MediaKind>("photo");
   const [items, setItems] = useState<CachedMedia[]>([]);
   const [address, setAddress] = useState("");
@@ -88,11 +95,15 @@ export function App() {
     download.current = null;
     setSaving(false);
     setError("");
-    setScreen({ kind: "library" });
-  }, []);
+    setScreen({ kind: screen.kind === 'notices' ? noticesFrom.current : 'library' });
+  }, [screen.kind]);
   useEffect(() => {
-    if (screen.kind === "library" || screen.kind === "server-library") return;
-    const subscription = BackHandler.addEventListener("hardwareBackPress", () => { back(); return true; });
+    if (screen.kind === "server-library") return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (screen.kind === 'library') setScreen({ kind: 'server-library' });
+      else back();
+      return true;
+    });
     if (Platform.OS === "ios" && Platform.isTV) TVEventControl.enableTVMenuKey();
     return () => {
       subscription.remove();
@@ -124,7 +135,7 @@ export function App() {
     }
   };
 
-  if (screen.kind === "server-library") return <ServerLibrary insets={insets} close={back} />;
+  if (screen.kind === "server-library") return <ServerLibrary insets={insets} close={back} notices={() => notices('server-library')} />;
   if (screen.kind === "detail" && kind === "video") return <VideoPlayer key={screen.item.uri} item={screen.item} close={back} insets={insets} />;
   if (screen.kind === "detail") {
     const photo = screen.item;
@@ -179,12 +190,8 @@ export function App() {
           setItems([]); setAddress(""); setError(""); setKind(kind === "photo" ? "video" : "photo");
         }} /> : null}
         <Action label={t(kind === 'photo' ? 'player:addPhoto' : 'player:addVideo')} preferred={!items.length} press={() => { setError(""); setScreen({ kind: "add" }); }} />
-        <Action label={t('player:thirdPartyNotices')} press={() => {
-          let text = "";
-          try { text = nativeNotices?.thirdPartyNotices?.() ?? ""; } catch { text = ""; }
-          setScreen({ kind: "notices", text });
-        }} />
-        {supportsVideo && <Action label={t('library:library')} press={() => setScreen({ kind: "server-library" })} />}
+        <Action label={t('player:thirdPartyNotices')} press={() => notices('library')} />
+        <Action label={t('library:library')} press={() => setScreen({ kind: "server-library" })} />
       </View>
     </TVFocusGuideView>
     {error ? <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{error}</Text> : null}

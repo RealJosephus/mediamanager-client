@@ -1,0 +1,166 @@
+import { libraryTabs, normalizedTab, routeViews, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
+import { cardKey, type HomeClient, type LibraryHome } from '@mediamanager/app-state/home';
+import { useMessages } from '@mediamanager/i18n/react';
+import type { SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceLibraryTab, SourceSearchGroup } from '@mediamanager/plugin-sdk';
+import { FlashList } from '@shopify/flash-list';
+import { useEffect, useRef, useState } from 'react';
+import { Modal, ScrollView, Text, TextInput, TVFocusGuideView, View } from 'react-native';
+import { Action } from './Action';
+import { TVChoices } from './PluginFields';
+import { TVCard, televisionGrid, type TVCardActions } from './TVCard';
+
+type Filters = NonNullable<SourceLibraryRequest['filters']>;
+const alphabet = [...'#ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+const sizes = ['large', 'medium', 'small'] as const;
+
+export function TVCatalog({ route, home, hub, actions }: { route: CatalogRoute; home: LibraryHome; hub: HomeClient; actions: TVCardActions }) {
+  const t = useMessages(), search = route.type === 'search', views = routeViews(route, home), tabs = libraryTabs(views);
+  const first = views[0]?.view, initial = route.type === 'library' && route.tab || first?.defaultLandingTab;
+  const [picked, setTab] = useState<SourceLibraryTab>();
+  const tab = picked && tabs.includes(picked) ? picked : first && initial ? normalizedTab(initial, first.kind) : undefined;
+  const [query, type] = useState(''), [term, commit] = useState(''), [group, choose] = useState<SourceSearchGroup>();
+  const [sort, order] = useState<SourceLibrarySort>(first?.defaultSort ?? 'title');
+  const [descending, reverse] = useState(false), [filters, filter] = useState<Filters>({});
+  const [draft, edit] = useState<Filters>();
+  const [style, changeShape] = useState<SourceCardShape>();
+  const shape = style ?? (tab === 'episodes' || tab === 'videos' || tab === 'photos' ? 'landscape' : first?.defaultViewShape ?? 'poster');
+  const [size, resize] = useState(0), [letter, jump] = useState<string>(), [error, fail] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const delay = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => { clearTimeout(timer.current); clearTimeout(delay.current); }, []);
+  const groups = [...new Set(home.accounts.flatMap(a => a.model.search?.groups ?? []))];
+  const pages = useCatalogPages(hub, home, route, { tab, sort, descending, filters, group, text: term, limit: 48, letter });
+  const singular = pages.single;
+  const indexVisible = !search && !actions.merged && !pages.mixed && sort === 'title' && !!singular?.alphabet &&
+    ((singular.total ?? 0) > 30 || !!letter);
+  const width = actions.width - (indexVisible ? 88 : 0), layout = televisionGrid(shape, width, size);
+  const [anchor, remember] = useState(actions.selection);
+  const visible = useRef<string | undefined>(undefined);
+  const index = Math.max(0, pages.entries.findIndex(entry => cardKey(entry) === anchor));
+  const history = home.accounts.filter(row => row.model.search?.empty === 'recent');
+  const title = search ? t('library:search') : route.type === 'category' ? t(`catalog:${route.kind}` as const) : route.title ?? first?.name;
+  function submit(value: string) {
+    clearTimeout(delay.current);
+    const text = value.trim(); commit(text);
+    if (!text) choose(undefined);
+  }
+  async function clearHistory() {
+    fail(false);
+    try {
+      await Promise.all(history.map(({ model, slot }) => {
+        const ids = pages.entries.filter(entry => entry.slot.slotId === slot.slotId).map(entry => entry.card.id);
+        return ids.length ? hub.recordSearch(slot.slotId, model.revision, ids, false) : undefined;
+      }));
+      pages.reload();
+    } catch { fail(true); }
+  }
+  const cardActions: TVCardActions = { ...actions, width, selection: anchor,
+    select(entry, action) {
+      const account = history.find(row => row.slot.slotId === entry.slot.slotId);
+      if (search && term && account) void hub.recordSearch(entry.slot.slotId, account.model.revision, [entry.card.id], true).catch(() => fail(true));
+      actions.select(entry, action);
+    } };
+  const failed = pages.failed.length > 0;
+  const film = !!tab && ['movies', 'episodes', 'videos', 'music-videos', 'mixed'].includes(tab);
+  return <View className="flex-1 gap-3">
+    <Text accessibilityRole="header" numberOfLines={1} className="text-ink text-4xl font-semibold">{title}</Text>
+    {search ? <>
+      <TextInput autoFocus accessibilityLabel={t('catalog:query')} value={query} placeholder={t('catalog:query')}
+        className="bg-stage text-ink border-2 border-transparent focus:border-white rounded-lg p-3 text-xl"
+        autoCapitalize="none" autoCorrect={false} onSubmitEditing={() => submit(query)} onChangeText={value => {
+          type(value); clearTimeout(delay.current);
+          if (!value) submit(''); else delay.current = setTimeout(() => submit(value), 250);
+        }} />
+      {!!term && <ScrollView horizontal style={{ maxHeight: 76 }} contentContainerStyle={{ gap: 12, padding: 8 }}>
+        <Action label={t('catalog:all')} checked={!group} press={() => choose(undefined)} />
+        {groups.map(key => <Action key={key} label={t(`catalog:${key}` as const)} checked={group === key} press={() => choose(key)} />)}
+      </ScrollView>}
+      {!term && history.length > 0 && pages.entries.length > 0 && <Action label={t('catalog:clearHistory')} press={() => void clearHistory()} />}
+    </> : <>
+      {!(route.type === 'library' && (route.parentId || route.filters)) && <ScrollView horizontal style={{ maxHeight: 76 }}
+        contentContainerStyle={{ gap: 12, padding: 8 }}>
+        {tabs.map(value => <Action key={value} label={t(`catalog:${value}` as const)} checked={tab === value}
+          press={() => { setTab(value); filter({}); order('title'); reverse(false); jump(undefined); remember(undefined); }} />)}
+      </ScrollView>}
+      <ScrollView horizontal style={{ maxHeight: 76 }} contentContainerStyle={{ gap: 12, padding: 8, alignItems: 'center' }}>
+        <Text className="text-secondary text-lg">{t('catalog:shown', { count: pages.entries.length })}</Text>
+        {tab !== 'suggestions' && tab !== 'upcoming' && <>
+          <TVChoices label={t('catalog:sort')} disabled={false} selected={[pages.mixed ? 'random' : sort]}
+            choices={(['title', 'date-added', 'release', 'year', 'rating', 'recent', 'duration', 'random'] as const)
+              .map(value => ({ value, label: t(`catalog:${value}` as const), disabled: value === 'random' && !pages.entries.length }))}
+            choose={value => {
+              if (value === 'random') { pages.shuffle(); return; }
+              if (pages.mixed) pages.shuffle();
+              order(value as SourceLibrarySort); jump(undefined);
+            }} />
+          {!pages.mixed && <Action label={t('catalog:descending')} checked={descending} toggle press={() => { reverse(!descending); jump(undefined); }} />}
+        </>}
+        {tab && ['movies', 'episodes', 'series', 'videos', 'music-videos', 'mixed', 'albums', 'songs', 'books', 'audiobooks'].includes(tab) &&
+          <Action label={t('catalog:filter')} press={() => edit(filters)} />}
+        <TVChoices label={t('catalog:view')} disabled={false} selected={[shape]}
+          choices={(['poster', 'landscape', 'square', 'list', 'banner'] as const).map(value => ({ value, label: t(`catalog:${value}` as const) }))}
+          choose={value => { remember(visible.current); changeShape(value as SourceCardShape); }} />
+        <TVChoices label={t('catalog:size')} disabled={false} selected={[String(size)]}
+          choices={sizes.map((id, i) => ({ value: String(i - 1), label: t(`catalog:${id}` as const) }))}
+          choose={value => { remember(visible.current); resize(Number(value)); }} />
+        {letter && singular?.alphabet === 'filter' && <Action label={t('catalog:clear') + ' · ' + letter} press={() => jump(undefined)} />}
+      </ScrollView>
+    </>}
+    {error && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('library:requestError')}</Text>}
+    {pages.failed.map(item => <Action label={t('common:retry') + ' · ' + item.slot.serverName} key={item.id} press={() => pages.retry(item)} />)}
+    {!!pages.pending.length && <Text className="text-secondary text-xl">{t('library:loading')}</Text>}
+    <View className="flex-1 flex-row gap-3">
+      <View className="flex-1">
+        <FlashList key={JSON.stringify([layout.count, shape, pages.key])} data={pages.entries} numColumns={layout.count}
+          initialScrollIndex={pages.entries.length ? index : undefined} drawDistance={480} keyExtractor={cardKey}
+          onViewableItemsChanged={({ viewableItems }) => { visible.current = viewableItems[0]?.key; }}
+          onEndReached={() => { if (!pages.mixed && !pages.pending.length) pages.loadMore(); }}
+          ListHeaderComponent={pages.previous.length ? <Action label={t('home:previous')} press={pages.loadPrevious} /> : null}
+          ListFooterComponent={!pages.mixed && pages.more.length ? <Action label={t('home:more')} press={pages.loadMore} /> : null}
+          ListEmptyComponent={failed || pages.pending.length ? null : <Text className="text-secondary text-xl">
+            {t(term.includes('//') ? 'catalog:unsupportedLink' : search && !groups.length ? 'catalog:noSource' :
+              search && term.length === 1 && pages.targets.some(row => row.model.search?.shortTermHint) ? 'catalog:shortTerm' : 'home:empty')}</Text>}
+          renderItem={({ item, target, index }) => <View style={{ paddingVertical: 10, paddingHorizontal: 8 }}>
+            {target === 'Cell' ? <TVCard entry={item} shape={shape} actions={cardActions} first={index === 0 && !search} adjust={size} /> :
+              <View style={{ width: layout.size, aspectRatio: layout.ratio }} />}
+          </View>} />
+      </View>
+      {indexVisible && <ScrollView style={{ maxWidth: 76 }} contentContainerStyle={{ gap: 10, padding: 8 }}>
+        {alphabet.map(value => <Action key={value} checked={value === letter} label={value}
+          onFocus={() => { clearTimeout(timer.current); timer.current = setTimeout(() => jump(value), 600); }}
+          onBlur={() => clearTimeout(timer.current)} press={() => { clearTimeout(timer.current); jump(value); }} />)}
+      </ScrollView>}
+    </View>
+    {draft && <Modal transparent onRequestClose={() => edit(undefined)}>
+      <View className="flex-1 items-center justify-center bg-black/70">
+        <TVFocusGuideView autoFocus trapFocusLeft trapFocusRight trapFocusDown trapFocusUp
+          style={{ backgroundColor: '#141416', width: '52%', maxHeight: '85%', padding: 28, gap: 16, borderRadius: 24 }}>
+          <Text accessibilityRole="header" className="text-ink text-2xl">{t('catalog:filter')}</Text>
+          <ScrollView contentContainerStyle={{ gap: 14, padding: 8 }} style={{ flexShrink: 1 }}>
+            <TVChoices label={t('catalog:state')} disabled={false} selected={[draft.resumable ? 'progress' :
+              draft.played === undefined ? 'all' : draft.played ? 'played' : 'unplayed']}
+              choices={(['all', 'played', 'unplayed', 'progress'] as const).map(value => ({ value, label: t(`catalog:${value}` as const) }))}
+              choose={value => edit({ ...draft, played: ['played', 'unplayed'].includes(value) ? value === 'played' : undefined,
+                resumable: value === 'progress' || undefined })} />
+            <Action label={t('catalog:favorites')} toggle checked={!!draft.favorite} press={() => edit({ ...draft, favorite: !draft.favorite || undefined })} />
+            <TextInput accessibilityLabel={t('catalog:year')} placeholder={t('catalog:year')} className="bg-stage text-ink rounded-lg p-3 text-xl"
+              keyboardType="numeric" value={String(draft.year ?? '')} onChangeText={value => edit({ ...draft, year: Number(value) || undefined })} />
+            {film && <>
+              <TextInput accessibilityLabel={t('catalog:parental')} placeholder={t('catalog:parental')} className="bg-stage text-ink rounded-lg p-3 text-xl"
+                value={draft.rating ?? ''} onChangeText={value => edit({ ...draft, rating: value || undefined })} />
+              <Action label={t('catalog:ultra')} toggle checked={!!draft.ultraHd} press={() => edit({ ...draft, ultraHd: !draft.ultraHd || undefined })} />
+              {views.every(v => v.view.canFilterHdr) && <Action label={t('catalog:hdr')} toggle checked={!!draft.hdr}
+                press={() => edit({ ...draft, hdr: !draft.hdr || undefined })} />}
+            </>}
+            {tab === 'movies' && views.every(v => v.view.collectionGrouping === 'optional') && <Action label={t('catalog:group')}
+              toggle checked={!!draft.groupCollections} press={() => edit({ ...draft, groupCollections: !draft.groupCollections })} />}
+          </ScrollView>
+          <View className="flex-row gap-3">
+            <Action label={t('catalog:reset')} press={() => edit({})} /><Action label={t('common:cancel')} press={() => edit(undefined)} />
+            <Action primary label={t('common:apply')} press={() => { filter(draft); jump(undefined); edit(undefined); }} />
+          </View>
+        </TVFocusGuideView>
+      </View>
+    </Modal>}
+  </View>;
+}

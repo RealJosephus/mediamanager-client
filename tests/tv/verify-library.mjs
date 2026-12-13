@@ -38,9 +38,10 @@ assert.ok(vod.some(r => /^vod\/small1[5-9]\.ts$/.test(r.path)), 'Read the matchi
 const releases = requests.filter(r => r.path === 'Videos/ActiveEncodings');
 assert.deepEqual(releases.map(r => [r.method, r.session]), [['DELETE', decisions[1].session]]);
 assert.ok(requests.indexOf(releases[0]) > requests.indexOf(vod[0]) && requests.indexOf(releases[0]) < requests.indexOf(decisions[2]));
-const browse = requests.filter(r => /\/Items$/.test(r.path) && r.type === 'Movie');
+const browse = requests.filter(r => /\/Items\/Resume$/.test(r.path) && r.type === 'Video');
+assert.equal(requests.some(r => /\/Items$/.test(r.path) && r.type === 'Movie'), false, 'Home must not scan the movie library');
 assert.ok(requests.indexOf(browse[0]) >= 0 && requests.indexOf(browse[0]) < requests.indexOf(movie[0]));
-assert.ok(requests.indexOf(browse.at(-1)) > requests.indexOf(original.at(-1)), 'The restarted app must re-open the movie library');
+assert.ok(requests.indexOf(browse.at(-1)) > requests.indexOf(original.at(-1)), 'The restarted app must re-open the resume section');
 assert.ok(requests.some(r => r.item === 'Network television' && r.method === 'GET' && r.range), 'libmpv must perform a ranged movie read');
 assert.ok(movie[0].position >= 310_000_000 && movie.at(-1).position >= movie[0].position, JSON.stringify(movie));
 

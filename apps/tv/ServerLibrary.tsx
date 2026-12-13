@@ -1,3 +1,5 @@
+import { cardKey, useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
+import { TVHome, type HomeLocation } from './TVHome';
 import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@mediamanager/app-state/quality-preferences';
 import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
 import { toBase64 } from '@exodus/bytes/base64.js';
@@ -64,11 +66,18 @@ function QualitySettings({ hub }: { hub: Hub }) {
   </View>;
 }
 
-export function ServerLibrary({ insets, close }: { insets: Inset; close(): void }) {
+export function ServerLibrary({ insets, close, notices }: { insets: Inset; close(): void; notices(): void }) {
   const t = useMessages();
   const [hub, setHub] = useState<Hub>();
   const [plugins, setPlugins] = useState<RegisteredSourcePluginInfo[]>([]);
   const [slots, setSlots] = useState<ConnectionSlot[]>([]);
+  const [overview, setOverview] = useState<ConnectionOverview>();
+  const [revision, setRevision] = useState(0);
+  const [renewing, setRenewing] = useState<ConnectionSlot>();
+  const [location, navigate] = useState<HomeLocation>({ path: [] });
+  const [legacy, setLegacy] = useState(false);
+  const [targetCard, setTargetCard] = useState<CatalogCard>();
+  const [notice, setNotice] = useState('');
   const [scope, setScope] = useState('');
   const [shelf, setShelf] = useState<Shelf>('movie');
   const [catalog, setCatalog] = useState<Catalog>();
@@ -108,7 +117,9 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   const originSlots = slots.filter(slot => slot.playable && !slot.isApiKeyAdmin);
   const groupSlots = originSlots.filter(slot => slot.enabled && slot.capabilities.includes('syncPlay'));
   const groupSlot = groupSlots.find(slot => slot.slotId === groupSlotId);
-  const sourceSlot = originSlots.find(slot => slot.slotId === scope) ?? originSlots[0];
+  const sourceSlot = originSlots.find(slot => slot.slotId === (scope || overview?.activeSlotId)) ?? originSlots[0];
+  const home = useLibraryHome(hub, overview ?? { slots: [], unavailable: [], merged: false },
+    { television: true, locale: i18n.resolvedLanguage ?? 'en-US' }, String(revision));
   const photoSlots = originSlots.filter(slot => slot.capabilities.includes('photos'));
   const liveSlots = originSlots.filter(slot => slot.capabilities.includes('liveTvDvr'));
   const musicSlots = originSlots.filter(slot => slot.enabled && slot.capabilities.includes('music'));
@@ -158,7 +169,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     try { const result = await work(); if (operation.current === token) apply(result); }
     catch (reason) {
       const code = reason instanceof Error ? reason.message : '';
-      if (operation.current === token) setError(t(code === 'unauthorized' ? 'library:loginError'
+      if (operation.current === token) setError(t(code === 'identity-mismatch' ? 'library:differentIdentity' : code === 'unauthorized' ? login ? 'library:loginError' : 'library:expired'
         : code === 'playback-limit' ? 'library:playbackLimit'
         : code === 'device-sign-in-expired' ? 'library:deviceSignInExpired'
         : code === 'device-sign-in-unavailable' ? 'library:deviceSignInUnavailable' : 'library:requestError'));
@@ -171,13 +182,15 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     mounted.current = true;
     void run(async () => {
       const target = await openLibrary();
-      const [registered, saved, watch] = await Promise.all([target.listPlugins(), target.listSlots(), target.watchSyncDestinations()]);
-      return { target, registered, saved, watch };
-    }, ({ target, registered, saved, watch }) => {
-      setHub(target); setPlugins(registered); setSlots(saved.slots); setDestinations(watch);
-      setScope(saved.slots.find(slot => slot.slotId === saved.activeSlotId && slot.playable)?.slotId ?? '');
-      setSources(saved.slots.every(slot => slot.isApiKeyAdmin));
-      if (saved.slots.length === 1 && saved.slots[0]?.isApiKeyAdmin) setAdminSlotId(saved.slots[0].slotId);
+      return { target, info: await refreshSlots(target) };
+    }, ({ target, info }) => {
+      setHub(target);
+      applySlots(info);
+      const [saved] = info;
+      if (saved.landing === 'administration') {
+        setSources(true);
+        if (saved.slots.length === 1 && !saved.unavailable.length) setAdminSlotId(saved.slots[0]!.slotId);
+      }
     });
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'active') void openLibrary().then(target => target.flushWatchQueue()).catch(() => undefined);
@@ -186,24 +199,34 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   }, []);
 
   useEffect(() => {
-    if (!hub || !slots.length || movie || series || discovery || sources || photosOpen || liveOpen || booksOpen) return;
+    if (!legacy || !hub || !slots.length || movie || series || discovery || sources || photosOpen || liveOpen || booksOpen) return;
     let active = true;
     const slot = shelf === 'next' || shelf === 'resume' ? sourceSlot?.slotId : scope;
     load(hub, shelf, slot ?? '', query, 0).then(page => { if (active) setCatalog(page); }, () => {
       if (active) setError(t('library:requestError'));
     });
     return () => { active = false; };
-  }, [hub, slots, shelf, scope, query, sources, movie, series, discovery, photosOpen, liveOpen, booksOpen, sourceSlot?.slotId, t]);
+  }, [legacy, hub, slots, shelf, scope, query, sources, movie, series, discovery, photosOpen, liveOpen, booksOpen, sourceSlot?.slotId, t]);
 
   function refreshSlots(target: Hub) {
-    return Promise.all([target.listSlots(), target.listPlugins(), target.watchSyncDestinations()]);
+    return Promise.all([target.connectionOverview(), target.listPlugins(), target.watchSyncDestinations()]);
   }
 
   function applySlots([saved, registered, watch]: Awaited<ReturnType<typeof refreshSlots>>) {
     setSlots(saved.slots); setPlugins(registered); setDestinations(watch);
-    if (scope && !saved.slots.some(slot => slot.slotId === scope && slot.playable)) {
-      setScope(saved.slots.find(slot => slot.slotId === saved.activeSlotId && slot.playable)?.slotId ?? '');
-    }
+    setOverview(saved);
+    setScope(saved.merged || saved.landing !== 'home' ? '' : saved.activeSlotId ?? '');
+    setLegacy(saved.landing === 'discovery');
+    navigate({ path: [] });
+    setCatalog(undefined);
+  }
+  function changeScope(slotId: string) {
+    if (!hub) return;
+    void run(async () => {
+      if (slotId) await hub.selectSlot(slotId);
+      await hub.writePreference('view_scope', slotId ? 'single' : 'all');
+      return refreshSlots(hub);
+    }, saved => { applySlots(saved); setSources(false); });
   }
 
   function open(entry: Card) {
@@ -302,10 +325,12 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
       deviceSignIn.cancel();
       if (!deviceSignIn.challenge) { setLogin(undefined); setValues({}); }
     }
-    else if (sources) { if (slots.length) setSources(false); else close(); }
+    else if (sources) { if (overview?.landing === 'administration') close(); else setSources(false); }
     else if (discovery) setDiscovery(undefined);
     else if (movie) { setMovie(undefined); setAlternatives(undefined); }
     else if (series) setSeries(undefined);
+    else if (legacy && overview?.landing === 'home') setLegacy(false);
+    else if (location.path.length) navigate({ path: location.path.slice(0, -1) });
     else close();
   };
   const backRef = useRef(backAction);
@@ -317,7 +342,8 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   }, []);
 
   const changeShelf = (next: Shelf) => {
-    if (next === shelf && query === '') return;
+    if (legacy && next === shelf && query === '') return;
+    setLegacy(true);
     focus.current = null; setCatalog(undefined); setSearch(''); setQuery(''); setShelf(next);
   };
   const signIn = (withCode = false) => {
@@ -326,23 +352,48 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
     try { inputs = pluginInputValues(login.uiSchema, values, !withCode); }
     catch (error) { setError(error instanceof Error ? error.message : 'Check the form values.'); return; }
     device.current ??= createLibraryDeviceId();
-    const request = { pluginId: login.id, deviceId: device.current, values: inputs };
+    const request = { pluginId: login.id, deviceId: device.current, values: inputs, reauthenticateSlotId: renewing?.slotId };
     void run(async () => {
       const connected = withCode ? await deviceSignIn.connect(hub, request) : await hub.connectSlot(request);
       if (!connected) return;
-      if (connected.playable) await hub.selectSlot(connected.slotId);
+      if (connected.playable && !renewing) await hub.selectSlot(connected.slotId);
       return { connected, saved: await refreshSlots(hub) };
     }, result => {
       if (!result) return;
       const { connected, saved } = result;
-      applySlots(saved); setScope(connected.playable ? connected.slotId : ''); setLogin(undefined); setValues({}); setSources(false); device.current = null;
+      applySlots(saved); setRenewing(undefined); setRevision(value => value + 1); setLogin(undefined); setValues({}); setSources(false); device.current = null;
       if (connected.isApiKeyAdmin) { setAdminSlotId(connected.slotId); setSources(true); }
     });
   };
-  const startLogin = (plugin: RegisteredSourcePluginInfo) => {
-    setValues(defaultValuesForSchema(plugin.uiSchema));
-    device.current = createLibraryDeviceId(); setLogin(plugin);
+  const startLogin = (plugin: RegisteredSourcePluginInfo, target?: ConnectionSlot) => {
+    setRenewing(target); setError('');
+    setValues({ ...defaultValuesForSchema(plugin.uiSchema), ...target?.address && { address: target.address },
+      ...target?.username && { username: target.username }, ...target?.isApiKeyAdmin && { loginMethod: 'api-key' } });
+    device.current = target?.deviceId ?? createLibraryDeviceId(); setLogin(plugin);
   };
+  function reauthenticate(slot: ConnectionSlot) {
+    const plugin = plugins.find(item => item.id === slot.pluginId);
+    if (plugin) startLogin(plugin, slot);
+  }
+  function openCard(entry: CatalogCard, action: 'open' | 'series' | 'play') {
+    const { card: item, slot } = entry;
+    if (!hub) return;
+    focus.current = cardKey(entry);
+    if (action === 'series' || item.kind === 'series' || item.kind === 'season') {
+      open({ ...card(item, 'series', slot.slotId), id: item.seriesId ?? item.id });
+    } else if (item.kind === 'book') {
+      setTargetCard(entry); setBooksOpen(true);
+    } else if (item.kind === 'photo') {
+      setTargetCard(entry); setPhotosOpen(true);
+    } else if (['album', 'artist', 'track', 'audiobook'].includes(item.kind)) {
+      setTargetCard(entry); setMusicOpen(true);
+    } else if (['program', 'channel', 'recording'].includes(item.kind)) {
+      setTargetCard(entry); setLiveOpen(true);
+    } else void run(() => hub.details(item.id, item.versionId, slot.slotId), detail => {
+      setMovie(detail);
+      if (action === 'play') queueMicrotask(() => { if (mounted.current) void play(detail, detail.position); });
+    });
+  }
 
   function withMusic(page: ReactNode) {
     return <View className="flex-1 bg-canvas">
@@ -350,7 +401,7 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
         <View className="flex-1" style={expanded ? { display: 'none' } : undefined}
           importantForAccessibility={expanded ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={expanded}>{page}</View>
       </ForegroundPlayback.Provider>
-      {hub && musicSlots.length > 0 && <MusicLibrary hub={hub} slots={musicSlots} insets={insets} currentSlot={sourceSlot?.slotId}
+      {hub && musicSlots.length > 0 && <MusicLibrary target={musicOpen ? targetCard : undefined} consumed={() => setTargetCard(undefined)} hub={hub} slots={musicSlots} insets={insets} currentSlot={sourceSlot?.slotId}
         expanded={musicOpen} expand={setMusicOpen} occupied={occupied} compactTitle={compactTitle} />}
     </View>;
   }
@@ -361,15 +412,46 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
   if (player) return withMusic(<VideoPlayer key={player.stream.id} item={{ uri: player.stream.url, name: player.movie.title }}
     insets={insets} close={stopPlayback} network={player.network} />);
   if (liveOpen && hub && liveSlots.length) return withMusic(<LiveTv hub={hub} slots={liveSlots} insets={insets}
-    currentSlot={sourceSlot?.slotId} close={() => setLiveOpen(false)} />);
+    target={targetCard?.card} currentSlot={targetCard?.slot.slotId ?? sourceSlot?.slotId} close={() => { setLiveOpen(false); setTargetCard(undefined); }} />);
   if (photosOpen && hub && photoSlots.length) return withMusic(<PhotoLibrary hub={hub} slots={photoSlots} insets={insets}
-    currentSlot={sourceSlot?.slotId} close={() => setPhotosOpen(false)} />);
+    currentSlot={targetCard?.slot.slotId ?? sourceSlot?.slotId} close={() => { setPhotosOpen(false); setTargetCard(undefined); }} />);
   if (booksOpen && hub && readerSlots.length) return withMusic(<BookLibrary hub={hub} slots={readerSlots} insets={insets}
-    currentSlot={sourceSlot?.slotId} close={() => setBooksOpen(false)} />);
+    initialBook={targetCard?.card.id} currentSlot={targetCard?.slot.slotId ?? sourceSlot?.slotId} close={() => { setBooksOpen(false); setTargetCard(undefined); }} />);
 
   const heading = login?.name ?? (sources ? t('library:sources') : discovery?.title ?? movie?.title ?? series?.detail.title ?? t('library:library'));
   const visibleError = error && <Text accessibilityRole="alert" className="text-lg text-red-200">{error}</Text>;
   const challenge = deviceSignIn.challenge;
+  if (!sources && !login && !movie && !series && !discovery && !legacy) {
+    if (!hub || !slots.length) return <View style={insets} className="flex-1 bg-canvas justify-center gap-6">
+      <Text accessibilityRole="header" className="text-ink text-4xl font-semibold">{t('home:welcome')}</Text>
+      {visibleError}
+      {busy && <Text accessibilityLiveRegion="polite" className="text-secondary text-xl">{t('library:loading')}</Text>}
+      <View className="flex-row gap-5">
+        {hub && <View className="flex-1 rounded-xl p-6 bg-stage gap-4">
+          <Text className="text-ink text-2xl">{t('library:connect')}</Text>
+          <Text className="text-secondary text-lg">{t('home:loginHint')}</Text>
+          <Action label={t('library:library')} icon="library" primary preferred press={() => setSources(true)} />
+        </View>}
+        <View className="flex-1 rounded-xl p-6 bg-stage gap-4">
+          <Text className="text-ink text-2xl">{t(Platform.OS === 'ios' ? 'home:temporary' : 'home:cache')}</Text>
+          <Text className="text-secondary text-lg">{t('home:cacheHint')}</Text>
+          <Action label={t('home:files')} icon="folder" press={close} />
+        </View>
+      </View>
+      {Platform.OS === 'ios' && <Text className="text-secondary text-lg">{t('home:deviceStorage')}</Text>}
+      <View className="items-start"><Action label={t('player:thirdPartyNotices')} press={notices} /></View>
+    </View>;
+    return withMusic(<TVHome hub={hub} home={home} insets={insets} merged={!!overview?.merged} busy={busy} message={error || notice}
+      location={location} navigate={navigate} open={openCard} files={close} sources={() => setSources(true)}
+      retry={() => void run(async () => { await hub.restorePersistedState(); return refreshSlots(hub); }, result => {
+        applySlots(result); setRevision(value => value + 1);
+      })} reconnect={reauthenticate}
+      live={liveSlots.length ? () => setLiveOpen(true) : undefined}
+      music={musicSlots.length ? () => setMusicOpen(true) : undefined}
+      photos={photoSlots.length ? () => setPhotosOpen(true) : undefined}
+      books={readerSlots.length ? () => setBooksOpen(true) : undefined}
+      shelf={changeShelf} groups={groupSlots} group={setGroupSlotId} />);
+  }
   return withMusic(<View className="flex-1 gap-4 bg-canvas" style={insets}>
     <TVFocusGuideView autoFocus style={{ flexDirection: 'row', gap: 12, justifyContent: 'space-between', alignItems: 'center' }}>
       <Text accessibilityRole="header" className="flex-1 text-ink text-4xl font-semibold" numberOfLines={1}>{heading}</Text>
@@ -400,8 +482,8 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
           if (next) credentials.current.get(next.id)?.focus(); else signIn();
         }} />}
       <View className="flex-row gap-2">
-        <Action label={t('library:signIn')} disabled={busy} press={() => signIn()} />
-        {login.capabilities.includes('deviceSignIn') && <Action label={t('library:deviceSignIn')} disabled={busy} press={() => signIn(true)} />}
+        {!renewing?.isApiKeyAdmin && login.capabilities.includes('deviceSignIn') && <Action primary label={t('library:deviceSignIn')} disabled={busy} press={() => signIn(true)} />}
+        <Action label={t(renewing ? 'home:reconnect' : 'library:signIn')} disabled={busy} press={() => signIn()} />
       </View>
     </ScrollView> : hub && sources ? <ScrollView contentContainerStyle={{ gap: 14, padding: 3 }}>
       {Platform.OS === 'ios' && <Text className="text-secondary text-lg">Apple TV may clear the library database when storage runs low.</Text>}
@@ -409,11 +491,19 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
         <Text className="text-ink text-xl">{slot.serverName}{slot.username ? ` · ${slot.username}` : ''}</Text>
         <View className="flex-row flex-wrap gap-2">
           {slot.playable && <Action label={t('library:activeSource')} checked={scope === slot.slotId}
-            press={() => void run(() => hub.selectSlot(slot.slotId), () => { setScope(slot.slotId); setCatalog(undefined); setSources(false); })} />}
+            press={() => changeScope(slot.slotId)} />}
+          {slot.playable && <Action label={t('home:preferred')} checked={overview?.preferredSlotId === slot.slotId}
+            disabled={overview?.unavailable.includes(slot.slotId)}
+            press={() => void run(async () => { await hub.writePreference('preferred_slot', slot.slotId); return refreshSlots(hub); }, applySlots)} />}
+          <Action label={t('home:reconnect')} press={() => reauthenticate(slot)} />
           {index > 0 && <Action label={t('library:moveUp')} press={() => void run(async () => { await hub.moveSlot(slot.slotId, -1); return refreshSlots(hub); }, applySlots)} />}
           {index < slots.length - 1 && <Action label={t('library:moveDown')} press={() => void run(async () => { await hub.moveSlot(slot.slotId, 1); return refreshSlots(hub); }, applySlots)} />}
-          {slot.capabilities.includes('declarativeAdmin') && <Action label="Manage server" press={() => setAdminSlotId(slot.slotId)} />}
-          <Action label={t('library:removeSource')} press={() => void run(async () => { await hub.removeSlot(slot.slotId); return refreshSlots(hub); }, applySlots)} />
+          {!overview?.unavailable.includes(slot.slotId) && slot.capabilities.includes('declarativeAdmin') && <Action label={t('home:manage')} press={() => setAdminSlotId(slot.slotId)} />}
+          <Action label={t('library:removeSource')} press={() => void run(async () => { await hub.removeSlot(slot.slotId); return refreshSlots(hub); }, result => {
+            const [next] = result, selected = next.slots.find(item => item.slotId === next.preferredSlotId);
+            if (overview?.preferredSlotId === slot.slotId && selected) setNotice(t('home:preferredChanged', { name: selected.serverName }));
+            applySlots(result);
+          })} />
         </View>
         {slot.playable && slot.capabilities.includes('approveDeviceSignIn')
           && <ApproveDeviceCode approve={code => hub.approveDeviceSignIn(slot.slotId, code)} />}
@@ -424,12 +514,11 @@ export function ServerLibrary({ insets, close }: { insets: Inset; close(): void 
               press={() => void run(() => hub.setWatchSyncDestination(slot.slotId, candidate.slotId), setDestinations)} />)}</View>
         </View>)}
       </View>)}
-      {slots.filter(slot => !slot.isApiKeyAdmin).length > 1
-        && <Action label={t('library:allSources')} press={() => { setScope(''); setCatalog(undefined); setSources(false); }} />}
+      {originSlots.length > 1 && <Action label={t('library:allSources')} checked={!scope} press={() => changeScope('')} />}
       <Text className="text-ink text-xl">{t('library:addSource')}</Text>
       {plugins.map(plugin => <View key={plugin.id} className="flex-row gap-3">
         <Action label={plugin.name} checked={plugin.enabled} press={() => void run(async () => { await hub.setPluginEnabled(plugin.id, !plugin.enabled); return refreshSlots(hub); }, applySlots)} />
-        {plugin.enabled && <Action label={`Sign in to ${plugin.name}`} press={() => startLogin(plugin)} />}
+        {plugin.enabled && <Action label={t('home:connectTo', { name: plugin.name })} press={() => startLogin(plugin)} />}
       </View>)}
       <QualitySettings hub={hub} />
     </ScrollView> : discovery ? <View className="flex-1 flex-row gap-5">

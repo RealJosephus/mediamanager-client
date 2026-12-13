@@ -31,17 +31,8 @@ final class FocusTests: XCTestCase {
 
     @MainActor
     func openLibrary() {
-        let remote = XCUIRemote.shared
         app.launch()
-        XCTAssertTrue(focused("Photo 001.png").waitForExistence(timeout: 45), app.debugDescription)
-        remote.press(.up)
-        for _ in 0..<4 {
-            if focused("Media library").waitForExistence(timeout: 1) { break }
-            remote.press(.right)
-        }
-        XCTAssertTrue(focused("Media library").waitForExistence(timeout: 5), app.debugDescription)
-        remote.press(.select)
-        XCTAssertTrue(focused("Network television").waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(focused("Network television").waitForExistence(timeout: 45), app.debugDescription)
     }
 
     @MainActor
@@ -152,7 +143,7 @@ final class FocusTests: XCTestCase {
         selectButton(#"Queue \(2\)"#)
         XCTAssertTrue(app.buttons["Remove from queue"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         selectButton("Minimize player")
-        selectButton("Close")
+        selectButton("Files")
         selectButton("Media library")
         selectButton(#"Queue \(2\)"#)
         XCTAssertTrue(app.staticTexts["0:25 / 2:00"].waitForExistence(timeout: 5), app.debugDescription)
@@ -217,7 +208,9 @@ final class FocusTests: XCTestCase {
         continueAfterFailure = false
         app.launch()
         let remote = XCUIRemote.shared
-        XCTAssertTrue(focused("Photo 001.png").waitForExistence(timeout: 45), app.debugDescription)
+        XCTAssertTrue(focused("Network television").waitForExistence(timeout: 45), app.debugDescription)
+        selectButton("Files")
+        XCTAssertTrue(focused("Photo 001.png").waitForExistence(timeout: 15), app.debugDescription)
         remote.press(.right)
         XCTAssertTrue(focused("Photo 002.png").waitForExistence(timeout: 5))
         for _ in 0..<18 { remote.press(.down) }
@@ -257,7 +250,9 @@ final class FocusTests: XCTestCase {
         continueAfterFailure = false
         app.launch()
         let remote = XCUIRemote.shared
-        XCTAssertTrue(focused("Photo 001.png").waitForExistence(timeout: 45), app.debugDescription)
+        XCTAssertTrue(focused("Network television").waitForExistence(timeout: 45), app.debugDescription)
+        selectButton("Files")
+        XCTAssertTrue(focused("Photo 001.png").waitForExistence(timeout: 15), app.debugDescription)
         remote.press(.up)
         let header = app.buttons.matching(NSPredicate(format: "hasFocus == YES AND label IN %@", ["Videos", "Add photo"])).firstMatch
         XCTAssertTrue(header.waitForExistence(timeout: 5), app.debugDescription)

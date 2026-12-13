@@ -1,0 +1,246 @@
+import { catalogTarget, type CatalogRoute } from '@mediamanager/app-state/catalog';
+import { cardKey, type CatalogCard, type LibraryHome } from '@mediamanager/app-state/home';
+import { usePreference } from '@mediamanager/app-state/preferences';
+import { styles, televisionGrid, TVCard, type TVCardActions } from './TVCard';
+import type { IconName } from '@mediamanager/design-tokens';
+import type { ConnectionSlot } from '@mediamanager/host-core';
+import { useMessages } from '@mediamanager/i18n/react';
+import type { SourceCardShape, SourceHomeView } from '@mediamanager/plugin-sdk';
+import { useEffect, useRef, useState } from 'react';
+import { AccessibilityInfo, Animated, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TVFocusGuideView, View, useWindowDimensions } from 'react-native';
+import { Action } from './Action';
+import { Icon } from './Icon';
+import { TVCatalog } from './TVCatalog';
+import { TVHomeSettings } from './TVHomeSettings';
+import type { openLibrary } from './library';
+
+type Page = CatalogRoute | 'libraries' | 'settings';
+export type HomeLocation = { path: Page[]; selection?: string };
+type Props = {
+  hub: Awaited<ReturnType<typeof openLibrary>>; home: LibraryHome; merged: boolean;
+  location: HomeLocation; navigate(location: HomeLocation): void;
+  busy: boolean; message: string; insets: { paddingHorizontal: number; paddingVertical: number };
+  files(): void; sources(): void; retry(): void; reconnect(slot: ConnectionSlot): void;
+  open(entry: CatalogCard, action: 'open' | 'play' | 'series'): void;
+  shelf(section: 'movie' | 'series' | 'resume' | 'next'): void;
+  live?(): void; music?(): void; photos?(): void; books?(): void;
+  groups: ConnectionSlot[]; group(slotId: string): void;
+};
+function rowShape(view: SourceHomeView): SourceCardShape {
+  return view === 'poster-cards' ? 'poster' : view === 'square-cards' ? 'square' : view === 'list' ? 'list' : 'landscape';
+}
+
+type Destination = { icon: IconName; label: string; press(): void };
+function Rail({ items, reduced }: { items: Destination[]; reduced: boolean }) {
+  const opacity = useRef(new Animated.Value(0)).current, movement = useRef(new Animated.Value(-32)).current;
+  const [expanded, setExpanded] = useState(false), leaving = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    const animation = Animated.parallel([
+      Animated.timing(opacity, { toValue: expanded ? 1 : 0, duration: reduced ? 0 : 200, useNativeDriver: true }),
+      Animated.timing(movement, { toValue: expanded ? 0 : -32, duration: reduced ? 0 : 380, useNativeDriver: true }),
+    ]);
+    animation.start();
+    return () => animation.stop();
+  }, [expanded, reduced, opacity, movement]);
+  useEffect(() => () => { if (leaving.current !== undefined) cancelAnimationFrame(leaving.current); }, []);
+  const style = { opacity, transform: [{ translateX: movement }] };
+  return <TVFocusGuideView autoFocus style={styles.rail}>
+    <Animated.View pointerEvents="none" style={[styles.backdrop, style]} />
+    {items.map(item => <Pressable key={item.label} accessibilityRole="button" accessibilityLabel={item.label}
+      onFocus={() => { if (leaving.current !== undefined) cancelAnimationFrame(leaving.current); setExpanded(true); }}
+      onBlur={() => { leaving.current = requestAnimationFrame(() => setExpanded(false)); }}
+      style={({ focused }) => [styles.railButton, focused && { backgroundColor: '#333336' }, focused && styles.focused]}
+      onPress={item.press}>
+      <Icon name={item.icon} color="#f5f5f7" />
+      <Animated.Text style={[styles.railLabel, style]} numberOfLines={1}>{item.label}</Animated.Text>
+    </Pressable>)}
+  </TVFocusGuideView>;
+}
+
+function Spotlight({ items, preview, actions }: { items: CatalogCard[]; preview?: CatalogCard; actions: TVCardActions }) {
+  const t = useMessages(), [index, select] = useState(0);
+  const value = preview ?? items[index] ?? items[0]!, { card } = value;
+  const url = card.backdropUrl ?? card.thumbUrl ?? card.posterUrl;
+  return <View style={styles.hero}>
+    {url && <Image source={{ uri: url }} accessible={false} resizeMode="cover" style={StyleSheet.absoluteFill} />}
+    <View className="bg-black/70 self-stretch p-6 gap-3">
+      <Text numberOfLines={2} className="text-ink text-4xl font-semibold">{card.title}</Text>
+      {!!card.overview && <Text numberOfLines={3} className="text-ink text-xl">{card.overview}</Text>}
+      <View className="flex-row gap-3">
+        {card.playable && <Action primary label={t('common:play')} press={() => actions.select(value, 'play')} />}
+        <Action label={t('home:details')} press={() => actions.select(value, 'open')} />
+        {items.length > 1 && <>
+          <Action label={t('home:previous')} press={() => select((index + items.length - 1) % items.length)} />
+          <Action label={t('home:next')} press={() => select((index + 1) % items.length)} />
+        </>}
+      </View>
+    </View>
+  </View>;
+}
+
+function TVCardMenu({ entry, actions, hub, home, close }: {
+  entry: CatalogCard; actions: TVCardActions; hub: Props['hub']; home: LibraryHome; close(): void;
+}) {
+  const { slot, card } = entry, t = useMessages();
+  const [confirm, ask] = useState(false), [busy, setBusy] = useState(false), [error, failed] = useState(false);
+  async function save(remove: boolean) {
+    if (busy) return;
+    setBusy(true); failed(false);
+    try {
+      if (remove) await hub.hideFromResume(slot.slotId, card.id, true);
+      else await hub.setPlayed(slot.slotId, card.id, !card.played);
+      close(); home.refresh();
+    } catch { failed(true); }
+    finally { setBusy(false); }
+  }
+  return <Modal transparent onRequestClose={() => { if (!busy) close(); }}>
+    <View className="flex-1 bg-black/70 justify-center items-center">
+      <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight style={styles.modal}>
+        <Text accessibilityRole="header" className="text-ink text-2xl">{card.title}</Text>
+        {confirm ? <>
+          <Text className="text-ink text-lg">{t('home:removeWarning')}</Text>
+          <Action label={t('common:cancel')} preferred disabled={busy} press={close} />
+          <Action label={t('home:removeResume')} disabled={busy} press={() => void save(true)} />
+        </> : <>
+          {card.playable && <Action label={t('common:play')} preferred press={() => { close(); actions.select(entry, 'play'); }} />}
+          <Action label={t('home:details')} preferred={!card.playable} press={() => { close(); actions.select(entry, 'open'); }} />
+          {card.seriesId && <Action label={t('home:seriesDetail')} press={() => { close(); actions.select(entry, 'series'); }} />}
+          {card.canSetPlayed && <Action label={t(card.played ? 'home:markUnplayed' : 'home:markPlayed')} disabled={busy} press={() => void save(false)} />}
+          {card.canHideFromResume && <Action label={t('home:removeResume')} disabled={busy} press={() => ask(true)} />}
+          <Action label={t('common:close')} disabled={busy} press={close} />
+        </>}
+        {error && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('library:requestError')}</Text>}
+      </TVFocusGuideView>
+    </View>
+  </Modal>;
+}
+
+function Skeleton({ type, width }: { type: SourceHomeView; width: number }) {
+  const { count, size, ratio } = televisionGrid(rowShape(type), width);
+  return <View className="flex-row" style={styles.row}>
+    {Array.from({ length: count }, (_, i) => <View key={i} style={[styles.frame, { width: size, aspectRatio: ratio }]} />)}
+  </View>;
+}
+
+export function TVHome(props: Props) {
+  const { hub, home, location, navigate, merged, insets, live, music, photos, books } = props;
+  const t = useMessages(), hero = usePreference(hub, 'hero_enabled', 'false');
+  const page = location.path.at(-1), width = useWindowDimensions().width - 2 * insets.paddingHorizontal - 72 - 20;
+  const [reduced, reduce] = useState(true), [preview, show] = useState<CatalogCard>(), [menu, setMenu] = useState<CatalogCard>();
+  const pending = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => {
+    void AccessibilityInfo.isReduceMotionEnabled().then(reduce);
+    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', reduce);
+    return () => { clearTimeout(pending.current); subscription.remove(); };
+  }, []);
+  useEffect(() => { setMenu(undefined); show(undefined); clearTimeout(pending.current); }, [home.key, home.template?.model.revision, page]);
+  const push = (value: Page) => navigate({ path: [...location.path, value] });
+  const actions: TVCardActions = {
+    merged, width, reduced, selection: location.selection, menu: setMenu,
+    select(entry, action) {
+      if (props.busy) return;
+      if (entry.card.kind === 'library') {
+        const view = home.views.find(item => item.slot.slotId === entry.slot.slotId && item.view.id === entry.card.id);
+        if (view?.view.kind === 'live-tv' && live) live();
+        else if (view) push({ type: 'library', viewId: view.view.id, slotId: view.slot.slotId });
+        return;
+      }
+      const target = catalogTarget(entry, home.views, typeof page === 'object' ? page : undefined);
+      if (target) { push(target); return; }
+      navigate({ ...location, selection: cardKey(entry) });
+      props.open(entry, action);
+    },
+    preview(entry) {
+      clearTimeout(pending.current);
+      if (!entry || !home.accounts.find(account => account.slot.slotId === entry.slot.slotId)?.model.settings.enableFocusPreviews ||
+          entry.card.spoilerHidden || !(entry.card.thumbUrl || entry.card.backdropUrl)) { show(undefined); return; }
+      pending.current = setTimeout(() => show(entry), 350);
+    },
+  };
+  const nav: Destination[] = [
+    { label: t('home:home'), icon: 'home', press: () => navigate({ path: [] }) },
+    { label: t('home:library'), icon: 'library', press: () => navigate({ path: ['libraries'] }) },
+  ];
+  if (home.accounts.some(account => account.model.search?.groups.length)) nav.push({ label: t('library:search'), icon: 'search',
+    press: () => navigate({ path: [{ type: 'search' }] }) });
+  if (live) nav.push({ label: t('library:liveTv'), icon: 'desktop', press: live });
+  nav.push({ label: t('home:files'), icon: 'folder', press: props.files }, { label: t('library:sources'), icon: 'user', press: props.sources });
+  if (home.template) nav.push({ label: t('home:customize'), icon: 'settings', press: () => navigate({ path: ['settings'] }) });
+  const visible = home.rows.filter(row => row.section.kind !== 'downloads');
+  const spotlight = visible[0]?.section.viewType === 'spotlight' ? visible[0] : undefined;
+  const candidates = spotlight?.entries ?? (hero.value === 'true' ? visible.flatMap(row => row.entries).filter(({ card }) =>
+    !card.spoilerHidden && !!(card.backdropUrl || card.thumbUrl) && ['movie', 'series', 'episode', 'video'].includes(card.kind)) : []);
+  const first = visible.find(item => item.entries.length && item.section.viewType !== 'spotlight');
+  return <View className="flex-1 flex-row gap-5" style={insets}>
+    <Rail items={nav} reduced={reduced} />
+    <View className="flex-1 gap-3">
+      {!!props.message && <Text accessibilityRole="alert" className="text-red-200 text-lg">{props.message}</Text>}
+      {home.failed.map(slot => <View key={slot.slotId} className="flex-row items-center gap-3">
+        <Text className="flex-1 text-secondary text-lg">{slot.error === 'unauthorized' ? slot.serverName + ' · ' + t('library:expired') :
+          t('library:sourceUnavailable', { names: slot.serverName })}</Text>
+        <Action label={t('home:retry')} press={props.retry} />
+        <Action label={t('home:reconnect')} press={() => props.reconnect(slot)} />
+      </View>)}
+      {page === 'settings' ? home.template && <TVHomeSettings hub={hub} home={home} hero={hero} close={() => navigate({ path: [] })} />
+        : page === 'libraries' ? <ScrollView contentContainerStyle={{ gap: 16, padding: 8 }}>
+          <Text accessibilityRole="header" className="text-ink text-4xl">{t('home:library')}</Text>
+          {merged && <View className="flex-row flex-wrap gap-3">
+            {[...new Set(home.views.map(item => item.view.kind))].map(kind => <Action key={kind} label={t(`catalog:${kind}` as const)}
+              press={() => kind === 'live-tv' && live ? live() : push({ type: 'category', kind })} />)}
+          </View>}
+          {home.accounts.map(({ slot, model }) => <View key={slot.slotId} className="gap-3">
+            <Text className="text-ink text-xl">{[slot.serverName, slot.username].filter(Boolean).join(' · ')}</Text>
+            <View className="flex-row flex-wrap gap-3">
+              {model.library.views.map(view => <Action key={view.id} label={view.name} press={() =>
+                view.kind === 'live-tv' && live ? live() : push({ type: 'library', viewId: view.id, slotId: slot.slotId })} />)}
+            </View>
+          </View>)}
+          <View className="flex-row flex-wrap gap-3">
+            <Action label={t('library:allMovies')} press={() => props.shelf('movie')} />
+            <Action label={t('library:shows')} press={() => props.shelf('series')} />
+            <Action label={t('library:continueWatching')} press={() => props.shelf('resume')} />
+            <Action label={t('library:nextUp')} press={() => props.shelf('next')} />
+          </View>
+        </ScrollView> : page ? <TVCatalog key={JSON.stringify(page)} route={page} home={home} hub={hub} actions={actions} />
+        : <ScrollView contentContainerStyle={{ gap: 12, paddingVertical: 8 }}>
+          {!!candidates.length && <Spotlight items={candidates} preview={preview} actions={actions} />}
+          <View className="flex-row flex-wrap gap-3 items-center px-2">
+            <Text accessibilityRole="header" className="text-ink text-4xl font-semibold mr-4">{t('home:home')}</Text>
+            {music && <Action label={t('library:music')} press={music} />}
+            {books && <Action label={t('library:books')} press={books} />}
+            {photos && <Action label={t('player:photos')} press={photos} />}
+            {props.groups.map(slot => <Action key={slot.slotId} label={t('library:syncPlay') + (props.groups.length > 1 ? ' · ' + slot.serverName : '')}
+              press={() => props.group(slot.slotId)} />)}
+          </View>
+          {!home.template && home.pending.length > 0 && (home.structure.length ? home.structure : ['tiles', 'landscape-cards'] as const)
+            .map((type, i) => <Skeleton key={i} type={type} width={width} />)}
+          {home.template && !visible.length && <View className="gap-3">
+            <Text className="text-secondary text-lg">{t(home.template.model.home.allDisabled ? 'home:disabled' :
+              home.views.length ? 'home:unscanned' : 'home:noViews')}</Text>
+            <Action label={t('home:openLibrary')} press={() => push('libraries')} />
+          </View>}
+          {visible.map(row => {
+            const { section, entries } = row, key = row.sources[0]!.key;
+            if (row.pending.length && !entries.length && !row.failed.length) return <Skeleton key={key} type={section.viewType} width={width} />;
+            if (row === spotlight && !row.failed.length) return null;
+            const vertical = section.direction === 'vertical' || section.viewType === 'list';
+            return <View key={key}>
+              <Text className="text-ink text-2xl font-semibold px-2" numberOfLines={1}>
+                {section.title ?? [t(`home:${section.kind}` as const), section.libraryName].filter(Boolean).join(' · ')}
+              </Text>
+              {section.kind === 'information' ? <Text className="text-secondary text-xl">{section.text}</Text> :
+                section.viewType === 'spotlight' && entries.length ? <Spotlight items={entries} actions={actions} /> :
+                <ScrollView horizontal={!vertical} scrollEnabled={!vertical} contentContainerStyle={[styles.row,
+                  vertical && { flexDirection: 'row', flexWrap: 'wrap' }]}>
+                  {entries.map((entry, index) => <TVCard key={cardKey(entry)} entry={entry} actions={actions} shape={rowShape(section.viewType)}
+                    compact={section.viewType === 'buttons'} first={row === first && index === 0} />)}
+                  {!!row.more.length && <Action label={t('home:more')} press={() => row.more.forEach(home.request)} />}
+                </ScrollView>}
+              {row.failed.map(source => <Action key={source.key} label={t('common:retry') + ' · ' + source.slot.serverName} press={() => home.request(source)} />)}
+            </View>;
+          })}
+        </ScrollView>}
+    </View>
+    {menu && <TVCardMenu entry={menu} actions={actions} hub={hub} home={home} close={() => setMenu(undefined)} />}
+  </View>;
+}

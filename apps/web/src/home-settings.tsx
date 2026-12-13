@@ -1,5 +1,5 @@
 import type { AccountHome, LibraryHome } from '@mediamanager/app-state/home';
-import { fixedReorder, moved, useHomeEditor, viewChanges } from '@mediamanager/app-state/home-editor';
+import { displayMenus, displayToggles, durationFields, durationOptions, fixedReorder, moved, useHomeEditor, viewChanges } from '@mediamanager/app-state/home-editor';
 import type { usePreference } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeEditor, SourceLibraryView } from '@mediamanager/plugin-sdk';
@@ -164,21 +164,16 @@ function BlockSettings({ editor, block, change, cancel, submit }: { editor: Sour
 export function DisplaySettings({ values, change }: { values: SourceDisplaySettings; change(value: Partial<SourceDisplaySettings>): void }) {
   const t = useMessages();
   return <>
-    {(['autoplayNext', 'hidePlayedInLatest', 'useEpisodeImages', 'hideSpoilers', 'enableFocusPreviews', 'showSubtitlesOnSkipBack',
-      'playDefaultAudio', 'rememberAudio', 'rememberSubtitles', 'showGuideChannelNumber'] as const).map(name => typeof values[name] === 'boolean' &&
+    {displayToggles.map(name => typeof values[name] === 'boolean' &&
         <SettingSwitch key={name} label={t(`catalog:${name}` as const)} checked={!!values[name]} onChange={value => change({ [name]: value })} />)}
     {(['audioLanguage', 'subtitleLanguage'] as const).map(name => values[name] !== undefined && <label key={name}>{t(`catalog:${name}` as const)}
       <input value={values[name]} onChange={event => change({ [name]: event.target.value })} /></label>)}
-    {(['skipBackSeconds', 'skipForwardSeconds', 'resumeRewindSeconds'] as const).map(name => values[name] !== undefined &&
+    {durationFields.map(name => values[name] !== undefined &&
       <ChoiceMenu<number> key={name} label={t(`catalog:${name}` as const)} value={values[name]}
-        choices={[...new Set([...(name === 'resumeRewindSeconds' ? [0, 5, 10, 15, 20] : [5, 10, 15, 20, 30, 45, 60, 90, 120]), values[name]!])]
-          .map(value => ({ value, label: String(value) }))} onChange={value => change({ [name]: value })} />)}
+        choices={durationOptions(name, values[name]!).map(value => ({ value, label: String(value) }))} onChange={value => change({ [name]: value })} />)}
     {(['seriesDisplay', 'guideChannelStyle', 'guideOrder', 'subtitleMode'] as const).map(name => {
-      const items = { seriesDisplay: ['episodes', 'single-season', 'seasons'], guideChannelStyle: ['image', 'name', 'both'],
-        guideOrder: ['default', 'number', 'recent', 'name', 'favorites', 'favorite-number', 'favorite-name'],
-        subtitleMode: ['Default', 'Always', 'OnlyForced', 'None', 'Smart'] } as const;
       return values[name] !== undefined && <ChoiceMenu<string> key={name} label={t(`catalog:${name}` as const)}
-        value={values[name]} choices={items[name].map(value => ({ value, label: t(value === 'image' ? 'catalog:logo' :
+        value={values[name]} choices={displayMenus[name].map(value => ({ value, label: t(value === 'image' ? 'catalog:logo' :
           value === 'name' ? 'catalog:channelName' : `catalog:${value}` as const) }))} onChange={value => change({ [name]: value })} />;
     })}
   </>;

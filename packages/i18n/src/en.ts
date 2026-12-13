@@ -16,6 +16,7 @@ export const messageFields = {
   'catalog:shown': ["count"],
   'home:moreActions': ["name"],
   'home:preferredChanged': ["name"],
+  'home:connectTo': ["name"],
   'home:fromSource': ["name"],
   'admin:back': ["name"],
   'admin:plugin': ["origin"],
