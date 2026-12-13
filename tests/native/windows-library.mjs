@@ -30,6 +30,7 @@ music.transcode = (wave, rate, ticks) => {
 const pluginId = 'e'.repeat(32);
 let pluginTitle = 'Native settings';
 let savedPosition = 40_000_000;
+let transfers = 0;
 
 const api = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -59,6 +60,22 @@ const api = createServer(async (req, res) => {
   }
   if (!req.headers.authorization?.includes(`Token="${token}"`)) return json(401, {});
   switch (path) {
+    case 'MediaSegments/' + movieId:
+      return json(200, { Items: [{ Type: 'Intro', StartTicks: 0, EndTicks: 150_000_000 }] });
+    case 'Items/' + movieId + '/Download': {
+      assert.equal(req.method, 'GET');
+      assert.equal(url.search, '');
+      const headers = { 'Content-Type': 'video/x-matroska', ETag: '"original-cut"' };
+      if (++transfers === 1) {
+        res.writeHead(200, { ...headers, 'Content-Length': movie.length });
+        return res.write(movie.subarray(0, Math.min(16384, Math.floor(movie.length / 2))));
+      }
+      const start = Number(/^bytes=(\d+)-$/.exec(req.headers.range)?.[1]);
+      assert.ok(start > 0 && start < movie.length);
+      assert.equal(req.headers['if-range'], headers.ETag);
+      return res.writeHead(206, { ...headers, 'Content-Length': movie.length - start,
+        'Content-Range': `bytes ${start}-${movie.length - 1}/${movie.length}` }).end(movie.subarray(start));
+    }
     case 'Users/' + userId: return json(200, { Id: userId, Configuration: {}, Policy: { IsAdministrator: true } });
     case 'UserViews': return json(200, { Items: [] });
     case 'DisplayPreferences/usersettings': return json(200, { CustomPrefs: Object.fromEntries(
@@ -85,7 +102,7 @@ const api = createServer(async (req, res) => {
       return json(200, { title: pluginTitle });
   }
   if (path === `Users/${userId}/Items`) return json(200, { Items: [info], TotalRecordCount: 1 });
-  if (path === `Users/${userId}/Items/${movieId}`) return json(200, { ...info, UserData: { PlaybackPositionTicks: savedPosition } });
+  if (path === `Users/${userId}/Items/${movieId}`) return json(200, { ...info, CanDownload: true, Container: 'mkv', HasSegments: true, UserData: { PlaybackPositionTicks: savedPosition } });
   if (path === `Items/${movieId}/PlaybackInfo`) {
     assert.ok(body.DeviceProfile.DirectPlayProfiles.some(profile => profile.Container.includes('mkv') && profile.VideoCodec.split(',').includes('ffv1')));
     return json(200, { PlaySessionId: playSessionId, MediaSources: [{
@@ -297,15 +314,43 @@ try {
   assert.ok(requests.some(entry => entry.path === `Videos/${movieId}/stream` && entry.method === 'GET' && entry.range));
   assert.ok(requests.some(entry => entry.path.endsWith('/native-captions.srt')));
   assert.deepEqual(requests.filter(entry => entry.origin), [], 'API and media requests should be native');
+  await page.getByRole('button', { name: 'Save offline', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('progress[aria-label="Download progress"]')?.value > 0);
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await page.getByRole('button', { name: 'Resume download' }).click();
+  await page.getByRole('button', { name: 'Play offline' }).waitFor();
+  assert.equal(transfers, 2);
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
   await playNativeMusic(page, music);
   await stop();
   const database = new DatabaseSync(join(dataDirectory, 'library.sqlite3'), { readOnly: true });
-  try { assert.equal(database.prepare('SELECT COUNT(*) AS count FROM connection_slot').get().count, 1); }
+  try {
+    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM connection_slot').get().count, 1);
+    const raw = database.prepare('SELECT manifest FROM offline_download').get().manifest;
+    assert.ok(!raw.includes(token) && !raw.includes('http:'));
+    const record = JSON.parse(raw);
+    assert.equal(record.item.segments[0].kind, 'intro');
+    assert.equal(record.bytes, movie.length);
+    assert.equal(record.phase, 'ready');
+    assert.deepEqual(await readFile(join(dataDirectory, 'offline-media', record.file)), movie);
+  }
   finally { database.close(); }
   const reopened = await launch();
   await restoreNativeMusic(reopened, music);
   await reopened.locator('.card-link').filter({ hasText: title }).waitFor();
   assert.equal(requests.filter(entry => entry.path === 'Users/AuthenticateByName').length, 1);
+  const before = requests.length;
+  await reopened.getByRole('button', { name: 'Downloads', exact: true }).click();
+  await reopened.getByRole('button', { name: 'Play offline' }).click();
+  await reopened.getByRole('button', { name: /Resume playback|Start playback/ }).click();
+  await reopened.getByRole('button', { name: 'Skip intro' }).click();
+  await reopened.waitForFunction(() => Number(document.querySelector('input[aria-label="Seek"]')?.value) >= 14);
+  await reopened.getByRole('button', { name: 'Stop playback', exact: true }).click();
+  await reopened.getByRole('button', { name: 'Remove download' }).click();
+  await reopened.getByText('No downloads for this account.').waitFor();
+  assert.deepEqual(requests.slice(before).filter(row => row.path.startsWith('Videos/') || row.path.endsWith('/Download')
+    || row.path.endsWith('/PlaybackInfo')), []);
+  await reopened.getByRole('button', { name: 'Close', exact: true }).click();
   await reopened.getByRole('button', { name: /^Sources \(/ }).click();
   await reopened.getByRole('button', { name: 'Manage server' }).click();
   await reopened.getByRole('button', { name: 'Server plugins' }).click();

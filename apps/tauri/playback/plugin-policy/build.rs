@@ -81,12 +81,14 @@ fn main() {
             None
         }
         .unwrap_or_else(|| "None".to_owned());
+        let offline = manifest["slot"] == "source"
+            && fields(&manifest, "sourceCapabilities").contains(&"offlineDownload");
         let sidecar = manifest["slot"] == "source"
             && fields(&manifest, "requiredHostCapabilities").contains(&"sidecarProcess")
             && fields(&manifest, "sourceCapabilities")
                 .iter()
                 .any(|name| matches!(*name, "streamExtractor" | "urlResolver"));
-        writeln!(code, "Policy {{ id: {id:?}, sidecar: {sidecar}, origins: &{origins:?}, delivery: &[{delivery}], request: &{request:?}, response: &{response:?}, raw: {raw}, api_agent: {agent}, session: {session} }},").unwrap();
+        writeln!(code, "Policy {{ id: {id:?}, offline: {offline}, sidecar: {sidecar}, origins: &{origins:?}, delivery: &[{delivery}], request: &{request:?}, response: &{response:?}, raw: {raw}, api_agent: {agent}, session: {session} }},").unwrap();
     }
     code.push(']');
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());

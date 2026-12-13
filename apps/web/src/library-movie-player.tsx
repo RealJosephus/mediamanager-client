@@ -23,7 +23,7 @@ import { PlaybackFilterControls } from './playback-filter-controls';
 import { VideoShaderControls } from './video-shader-controls';
 import { Icon, PlaybackOutput, Transport, useIdleControls, type TransportState } from './transport';
 
-type LibraryPlayer = Omit<FilePlayback, 'statistics' | 'state'> & {
+export type LibraryPlayer = Omit<FilePlayback, 'statistics' | 'state'> & {
   statistics(): PlaybackStatistics | Promise<PlaybackStatistics>;
   state(): TransportState;
   nativeDisplay?: NativePlaybackStatus;
@@ -41,6 +41,7 @@ export interface LibraryPlaybackBackend {
   directVideoProfiles?: readonly SourceDirectVideoProfile[];
   videoLimits?(): Promise<SourceVideoLimits | undefined>;
   nativeSurface?: boolean;
+  openOffline?(item: import('./offline-media').DownloadItem, signal: AbortSignal, onError: (message: string) => void): Promise<LibraryPlayer>;
 }
 const browserPlayback: LibraryPlaybackBackend = {
   supportsMatroskaWindows: true,

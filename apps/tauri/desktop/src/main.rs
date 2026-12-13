@@ -14,6 +14,8 @@ mod platform;
 mod library_http;
 #[path = "../../playback/network.rs"]
 mod network;
+#[path = "../../playback/offline.rs"]
+mod offline;
 mod quality_network;
 #[path = "../../web-policy/script_http.rs"]
 mod script_http;
@@ -470,10 +472,33 @@ fn setup(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tauri::command]
+fn open_downloaded(
+    webview: tauri::Webview,
+    key: mediamanager_storage::offline::DownloadKey,
+) -> Result<(), String> {
+    let (path, item) = mediamanager_storage::LibraryDatabase::with_store_sync(&webview, |store| {
+        store.open_download(&key)
+    })?;
+    let path = mpv_path_string(&path)?;
+    with_player(|state| {
+        state.player.open_at(&path, item.position, true)?;
+        state.protected_content = false;
+        state.title = Some(item.title);
+        state.local_file = None;
+        Ok(())
+    })
+}
+
+#[tauri::command]
 async fn library_storage(
     webview: tauri::Webview,
     request: mediamanager_storage::LibraryStorageRequest,
 ) -> Result<serde_json::Value, String> {
+    if webview.label() == "player"
+        && let mediamanager_storage::LibraryStorageRequest::DeleteSlot { slot_id } = &request
+    {
+        webview.state::<offline::Transfers>().disconnect(slot_id);
+    }
     mediamanager_storage::LibraryDatabase::execute(webview, request).await
 }
 
@@ -543,12 +568,15 @@ fn main() {
         })
         .manage(mediamanager_storage::LibraryDatabase::default())
         .manage(library_http::LibraryHttp::default())
+        .manage(offline::Transfers::default())
         .manage(script_http::Transfers::default())
         .manage(mediamanager_plugin_policy::extractor::Extractors::from_environment())
         .invoke_handler(tauri::generate_handler![
             web_engine::web_engine,
             script_http::web_script_http,
             library_storage,
+            offline::library_offline,
+            open_downloaded,
             library_http,
             quality_network::quality_network,
             library_extractor,

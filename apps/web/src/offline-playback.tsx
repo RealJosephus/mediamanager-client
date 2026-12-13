@@ -2,8 +2,9 @@ import { activeMediaSegment, skipSegmentLabel } from '@mediamanager/app-state/ti
 import { useMessages } from '@mediamanager/i18n/react';
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { playFile, type FilePlayback } from './file-player';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { playFile } from './file-player';
+import type { LibraryPlayer, LibraryPlaybackBackend } from './library-movie-player';
 import type { openLibrarySource } from './library-source';
 import type { DownloadItem } from './offline-media';
 import { StatisticsPanel } from './playback-statistics';
@@ -13,12 +14,12 @@ import { VideoShaderControls } from './video-shader-controls';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
 import { Icon, PlaybackOutput, Transport, useIdleControls } from './transport';
 
-export function OfflinePlayback({ file, item, source, back }: {
-  file: File; item: DownloadItem; source: ReturnType<typeof openLibrarySource>; back(): void;
+export function OfflinePlayback({ file, item, source, playback, back }: {
+  file?: File; playback?: LibraryPlaybackBackend; item: DownloadItem; source: ReturnType<typeof openLibrarySource>; back(): void;
 }) {
   const t = useMessages();
   const surface = useRef<HTMLDivElement>(null);
-  const active = useRef<{ controller: AbortController; player?: FilePlayback } | null>(null);
+  const active = useRef<{ controller: AbortController; player?: LibraryPlayer } | null>(null);
   const position = useRef(item.position);
   const [prepared, setPrepared] = useState<{ file: File; probe: Awaited<ReturnType<typeof inspectLocalMedia>> }>();
   const [state, setState] = useState({ time: item.position, duration: item.duration, paused: true, ended: false });
@@ -31,6 +32,7 @@ export function OfflinePlayback({ file, item, source, back }: {
   useForegroundPlayback(opening || !!player);
 
   useEffect(() => {
+    if (!file) return;
     let current = true;
     // Finish disk reads before the playback gesture, including on mobile Safari.
     void inspectLocalMedia(file).catch(() => undefined).then(probe => {
@@ -39,11 +41,11 @@ export function OfflinePlayback({ file, item, source, back }: {
     return () => { current = false; };
   }, [file]);
 
-  function save(current: ReturnType<FilePlayback['state']>) {
+  function save(current: ReturnType<LibraryPlayer['state']>) {
     const duration = Number.isFinite(current.duration) ? current.duration : item.duration;
     return source.call('saveOfflinePosition', item, current.time, duration, current.ended);
   }
-  function stop(snapshot?: ReturnType<FilePlayback['state']>) {
+  function stop(snapshot?: ReturnType<LibraryPlayer['state']>) {
     const attempt = active.current;
     active.current = null;
     const last = snapshot ?? attempt?.player?.state();
@@ -84,17 +86,24 @@ export function OfflinePlayback({ file, item, source, back }: {
   }, [player]);
 
   async function start() {
-    if (active.current || prepared?.file !== file || !surface.current || !stage.current) return;
-    const attempt = { controller: new AbortController(), player: undefined as FilePlayback | undefined };
+    if (active.current || !surface.current || !stage.current) return;
+    const attempt = { controller: new AbortController(), player: undefined as LibraryPlayer | undefined };
     active.current = attempt;
     const { signal } = attempt.controller;
     setOpening(true); setError('');
     try {
-      const player = await playFile(surface.current, stage.current, file, prepared.probe, signal,
-        message => { if (!signal.aborted) setError(message); });
+      let player: LibraryPlayer;
+      if (file && prepared?.file === file) {
+        player = await playFile(surface.current, stage.current, file, prepared.probe, signal,
+          message => { if (!signal.aborted) setError(message); });
+      } else if (!file && playback?.openOffline) {
+        player = await playback.openOffline(item, signal, () => {
+          if (!signal.aborted) { setError(t('library:playError')); stop(); setImmersive(false); }
+        });
+      } else throw new Error('missing');
       if (signal.aborted) { await player.destroy(); return; }
       attempt.player = player;
-      if (position.current > 0) await player.seek(position.current);
+      if (file && position.current > 0) await player.seek(position.current);
       if (!signal.aborted) setState(player.state());
     } catch (reason) {
       if (!signal.aborted) {
@@ -107,16 +116,35 @@ export function OfflinePlayback({ file, item, source, back }: {
     try { await work(); if (player && player === active.current?.player) setState(player.state()); }
     catch { setError(t('library:playError')); }
   }
+  const native = !file && playback?.nativeSurface && (opening || !!player);
+  const scale = window.devicePixelRatio || 1, insets = player?.nativeDisplay?.safeAreaPixels;
+  const safeArea = insets && {
+    '--host-top': (insets.top / scale) + 'px', '--host-right': (insets.right / scale) + 'px',
+    '--host-bottom': (insets.bottom / scale) + 'px', '--host-left': (insets.left / scale) + 'px',
+  } as CSSProperties;
+  const options = <>
+    {player && <PlaybackOutput player={player} onError={() => setError(t('library:outputError'))} />}
+    {player && <PlaybackFilterControls target={player.filterTarget} />}
+    {player && <VideoShaderControls host={source.host} target={player.shaderTarget} scope={item.slotId} />}
+    {player?.captions && <SubtitleTracks captions={player.captions} select={control} delay={subtitleDelay}
+      onDelay={setSubtitleDelay} onError={() => setError(t('library:trackError'))} />}
+    <AudioTracks audio={player?.audio} select={control} delay={audioDelay} onDelay={setAudioDelay} />
+  </>;
+  const panels = player && <>
+    <StatisticsPanel read={player.statistics} source={t('library:downloads')} />
+    <DanmakuPanel stage={stage} host={source.host} scope={item.slotId} media={file} maskSource={player.maskSource}
+      fingerprint={{ title: item.title, fileName: file?.name, durationSeconds: state.duration }} clock={native ? state : () => player.state().time} />
+  </>;
   return <section className="server-library">
-    <button className="secondary" onClick={back}>{t('library:backToDownloads')}</button>
-    <h1 dir="auto">{item.title}</h1>
-    <section className={'stage' + (inactive ? ' inactive' : '')} ref={stage} aria-label={t('player:mediaPlayer')}>
+    {!native && <><button className="secondary" onClick={back}>{t('library:backToDownloads')}</button>
+      <h1 dir="auto">{item.title}</h1></>}
+    <section className={(native ? 'native-stage native-library-playback' : 'stage') + (inactive ? ' inactive' : '')}
+      ref={stage} tabIndex={-1} aria-label={t('player:mediaPlayer')} style={safeArea}>
       <div className="surface" ref={surface} />
-      {player && <DanmakuPanel stage={stage} host={source.host} scope={item.slotId} media={file}
-        maskSource={player.maskSource}
-        fingerprint={{ title: item.title, fileName: file.name, durationSeconds: state.duration }} clock={() => player.state().time} />}
-      {!player && <button className="start" disabled={opening || prepared?.file !== file} aria-label={t(position.current > 0 ? 'library:resume' : 'player:start')}
-        onClick={() => void start()}><Icon name="play" /></button>}
+      {native && <header className="native-header"><h1 dir="auto">{item.title}</h1>
+        {opening && <button className="secondary" onClick={back}>{t('player:stop')}</button>}</header>}
+      {!player && !native && <button className="start" disabled={opening || (file ? prepared?.file !== file : !playback?.openOffline)}
+        aria-label={t(position.current > 0 ? 'library:resume' : 'player:start')} onClick={() => void start()}><Icon name="play" /></button>}
       {player && segment && <button className="skip-media-segment" type="button" onClick={event => {
         if (!event.detail) stage.current?.querySelector<HTMLInputElement>('.controls input[type="range"]')?.focus();
         void control(() => player.seek(Math.min(state.duration, segment.end)));
@@ -126,14 +154,10 @@ export function OfflinePlayback({ file, item, source, back }: {
         onSeek={seconds => void control(() => player.seek(seconds))} onFull={() => {
           player.setImmersive(!immersive); setImmersive(!immersive);
         }} onStop={back} />}
-      {player && <StatisticsPanel read={player.statistics} source={t('library:downloads')} />}
+      {native ? <div className="native-statistics">{panels}{options}</div> : panels}
+      {native && error && <p className="native-error" role="alert">{error}</p>}
     </section>
-    {player && <PlaybackOutput player={player} onError={() => setError(t('library:outputError'))} />}
-    {player && <PlaybackFilterControls target={player.filterTarget} />}
-    {player && <VideoShaderControls target={player.shaderTarget} scope={item.slotId} />}
-    {player?.captions && <SubtitleTracks captions={player.captions} select={control} delay={subtitleDelay}
-      onDelay={setSubtitleDelay} onError={() => setError(t('library:trackError'))} />}
-    <AudioTracks audio={player?.audio} select={control} delay={audioDelay} onDelay={setAudioDelay} />
-    {error && <p className="error" role="alert">{error}</p>}
+    {!native && options}
+    {!native && error && <p className="error" role="alert">{error}</p>}
   </section>;
 }

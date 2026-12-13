@@ -36,6 +36,7 @@ const nativeHost: LibraryHost = {
     } catch { /* Desktop WebViews may expose the network class directly. */ }
     return browserQualityNetwork(navigator);
   },
+  transfer: request => invoke('library_offline', { request }),
   storage: request => invoke('library_storage', { request }),
   fetch: request => invoke('library_http', { request }),
   extractors: () => invoke<string[]>('library_extractor', { request: { operation: 'list' } }).catch(() => []),

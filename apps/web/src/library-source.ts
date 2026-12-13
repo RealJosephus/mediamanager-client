@@ -20,14 +20,14 @@ import type {
 } from '@mediamanager/app-state/library';
 
 type Hub = ReturnType<typeof createLibraryHub>;
-type Commands = Omit<Hub, 'openDownload'> & {
+type Commands = Omit<Hub, 'openDownload' | 'downloadSource'> & {
   downloadsAvailable(): boolean;
   listDownloads(slotId: string): Promise<DownloadEntry[]>;
   startDownload(item: DownloadItem): Promise<void>;
   resumeDownload(key: DownloadKey): Promise<void>;
   pauseDownload(key: DownloadKey): Promise<void>;
   removeDownload(key: DownloadKey): Promise<void>;
-  openDownloadedFile(key: DownloadKey): Promise<{ item: DownloadItem; file: File }>;
+  openDownloadedFile(key: DownloadKey): Promise<{ item: DownloadItem; file?: File }>;
   saveOfflinePosition(key: DownloadKey, position: number, duration: number, ended: boolean): Promise<void>;
 };
 

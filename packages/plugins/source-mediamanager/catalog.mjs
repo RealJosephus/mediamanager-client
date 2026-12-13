@@ -552,6 +552,12 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     });
   }
 
+  /** @param {string} itemId @param {string} versionId */
+  async function downloadSource(itemId, versionId) {
+    if (!token || !guid.test(itemId) || !guid.test(versionId)) throw new Error('forbidden');
+    const url = new URL('Items/' + encodeURIComponent(versionId) + '/Download', root);
+    return { url: url.href, headers: { authorization: authorizationHeader(deviceId, version) + ', Token="' + token + '"' } };
+  }
   const videos = videoLibrary({ request, userId: String(login.User.Id), root, providerIds: extractProviderIds,
       variant: false, native: true, token: () => token,
     isId: id => guid.test(id), chapters: movieChapters, spatial: videoMetadata,
@@ -568,7 +574,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
             EnableAudioPlaybackTranscoding: policy?.EnableAudioPlaybackTranscoding,
             EnableVideoPlaybackTranscoding: policy?.EnableVideoPlaybackTranscoding } } },
     })),
-    ...videos,
+    ...videos, downloadSource,
     liveTv: policy?.EnableLiveTvAccess === false && !policy.IsAdministrator ? undefined : {
       ...liveTv.guide,
       /** @param {string} id */
@@ -706,14 +712,14 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     },
     /** @param {string} itemId @param {string} versionId @param {import('../../plugin-sdk/src/index.ts').SourceDownloadRequest} input */
     async openDownload(itemId, versionId, { resume, signal }) {
-      if (!token || !guid.test(itemId) || !guid.test(versionId)) throw new Error('forbidden');
-      const headers = new Headers({ Authorization: authorizationHeader(deviceId, version) + ', Token="' + token + '"' });
+      const request = await downloadSource(itemId, versionId);
+      const headers = new Headers(request.headers);
       if (resume) {
         headers.set('Range', 'bytes=' + resume.offset + '-');
         headers.set('If-Range', resume.validator);
       }
       // The authorized download route identifies the backing edition by its item ID in the path.
-      return transport(new URL('Items/' + encodeURIComponent(versionId) + '/Download', root), {
+      return transport(new URL(request.url), {
         headers, signal, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
       });
     },
@@ -1630,7 +1636,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     ingestCrossSourceWatchEvents: client.ingestCrossSourceWatchEvents,
     listCrossSourceWatchStates: client.listCrossSourceWatchStates,
     browseBooks: client.browseBooks,
-    openDownload: client.openDownload,
+    downloadSource: client.downloadSource, openDownload: client.openDownload,
     browseArtists: client.browseArtists,
     browseAlbums: client.browseAlbums,
     browseTracks: client.browseTracks,

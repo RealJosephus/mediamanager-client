@@ -9,6 +9,7 @@ import { playbackPluginStorage } from '@mediamanager/sqlite-engine';
 import { openWebMediaStore } from './web-sqlite';
 import { libraryServicesFromPort } from './library-host-port';
 import type { createDanmakuRuntime } from './danmaku-runtime';
+import { nativeDownloads } from './native-downloads';
 import type { OfflineDownloads } from './offline-media';
 import { pinOfflinePlayer } from './offline-player-assets';
 
@@ -19,10 +20,15 @@ let hostPort: MessagePort | undefined;
 let servicesReady: ReturnType<typeof openServices> | undefined;
 let danmakuReady: Promise<ReturnType<typeof createDanmakuRuntime>> | undefined;
 let downloads: OfflineDownloads | undefined;
+let native: Awaited<ReturnType<typeof nativeDownloads>>;
 
 
 async function openServices(withDownloads = true) {
-  if (hostPort) return libraryServicesFromPort(hostPort);
+  if (hostPort) {
+    const services = libraryServicesFromPort(hostPort);
+    if (withDownloads) native = await nativeDownloads(services.transfer);
+    return services;
+  }
   const { store } = await openWebMediaStore(withDownloads);
   downloads = store.downloads;
   return { store, qualityNetwork: async () => browserQualityNetwork(navigator), fetchSource: undefined, extractors: undefined, extract: undefined };
@@ -68,15 +74,16 @@ async function execute(command: LibraryRequest) {
   }
   const hub = await (hubReady ??= initialize());
   async function offline(slotId: string) {
-    if (!downloads) throw new Error('unsupported');
-    const { slots } = await hub.listSlots();
-    if (!slots.some(slot => slot.slotId === slotId && slot.userId && slot.playable && !slot.isApiKeyAdmin
+    const manager = native ?? downloads;
+    if (!manager) throw new Error('unsupported');
+    const { slots } = await hub.connectionOverview();
+    if (!slots.some(slot => slot.slotId === slotId && slot.enabled && slot.userId && slot.playable && !slot.isApiKeyAdmin
       && slot.capabilities.includes('offlineDownload'))) throw new Error('forbidden');
-    return downloads;
+    return manager;
   }
   switch (command.method) {
     case 'restorePersistedState': return hub.restorePersistedState();
-    case 'release': await Promise.all([hub.release(), downloads?.close()]); return;
+    case 'release': native?.close(); await Promise.all([hub.release(), downloads?.close()]); return;
     case 'setLocale': return hub.setLocale(...command.args);
     case 'resolveDeliveryRoute': return hub.resolveDeliveryRoute(...command.args);
     case 'listPlugins': return hub.listPlugins();
@@ -141,16 +148,18 @@ async function execute(command: LibraryRequest) {
     case 'saveMusicQueue': return hub.saveMusicQueue(...command.args);
     case 'prepareTrack': return hub.prepareTrack(...command.args);
     case 'bookManifest': return hub.bookManifest(...command.args);
-    case 'downloadsAvailable': return !!downloads;
+    case 'downloadsAvailable': return !!(downloads || native);
     case 'listDownloads': return (await offline(command.args[0])).list(...command.args);
     case 'startDownload':
     case 'resumeDownload': {
       const key = command.args[0];
-      return (await offline(key.slotId)).start(key, async request => {
+      const item = command.method === 'startDownload' ? command.args[0] : undefined;
+      await offline(key.slotId);
+      if (native) return native.start(key, await hub.downloadSource(key.slotId, key.itemId, key.versionId), item);
+      return downloads!.start(key, async request => {
         await pinOfflinePlayer(request.signal);
         return hub.openDownload(key.slotId, key.itemId, key.versionId, request);
-      },
-        command.method === 'startDownload' ? command.args[0] : undefined);
+      }, item);
     }
     case 'pauseDownload': return (await offline(command.args[0].slotId)).pause(...command.args);
     case 'removeDownload': return (await offline(command.args[0].slotId)).remove(...command.args);

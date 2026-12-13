@@ -1,10 +1,12 @@
 use url::Url;
+pub mod download;
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub mod extractor;
 
 pub struct Policy {
     id: &'static str,
+    offline: bool,
     #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
     sidecar: bool,
     origins: &'static [&'static str],
@@ -96,6 +98,10 @@ pub fn authorize(id: &str, base: &Url, url: &Url) -> Option<&'static Policy> {
 }
 
 impl Policy {
+    pub fn allows_download(&self, base: &Url, url: &Url) -> bool {
+        self.offline && base.origin() == url.origin() && authorize(self.id, base, url).is_some()
+    }
+
     pub fn api_user_agent(&self) -> Option<&'static str> {
         self.api_agent
     }
@@ -191,6 +197,7 @@ mod tests {
     fn session_values_are_bound_to_the_manifest_origin() {
         let source = Policy {
             id: "native-source",
+            offline: false,
             sidecar: false,
             origins: &["https://api.example.org"],
             delivery: &[],

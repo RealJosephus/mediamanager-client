@@ -1,3 +1,4 @@
+import type { NativeTransferCommand } from './native-downloads';
 import { requestBody } from './request-body.ts';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import type { ProviderIds, SourceFetch } from '@mediamanager/plugin-sdk';
@@ -53,11 +54,12 @@ interface HttpReply {
 }
 interface ExtractRequest { pluginId: string; base: string; url: string }
 type Network = import('@mediamanager/app-state/quality-preferences').QualityNetwork;
-type HostCommand = StorageCommand | { operation: 'qualityNetwork' } | { operation: 'fetch'; request: HttpRequest }
+type HostCommand = StorageCommand | { operation: 'transfer'; request: NativeTransferCommand } | { operation: 'qualityNetwork' } | { operation: 'fetch'; request: HttpRequest }
   | { operation: 'extractors' } | { operation: 'extract'; request: ExtractRequest } | { operation: 'cancelExtract'; id: number };
 type HostRequest = { id: number; command: HostCommand };
 type HostReply = { id: number } & ({ value: unknown } | { error: string });
 export interface LibraryHost {
+  transfer?(request: NativeTransferCommand): Promise<unknown>;
   qualityNetwork?(): Promise<Network | undefined>;
   storage(command: StorageCommand): Promise<unknown>;
   fetch(request: HttpRequest): Promise<HttpReply>;
@@ -70,6 +72,7 @@ export function attachLibraryHost(port: MessagePort, host: LibraryHost) {
   const extracting = new Map<number, AbortController>();
   async function handle({ id, command }: HostRequest) {
     switch (command.operation) {
+      case 'transfer': return host.transfer?.(command.request);
       case 'qualityNetwork': return host.qualityNetwork?.();
       case 'fetch': return host.fetch(command.request);
       case 'extractors': return host.extractors?.() ?? [];
@@ -203,6 +206,7 @@ export function libraryServicesFromPort(port: MessagePort) {
     };
   }
   return { store, fetchSource,
+    transfer: <T>(request: NativeTransferCommand) => call<T>({ operation: 'transfer', request }),
     qualityNetwork: () => call<Network | undefined>({ operation: 'qualityNetwork' }),
     extractors: () => call<string[]>({ operation: 'extractors' }),
     extract: (request: ExtractRequest, signal: AbortSignal) =>

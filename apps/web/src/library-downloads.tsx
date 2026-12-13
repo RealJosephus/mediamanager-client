@@ -1,6 +1,7 @@
 import { i18n } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { LibraryPlaybackBackend } from './library-movie-player';
 import type { ConnectionSlot, LibraryMovie, openLibrarySource } from './library-source';
 import { downloadChannel, type DownloadEntry, type DownloadItem } from './offline-media';
 import { OfflinePlayback } from './offline-playback';
@@ -26,12 +27,12 @@ function byteSize(bytes: number) {
   return new Intl.NumberFormat(i18n.language, { style: 'unit', unit, maximumFractionDigits: 1 }).format(bytes / scale);
 }
 
-export function LibraryDownloads({ source, slots, slot, choose, close, startFailed }: {
-  source: Source; slots: readonly ConnectionSlot[]; slot: ConnectionSlot; choose(slotId: string): void; close(): void; startFailed: boolean;
+export function LibraryDownloads({ source, playback, slots, slot, choose, close, startFailed }: {
+  source: Source; playback?: LibraryPlaybackBackend; slots: readonly ConnectionSlot[]; slot: ConnectionSlot; choose(slotId: string): void; close(): void; startFailed: boolean;
 }) {
   const t = useMessages();
   const [entries, setEntries] = useState<DownloadEntry[]>();
-  const [playing, setPlaying] = useState<{ file: File; item: DownloadItem }>();
+  const [playing, setPlaying] = useState<{ file?: File; item: DownloadItem }>();
   const [error, setError] = useState(false);
   const active = useRef(true);
   const revision = useRef(0);
@@ -50,8 +51,8 @@ export function LibraryDownloads({ source, slots, slot, choose, close, startFail
   useEffect(() => {
     active.current = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const channel = new BroadcastChannel(downloadChannel);
-    channel.onmessage = ({ data }) => {
+    const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(downloadChannel) : undefined;
+    if (channel) channel.onmessage = ({ data }) => {
       if (data?.slotId !== slot.slotId) return;
       if (data.type === 'interrupt' && !data.owner) setPlaying(undefined);
       if (data.type === 'change' && !timer) timer = setTimeout(() => { timer = undefined; void refresh(); }, 100);
@@ -62,14 +63,15 @@ export function LibraryDownloads({ source, slots, slot, choose, close, startFail
     return () => {
       active.current = false;
       clearTimeout(timer);
-      channel.close();
+      channel?.close();
       document.removeEventListener('visibilitychange', visible);
     };
   }, [refresh, slot.slotId]);
   // A killed worker releases its Web Lock without being able to announce the pause.
   useEffect(() => {
-    if (!entries?.some(entry => entry.state === 'downloading' || entry.state === 'preparing')) return;
-    const timer = setTimeout(() => void refresh(), 2500);
+    if (!source.host && !entries?.some(entry => entry.state === 'downloading' || entry.state === 'preparing')) return;
+    const busy = entries?.some(entry => entry.state === 'downloading' || entry.state === 'preparing');
+    const timer = setTimeout(() => void refresh(), source.host && busy ? 700 : 2500);
     return () => clearTimeout(timer);
   }, [entries, refresh]);
 
@@ -77,7 +79,7 @@ export function LibraryDownloads({ source, slots, slot, choose, close, startFail
     setError(false);
     void work.catch(() => { if (active.current) setError(true); }).finally(() => { if (active.current) void refresh(); });
   }
-  if (playing) return <OfflinePlayback file={playing.file} item={playing.item} source={source} back={() => setPlaying(undefined)} />;
+  if (playing) return <OfflinePlayback playback={playback} file={playing.file} item={playing.item} source={source} back={() => setPlaying(undefined)} />;
   const status = { downloading: 'library:downloading', preparing: 'library:downloadPreparing', paused: 'library:downloadPaused',
     ready: 'library:downloadReady', failed: 'library:downloadFailed' } as const;
   const failure = { space: 'library:downloadSpace', missing: 'library:downloadMissing', decoder: 'library:downloadDecoder', forbidden: 'library:downloadForbidden',

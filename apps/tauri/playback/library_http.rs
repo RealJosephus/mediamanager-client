@@ -36,11 +36,25 @@ pub struct LibraryHttpReply {
 }
 
 #[derive(Default)]
-pub struct LibraryHttp(OnceLock<Result<Client, String>>);
+pub struct LibraryHttp(
+    OnceLock<Result<Client, String>>,
+    OnceLock<Result<Client, String>>,
+);
 
 impl LibraryHttp {
     pub(crate) fn client(&self) -> Result<&Client, String> {
-        self.0
+        Self::configured(&self.0, false)
+    }
+
+    pub(crate) fn download_client(&self) -> Result<&Client, String> {
+        Self::configured(&self.1, true)
+    }
+
+    fn configured(
+        cache: &OnceLock<Result<Client, String>>,
+        streaming: bool,
+    ) -> Result<&Client, String> {
+        cache
             .get_or_init(|| {
                 let mut roots = rustls::RootCertStore::empty();
                 roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -48,11 +62,17 @@ impl LibraryHttp {
                 let tls = rustls::ClientConfig::builder()
                     .with_root_certificates(roots)
                     .with_no_client_auth();
-                Client::builder()
+                let builder = Client::builder()
                     .tls_backend_preconfigured(tls)
                     .redirect(reqwest::redirect::Policy::none())
-                    .connect_timeout(Duration::from_secs(8))
-                    .timeout(Duration::from_secs(20))
+                    .connect_timeout(Duration::from_secs(8));
+                // Long downloads have a per-read timeout, not a deadline for the entire film.
+                let builder = if streaming {
+                    builder.read_timeout(Duration::from_secs(30))
+                } else {
+                    builder.timeout(Duration::from_secs(20))
+                };
+                builder
                     .build()
                     .map_err(|_| "Cannot initialize the library HTTP client".to_owned())
             })

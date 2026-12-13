@@ -4,6 +4,8 @@
 mod library_http;
 #[path = "../../playback/network.rs"]
 mod network;
+#[path = "../../playback/offline.rs"]
+mod offline;
 #[path = "../../web-policy/script_http.rs"]
 mod script_http;
 #[path = "../../playback/settings_frame.rs"]
@@ -383,10 +385,36 @@ async fn stop(webview: Webview) -> Result<Value, String> {
 }
 
 #[tauri::command]
+async fn open_downloaded(
+    webview: Webview,
+    key: mediamanager_storage::offline::DownloadKey,
+) -> Result<Value, String> {
+    let (path, item) =
+        mediamanager_storage::LibraryDatabase::with_store(webview.clone(), move |store| {
+            store.open_download(&key)
+        })
+        .await?;
+    let path = path.to_str().ok_or("missing")?;
+    // The local path is resolved from the ready manifest and passed only to the native playback plugin.
+    call(
+        webview,
+        "openNetwork",
+        json!({ "url":path,"title":item.title,"seconds":item.position,"paused":true,
+        "protectedContent":false,"mediaReferrer":"","sourcePluginId":"" }),
+    )
+    .await
+}
+
+#[tauri::command]
 async fn library_storage(
     webview: Webview,
     request: mediamanager_storage::LibraryStorageRequest,
 ) -> Result<Value, String> {
+    if webview.label() == "player"
+        && let mediamanager_storage::LibraryStorageRequest::DeleteSlot { slot_id } = &request
+    {
+        webview.state::<offline::Transfers>().disconnect(slot_id);
+    }
     mediamanager_storage::LibraryDatabase::execute(webview, request).await
 }
 
@@ -415,12 +443,15 @@ pub fn run() {
         })
         .manage(mediamanager_storage::LibraryDatabase::default())
         .manage(library_http::LibraryHttp::default())
+        .manage(offline::Transfers::default())
         .manage(script_http::Transfers::default())
         .plugin(playback)
         .invoke_handler(tauri::generate_handler![
             web_engine,
             script_http::web_script_http,
             library_storage,
+            offline::library_offline,
+            open_downloaded,
             quality_network,
             library_http,
             choose_file,

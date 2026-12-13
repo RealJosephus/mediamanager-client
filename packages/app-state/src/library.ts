@@ -1153,6 +1153,14 @@ export function createLibraryHub(
       return { ...book, slotId };
     },
 
+    async downloadSource(slotId: string, itemId: string, versionId: string) {
+      const { slot, session } = requirePlayable(slotId);
+      if (!slot.userId || !isPersonalMediaSlot(slot) || !slot.capabilities.includes('offlineDownload') || !session.downloadSource) {
+        throw new Error('forbidden');
+      }
+      return session.downloadSource(itemId, versionId);
+    },
+
     async openDownload(slotId: string, itemId: string, versionId: string, request: SourceDownloadRequest) {
       const { slot, session } = requirePlayable(slotId);
       if (!slot.userId || !isPersonalMediaSlot(slot) || !slot.capabilities.includes('offlineDownload') || !session.openDownload) {

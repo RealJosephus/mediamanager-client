@@ -745,6 +745,8 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   browseBooks?(search: string, offset: number): Promise<SourceCatalogPage>;
   bookManifest?(itemId: string): Promise<SourceBookManifest>;
   /** Open the authorized original for this edition, preserving status, byte headers and streaming body. */
+  /** One short-lived request for a native transfer. Never persist these transport credentials. */
+  downloadSource?(itemId: string, versionId: string): Promise<{ url: string; headers: Record<string, string> }>;
   openDownload?(itemId: string, versionId: string, request: SourceDownloadRequest): Promise<Response>;
   reportBookProgress?(itemId: string, progress: SourceBookProgressInput): Promise<void>;
   photo?(id: string): Promise<SourcePhotoEntry>;

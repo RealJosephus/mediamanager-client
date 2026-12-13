@@ -10,7 +10,10 @@ import { mediaTrackLabel } from '@mediamanager/i18n';
 import { nativeLibraryAudio } from '../../tauri/playback/library-audio';
 import { nativeDirectVideoProfiles } from '../../tauri/playback/library-profiles';
 import type { PlaybackTracks, TrackKind } from '../../tauri/playback/tracks';
-import type { LibraryPlaybackBackend } from './library-movie-player';
+import { downloadKey } from './native-downloads';
+import type { DownloadKey } from './offline-media';
+import type { NetworkMovie } from './file-player';
+import type { LibraryPlaybackBackend, LibraryPlayer } from './library-movie-player';
 import type { PlaybackStatistics } from './playback-statistics';
 import type { TransportState } from './transport';
 import type { SourceVideoLimits } from '@mediamanager/plugin-sdk';
@@ -87,7 +90,14 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
   decoderAvailable: () => true,
   directVideoProfiles: nativeDirectVideoProfiles,
   videoLimits: () => runNative(async () => (await invoke<NativePlaybackStatus>('playback_status')).videoLimits),
-  async open(_surface, _stage, movie, signal, onError, onTrackError) {
+  open: (_surface, _stage, movie, signal, onError, onTrackError) => openNative(movie, signal, onError, onTrackError),
+  openOffline: (item, signal, onError) => openNative({ local: downloadKey(item), title: item.title, startTime: item.position,
+    playMethod: 'DirectPlay', hasAudio: true, audioIndices: [] }, signal, onError),
+};
+
+type NativeInput = Omit<NetworkMovie, 'url'> & ({ url: string; local?: never } | { local: DownloadKey; url?: never });
+async function openNative(movie: NativeInput, signal: AbortSignal, onError: (message: string) => void,
+  onTrackError?: (message: string) => void): Promise<LibraryPlayer> {
     let status: NativePlaybackStatus = { title: movie.title, time: movie.startTime, duration: 0, paused: true, ended: false };
     let tracks: PlaybackTracks = { revision: 0, tracks: [] };
     let rendition: ReturnType<typeof nativeRenditions>, lastSample = 0;
@@ -156,11 +166,12 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
         }
       }
     }
-    async function open(url: string) {
+    async function open(url?: string) {
       signal.throwIfAborted();
       if (movie.expiresAtMs !== undefined && (!Number.isSafeInteger(movie.expiresAtMs) || Date.now() >= movie.expiresAtMs))
         throw new Error('Playback authorization ended');
-      await invoke('open_network', { media: { url, title: movie.title, seconds: movie.startTime, paused: true,
+      if (movie.local) await invoke('open_downloaded', { key: movie.local });
+      else await invoke('open_network', { media: { url, title: movie.title, seconds: movie.startTime, paused: true,
         protectedContent: movie.protectedContent, headsetMovie: grant, mediaReferrer: movie.mediaReferrer,
         sourcePluginId: movie.sourcePluginId } });
       const deadline = performance.now() + 20000;
@@ -346,5 +357,4 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
         return session.close();
       },
     };
-  },
-};
+}

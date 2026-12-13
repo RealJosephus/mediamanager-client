@@ -199,7 +199,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
       try {
         if (restore) await worker.call('restorePersistedState');
         const [list, saved, hasOfflineStore] = await Promise.all([worker.call('listPlugins'), worker.call('connectionOverview'), worker.call('downloadsAvailable')]);
-        const canDownload = hasOfflineStore && (!import.meta.env.PROD || 'serviceWorker' in navigator);
+        const canDownload = hasOfflineStore && (!!playback?.nativeSurface || !import.meta.env.PROD || 'serviceWorker' in navigator);
         if (!active || request !== revision) return;
         const firstLoad = !loaded;
         const needsCatalog = firstLoad || !hadConnections;
@@ -833,7 +833,7 @@ export function ServerLibrary({ openSource = openLibrarySource, playback, quickS
     <LibraryAdmin revision={adminRevisions.get(adminSlot.slotId)} key={adminSlot.slotId} slot={adminSlot} source={source.current} locale={locale} close={() => setAdminSlotId(undefined)} />
   </Suspense>);
 
-  if (downloadSlot && source.current) return withMusic(<LibraryDownloads key={downloadSlot.slotId} source={source.current}
+  if (downloadSlot && source.current) return withMusic(<LibraryDownloads playback={playback} key={downloadSlot.slotId} source={source.current}
     slots={downloadSlots} slot={downloadSlot} choose={setDownloadSlotId} startFailed={failedDownloadSlot === downloadSlot.slotId}
     close={() => { setDownloadSlotId(undefined); setFailedDownloadSlot(undefined); }} />);
 
