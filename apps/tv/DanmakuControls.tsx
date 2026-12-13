@@ -5,7 +5,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { pluginInputValues, restoreSchemaValues, schemaInputError, type DanmakuFilterRule, type DanmakuMatch,
   type DanmakuMatches, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { File } from 'expo-file-system';
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Modal, Platform, ScrollView, Text, TextInput, TVFocusGuideView, View, type PressableInstance } from 'react-native';
 import { Action } from './Action';
 import { exportRuleFile, importRuleFile, PluginFields } from './PluginFields';
@@ -37,7 +37,7 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
   interact(): void; rendererError: boolean;
 }) {
   const t = useMessages(), locale = i18n.resolvedLanguage ?? 'en-US';
-  const scroll = useRef<ScrollView>(null);
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const [panel, setPanel] = useState<Panel>(), [enabled, enable] = useState(false);
   const [presentation, setPresentation] = useState(0);
   const [returning, setReturning] = useState<Panel>();
