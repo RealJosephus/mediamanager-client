@@ -51,9 +51,10 @@ function enableNativeAudio(list: readonly NativeAudioTrack[], selected: NativeAu
   return false;
 }
 
-function nativeAudioTracks(video: SystemVideo) {
+function nativeAudioTracks(video: SystemVideo, signal: AbortSignal) {
   const list = video.audioTracks;
   if (!list) return;
+  let selection = 0;
   const ids = new WeakMap<NativeAudioTrack, number>();
   let nextId = 0;
   function idOf(track: NativeAudioTrack) {
@@ -71,7 +72,36 @@ function nativeAudioTracks(video: SystemVideo) {
       const current = Array.from(list);
       const selected = current.find(track => idOf(track) === id);
       if (!selected) throw new RangeError('Unknown audio track');
+      const serial = ++selection;
+      const changed = !selected.enabled || current.some(track => track !== selected && track.enabled);
       if (!enableNativeAudio(current, selected)) throw new Error('The browser did not enable the requested audio track');
+      if (!changed || !Number.isFinite(video.duration)) return;
+
+      // A native demuxer can confirm the new track but stop delivering samples
+      // when its previous audio queue drains. Recover only a stationary clock.
+      let at = video.currentTime;
+      const observe = (remaining: number) => {
+        if (signal.aborted || serial !== selection || !selected.enabled || video.ended) return;
+        const now = video.currentTime;
+        if (!video.seeking && !video.paused && Math.abs(now - at) < 0.01) {
+          const ranges = video.seekable;
+          for (let i = 0; i < ranges.length; ++i) {
+            if (ranges.start(i) <= now && now + 0.001 < ranges.end(i)) {
+              // A distinct timestamp prevents the browser from eliding the flush.
+              video.currentTime = now + 0.001;
+              break;
+            }
+          }
+          return;
+        }
+        at = now;
+        if (remaining > 0) setTimeout(() => observe(remaining - 1), 400);
+      };
+      if (video.paused) video.addEventListener('playing', () => {
+        at = video.currentTime;
+        setTimeout(() => observe(4), 400);
+      }, { once: true, signal });
+      else setTimeout(() => observe(4), 400);
     },
   };
 }
@@ -283,7 +313,7 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
         }
         signal?.addEventListener('abort', destroy, { once: true });
         return {
-          route: 'native' as const, video, audio: nativeAudioTracks(video), destroy, setImmersive: presentation.setImmersive,
+          route: 'native' as const, video, audio: nativeAudioTracks(video, events.signal), destroy, setImmersive: presentation.setImmersive,
           get supportsSystemFullscreen() {
             return !closed && systemVideo && Boolean((document.fullscreenEnabled && video.requestFullscreen) ||
               (video.webkitSupportsFullscreen && video.webkitEnterFullscreen));
