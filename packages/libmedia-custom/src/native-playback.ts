@@ -79,7 +79,7 @@ function nativeAudioTracks(video: SystemVideo, signal: AbortSignal, allowReload:
 
       // A native demuxer can accept a track then stop delivering samples when
       // its old queue drains. Seeking on that pipeline can hang as well. If the
-      // file is buffered but its clock stops, re-prime the SAME element so its
+      // file remains seekable but its clock stops, re-prime the same element so its
       // media session, filter graph and frame consumers remain attached.
       if (!allowReload) return;
       let at = video.currentTime;
@@ -93,7 +93,10 @@ function nativeAudioTracks(video: SystemVideo, signal: AbortSignal, allowReload:
           }
           return false;
         };
-        if (!video.seeking && Math.abs(now - at) < 0.01 && covers(video.seekable, 0) && covers(video.buffered, 0.2)) {
+        // Some demuxers also drop the old track's buffered ranges as soon
+        // as they switch. A second stalled sample distinguishes that case.
+        if (!video.seeking && Math.abs(now - at) < 0.01 && covers(video.seekable, 0) &&
+            (covers(video.buffered, 0.2) || remaining < 3)) {
           const rate = video.playbackRate, modes = Array.from(video.textTracks, track => track.mode);
           const identities = current.map(idOf);
           video.addEventListener('loadedmetadata', () => {
