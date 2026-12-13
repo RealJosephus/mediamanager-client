@@ -696,6 +696,8 @@ test('switches between movie versions with independent resume positions and chap
   const options = await versionGroup.getByRole('option').allTextContents();
   assert.match(options[0], /^Extended Cut · 0:2[567]$/);
   assert.match(options[1], /^Theatrical · 0:1[567]$/);
+  await page.keyboard.press('Escape');
+  assert.equal(await versionGroup.getByRole('button', { expanded: false }).evaluate(node => document.activeElement === node), true);
   const stops = requests.filter(({ url }) => url.pathname.endsWith('/Stopped'));
   assert.deepEqual(stops.map(({ body }) => [body.ItemId, body.MediaSourceId]), [
     [primaryId, extendedId],

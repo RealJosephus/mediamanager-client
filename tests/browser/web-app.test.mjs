@@ -466,10 +466,10 @@ test('keeps native controls reachable with a long title and a track list on a na
   const box = await popup.boundingBox();
   assert.ok(box.y + box.height <= anchor.y);
   await page.keyboard.press('Escape');
+  await button.evaluate(node => node.removeAttribute('style'));
   await button.tap();
   assert.equal(await popup.getAttribute('data-side'), 'sheet');
   await page.keyboard.press('Escape');
-  await button.evaluate(node => node.removeAttribute('style'));
   await page.setViewportSize({ width: 274, height: 488 });
   await button.tap();
   const right = page.getByRole('option', { name: 'Right', exact: true });
@@ -618,8 +618,13 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   assert.equal(await depth.getAttribute('aria-valuetext'), '5.9 metres');
   await page.getByRole('switch', { name: 'Show surroundings' }).tap();
   await screen.tap();
-  await page.getByRole('heading', { name: 'Movie.mkv' }).tap();
-  assert.equal(await list.count(), 0);
+  const titleBox = await page.getByRole('heading', { name: 'Movie.mkv' }).boundingBox();
+  const sheetTop = (await page.getByRole('dialog', { name: 'Screen' }).boundingBox()).y;
+  const tapY = titleBox.y + titleBox.height / 2;
+  assert.ok(tapY < sheetTop);
+  // Tap the backdrop at the title, which is inert while the modal is open.
+  await page.touchscreen.tap(titleBox.x + titleBox.width / 2, tapY);
+  await list.waitFor({ state: 'detached' });
   await page.getByRole('button', { name: 'Save layout for this movie' }).tap();
   await page.getByRole('button', { name: 'Forget saved layout' }).waitFor();
   await page.getByRole('button', { name: 'Enter headset view' }).tap();
