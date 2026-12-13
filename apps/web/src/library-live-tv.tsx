@@ -1,7 +1,7 @@
-import { channelLabel, positionPrograms, programTime, useLiveGuide, type LiveGuide, type LiveTvLibrary } from '@mediamanager/app-state/live-tv';
+import { adjacentProgram, channelLabel, programTags, programTime, useGuideGrid, useLiveGuide, type LiveGuide, type LiveTvLibrary, type Placement } from '@mediamanager/app-state/live-tv';
 import { useMessages } from '@mediamanager/i18n/react';
-import type { SourceChannelEntry } from '@mediamanager/plugin-sdk';
-import { useMemo, useRef, useState } from 'react';
+import type { SourceChannelEntry, SourceEpgProgram } from '@mediamanager/plugin-sdk';
+import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { Modal } from './modal';
@@ -59,6 +59,7 @@ function Guide({ source, slots, slot, playback, locale, choose, close }: Props &
       {detail ? <div className="library-detail">
         <p>{selectedChannel ? channelLabel(selectedChannel) : timer?.channelName}</p>
         {detail.startIso && <p>{guide.formats.date.format(new Date(detail.startIso))} · {programTime(guide, detail)}</p>}
+        {program && <ProgramTags program={program} />}
         {program?.overview && <p dir="auto">{program.overview}</p>}
         {timer?.status && <p>{timer.status}</p>}
         {timer?.series && <p>{t('library:seriesTimer')}{timer.days?.length ? ' · ' + timer.days.join(', ') : ''}</p>}
@@ -139,28 +140,89 @@ function Airtime({ guide, start }: { guide: LiveGuide; start?: string }) {
   </>;
 }
 
-function ProgramGrid({ guide }: { guide: LiveGuide }) {
+function ProgramTags({ program }: { program: SourceEpgProgram }) {
   const t = useMessages();
-  if (!guide.channels.length) return <p>{t('library:noLiveChannels')}</p>;
-  const start = Date.parse(guide.startIso), end = Date.parse(guide.endIso);
-  const now = 100 * (guide.clock - start) / (end - start);
+  return <span className="live-tags">{programTags(program).map(key => <span key={key}>{t(key)}</span>)}</span>;
+}
+
+function ProgramGrid({ guide }: { guide: LiveGuide }) {
+  const t = useMessages(), { rows, ticks, now } = useGuideGrid(guide);
+  const [slot, setSlot] = useState<{ index: number; start: number }>();
+  const targets = useRef(new Map<string, HTMLButtonElement>());
+  const cursor = useRef<number | undefined>(undefined);
+  const moving = useRef(false);
+  if (!rows.length) return <p>{t('library:noLiveChannels')}</p>;
+  const key = (index: number, item?: Placement) => index + ':' + (item?.program.id ?? '');
+  const target = (index: number, item?: Placement) => (node: HTMLButtonElement | null) => {
+    if (node) targets.current.set(key(index, item), node);
+    else targets.current.delete(key(index, item));
+  };
+  function arrow(event: KeyboardEvent, index: number, item?: Placement) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
+    const cells = rows[index]!.cells;
+    const vertical = event.key === 'ArrowUp' || event.key === 'ArrowDown';
+    const horizontal = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
+    if (!vertical && !horizontal) return;
+    const direction = vertical ? event.key === 'ArrowUp' ? -1 : 1
+      : (event.key === 'ArrowLeft') !== (getComputedStyle(event.currentTarget).direction === 'rtl') ? -1 : 1;
+    const dest = vertical ? index + direction : index;
+    if (!rows[dest]) return;
+    let next: Placement | undefined;
+    if (vertical) {
+      if (item) cursor.current ??= (item.first + item.last) / 2;
+      if (cursor.current !== undefined) next = adjacentProgram(rows[dest]!.cells, cursor.current);
+    } else {
+      const current = item ? cells.indexOf(item) : -1;
+      next = cells[current + direction];
+      if (!next && current + direction !== -1) return;
+      cursor.current = undefined;
+    }
+    const node = targets.current.get(key(dest, next));
+    if (!node) return;
+    event.preventDefault(); event.stopPropagation();
+    moving.current = true;
+    node.focus({ preventScroll: true });
+    node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    moving.current = false;
+  }
+  const bucket = slot && rows[slot.index];
   return <div className="live-scroll"><div className="live-grid">
-    <div aria-hidden="true" /><div className="live-axis">{Array.from({ length: 6 }, (_, index) =>
-      <time key={index}>{guide.formats.time.format(new Date(Date.parse(guide.startIso) + index * 1800_000))}</time>)}</div>
-    {guide.channels.map(channel => {
-      const placements = positionPrograms(guide.byChannel.get(channel.id) ?? [], guide.startIso, guide.endIso);
-      return <div className="live-row" key={channel.id}>
-        <button className="live-channel" onClick={() => guide.setChannel(channel)}>{channelLabel(channel)}</button>
-        <div className="live-programs" style={{ minHeight: (1 + Math.max(0, ...placements.map(item => item.lane))) * 3.25 + 'rem' }}>
-          {!guide.loading && !guide.error && !placements.length && <span>{t('library:noGuidePrograms')}</span>}
-          {placements.map(({ program, lane, left, width }) => <button key={program.id}
-            title={program.title + ' · ' + programTime(guide, program)} onClick={() => guide.chooseProgram(program)}
-            style={{ insetInlineStart: left + '%', top: lane * 3.25 + 'rem', width: width + '%' }}>
-            <b dir="auto">{program.title}</b><small>{programTime(guide, program)}</small>
-          </button>)}
-          {now >= 0 && now < 100 && <i className="live-now" aria-hidden="true" style={{ insetInlineStart: now + '%' }} />}
-        </div>
-      </div>;
-    })}
-  </div></div>;
+    <div className="live-axis-corner" aria-hidden="true" /><div className="live-axis">
+      {ticks.map(tick => <time dateTime={new Date(tick).toISOString()} key={tick}>{guide.formats.time.format(tick)}</time>)}
+    </div>
+    {rows.map(({ channel, cells, lanes }, index) => <div className="live-row" key={channel.id}>
+      <button ref={target(index)} className="live-channel" onClick={() => guide.setChannel(channel)}
+        onFocus={() => { if (!moving.current) cursor.current = undefined; }}
+        onKeyDown={event => arrow(event, index)}><bdi>{channelLabel(channel)}</bdi></button>
+      <div className="live-programs" style={{ height: 'calc(' + lanes + ' * var(--lane))' }}>
+        {!guide.loading && !guide.error && !cells.length && <span>{t('library:noGuidePrograms')}</span>}
+        {cells.map(item => {
+          const { program, first, left, lane, width } = item;
+          const name = [program.title, programTime(guide, program), ...programTags(program).map(id => t(id))].join(' · ');
+          return <button key={program.id} ref={target(index, item)} title={name} aria-label={name}
+            onKeyDown={event => arrow(event, index, item)}
+            onFocus={() => { if (!moving.current) cursor.current = undefined; }}
+            onClick={event => {
+              if (event.currentTarget.getBoundingClientRect().width < 44) {
+                setSlot({ index, start: ticks.findLast(tick => tick <= first)! });
+              } else guide.chooseProgram(program);
+            }}
+            style={{ insetInlineStart: left + '%', top: 'calc(' + lane + ' * var(--lane))', width: width + '%' }}>
+            <span className="live-cell-text"><b dir="auto">{program.title}</b><small>{programTime(guide, program)}</small>
+              <ProgramTags program={program} /></span>
+          </button>;
+        })}
+        {now !== undefined && <i className="live-now" aria-hidden="true" style={{ insetInlineStart: now + '%' }} />}
+      </div>
+    </div>)}
+  </div>
+    {slot && bucket && <Modal title={channelLabel(bucket.channel) + ' · ' + guide.formats.time.format(slot.start)}
+      onCancel={() => setSlot(undefined)}>
+      <ul className="library-movies">{bucket.cells.filter(item => item.first < slot.start + 1800000 && item.last > slot.start)
+        .map(({ program }) => <li key={program.id}><button onClick={() => { setSlot(undefined); guide.chooseProgram(program); }}>
+          <bdi>{program.title}</bdi><small>{programTime(guide, program)}</small><ProgramTags program={program} />
+        </button></li>)}</ul>
+      <button className="secondary" onClick={() => setSlot(undefined)}>{t('common:close')}</button>
+    </Modal>}
+  </div>;
 }

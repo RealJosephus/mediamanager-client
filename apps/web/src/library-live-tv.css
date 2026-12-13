@@ -1,18 +1,47 @@
-.live-guide { max-width: 70rem; }
+.server-library.live-guide { max-width: none; min-width: 0; }
 .live-guide h2 { margin: 1.25rem 0 .75rem; }
-.live-scroll { overflow-x: auto; margin-block: 1rem; }
-.live-grid { display: grid; grid-template-columns: 10rem minmax(42rem, 1fr); min-width: 52rem; gap: .25rem; }
+.live-scroll {
+  --slot: min(50ch, 34vw);
+  --channel: 88px;
+  --lane: 5.5rem;
+  overflow: auto;
+  scroll-padding-inline-start: var(--channel);
+  scroll-padding-block-start: 2.5rem;
+  max-height: 72dvh;
+  margin-block: 1rem;
+}
+@media (min-width: 640px) { .live-scroll { --slot: 32ch; --channel: 152px; } }
+@media (min-width: 1024px) { .live-scroll { --slot: 40ch; --channel: 200px; } }
+@media (min-width: 1440px) { .live-scroll { --slot: 50ch; --channel: 230px; } }
+.live-grid { display: grid; width: max-content; grid-template-columns: var(--channel) max-content; gap: .25rem 0; }
 .live-row { display: contents; }
-.live-axis { display: grid; grid-template-columns: repeat(6, 1fr); }
-.live-axis time, .live-programs small { color: var(--color-secondary-ink); font-variant-numeric: tabular-nums; }
-.live-channel, .live-programs button { text-align: start; border: 1px solid var(--color-line); border-radius: .375rem; padding: .375rem .5rem; }
-.live-channel { position: sticky; inset-inline-start: 0; z-index: 1; background: var(--color-canvas); }
+.live-axis, .live-axis-corner { position: sticky; inset-block-start: 0; z-index: 3; background: var(--color-canvas); }
+.live-axis-corner { inset-inline-start: 0; z-index: 4; }
+.live-axis { display: flex; padding-block: .5rem; }
+.live-axis time { width: var(--slot); border-inline-start: 1px solid #ffffff40; padding-inline-start: .5rem; }
+.live-axis time, .live-programs small { font-size: .8125rem; font-variant-numeric: tabular-nums; color: var(--color-secondary-ink); }
+.live-channel, .live-programs button { text-align: start; border: 0; border-radius: 6px; min-width: 0; }
+.live-channel {
+  position: sticky; inset-inline-start: 0; z-index: 2; background: var(--color-canvas); overflow-wrap: anywhere;
+  padding-inline: .5rem; box-shadow: -8px 0 var(--color-canvas), 0 0 0 3px var(--color-canvas);
+}
 .live-programs { position: relative; }
-.live-now { position: absolute; inset-block: 0; width: 2px; background: var(--color-ink); opacity: .7; pointer-events: none; }
+.live-now { position: absolute; inset-block: 0; width: 2px; background: #fff; mix-blend-mode: difference; pointer-events: none; }
 .live-programs > span { display: block; padding: .75rem; color: var(--color-secondary-ink); }
-.live-programs button { position: absolute; height: 3.125rem; overflow: hidden; background: #1c1c1e; }
-.live-programs b, .live-programs small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.live-programs button:focus-visible { z-index: 1; outline-offset: -3px; }
+.live-programs button {
+  position: absolute; height: calc(var(--lane) - 4px); overflow: hidden; color: #fff;
+  background: #1a1a1c; box-shadow: inset -2px 0 var(--color-canvas); padding: 0; container-type: inline-size;
+}
+.live-cell-text { display: grid; gap: .25rem; padding-inline: .5rem; }
+@container (width < 44px) { .live-cell-text { display: none; } }
+.live-tags { display: flex; gap: 4px; overflow: hidden; }
+.live-tags > span { border: 1px solid #ffffff40; padding: 1px 5px; font-size: .75rem; border-radius: 4px; }
+.live-programs b, .live-programs small, .live-tags > span, .live-axis time { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.live-programs button:is(:hover, :focus, :active), .live-channel:is(:hover, :focus, :active) {
+  background: #fff; color: #0a0a0a; outline-offset: -3px;
+}
+.live-programs button:is(:hover, :focus, :active) small { color: #0a0a0a; }
+.live-programs button:is(:hover, :focus, :active) .live-tags > span { border-color: #0a0a0a40; }
 .live-recording { display: grid; justify-items: start; gap: .75rem; margin-block: 1rem; border: 0; }
 .live-recording label { max-width: 14rem; }
 .live-recording p { max-width: 44rem; }

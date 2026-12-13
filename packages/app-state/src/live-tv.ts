@@ -54,7 +54,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string)
   const { startIso, endIso } = guideWindow(anchor, !!channel);
   const formats = useMemo(() => ({
     date: new Intl.DateTimeFormat(locale, { weekday: 'short', month: 'short', day: 'numeric' }),
-    time: new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }),
+    time: new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', timeZoneName: 'shortOffset' }),
     utc: new Intl.DateTimeFormat(locale, { weekday: 'long', hour: 'numeric', minute: '2-digit', timeZone: 'UTC', timeZoneName: 'short' }),
   }), [locale]);
 
@@ -205,6 +205,16 @@ export function programTags(program: SourceEpgProgram, enabled: SourceEpgProgram
     ...flag ? [indicators[flag]] : [],
     ...program.recording ? ['library:recordingActive' as const] : [],
   ];
+}
+
+export function useGuideGrid({ channels, byChannel, startIso, endIso, clock }: LiveGuide) {
+  const ticks = useMemo(() => guideTicks(startIso, endIso), [startIso, endIso]);
+  const rows = useMemo(() => channels.map(channel => {
+    const cells = positionPrograms(byChannel.get(channel.id) ?? [], startIso, endIso);
+    return { channel, cells, lanes: 1 + Math.max(0, ...cells.map(item => item.lane)) };
+  }), [channels, byChannel, startIso, endIso]);
+  const now = 100 * (clock - Date.parse(startIso)) / (Date.parse(endIso) - Date.parse(startIso));
+  return { ticks, rows, now: now >= 0 && now < 100 ? now : undefined };
 }
 
 export function channelLabel(channel: SourceChannelEntry) {

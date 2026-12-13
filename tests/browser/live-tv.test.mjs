@@ -12,8 +12,9 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
   const directory = await mkdtemp(join(tmpdir(), 'mm-live-guide-'));
   const root = fileURLToPath(new URL('../../apps/web', import.meta.url));
   const user = '1'.repeat(32), channel = '2'.repeat(32), program = '3'.repeat(32), play = '4'.repeat(32);
+  const other = '5'.repeat(32);
   const start = new Date(Date.now() - 1800000).toISOString(), end = new Date(Date.now() + 1800000).toISOString();
-  const item = { Id: program, ChannelId: channel, Name: 'Studio broadcast', IsSeries: true, StartDate: start, EndDate: end };
+  const item = { Id: program, ChannelId: channel, Name: 'Studio broadcast', IsSeries: true, IsNews: true, IsLive: true, IsPremiere: true, StartDate: start, EndDate: end };
   const requests = [];
   let rule;
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=12', '-f', 'lavfi', '-i', 'sine=frequency=440',
@@ -38,8 +39,16 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
         }
         if (!req.headers.authorization?.includes('Token="guide-token"')) return res.writeHead(401).end();
         if (path === 'Users/' + user + '/Items') return json({ Items: [], TotalRecordCount: 0 });
-        if (path === 'LiveTv/Channels') return json({ Items: [{ Id: channel, Name: 'Studio TV', Number: '7' }], TotalRecordCount: 1 });
-        if (path === 'LiveTv/Programs') return json({ Items: [{ ...item, SeriesTimerId: rule?.Id }], TotalRecordCount: 1 });
+        if (path === 'LiveTv/Channels') return json({ Items: [{ Id: channel, Name: 'Studio TV', Number: '7' },
+          { Id: other, Name: 'Regional TV', Number: '8' }], TotalRecordCount: 2 });
+        if (path === 'LiveTv/Programs') {
+          const first = Date.parse(url.searchParams.get('MinEndDate'));
+          const brief = { ...item, Id: '6'.repeat(32), Name: 'Bulletin', StartDate: new Date(first + 16 * 60000).toISOString(),
+            EndDate: new Date(first + 17 * 60000).toISOString() };
+          const rows = [brief, { ...item, SeriesTimerId: rule?.Id }, { ...item, Id: '7'.repeat(32), ChannelId: other, Name: 'Morning show' }];
+          const items = rows.filter(row => url.searchParams.get('ChannelIds').includes(row.ChannelId));
+          return json({ Items: items, TotalRecordCount: items.length });
+        }
         if (path === 'LiveTv/Timers/Defaults') return json({ ...item, ProgramId: program, PrePaddingSeconds: -30, PostPaddingSeconds: 90, KeepUpTo: 4 });
         if (path === 'LiveTv/SeriesTimers' && req.method === 'POST') { rule = { ...body, Id: 'series-rule' }; return res.writeHead(204).end(); }
         if (path === 'LiveTv/SeriesTimers') return json({ Items: rule ? [rule] : [] });
@@ -71,6 +80,22 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await page.getByLabel('Username').fill('Viewer');
     await button('Sign in').click();
     await button('Live TV').click();
+    const broadcast = page.getByRole('button', { name: /Studio broadcast/ }), bulletin = page.getByRole('button', { name: /Bulletin/ });
+    await broadcast.waitFor();
+    assert.deepEqual(await broadcast.locator('.live-tags > span').allTextContents(), ['News', 'LIVE']);
+    assert.equal(await broadcast.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(26, 26, 28)');
+    const firstBox = await broadcast.boundingBox(), tinyBox = await bulletin.boundingBox();
+    assert.ok(tinyBox.width < 44 && tinyBox.y >= firstBox.y + firstBox.height);
+    assert.equal(await bulletin.locator('b').isVisible(), false);
+    await broadcast.focus();
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.getByRole('button', { name: /Morning show/ }).evaluate(el => el === document.activeElement), true);
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await broadcast.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)');
+    await bulletin.click();
+    await page.getByRole('dialog').getByRole('button', { name: /Bulletin/ }).click();
+    await page.getByRole('heading', { name: 'Bulletin' }).waitFor();
+    await button('Back').click();
     await page.getByRole('button', { name: /Studio broadcast/ }).click();
     await button('Record series').click();
     await page.getByRole('status').filter({ hasText: 'Recording scheduled' }).waitFor();

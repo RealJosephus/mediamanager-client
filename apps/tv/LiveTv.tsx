@@ -7,6 +7,7 @@ import type { SourceChannelEntry } from '@mediamanager/plugin-sdk';
 import { FlashList } from '@shopify/flash-list';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, BackHandler, Modal, ScrollView, Text, TextInput, TVFocusGuideView, View } from 'react-native';
+import { ProgramGrid } from './ProgramGrid';
 import { Action } from './Action';
 import type { openLibrary } from './library';
 import { supportsVideo, VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
@@ -125,18 +126,7 @@ function Guide({ hub, slots, slot, insets, choose, close }: Props & { slot: Conn
           ListEmptyComponent={guide.loading || guide.error ? undefined : <Text className="text-secondary text-lg">{t('library:noGuidePrograms')}</Text>}
           renderItem={({ item }) => <View className="p-1"><Action label={programTime(guide, item) + ' · ' + item.title}
             press={() => guide.chooseProgram(item)} /></View>} />
-        : <FlashList data={guide.channels} keyExtractor={row => row.id}
-          ListEmptyComponent={<Text className="text-secondary text-lg">{t('library:noLiveChannels')}</Text>}
-          renderItem={({ item }) => <View className="gap-2 py-2">
-            <View className="flex-row items-center gap-2">
-              <Text className="text-ink text-xl font-semibold">{channelLabel(item)}</Text>
-              <Action label={t('library:channelSchedule')} press={() => guide.setChannel(item)} />
-              {supportsVideo && <Action label={t('library:watchChannel')} press={() => watch(item)} />}
-            </View>
-            <View className="flex-row flex-wrap gap-2">{guide.byChannel.get(item.id)?.map(row => <Action key={row.id}
-              label={programTime(guide, row) + ' · ' + row.title} press={() => guide.chooseProgram(row)} />)
-              ?? (!guide.loading && !guide.error && <Text className="text-secondary text-lg">{t('library:noGuidePrograms')}</Text>)}</View>
-          </View>} />)}
+        : <ProgramGrid guide={guide} />)}
       {!channel && !guide.loading && <View className="flex-row gap-2">
         {guide.hasPrevious && <Action label={t('library:previousChannels')} press={guide.previousPage} />}
         {guide.next !== null && <Action label={t('library:nextChannels')} press={guide.nextPage} />}
