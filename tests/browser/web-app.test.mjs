@@ -1875,3 +1875,112 @@ test('phone site toolbar hosts a single account-aware page without an address ba
   await button('Spaces').waitFor();
   assert.deepEqual(errors, []);
 });
+
+test('site controls keep the player, yield to an ad and perform a single seek on release under Trusted Types', { timeout: 50000 }, async t => {
+  const { compileViewportPolicy } = await import('../../packages/host-core/src/web-viewport.ts');
+  const { portablePlugin } = await import('../../tools/portable-plugin.mjs');
+  const work = await mkdtemp(join(tmpdir(), 'site-video-'));
+  t.after(() => rm(work, { recursive: true, force: true }));
+  const movie = join(work, 'site.webm');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:r=6:d=60',
+    '-an', '-c:v', 'libvpx', '-threads', '1', '-g', '6', movie]);
+  const video = await readFile(movie, 'base64');
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [site, url, player] of [
+    ['source-bilibili', 'https://www.bilibili.com/video/av123/', 'bilibili-player'],
+    ['source-youtube', 'https://www.youtube.com/watch?v=XYZ01234567', 'movie_player'],
+    ['source-youtube', 'https://m.youtube.com/shorts/XYZ01234567', 'player-container-id'],
+  ]) {
+    const page = await browser.newPage({ viewport: { width: 720, height: 480 }, hasTouch: true });
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.setDefaultTimeout(4500);
+    const program = await portablePlugin('packages/plugins/' + site + '/manifest.json');
+    const policy = await compileViewportPolicy(program.manifest.webMatches, async path => program.pageAssets.get(path).source);
+    await page.addInitScript({ content: policy.initialization });
+    await page.route('**/*', route => route.fulfill({ contentType: 'text/html',
+      headers: { 'Content-Security-Policy': "require-trusted-types-for 'script'" },
+      body: '<!doctype html><style>body{margin:0}video,.player{display:block;width:640px;height:360px}.player{position:relative}</style>' +
+        '<div id="' + player + '" class="player"><video muted playsinline preload="auto" src="data:video/webm;base64,' + video + '"></video>' +
+        '<button class="bpx-player-ctrl-quality-menu-item">720p</button><div class="bpx-player-sending-area">Send</div>' +
+        '<div class="bpx-player-dm-wrap"></div><button class="bpx-player-dm-switch" aria-checked="true">Comments</button></div>' +
+        '<div id="multi_page"><div class="list-box"><li><a href="?p=2">Second part</a></li></div></div>' }));
+    await page.goto(url);
+    const layer = page.locator('[data-mm-osd]');
+    const button = name => layer.getByRole('button', { name, exact: true });
+    await button('Play').waitFor();
+    await page.evaluate(() => {
+      window.movie = document.querySelector('video');
+      window.seekCount = 0;
+      movie.addEventListener('seeking', () => window.seekCount++);
+      document.querySelector('.bpx-player-ctrl-quality-menu-item').onclick = () => window.selected = true;
+    });
+    const slider = layer.getByRole('slider', { name: 'Playback position' });
+    await slider.waitFor();
+    const box = await slider.boundingBox();
+    await page.mouse.move(box.x + 5, box.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + 20);
+    assert.equal(await page.evaluate(() => movie.currentTime), 0);
+    assert.equal(await layer.locator('.tip').isVisible(), true);
+    await page.mouse.up();
+    await page.waitForFunction(() => window.seekCount === 1 && !movie.seeking);
+    assert.equal(await page.evaluate(() => movie.paused), true);
+    await page.touchscreen.tap(540, 165);
+    await page.touchscreen.tap(540, 165);
+    await page.waitForFunction(() => window.seekCount === 2 && !movie.seeking);
+    assert.ok(Math.abs(await page.evaluate(() => movie.currentTime) - 40) < 0.3);
+    await button('Play').click();
+    await page.mouse.move(330, 160);
+    await page.mouse.down();
+    await page.waitForFunction(() => movie.playbackRate === 2);
+    await page.mouse.up();
+    assert.equal(await page.evaluate(() => movie.playbackRate === 1 && !movie.paused), true);
+    await button('Pause').click();
+    if (site === 'source-bilibili') {
+      await button('Video options').click();
+      await button('Quality').click();
+      await button('720p').click();
+      assert.equal(await page.evaluate(() => window.selected), true);
+      await button('Episodes and chapters').click();
+      await button('Second part').waitFor();
+      await page.keyboard.press('Escape');
+      await layer.getByRole('dialog').waitFor({ state: 'hidden' });
+      await button('Danmaku').click();
+      await layer.getByLabel('Opacity').press('Home');
+      assert.equal(await page.locator('.bpx-player-dm-wrap').evaluate(node => node.style.opacity), '0');
+      await button('Close').click();
+    }
+    await button('Lock controls').click();
+    await button('Unlock controls').waitFor();
+    assert.equal(await button('Play').isVisible(), false);
+    await page.keyboard.press('Escape');
+    await button('Play').waitFor();
+    await button('Original controls').click();
+    await layer.waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => movie === document.querySelector('video') && Math.floor(movie.currentTime) >= 39), true);
+    await page.getByRole('button', { name: 'Use player controls' }).click();
+    await button('Fullscreen').click();
+    await button('Exit fullscreen').waitFor();
+    assert.equal(await page.evaluate(() => document.fullscreenElement.id), player);
+    await button('Exit fullscreen').click();
+    await button('Fullscreen').waitFor();
+    await page.evaluate(() => document.querySelector('.player').classList.add('ad-showing', 'bpx-state-ad'));
+    await layer.waitFor({ state: 'detached' });
+    assert.equal(await page.locator('html[data-mm-skip-frames]').count(), 1);
+    await page.evaluate(() => document.querySelector('.player').classList.remove('ad-showing', 'bpx-state-ad'));
+    await button('Play').waitFor();
+    await page.evaluate(() => {
+      const replacement = movie.cloneNode(true);
+      movie.replaceWith(replacement);
+      window.replacement = replacement;
+    });
+    await page.waitForFunction(() => replacement.readyState >= 2 && document.querySelectorAll('[data-mm-osd]').length === 1);
+    await page.evaluate(() => replacement.dispatchEvent(new Event('encrypted')));
+    await layer.waitFor({ state: 'detached' });
+    assert.equal(await page.locator('video').count(), 1);
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+});

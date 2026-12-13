@@ -46,6 +46,14 @@ export default function viewportVideo() {
     if (!hasMediaKeys(event.target)) encrypted.delete(event.target);
     if (event.target === input) { status.media++; stop(); }
   }, true);
+  // A matched page can relinquish its video when an ad, choice overlay
+  // or multiple plausible main players make it unsafe to enhance the frame.
+  new MutationObserver(() => {
+    if (document.documentElement?.hasAttribute('data-mm-skip-frames')) {
+      status.media++;
+      stop();
+    }
+  }).observe(document, { subtree: true, attributes: true, attributeFilter: ['data-mm-skip-frames'] });
   window.addEventListener('pagehide', stop);
   for (const name of ['webkitbeginfullscreen', 'enterpictureinpicture', 'fullscreenchange']) {
     window.addEventListener(name, () => {
@@ -73,7 +81,7 @@ export default function viewportVideo() {
     if (next !== input) { stop(); status.media++; }
     input = next;
     status.video = !input ? undefined : encrypted.has(input) || hasMediaKeys(input) ? 'protected'
-      : !navigator.gpu || typeof input.requestVideoFrameCallback !== 'function' || status.tier === 'unavailable'
+      : document.documentElement.hasAttribute('data-mm-skip-frames') || !navigator.gpu || typeof input.requestVideoFrameCallback !== 'function' || status.tier === 'unavailable'
         || (input as HTMLVideoElement & { webkitDisplayingFullscreen?: boolean }).webkitDisplayingFullscreen
         || document.fullscreenElement === input || document.pictureInPictureElement === input ? 'unavailable' : 'available';
     if (status.video !== 'available') stop();

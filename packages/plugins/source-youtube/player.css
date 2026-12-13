@@ -1,0 +1,17 @@
+html[data-mm-skin] :is(#masthead-container, #secondary #related, ytm-mobile-topbar-renderer, ytm-app-promo-small-renderer,
+  ytm-promoted-video-renderer .open-app) { display: none !important; }
+[data-mm-player] :is(.ytp-chrome-bottom, .ytp-chrome-top, .ytp-gradient-top, .ytp-gradient-bottom, .ytp-large-play-button,
+  .ytp-settings-menu, .ytp-bezel, .ytp-pause-overlay-container, .player-controls-content, .player-controls-middle) {
+  opacity: 0 !important; visibility: hidden !important; pointer-events: none !important;
+}
+[data-mm-player][data-mm-controls-visible] :is(.ytp-caption-window-container, .player-caption-window-container) {
+  bottom: var(--mm-controls-height) !important;
+}
+[data-mm-player][data-mm-controls-visible] .text-subtitle-overlay { padding-bottom: var(--mm-controls-height) !important; }
+html[data-mm-theater-page] [data-mm-theater] :is(.html5-video-container, .html5-main-video),
+[data-mm-player]:fullscreen :is(.html5-video-container, .html5-main-video) {
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: contain !important;
+}

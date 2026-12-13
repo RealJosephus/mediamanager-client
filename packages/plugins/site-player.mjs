@@ -1,0 +1,229 @@
+import { mountControls } from './site-controls.mjs';
+
+export const list = (root, selectors) => [...root.querySelectorAll(selectors)];
+export const text = node => (node.getAttribute('aria-label') || node.getAttribute('title') || node.textContent || '')
+  .replace(/\s+/gu, ' ').trim().slice(0, 250);
+export function displayed(node) {
+  if (!node?.isConnected || !node.getClientRects().length || node.hidden || node.closest('[aria-hidden=true]')) return false;
+  const style = getComputedStyle(node);
+  return style.visibility === 'visible' && Number(style.opacity) > 0;
+}
+export function choices(nodes) {
+  const keys = new Set(), values = [];
+  for (const target of nodes) {
+    const title = text(target);
+    if (!title || keys.has(title)) continue;
+    keys.add(title);
+    values.push({ text: title, target, select: () => target.click(),
+      disabled: target.disabled || target.getAttribute('aria-disabled') === 'true',
+      selected: target.matches('[aria-current=true],[aria-checked=true],[aria-selected=true],[selected],.selected,.active,.on,.bpx-state-active') });
+  }
+  return values;
+}
+export async function awaitItems(read, active, duration = 600) {
+  const end = performance.now() + duration;
+  do {
+    if (!active()) return [];
+    const items = read();
+    if (items.length) return items;
+    await new Promise(resolve => setTimeout(resolve, 40));
+  } while (performance.now() < end);
+  return [];
+}
+
+const theaterCSS = `
+html[data-mm-theater-page], html[data-mm-theater-page] body {
+  overflow: hidden !important; overscroll-behavior: none;
+}
+html[data-mm-theater-page] [data-mm-theater] {
+  position: fixed !important; inset: 0 !important;
+  width: 100vw !important; height: 100vh !important; height: 100dvh !important;
+  min-width: 0 !important; min-height: 0 !important;
+  max-width: none !important; max-height: none !important; margin: 0 !important;
+  background: black !important; border-radius: 0 !important; z-index: 2147483500 !important;
+}
+html[data-mm-theater-page] [data-mm-player-parent] {
+  transform: none !important; translate: none !important; perspective: none !important;
+  filter: none !important; backdrop-filter: none !important; isolation: auto !important;
+  contain: none !important; container-type: normal !important; will-change: auto !important;
+  z-index: auto !important;
+}
+html[data-mm-theater-page] [data-mm-player-parent]:not(body) { overflow: visible !important; }
+html[data-mm-theater-page] [data-mm-theater] video, [data-mm-player]:fullscreen video {
+  object-fit: contain !important; border-radius: 0 !important;
+}
+html [data-mm-theater-toggle] {
+  position: fixed !important; inset-block-start: max(8px, env(safe-area-inset-top));
+  inset-inline-end: max(12px, env(safe-area-inset-right));
+  z-index: 2147483601 !important; border: 1px solid #ffffff50; border-radius: 22px;
+  background: #101015e6; color: #e5e5ea; cursor:pointer;
+  padding: 8px 14px; min-height: 44px; min-width: 44px;
+  font: 600 14px/1.3 system-ui, sans-serif;
+}
+html [data-mm-theater-toggle]:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+@media (hover:hover) {
+  html [data-mm-theater-toggle]:not(:hover):not(:focus-visible) { opacity: .65; }
+}
+`;
+
+// One top-level player owns theater state. Never move a video, duplicate it,
+// replace its source or copy a site's DOM into our controls.
+export function installPlayer(site) {
+  let player, video, route, active = false, original = false, controls, queued = false, interval;
+  const encrypted = new WeakSet();
+  const ancestors = new Set();
+  const style = document.createElement('style');
+  style.textContent = theaterCSS;
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.setAttribute('data-mm-theater-toggle', '');
+  function resetParents() {
+    for (const parent of ancestors) parent.removeAttribute('data-mm-player-parent');
+    ancestors.clear();
+  }
+  function show() {
+    const root = document.documentElement;
+    resetParents();
+    if (active && player) {
+      for (let node = player.parentElement; node && node !== root; node = node.parentElement) {
+        ancestors.add(node);
+        node.setAttribute('data-mm-player-parent', '');
+      }
+    }
+    player?.toggleAttribute('data-mm-theater', active);
+    root.toggleAttribute('data-mm-theater-page', active);
+    const next = original ? 'Player controls' : active ? 'Show page' : 'Theater';
+    if (toggle.textContent !== next) toggle.textContent = next;
+    toggle.setAttribute('aria-pressed', String(active));
+    toggle.setAttribute('aria-label', original ? 'Use player controls' : active ? 'Show video page' : 'Expand player');
+    controls?.update();
+  }
+  const theater = {
+    active: () => active,
+    set(value) {
+      if (!player || active === value) return;
+      active = value;
+      show();
+      window.dispatchEvent(new Event('resize'));
+    },
+  };
+  function originalPage() {
+    original = true;
+    theater.set(false);
+    update();
+    toggle.focus({ preventScroll: true });
+  }
+  toggle.addEventListener('click', event => {
+    event.stopPropagation();
+    if (original) { original = false; update(); }
+    else theater.set(!active);
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && active && !event.defaultPrevented && !document.fullscreenElement && !document.webkitFullscreenElement) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      theater.set(false);
+    }
+  });
+  window.addEventListener('mm-exit-theater', () => theater.set(false));
+  function unmount() {
+    controls?.remove();
+    controls = undefined;
+    toggle.remove();
+    resetParents();
+    player?.removeAttribute('data-mm-theater');
+    document.documentElement?.removeAttribute('data-mm-theater-page');
+    document.documentElement?.removeAttribute('data-mm-skip-frames');
+  }
+  function update() {
+    if (!document.body) return;
+    if (!document.documentElement) return;
+    if (!style.isConnected) (document.head || document.documentElement).append(style);
+    const current = site.route();
+    const available = current ? list(document, 'video').map(node => ({ node, box: node.closest(site.players) }))
+      .filter(({ box, node }) => box && displayed(node) && displayed(box) && !site.ignore?.(node)) : [];
+    const playing = available.filter(({ node }) => !node.paused && !node.ended);
+    const main = playing.length === 1 ? playing[0] : available.length === 1 ? available[0] : undefined;
+    const playerChanged = main?.box !== player;
+    const routeChanged = current !== route;
+    if (routeChanged || playerChanged || main?.node !== video) {
+      unmount();
+      if (routeChanged || !main) { active = false; original = false; }
+      route = current;
+      player = main?.box;
+      video = main?.node;
+      if (active) show();
+    }
+    const root = document.documentElement;
+    if (!main) { root.toggleAttribute('data-mm-skip-frames', !!current); return; }
+    const protectedVideo = encrypted.has(video) || video.mediaKeys || video.webkitKeys;
+    const full = document.fullscreenElement ?? document.webkitFullscreenElement;
+    const interrupted = site.interrupted(player);
+    if (interrupted && active) theater.set(false);
+    const blocked = interrupted || protectedVideo || video.webkitDisplayingFullscreen ||
+      document.pictureInPictureElement === video || (full && full !== player && !full.contains(player));
+    root.toggleAttribute('data-mm-skip-frames', !!blocked);
+    const ready = video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0 &&
+      player.clientWidth >= 230 && player.clientHeight >= 130;
+    const eligible = ready && !original && !blocked;
+    if (controls && (!eligible || !controls.element.isConnected)) {
+      controls.remove();
+      controls = undefined;
+    }
+    if (eligible && !controls) {
+      controls = mountControls(player, video, site, theater, originalPage);
+    }
+    if (blocked || eligible) toggle.remove();
+    else {
+      const parent = full && full.contains(player) ? player : document.body;
+      if (toggle.parentElement !== parent) parent.append(toggle);
+      show();
+    }
+  }
+  function schedule() {
+    if (!queued) {
+      queued = true;
+      requestAnimationFrame(() => { queued = false; update(); });
+    }
+  }
+  function invalidate(event) {
+    const target = event.target;
+    if (!(target instanceof HTMLVideoElement)) return;
+    if (event.type === 'emptied' && !target.mediaKeys && !target.webkitKeys) encrypted.delete(target);
+    else encrypted.add(target);
+    if (target === video) {
+      controls?.remove(); controls = undefined;
+      document.documentElement.toggleAttribute('data-mm-skip-frames', true);
+    }
+    schedule();
+  }
+  for (const type of ['encrypted', 'webkitneedkey', 'emptied']) window.addEventListener(type, invalidate, true);
+  for (const type of ['loadedmetadata', 'loadeddata', 'playing', 'pause', 'resize', 'popstate', 'fullscreenchange',
+    'webkitfullscreenchange', 'webkitbeginfullscreen', 'webkitendfullscreen', 'enterpictureinpicture', 'leavepictureinpicture']) {
+    window.addEventListener(type, schedule, true);
+  }
+  const observer = new MutationObserver(changes => {
+    if (queued) return;
+    if (!video?.isConnected || controls && !controls.element.isConnected || site.route() !== route) { schedule(); return; }
+    for (const change of changes) {
+      if (change.type === 'attributes') {
+        if (change.target === player || change.target === video || change.target.matches(site.interaction)) { schedule(); break; }
+      } else if ([...change.addedNodes, ...change.removedNodes].some(node => node.nodeType === 1 &&
+          (node.matches('video,' + site.interaction) || node.querySelector('video,' + site.interaction)))) { schedule(); break; }
+    }
+  });
+  function listen() {
+    observer.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'hidden', 'aria-hidden', 'style'] });
+    // Covers same-document routing on engines without Navigation API,
+    // autoplay transitions, native menus and lazy changes to player state.
+    if (!interval) interval = setInterval(() => { if (!document.hidden) schedule(); }, 600);
+    schedule();
+  }
+  if (window.navigation) window.navigation.addEventListener('currententrychange', schedule);
+  window.addEventListener('pageshow', listen);
+  window.addEventListener('pagehide', () => {
+    observer.disconnect(); clearInterval(interval); interval = undefined;
+    unmount(); active = original = false; route = player = video = undefined;
+  });
+  listen();
+}

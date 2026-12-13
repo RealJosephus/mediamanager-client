@@ -66,6 +66,27 @@ async function dependencies(directory, entry) {
   return inputs;
 }
 
+// Bundle imports *only* for the isolated page world. Neither the worker
+// entry, host SDK, network modules nor cross-provider assets can be included.
+async function pageProgram(manifest, directory, entry, worker) {
+  const inputs = await dependencies(directory, entry);
+  for (const id of inputs) {
+    if (worker.has(id) || !/\.m?js$/.test(id) || inside(sdk, id)) throw Error('Invalid page dependency ' + id);
+  }
+  const [bundle] = await build({
+    root, configFile: false, publicDir: false, logLevel: 'error', envFile: false,
+    plugins: releaseInputs(manifest.id),
+    build: { write: false, target: 'es2020', minify: false, rolldownOptions: { platform: 'neutral' },
+      lib: { entry, name: 'page', formats: ['iife'], fileName: () => 'page.js' } },
+  });
+  const result = bundle.output[0];
+  if (bundle.output.length !== 1 || result.type !== 'chunk' || result.imports.length || result.dynamicImports.length ||
+      result.exports.length || Object.keys(result.modules).some(id => id !== 'rolldown:runtime' && !inputs.has(resolve(id)))) {
+    throw Error('Expected a standalone page asset for ' + manifest.id);
+  }
+  return result.code;
+}
+
 // Spatial descriptors are also packaged byte-for-byte in the Android asset inventory.
 export async function standaloneDescriptor(manifestPath, entry) {
   const inputs = await dependencies(dirname(manifestPath), entry);
@@ -133,7 +154,9 @@ export async function portablePlugin(manifestPath) {
       if (pageAssets.has(name)) continue;
       const path = resolve(directory, name);
       if (!inside(directory, path) || await realpath(path) !== path || inputs.has(path)) throw Error('Invalid page asset ' + name);
-      const source = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(path));
+      const raw = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(path));
+      const source = /\.m?js$/.test(name) && ts.isExternalModule(ts.createSourceFile(path, raw, ts.ScriptTarget.Latest))
+        ? await pageProgram(manifest, directory, path, inputs) : raw;
       if (!source.trim() || source.includes('\0') || Buffer.byteLength(source) > 1024 * 1024) throw Error('Invalid page text');
       const digest = createHash('sha256').update(source).digest('hex');
       pageAssets.set(name, { file: 'assets/page-' + digest + '.txt', source });

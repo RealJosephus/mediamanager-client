@@ -8,7 +8,13 @@
   "requiredHostCapabilities": ["webEngine"],
   "networkOrigins": ["https://easylist.to", "https://raw.githubusercontent.com"],
   "authProbe": { "origin": "https://www.youtube.com", "cookieNames": ["LOGIN_INFO"] },
+  "assets": ["player.css", "player.mjs"],
   "webMatches": [
-    { "matches": ["https://*.youtube.com/*", "https://youtu.be/*", "https://accounts.google.com/*", "https://consent.google.com/*"] }
+    { "matches": ["https://*.youtube.com/*", "https://youtu.be/*", "https://accounts.google.com/*", "https://consent.google.com/*"] },
+    {
+      "matches": ["https://www.youtube.com/*", "https://m.youtube.com/*"],
+      "cssAssets": ["player.css"],
+      "jsAssets": ["player.mjs"]
+    }
   ]
 }

@@ -21,7 +21,7 @@
       "matches": ["https://www.bilibili.com/*", "https://m.bilibili.com/*", "https://live.bilibili.com/*"],
       "cssAssets": ["theater.css"],
       "jsAssets": ["theater.js"],
-      "runAt": "document-end"
+      "runAt": "document-start"
     }
   ]
 }

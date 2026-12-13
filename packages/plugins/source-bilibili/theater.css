@@ -1,60 +1,18 @@
-html[data-mm-theater-page], html[data-mm-theater-page] body {
-  overflow: hidden !important;
-  overscroll-behavior: none;
-}
-html[data-mm-theater-page] [data-mm-theater] {
-  position: fixed !important;
-  inset: 0 !important;
-  width: 100vw !important;
-  height: 100vh !important;
-  max-width: none !important;
-  max-height: none !important;
-  margin: 0 !important;
-  background: black !important;
-  border-radius: 0 !important;
-  z-index: 9999 !important;
-}
-html[data-mm-theater-page] [data-mm-theater] video {
-  object-fit: contain;
-  border-radius: 0 !important;
-}
-button[data-mm-theater-toggle] {
-  position: fixed;
-  inset-block-start: max(8px, env(safe-area-inset-top));
-  inset-inline-end: max(12px, env(safe-area-inset-right));
-  z-index: 10000;
-  appearance: none;
-  border: 1px solid #ffffff50;
-  border-radius: 8px;
-  background: #101015e6;
-  color: #fff;
-  padding: 8px 14px;
-  min-height: 44px;
-  font: 600 14px/1.3 system-ui, sans-serif;
-  cursor: pointer;
-}
-button[data-mm-theater-toggle]:focus-visible { outline: 3px solid #9ed5ff; outline-offset: 2px; }
-@media (hover: hover) {
-  html[data-mm-theater-page] button[data-mm-theater-toggle]:not(:hover):not(:focus-visible) { opacity: .35; }
-}
-
-html[data-mm-theater-page] [data-mm-player-parent] {
-  transform: none !important;
-  translate: none !important;
-  perspective: none !important;
-  filter: none !important;
-  backdrop-filter: none !important;
-  isolation: auto !important;
-  contain: none !important;
-  container-type: normal !important;
-  will-change: auto !important;
-  overflow: visible !important;
-  z-index: auto !important;
-}
-html[data-mm-theater-page] body[data-mm-player-parent] { overflow: hidden !important; }
 html:is([data-mm-theater-page], [data-mm-skin]) :is(#biliMainHeader, .bili-header, .open-app, .open-app-banner,
   .right-container .recommend-list-v1, .bpx-player-container .bpx-player-sending-area) { display: none !important; }
-html[data-mm-theater-page] [data-mm-theater] :is(.bpx-player-video-area, .bpx-player-primary-area, .bpx-player-video-wrap) {
+html[data-mm-theater-page] [data-mm-theater] :is(.bpx-player-video-area, .bpx-player-primary-area, .bpx-player-video-wrap),
+[data-mm-player]:fullscreen :is(.bpx-player-video-area, .bpx-player-primary-area, .bpx-player-video-wrap) {
   height: 100% !important;
   max-height: none !important;
 }
+[data-mm-player] :is(.bpx-player-control-wrap, .bpx-player-top-wrap, .bpx-player-control-mask,
+  .bilibili-player-video-control-wrap, .m-player-controls, .m-player-top, .bpx-player-sending-area) {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  visibility: hidden !important;
+}
+[data-mm-player][data-mm-controls-visible] :is(.bpx-player-subtitle-wrap, .bilibili-player-video-subtitle) {
+  bottom: var(--mm-controls-height) !important;
+}
+[data-mm-player] .text-subtitle-overlay { padding-bottom: 4% !important; }
+[data-mm-player][data-mm-controls-visible] .text-subtitle-overlay { padding-bottom: var(--mm-controls-height) !important; }
