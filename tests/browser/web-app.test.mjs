@@ -1738,7 +1738,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.evaluate(() => window.dispatchEvent(new Event('host-back')));
   await play.waitFor();
   assert.equal(await play.evaluate(node => document.activeElement === node), true);
-  await button('Return to page').click();
+  await page.getByRole('dialog', { name: 'Downloads' }).getByRole('button', { name: 'Return to page' }).click();
   await page.waitForFunction(() => window.operations.filter(call => call.operation === 'present').at(-1)?.bounds);
   assert.equal((await presentation()).tabId, open.tabId);
   const lifecycle = () => page.evaluate(() => window.operations.map(call => call.operation)

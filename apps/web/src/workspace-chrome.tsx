@@ -272,7 +272,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, erro
       {primary.filter(item => item !== tabButton && item.icon !== 'shader').map((item, index) =>
         mobile && item.icon === 'back' && item.disabled && !chrome.back ? <span key={index}>{openHome}</span> :
           <Action key={index} item={item.icon === 'back' && item.disabled && chrome.back ?
-            { ...chrome.back, icon: 'back' } : item} run={action} />)}
+            { ...chrome.back, label: item.label, icon: 'back' } : item} run={action} />)}
       {ui.primary && <button className="address-capsule" type="button" title={meta?.fullUrl || chrome.title}
         aria-label={meta ? 'Edit address' : ui.primary.fields[0]?.label} onClick={address} disabled={!!manage}>
         <Icon size={16} name={meta?.security === 'https' ? 'lock' : meta?.security === 'http' ? 'warning' : 'search'} />
