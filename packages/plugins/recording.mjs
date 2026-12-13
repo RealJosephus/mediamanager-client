@@ -47,3 +47,40 @@ export function programBadges(row, explicitNewFlag) {
     recording: row.TimerStatus === 'InProgress' || row.IsRecording === true,
   };
 }
+/**
+ * IsInProgress=false may still contain active items. Fetch the recorder's own set of
+ * incomplete items, keeping the server's offset independent of the deduplicated list.
+ * @param {(path: string, query: URLSearchParams) => Promise<{ Items: Record<string, any>[], TotalRecordCount?: number }>} read
+ * @param {string} userId @param {(value: string) => string} identifier
+ * @returns {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['listRecordings']>}
+ */
+export function recordingList(read, userId, identifier) {
+  return async (offset = 0, limit = 30) => {
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1) throw new Error('response');
+    const base = { UserId: userId, Fields: 'Overview,DateCreated', EnableUserData: 'true', EnableImages: 'false' };
+    const [active, all] = await Promise.all([
+      read('LiveTv/Recordings', new URLSearchParams({ ...base, IsInProgress: 'true' })),
+      read('LiveTv/Recordings', new URLSearchParams({ ...base, StartIndex: String(offset), Limit: String(limit + 1) })),
+    ]);
+    const activeIds = new Set(active.Items.map(row => identifier(row.Id)));
+    /** @param {Record<string, any>} row */
+    function entry(row) {
+      const id = identifier(row.Id);
+      if (typeof row.Name !== 'string') throw new Error('response');
+      const duration = Number.isFinite(row.RunTimeTicks) ? Math.max(0, row.RunTimeTicks / 10000000) : 0;
+      const resume = row.UserData?.PlaybackPositionTicks;
+      return {
+        id, title: row.Name, duration, overview: typeof row.Overview === 'string' ? row.Overview : '',
+        position: Number.isFinite(resume) && resume > 0 ? resume / 10000000 : 0,
+        recordedAt: Number.isFinite(Date.parse(row.DateCreated)) ? row.DateCreated : undefined,
+        channelName: typeof row.ChannelName === 'string' ? row.ChannelName : undefined,
+        canPlay: row.PlayAccess !== 'None' && !row.IsFolder && (row.MediaType === 'Video'
+          || ['Movie', 'Episode', 'Video', 'Recording', 'LiveTvRecording'].includes(row.Type)),
+        inProgress: activeIds.has(id),
+      };
+    }
+    const archived = all.Items.slice(0, limit).filter(row => !activeIds.has(row.Id)).map(entry);
+    return { entries: offset === 0 ? [...active.Items.map(entry), ...archived] : archived,
+      next: all.Items.length > limit || all.Items.length === limit && (all.TotalRecordCount ?? 0) > offset + limit ? offset + limit : null };
+  };
+}

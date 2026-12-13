@@ -174,6 +174,27 @@ for (const profile of profiles) {
     await assert.rejects(session.listRecordingTimers!(), /response/);
   });
 
+  test(profile.name + ' merges active and archived recordings without shifting the server cursor', async () => {
+    const active = { Id: '8'.repeat(32), Name: 'In progress', Type: 'Video' };
+    const previous = { Id: '9'.repeat(32), Name: 'Highlights', Type: 'Episode', UserData: { PlaybackPositionTicks: 150000000 } };
+    const hidden = { Id: '7'.repeat(32), Name: 'Blocked', Type: 'Movie', PlayAccess: 'None' };
+    const { session } = await fixture(profile, ({ path, url }) => {
+      assert.equal(path, 'LiveTv/Recordings');
+      assert.equal(url.searchParams.get('UserId'), userId);
+      if (url.searchParams.get('IsInProgress') === 'true') return Response.json({ Items: [active] });
+      assert.equal(url.searchParams.get('Limit'), '3');
+      const offset = Number(url.searchParams.get('StartIndex'));
+      return Response.json({ Items: [previous, active, hidden].slice(offset, offset + 3), TotalRecordCount: 3 });
+    });
+    const first = await session.listRecordings!(0, 2);
+    assert.deepEqual(first.entries.map(row => [row.id, row.inProgress, row.canPlay, row.position]),
+      [[active.Id, true, true, 0], [previous.Id, false, true, 15]]);
+    assert.equal(first.next, 2);
+    const second = await session.listRecordings!(first.next, 2);
+    assert.equal(second.next, null);
+    assert.deepEqual(second.entries.map(row => [row.id, row.canPlay]), [[hidden.Id, false]]);
+  });
+
   test(profile.name + ' binds a channel to its opened source and releases exactly one tuner lease', async () => {
     let badUrl = false, conflict = false;
     const { session, requests, prefix } = await fixture(profile, ({ path, method, body, url }) => {

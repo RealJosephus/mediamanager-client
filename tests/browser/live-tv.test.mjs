@@ -15,6 +15,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
   const other = '5'.repeat(32);
   const start = new Date(Date.now() - 1800000).toISOString(), end = new Date(Date.now() + 1800000).toISOString();
   const item = { Id: program, ChannelId: channel, Name: 'Studio broadcast', IsSeries: true, IsNews: true, IsLive: true, IsPremiere: true, StartDate: start, EndDate: end };
+  const capture = { Id: '8'.repeat(32), Name: 'Current recording', Type: 'Video', ChannelName: 'Studio TV' };
   const requests = [];
   let rule;
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=12', '-f', 'lavfi', '-i', 'sine=frequency=440',
@@ -49,6 +50,13 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
           const items = rows.filter(row => url.searchParams.get('ChannelIds').includes(row.ChannelId));
           return json({ Items: items, TotalRecordCount: items.length });
         }
+        if (path === 'LiveTv/Recordings') return json({ Items: url.searchParams.has('IsInProgress') ? [capture] :
+          [capture, { Id: '9'.repeat(32), Name: 'Evening report', Type: 'Episode' }] });
+        if (path === 'Items/' + capture.Id + '/PlaybackInfo') return json({
+          PlaySessionId: 'b'.repeat(32), MediaSources: [{ Id: capture.Id, Container: 'ts', SupportsTranscoding: true,
+            TranscodingSubProtocol: 'hls', TranscodingUrl: '/media/live.m3u8', DefaultAudioStreamIndex: 1,
+            MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' }, { Type: 'Audio', Index: 1, Codec: 'aac', IsDefault: true }] }],
+        });
         if (path === 'LiveTv/Timers/Defaults') return json({ ...item, ProgramId: program, PrePaddingSeconds: -30, PostPaddingSeconds: 90, KeepUpTo: 4 });
         if (path === 'LiveTv/SeriesTimers' && req.method === 'POST') { rule = { ...body, Id: 'series-rule' }; return res.writeHead(204).end(); }
         if (path === 'LiveTv/SeriesTimers') return json({ Items: rule ? [rule] : [] });
@@ -80,6 +88,8 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await page.getByLabel('Username').fill('Viewer');
     await button('Sign in').click();
     await button('Live TV').click();
+    await page.getByRole('heading', { name: 'On now' }).waitFor();
+    await button('Program guide').click();
     const broadcast = page.getByRole('button', { name: /Studio broadcast/ }), bulletin = page.getByRole('button', { name: /Bulletin/ });
     await broadcast.waitFor();
     assert.deepEqual(await broadcast.locator('.live-tags > span').allTextContents(), ['News', 'LIVE']);
@@ -101,7 +111,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await page.getByRole('status').filter({ hasText: 'Recording scheduled' }).waitFor();
     assert.equal(rule?.RecordAnyTime, true);
     assert.equal(rule?.PostPaddingSeconds, 90);
-    await button('Recording timers').click();
+    await button('Series timers').click();
     await page.getByRole('button', { name: /Studio broadcast/ }).click();
     const padding = page.getByLabel('Start early (seconds)');
     assert.equal(await padding.inputValue(), '-30');
@@ -119,7 +129,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     assert.equal(requests.filter(req => req.method === 'DELETE').length, 0);
     await button('Cancel series recording').click();
     await button('Confirm cancellation').click();
-    await page.getByText('No recording timers.').waitFor();
+    await page.getByText('No series timers.').waitFor();
     await button('Back').click();
     await button('7 · Studio TV').click();
     await page.getByRole('heading', { name: /Channel schedule/ }).waitFor();
@@ -132,6 +142,16 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     assert.equal(requests.filter(req => req.path === 'Sessions/Playing/Stopped' && req.body.PlaySessionId === play).length, 1);
     assert.equal(requests.filter(req => req.path === 'LiveStreams/Close').length, 0);
     assert.equal(requests.filter(req => req.path === 'Videos/ActiveEncodings').length, 0);
+    await button('Back').click();
+    await button('Recordings').click();
+    await page.getByRole('button', { name: /Evening report.*Recorded/ }).waitFor();
+    await page.getByRole('button', { name: /Current recording.*Recording/ }).click();
+    await button('Stop playback').waitFor();
+    assert.ok(requests.some(req => req.path === 'Sessions/Playing' && req.body.ItemId === capture.Id));
+    await button('Stop playback').click();
+    await page.getByRole('button', { name: /Current recording/ }).waitFor();
+    assert.equal(requests.filter(req => req.path === 'LiveStreams/Open').length, 1);
+    assert.equal(requests.filter(req => req.path === 'Sessions/Playing/Stopped' && req.body.ItemId === capture.Id).length, 1);
   } catch (error) {
     t.diagnostic('Fixture requests: ' + requests.map(row => row.path).join(', '));
     throw error;

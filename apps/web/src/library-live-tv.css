@@ -1,4 +1,7 @@
 .server-library.live-guide { max-width: none; min-width: 0; }
+.live-sections { display: flex; overflow: auto; gap: 8px; padding: 4px; margin-block-end: 1rem; }
+.live-sections button { border-radius: 999px; padding-inline: 1rem; min-height: 44px; flex-shrink: 0; background: #1a1a1c; }
+.live-sections button[aria-current] { background: #fff; color: #0a0a0a; }
 .live-guide h2 { margin: 1.25rem 0 .75rem; }
 .live-scroll {
   --slot: min(50ch, 34vw);

@@ -695,12 +695,21 @@ export function createLibraryHub(
       const limit = 12;
       const rows = await session.listChannels(offset, limit + 1);
       return { entries: rows.slice(0, limit), next: rows.length > limit ? offset + limit : null,
+        recordingsAvailable: !!session.listRecordings, timersAvailable: !!session.listRecordingTimers,
         seriesTimeBasis: session.seriesTimeBasis ?? 'server' };
     },
     async livePrograms(slotId: string, startIso: string, endIso: string, channelIds: readonly string[]) {
       const session = liveSession(slotId);
       if (!session.epgGrid) throw new Error('unsupported');
       return channelIds.length ? session.epgGrid(startIso, endIso, channelIds) : [];
+    },
+    async recordings(slotId: string, offset = 0) {
+      const session = liveSession(slotId);
+      if (!session.listRecordings) throw new Error('unsupported');
+      const page = await session.listRecordings(offset, 30);
+      return { next: page.next, entries: page.entries.map(row => ({ ...row,
+        canPlay: row.canPlay && !!session.prepare && !!session.update,
+      })) };
     },
     async recordingTimers(slotId: string) {
       const session = liveSession(slotId);

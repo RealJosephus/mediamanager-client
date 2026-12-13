@@ -1,6 +1,6 @@
-import { adjacentProgram, channelLabel, programTags, programTime, useGuideGrid, useLiveGuide, type LiveGuide, type LiveTvLibrary, type Placement } from '@mediamanager/app-state/live-tv';
+import { adjacentProgram, channelLabel, guideSections, programTags, programTime, useGuideGrid, useLiveGuide, type LiveGuide, type LiveTvLibrary, type Placement } from '@mediamanager/app-state/live-tv';
 import { useMessages } from '@mediamanager/i18n/react';
-import type { SourceChannelEntry, SourceEpgProgram } from '@mediamanager/plugin-sdk';
+import type { SourceChannelEntry, SourceEpgProgram, SourceRecordingEntry } from '@mediamanager/plugin-sdk';
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
@@ -23,6 +23,7 @@ function Guide({ source, slots, slot, playback, locale, choose, close }: Props &
   const api = useMemo<LiveTvLibrary>(() => ({
     liveChannels: (...args) => source.call('liveChannels', ...args),
     livePrograms: (...args) => source.call('livePrograms', ...args),
+    recordings: (...args) => source.call('recordings', ...args),
     recordingTimers: (...args) => source.call('recordingTimers', ...args),
     scheduleRecording: (...args) => source.call('scheduleRecording', ...args),
     editRecordingTimer: (...args) => source.call('editRecordingTimer', ...args),
@@ -30,30 +31,38 @@ function Guide({ source, slots, slot, playback, locale, choose, close }: Props &
   }), [source]);
   const guide = useLiveGuide(api, slot.slotId, locale);
   const [watching, watch] = useState<SourceChannelEntry>();
+  const [recording, play] = useState<SourceRecordingEntry>();
   const release = useRef<(() => Promise<boolean>) | null>(null);
   const [confirm, setConfirm] = useState(false);
   const canRecord = slot.capabilities.includes('manageRecordings');
   const { program, timer, channel } = guide;
   const detail = program ?? timer;
   const back = () => {
-    if (watching) watch(undefined);
+    if (recording) { play(undefined); guide.refresh(); }
+    else if (watching) watch(undefined);
     else if (confirm) setConfirm(false);
     else if (!guide.back()) close();
   };
-  const title = watching ? channelLabel(watching) : program?.title ?? timer?.title ??
-    (guide.timersOpen ? t('library:recordingTimers') : channel ? channelLabel(channel) : t('library:programGuide'));
+  const title = watching ? channelLabel(watching) : recording?.title ?? program?.title ?? timer?.title ??
+    (channel ? channelLabel(channel) : t(guide.sectionTitle));
   const selectedChannel = program && guide.channels.find(row => row.id === program.channelId);
   return <section className="server-library live-guide" aria-label={t('library:liveTv')}>
     <header className="library-heading">
       <h1 dir="auto">{title}</h1>
       <div className="library-nav">
-        {!watching && !program && !timer && !channel && slots.length > 1 && <ChoiceMenu label={t('library:activeSource')}
+        {!recording && !watching && !program && !timer && !channel && slots.length > 1 && <ChoiceMenu label={t('library:activeSource')}
           value={slot.slotId} choices={slots.map(s => ({ value: s.slotId, label: s.username ? s.serverName + ' · ' + s.username : s.serverName }))} onChange={choose} />}
-        <button className="secondary" disabled={guide.saving} onClick={back}>{t(watching || program || timer || channel || guide.timersOpen ? 'library:guideBack' : 'common:close')}</button>
+        <button className="secondary" disabled={guide.saving} onClick={back}>{t(recording || watching || program || timer || channel || guide.timersOpen || guide.isRecordings ? 'library:guideBack' : 'common:close')}</button>
       </div>
     </header>
-    {watching ? <LibraryMoviePlayer key={watching.id} movie={{ type: 'channel', id: watching.id, title: watching.name, slotId: slot.slotId }}
+    {recording ? <LibraryMoviePlayer key={recording.id} movie={{ ...recording, type: 'recording', slotId: slot.slotId,
+      versionId: recording.id, versions: [], chapters: [] }} source={source} release={release} disabled={false}
+      playback={playback} onStopped={back} /> : watching ? <LibraryMoviePlayer key={watching.id} movie={{ type: 'channel', id: watching.id, title: watching.name, slotId: slot.slotId }}
       source={source} release={release} disabled={false} playback={playback} onStopped={() => watch(undefined)} /> : <>
+      {!detail && !channel && <nav className="live-sections" aria-label={t('library:liveTv')}>
+        {guide.sections.map(name => <button key={name} aria-current={guide.section === name ? 'page' : undefined}
+          onClick={() => guide.setSection(name)}>{t(guideSections[name])}</button>)}
+      </nav>}
       {guide.error && <p role="alert">{t(guide.error)} <button className="secondary" onClick={guide.refresh}>{t('common:retry')}</button></p>}
       {guide.notice && <p role="status">{t(guide.notice)}</p>}
       {detail ? <div className="library-detail">
@@ -96,30 +105,56 @@ function Guide({ source, slots, slot, playback, locale, choose, close }: Props &
             </Modal>}
           </>}
         </fieldset>
-      </div> : guide.timersOpen ? <>
+      </div> : guide.isRecordings ? <>
+        <button className="secondary" onClick={guide.refresh}>{t('library:guideRefresh')}</button>
+        {guide.loading ? <p role="status">{t('library:loading')}</p> : !guide.error && <ul className="library-movies">
+          {guide.recordings.map(row => <li key={row.id}><button disabled={!row.canPlay} onClick={() => play(row)}>
+            <span dir="auto">{row.title}</span>
+            <span>{[t(row.inProgress ? 'library:recordingActive' : 'library:recorded'), row.channelName,
+              row.recordedAt && guide.formats.date.format(new Date(row.recordedAt))].filter(Boolean).join(' · ')}</span>
+          </button></li>)}
+          {!guide.recordings.length && <li>{t('library:noRecordings')}</li>}
+        </ul>}
+        <div className="library-nav">
+          {guide.hasPrevious && <button className="secondary" disabled={guide.loading} onClick={guide.previousPage}>{t('library:previousRecordings')}</button>}
+          {guide.next !== null && <button className="secondary" disabled={guide.loading} onClick={guide.nextPage}>{t('library:nextRecordings')}</button>}
+        </div>
+      </> : guide.timersOpen ? <>
         <button className="secondary" onClick={guide.refresh}>{t('library:guideRefresh')}</button>
         {guide.loading ? <p role="status">{t('library:loading')}</p> : !guide.error && <ul className="library-movies">
           {guide.timers.map(row => <li key={String(row.series) + row.id}><button onClick={() => { setConfirm(false); guide.chooseTimer(row); }}>
             <span dir="auto">{row.title}</span><span>{[row.series ? t('library:seriesTimer') : row.status, row.channelName,
               row.startIso && guide.formats.date.format(new Date(row.startIso)), programTime(guide, row)].filter(Boolean).join(' · ')}</span>
           </button></li>)}
-          {!guide.timers.length && <li>{t('library:noRecordingTimers')}</li>}
+          {!guide.timers.length && <li>{t(guide.section === 'series' ? 'library:noSeriesTimers' : 'library:noRecordingTimers')}</li>}
         </ul>}
       </> : <>
         <nav className="library-nav">
+          {(channel || guide.section === 'grid') && <>
           <button className="secondary" onClick={() => guide.move(-1)}>{t(channel ? 'library:guidePreviousDay' : 'library:guideEarlier')}</button>
           <button className="secondary" onClick={guide.now}>{t('library:guideNow')}</button>
           <button className="secondary" onClick={() => guide.move(1)}>{t(channel ? 'library:guideNextDay' : 'library:guideLater')}</button>
+          </>}
           <button className="secondary" onClick={guide.refresh}>{t('library:guideRefresh')}</button>
           {channel && <button className="primary" onClick={() => watch(channel)}>{t('library:watchChannel')}</button>}
-          <button className="secondary" onClick={() => guide.setTimersOpen(true)}>{t('library:recordingTimers')}</button>
         </nav>
         <h2>{guide.formats.date.format(new Date(guide.startIso))}{channel && ' · ' + t('library:channelSchedule')}</h2>
         {guide.loading && <p role="status">{t('library:loading')}</p>}
         {(!guide.loading && !guide.error || guide.channels.length > 0) && (channel
           ? <ul className="library-movies">{guide.byChannel.get(channel.id)?.map(row => <li key={row.id}><button onClick={() => guide.chooseProgram(row)}>
             <span dir="auto">{row.title}</span><span>{programTime(guide, row)}</span></button></li>) ?? (!guide.loading && !guide.error && <li>{t('library:noGuidePrograms')}</li>)}</ul>
-          : <ProgramGrid guide={guide} />)}
+          : guide.section === 'grid' ? <ProgramGrid guide={guide} />
+          : <ul className="library-movies">{guide.channels.map(item => {
+            const airing = guide.section === 'onNow' ? guide.airing(item.id) : [];
+            return <li key={item.id}>
+              <button onClick={() => guide.setChannel(item)}><bdi>{channelLabel(item)}</bdi>
+                {guide.section === 'channels' && <small>{item.currentProgramTitle}</small>}</button>
+              {airing.map(row => <button key={row.id} onClick={() => guide.chooseProgram(row)}>
+                <bdi>{row.title}</bdi><small>{programTime(guide, row)}</small><ProgramTags program={row} /></button>)}
+              {!airing.length && guide.section === 'onNow' && !guide.loading && <span>{t('library:noGuidePrograms')}</span>}
+              <button onClick={() => watch(item)}>{t('library:watchChannel')}</button>
+            </li>;
+          })}{!guide.channels.length && <li>{t('library:noLiveChannels')}</li>}</ul>)}
         {!channel && <div className="library-nav">
           {guide.hasPrevious && <button className="secondary" disabled={guide.loading} onClick={guide.previousPage}>{t('library:previousChannels')}</button>}
           {guide.next !== null && <button className="secondary" disabled={guide.loading} onClick={guide.nextPage}>{t('library:nextChannels')}</button>}

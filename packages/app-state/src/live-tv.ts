@@ -1,9 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { SourceChannelEntry, SourceEpgProgram, SourceRecordingTimer } from '@mediamanager/plugin-sdk';
+import type { SourceChannelEntry, SourceEpgProgram, SourceRecordingEntry, SourceRecordingTimer } from '@mediamanager/plugin-sdk';
 import type { createLibraryHub } from './library.ts';
 
-export type LiveTvLibrary = Pick<ReturnType<typeof createLibraryHub>, 'liveChannels' | 'livePrograms' | 'recordingTimers'
+export type LiveTvLibrary = Pick<ReturnType<typeof createLibraryHub>, 'liveChannels' | 'livePrograms' | 'recordings' | 'recordingTimers'
   | 'scheduleRecording' | 'cancelRecordingTimer' | 'editRecordingTimer'>;
+
+export const guideSections = {
+  onNow: 'library:onNow', grid: 'library:programGuide', channels: 'library:guideChannels',
+  recordings: 'library:recordings', timers: 'library:recordingTimers', series: 'library:seriesTimers',
+} as const;
+type GuideSection = keyof typeof guideSections;
 
 const hour = 3600_000;
 
@@ -21,13 +27,23 @@ export function guideWindow(anchor: number, daily: boolean) {
 }
 
 export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string) {
-  const [offsets, setOffsets] = useState([0]);
+  const [section, changeSection] = useState<GuideSection>('onNow');
+  const [features, setFeatures] = useState({ recordings: false, timers: false });
+  const [recordings, setRecordings] = useState<readonly SourceRecordingEntry[]>([]);
+  const [channelPages, setChannelPages] = useState([0]);
+  const [recordingPages, setRecordingPages] = useState([0]);
+  const isRecordings = section === 'recordings';
+  const offsets = isRecordings ? recordingPages : channelPages;
+  const setOffsets = isRecordings ? setRecordingPages : setChannelPages;
+  const previous = useRef<GuideSection>('onNow');
+  const sections = (Object.keys(guideSections) as GuideSection[]).filter(key => key === 'recordings' ? features.recordings
+    : key === 'timers' || key === 'series' ? features.timers : true);
   const offset = offsets.at(-1)!;
   const [clock, setClock] = useState(Date.now);
   const [selectedTime, setSelectedTime] = useState<number>();
-  const anchor = selectedTime ?? clock;
   const [channel, setChannel] = useState<SourceChannelEntry>();
-  const [timersOpen, setTimersOpen] = useState(false);
+  const anchor = section === 'onNow' && !channel ? clock : selectedTime ?? clock;
+  const timersOpen = section === 'timers' || section === 'series';
   const [program, setProgram] = useState<SourceEpgProgram>();
   const [timer, setTimer] = useState<SourceRecordingTimer>();
   const [anyTime, setAnyTime] = useState(true);
@@ -69,9 +85,14 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string)
     setLoading(true); setError(undefined);
     setChannels(channel ? [channel] : []); setPrograms([]); setNext(null);
     async function read() {
+      if (isRecordings) {
+        const page = await api.recordings(slotId, offset);
+        if (active) { setRecordings(page.entries); setNext(page.next); }
+        return;
+      }
       if (timersOpen) {
         const rows = await api.recordingTimers(slotId);
-        if (active) { setTimers(rows.entries); setBasis(rows.seriesTimeBasis); }
+        if (active) { setTimers(rows.entries.filter(row => row.series === (section === 'series'))); setBasis(rows.seriesTimeBasis); }
         return;
       }
       let entries: readonly SourceChannelEntry[];
@@ -79,9 +100,11 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string)
       else {
         const page = await api.liveChannels(slotId, offset);
         if (!active) return;
+        setFeatures({ recordings: page.recordingsAvailable, timers: page.timersAvailable });
         entries = page.entries;
         setNext(page.next); setBasis(page.seriesTimeBasis); setChannels(entries);
       }
+      if (section === 'channels' && !channel) return;
       const schedule = await api.livePrograms(slotId, startIso, endIso, entries.map(row => row.id));
       if (active) setPrograms(schedule);
     }
@@ -89,8 +112,15 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string)
       if (active) setError(reason instanceof Error && reason.message === 'forbidden' ? 'library:forbidden' : 'library:requestError');
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [api, slotId, offset, channel, startIso, endIso, timersOpen, revision]);
+  }, [api, slotId, offset, channel, startIso, endIso, timersOpen, isRecordings, section, revision]);
 
+  function setSection(name: GuideSection) {
+    if (name === section || pendingWrite.current) return;
+    if (!isRecordings && !timersOpen) previous.current = section;
+    setError(undefined); setNotice(undefined); setNext(null); setLoading(true);
+    setProgram(undefined); setTimer(undefined); setChannel(undefined);
+    setRecordingPages([0]); setSelectedTime(undefined); changeSection(name);
+  }
   function chooseProgram(value: SourceEpgProgram) {
     setProgram(value); setAnyTime(true); setNotice(undefined);
   }
@@ -108,7 +138,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string)
     if (pendingWrite.current) return true;
     if (program) setProgram(undefined);
     else if (timer) setTimer(undefined);
-    else if (timersOpen) setTimersOpen(false);
+    else if (timersOpen || isRecordings) setSection(previous.current);
     else if (channel) setChannel(undefined);
     else return false;
     setNotice(undefined); setError(undefined);
@@ -137,7 +167,9 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string)
     return grouped;
   }, [programs]);
   return {
-    channels, byChannel, channel, setChannel, program, chooseProgram, timers, timersOpen, setTimersOpen, timer, chooseTimer,
+    sections, section, setSection, sectionTitle: guideSections[section], recordings, isRecordings,
+    channels, byChannel, channel, setChannel, program, chooseProgram, timers, timersOpen, timer, chooseTimer,
+    airing: (id: string) => byChannel.get(id)?.filter(row => Date.parse(row.startIso) <= clock && Date.parse(row.endIso) > clock) ?? [],
     startIso, endIso, basis, formats, next, hasPrevious: offsets.length > 1, anyTime, setAnyTime, fields, valid,
     loading, saving, error, notice, clock, move, back, now: () => { setClock(Date.now()); setSelectedTime(undefined); },
     refresh: () => setRevision(value => value + 1),

@@ -1,5 +1,5 @@
 // @ts-check
-import { editTimerLimits, timerLimits, programBadges } from '../recording.mjs';
+import { recordingList, editTimerLimits, timerLimits, programBadges } from '../recording.mjs';
 import { buildQualities, qualityBudget, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { isManagementIdentity } from '../media-browser-auth.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
@@ -2167,7 +2167,7 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
     await request('LiveStreams/Close?' + new URLSearchParams({ LiveStreamId: liveStreamId }), { method: 'POST', keepalive: true });
   }
   return { tune, closeTuner, guide: {
-    seriesTimeBasis: /** @type {const} */ ('utc'), listChannels, epgGrid, listRecordingTimers,
+    seriesTimeBasis: /** @type {const} */ ('utc'), listChannels, epgGrid, listRecordingTimers, listRecordings: recordingList(read, userId, identifier),
     ...(canRecord ? { scheduleRecording, editRecordingTimer, cancelRecordingTimer } : {}),
   } };
 }

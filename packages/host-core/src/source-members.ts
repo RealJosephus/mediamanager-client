@@ -14,7 +14,7 @@ export const sourceMembers = {
   prepareTrack: 'method', prepareNextTrack: 'method', lyrics: 'method', browseBooks: 'method', bookManifest: 'method', openDownload: 'method',
   reportBookProgress: 'method', browsePhotos: 'method', readDanmakuSidecar: 'method',
   listChannels: 'method', epgGrid: 'method', prepareLiveChannel: 'method', beginLiveStreamRead: 'method',
-  scheduleRecording: 'method', listRecordingTimers: 'method', editRecordingTimer: 'method', cancelRecordingTimer: 'method',
+  scheduleRecording: 'method', listRecordings: 'method', listRecordingTimers: 'method', editRecordingTimer: 'method', cancelRecordingTimer: 'method',
   listSyncGroups: 'method', getSyncGroup: 'method', createSyncGroup: 'method', joinSyncGroup: 'method',
   leaveSyncGroup: 'method', syncClock: 'method', sendSyncAction: 'method', decodeSyncEvent: 'method',
   loadAdminState: 'method', browseAdminDirectory: 'method', readAdminResource: 'method', saveAdminState: 'method',

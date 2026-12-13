@@ -485,6 +485,17 @@ export interface SourceEpgProgram {
   seriesTimerId?: string;
 }
 
+export interface SourceRecordingEntry extends SourceCatalogEntry {
+  inProgress: boolean;
+  canPlay: boolean;
+  channelName?: string;
+  recordedAt?: string;
+}
+export interface SourceRecordingsPage {
+  entries: readonly SourceRecordingEntry[];
+  next: number | null;
+}
+
 export interface SourceRecordingScheduleRequest {
   programId: string;
   channelId: string;
@@ -686,6 +697,7 @@ export interface SourceSession {
   /** Called before the player first requests stream bytes, so teardown can also release a pending encoding. */
   beginLiveStreamRead?(sessionId: string): void | Promise<void>;
   scheduleRecording?(request: SourceRecordingScheduleRequest): Promise<{ timerId?: string; utcWindowNotice: boolean }>;
+  listRecordings?(offset?: number, limit?: number): Promise<SourceRecordingsPage>;
   listRecordingTimers?(): Promise<readonly SourceRecordingTimer[]>;
   editRecordingTimer?(id: string, series: boolean, edit: SourceRecordingEdit): Promise<void>;
   cancelRecordingTimer?(id: string, series: boolean): Promise<void>;
