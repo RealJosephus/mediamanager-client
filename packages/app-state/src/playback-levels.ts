@@ -1,0 +1,109 @@
+import { useSyncExternalStore } from 'react';
+
+/** Missing channels are unsupported. Volume is the player's gain in percent. */
+export interface PlaybackLevels { rate?: number; volume?: number; muted?: boolean }
+export type LevelChannel = keyof PlaybackLevels;
+export type LevelWrite = (key: LevelChannel, value: number) => void | Promise<void>;
+type Snapshot = PlaybackLevels & { failed?: LevelChannel };
+
+export function rateSteps(maximum: number) {
+  return Array.from({ length: Math.floor((Math.min(maximum, 3) - 0.5) * 4) + 1 }, (_, i) => 0.5 + i / 4);
+}
+
+const channels = ['rate', 'volume', 'muted'] as const;
+function valid(key: LevelChannel, value: unknown, maximum: number) {
+  return key === 'muted' ? typeof value === 'boolean' :
+    typeof value === 'number' && Number.isFinite(value) && (key === 'rate'
+      ? value >= 0.5 && value <= Math.min(3, maximum) : value >= 0 && value <= 100);
+}
+
+/** Keep writes ordered on a single decoder. Sliding while the bridge is busy replaces only the pending value. */
+export function playbackLevels(initial: PlaybackLevels, maximum: number, write: LevelWrite) {
+  let confirmed: PlaybackLevels = {}, snapshot: Snapshot = {};
+  const listeners = new Set<() => void>();
+  const pending = new Map<LevelChannel, number | boolean>();
+  let saving: Promise<void> | undefined;
+  let hold: { rate: number } | undefined;
+  function notify(next: Snapshot) {
+    if (channels.every(key => snapshot[key] === next[key]) && snapshot.failed === next.failed) return;
+    snapshot = next;
+    for (const listener of listeners) listener();
+  }
+  function refresh(values: PlaybackLevels) {
+    if (saving || pending.size) return;
+    confirmed = {};
+    for (const key of channels) if (valid(key, values[key], maximum)) confirmed = { ...confirmed, [key]: values[key] };
+    notify({ ...confirmed, failed: snapshot.failed });
+  }
+  refresh(initial);
+  async function apply() {
+    while (pending.size) {
+      const [key, value] = pending.entries().next().value!;
+      pending.delete(key);
+      if (confirmed[key] === value) continue;
+      try {
+        await write(key, Number(value));
+        confirmed = { ...confirmed, [key]: value };
+      } catch {
+        if (!pending.has(key)) notify({ ...snapshot, [key]: confirmed[key], failed: key });
+      }
+    }
+    saving = undefined;
+  }
+  function update(patch: PlaybackLevels) {
+    let next = snapshot;
+    for (const key of channels) {
+      const value = patch[key];
+      if (value === undefined || snapshot[key] === undefined || !valid(key, value, maximum)) continue;
+      if (key === 'rate' && hold) { hold.rate = Number(value); continue; }
+      if (value !== snapshot[key]) {
+        next = { ...next, [key]: value, failed: undefined };
+        pending.set(key, value);
+      }
+    }
+    if (!saving && pending.size) saving = Promise.resolve().then(apply);
+    notify(next);
+    return saving ?? Promise.resolve();
+  }
+  return {
+    maximum, refresh, update,
+    subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    read: () => snapshot,
+    saved(): PlaybackLevels {
+      const { rate, muted, volume } = snapshot;
+      return { rate: hold?.rate ?? rate, muted, volume };
+    },
+    volume(percent: number) {
+      if (snapshot.volume === undefined || !Number.isFinite(percent)) return;
+      return update({ volume: Math.max(0, Math.min(100, Math.round(percent))), muted: false });
+    },
+    unmute() {
+      if (snapshot.muted === undefined) return;
+      return update({ muted: false, volume: snapshot.volume === 0 ? 5 : undefined });
+    },
+    toggleMute() {
+      return snapshot.muted || snapshot.volume === 0 ? this.unmute() : update({ muted: true });
+    },
+    stepRate(delta: number) {
+      const rate = hold?.rate ?? snapshot.rate;
+      if (rate === undefined) return;
+      return update({ rate: Math.max(0.5, Math.min(maximum, rate + delta)) });
+    },
+    hold() {
+      if (hold || snapshot.rate === undefined || maximum < 2) return;
+      const saved = { rate: snapshot.rate };
+      void update({ rate: 2 });
+      hold = saved;
+      return () => {
+        if (hold !== saved) return;
+        hold = undefined;
+        void update(saved);
+      };
+    },
+  };
+}
+export type LevelController = ReturnType<typeof playbackLevels>;
+const empty = playbackLevels({}, 0, () => {});
+export function usePlaybackLevels(controller: LevelController = empty) {
+  return useSyncExternalStore(controller.subscribe, controller.read, controller.read);
+}

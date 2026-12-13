@@ -139,5 +139,10 @@
   "delayFailed": "Could not apply the delay. The previous setting was restored.",
   "resetDelay": "Reset to zero",
   "delayDown": "Decrease by {value} ms",
-  "delayUp": "Increase by {value} ms"
+  "delayUp": "Increase by {value} ms",
+  "unmute": "Unmute",
+  "mute": "Mute",
+  "volume": "Player volume",
+  "playbackSpeed": "Playback speed",
+  "levelFailed": "The player could not apply this setting."
 }

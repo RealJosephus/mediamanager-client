@@ -68,9 +68,9 @@ def color(magenta=False):
     return rgb if green > 170 and max(red, blue) < 65 else None
 
 
-def click(fraction=None, right=None):
+def click(fraction=None, right=None, *, offset=36):
     x, y, width, height = geometry()
-    assert cursor(x + (width - right if right else round(width * fraction)), y + height - 36)
+    assert cursor(x + (width - right if right else round(width * fraction)), y + height - offset)
     time.sleep(0.15)
     mouse(2, 0, 0, 0, 0)
     mouse(4, 0, 0, 0, 0)
@@ -87,7 +87,7 @@ try:
     wait("Pause via WebView2", lambda: find(None, fixture.name + " (Paused) | MediaManager") == window)
     assert position(window, None, 45, 50, 660, 425, 0x0004)
     resized = wait("Resized video", lambda: geometry()[2:] if 600 <= geometry()[2] <= 660 and color() else None)
-    click(fraction=0.68)
+    click(fraction=0.68, offset=80)
     magenta = wait("Paused frame after seeking", lambda: color(True))
     click(right=85)
     wait("Fullscreen video", lambda: geometry()[2] == user.GetSystemMetrics(0) and color(True))

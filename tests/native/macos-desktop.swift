@@ -65,8 +65,8 @@ func sample(_ id: CGWindowID) throws -> [Int] {
 func send(_ type: CGEventType, _ point: CGPoint) {
     CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
 }
-func click(_ frame: CGRect, x: CGFloat) {
-    let at = CGPoint(x: frame.minX + x, y: frame.maxY - 36)
+func click(_ frame: CGRect, x: CGFloat, offset: CGFloat = 36) {
+    let at = CGPoint(x: frame.minX + x, y: frame.maxY - offset)
     send(.mouseMoved, at)
     send(.leftMouseDown, at)
     send(.leftMouseUp, at)
@@ -111,7 +111,7 @@ let resized: Window = try wait("resize") {
     return w
 }
 _ = try waitColor(resized.id)
-click(resized.frame, x: resized.frame.width * 0.68)
+click(resized.frame, x: resized.frame.width * 0.68, offset: 80)
 let magenta = try waitColor(resized.id, magenta: true)
 click(resized.frame, x: resized.frame.width - 85)
 // AppKit can expose both final frame sizes while it is still animating the same Space.

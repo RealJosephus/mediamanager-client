@@ -48,9 +48,9 @@ def window():
     return {}
 
 
-def click(frame, x):
+def click(frame, x, *, offset=36):
     bounds = ipc("-t", "get_outputs")[0]["rect"]
-    pointer.stdin.write(f"{round(frame['x'] + x)} {frame['y'] + frame['height'] - 36} {bounds['width']} {bounds['height']}\n")
+    pointer.stdin.write(f"{round(frame['x'] + x)} {frame['y'] + frame['height'] - offset} {bounds['width']} {bounds['height']}\n")
     pointer.stdin.flush()
 
 
@@ -85,7 +85,7 @@ with (output / "sway.log").open("w") as log:
         ipc(f"[con_id={initial['id']}] resize set width 660 px height 425 px")
         wait("resized surface", lambda: window()["rect"]["width"] == 660 and color())
         frame = window()["rect"]
-        click(frame, frame["width"] * 0.68)
+        click(frame, frame["width"] * 0.68, offset=80)
         magenta = wait("new paused frame", lambda: color(True))
         click(frame, frame["width"] - 85)
         wait("fullscreen surface", lambda: window().get("fullscreen_mode") and color(True))

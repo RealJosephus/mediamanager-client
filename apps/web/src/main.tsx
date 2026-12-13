@@ -33,7 +33,7 @@ function resumeState(player: FilePlayback) {
   const track = tracks.find(item => item.id === id);
   // A new playback route assigns its own stream IDs. Keep equally named tracks in menu order.
   const subtitle = track && { label: track.label, occurrence: tracks.filter(item => item.label === track.label).indexOf(track) };
-  return { ...player.state(), subtitle };
+  return { ...player.state(), subtitle, levels: player.levels?.saved() };
 }
 
 function PlayerApp() {
@@ -137,6 +137,7 @@ function PlayerApp() {
       await player.captions?.delay(subtitleDelay);
       if (resume) {
         if (resume.paused) await player.pause();
+        if (resume.levels) await player.levels?.update(resume.levels);
         const audio = player.audio, track = audio?.tracks[restoreTrack];
         if (audio && track && track.id !== audio.selected()) await audio.select(track.id);
         if (resume.time > 0) await player.seek(resume.time);
@@ -253,7 +254,7 @@ function PlayerApp() {
             clock={() => session.current?.state().time ?? 0} />}
           {phase !== 'playing' && <button className="start" disabled={phase === 'opening' || prepared?.file !== file}
             aria-label={phase === 'opening' ? t('player:opening') : t('player:start')} onClick={() => void toggle()}><Icon name="play" /></button>}
-          {phase === 'playing' && <Transport wake={wake} state={state} video={session.current?.video} chapters={session.current?.chapters}
+          {phase === 'playing' && <Transport wake={wake} state={state} levels={session.current?.levels} video={session.current?.video} chapters={session.current?.chapters}
             immersive={immersive} onToggle={() => void toggle()} onFull={full} onStop={stop}
             onSeek={time => {
               setState(previous => ({ ...previous, time }));

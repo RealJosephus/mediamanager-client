@@ -1,3 +1,4 @@
+import type { PlaybackLevels } from '@mediamanager/app-state/playback-levels';
 import { hostSafeArea, useWindowAppearance } from './window-appearance';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
@@ -59,9 +60,12 @@ interface Attempt {
   sample?: () => void;
   stoppedSessionId?: string;
   retiring?: Promise<void>;
-  resume?: { clock: TransportState; tracks: ReturnType<typeof trackSelection> };
+  resume?: { clock: TransportState; tracks: ReturnType<typeof trackSelection>; levels?: PlaybackLevels };
 }
-interface StartOptions { position?: number; paused?: boolean; quality?: QualityOption; audioStreamIndex?: number }
+interface StartOptions {
+  position?: number; paused?: boolean; quality?: QualityOption; audioStreamIndex?: number;
+  restore?: { tracks: ReturnType<typeof trackSelection>; levels?: PlaybackLevels };
+}
 type PlayerError = 'library:playbackLimit' | 'library:unsupported' | 'library:playError' | 'library:reportError' | 'library:tapToPlay' | 'library:trackError' | 'library:outputError'
   | 'library:livePlaybackError' | 'library:tunerBusy' | 'library:liveTapToPlay';
 const idle = { time: 0, duration: 0, paused: true, ended: false };
@@ -201,7 +205,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       frame.focus({ preventScroll: true });
       frame.scrollIntoView({ block: 'nearest' });
     }
-    if (!active.resume) { setAudioDelay(0); setSubtitleDelay(0); }
+    const restore = active.resume ?? options.restore;
+    if (!restore) { setAudioDelay(0); setSubtitleDelay(0); }
     try {
       if (active.retiring) {
         await active.retiring;
@@ -254,7 +259,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
           // Keep the source session and its watch binding alive across decoder lifetimes.
           const replacement: Attempt = { controller: new AbortController(),
             stream: retainVideoQuality(next, previous.renditions?.selected()), videoLimits: active.videoLimits,
-            resume: { clock, tracks: trackSelection(previous, stream) } };
+            resume: { clock, tracks: trackSelection(previous, stream), levels: previous.levels?.saved() } };
           attempt.current = replacement;
           active.controller.abort();
           replacement.retiring = Promise.resolve().then(() => previous.destroy());
@@ -284,7 +289,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         spatialVideo: { fileName: stream.spatialVideo?.fileName ?? edition?.spatialVideo?.fileName,
           packing: stream.spatialVideo?.packing ?? edition?.spatialVideo?.packing },
       } : undefined;
-      active.opening = playback.open(container, frame, { ...active.stream, headsetMovie, protectedContent, title: movie.title, startTime: startPosition, startPaused: options.paused || !!active.resume,
+      active.opening = playback.open(container, frame, { ...active.stream, headsetMovie, protectedContent, title: movie.title, startTime: startPosition, startPaused: options.paused || !!restore,
         renewMatroskaWindows: stream.matroskaWindows?.expiresAtMs ? () => source.call('renewMatroskaWindows', stream.id) : undefined,
         groupTransport: group && groupTransport(group),
         hasTimelinePreview: 'timelinePreview' in movie && stream.mediaSourceId === movie.versionId && Boolean(movie.timelinePreview) },
@@ -300,12 +305,13 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         if (match) await player.renditions.select(match.id).catch(() => {});
         if (signal.aborted) return;
       }
-      if (!active.resume && selection && (selection.audio !== undefined || selection.subtitle !== undefined)) {
+      if (!restore && selection && (selection.audio !== undefined || selection.subtitle !== undefined)) {
         await restoreTracks(player, stream, { audio: selection.audio, subtitle: selection.subtitle }, delays.current, signal)
           .catch(() => { if (!signal.aborted) setError('library:trackError'); });
       }
-      if (active.resume) {
-        await restoreTracks(player, stream, active.resume.tracks, delays.current, signal)
+      if (restore) {
+        if (restore.levels) await player.levels?.update(restore.levels);
+        await restoreTracks(player, stream, restore.tracks, delays.current, signal)
           .catch(() => { if (!signal.aborted) setError('library:trackError'); });
         if (!signal.aborted && !options.paused && !group && player.state().paused) await player.play();
       }
@@ -409,11 +415,13 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       try { await group.reopening(snapshot.time, !snapshot.paused); } catch { return; }
       if (!group.active || attempt.current !== active) return;
     }
-    const audioIndex = next.audioStreamIndex ?? trackSelection(currentPlayer, currentStream).audio;
+    const tracks = trackSelection(currentPlayer, currentStream);
+    const audioIndex = next.audioStreamIndex ?? tracks.audio;
+    const restore = { tracks: { ...tracks, audio: audioIndex }, levels: currentPlayer.levels?.saved() };
     setPhase('opening'); setImmersive(false);
     try { await stop(snapshot.time); } catch { /* Tear down before starting the next stream. */ }
     if (!mounted.current) return;
-    await start({ position: snapshot.time, paused: snapshot.paused, quality: next.quality, audioStreamIndex: audioIndex }, true);
+    await start({ position: snapshot.time, paused: snapshot.paused, quality: next.quality, audioStreamIndex: audioIndex, restore }, true);
   }
   const active = attempt.current, player = active?.player, stream = active?.stream;
   const controls = group && groupTransport(group);
@@ -497,7 +505,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       {phase === 'idle' && (!group || error === 'library:tapToPlay') && <button className="start" disabled={disabled} onClick={() => void start()}
         aria-label={t(position > 0 ? 'library:resume' : 'player:start')}><Icon name="play" /></button>}
       {prompt && <SkipSegment prompt={prompt} />}
-      {phase === 'playing' && !inHeadset && player && <Transport wake={wake} state={live ? { ...state, seekable: false } : state} video={player.video}
+      {phase === 'playing' && !inHeadset && player && <Transport wake={wake} levels={player.levels} state={live ? { ...state, seekable: false } : state} video={player.video}
         cuePreview={player.cuePreview} hidePreviews={!live && movie.spoilerHidden} chapters={matchingVersion && movie.chapters.length ? movie.chapters : player.chapters}
         mediaId={stream?.id} timelinePreview={matchingVersion ? movie.timelinePreview : undefined} immersive={immersive}
         onToggle={() => control(Promise.resolve(player.state().paused ? (controls ?? player).play() : (controls ?? player).pause()))}

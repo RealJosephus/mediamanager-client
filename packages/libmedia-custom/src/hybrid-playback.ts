@@ -5,14 +5,16 @@ import { engineChapters, type EngineChapter } from './chapters.ts';
 interface AudioOutputTimestamp {
   mediaTime: number;
   performanceTime: number;
+  /** Time-stretched PCM exposes a decoder position rather than individual DAC spans. */
+  decoderClock?: boolean;
 }
 
 // A rapid reversal can leave samples from both earlier positions in the DAC.
 // Bound both sides of the new clock until the first post-seek sample arrives.
-export function seekClock(target: number, started: number) {
+export function seekClock(target: number, started: number, rate = 1) {
   return (stamp: AudioOutputTimestamp) => {
     const elapsed = (stamp.performanceTime - started) / 1000;
-    return elapsed >= 0 && stamp.mediaTime >= target - 0.1 && stamp.mediaTime <= target + elapsed + 0.1;
+    return elapsed >= 0 && stamp.mediaTime >= target - 0.1 && stamp.mediaTime <= target + rate * elapsed + 0.1;
   };
 }
 
@@ -49,7 +51,7 @@ function sharedDrift(first: number, second: number) {
 /** Positive delay means that audio is heard after the corresponding video frame. */
 export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => AudioOutputTimestamp | null,
   observe?: (sample: PresentationSample) => void) {
-  const normalRate = video.playbackRate;
+  let normalRate = video.playbackRate;
   const timeline = video.ownerDocument?.defaultView?.performance;
   let syncErrorMs: number | undefined;
   let delay = 0, average = 0, frameOffset = 0, previousDisplay = -Infinity, previousSeek = -Infinity, previousRateChange = -Infinity;
@@ -81,7 +83,7 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
       }
       return;
     }
-    const audioTime = audio.mediaTime + (expectedDisplayTime - audio.performanceTime) / 1000;
+    const audioTime = audio.mediaTime + normalRate * (expectedDisplayTime - audio.performanceTime) / 1000;
     const target = audioTime + delay;
     const drift = mediaTime - target;
     syncErrorMs = drift * 1000;
@@ -162,11 +164,12 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
     // Stop a fine adjustment in the wrong direction before it costs another refresh.
     const holdRate = consecutiveDrift * estimate < 0 && Math.abs(consecutiveDrift) >= highRateFrameDuration / 4
       && Math.abs(clockDrift) < highRateFrameDuration / 3 && Math.abs(estimate) < highRateFrameDuration / 2;
-    const controlDrift = holdRate ? 0 : estimate;
+    // Do not chase individual PCM blocks when only the coarser decoder clock is available.
+    const controlDrift = holdRate || (audio.decoderClock && Math.abs(estimate) < 0.065) ? 0 : estimate;
 
     let correctionSeek: number | undefined;
     if (Math.abs(drift) > 0.18 && Math.abs(phaseError) > 0.12 && clockReadTime - previousSeek >= 350) {
-      const currentTarget = Math.max(0, target + (clockReadTime - expectedDisplayTime) / 1000);
+      const currentTarget = Math.max(0, target + normalRate * (clockReadTime - expectedDisplayTime) / 1000);
       for (let i = 0; i < video.buffered.length; i++) {
         if (currentTarget >= video.buffered.start(i) && currentTarget < video.buffered.end(i)) {
           video.currentTime = currentTarget;
@@ -180,7 +183,7 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
     // Use fine corrections near lock and recover quickly from transport discontinuities.
     const error = Math.abs(controlDrift);
     const correction = error < 0.002 ? 0 : Math.sign(controlDrift) * Math.min(0.35, 2 * error + 5 * Math.max(0, error - 0.012));
-    const rate = normalRate - correction;
+    const rate = Math.max(0.25, normalRate - correction);
     const interval = useConfirmed ? 32 : 80;
     const releaseTrim = holdRate && (previousRate - normalRate) * consecutiveDrift > 0;
     if ((restart || releaseTrim || clockReadTime - previousRateChange >= interval) && Math.abs(previousRate - rate) > 0.002) {
@@ -196,6 +199,15 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
   }
   return {
     getSyncErrorMs: () => syncErrorMs,
+    setPlaybackRate(rate: number) {
+      if (!Number.isFinite(rate) || rate < 0.5 || rate > 2) throw new RangeError('Invalid playback rate');
+      video.playbackRate = rate;
+      normalRate = rate;
+      lastPictureTime = lastDrift = NaN;
+      previousDisplay = previousRateChange = -Infinity;
+      average = frameOffset = previousAgreement = previousResidual = pairedResidual = growingIntervals = highRateFrameDuration = 0;
+      syncErrorMs = undefined;
+    },
     setAudioDelay(milliseconds: number) {
       if (!Number.isFinite(milliseconds)) throw new RangeError('Audio delay must be finite');
       delay = milliseconds / 1000;
@@ -212,7 +224,10 @@ export function synchronizeHybridVideo(video: VideoSurface, readAudio: () => Aud
 
 interface HybridPlayer<T> extends CompanionPlayer<T> {
   getVolume?(): number;
-  setVolume?(volume: number): void;
+  setVolume?(volume: number, force?: boolean): void;
+  setPlaybackRate?(rate: number): void;
+  getPlaybackRate?(): number;
+  readonly currentTime?: bigint;
   play(options?: { audio: boolean; video: boolean; subtitle: boolean; audioStreamId?: number; preferMSE?: boolean }): Promise<unknown>;
   pause(): Promise<unknown>;
   seek(milliseconds: bigint): Promise<unknown>;
@@ -289,7 +304,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
   let sync: ReturnType<typeof synchronizeHybridVideo> | undefined;
   let presentation: ReturnType<typeof createPlaybackPresentation> | undefined, selectedId: number | undefined;
   let pending = Promise.resolve(), closing: Promise<void> | undefined;
-  let delayMs = 0;
+  let delayMs = 0, rate = 1;
   let seeking = false;
   let seekBoundary: ReturnType<typeof seekClock> | undefined;
   let mediaEvents = new AbortController();
@@ -361,7 +376,11 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
     };
     const readAudio = () => {
       if (seeking) return null;
-      const stamp = current?.player.getAudioOutputTimestamp();
+      // The pinned stretch pipeline omits per-span DAC timestamps while changing tempo.
+      const clock = rate !== 1 ? current?.player.currentTime : undefined;
+      const stamp = clock !== undefined
+        ? { mediaTime: Number(clock) / 1000, performanceTime: performance.now(), decoderClock: true }
+        : current?.player.getAudioOutputTimestamp();
       // The output timestamp can precede the first sample after starting or seeking to zero.
       if (!stamp || stamp.mediaTime < 0) return null;
       // Output devices can still be playing queued PCM from before the demuxer seek.
@@ -372,7 +391,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
     async function seekTracks(seconds: number) {
       if (!Number.isFinite(seconds) || seconds < 0) throw new RangeError('Invalid playback position');
       const audioMs = Math.max(0, Math.round(seconds * 1000 - delayMs));
-      const accept = seekClock(audioMs / 1000, performance.now());
+      const accept = seekClock(audioMs / 1000, performance.now(), rate);
       seeking = true;
       try {
         await both(native.seek(BigInt(Math.round(seconds * 1000))), current!.player.seek(BigInt(audioMs)));
@@ -386,6 +405,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
       }
       sync = synchronizeHybridVideo(surface, readAudio, observe);
       sync.setAudioDelay(delayMs);
+      if (rate !== 1) sync.setPlaybackRate(rate);
       for (const name of ['waiting', 'stalled', 'playing', 'canplay', 'canplaythrough']) {
         surface.addEventListener(name, onBuffering, { signal: mediaEvents.signal });
       }
@@ -425,11 +445,13 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
         await waitForMedia(replacement.play({ video: true, audio: false, subtitle: false, preferMSE: true }), next);
         const picture = host.querySelector('video');
         if (!picture || !replacement.isMSE() || !picture.requestVideoFrameCallback) throw Error('Video decoder unavailable');
+        replacement.setPlaybackRate?.(rate);
         await waitForVideoPicture(picture, next);
         await enqueue(async () => {
           next.throwIfAborted();
           if (!surface || surface.ended || closing) throw new HybridPlaybackClosedError();
           if (!playing) await waitForMedia(replacement.pause(), next);
+          replacement.setPlaybackRate?.(rate);
           // Both inputs are on the same timeline. Only seek the new element.
           // An out-of-buffer seek is delegated to the new demuxer.
           for (let attempt = 0; attempt < 3; attempt++) {
@@ -480,6 +502,36 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
       chapters: engineChapters(native.getChapters?.()),
       getVideoStreams: () => native.getStreams(),
       getPcmOutput: () => current && decodedPcmOutput(current.player),
+      getVolume: () => current?.player.getVolume?.(),
+      setVolume(volume: number) {
+        return enqueue(async () => {
+          if (!current?.player.setVolume || !Number.isFinite(volume) || volume < 0 || volume > 1)
+            throw new RangeError('Invalid audio gain');
+          current.player.setVolume(volume, true);
+        });
+      },
+      getPlaybackRate: () => rate,
+      setPlaybackRate(next: number) {
+        return enqueue(async () => {
+          if (groupTransport || !native.setPlaybackRate || !current?.player.setPlaybackRate || !sync ||
+            !Number.isFinite(next) || next < 0.5 || next > 2) throw new RangeError('Unsupported playback rate');
+          try {
+            current.player.setPlaybackRate(next);
+            native.setPlaybackRate(next);
+            if (current.player.getPlaybackRate?.() !== next || native.getPlaybackRate?.() !== next)
+              throw Error('Playback rate unavailable');
+            sync.setPlaybackRate(next);
+            rate = next;
+            seekBoundary = undefined;
+            presentation!.updatePosition();
+          } catch (reason) {
+            current.player.setPlaybackRate(rate);
+            native.setPlaybackRate(rate);
+            sync.setPlaybackRate(rate);
+            throw reason;
+          }
+        });
+      },
       duration,
       getSyncErrorMs: () => sync?.getSyncErrorMs(),
       play(id: number) {
@@ -519,10 +571,11 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
           if (current === entry) await entry.session.select(streamId);
           else {
             const previous = current!;
-            const volume = entry.player.getVolume?.();
-            if (volume !== undefined) entry.player.setVolume?.(0);
+            const volume = previous.player.getVolume?.();
+            if (volume !== undefined) entry.player.setVolume?.(0, true);
             try {
               await entry.session.select(streamId);
+              entry.player.setPlaybackRate?.(rate);
               await entry.player.seek(BigInt(Math.max(0, Math.round((surface?.currentTime ?? 0) * 1000 - delayMs))));
               if (playing && !audioHeld) await entry.player.play();
               else await entry.player.pause();
@@ -530,7 +583,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
               current = entry;
               seekBoundary = undefined;
             } catch (error) { await entry.player.pause(); throw error; }
-            finally { if (volume !== undefined) entry.player.setVolume?.(volume); }
+            finally { if (volume !== undefined) entry.player.setVolume?.(volume, true); }
           }
           selectedId = id;
         });
@@ -549,7 +602,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
       pause: playback.pause, seek: playback.seek,
       ...groupTransport,
       position: () => videoHost.querySelector('video')?.currentTime ?? 0,
-      duration,
+      duration, playbackRate: () => rate,
     }, metadata);
     return playback;
   } catch (error) {

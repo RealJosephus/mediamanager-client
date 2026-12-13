@@ -13,6 +13,31 @@ test('a reversed seek rejects queued audio on both sides of the new clock', () =
   assert.equal(back({ mediaTime: 7.25, performanceTime: 2400 }), true);
 });
 
+test('hybrid playback keeps the chosen tempo through clock gaps, display prediction and seeks', () => {
+  let next: VideoFrameRequestCallback | undefined;
+  const video = {
+    playbackRate: 1, paused: false, seeking: false, currentTime: 3,
+    buffered: { length: 1, start: () => 0, end: () => 10 },
+    requestVideoFrameCallback(callback: VideoFrameRequestCallback) { next = callback; return 7; },
+    cancelVideoFrameCallback() { next = undefined; },
+  };
+  let output: { mediaTime: number; performanceTime: number; decoderClock: boolean } | null = null;
+  const sync = synchronizeHybridVideo(video, () => output);
+  for (const rate of [2, 0.5, 1.25, 1]) {
+    sync.setPlaybackRate(rate);
+    output = { mediaTime: 3, performanceTime: 800, decoderClock: rate !== 1 };
+    next!(800, { mediaTime: 3 + rate / 20, expectedDisplayTime: 850, presentedFrames: 1 } as VideoFrameCallbackMetadata);
+    assert.ok(Math.abs(sync.getSyncErrorMs()!) < 0.01);
+    output = null;
+    next!(1200, { mediaTime: 3, expectedDisplayTime: 1220 } as VideoFrameCallbackMetadata);
+    assert.equal(video.playbackRate, rate);
+  }
+  assert.throws(() => sync.setPlaybackRate(2.5), RangeError);
+  assert.equal(seekClock(10, 800, 2)({ mediaTime: 10.8, performanceTime: 1200 }), true);
+  assert.equal(seekClock(10, 800, 0.5)({ mediaTime: 10.8, performanceTime: 1200 }), false);
+  sync.destroy();
+});
+
 test('uses display and DAC timestamps, handles signed delays and releases the video callback', () => {
   let next: VideoFrameRequestCallback | undefined;
   const video = {

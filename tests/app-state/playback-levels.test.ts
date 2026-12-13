@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { playbackLevels, rateSteps } from '../../packages/app-state/src/playback-levels.ts';
+
+test('volume drags, muting and a held speed restore through one asynchronous decoder', async () => {
+  const calls: [string, number][] = [];
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const control = playbackLevels({ volume: 95, rate: 1.25, muted: true }, 2, (key, value) => {
+    calls.push([key, value]);
+    if (calls.length === 1) return wait;
+  });
+  const restore = control.hold()!;
+  await Promise.resolve();
+  assert.equal(control.read().rate, 2);
+  assert.equal(control.saved().rate, 1.25);
+  void control.volume(10);
+  void control.volume(24.6);
+  void control.stepRate(0.25);
+  assert.equal(control.read().rate, 2);
+  restore();
+  restore();
+  control.refresh({ rate: 2 });
+  assert.deepEqual(control.saved(), { rate: 1.5, volume: 25, muted: false });
+  release();
+  await control.update({});
+  assert.deepEqual(calls, [['rate', 2], ['volume', 25], ['muted', 0], ['rate', 1.5]]);
+  await control.volume(-1);
+  await control.toggleMute();
+  assert.equal(control.read().volume, 5);
+  await control.toggleMute();
+  assert.equal(control.read().muted, true);
+  await control.volume(110);
+  assert.equal(control.read().volume, 100);
+  assert.equal(control.read().muted, false);
+});
+
+test('unsupported channels stay absent and rejected levels roll back to acknowledged values', async () => {
+  assert.deepEqual(rateSteps(2), [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]);
+  assert.equal(rateSteps(4).at(-1), 3);
+  const control = playbackLevels({ muted: false, volume: NaN }, 2, () => { throw Error('replaced'); });
+  assert.equal(control.hold(), undefined);
+  await control.update({ rate: 2, volume: 30 });
+  assert.deepEqual(control.read(), { muted: false, failed: undefined });
+  await control.toggleMute();
+  assert.equal(control.read().failed, 'muted');
+  assert.equal(control.read().muted, false);
+  control.refresh({ rate: 1, volume: 50, muted: false });
+  await control.update({ rate: 3, volume: -1 });
+  assert.deepEqual(control.saved(), { rate: 1, volume: 50, muted: false });
+});

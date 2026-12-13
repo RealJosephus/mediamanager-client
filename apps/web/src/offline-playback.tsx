@@ -145,7 +145,7 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
       {!player && !native && <button className="start" disabled={opening || (file ? prepared?.file !== file : !playback?.openOffline)}
         aria-label={t(position.current > 0 ? 'library:resume' : 'player:start')} onClick={() => void start()}><Icon name="play" /></button>}
       {prompt && <SkipSegment prompt={prompt} />}
-      {player && <Transport wake={wake} state={state} video={player.video} hidePreviews={item.spoilerHidden} chapters={item.chapters.length ? item.chapters : player.chapters}
+      {player && <Transport wake={wake} state={state} levels={player.levels} video={player.video} hidePreviews={item.spoilerHidden} chapters={item.chapters.length ? item.chapters : player.chapters}
         immersive={immersive} onToggle={() => void control(() => state.paused ? player.play() : player.pause())}
         onSeek={seconds => void control(() => player.seek(seconds))} onFull={() => {
           player.setImmersive(!immersive); setImmersive(!immersive);

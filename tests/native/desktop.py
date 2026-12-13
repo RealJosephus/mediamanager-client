@@ -71,10 +71,10 @@ def magenta_pixel():
     return p if min(p[0], p[2]) > 150 and p[1] < 65 else None
 
 
-def click(x_fraction=None, right=None):
+def click(x_fraction=None, right=None, *, offset=36):
     x, y, w, h = geometry()
     cx = x + (w - right if right else round(w * x_fraction))
-    command("xdotool", "mousemove", "--sync", str(cx), str(y + h - 36))
+    command("xdotool", "mousemove", "--sync", str(cx), str(y + h - offset))
     time.sleep(0.15)
     command("xdotool", "click", "1")
 
@@ -305,7 +305,7 @@ try:
     wait_for("The on-screen pause button did not pause mpv", lambda: "(Paused)" in command("xdotool", "getwindowname", window))
     command("xdotool", "windowsize", "--sync", window, "660", "425")
     wait_for("The video surface did not follow the resized controls", lambda: geometry()[2:] == (660, 425) and green_pixel())
-    click(x_fraction=0.68)
+    click(x_fraction=0.68, offset=80)
     magenta = wait_for("Seeking from the WebView did not change the decoded picture", magenta_pixel)
     click(right=85)
     wait_for("The native window did not enter fullscreen", lambda: "_NET_WM_STATE_FULLSCREEN" in command("xprop", "-id", window, "_NET_WM_STATE"))

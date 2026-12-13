@@ -1,3 +1,5 @@
+import type { LevelController } from '@mediamanager/app-state/playback-levels';
+import { browserLevels } from './browser-levels';
 import { mediaLanguageName, mediaTrackLabel, message as t } from '@mediamanager/i18n';
 import { createRenditions, separateVideoRenditions, type Renditions, type VideoVariant } from '@mediamanager/app-state/renditions';
 import { attachVideoTextTracks, openWebPlayback, type NativePlaybackSource } from '@mediamanager/libmedia-custom/native-playback';
@@ -32,8 +34,9 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
   destroy(): Promise<void>;
   getDuration(): bigint;
   getPlaybackRate(): number;
+  setPlaybackRate(rate: number): void;
   getVolume(): number;
-  setVolume(value: number): void;
+  setVolume(value: number, immediate?: boolean): void;
   getSelectedVideoStreamId(): number;
   bufferedCue: MatroskaPreviewSource['bufferedCue'];
   getStats(): { width: number; height: number; videocodec: string; videoFrameRenderCount: bigint; videoFrameDropCount: number;
@@ -79,6 +82,7 @@ export function audioTrackLabel(track: AudioTrack) {
 }
 
 export interface FilePlayback {
+  levels?: LevelController;
   renditions?: Renditions;
   replaceVideo?(input: string, extension: string,
     commit: (binding: Pick<FilePlayback, 'video' | 'shaderTarget' | 'maskSource'>) => void): Promise<void>;
@@ -378,6 +382,7 @@ interface MediaInput {
 async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: MediaInput, signal: AbortSignal,
   onError: (message: string) => void, companion: AssociatedAudioFile<File> | undefined, captions: readonly LocalCaption[]): Promise<FilePlayback> {
   const { input, title, native } = media;
+  const canChangeSpeed = !media.groupTransport && !media.isLive;
   const startAtMs = media.cluster && media.startTime && media.startTime > 0 ? BigInt(Math.round(media.startTime * 1000)) : undefined;
   const shaderSignal = shaderLifetime(surface, signal, media.protectedContent);
   const filterLife = new AbortController();
@@ -481,7 +486,9 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       const audioTracks = { tracks: hybrid.tracks, selected: () => selected,
         async select(id: number) { await hybrid.selectAudio(id); selected = id; }, delay: hybrid.setAudioDelay };
       const filterTarget = browserPlaybackFilters({ video, pcm: hybrid.getPcmOutput, lifetime: filterLife.signal });
-      return { filterTarget, ...visualTargets(), chapters: hybrid.chapters, cuePreview: cuePreview(prepared?.player), destroy,
+      return { filterTarget, ...visualTargets(),
+        levels: browserLevels({ engine: hybrid, hasAudio: true, canChangeSpeed, signal: filterLife.signal }),
+        chapters: hybrid.chapters, cuePreview: cuePreview(prepared?.player), destroy,
         replaceVideo(input, extension, commit) {
           return hybrid.replaceVideo(input, extension, element => {
             visual.abort();
@@ -618,6 +625,9 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
             lifetime.signal.addEventListener('abort', () => window.clearInterval(timer), { once: true });
           }
           return { video, renditions: variants?.controls, cuePreview: cuePreview(player),
+            levels: browserLevels({ engine: player, element: player.isMSE() ? video : undefined,
+              hasAudio: player.getSelectedAudioStreamId() !== -1, canChangeSpeed, signal: filterLife.signal,
+              updatePosition: presentation.updatePosition }),
             filterTarget: browserPlaybackFilters({ video, lifetime: filterLife.signal,
               elementAudio: player.isMSE() && player.getSelectedAudioStreamId() >= 0 ? video : undefined,
               pcm: player.isMSE() ? undefined : () => decodedPcmOutput(player) }),
@@ -640,6 +650,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
         } catch (error) { await releaseEngine(); throw error; }
       } });
     const session: FilePlayback = selected.route === 'engine' ? selected.session : {
+      levels: browserLevels({ element: selected.video, hasAudio: !!native?.hasAudio, canChangeSpeed, signal: filterLife.signal }),
       filterTarget: browserPlaybackFilters({ video: native?.contentType.startsWith('video/') ? selected.video : undefined,
         elementAudio: native?.hasAudio ? selected.video : undefined, lifetime: filterLife.signal }),
       video: native?.contentType.startsWith('video/') ? selected.video : undefined,

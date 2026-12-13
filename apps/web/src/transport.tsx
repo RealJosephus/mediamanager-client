@@ -1,3 +1,5 @@
+import { rateSteps, usePlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
+import { ChoiceMenu } from './selection-controls';
 import { overlayFadeMs, useIdleOverlay } from '@mediamanager/app-state/idle-overlay';
 import { TimelineScrubber, seekTarget, type TimelineProps } from './timeline-scrubber';
 import { formatPlaybackTime } from '@mediamanager/i18n';
@@ -40,6 +42,7 @@ export interface TransportState {
 }
 
 interface Props extends TimelineProps {
+  levels?: LevelController;
   state: TransportState;
   immersive: boolean;
   wake(): void;
@@ -61,9 +64,46 @@ export function PlaybackOutput({ player, onError }: {
   </fieldset>;
 }
 
-function useTransportKeys({ state, mediaId, video, chapters, onToggle, onSeek, onStop, onFull, wake }: Props) {
+function useTransportKeys({ state, levels, mediaId, video, chapters, onToggle, onSeek, onStop, onFull, wake }: Props) {
   const toolbar = useRef<HTMLDivElement>(null);
   const pending = useRef<{ source: Props['mediaId'] | Props['video']; at: number; target: number; expires: number } | null>(null);
+  const space = useRef<{ timer: number; release?: () => void } | undefined>(undefined);
+  const endSpace = useEffectEvent((toggle: boolean) => {
+    const press = space.current;
+    if (!press) return;
+    space.current = undefined;
+    window.clearTimeout(press.timer);
+    if (press.release) press.release();
+    else if (toggle) onToggle();
+  });
+  const held = useEffectEvent(() => {
+    const press = space.current;
+    if (press && !state.paused && !state.ended && !document.hidden) {
+      press.release = levels?.hold();
+      wake();
+    }
+  });
+  useEffect(() => {
+    const cancel = () => endSpace(false);
+    const release = (event: KeyboardEvent) => {
+      if (event.key !== ' ' || !space.current) return;
+      event.preventDefault();
+      endSpace(!event.isComposing && !document.hidden && document.hasFocus());
+    };
+    window.addEventListener('keyup', release, true);
+    window.addEventListener('blur', cancel);
+    window.addEventListener('pagehide', cancel);
+    document.addEventListener('visibilitychange', cancel);
+    document.addEventListener('focusin', cancel);
+    return () => {
+      cancel();
+      window.removeEventListener('keyup', release, true);
+      window.removeEventListener('blur', cancel);
+      window.removeEventListener('pagehide', cancel);
+      document.removeEventListener('visibilitychange', cancel);
+      document.removeEventListener('focusin', cancel);
+    };
+  }, [levels, mediaId, video]);
   const keydown = useEffectEvent((event: KeyboardEvent) => {
     const controls = toolbar.current, stage = controls?.parentElement;
     if (!controls || !stage || stage.closest('[inert], [hidden]') || document.hidden ||
@@ -80,7 +120,31 @@ function useTransportKeys({ state, mediaId, video, chapters, onToggle, onSeek, o
     const { duration, time, paused, ended } = state;
     const consume = () => { event.preventDefault(); wake(); };
     switch (key) {
+      case 'arrowup':
+      case 'arrowdown': {
+        const value = levels?.read();
+        if (!levels || value?.volume === undefined) return;
+        consume();
+        void levels.volume((value.muted ? 0 : value.volume) + (key === 'arrowup' ? 5 : -5));
+        return;
+      }
+      case 'm':
+        if (levels?.read().muted === undefined) return;
+        consume();
+        if (!event.repeat) void levels.toggleMute();
+        return;
+      case '[':
+      case ']':
+        if (levels?.read().rate === undefined) return;
+        consume();
+        void levels.stepRate(key === '[' ? -0.25 : 0.25);
+        return;
       case ' ':
+        consume();
+        if (event.repeat || space.current) return;
+        if (paused || ended || levels?.read().rate === undefined) onToggle();
+        else space.current = { timer: window.setTimeout(() => held(), 400) };
+        return;
       case 'k':
       case 'mediaplaypause':
       case 'mediaplay':
@@ -119,17 +183,45 @@ function useTransportKeys({ state, mediaId, video, chapters, onToggle, onSeek, o
   return toolbar;
 }
 
+function LevelControls({ controller }: { controller: LevelController }) {
+  const t = useMessages(), { rate, volume, muted, failed } = usePlaybackLevels(controller);
+  const silent = !!muted || volume === 0;
+  const muteLabel = t(silent ? 'player:unmute' : 'player:mute');
+  return <>
+    {muted !== undefined && <button aria-label={muteLabel} title={muteLabel} aria-keyshortcuts="M"
+      onClick={() => void controller.toggleMute()}><Icon name={silent ? 'mute' : 'volume'} size={24} /></button>}
+    {volume !== undefined && <input className="level-volume" type="range" min={0} max={100} step={1}
+      value={muted ? 0 : volume} aria-label={t('player:volume')} aria-valuetext={String(muted ? 0 : volume) + '%'}
+      onKeyDown={event => {
+        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+        event.preventDefault();
+        void controller.volume((muted ? 0 : volume) + (event.key === 'ArrowUp' ? 5 : -5));
+      }}
+      onChange={event => void controller.volume(event.currentTarget.valueAsNumber)} />}
+    {rate !== undefined && <ChoiceMenu<number> hideLabel label={t('player:playbackSpeed')} value={rate}
+      choices={rateSteps(controller.maximum).map(value => ({ value, label: String(value) + '×' }))}
+      onChange={rate => void controller.update({ rate })} />}
+    {failed && <span className="level-error" role="alert">{t('player:levelFailed')}</span>}
+  </>;
+}
+
 export function Transport(props: Props) {
   const toolbar = useTransportKeys(props);
   const { state, immersive, onToggle, onFull, onStop } = props;
   const t = useMessages();
   const playLabel = state.ended ? t('common:replay') : state.paused ? t('common:play') : t('common:pause');
   return <div className="controls" ref={toolbar}>
+    <div className="timeline-row">
+      <span className="time">{formatPlaybackTime(state.time)}</span>
+      <TimelineScrubber {...props} />
+      <span className="time">{formatPlaybackTime(state.duration > 0 ? state.duration : NaN)}</span>
+    </div>
+    <div className="transport-row">
     <button title={playLabel} aria-label={playLabel} aria-keyshortcuts="Space K MediaPlayPause" onClick={onToggle}><Icon name={state.paused || state.ended ? 'play' : 'pause'} size={24} /></button>
-    <span className="time">{formatPlaybackTime(state.time)}</span>
-    <TimelineScrubber {...props} />
-    <span className="time">{formatPlaybackTime(state.duration > 0 ? state.duration : NaN)}</span>
+    {props.levels && <LevelControls controller={props.levels} />}
+    <span className="transport-spacer" />
     <button title={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} aria-keyshortcuts="F" aria-label={immersive ? t('player:exitImmersive') : t('player:enterImmersive')} onClick={onFull}><Icon name={immersive ? 'shrink' : 'expand'} size={24} /></button>
     <button title={t('player:stop')} aria-label={t('player:stop')} aria-keyshortcuts="MediaStop" onClick={onStop}><Icon name="close" size={24} /></button>
+    </div>
   </div>;
 }
